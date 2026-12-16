@@ -35,6 +35,7 @@ pub mod vstack;
 pub mod webview;
 pub mod zstack;
 
+pub use crate::pointer::{set_on_click, set_on_double_click, set_on_hover};
 use gtk4::prelude::*;
 use gtk4::Widget;
 use std::cell::RefCell;
@@ -264,10 +265,9 @@ pub fn set_border_width(handle: i64, width: f64) {
 }
 
 /// Set tooltip text on a widget.
-pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { crate::app::str_from_header(text_ptr) };
+pub fn set_tooltip(handle: i64, text: &str) {
     if let Some(widget) = get_widget(handle) {
-        widget.set_tooltip_text(Some(&text));
+        widget.set_tooltip_text(Some(text));
     }
 }
 
@@ -459,183 +459,6 @@ pub fn set_background_gradient(
             (b2 * 255.0) as u8,
         );
         apply_css(&widget, &css);
-    }
-}
-
-/// Set an on-hover callback; it receives `true` on enter and `false` on leave.
-pub fn set_on_hover(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    // Perry's NaN-box payload for `true` / `false`. Mirrors
-    // `perry-runtime/src/value/tags.rs` which keeps them crate-internal.
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-
-    if let Some(widget) = get_widget(handle) {
-        let motion = gtk4::EventControllerMotion::new();
-        let cb = callback;
-        motion.connect_enter(move |_ctrl, _x, _y| {
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, f64::from_bits(TAG_TRUE));
-            }
-        });
-        let cb2 = callback;
-        motion.connect_leave(move |_ctrl| {
-            let ptr = unsafe { js_nanbox_get_pointer(cb2) } as *const u8;
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, f64::from_bits(TAG_FALSE));
-            }
-        });
-        widget.add_controller(motion);
-    }
-}
-
-/// Set a double-click callback on a widget.
-pub fn set_on_double_click(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(1);
-        let cb = callback;
-        gesture.connect_pressed(move |_gesture, n_press, _x, _y| {
-            if n_press == 2 {
-                let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-/// Set a single-click callback on a widget.
-pub fn set_on_click(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(1);
-        let cb = callback;
-        gesture.connect_pressed(move |_gesture, n_press, _x, _y| {
-            if n_press == 1 {
-                let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-/// Continuous pointer events. Wires onMouseDown/Up/Move
-/// using `GtkGestureClick` (for press/release with button info) and
-/// `GtkEventControllerMotion` (for motion).
-///
-/// Callback receives a `PointerEvent { x, y, button, pointerType: "mouse" }`
-/// allocated by `js_pointer_event_new`. GDK delivers coordinates in
-/// widget-local points with top-left origin already — no flip needed.
-///
-/// `GdkButton` is `1`=left / `2`=middle / `3`=right; we remap to the JS
-/// convention `0`/`1`/`2` (web `MouseEvent.button`).
-pub fn set_on_mouse_down(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        // 0 = listen for every button (left/middle/right/back/forward).
-        gesture.set_button(0);
-        let cb = callback;
-        gesture.connect_pressed(move |g, _n_press, x, y| {
-            let gdk_button = g.current_button();
-            let js_button = match gdk_button {
-                1 => 0,
-                2 => 1,
-                3 => 2,
-                8 => 3,
-                9 => 4,
-                other => other.saturating_sub(1),
-            };
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            if ptr.is_null() {
-                return;
-            }
-            let pe = unsafe { js_pointer_event_new(x, y, js_button, 0) };
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, pe);
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-pub fn set_on_mouse_up(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(0);
-        let cb = callback;
-        gesture.connect_released(move |g, _n_press, x, y| {
-            let gdk_button = g.current_button();
-            let js_button = match gdk_button {
-                1 => 0,
-                2 => 1,
-                3 => 2,
-                8 => 3,
-                9 => 4,
-                other => other.saturating_sub(1),
-            };
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            if ptr.is_null() {
-                return;
-            }
-            let pe = unsafe { js_pointer_event_new(x, y, js_button, 0) };
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, pe);
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-pub fn set_on_mouse_move(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let motion = gtk4::EventControllerMotion::new();
-        let cb = callback;
-        motion.connect_motion(move |_ctrl, x, y| {
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            if ptr.is_null() {
-                return;
-            }
-            // No active button while just hovering — report 0 (Left) as
-            // per the web `MouseEvent.button` spec for mousemove.
-            let pe = unsafe { js_pointer_event_new(x, y, 0, 0) };
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, pe);
-            }
-        });
-        widget.add_controller(motion);
     }
 }
 

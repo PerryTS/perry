@@ -1,6 +1,6 @@
 //! Widget constructors.
 
-use super::shared::{perry_system_open_url, perry_ui_text_create};
+use super::shared::perry_ui_text_create;
 use crate::widgets;
 
 /// Embed an external GtkWidget (from a native FFI library) as a Perry widget.
@@ -32,63 +32,6 @@ pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr: i64) {
     widgets::set_accessibility_label(handle, text_ptr as *const u8);
-}
-
-/// A Link is its text; a click opens its URL.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
-    use gtk4::prelude::*;
-    let href = unsafe { perry_ffi::copy_string_from_raw(href_ptr as *const u8) };
-    let handle = perry_ui_text_create(text_ptr);
-    if let Some(widget) = widgets::get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(1);
-        gesture.connect_pressed(move |_, n_press, _, _| {
-            if n_press == 1 {
-                perry_ui::link::open_link(&href, perry_system_open_url);
-            }
-        });
-        widget.add_controller(gesture);
-    }
-    handle
-}
-/// Create a TextArea (multi-line text input).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textarea_create(placeholder_ptr: i64, on_change: f64) -> i64 {
-    widgets::textarea::create(placeholder_ptr as *const u8, on_change)
-}
-
-/// Set the text content of a TextArea.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textarea_set_string(handle: i64, text_ptr: i64) {
-    widgets::textarea::set_string(handle, text_ptr as *const u8);
-}
-
-/// Get the text content of a TextArea as a StringHeader pointer.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
-    widgets::textarea::get_string(handle) as i64
-}
-
-/// Create a Form container.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_form_create() -> i64 {
-    widgets::form::create()
-}
-
-/// Create a SplitView (horizontal split-pane). Mirrors macOS
-/// `perry_ui_splitview_create` (`NSSplitView`). On GTK4 backed by
-/// `gtk::Paned` — supports exactly 2 children (vs N on macOS).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create() -> i64 {
-    widgets::splitview::create()
-}
-
-/// Add a child to a SplitView. First call → start child, second →
-/// end child, third+ → no-op + warning (GTK4 `Paned` cap).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64) {
-    widgets::splitview::add_child(parent, child);
 }
 
 /// Create a LazyVStack.

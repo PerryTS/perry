@@ -5,7 +5,7 @@ use objc2_app_kit::{NSBox, NSStackView, NSView};
 use objc2_foundation::{MainThreadMarker, NSString};
 
 /// Create a form container (vertical NSStackView with padding). Returns widget handle.
-pub fn form_create() -> i64 {
+pub fn create() -> i64 {
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
 
     unsafe {

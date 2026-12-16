@@ -359,6 +359,12 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     }
 }
 
+/// Not implemented: only Geisterhand can run it.
+pub fn set_on_submit(_handle: i64, _callback: f64) {
+    #[cfg(feature = "geisterhand")]
+    super::register_for_tests(_handle, 1, 2, _callback);
+}
+
 /// Get the current text from a TextField. Returns a perry string pointer (i64).
 pub fn get_string(handle: i64) -> i64 {
     #[cfg(target_os = "windows")]

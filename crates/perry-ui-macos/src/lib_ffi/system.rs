@@ -1,5 +1,3 @@
-use crate::*;
-
 // =============================================================================
 // System APIs (perry/system module)
 // =============================================================================
@@ -170,49 +168,6 @@ pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
                     performanceTime: 1i64
                 ];
             }
-        }
-    }
-}
-
-/// Set the font family on a Text widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
-    use perry_ffi::copy_string_from_raw as str_from_header;
-    let family = unsafe { str_from_header(family_ptr as *const u8) };
-    if let Some(view) = widgets::get_widget(handle) {
-        unsafe {
-            let tf: &objc2_app_kit::NSTextField =
-                &*(objc2::rc::Retained::as_ptr(&view) as *const objc2_app_kit::NSTextField);
-            // Get current font size (default 13.0 if none)
-            let current_font: Option<objc2::rc::Retained<objc2_app_kit::NSFont>> = tf.font();
-            let size = current_font.as_ref().map(|f| f.pointSize()).unwrap_or(13.0);
-
-            let font: objc2::rc::Retained<objc2_app_kit::NSFont> =
-                if family == "monospaced" || family == "monospace" {
-                    objc2::msg_send![
-                        objc2::runtime::AnyClass::get(c"NSFont").unwrap(),
-                        monospacedSystemFontOfSize: size as objc2_core_foundation::CGFloat,
-                        weight: 0.0 as objc2_core_foundation::CGFloat
-                    ]
-                } else {
-                    let ns_name = objc2_foundation::NSString::from_str(&family);
-                    let result: *mut objc2_app_kit::NSFont = objc2::msg_send![
-                        objc2::runtime::AnyClass::get(c"NSFont").unwrap(),
-                        fontWithName: &*ns_name,
-                        size: size as objc2_core_foundation::CGFloat
-                    ];
-                    if result.is_null() {
-                        // Fallback to system font
-                        objc2::msg_send![
-                            objc2::runtime::AnyClass::get(c"NSFont").unwrap(),
-                            systemFontOfSize: size as objc2_core_foundation::CGFloat
-                        ]
-                    } else {
-                        objc2::rc::Retained::retain(result).unwrap()
-                    }
-                };
-            tf.setFont(Some(&font));
-            widgets::text::refresh_spacing(handle);
         }
     }
 }

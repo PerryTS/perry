@@ -84,7 +84,7 @@ pub fn focus(handle: i64) {
 }
 
 /// Get the current text of an editable text field, returning a NaN-boxed string.
-pub fn get_string_value(handle: i64) -> i64 {
+pub fn get_string(handle: i64) -> i64 {
     if let Some(widget) = super::get_widget(handle) {
         if let Some(entry) = widget.downcast_ref::<Entry>() {
             let text = entry.text().to_string();

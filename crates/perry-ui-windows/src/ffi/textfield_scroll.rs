@@ -17,24 +17,6 @@ pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y:
 pub extern "C" fn perry_ui_text_set_wraps(_handle: i64, _max_width: f64) {}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
-    widgets::textfield::get_string(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_on_submit(_handle: i64, _callback: f64) {
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-        }
-        unsafe {
-            perry_geisterhand_register(_handle, 1, 2, _callback, std::ptr::null());
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handle: i64) {
     // Win32 handles tab navigation via WS_TABSTOP style (set by default)
 }

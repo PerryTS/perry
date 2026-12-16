@@ -315,8 +315,11 @@ fn symbol_fallback(name: &str) -> &str {
     }
 }
 
+/// The icons are text.
+pub use set_text_color as set_content_tint_color;
+
 /// Set button image by SF Symbol name. On Windows, maps known names to Unicode/text fallbacks.
-pub fn set_image(handle: i64, name_ptr: *const u8) {
+pub fn set_image(handle: i64, name_ptr: *const u8, _point_size: f64) {
     let name = unsafe { str_from_header(name_ptr) };
     let fallback = symbol_fallback(&name);
     BUTTON_CONTENT.with(|content| {

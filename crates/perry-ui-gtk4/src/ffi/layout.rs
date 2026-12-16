@@ -1,35 +1,8 @@
 //! Sizes, insets and stacks.
 
-use crate::widgets;
-
-/// Get the current text content of a TextField.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
-    widgets::textfield::get_string_value(handle) as i64
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handle: i64) {
     // GTK4 handles tab navigation automatically via the widget tree
-}
-
-/// Set distribution on a stack (GtkBox).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_distribution(handle: i64, distribution: f64) {
-    widgets::set_distribution(handle, distribution as i64);
-}
-
-/// Set alignment on a stack (GtkBox).
-/// macOS NSLayoutAttribute values: Leading=5, CenterX=9, Width=7, Top=3, CenterY=12, Bottom=4.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_alignment(handle: i64, alignment: f64) {
-    widgets::set_alignment(handle, alignment as i64);
-}
-
-/// GTK4 already excludes non-visible children from layout — this is a no-op stub.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_detaches_hidden(handle: i64, flag: i64) {
-    widgets::set_detaches_hidden(handle, flag != 0);
 }
 
 /// Set the application icon.

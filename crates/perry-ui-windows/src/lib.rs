@@ -149,7 +149,6 @@ pub mod clipboard;
 pub mod dialog;
 mod dpapi;
 pub mod file_dialog;
-pub mod folder_dialog;
 pub mod keychain;
 pub mod layout;
 pub mod locale;

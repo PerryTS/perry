@@ -10,19 +10,6 @@
 // In-app screen capture (issue #918).
 use crate::widgets;
 
-/// Set an icon on a button (e.g. `Button({label, image})`). GTK4: maps the icon
-/// name to GtkButton::set_icon_name (icon-naming-spec / SF-Symbols-style names).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_image(handle: i64, name_ptr: i64, _point_size: f64) {
-    widgets::button::set_image(handle, name_ptr as *const u8);
-}
-
-/// Wire onSubmit (Enter key → callback with current text). Real GTK4 impl.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_on_submit(handle: i64, on_submit: f64) {
-    widgets::textfield::set_on_submit(handle, on_submit);
-}
-
 /// Wire onFocus (gain keyboard focus → callback). Real GTK4 impl via
 /// EventControllerFocus.
 #[unsafe(no_mangle)]
@@ -42,35 +29,4 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
 //     still compiles and runs but the widget is invisible. Real backend
 //     deferred to a later phase per #658's roadmap.
 // --- WebView (issue #658 Phase 4) — real Linux backend via WebKitGTK 6.0.
-/// Create a BloomView render-surface host (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
-    widgets::bloomview::create(width, height)
-}
-
-/// Return the BloomView's native `GtkWidget*` as an integer (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
-    widgets::bloomview::get_native_handle(handle)
-}
 // ---- In-app screen capture (issue #918) ----
-/// Capture the active window as a PNG and return a base64-encoded string.
-/// Returns an empty string if no window is available or capture fails.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    }
-    use perry_base64::Engine as _;
-    unsafe {
-        let mut len: usize = 0;
-        let ptr = crate::screenshot::perry_ui_screenshot_capture(&mut len as *mut usize);
-        if ptr.is_null() || len == 0 {
-            return js_string_from_bytes(std::ptr::null(), 0) as i64;
-        }
-        let bytes = std::slice::from_raw_parts(ptr, len);
-        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(bytes);
-        libc::free(ptr as *mut libc::c_void);
-        js_string_from_bytes(encoded.as_ptr(), encoded.len() as i64) as i64
-    }
-}

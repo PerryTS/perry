@@ -185,7 +185,14 @@ fn left_panel(parent: &UIView) -> Option<Retained<UIView>> {
 
 /// Add a child to a split view container. The first child becomes the left panel
 /// (`LEFT_PANEL_WIDTH`), the second becomes the right panel (fills remaining).
-pub fn add_child(parent: &UIView, child: &UIView) {
+pub fn add_child(parent_handle: i64, child_handle: i64) {
+    let (Some(parent), Some(child)) = (
+        super::get_widget(parent_handle),
+        super::get_widget(child_handle),
+    ) else {
+        return;
+    };
+    let (parent, child) = (&*parent, &*child);
     unsafe {
         let left_panel = left_panel(parent);
         let _: () = msg_send![child, setTranslatesAutoresizingMaskIntoConstraints: false];

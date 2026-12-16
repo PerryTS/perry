@@ -8,6 +8,7 @@ use objc2::{define_class, msg_send, ClassType};
 use objc2_foundation::NSObject;
 
 use perry_ui_apple::app;
+pub use perry_ui_apple::app::{app_set_body, set_timer};
 
 unsafe extern "C" {
     /// Level 2 and above collects everything and lowers the GC trigger.
@@ -246,9 +247,14 @@ fn register_delegates() {
 }
 
 /// Run the app. `UIApplicationMain` never returns.
-pub fn app_run() {
+pub fn app_run(_app_handle: i64) {
     crate::crash_log::install_crash_hooks();
     app::runtime_hooks::register();
     register_delegates();
     app::run_application("PerryAppDelegate");
+}
+
+pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
+    crate::gc::ensure_registered();
+    app::app_create(title_ptr, width, height)
 }

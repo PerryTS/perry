@@ -352,13 +352,11 @@ pub fn set_font_weight(handle: i64, size: f64, weight: f64) {
 }
 
 /// Set the font family of a Text widget.
-pub fn set_font_family(handle: i64, family_ptr: *const u8) {
-    let family = unsafe { str_from_header(family_ptr) };
-
+pub fn set_font_family(handle: i64, family: &str) {
     #[cfg(target_os = "windows")]
     {
         // Map common names to Windows font names
-        let win_family = match family.as_str() {
+        let win_family = match family {
             "monospace" | "monospaced" | ".AppleSystemUIFontMonospaced" => "Consolas",
             "system" | ".AppleSystemUIFont" => "Segoe UI",
             "serif" => "Times New Roman",

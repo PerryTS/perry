@@ -1,4 +1,4 @@
-//! Issue #708 — `alertWithButtons` modal dialog for iOS via UIAlertController.
+//! Alerts.
 
 use crate::callbacks::{call_later, HeldCallback};
 use objc2::msg_send;
@@ -13,8 +13,6 @@ unsafe extern "C" {
         work: unsafe extern "C" fn(*mut std::ffi::c_void),
     );
 }
-
-use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Locate the topmost view controller for presenting modals. Walks up from
 /// the keyWindow's rootViewController past any already-presented modals so
@@ -87,20 +85,14 @@ pub unsafe fn topmost_view_controller() -> *mut AnyObject {
     root_vc
 }
 
-/// Show a UIAlertController (.alert style) with the given buttons.
-/// `arr_ptr` is the raw (already-unboxed) pointer to a JS array of strings.
-/// `callback` is a NaN-boxed closure receiving the 0-based button index.
-pub fn show(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback: f64) {
-    let title = unsafe { str_from_header(title_ptr) }.to_string();
-    let message = unsafe { str_from_header(message_ptr) }.to_string();
-
-    // Collect labels up-front so the dispatch closure owns them.
-    let labels = perry_ui::dialog::button_labels(arr_ptr);
-
-    // Dispatch presentation onto the main queue. The runtime call site
-    // may not already be on the main thread, and UIAlertController must
-    // be created + presented from the main thread.
-    let pkg = Box::new((title, message, labels, HeldCallback::new(callback)));
+/// UIKit shows it in a later turn of the main queue, from whatever thread the program runs on.
+pub fn alert(title: &str, message: &str, buttons: &[String], callback: f64) {
+    let pkg = Box::new((
+        title.to_string(),
+        message.to_string(),
+        buttons.to_vec(),
+        HeldCallback::new(callback),
+    ));
     unsafe {
         dispatch_async_f(
             &_dispatch_main_q as *const _ as *const std::ffi::c_void,
@@ -190,9 +182,4 @@ unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback:
     // we don't need to retain it ourselves.
     let nil: *mut AnyObject = std::ptr::null_mut();
     let _: () = msg_send![host_vc, presentViewController: alert, animated: true, completion: nil];
-}
-
-/// Simple OK-only alert. Mirrors macOS `alert(title, message)`.
-pub fn show_simple(title_ptr: *const u8, message_ptr: *const u8) {
-    show(title_ptr, message_ptr, 0, 0.0);
 }

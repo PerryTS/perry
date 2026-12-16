@@ -119,7 +119,7 @@ pub fn handle_click(handle: i64) {
 }
 
 /// Set the checked state of a toggle (for two-way state binding).
-pub fn set_state(handle: i64, on: i32) {
+pub fn set_state(handle: i64, on: i64) {
     #[cfg(target_os = "windows")]
     {
         if let Some(hwnd) = super::get_hwnd(handle) {

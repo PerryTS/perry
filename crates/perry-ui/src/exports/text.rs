@@ -83,5 +83,22 @@ macro_rules! export_text {
         pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
             $($widgets)::+::button::set_text_color(handle, r, g, b, a);
         }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
+            let family = unsafe { perry_ffi::copy_string_from_raw(family_ptr as *const u8) };
+            $($widgets)::+::text::set_font_family(handle, &family);
+        }
+
+        /// The name is an SF Symbol. Only Apple systems scale it to `point_size`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_button_set_image(handle: i64, name_ptr: i64, point_size: f64) {
+            $($widgets)::+::button::set_image(handle, name_ptr as *const u8, point_size);
+        }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_button_set_content_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+            $($widgets)::+::button::set_content_tint_color(handle, r, g, b, a);
+        }
     };
 }

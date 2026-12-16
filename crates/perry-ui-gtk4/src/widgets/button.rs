@@ -116,7 +116,7 @@ pub fn set_content_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 /// fallback) or a freedesktop icon name (e.g. "document-open-symbolic"). GTK4
 /// renders the icon to the button's child position; a label with `set_title`
 /// remains alongside via the default GtkButton icon-and-label layout.
-pub fn set_image(handle: i64, name_ptr: *const u8) {
+pub fn set_image(handle: i64, name_ptr: *const u8, _point_size: f64) {
     let name = unsafe { str_from_header(name_ptr) };
     if name.is_empty() {
         return;

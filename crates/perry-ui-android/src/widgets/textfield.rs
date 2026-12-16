@@ -131,7 +131,7 @@ unsafe extern "C" {
 }
 
 /// Get the current text of an EditText. Returns a raw StringHeader pointer.
-pub fn get_string_value(handle: i64) -> *const u8 {
+pub fn get_string(handle: i64) -> *const u8 {
     if let Some(view_ref) = super::get_widget(handle) {
         let result = jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 16);

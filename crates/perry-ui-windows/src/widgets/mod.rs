@@ -30,6 +30,7 @@ pub mod scrollview;
 pub mod securefield;
 pub mod slider;
 pub mod spacer;
+pub mod splitview;
 pub mod table;
 pub mod text;
 pub mod textarea;
@@ -1126,13 +1127,8 @@ pub fn set_enabled(handle: i64, enabled: bool) {
     }
 }
 
-/// Set the tooltip of a widget.
-pub fn set_tooltip(handle: i64, _text_ptr: *const u8) {
-    // Win32 tooltips require a shared TOOLTIPS_CLASS control with TTM_ADDTOOL.
-    // For now, this is a best-effort no-op — full tooltip support would require
-    // creating a shared tooltip window and managing per-widget TOOLINFO structs.
-    let _ = handle;
-}
+/// Not implemented: it needs a `TOOLTIPS_CLASS` control that all widgets share.
+pub fn set_tooltip(_handle: i64, _text: &str) {}
 
 /// Set the control size of a widget (maps to font size).
 pub fn set_control_size(handle: i64, size: i64) {
@@ -2138,48 +2134,50 @@ pub fn set_background_gradient(
     }
 }
 
-/// Set an on-hover callback for a widget.
-pub fn set_on_hover(handle: i64, callback: f64) {
-    // Win32 hover requires SetWindowSubclass + TrackMouseEvent + WM_MOUSEHOVER/LEAVE.
-    // Best-effort no-op.
-    let _ = (handle, callback);
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
-            );
-        }
-        unsafe {
-            perry_geisterhand_register(handle, 0, 3, callback, std::ptr::null());
-        }
+/// Let Geisterhand run `callback` on a widget. The numbers are the ones of its registry.
+#[cfg(feature = "geisterhand")]
+pub(crate) fn register_for_tests(handle: i64, widget_type: u8, callback_kind: u8, callback: f64) {
+    unsafe extern "C" {
+        fn perry_geisterhand_register(
+            handle: i64,
+            widget_type: u8,
+            callback_kind: u8,
+            closure_f64: f64,
+            label_ptr: *const u8,
+        );
+    }
+    unsafe {
+        perry_geisterhand_register(
+            handle,
+            widget_type,
+            callback_kind,
+            callback,
+            std::ptr::null(),
+        )
     }
 }
 
-/// Set a double-click callback for a widget.
-pub fn set_on_double_click(handle: i64, callback: f64) {
-    // Win32 double-click requires CS_DBLCLKS style + WM_LBUTTONDBLCLK handling.
-    // Best-effort no-op.
-    let _ = (handle, callback);
+/// Only tell Geisterhand, for a widget that another backend draws.
+pub fn register_click(_handle: i64, _callback: f64) {
     #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
-            );
-        }
-        unsafe {
-            perry_geisterhand_register(handle, 0, 4, callback, std::ptr::null());
-        }
-    }
+    register_for_tests(_handle, 0, 0, _callback);
+}
+
+pub fn set_on_click(handle: i64, callback: f64) {
+    crate::pointer::set_on_click(handle, callback);
+    register_click(handle, callback);
+}
+
+pub fn set_on_hover(handle: i64, callback: f64) {
+    crate::pointer::set_on_hover(handle, callback);
+    #[cfg(feature = "geisterhand")]
+    register_for_tests(handle, 0, 3, callback);
+}
+
+/// Not implemented: only Geisterhand can run it.
+pub fn set_on_double_click(_handle: i64, _callback: f64) {
+    #[cfg(feature = "geisterhand")]
+    register_for_tests(_handle, 0, 4, _callback);
 }
 
 /// Animate the opacity of a widget. `duration_secs` is in seconds.

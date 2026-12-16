@@ -16,6 +16,7 @@ pub mod link;
 pub mod locale;
 pub mod media;
 pub mod reactive;
+pub mod screenshot;
 pub mod slots;
 pub mod sound_level;
 pub mod state;
