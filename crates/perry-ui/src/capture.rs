@@ -4,6 +4,8 @@
 //! A backend opens the microphone, calls [`reset`] and then [`process`] with
 //! each buffer, on whatever thread the system delivers it.
 
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::sound_level::SoundLevelMeter;
@@ -122,35 +124,36 @@ pub fn stop_recording() {
     if output.is_empty() || recording.samples.is_empty() {
         return;
     }
-    if let Err(error) = std::fs::write(&output, wav(&recording)) {
+    if let Err(error) = write_wav(&output, &recording) {
         eprintln!("[audio] could not write {output}: {error}");
     }
 }
 
-/// A 16-bit mono PCM WAV file.
-fn wav(recording: &Recording) -> Vec<u8> {
+/// A 16-bit mono PCM WAV file, converted as it is written: a long recording is too large to
+/// hold twice.
+fn write_wav(path: &str, recording: &Recording) -> std::io::Result<()> {
     const BYTES_PER_SAMPLE: u32 = 2;
     let rate = recording.sample_rate;
     let data_size = recording.samples.len() as u32 * BYTES_PER_SAMPLE;
 
-    let mut file = Vec::with_capacity(44 + data_size as usize);
-    file.extend_from_slice(b"RIFF");
-    file.extend_from_slice(&(36 + data_size).to_le_bytes());
-    file.extend_from_slice(b"WAVEfmt ");
-    file.extend_from_slice(&16u32.to_le_bytes());
-    file.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    file.extend_from_slice(&1u16.to_le_bytes()); // channels
-    file.extend_from_slice(&rate.to_le_bytes());
-    file.extend_from_slice(&(rate * BYTES_PER_SAMPLE).to_le_bytes());
-    file.extend_from_slice(&(BYTES_PER_SAMPLE as u16).to_le_bytes());
-    file.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
-    file.extend_from_slice(b"data");
-    file.extend_from_slice(&data_size.to_le_bytes());
+    let mut file = BufWriter::new(File::create(path)?);
+    file.write_all(b"RIFF")?;
+    file.write_all(&(36 + data_size).to_le_bytes())?;
+    file.write_all(b"WAVEfmt ")?;
+    file.write_all(&16u32.to_le_bytes())?;
+    file.write_all(&1u16.to_le_bytes())?; // PCM
+    file.write_all(&1u16.to_le_bytes())?; // channels
+    file.write_all(&rate.to_le_bytes())?;
+    file.write_all(&(rate * BYTES_PER_SAMPLE).to_le_bytes())?;
+    file.write_all(&(BYTES_PER_SAMPLE as u16).to_le_bytes())?;
+    file.write_all(&16u16.to_le_bytes())?; // bits per sample
+    file.write_all(b"data")?;
+    file.write_all(&data_size.to_le_bytes())?;
     for sample in &recording.samples {
         let sample = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
-        file.extend_from_slice(&sample.to_le_bytes());
+        file.write_all(&sample.to_le_bytes())?;
     }
-    file
+    file.flush()
 }
 
 #[cfg(test)]
