@@ -58,13 +58,15 @@ pub use crate::widgets::{
     qrcode, rich_text,
 };
 
+use crate::callbacks::action::on_gesture;
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIStackView, UIView};
-use perry_ui::geisterhand::Frame;
+use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use std::cell::RefCell;
 use std::ffi::c_void;
 
@@ -152,7 +154,6 @@ fn release_widget(handle: i64) {
             }
         }
     });
-    DOUBLE_CLICK_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
     scrollview::release(handle);
     let _ = Retained::autorelease_ptr(view);
 }
@@ -839,20 +840,6 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
 // Cross-cutting: Enabled, Hover, DoubleClick, Animations, Tooltip, ControlSize
 // =============================================================================
 
-use std::collections::HashMap;
-
-thread_local! {
-    static DOUBLE_CLICK_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
-pub fn scan_widgets_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    DOUBLE_CLICK_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
 /// Set the enabled state of any UIControl-based widget.
 pub fn set_enabled(handle: i64, enabled: bool) {
     if let Some(view) = get_widget(handle) {
@@ -915,45 +902,56 @@ pub fn set_on_hover(_handle: i64, _callback: f64) {}
 
 /// Set a single-tap handler for any widget.
 pub fn set_on_click(handle: i64, callback: f64) {
-    button::set_on_tap(handle, callback);
+    set_on_taps(handle, 1, "onClick", callback);
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::Click,
+        callback,
+        std::ptr::null(),
+    );
 }
 
 /// Set a double-tap handler.
 pub fn set_on_double_click(handle: i64, callback: f64) {
-    DOUBLE_CLICK_CALLBACKS.with(|cbs| {
-        cbs.borrow_mut().insert(handle, callback);
-    });
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let gr_cls = AnyClass::get(c"UITapGestureRecognizer").unwrap();
-            let recognizer: *mut AnyObject = objc2::msg_send![gr_cls, alloc];
-            let recognizer: *mut AnyObject = objc2::msg_send![recognizer, init];
-            let _: () = objc2::msg_send![recognizer, setNumberOfTapsRequired: 2i64];
-            let _: () = objc2::msg_send![&*view, addGestureRecognizer: recognizer];
-        }
+    set_on_taps(handle, 2, "onDoubleClick", callback);
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::DoubleClick,
+        callback,
+        std::ptr::null(),
+    );
+}
+
+/// Call `callback` each time the user taps the widget `count` times in a row.
+fn set_on_taps(handle: i64, count: usize, label: &'static str, callback: f64) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    let callback = HeldCallback::new(callback);
+    unsafe {
+        let recognizer: Retained<AnyObject> =
+            objc2::msg_send![objc2::class!(UITapGestureRecognizer), new];
+        let _: () = objc2::msg_send![&*recognizer, setNumberOfTapsRequired: count];
+        on_gesture(&recognizer, move |_| {
+            call_later(label, callback.clone(), None)
+        });
+        let _: () = objc2::msg_send![&*view, setUserInteractionEnabled: true];
+        let _: () = objc2::msg_send![&*view, addGestureRecognizer: &*recognizer];
     }
 }
 
 /// Visit the callbacks held by live widgets.
 pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     bottom_nav::scan_bottom_nav_gc_roots(visitor);
-    button::scan_button_gc_roots(visitor);
     lazyvstack::scan_lazyvstack_gc_roots(visitor);
-    scan_widgets_gc_roots(visitor);
-    #[cfg(not(target_os = "visionos"))]
-    picker::scan_picker_gc_roots(visitor);
     scrollview::scan_scrollview_gc_roots(visitor);
-    securefield::scan_securefield_gc_roots(visitor);
-    slider::scan_slider_gc_roots(visitor);
     tabbar::scan_tabbar_gc_roots(visitor);
     textarea::scan_textarea_gc_roots(visitor);
-    textfield::scan_textfield_gc_roots(visitor);
-    #[cfg(not(target_os = "visionos"))]
-    toggle::scan_toggle_gc_roots(visitor);
     #[cfg(not(target_os = "tvos"))]
     {
         camera::scan_camera_gc_roots(visitor);
-        combobox::scan_combobox_gc_roots(visitor);
         image_gallery::scan_image_gallery_gc_roots(visitor);
         wheel_picker::scan_wheel_picker_gc_roots(visitor);
     }

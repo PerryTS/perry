@@ -6,27 +6,12 @@ pub mod field;
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
-use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass};
-use objc2_foundation::{NSObject, NSString};
+use objc2::{class, msg_send};
+use objc2_foundation::NSString;
 use perry_ui::js;
 
 use super::{get_widget, register_widget, NativeView};
-use crate::callbacks::HeldCallback;
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryDateTarget"]
-    #[ivars = HeldCallback]
-    struct DateTarget;
-
-    impl DateTarget {
-        #[unsafe(method(dateChanged:))]
-        fn date_changed(&self, picker: &NativeView) {
-            let date = js::string(&iso(&date_of(picker)));
-            self.ivars().call("date onChange", Some(date));
-        }
-    }
-);
+use crate::callbacks::{action, HeldCallback};
 
 /// Register `picker`, showing the first day of a month, and tell `on_change` each date that the
 /// user picks.
@@ -38,19 +23,20 @@ pub unsafe fn adopt(picker: Retained<NativeView>, year: i64, month: i64, on_chan
     let month = if (1..=12).contains(&month) { month } else { 1 };
     show(&picker, year, month, 1);
 
-    let target = DateTarget::alloc().set_ivars(HeldCallback::new(on_change));
-    let target: Retained<DateTarget> = unsafe { msg_send![super(target), init] };
+    let on_change = HeldCallback::new(on_change);
+    let changed = move |picker: &AnyObject| {
+        // Safety: the sender is `picker`.
+        let picker = unsafe { &*(picker as *const AnyObject).cast::<NativeView>() };
+        on_change.call("date onChange", Some(js::string(&iso(&date_of(picker)))));
+    };
     #[cfg(target_os = "macos")]
     unsafe {
-        let _: () = msg_send![&*picker, setTarget: &*target];
-        let _: () = msg_send![&*picker, setAction: sel!(dateChanged:)];
-    }
+        action::on_action(&picker, changed)
+    };
     #[cfg(not(target_os = "macos"))]
     unsafe {
-        // UIControlEventValueChanged = 1 << 12
-        let _: () = msg_send![&*picker, addTarget: &*target, action: sel!(dateChanged:), forControlEvents: 1usize << 12];
-    }
-    super::keep_alive(&picker, &target);
+        action::on_event(&picker, action::event::VALUE_CHANGED, changed)
+    };
     register_widget(picker)
 }
 

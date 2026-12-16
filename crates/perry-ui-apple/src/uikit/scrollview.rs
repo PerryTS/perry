@@ -1,7 +1,8 @@
+use crate::callbacks::action::{event, on_event};
 use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
+use objc2::runtime::AnyObject;
+use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{UIScrollView, UIView};
@@ -15,53 +16,15 @@ use super::scroll_mutation_gate::ScrollMutationGate;
 /// scroll, and an open one holds the runtime pump.
 pub(super) fn release(scroll_handle: i64) {
     end_touch_scroll(scroll_handle);
-    REFRESH_CALLBACKS.with_borrow_mut(|c| c.remove(&scroll_handle));
     SCROLL_END_STATES.with_borrow_mut(|s| s.remove(&scroll_handle));
 }
 
-thread_local! {
-    static REFRESH_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
 pub fn scan_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    REFRESH_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
     SCROLL_END_STATES.with(|states| {
         for state in states.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(&mut state.closure);
         }
     });
-}
-
-pub struct PerryRefreshTargetIvars {
-    scroll_handle: i64,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryRefreshTarget"]
-    #[ivars = PerryRefreshTargetIvars]
-    pub struct PerryRefreshTarget;
-
-    impl PerryRefreshTarget {
-        #[unsafe(method(handleRefresh:))]
-        fn handle_refresh(&self, _sender: &AnyObject) {
-            let handle = self.ivars().scroll_handle;
-            if let Some(callback) = REFRESH_CALLBACKS.with_borrow(|c| c.get(&handle).copied()) {
-                call_later("onRefresh", HeldCallback::new(callback), None);
-            }
-        }
-    }
-);
-
-impl PerryRefreshTarget {
-    fn new(scroll_handle: i64) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryRefreshTargetIvars { scroll_handle });
-        unsafe { msg_send![super(this), init] }
-    }
 }
 
 /// Create a UIScrollView. Returns widget handle.
@@ -184,23 +147,12 @@ pub fn set_offset(scroll_handle: i64, x: f64, y: f64) {
 pub fn set_refresh_control(scroll_handle: i64, callback: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
-            let target = PerryRefreshTarget::new(scroll_handle);
-            REFRESH_CALLBACKS.with_borrow_mut(|c| c.insert(scroll_handle, callback));
-
-            let sel = Sel::register(c"handleRefresh:");
-            let rc_cls = objc2::runtime::AnyClass::get(c"UIRefreshControl").unwrap();
-            let rc: Retained<AnyObject> = msg_send![rc_cls, new];
-            let _: () =
-                msg_send![&*rc, addTarget: &*target, action: sel, forControlEvents: 1u64 << 12]; // UIControlEventValueChanged
-            let _: () = msg_send![&*scroll_view, setRefreshControl: &*rc];
-
-            // A control does not retain its targets.
-            objc2::ffi::objc_setAssociatedObject(
-                Retained::as_ptr(&rc) as *mut AnyObject,
-                &REFRESH_TARGET_ASSOCIATION_KEY as *const u8 as *const std::ffi::c_void,
-                Retained::as_ptr(&target) as *mut AnyObject,
-                objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
-            );
+            let refresh: Retained<AnyObject> = msg_send![class!(UIRefreshControl), new];
+            let callback = HeldCallback::new(callback);
+            on_event(&refresh, event::VALUE_CHANGED, move |_| {
+                call_later("onRefresh", callback.clone(), None);
+            });
+            let _: () = msg_send![&*scroll_view, setRefreshControl: &*refresh];
         }
     }
 }
@@ -239,8 +191,6 @@ thread_local! {
 }
 
 static SCROLL_DELEGATE_ASSOCIATION_KEY: u8 = 0;
-static REFRESH_TARGET_ASSOCIATION_KEY: u8 = 0;
-
 fn begin_touch_scroll(handle: i64) {
     if handle != 0 {
         SCROLL_MUTATION_GATE.with(|gate| gate.borrow_mut().begin(handle));

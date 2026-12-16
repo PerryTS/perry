@@ -1,6 +1,8 @@
 //! How Apple backends call the callbacks of the program: a panic inside one ends in the crash
 //! log, because it cannot unwind through the frames of the system.
 
+pub mod action;
+
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 use std::ffi::c_void;
 use std::panic::AssertUnwindSafe;

@@ -1441,12 +1441,6 @@
       "why": "Pointer-motion deduplication cache stores native x/y coordinates; its f64 values are geometry scalars."
     },
     {
-      "file": "crates/perry-ui-macos/src/widgets/bottom_nav.rs",
-      "name": "TARGET_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/image_gallery.rs",
       "name": "OBSERVER_TO_HANDLE",
       "verdict": "not_a_gc_pointer",

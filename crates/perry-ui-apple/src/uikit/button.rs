@@ -1,65 +1,15 @@
+use crate::callbacks::action::{event, on_event};
 use crate::callbacks::{call_later, HeldCallback};
+use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
-use objc2_foundation::{NSObject, NSString};
+use objc2::runtime::AnyObject;
+use objc2_foundation::NSString;
 use objc2_ui_kit::{UIButton, UIView};
 use perry_ui::geisterhand::{self, Event, Widget};
-use std::cell::RefCell;
-use std::collections::HashMap;
 
 /// UIButtonTypeSystem on tvOS, where only a system button shows that it has the
 /// focus; UIButtonTypeCustom elsewhere.
 const BUTTON_TYPE: i64 = if cfg!(target_os = "tvos") { 1 } else { 0 };
-
-thread_local! {
-    static BUTTON_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-pub fn scan_button_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    BUTTON_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    TAP_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-pub struct PerryButtonTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryButtonTarget"]
-    #[ivars = PerryButtonTargetIvars]
-    pub struct PerryButtonTarget;
-
-    impl PerryButtonTarget {
-        #[unsafe(method(buttonPressed:))]
-        fn button_pressed(&self, _sender: &AnyObject) {
-            let key = self.ivars().callback_key.get();
-            BUTTON_CALLBACKS.with(|cbs| {
-                if let Some(&closure_f64) = cbs.borrow().get(&key) {
-                    call_later("button onPress", HeldCallback::new(closure_f64), None);
-                }
-            });
-        }
-    }
-);
-
-impl PerryButtonTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryButtonTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -115,19 +65,10 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
         let _: () = msg_send![&*button, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        let target = PerryButtonTarget::new();
-        let target_addr = Retained::as_ptr(&target) as usize;
-        target.ivars().callback_key.set(target_addr);
-
-        BUTTON_CALLBACKS.with(|cbs| {
-            cbs.borrow_mut().insert(target_addr, on_press);
+        let on_press_held = HeldCallback::new(on_press);
+        on_event(&button, event::TOUCH_UP_INSIDE, move |_| {
+            call_later("button onPress", on_press_held.clone(), None);
         });
-
-        let sel = Sel::register(c"buttonPressed:");
-        // addTarget:action:forControlEvents: UIControlEventTouchUpInside = 1 << 6 = 64
-        let _: () = msg_send![&*button, addTarget: &*target, action: sel, forControlEvents: 64u64];
-
-        std::mem::forget(target);
 
         let view: Retained<UIView> = Retained::cast_unchecked(button);
         let handle = super::register_widget(view);
@@ -344,79 +285,5 @@ pub fn set_content_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
             ];
             let _: () = msg_send![&*view, setTintColor: &*color];
         }
-    }
-}
-
-thread_local! {
-    static TAP_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-pub struct PerryTapTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryTapTarget"]
-    #[ivars = PerryTapTargetIvars]
-    pub struct PerryTapTarget;
-
-    impl PerryTapTarget {
-        #[unsafe(method(handleTap:))]
-        fn handle_tap(&self, _sender: &AnyObject) {
-            let key = self.ivars().callback_key.get();
-            TAP_CALLBACKS.with(|cbs| {
-                if let Some(&closure_f64) = cbs.borrow().get(&key) {
-                    call_later("onTap", HeldCallback::new(closure_f64), None);
-                }
-            });
-        }
-    }
-);
-
-impl PerryTapTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryTapTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-/// Attach a single-tap gesture recognizer to any widget view.
-pub fn set_on_tap(handle: i64, callback: f64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let target = PerryTapTarget::new();
-            let target_addr = Retained::as_ptr(&target) as usize;
-            target.ivars().callback_key.set(target_addr);
-
-            TAP_CALLBACKS.with(|cbs| {
-                cbs.borrow_mut().insert(target_addr, callback);
-            });
-
-            let sel = Sel::register(c"handleTap:");
-            let gr_cls = objc2::runtime::AnyClass::get(c"UITapGestureRecognizer").unwrap();
-            let recognizer: *mut AnyObject = msg_send![gr_cls, alloc];
-            let recognizer: *mut AnyObject = msg_send![
-                recognizer, initWithTarget: &*target, action: sel
-            ];
-            let _: () = msg_send![recognizer, setNumberOfTapsRequired: 1i64];
-            let _: () = msg_send![&*view, setUserInteractionEnabled: true];
-            let _: () = msg_send![&*view, addGestureRecognizer: recognizer];
-
-            std::mem::forget(target);
-        }
-        // Register with geisterhand so e2e harnesses can drive list rows
-        // and any other VStack/HStack/Text that uses widgetSetOnClick.
-        // Widget-type 9 = "clickable region", callback_kind 0 = CB_ON_CLICK
-        // so POST /click/<handle> dispatches this callback.
-        geisterhand::register(
-            handle,
-            Widget::Button,
-            Event::Click,
-            callback,
-            std::ptr::null(),
-        );
     }
 }

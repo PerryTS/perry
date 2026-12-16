@@ -1,8 +1,9 @@
+use crate::callbacks::action::{event, on_event};
 use crate::callbacks::{call_later, HeldCallback};
+use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2::runtime::AnyObject;
+use objc2_foundation::{MainThreadMarker, NSString};
 use objc2_ui_kit::UIView;
 use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
@@ -11,56 +12,6 @@ use std::collections::HashMap;
 thread_local! {
     static PICKER_ITEMS: RefCell<HashMap<i64, Vec<String>>> = RefCell::new(HashMap::new());
     static PICKER_SELECTED: RefCell<HashMap<i64, i64>> = RefCell::new(HashMap::new());
-    static PICKER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-pub fn scan_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PICKER_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-pub struct PerryPickerTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-    handle: std::cell::Cell<i64>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryPickerTarget"]
-    #[ivars = PerryPickerTargetIvars]
-    pub struct PerryPickerTarget;
-
-    impl PerryPickerTarget {
-        #[unsafe(method(segmentChanged:))]
-        fn segment_changed(&self, sender: &AnyObject) {
-            let key = self.ivars().callback_key.get();
-            let handle = self.ivars().handle.get();
-            PICKER_CALLBACKS.with(|cbs| {
-                if let Some(&closure_f64) = cbs.borrow().get(&key) {
-                    let index: i64 = unsafe { msg_send![sender, selectedSegmentIndex] };
-                    // Keep the cached selection in sync so get_selected() reflects
-                    // a user tap, not just programmatic set_selected().
-                    PICKER_SELECTED.with(|ps| {
-                        ps.borrow_mut().insert(handle, index);
-                    });
-                    call_later("picker onChange", HeldCallback::new(closure_f64), Some(index as f64));
-                }
-            });
-        }
-    }
-);
-
-impl PerryPickerTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryPickerTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-            handle: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -76,18 +27,12 @@ pub fn create(_label_ptr: *const u8, _on_change: f64, _style: i64) -> i64 {
         PICKER_ITEMS.with(|pi| pi.borrow_mut().insert(handle, Vec::new()));
         PICKER_SELECTED.with(|ps| ps.borrow_mut().insert(handle, 0));
 
-        // Wire the segmented control's valueChanged event to the onChange
-        // callback. Without this the picker is inert for real users — tapping a
-        // segment does nothing (#5201).
-        let target = PerryPickerTarget::new();
-        let target_addr = Retained::as_ptr(&target) as usize;
-        target.ivars().callback_key.set(target_addr);
-        target.ivars().handle.set(handle);
-        PICKER_CALLBACKS.with(|c| c.borrow_mut().insert(target_addr, _on_change));
-        let sel = Sel::register(c"segmentChanged:");
-        // UIControlEventValueChanged = 1 << 12 = 4096
-        let _: () = msg_send![&*view, addTarget: &*target, action: sel, forControlEvents: 4096u64];
-        std::mem::forget(target);
+        let changed = HeldCallback::new(_on_change);
+        on_event(&view, event::VALUE_CHANGED, move |segments| {
+            let index: i64 = unsafe { msg_send![segments, selectedSegmentIndex] };
+            PICKER_SELECTED.with(|ps| ps.borrow_mut().insert(handle, index));
+            call_later("picker onChange", changed.clone(), Some(index as f64));
+        });
 
         geisterhand::register(
             handle,

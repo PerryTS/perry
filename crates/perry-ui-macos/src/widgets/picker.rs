@@ -1,75 +1,10 @@
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
+use objc2::{msg_send, MainThreadOnly};
 use objc2_app_kit::{NSPopUpButton, NSView};
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSString};
 use perry_ui::geisterhand::{self, Event, Widget};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 
-thread_local! {
-    static PICKER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PICKER_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
-pub struct PerryPickerTargetIvars {
-    pub handle: std::cell::Cell<i64>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryPickerTarget"]
-    #[ivars = PerryPickerTargetIvars]
-    pub struct PerryPickerTarget;
-
-    impl PerryPickerTarget {
-        #[unsafe(method(selectionChanged:))]
-        fn selection_changed(&self, _sender: &AnyObject) {
-            let handle = self.ivars().handle.get();
-            let addr = self as *const Self as usize;
-            crate::catch_callback_panic("picker callback", std::panic::AssertUnwindSafe(|| {
-                // Copy the closure out and release the borrow before calling
-                // into JS: the callback may create another widget of this kind
-                // (which inserts into this map) or trigger a GC root scan
-                // (which borrows it mutably) — either panicked with
-                // "RefCell already borrowed" while the borrow was held.
-                let callback = PICKER_CALLBACKS.with(|cbs| cbs.borrow().get(&addr).copied());
-                if let Some(callback) = callback {
-                    if let Some(view) = super::get_widget(handle) {
-                        let index: i64 = unsafe { msg_send![&*view, indexOfSelectedItem] };
-                        let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-                        unsafe {
-                            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, index as f64);
-                        }
-                    }
-                }
-            }));
-        }
-    }
-);
-
-impl PerryPickerTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryPickerTargetIvars {
-            handle: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-/// Extract a &str from a *const StringHeader pointer.
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Create an NSPopUpButton (dropdown picker) with an onChange callback.
@@ -87,24 +22,14 @@ pub fn create(_label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
             ), pullsDown: false
         ];
 
-        let view: Retained<NSView> = Retained::cast_unchecked(popup);
-        let handle = super::register_widget(view);
-
-        // Set up target-action for selection changes
-        let target = PerryPickerTarget::new();
-        target.ivars().handle.set(handle);
-        let target_addr = Retained::as_ptr(&target) as usize;
-
-        PICKER_CALLBACKS.with(|cbs| {
-            cbs.borrow_mut().insert(target_addr, on_change);
+        let changed = HeldCallback::new(on_change);
+        on_action(&popup, move |popup| {
+            let index: i64 = unsafe { msg_send![popup, indexOfSelectedItem] };
+            changed.call("picker onChange", Some(index as f64));
         });
 
-        let popup_view = super::get_widget(handle).unwrap();
-        let sel = Sel::register(c"selectionChanged:");
-        let _: () = msg_send![&*popup_view, setTarget: &*target];
-        let _: () = msg_send![&*popup_view, setAction: sel];
-
-        std::mem::forget(target);
+        let view: Retained<NSView> = Retained::cast_unchecked(popup);
+        let handle = super::register_widget(view);
 
         geisterhand::register(
             handle,

@@ -14,14 +14,13 @@
 //! UILongPressGestureRecognizer `minimumPressDuration` (ms → seconds);
 //! 0 → 0.5s default.
 
-use objc2::msg_send;
+use crate::callbacks::action::on_gesture;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, AnyThread, DefinedClass};
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::NSObject;
 use objc2_ui_kit::UIView;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::uikit::get_widget;
@@ -69,19 +68,18 @@ pub fn set_rich_tooltip(widget_handle: i64, content_handle: i64, hover_delay_ms:
 }
 
 unsafe fn install_long_press(widget_handle: i64, view: &UIView, min_press_secs: f64) {
-    let target = PerryRichTooltipTarget::new(widget_handle);
-    let target_obj: &AnyObject = &*target;
-    let gr_cls = AnyClass::get(c"UILongPressGestureRecognizer").unwrap();
-    let alloc: *mut AnyObject = msg_send![gr_cls, alloc];
-    let sel = Sel::register(c"handleLongPress:");
-    let recognizer: *mut AnyObject = msg_send![alloc, initWithTarget: target_obj, action: sel];
-    let _: () = msg_send![recognizer, setMinimumPressDuration: min_press_secs];
-    let _: () = msg_send![view, addGestureRecognizer: recognizer];
-
-    // Leak the target — long-press lives as long as the trigger widget,
-    // which is the whole-session lifetime in practice. Matches the
-    // macOS leak strategy for `PerryHoverTooltipTarget`.
-    std::mem::forget(target);
+    let recognizer: Retained<AnyObject> = msg_send![class!(UILongPressGestureRecognizer), new];
+    on_gesture(&recognizer, move |recognizer| {
+        // UIGestureRecognizerState: began = 1, ended = 3, cancelled = 4.
+        let state: i64 = unsafe { msg_send![recognizer, state] };
+        match state {
+            1 => present_overlay(widget_handle),
+            3 | 4 => dismiss_overlay(widget_handle),
+            _ => {}
+        }
+    });
+    let _: () = msg_send![&*recognizer, setMinimumPressDuration: min_press_secs];
+    let _: () = msg_send![view, addGestureRecognizer: &*recognizer];
 }
 
 fn present_overlay(widget_handle: i64) {
@@ -223,21 +221,14 @@ fn present_overlay(widget_handle: i64) {
 
         // Tap-outside-to-dismiss: a UITapGestureRecognizer on the
         // backdrop that ignores taps falling on the card.
-        let dismiss_target = PerryRichTooltipTarget::new(widget_handle);
-        let gr_cls = AnyClass::get(c"UITapGestureRecognizer").unwrap();
-        let alloc: *mut AnyObject = msg_send![gr_cls, alloc];
-        let sel = Sel::register(c"handleDismissTap:");
-        let dismiss_obj: &AnyObject = &*dismiss_target;
-        let recognizer: *mut AnyObject = msg_send![alloc, initWithTarget: dismiss_obj, action: sel];
-        let _: () = msg_send![&*backdrop, addGestureRecognizer: recognizer];
-        let recognizer_retained: Retained<AnyObject> =
-            Retained::retain(recognizer).expect("tap recognizer retain");
-        std::mem::forget(dismiss_target);
+        let recognizer: Retained<AnyObject> = msg_send![class!(UITapGestureRecognizer), new];
+        on_gesture(&recognizer, move |_| dismiss_overlay(widget_handle));
+        let _: () = msg_send![&*backdrop, addGestureRecognizer: &*recognizer];
 
         BINDINGS.with(|b| {
             if let Some(binding) = b.borrow_mut().get_mut(&widget_handle) {
                 binding.active_overlay = Some(backdrop);
-                binding.dismiss_recognizer = Some(recognizer_retained);
+                binding.dismiss_recognizer = Some(recognizer);
             }
         });
     }
@@ -322,52 +313,4 @@ unsafe fn find_key_window() -> *mut AnyObject {
         }
     }
     std::ptr::null_mut()
-}
-
-// ===========================================================================
-// NSObject target — owner of the long-press gesture recognizer and the
-// tap-outside-to-dismiss recognizer.
-// ===========================================================================
-
-pub struct PerryRichTooltipIvars {
-    widget_handle: Cell<i64>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryRichTooltipTargetIOS"]
-    #[ivars = PerryRichTooltipIvars]
-    pub struct PerryRichTooltipTarget;
-
-    impl PerryRichTooltipTarget {
-        #[unsafe(method(handleLongPress:))]
-        fn handle_long_press(&self, gr: &AnyObject) {
-            unsafe {
-                // UIGestureRecognizerState.began = 1, .changed = 2,
-                // .ended = 3, .cancelled = 4. Present on .began;
-                // dismiss on .ended/.cancelled.
-                let state: i64 = msg_send![gr, state];
-                let h = self.ivars().widget_handle.get();
-                match state {
-                    1 => present_overlay(h),
-                    3 | 4 => dismiss_overlay(h),
-                    _ => {}
-                }
-            }
-        }
-
-        #[unsafe(method(handleDismissTap:))]
-        fn handle_dismiss_tap(&self, _gr: &AnyObject) {
-            dismiss_overlay(self.ivars().widget_handle.get());
-        }
-    }
-);
-
-impl PerryRichTooltipTarget {
-    fn new(widget_handle: i64) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryRichTooltipIvars {
-            widget_handle: Cell::new(widget_handle),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
 }

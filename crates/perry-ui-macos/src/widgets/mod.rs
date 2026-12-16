@@ -50,14 +50,15 @@ mod stack_tests;
 mod webview_tests;
 
 use crate::srgb;
+use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::{NSStackView, NSStackViewGravity, NSView};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
 use perry_ui::geisterhand::{self, Event, Frame, Widget};
+use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 use std::cell::RefCell;
 
 thread_local! {
@@ -208,8 +209,6 @@ fn release_widget(handle: i64) {
         return;
     };
     cleanup_widget_maps(&[handle]);
-    HOVER_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
-    DOUBLE_CLICK_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
     let _ = Retained::autorelease_ptr(view);
 }
 
@@ -1028,11 +1027,6 @@ pub fn match_parent_width(child_handle: i64) {
 // Cross-cutting: Enabled, Hover, DoubleClick, Animations, Tooltip, ControlSize
 // =============================================================================
 
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 /// Set the enabled state of any NSControl-based widget.
 pub fn set_enabled(handle: i64, enabled: bool) {
     if let Some(view) = get_widget(handle) {
@@ -1097,32 +1091,6 @@ pub fn animate_position(handle: i64, dx: f64, dy: f64, duration_secs: f64) {
     }
 }
 
-use std::collections::HashMap;
-
-thread_local! {
-    static HOVER_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static DOUBLE_CLICK_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static CLICK_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_widgets_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    HOVER_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    DOUBLE_CLICK_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    CLICK_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
 /// Set an on-hover callback for a widget. As of issue #1868 the
 /// callback receives `(isHovering: boolean)` — fires `true` on enter
 /// and `false` on leave through the same closure. Implementation lives
@@ -1132,10 +1100,6 @@ pub(crate) fn scan_macos_widgets_gc_roots(visitor: &mut perry_ffi::GcRootVisitor
 /// tracking area's owner was the widget's stock `NSView`, which has no
 /// `mouseEntered:` override) so this is also the bug-fix.
 pub fn set_on_hover(handle: i64, callback: f64) {
-    HOVER_CALLBACKS.with(|cbs| {
-        cbs.borrow_mut().insert(handle, callback);
-    });
-
     geisterhand::register(
         handle,
         Widget::Button,
@@ -1149,10 +1113,7 @@ pub fn set_on_hover(handle: i64, callback: f64) {
 
 /// Set a double-click handler for a widget.
 pub fn set_on_double_click(handle: i64, callback: f64) {
-    DOUBLE_CLICK_CALLBACKS.with(|cbs| {
-        cbs.borrow_mut().insert(handle, callback);
-    });
-
+    set_on_clicks(handle, 2, "onDoubleClick", callback);
     geisterhand::register(
         handle,
         Widget::Button,
@@ -1160,95 +1121,31 @@ pub fn set_on_double_click(handle: i64, callback: f64) {
         callback,
         std::ptr::null(),
     );
-
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let gr_cls = AnyClass::get(c"NSClickGestureRecognizer").unwrap();
-            let recognizer: *mut AnyObject = objc2::msg_send![gr_cls, alloc];
-            let recognizer: *mut AnyObject = objc2::msg_send![recognizer, init];
-            let _: () = objc2::msg_send![recognizer, setNumberOfClicksRequired: 2i64];
-            let _: () = objc2::msg_send![&*view, addGestureRecognizer: recognizer];
-        }
-    }
-}
-
-// =============================================================================
-// Single-click handler for any widget
-// =============================================================================
-
-/// Internal state for click gesture target
-pub struct PerryClickTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-objc2::define_class!(
-    #[unsafe(super(objc2_foundation::NSObject))]
-    #[name = "PerryClickTarget"]
-    #[ivars = PerryClickTargetIvars]
-    pub struct PerryClickTarget;
-
-    impl PerryClickTarget {
-        #[unsafe(method(handleClick:))]
-        fn handle_click(&self, _sender: &AnyObject) {
-            crate::catch_callback_panic("click callback", std::panic::AssertUnwindSafe(|| {
-                let key = self.ivars().callback_key.get();
-                let closure_f64 = CLICK_CALLBACKS.with(|cbs| {
-                    cbs.borrow().get(&key).copied()
-                });
-                if let Some(closure_f64) = closure_f64 {
-                    let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-                    unsafe {
-                        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-                    }
-                }
-            }));
-        }
-    }
-);
-
-impl PerryClickTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryClickTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { objc2::msg_send![super(this), init] }
-    }
 }
 
 /// Set a single-click handler for any widget.
 pub fn set_on_click(handle: i64, callback: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            // Create target object for the gesture recognizer
-            let target = PerryClickTarget::new();
-            let target_addr = Retained::as_ptr(&target) as usize;
-            target.ivars().callback_key.set(target_addr);
+    set_on_clicks(handle, 1, "onClick", callback);
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::Click,
+        callback,
+        std::ptr::null(),
+    );
+}
 
-            // Store callback keyed by target address
-            CLICK_CALLBACKS.with(|cbs| {
-                cbs.borrow_mut().insert(target_addr, callback);
-            });
-
-            // Create NSClickGestureRecognizer with target-action
-            let sel = objc2::runtime::Sel::register(c"handleClick:");
-            let gr_cls = AnyClass::get(c"NSClickGestureRecognizer").unwrap();
-            let recognizer: *mut AnyObject = objc2::msg_send![gr_cls, alloc];
-            let recognizer: *mut AnyObject = objc2::msg_send![
-                recognizer, initWithTarget: &*target, action: sel
-            ];
-            let _: () = objc2::msg_send![recognizer, setNumberOfClicksRequired: 1i64];
-            let _: () = objc2::msg_send![&*view, addGestureRecognizer: recognizer];
-
-            // Leak target to keep it alive
-            std::mem::forget(target);
-
-            geisterhand::register(
-                handle,
-                Widget::Button,
-                Event::Click,
-                callback,
-                std::ptr::null(),
-            );
-        }
+/// Call `callback` each time the user clicks the widget `count` times in a row.
+fn set_on_clicks(handle: i64, count: isize, label: &'static str, callback: f64) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    let callback = HeldCallback::new(callback);
+    unsafe {
+        let recognizer: Retained<AnyObject> =
+            objc2::msg_send![objc2::class!(NSClickGestureRecognizer), new];
+        let _: () = objc2::msg_send![&*recognizer, setNumberOfClicksRequired: count];
+        on_action(&recognizer, move |_| callback.call(label, None));
+        let _: () = objc2::msg_send![&*view, addGestureRecognizer: &*recognizer];
     }
 }
