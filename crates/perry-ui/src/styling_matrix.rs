@@ -612,7 +612,8 @@ pub mod drift {
                         "unsupported/notifications.rs".into()
                     }
                     Some(group) => format!("unsupported/{group}.rs"),
-                    None => "reactive/exports.rs".into(),
+                    None if name == "state_bindings" => "reactive/exports.rs".into(),
+                    None => format!("exports/{name}.rs"),
                 });
             }
         }

@@ -6,7 +6,6 @@
 
 pub mod app_window;
 pub mod bottom_nav_scroll;
-pub mod canvas;
 pub mod chart_cal_table_tree_combo_picker;
 pub mod clipboard_dialog_events;
 pub mod image_sheet_toolbar;
@@ -16,6 +15,7 @@ pub mod menu_tray;
 pub mod nav_rich_pdf_map_palette;
 pub mod platform_audio_camera_toast;
 pub mod scrollview_styling;
+pub mod shared;
 pub mod stubs_webview_attrtext_screenshot;
 pub mod system_weather;
 pub mod text_button;

@@ -1,15 +1,5 @@
 use crate::*;
 
-// =============================================================================
-// Phase A.4: Focus & Scroll-To
-// =============================================================================
-
-/// Focus a TextField (make it the first responder).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_focus(handle: i64) {
-    widgets::textfield::focus(handle);
-}
-
 // The input type selects a browser keyboard (web only); a native field keeps its own.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_input_type(_handle: i64, _input_type: i64) {}
@@ -36,21 +26,11 @@ pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, _x: f64, y: 
     widgets::scrollview::set_offset(scroll_handle, y);
 }
 
-/// Get the vertical scroll offset.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
-    widgets::scrollview::get_offset(scroll_handle)
-}
-
 /// Set the vertical scroll offset.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y: f64) {
     widgets::scrollview::set_offset(scroll_handle, y);
 }
-
-// =============================================================================
-// Phase A.5: Context Menus, File Dialog & Window Sizing
-// =============================================================================
 
 /// Create a context menu. Returns menu handle.
 #[unsafe(no_mangle)]
@@ -140,10 +120,6 @@ pub extern "C" fn perry_ui_menubar_attach(bar_handle: i64) {
     menu::menubar_attach(bar_handle);
 }
 
-// =============================================================================
-// Tray icon (issue #490)
-// =============================================================================
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_create(icon_path_ptr: i64) -> i64 {
     tray::create(icon_path_ptr as *const u8)
@@ -173,10 +149,6 @@ pub extern "C" fn perry_ui_tray_on_click(tray_handle: i64, callback: f64) {
 pub extern "C" fn perry_ui_tray_destroy(tray_handle: i64) {
     tray::destroy(tray_handle);
 }
-
-// =============================================================================
-// Keyboard events (issue #1864) — widget-level onKeyDown / onKeyUp + focus
-// =============================================================================
 
 /// Subscribe to physical key-down events on a widget. Fires only while the
 /// widget owns logical focus (`perry_ui_focus_widget`). For app-level capture
@@ -277,12 +249,6 @@ pub extern "C" fn perry_ui_app_set_max_size(app_handle: i64, w: f64, h: f64) {
     app::set_max_size(app_handle, w, h);
 }
 
-/// Set the text value of an editable TextField.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_string(handle: i64, text_ptr: i64) {
-    widgets::textfield::set_string_value(handle, text_ptr as *const u8);
-}
-
 /// Get the current text content of a TextField.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
@@ -309,32 +275,6 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(handle: i64, next_handle: i64) {
     widgets::textfield::set_next_key_view(handle, next_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_borderless(handle: i64, borderless: f64) {
-    widgets::textfield::set_borderless(handle, borderless);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_background_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::textfield::set_background_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_font_size(handle: i64, size: f64) {
-    widgets::textfield::set_font_size(handle, size);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::textfield::set_text_color(handle, r, g, b, a);
 }
 
 // --- TextArea (multi-line editor) ---

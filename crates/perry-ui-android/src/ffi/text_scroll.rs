@@ -1,20 +1,9 @@
-//! Text mutation / layout insets / ScrollView / Clipboard / Keyboard
-//! shortcuts / text & button styling / focus & scroll-to. Originally
-//! `lib.rs` lines 402-682 ("Phase A.1" – "Phase A.4" sections).
+//! Text styling, insets, scrolling, the clipboard and the keyboard.
 
 use crate::{app, catch_panic_void, clipboard, widgets};
 
 unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
-}
-
-// =============================================================================
-// Phase A.1: Text Mutation & Layout Control
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_string(handle: i64, text_ptr: i64) {
-    widgets::text::set_string(handle, text_ptr as *const u8);
 }
 
 #[unsafe(no_mangle)]
@@ -38,10 +27,6 @@ pub extern "C" fn perry_ui_hstack_create_with_insets(
 ) -> i64 {
     widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
 }
-
-// =============================================================================
-// Phase A.2: ScrollView, Clipboard & Keyboard Shortcuts
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_create() -> i64 {
@@ -142,36 +127,6 @@ pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
     0
 }
 
-// =============================================================================
-// Phase A.3: Text Styling & Button Styling
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::text::set_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_font_size(handle: i64, size: f64) {
-    widgets::text::set_font_size(handle, size);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_font_weight(handle: i64, size: f64, weight: f64) {
-    widgets::text::set_font_weight(handle, size, weight);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_selectable(handle: i64, selectable: f64) {
-    widgets::text::set_selectable(handle, selectable != 0.0);
-}
-
-/// Text decoration (issue #185 Phase B). 0=none, 1=underline, 2=strikethrough.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_decoration(handle: i64, decoration: i64) {
-    widgets::text::set_decoration(handle, decoration);
-}
-
 /// Issue #707 — cap visible lines on a Text widget (TextView.setMaxLines).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
@@ -197,26 +152,7 @@ pub extern "C" fn perry_ui_text_set_text_alignment(handle: i64, alignment: i64) 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_bordered(handle: i64, bordered: f64) {
-    widgets::button::set_bordered(handle, bordered != 0.0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_title(handle: i64, title_ptr: i64) {
-    widgets::button::set_title(handle, title_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_font_family(_handle: i64, _family_ptr: i64) {}
-
-// =============================================================================
-// Phase A.4: Focus & Scroll-To
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_focus(handle: i64) {
-    widgets::textfield::focus(handle);
-}
 
 // The input type selects a browser keyboard (web only); a native field keeps its own.
 #[unsafe(no_mangle)]

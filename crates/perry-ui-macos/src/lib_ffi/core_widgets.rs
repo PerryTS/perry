@@ -1,10 +1,6 @@
 use crate::ffi::js_string_from_bytes;
 use crate::*;
 
-// =============================================================================
-// FFI exports — these are the functions called from codegen-generated code
-// =============================================================================
-
 /// Create an app. title_ptr=raw string, width/height as f64.
 /// Returns app handle (i64).
 #[unsafe(no_mangle)]
@@ -175,17 +171,6 @@ pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
     widgets::set_on_click(handle, open);
     handle
 }
-/// The router follows the browser's location and history, which exist on the web target
-/// only: here navigation does nothing, no change is ever reported, and the path is "".
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_navigate(_path_ptr: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_on_change(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_current_path() -> i64 {
-    perry_ffi::alloc_string("").as_raw() as i64
-}
-
 /// Create a VStack container. spacing = f64. Returns widget handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
@@ -232,18 +217,6 @@ pub extern "C" fn perry_ui_widget_reorder_child(
     widgets::reorder_child(parent_handle, from_index as i64, to_index as i64);
 }
 
-/// Create a Spacer (flexible space). Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_spacer_create() -> i64 {
-    widgets::spacer::create()
-}
-
-/// Create a Divider (horizontal separator). Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_divider_create() -> i64 {
-    widgets::divider::create()
-}
-
 /// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
 /// headers (ad unit id + size key). On macOS this is a layout-only
 /// placeholder — Google Mobile Ads ships no macOS SDK — sized to match
@@ -253,41 +226,12 @@ pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i
     widgets::adbanner::create(unit_id_ptr as *const u8, size_ptr as *const u8)
 }
 
-/// Create an editable TextField. placeholder_ptr = string, on_change = NaN-boxed closure.
-/// Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_create(placeholder_ptr: i64, on_change: f64) -> i64 {
-    widgets::textfield::create(placeholder_ptr as *const u8, on_change)
-}
-
-/// Create a Toggle (switch + label). label_ptr = string, on_change = NaN-boxed closure.
-/// Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 {
-    widgets::toggle::create(label_ptr as *const u8, on_change)
-}
-
 /// Set an existing Toggle's on/off state (issue #5076). `on` is 0 for
 /// off, non-zero for on.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
     widgets::toggle::set_state(handle, on);
 }
-
-/// Create a Slider. min/max are f64, on_change = NaN-boxed closure.
-/// Returns widget handle. Initial value defaults to `min` (the TS
-/// surface `Slider(min, max, onChange)` doesn't expose `initial`, and
-/// codegen emits a 3-arg call — the prior 4-arg FFI relied on
-/// undefined register state for the missing arg, silently NaN on
-/// some calling conventions).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, on_change: f64) -> i64 {
-    widgets::slider::create(min, max, min, on_change)
-}
-
-// =============================================================================
-// Phase 4: Advanced Reactive UI
-// =============================================================================
 
 /// Set the hidden state of a widget. hidden: 0=visible, 1=hidden.
 #[unsafe(no_mangle)]
@@ -324,16 +268,6 @@ pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
     widgets::clear_children(handle);
 }
 
-// =============================================================================
-// Phase A.1: Text Mutation & Layout Control
-// =============================================================================
-
-/// Set the text content of a Text widget (NSTextField label).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_string(handle: i64, text_ptr: i64) {
-    widgets::text::set_string(handle, text_ptr as *const u8);
-}
-
 /// Create a VStack with custom edge insets.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create_with_insets(
@@ -356,22 +290,6 @@ pub extern "C" fn perry_ui_hstack_create_with_insets(
     right: f64,
 ) -> i64 {
     widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-// =============================================================================
-// Phase A.2: ScrollView, Clipboard & Keyboard Shortcuts
-// =============================================================================
-
-/// Create a ScrollView. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_create() -> i64 {
-    widgets::scrollview::create()
-}
-
-/// Set the content child of a ScrollView.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_child(scroll_handle: i64, child_handle: i64) {
-    widgets::scrollview::set_child(scroll_handle, child_handle);
 }
 
 /// Read text from the system clipboard. Returns NaN-boxed string.
@@ -398,28 +316,6 @@ pub extern "C" fn perry_ui_register_global_hotkey(key_ptr: i64, modifiers: f64, 
     app::register_global_hotkey(key_ptr as *const u8, modifiers, callback);
 }
 
-// =============================================================================
-// Phase A.3: Text Styling & Button Styling
-// =============================================================================
-
-/// Set the text color of a Text widget (RGBA 0.0-1.0).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::text::set_color(handle, r, g, b, a);
-}
-
-/// Set the font size of a Text widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_font_size(handle: i64, size: f64) {
-    widgets::text::set_font_size(handle, size);
-}
-
-/// Set the font weight of a Text widget (size + weight).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_font_weight(handle: i64, size: f64, weight: f64) {
-    widgets::text::set_font_weight(handle, size, weight);
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_letter_spacing(handle: i64, points: f64) {
     widgets::text::set_letter_spacing(handle, points);
@@ -434,19 +330,6 @@ pub extern "C" fn perry_ui_text_set_line_height(handle: i64, multiple: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_wraps(handle: i64, max_width: f64) {
     widgets::text::set_wraps(handle, max_width);
-}
-
-/// Set text decoration on a Text widget (issue #185 Phase B).
-/// `decoration`: 0=none, 1=underline, 2=strikethrough.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_decoration(handle: i64, decoration: i64) {
-    widgets::text::set_decoration(handle, decoration);
-}
-
-/// Set whether a Text widget is selectable.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_selectable(handle: i64, selectable: f64) {
-    widgets::text::set_selectable(handle, selectable != 0.0);
 }
 
 /// Issue #707 — cap visible lines on a Text widget. `lines = 0` is unlimited.
@@ -516,18 +399,6 @@ pub extern "C" fn perry_ui_widget_match_parent_height(handle: i64) {
     widgets::match_parent_height(handle);
 }
 
-/// Set whether a Button has a border.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_bordered(handle: i64, bordered: f64) {
-    widgets::button::set_bordered(handle, bordered != 0.0);
-}
-
-/// Set the title of a Button.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_title(handle: i64, title_ptr: i64) {
-    widgets::button::set_title(handle, title_ptr as *const u8);
-}
-
 /// Set an SF Symbol image on a Button.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_image(handle: i64, name_ptr: i64, point_size: f64) {
@@ -544,12 +415,6 @@ pub extern "C" fn perry_ui_button_set_content_tint_color(
     a: f64,
 ) {
     widgets::button::set_content_tint_color(handle, r, g, b, a);
-}
-
-/// Set the image position of a Button (0=NoImage, 1=ImageOnly, 2=Left, 7=Leading).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_image_position(handle: i64, position: i64) {
-    widgets::button::set_image_position(handle, position);
 }
 
 /// Opt in to desktop window frame persistence with an application-local key.

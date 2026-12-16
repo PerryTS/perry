@@ -1,4 +1,5 @@
-// FFI: widget create/factory functions.
+//! Widget constructors.
+
 use crate::{app, widgets};
 
 /// Create a Text label.
@@ -41,17 +42,6 @@ pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
     crate::pointer::set_on_click(handle, open);
     handle
 }
-/// The router follows the browser's location and history, which exist on the web target
-/// only: here navigation does nothing, no change is ever reported, and the path is "".
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_navigate(_path_ptr: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_on_change(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_current_path() -> i64 {
-    perry_ffi::alloc_string("").as_raw() as i64
-}
-
 /// Create a VStack container (spacing DPI-scaled).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
@@ -62,55 +52,6 @@ pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
     widgets::hstack::create(spacing * app::get_dpi_scale())
-}
-
-/// Create a Spacer.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_spacer_create() -> i64 {
-    widgets::spacer::create()
-}
-
-/// Create a Divider.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_divider_create() -> i64 {
-    widgets::divider::create()
-}
-
-/// Create a TextField.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_create(placeholder_ptr: i64, on_change: f64) -> i64 {
-    widgets::textfield::create(placeholder_ptr as *const u8, on_change)
-}
-
-/// Create a SecureField (password entry).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_securefield_create(placeholder_ptr: i64, on_change: f64) -> i64 {
-    widgets::securefield::create(placeholder_ptr as *const u8, on_change)
-}
-
-/// Create a Toggle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 {
-    widgets::toggle::create(label_ptr as *const u8, on_change)
-}
-
-/// Create a Slider.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, on_change: f64) -> i64 {
-    // Codegen emits 3-arg `Slider(min, max, onChange)`; default initial=min.
-    widgets::slider::create(min, max, min, on_change)
-}
-
-/// Create a ScrollView.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_create() -> i64 {
-    widgets::scrollview::create()
-}
-
-/// Create a Canvas.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_canvas_create(width: f64, height: f64) -> i64 {
-    widgets::canvas::create(width, height)
 }
 
 /// Create a BloomView render-surface host (issue #2395). Returns a widget
@@ -132,25 +73,6 @@ pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_form_create() -> i64 {
     widgets::form::create()
-}
-
-/// Create a Section with title.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_section_create(title_ptr: i64) -> i64 {
-    widgets::form::section_create(title_ptr as *const u8)
-}
-
-/// The collapsible `<details>` exists on the web target only; here a Disclosure is a
-/// Section, always expanded.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_disclosure_create(title_ptr: i64) -> i64 {
-    perry_ui_section_create(title_ptr)
-}
-
-/// Create a ZStack (overlay container).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_zstack_create() -> i64 {
-    widgets::zstack::create()
 }
 
 /// Create a LazyVStack.
@@ -194,22 +116,6 @@ pub extern "C" fn perry_ui_table_set_on_row_select(handle: i64, callback: f64) {
 pub extern "C" fn perry_ui_table_get_selected_row(handle: i64) -> i64 {
     widgets::table::get_selected_row(handle)
 }
-
-/// Create a ProgressView.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_progressview_create() -> i64 {
-    widgets::progressview::create()
-}
-
-/// Set progress value (0.0-1.0, negative = indeterminate).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_progressview_set_value(handle: i64, value: f64) {
-    widgets::progressview::set_value(handle, value);
-}
-
-// =============================================================================
-// Layout — VStack/HStack with insets
-// =============================================================================
 
 /// Create a VStack with custom insets (DPI-scaled).
 #[unsafe(no_mangle)]

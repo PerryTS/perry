@@ -11,7 +11,6 @@ mod location_and_photos;
 mod network;
 mod notifications;
 
-pub use deep_links::launch_url;
 pub use location_and_photos::{no_images, refuse};
 pub use network::assume_connected;
 

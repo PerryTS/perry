@@ -1,13 +1,6 @@
-//! TabBar, button extras, scrollview refresh, layout sizing helpers,
-//! stack alignment/distribution, text wrapping, textfield get/submit,
-//! textarea, QR code, app-icon no-ops. Originally `lib.rs` lines
-//! 1716-2064.
+//! The tab bar, layout sizes, text areas and QR codes.
 
 use crate::{catch_panic, catch_panic_void, jni_bridge, widgets};
-
-// =============================================================================
-// TabBar
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_create(on_select: f64) -> i64 {
@@ -30,10 +23,6 @@ pub extern "C" fn perry_ui_tabbar_set_selected(tabbar_handle: i64, index: i64) {
     });
 }
 
-// =============================================================================
-// Additional widget functions
-// =============================================================================
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     catch_panic_void("perry_ui_button_set_text_color", || {
@@ -46,11 +35,6 @@ pub extern "C" fn perry_ui_button_set_image(handle: i64, name_ptr: i64, _point_s
     catch_panic_void("perry_ui_button_set_image", || {
         widgets::button::set_image(handle, name_ptr as *const u8)
     });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_image_position(handle: i64, position: i64) {
-    widgets::button::set_image_position(handle, position);
 }
 
 #[unsafe(no_mangle)]
@@ -93,10 +77,6 @@ pub extern "C" fn perry_ui_widget_set_hugging(handle: i64, priority: f64) {
         widgets::set_hugging(handle, priority)
     });
 }
-
-// =============================================================================
-// Layout functions (parity with iOS)
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
@@ -212,20 +192,12 @@ pub extern "C" fn perry_ui_stack_set_alignment(handle: i64, alignment: f64) {
     }
 }
 
-// =============================================================================
-// Text wrapping (parity with iOS)
-// =============================================================================
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_wraps(handle: i64, max_width: f64) {
     catch_panic_void("perry_ui_text_set_wraps", || {
         widgets::text::set_wraps(handle, max_width)
     });
 }
-
-// =============================================================================
-// TextField get/submit (parity with iOS)
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
@@ -238,10 +210,6 @@ pub extern "C" fn perry_ui_textfield_set_on_submit(handle: i64, on_submit: f64) 
         widgets::textfield::set_on_submit(handle, on_submit)
     });
 }
-
-// =============================================================================
-// TextArea (multi-line EditText)
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textarea_create(placeholder_ptr: i64, on_change: f64) -> i64 {
@@ -262,10 +230,6 @@ pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
     widgets::textfield::get_string_value(handle) as usize as i64
 }
 
-// =============================================================================
-// QR Code (parity with iOS)
-// =============================================================================
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_qrcode_create(data_ptr: i64, size: f64) -> i64 {
     catch_panic("perry_ui_qrcode_create", || {
@@ -279,10 +243,6 @@ pub extern "C" fn perry_ui_qrcode_set_data(handle: i64, data_ptr: i64) {
         widgets::qrcode::set_data(handle, data_ptr as *const u8)
     });
 }
-
-// =============================================================================
-// App icon (no-op on Android — icons are set via AndroidManifest.xml)
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_icon(_path_ptr: i64) {}
