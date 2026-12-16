@@ -490,6 +490,7 @@ pub(in crate::builtins) fn function_method(
         Some("apply") if apply_positional(m, t, &c).is_some() => {
             let (a, n) = apply_positional(m, t, &c).expect("guard");
             fp_made_call(m, call, t, crate::summary::MK_FN_APPLY, n + 1, |m| {
+                string_methods::read_prim(m, a, "length", "apply argument list length");
                 let this = match c.arg(0) {
                     Some(&n) => ThisArg::Node(n),
                     None => ThisArg::Undef,
@@ -530,6 +531,9 @@ pub(in crate::builtins) fn function_method(
         }
         Some("apply") => {
             fp_made_call(m, call, t, crate::summary::MK_FN_APPLY, 0, |m| {
+                if let Some(&list) = c.arg(1) {
+                    string_methods::read_prim(m, list, "length", "apply argument list length");
+                }
                 let this = match c.arg(0) {
                     Some(&n) => ThisArg::Node(n),
                     None => ThisArg::Undef,
