@@ -1,79 +1,19 @@
+use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::{
     NSLayoutAttribute, NSStackView, NSSwitch, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSString};
 use perry_ui::geisterhand::{self, Event, Widget};
+use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 thread_local! {
-    /// Map from target object address to closure pointer (f64 NaN-boxed)
-    static TOGGLE_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
     /// Map from toggle widget handle -> NSSwitch view for two-way binding
     static TOGGLE_SWITCHES: RefCell<HashMap<i64, Retained<NSView>>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_macos_toggle_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TOGGLE_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
-pub struct PerryToggleTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryToggleTarget"]
-    #[ivars = PerryToggleTargetIvars]
-    pub struct PerryToggleTarget;
-
-    impl PerryToggleTarget {
-        #[unsafe(method(toggleChanged:))]
-        fn toggle_changed(&self, sender: &AnyObject) {
-            let key = self.ivars().callback_key.get();
-            crate::catch_callback_panic("toggle callback", std::panic::AssertUnwindSafe(|| {
-                // Copy the closure out and release the borrow before calling
-                // into JS: the callback may create another widget of this kind
-                // (which inserts into this map) or trigger a GC root scan
-                // (which borrows it mutably) — either panicked with
-                // "RefCell already borrowed" while the borrow was held.
-                let callback = TOGGLE_CALLBACKS.with(|cbs| cbs.borrow().get(&key).copied());
-                if let Some(closure_f64) = callback {
-                    let state: i64 = unsafe { msg_send![sender, state] };
-                    let value = perry_ui::js::boolean(state != 0);
-
-                    let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-                    unsafe {
-                        js_closure_call1(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED, value);
-                    }
-                }
-            }));
-        }
-    }
-);
-
-impl PerryToggleTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryToggleTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-/// Extract a &str from a *const StringHeader pointer.
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Set the on/off state of an existing toggle widget.
@@ -110,20 +50,11 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
         // Create NSSwitch
         let switch = NSSwitch::new(mtm);
 
-        // Create target for action callback
-        let target = PerryToggleTarget::new();
-        let target_addr = Retained::as_ptr(&target) as usize;
-        target.ivars().callback_key.set(target_addr);
-
-        TOGGLE_CALLBACKS.with(|cbs| {
-            cbs.borrow_mut().insert(target_addr, on_change);
+        let changed = HeldCallback::new(on_change);
+        on_action(&switch, move |switch| {
+            let state: i64 = unsafe { msg_send![switch, state] };
+            changed.call("toggle onChange", Some(perry_ui::js::boolean(state != 0)));
         });
-
-        let sel = Sel::register(c"toggleChanged:");
-        switch.setTarget(Some(&target));
-        switch.setAction(Some(sel));
-
-        std::mem::forget(target);
 
         // Create HStack containing label + switch
         let stack = NSStackView::new(mtm);

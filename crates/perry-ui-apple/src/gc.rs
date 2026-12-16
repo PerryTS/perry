@@ -19,7 +19,6 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::widgets::scan_gc_roots(visitor);
     #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
     {
-        crate::app::scan_gc_roots(visitor);
         crate::input::scan_gc_roots(visitor);
         crate::uikit::scan_gc_roots(visitor);
     }

@@ -1,16 +1,10 @@
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, AnyThread, DefinedClass};
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 use std::cell::RefCell;
-use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -23,65 +17,11 @@ struct ToolbarItem {
     identifier: String,
     label: String,
     icon: String,
-    callback: f64,
+    callback: HeldCallback,
 }
 
 thread_local! {
     static TOOLBARS: RefCell<Vec<ToolbarEntry>> = const { RefCell::new(Vec::new()) };
-    static TOOLBAR_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_toolbar_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TOOLBARS.with(|toolbars| {
-        for toolbar in toolbars.borrow_mut().iter_mut() {
-            for item in &mut toolbar.items {
-                visitor.visit_nanbox_f64_slot(&mut item.callback);
-            }
-        }
-    });
-    TOOLBAR_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-pub struct PerryToolbarTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryToolbarTarget"]
-    #[ivars = PerryToolbarTargetIvars]
-    pub struct PerryToolbarTarget;
-
-    impl PerryToolbarTarget {
-        #[unsafe(method(toolbarItemClicked:))]
-        fn toolbar_item_clicked(&self, _sender: &AnyObject) {
-            crate::catch_callback_panic("toolbar callback", std::panic::AssertUnwindSafe(|| {
-                let key = self.ivars().callback_key.get();
-                let closure_f64 = TOOLBAR_CALLBACKS.with(|cbs| {
-                    cbs.borrow().get(&key).copied()
-                });
-                if let Some(closure_f64) = closure_f64 {
-                    let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-                    unsafe {
-                        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-                    }
-                }
-            }));
-        }
-    }
-);
-
-impl PerryToolbarTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryToolbarTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
 }
 
 /// Create a toolbar. Returns 1-based handle.
@@ -120,7 +60,7 @@ pub fn add_item(toolbar_handle: i64, label_ptr: *const u8, icon_ptr: *const u8, 
                 identifier,
                 label,
                 icon,
-                callback,
+                callback: HeldCallback::new(callback),
             });
         }
     });
@@ -159,16 +99,8 @@ pub fn attach(toolbar_handle: i64) {
                         }
                     }
 
-                    // Set action target
-                    let target = PerryToolbarTarget::new();
-                    let target_addr = Retained::as_ptr(&target) as usize;
-                    target.ivars().callback_key.set(target_addr);
-                    TOOLBAR_CALLBACKS.with(|cbs| {
-                        cbs.borrow_mut().insert(target_addr, item_info.callback);
-                    });
-                    let _: () = msg_send![&*item, setTarget: &*target];
-                    let _: () = msg_send![&*item, setAction: Sel::register(c"toolbarItemClicked:")];
-                    std::mem::forget(target);
+                    let clicked = item_info.callback.clone();
+                    on_action(&item, move |_| clicked.call("toolbar item", None));
 
                     // Insert item into toolbar
                     let _: () = msg_send![&**toolbar, insertItemWithItemIdentifier: &*item_id, atIndex: 0i64];

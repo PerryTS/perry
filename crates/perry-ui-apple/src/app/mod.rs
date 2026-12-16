@@ -20,7 +20,7 @@ use std::cell::{Cell, RefCell};
 use objc2::rc::Retained;
 use objc2_ui_kit::UIView;
 
-pub use pump::set_timer;
+pub use crate::callbacks::action::set_timer;
 #[cfg(not(target_os = "visionos"))]
 pub use scene::{
     connect_scene, register_scene_delegate, run_application, window, SceneWillConnect,
@@ -30,10 +30,6 @@ pub use view_controller::{add_method, register_view_controller};
 thread_local! {
     static TITLE: RefCell<String> = const { RefCell::new(String::new()) };
     static ROOT_WIDGET: Cell<Option<i64>> = const { Cell::new(None) };
-}
-
-pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    pump::scan_gc_roots(visitor);
 }
 
 /// Create the app and return its handle. UIKit sizes the window, so only the

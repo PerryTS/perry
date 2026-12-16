@@ -14,62 +14,40 @@
 //!   - `set_value(handle, value)`
 //!   - `get_value(handle) -> f64` (NaN-boxed string)
 
+use crate::callbacks::action::{event, on_event};
+use crate::callbacks::HeldCallback;
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{define_class, AnyThread, DefinedClass};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::UIView;
+use perry_ui::js;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
 
 thread_local! {
     /// Suggestion list per widget handle (the picker rows).
     static COMBOBOX_ITEMS: RefCell<HashMap<i64, Vec<String>>> = RefCell::new(HashMap::new());
-    /// on_change callback (NaN-boxed closure) per widget handle.
-    static COMBOBOX_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
+    /// on_change callback per widget handle.
+    static COMBOBOX_CALLBACKS: RefCell<HashMap<i64, HeldCallback>> = RefCell::new(HashMap::new());
     /// Cached delegate per widget handle — has to outlive the field;
     /// owned here, the UIPickerView holds it as a weak reference.
     static COMBOBOX_DELEGATES: RefCell<HashMap<i64, Retained<PerryComboboxDelegate>>> = RefCell::new(HashMap::new());
 }
 
-pub fn scan_combobox_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    COMBOBOX_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 fn fire_callback(handle: i64, value: &str) {
-    let cb = COMBOBOX_CALLBACKS.with(|m| m.borrow().get(&handle).copied());
-    let Some(callback) = cb else { return };
-    crate::crash_log::catch_callback_panic(
-        "combobox callback",
-        std::panic::AssertUnwindSafe(|| unsafe {
-            let bytes = value.as_bytes();
-            let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-            let arg = js_nanbox_string(header as i64);
-            let closure_ptr = js_nanbox_get_pointer(callback) as *const u8;
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-        }),
-    );
+    let callback = COMBOBOX_CALLBACKS.with(|m| m.borrow().get(&handle).cloned());
+    if let Some(callback) = callback {
+        callback.call("combobox onChange", Some(js::string(value)));
+    }
 }
 
 // ===========================================================================
 // PerryComboboxDelegate — one object plays both UIPickerViewDataSource and
-// UIPickerViewDelegate, plus the UIControlEventEditingChanged target action
-// for the underlying UITextField. Mirrors the dual-role
-// `PerryComboboxTarget` from the macOS impl.
+// UIPickerViewDelegate.
 // ===========================================================================
 
 pub struct PerryComboboxDelegateIvars {
@@ -114,8 +92,7 @@ define_class!(
                 return std::ptr::null_mut();
             };
             let ns: Retained<NSString> = NSString::from_str(&title);
-            // Hand back as autorelease; UIKit will retain.
-            Retained::into_raw(ns) as *mut AnyObject
+            Retained::autorelease_ptr(ns).cast()
         }
 
         // UIPickerViewDelegate: user picked a row — copy into the field and fire.
@@ -135,17 +112,6 @@ define_class!(
                 }
             }
             fire_callback(h, &value);
-        }
-
-        // UIControlEventEditingChanged target action — fires while user types.
-        #[unsafe(method(comboboxTextChanged:))]
-        fn text_changed(&self, sender: &AnyObject) {
-            let h = self.ivars().handle.get();
-            unsafe {
-                let ns: Retained<NSString> = msg_send![sender, text];
-                let s = ns.to_string();
-                fire_callback(h, &s);
-            }
         }
     }
 );
@@ -186,7 +152,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
             m.borrow_mut().insert(handle, Vec::new());
         });
         COMBOBOX_CALLBACKS.with(|m| {
-            m.borrow_mut().insert(handle, on_change);
+            m.borrow_mut().insert(handle, HeldCallback::new(on_change));
         });
 
         // UIPickerView as inputView — when the field becomes first
@@ -205,16 +171,12 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
         let field_view = super::get_widget(handle).unwrap();
         let _: () = msg_send![&*field_view, setInputView: &*picker];
 
-        // UIControlEventEditingChanged = 1 << 16 = 65536 — fires on every
-        // character. Matches `controlTextDidChange:` on AppKit.
-        let sel = Sel::register(c"comboboxTextChanged:");
-        let _: () =
-            msg_send![&*field_view, addTarget: &*delegate, action: sel, forControlEvents: 65536u64];
+        on_event(&field_view, event::EDITING_CHANGED, move |field| {
+            let text: Retained<NSString> = unsafe { msg_send![field, text] };
+            fire_callback(handle, &text.to_string());
+        });
 
-        // The picker holds the delegate as a weak pointer; the
-        // UITextField target-action ref is also weak. Park a strong
-        // reference in the per-handle map so neither callback site
-        // dangles.
+        // The picker holds its delegate weakly.
         COMBOBOX_DELEGATES.with(|m| {
             m.borrow_mut().insert(handle, delegate);
         });
@@ -262,14 +224,9 @@ pub fn set_value(handle: i64, value_ptr: *const u8) {
 
 /// Get the current editable text content as a NaN-boxed string.
 pub fn get_value(handle: i64) -> f64 {
-    let Some(view) = super::get_widget(handle) else {
-        return f64::from_bits(0x7FFC_0000_0000_0001); // undefined
-    };
-    unsafe {
-        let ns: Retained<NSString> = msg_send![&*view, text];
-        let s = ns.to_string();
-        let bytes = s.as_bytes();
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    let text = super::get_widget(handle).map(|view| {
+        let text: Retained<NSString> = unsafe { msg_send![&*view, text] };
+        text.to_string()
+    });
+    js::optional_string(text.as_deref())
 }
