@@ -9524,8 +9524,28 @@ native	node:v8	startCpuProfile	node:v8.startCpuProfile
 native	node:v8	stopCoverage	node:v8.stopCoverage
 native	node:v8	takeCoverage	node:v8.takeCoverage
 native	node:v8	writeHeapSnapshot	node:v8.writeHeapSnapshot
+native	node:v8.DefaultDeserializer.prototype	constructor	node:v8.DefaultDeserializer
+native	node:v8.DefaultSerializer.prototype	constructor	node:v8.DefaultSerializer
+native	node:v8.Deserializer.prototype	constructor	node:v8.Deserializer
+native	node:v8.Deserializer.prototype	getWireFormatVersion	node:v8.Deserializer.prototype.getWireFormatVersion
+native	node:v8.Deserializer.prototype	readDouble	node:v8.Deserializer.prototype.readDouble
+native	node:v8.Deserializer.prototype	readHeader	node:v8.Deserializer.prototype.readHeader
+native	node:v8.Deserializer.prototype	readRawBytes	node:v8.Deserializer.prototype.readRawBytes
+native	node:v8.Deserializer.prototype	readUint32	node:v8.Deserializer.prototype.readUint32
+native	node:v8.Deserializer.prototype	readUint64	node:v8.Deserializer.prototype.readUint64
+native	node:v8.Deserializer.prototype	readValue	node:v8.Deserializer.prototype.readValue
+native	node:v8.Deserializer.prototype	transferArrayBuffer	node:v8.Deserializer.prototype.transferArrayBuffer
 native	node:v8.GCProfiler.prototype	@@dispose	node:v8.GCProfiler.prototype["@@dispose"]
 native	node:v8.GCProfiler.prototype	constructor	node:v8.GCProfiler
+native	node:v8.Serializer.prototype	constructor	node:v8.Serializer
+native	node:v8.Serializer.prototype	releaseBuffer	node:v8.Serializer.prototype.releaseBuffer
+native	node:v8.Serializer.prototype	transferArrayBuffer	node:v8.Serializer.prototype.transferArrayBuffer
+native	node:v8.Serializer.prototype	writeDouble	node:v8.Serializer.prototype.writeDouble
+native	node:v8.Serializer.prototype	writeHeader	node:v8.Serializer.prototype.writeHeader
+native	node:v8.Serializer.prototype	writeRawBytes	node:v8.Serializer.prototype.writeRawBytes
+native	node:v8.Serializer.prototype	writeUint32	node:v8.Serializer.prototype.writeUint32
+native	node:v8.Serializer.prototype	writeUint64	node:v8.Serializer.prototype.writeUint64
+native	node:v8.Serializer.prototype	writeValue	node:v8.Serializer.prototype.writeValue
 native	node:v8.default	DefaultDeserializer	node:v8.DefaultDeserializer
 native	node:v8.default	DefaultSerializer	node:v8.DefaultSerializer
 native	node:v8.default	Deserializer	node:v8.Deserializer
@@ -12887,15 +12907,19 @@ ns	node:util/types.isWeakSet	length
 ns	node:util/types.isWeakSet	name
 ns	node:v8.DefaultDeserializer	length
 ns	node:v8.DefaultDeserializer	name
+ns	node:v8.DefaultDeserializer	prototype
 ns	node:v8.DefaultSerializer	length
 ns	node:v8.DefaultSerializer	name
+ns	node:v8.DefaultSerializer	prototype
 ns	node:v8.Deserializer	length
 ns	node:v8.Deserializer	name
+ns	node:v8.Deserializer	prototype
 ns	node:v8.GCProfiler	length
 ns	node:v8.GCProfiler	name
 ns	node:v8.GCProfiler	prototype
 ns	node:v8.Serializer	length
 ns	node:v8.Serializer	name
+ns	node:v8.Serializer	prototype
 ns	node:v8.cachedDataVersionTag	length
 ns	node:v8.cachedDataVersionTag	name
 ns	node:v8.deserialize	length

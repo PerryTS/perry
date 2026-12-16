@@ -311,6 +311,7 @@ mod new_target_value;
 mod nexttick1;
 mod node_dns_resolver_prototype;
 mod node_rule_set;
+mod node_v8_serde_prototype;
 mod not_error;
 mod not_instance;
 mod null_proto_box_key;
