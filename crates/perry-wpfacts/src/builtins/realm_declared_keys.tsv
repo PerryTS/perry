@@ -660,11 +660,9 @@ accessor	node:cluster.settings	__proto__	Object.prototype.__proto__.<get>	Object
 accessor	node:cluster.workers	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:console.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:constants.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:crypto.Certificate	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.X509Certificate.prototype	issuerCertificate	node:crypto.X509Certificate.prototype.issuerCertificate.<get>
 accessor	node:crypto.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:crypto.default.Certificate	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.default.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.subtle	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.webcrypto	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -4392,6 +4390,7 @@ native	node:constants.default	propertyIsEnumerable	Object.prototype.propertyIsEn
 native	node:constants.default	toLocaleString	Object.prototype.toLocaleString
 native	node:constants.default	toString	Object.prototype.toString
 native	node:constants.default	valueOf	Object.prototype.valueOf
+native	node:crypto	Certificate	node:crypto.Certificate
 native	node:crypto	Cipheriv	node:crypto.Cipheriv
 native	node:crypto	Decipheriv	node:crypto.Decipheriv
 native	node:crypto	DiffieHellman	node:crypto.DiffieHellman
@@ -4459,17 +4458,6 @@ native	node:crypto	setFips	node:crypto.setFips
 native	node:crypto	sign	node:crypto.sign
 native	node:crypto	timingSafeEqual	node:crypto.timingSafeEqual
 native	node:crypto	verify	node:crypto.verify
-native	node:crypto.Certificate	__defineGetter__	Object.prototype.__defineGetter__
-native	node:crypto.Certificate	__defineSetter__	Object.prototype.__defineSetter__
-native	node:crypto.Certificate	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:crypto.Certificate	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:crypto.Certificate	constructor	Object
-native	node:crypto.Certificate	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:crypto.Certificate	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:crypto.Certificate	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:crypto.Certificate	toLocaleString	Object.prototype.toLocaleString
-native	node:crypto.Certificate	toString	Object.prototype.toString
-native	node:crypto.Certificate	valueOf	Object.prototype.valueOf
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
@@ -4494,6 +4482,7 @@ native	node:crypto.constants	propertyIsEnumerable	Object.prototype.propertyIsEnu
 native	node:crypto.constants	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.constants	toString	Object.prototype.toString
 native	node:crypto.constants	valueOf	Object.prototype.valueOf
+native	node:crypto.default	Certificate	node:crypto.Certificate
 native	node:crypto.default	Cipheriv	node:crypto.Cipheriv
 native	node:crypto.default	Decipheriv	node:crypto.Decipheriv
 native	node:crypto.default	DiffieHellman	node:crypto.DiffieHellman
@@ -4573,17 +4562,6 @@ native	node:crypto.default	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.default	toString	Object.prototype.toString
 native	node:crypto.default	valueOf	Object.prototype.valueOf
 native	node:crypto.default	verify	node:crypto.verify
-native	node:crypto.default.Certificate	__defineGetter__	Object.prototype.__defineGetter__
-native	node:crypto.default.Certificate	__defineSetter__	Object.prototype.__defineSetter__
-native	node:crypto.default.Certificate	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:crypto.default.Certificate	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:crypto.default.Certificate	constructor	Object
-native	node:crypto.default.Certificate	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:crypto.default.Certificate	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:crypto.default.Certificate	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:crypto.default.Certificate	toLocaleString	Object.prototype.toLocaleString
-native	node:crypto.default.Certificate	toString	Object.prototype.toString
-native	node:crypto.default.Certificate	valueOf	Object.prototype.valueOf
 native	node:crypto.default.constants	__defineGetter__	Object.prototype.__defineGetter__
 native	node:crypto.default.constants	__defineSetter__	Object.prototype.__defineSetter__
 native	node:crypto.default.constants	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -11420,6 +11398,11 @@ ns	node:cluster.fork	length
 ns	node:cluster.fork	name
 ns	node:cluster.setupMaster	length
 ns	node:cluster.setupMaster	name
+ns	node:crypto.Certificate	exportChallenge
+ns	node:crypto.Certificate	exportPublicKey
+ns	node:crypto.Certificate	length
+ns	node:crypto.Certificate	name
+ns	node:crypto.Certificate	verifySpkac
 ns	node:crypto.Cipheriv	length
 ns	node:crypto.Cipheriv	name
 ns	node:crypto.Cipheriv	prototype
@@ -13266,12 +13249,10 @@ object	node:cluster.default	settings	node:cluster.settings
 object	node:cluster.default	workers	node:cluster.workers
 object	node:console	default	node:console.default
 object	node:constants	default	node:constants.default
-object	node:crypto	Certificate	node:crypto.Certificate
 object	node:crypto	constants	node:crypto.constants
 object	node:crypto	default	node:crypto.default
 object	node:crypto	subtle	node:crypto.subtle
 object	node:crypto	webcrypto	node:crypto.webcrypto
-object	node:crypto.default	Certificate	node:crypto.default.Certificate
 object	node:crypto.default	constants	node:crypto.default.constants
 object	node:crypto.default	subtle	node:crypto.subtle
 object	node:crypto.default	webcrypto	node:crypto.webcrypto

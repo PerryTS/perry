@@ -2033,6 +2033,7 @@ mod not_unit;
 mod notunit6;
 mod notunit7;
 mod notunit9;
+mod node_certificate;
 mod nsprim;
 mod object_prototype_method_calls;
 mod once_removal;
