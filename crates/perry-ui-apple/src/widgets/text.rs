@@ -100,9 +100,11 @@ pub fn set_number_of_lines(handle: i64, lines: i64) {
         let current = line_break(&label);
         set_line_limit(&label, lines as isize);
         let mode = match current {
-            TRUNCATE_HEAD | TRUNCATE_MIDDLE if lines > 0 => current,
-            _ if lines > 0 => TRUNCATE_TAIL,
-            _ => WORD_WRAP,
+            // An AppKit label that truncates has one line, whatever the limit is.
+            _ if lines <= 0 && cfg!(target_os = "macos") => WORD_WRAP,
+            TRUNCATE_HEAD | TRUNCATE_MIDDLE => current,
+            _ if lines <= 0 => current,
+            _ => TRUNCATE_TAIL,
         };
         set_line_break(&label, mode);
     }

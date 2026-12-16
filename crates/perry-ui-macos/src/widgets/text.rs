@@ -22,8 +22,7 @@ struct TextStyle {
 }
 
 thread_local! {
-    // Widget handles remain registered for the app lifetime. Keep the styling
-    // here so textSetString can restore it after replacing the label's value.
+    // Gives the styling back after textSetString replaces the label's value.
     static TEXT_STYLES: RefCell<HashMap<i64, TextStyle>> = RefCell::new(HashMap::new());
 }
 
@@ -301,4 +300,27 @@ pub fn set_number_of_lines(handle: i64, lines: i64) {
 pub fn set_truncation_mode(handle: i64, mode: i64) {
     text::set_truncation_mode(handle, mode);
     refresh_style(handle);
+}
+
+pub(super) fn release(handle: i64) {
+    TEXT_STYLES.with(|styles| styles.borrow_mut().remove(&handle));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_app_kit::NSApplication;
+
+    #[test]
+    fn a_label_that_goes_away_leaves_no_style() {
+        let mtm = MainThreadMarker::new().expect("tests run on the main thread");
+        let _app = NSApplication::sharedApplication(mtm);
+        let kept = || TEXT_STYLES.with(|styles| styles.borrow().len());
+        let before = kept();
+        let label = create(std::ptr::null());
+        set_decoration(label, 1);
+        assert_eq!(kept(), before + 1);
+        super::super::release_widget(label);
+        assert_eq!(kept(), before);
+    }
 }
