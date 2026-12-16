@@ -10,10 +10,7 @@
 //! - Playback uses `AVPlayer` + `AVPlayerItem(URL:)`. AVPlayer handles
 //!   network buffering, codec dispatch, and seek/rate control natively.
 //! - State changes are surfaced by polling `timeControlStatus` +
-//!   `currentItem.status` + an "ended" flag set from
-//!   `AVPlayerItemDidPlayToEndTimeNotification`. A 10 Hz `NSTimer` drives
-//!   both the state-change callback (on transition) and the time-update
-//!   callback (every tick while playing/loading).
+//!   `currentItem.status`, and by `AVPlayerItemDidPlayToEndTimeNotification`.
 //! - Now Playing metadata uses the Swift `MediaSession` bridge where it exists
 //!   (`now_playing.rs`), and otherwise `MPNowPlayingInfoCenter` with
 //!   `MPRemoteCommandCenter` for the lock-screen, Touch Bar and Siri Remote
@@ -23,42 +20,31 @@
 //!   `[watchos] background_audio = true` in `perry.toml` does.
 
 use super::now_playing;
-use objc2::msg_send;
+use crate::callbacks::action::{every, on_notification};
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
-use perry_ui::media::{MediaState, Player, Players};
-use std::cell::RefCell;
-use std::ffi::CString;
+use objc2::{msg_send, sel};
+use perry_ui::media::{Activity, Engine, Players};
+use std::cell::Cell;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-use crate::ffi::{
-    class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
-    sel_registerName,
-};
+use std::sync::Arc;
 
 struct AvPlayer {
     player: Retained<AnyObject>,
-    /// Identifies the player in the end-of-playback notification.
     item: Retained<AnyObject>,
-    /// Set by the AVPlayerItemDidPlayToEndTimeNotification observer.
-    ended: AtomicBool,
+    /// The system can post the notification of the end on another thread.
+    ended: Arc<AtomicBool>,
 }
 
 thread_local! {
     static PLAYERS: Players<AvPlayer> = const { Players::new() };
-    static POLL_TIMER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
-    static POLL_TIMER_TARGET: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
-    static POLL_CLASS_REGISTERED: RefCell<bool> = const { RefCell::new(false) };
-    static REMOTE_COMMAND_CLASS_REGISTERED: RefCell<bool> = const { RefCell::new(false) };
-    /// Single delegate target shared across all players for AVPlayerItem
-    /// end-of-playback notifications.
-    static END_OBSERVER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
-    static END_OBSERVER_REGISTERED: RefCell<bool> = const { RefCell::new(false) };
+    static POLLS: Cell<bool> = const { Cell::new(false) };
+    static TAKES_COMMANDS: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PLAYERS.with(|p| p.scan_gc_roots(visitor));
-}
+perry_ui::media_player!(PLAYERS);
 
 // ---------------------------------------------------------------------------
 // String helpers
@@ -131,109 +117,91 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
         };
         let player: Retained<AnyObject> = msg_send![player_cls, playerWithPlayerItem: &*item];
 
-        // Subscribe this item to the end-of-playback notification stream
-        // (the observer is shared across all players — it dispatches to the
-        // right entry by AVPlayerItem identity).
-        register_end_observer(&item);
-
-        let native = AvPlayer {
-            player,
-            item,
-            ended: AtomicBool::new(false),
-        };
-
-        let handle = PLAYERS.with(|p| p.insert(native));
-
-        // Spin up the global poll timer if it isn't already running.
-        ensure_poll_timer();
-
+        let ended = Arc::new(AtomicBool::new(false));
+        on_notification(&item, "AVPlayerItemDidPlayToEndTimeNotification", {
+            let ended = ended.clone();
+            move |_| ended.store(true, Ordering::Relaxed)
+        });
+        let handle = PLAYERS.with(|p| {
+            p.insert(AvPlayer {
+                player,
+                item,
+                ended,
+            })
+        });
+        if !POLLS.replace(true) {
+            every(0.1, poll);
+        }
         handle
     }
 }
 
-pub fn play(handle: f64) {
-    PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            unsafe {
-                let _: () = msg_send![&*entry.native.player, play];
+impl AvPlayer {
+    /// 0 is paused, 1 waits for data and 2 plays.
+    fn time_control_status(&self) -> isize {
+        unsafe { msg_send![&*self.player, timeControlStatus] }
+    }
+}
+
+impl Engine for AvPlayer {
+    fn play(&self) {
+        let _: () = unsafe { msg_send![&*self.player, play] };
+    }
+
+    fn pause(&self) {
+        let _: () = unsafe { msg_send![&*self.player, pause] };
+    }
+
+    fn seek(&self, seconds: f64) {
+        unsafe extern "C" {
+            fn CMTimeMakeWithSeconds(seconds: f64, preferred_timescale: i32) -> CMTime;
+        }
+        unsafe {
+            let target = CMTimeMakeWithSeconds(seconds, 600);
+            let _: () = msg_send![&*self.player, seekToTime: target];
+        }
+    }
+
+    fn set_volume(&self, volume: f64) {
+        let _: () = unsafe { msg_send![&*self.player, setVolume: volume as f32] };
+    }
+
+    /// `play` takes the default rate, and the other one plays at once.
+    fn set_rate(&self, rate: f64) {
+        let rate = rate as f32;
+        unsafe {
+            if msg_send![&*self.player, respondsToSelector: sel!(setDefaultRate:)] {
+                let _: () = msg_send![&*self.player, setDefaultRate: rate];
             }
-            entry.has_started = true;
-        })
-    });
-}
-
-pub fn pause(handle: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| unsafe {
-            let _: () = msg_send![&*entry.native.player, pause];
-        })
-    });
-}
-
-pub fn stop(handle: f64) {
-    PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            unsafe {
-                let _: () = msg_send![&*entry.native.player, pause];
-                seek_to(&entry.native.player, 0.0);
+            if self.time_control_status() != 0 {
+                let _: () = msg_send![&*self.player, setRate: rate];
             }
-            entry.has_started = false;
-        })
-    });
-}
+        }
+    }
 
-pub fn seek(handle: f64, seconds: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| unsafe {
-            seek_to(&entry.native.player, seconds)
-        })
-    });
-}
+    fn position(&self) -> f64 {
+        seconds(unsafe { msg_send![&*self.player, currentTime] })
+    }
 
-pub fn set_volume(handle: f64, volume: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| unsafe {
-            let _: () = msg_send![&*entry.native.player, setVolume: volume.clamp(0.0, 1.0) as f32];
-        })
-    });
-}
+    fn duration(&self) -> f64 {
+        seconds(unsafe { msg_send![&*self.item, duration] })
+    }
 
-pub fn set_rate(handle: f64, rate: f64) {
-    PLAYERS.with(|p| {
-        p.with(handle, |entry| unsafe {
-            let _: () = msg_send![&*entry.native.player, setRate: rate as f32];
-        })
-    });
-}
+    fn activity(&self) -> Activity {
+        // Both statuses: 0 is unknown, 1 is ready and 2 failed.
+        let item: isize = unsafe { msg_send![&*self.item, status] };
+        let player: isize = unsafe { msg_send![&*self.player, status] };
+        match self.time_control_status() {
+            _ if item == 2 || player == 2 => Activity::Failed,
+            2 => Activity::Playing,
+            0 if player == 1 => Activity::Still,
+            _ => Activity::Loading,
+        }
+    }
 
-pub fn get_current_time(handle: f64) -> f64 {
-    PLAYERS
-        .with(|p| {
-            p.with(handle, |entry| unsafe {
-                current_time_seconds(&entry.native.player)
-            })
-        })
-        .unwrap_or(0.0)
-}
-
-pub fn get_duration(handle: f64) -> f64 {
-    PLAYERS.with(|p| p.duration(handle))
-}
-
-pub fn get_state(handle: f64) -> i64 {
-    PLAYERS.with(|p| p.state_string(handle))
-}
-
-pub fn is_playing(handle: f64) -> f64 {
-    PLAYERS.with(|p| p.is_playing(handle))
-}
-
-pub fn on_state_change(handle: f64, closure: f64) {
-    PLAYERS.with(|p| p.on_state_change(handle, closure));
-}
-
-pub fn on_time_update(handle: f64, closure: f64) {
-    PLAYERS.with(|p| p.on_time_update(handle, closure));
+    fn take_ended(&self) -> bool {
+        self.ended.swap(false, Ordering::Relaxed)
+    }
 }
 
 pub fn set_now_playing(
@@ -243,20 +211,16 @@ pub fn set_now_playing(
     album_ptr: *const u8,
     artwork_ptr: *const u8,
 ) {
+    if PLAYERS.with(|p| p.with(handle, |_| ())).is_none() {
+        return;
+    }
     let title = unsafe { str_from_header(title_ptr) };
     let artist = unsafe { str_from_header(artist_ptr) };
     let album = unsafe { str_from_header(album_ptr) };
     let artwork = unsafe { str_from_header(artwork_ptr) };
 
-    let snapshot = PLAYERS.with(|p| {
-        p.with(handle, |entry| {
-            let elapsed_time = unsafe { current_time_seconds(&entry.native.player) };
-            (entry.state, elapsed_time, entry.duration_seconds)
-        })
-    });
-    let Some((state, elapsed_time, duration)) = snapshot else {
-        return;
-    };
+    let (state, elapsed_time, duration) =
+        PLAYERS.with(|p| (p.state(handle), p.position(handle), p.duration(handle)));
     if now_playing::publish(
         handle as i64,
         &title,
@@ -311,72 +275,28 @@ pub fn set_now_playing(
 
         let _: () = msg_send![center, setNowPlayingInfo: &*dict];
 
-        register_remote_commands(handle);
+        take_remote_commands();
     }
 }
 
 pub fn destroy(handle: f64) {
-    let Some(native) = PLAYERS.with(|p| p.remove(handle)) else {
-        return;
-    };
-    unsafe {
-        let _: () = msg_send![&*native.player, pause];
-        if let Some(observer) = END_OBSERVER.with(|o| o.borrow().clone()) {
-            let nc: *const AnyObject = msg_send![
-                AnyClass::get(c"NSNotificationCenter").unwrap(),
-                defaultCenter
-            ];
-            let _: () = msg_send![
-                nc,
-                removeObserver: &*observer,
-                name: &*nsstring("AVPlayerItemDidPlayToEndTimeNotification"),
-                object: &*native.item
-            ];
-        }
+    if let Some(native) = PLAYERS.with(|p| p.remove(handle)) {
+        native.pause();
+        now_playing::remove(handle as i64);
     }
-    now_playing::remove(handle as i64);
 }
 
-// ---------------------------------------------------------------------------
-// Internals
-// ---------------------------------------------------------------------------
-
-unsafe fn current_time_seconds(player: &AnyObject) -> f64 {
-    // CMTime currentTime = [player currentTime];
-    // CMTime is a {value: i64, timescale: i32, flags: u32, epoch: i64}.
-    // CMTimeGetSeconds(time) handles the floating-point conversion;
-    // calling it directly is cleaner than re-deriving the math here.
+/// 0 for a time that is not a number of seconds, as the duration of a live stream.
+fn seconds(time: CMTime) -> f64 {
     unsafe extern "C" {
         fn CMTimeGetSeconds(time: CMTime) -> f64;
     }
-    let time: CMTime = msg_send![player, currentTime];
-    let secs = CMTimeGetSeconds(time);
-    if secs.is_nan() || secs.is_infinite() {
-        0.0
+    let seconds = unsafe { CMTimeGetSeconds(time) };
+    if seconds.is_finite() {
+        seconds
     } else {
-        secs
-    }
-}
-
-unsafe fn item_duration_seconds(item: &AnyObject) -> f64 {
-    unsafe extern "C" {
-        fn CMTimeGetSeconds(time: CMTime) -> f64;
-    }
-    let time: CMTime = msg_send![item, duration];
-    let secs = CMTimeGetSeconds(time);
-    if secs.is_nan() || secs.is_infinite() {
         0.0
-    } else {
-        secs
     }
-}
-
-unsafe fn seek_to(player: &AnyObject, seconds: f64) {
-    unsafe extern "C" {
-        fn CMTimeMakeWithSeconds(seconds: f64, preferred_timescale: i32) -> CMTime;
-    }
-    let target = CMTimeMakeWithSeconds(seconds, 600);
-    let _: () = msg_send![player, seekToTime: target];
 }
 
 #[repr(C)]
@@ -454,329 +374,37 @@ unsafe fn make_artwork(image: &AnyObject) -> Option<Retained<AnyObject>> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Poll timer (10 Hz state + time-update tick)
-// ---------------------------------------------------------------------------
-
-unsafe extern "C" fn poll_tick(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    _timer: *mut AnyObject,
-) {
+fn poll() {
     PLAYERS.with(|p| {
-        p.poll(|handle, entry| {
-            // Can become known some ticks after `create_player`.
-            if entry.duration_seconds == 0.0 {
-                entry.duration_seconds = item_duration_seconds(&entry.native.item).max(0.0);
-            }
-            let state = derive_state(entry);
-            let current = current_time_seconds(&entry.native.player);
-            now_playing::update(handle, state, current, entry.duration_seconds);
-            (state, current)
+        p.poll(|handle, _, sample| {
+            now_playing::update(handle, sample.state, sample.position, sample.duration);
         });
     });
 }
 
-fn derive_state(entry: &Player<AvPlayer>) -> MediaState {
-    if entry.native.ended.load(Ordering::Relaxed) {
-        return MediaState::Ended;
-    }
-    unsafe {
-        let item_status: i64 = msg_send![&*entry.native.item, status];
-        // AVPlayerItemStatusFailed = 2
-        if item_status == 2 {
-            return MediaState::Error;
-        }
-        // AVPlayerStatus.unknown = 0, .readyToPlay = 1, .failed = 2
-        let player_status: i64 = msg_send![&*entry.native.player, status];
-        if player_status == 2 {
-            return MediaState::Error;
-        }
-
-        if entry.at_end(current_time_seconds(&entry.native.player)) {
-            entry.native.ended.store(true, Ordering::Relaxed);
-            return MediaState::Ended;
-        }
-
-        // timeControlStatus is the canonical source of truth for play/pause/buffering
-        // (iOS 10+/macOS 10.12+).
-        // .paused = 0, .waitingToPlayAtSpecifiedRate = 1, .playing = 2
-        let tcs: i64 = msg_send![&*entry.native.player, timeControlStatus];
-        match tcs {
-            1 => MediaState::Loading,
-            2 => MediaState::Playing,
-            _ => {
-                if !entry.has_started {
-                    if player_status == 1 {
-                        MediaState::Ready
-                    } else {
-                        MediaState::Loading
-                    }
-                } else {
-                    MediaState::Paused
-                }
-            }
-        }
-    }
-}
-
-fn register_poll_class() {
-    POLL_CLASS_REGISTERED.with(|reg| {
-        if *reg.borrow() {
-            return;
-        }
-        *reg.borrow_mut() = true;
-        unsafe {
-            let superclass = objc_getClass(c"NSObject".as_ptr());
-            let cls = objc_allocateClassPair(superclass, c"PerryMediaPollTarget".as_ptr(), 0);
-            if cls.is_null() {
-                return;
-            }
-            let sel = sel_registerName(c"pollTick:".as_ptr());
-            class_addMethod(
-                cls,
-                sel,
-                poll_tick as *const std::ffi::c_void,
-                c"v@:@".as_ptr(),
-            );
-            objc_registerClassPair(cls);
-        }
-    });
-}
-
-fn ensure_poll_timer() {
-    if POLL_TIMER.with(|t| t.borrow().is_some()) {
+/// Let the lock screen, the Touch Bar and headphones control the first player.
+fn take_remote_commands() {
+    if TAKES_COMMANDS.replace(true) {
         return;
     }
-    register_poll_class();
-    unsafe {
-        let target_cls = match AnyClass::get(c"PerryMediaPollTarget") {
-            Some(c) => c,
-            None => return,
-        };
-        let target: Retained<AnyObject> = msg_send![target_cls, new];
-        let sel = Sel::register(c"pollTick:");
-        let timer: Retained<AnyObject> = msg_send![
-            objc2::class!(NSTimer),
-            scheduledTimerWithTimeInterval: 0.1f64,
-            target: &*target,
-            selector: sel,
-            userInfo: std::ptr::null::<AnyObject>(),
-            repeats: true
-        ];
-        POLL_TIMER.with(|t| *t.borrow_mut() = Some(timer));
-        POLL_TIMER_TARGET.with(|t| *t.borrow_mut() = Some(target));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// AVPlayerItem end-of-playback observer
-// ---------------------------------------------------------------------------
-
-unsafe extern "C" fn handle_did_play_to_end(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    notification: *mut AnyObject,
-) {
-    if notification.is_null() {
+    let commands: [(Sel, fn(&Players<AvPlayer>, f64)); 3] = [
+        (sel!(playCommand), Players::play),
+        (sel!(pauseCommand), Players::pause),
+        (sel!(togglePlayPauseCommand), Players::toggle),
+    ];
+    let Some(center) = AnyClass::get(c"MPRemoteCommandCenter") else {
         return;
-    }
-    let item: *mut AnyObject = msg_send![notification, object];
-    if item.is_null() {
-        return;
-    }
-    PLAYERS.with(|p| {
-        p.for_each(|entry| {
-            if std::ptr::eq(&*entry.native.item, item) {
-                entry.native.ended.store(true, Ordering::Relaxed);
-            }
-        });
-    });
-}
-
-fn ensure_end_observer_class() {
-    END_OBSERVER_REGISTERED.with(|reg| {
-        if *reg.borrow() {
-            return;
-        }
-        *reg.borrow_mut() = true;
-        unsafe {
-            let superclass = objc_getClass(c"NSObject".as_ptr());
-            let cls = objc_allocateClassPair(superclass, c"PerryMediaEndObserver".as_ptr(), 0);
-            if cls.is_null() {
-                return;
-            }
-            let sel = sel_registerName(c"didPlayToEnd:".as_ptr());
-            class_addMethod(
-                cls,
-                sel,
-                handle_did_play_to_end as *const std::ffi::c_void,
-                c"v@:@".as_ptr(),
-            );
-            objc_registerClassPair(cls);
-        }
-    });
-}
-
-fn register_end_observer(item: &AnyObject) {
-    ensure_end_observer_class();
+    };
     unsafe {
-        let observer = END_OBSERVER.with(|o| {
-            let mut borrow = o.borrow_mut();
-            if let Some(existing) = borrow.as_ref() {
-                Some(existing.clone())
-            } else {
-                let cls = AnyClass::get(c"PerryMediaEndObserver")?;
-                let new_obs: Retained<AnyObject> = msg_send![cls, new];
-                *borrow = Some(new_obs.clone());
-                Some(new_obs)
-            }
-        });
-        let observer = match observer {
-            Some(o) => o,
-            None => return,
-        };
-
-        let nc: *const AnyObject = msg_send![
-            AnyClass::get(c"NSNotificationCenter").unwrap(),
-            defaultCenter
-        ];
-        let sel = Sel::register(c"didPlayToEnd:");
-        let _: () = msg_send![
-            nc,
-            addObserver: &*observer,
-            selector: sel,
-            name: &*nsstring("AVPlayerItemDidPlayToEndTimeNotification"),
-            object: item
-        ];
+        let center: Retained<AnyObject> = msg_send![center, sharedCommandCenter];
+        for (command, run) in commands {
+            let command: Retained<AnyObject> = msg_send![&*center, performSelector: command];
+            let _: () = msg_send![&*command, setEnabled: true];
+            let handler = RcBlock::new(move |_event: NonNull<AnyObject>| -> isize {
+                PLAYERS.with(|p| p.first_handle().inspect(|&handle| run(p, handle)));
+                0 // MPRemoteCommandHandlerStatusSuccess
+            });
+            let _: Retained<AnyObject> = msg_send![&*command, addTargetWithHandler: &*handler];
+        }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Remote command center (lock screen / Touch Bar / Now Playing controls)
-// ---------------------------------------------------------------------------
-
-fn first_active_player_mut(f: impl FnOnce(&mut Player<AvPlayer>)) {
-    PLAYERS.with(|p| {
-        if let Some(handle) = p.first_handle() {
-            p.with_mut(handle, f);
-        }
-    });
-}
-
-unsafe extern "C" fn remote_play_handler(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    _event: *mut AnyObject,
-) -> i64 {
-    first_active_player_mut(|entry| {
-        let _: () = msg_send![&*entry.native.player, play];
-        entry.has_started = true;
-    });
-    0 // MPRemoteCommandHandlerStatusSuccess
-}
-
-unsafe extern "C" fn remote_pause_handler(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    _event: *mut AnyObject,
-) -> i64 {
-    first_active_player_mut(|entry| {
-        let _: () = msg_send![&*entry.native.player, pause];
-    });
-    0
-}
-
-unsafe extern "C" fn remote_toggle_handler(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    _event: *mut AnyObject,
-) -> i64 {
-    first_active_player_mut(|entry| {
-        let tcs: i64 = msg_send![&*entry.native.player, timeControlStatus];
-        if tcs == 2 {
-            let _: () = msg_send![&*entry.native.player, pause];
-        } else {
-            let _: () = msg_send![&*entry.native.player, play];
-            entry.has_started = true;
-        }
-    });
-    0
-}
-
-fn register_remote_commands(_handle: f64) {
-    REMOTE_COMMAND_CLASS_REGISTERED.with(|reg| {
-        if *reg.borrow() {
-            return;
-        }
-        *reg.borrow_mut() = true;
-        unsafe {
-            let superclass = objc_getClass(c"NSObject".as_ptr());
-            let cls =
-                objc_allocateClassPair(superclass, c"PerryMediaRemoteCommandTarget".as_ptr(), 0);
-            if cls.is_null() {
-                return;
-            }
-            for (name, imp) in &[
-                ("playEvent:", remote_play_handler as *const std::ffi::c_void),
-                (
-                    "pauseEvent:",
-                    remote_pause_handler as *const std::ffi::c_void,
-                ),
-                (
-                    "toggleEvent:",
-                    remote_toggle_handler as *const std::ffi::c_void,
-                ),
-            ] {
-                let cs = CString::new(*name).unwrap();
-                let sel = sel_registerName(cs.as_ptr());
-                // Type encoding: q@:@ — i64 ret, self, _cmd, NSObject (event)
-                class_addMethod(cls, sel, *imp, c"q@:@".as_ptr());
-            }
-            objc_registerClassPair(cls);
-
-            let target_cls = match AnyClass::get(c"PerryMediaRemoteCommandTarget") {
-                Some(c) => c,
-                None => return,
-            };
-            let target: Retained<AnyObject> = msg_send![target_cls, new];
-
-            let cmd_center_cls = match AnyClass::get(c"MPRemoteCommandCenter") {
-                Some(c) => c,
-                None => return,
-            };
-            let cmd_center: *mut AnyObject = msg_send![cmd_center_cls, sharedCommandCenter];
-            if cmd_center.is_null() {
-                return;
-            }
-
-            // Bind play / pause / togglePlayPause commands. The
-            // MPRemoteCommandCenter properties are zero-arg accessors, so
-            // a plain `msg_send!` returns the per-command target collection
-            // directly. `addTarget:action:` returns an opaque token which
-            // we ignore — removeTarget would need it on cleanup, but the
-            // command center is process-singleton so we leak by design.
-            let play_cmd: *mut AnyObject = msg_send![cmd_center, playCommand];
-            if !play_cmd.is_null() {
-                let _: () = msg_send![play_cmd, setEnabled: true];
-                let action = Sel::register(c"playEvent:");
-                let _: *mut AnyObject = msg_send![play_cmd, addTarget: &*target, action: action];
-            }
-            let pause_cmd: *mut AnyObject = msg_send![cmd_center, pauseCommand];
-            if !pause_cmd.is_null() {
-                let _: () = msg_send![pause_cmd, setEnabled: true];
-                let action = Sel::register(c"pauseEvent:");
-                let _: *mut AnyObject = msg_send![pause_cmd, addTarget: &*target, action: action];
-            }
-            let toggle_cmd: *mut AnyObject = msg_send![cmd_center, togglePlayPauseCommand];
-            if !toggle_cmd.is_null() {
-                let _: () = msg_send![toggle_cmd, setEnabled: true];
-                let action = Sel::register(c"toggleEvent:");
-                let _: *mut AnyObject = msg_send![toggle_cmd, addTarget: &*target, action: action];
-            }
-
-            // Keep target alive; MPRemoteCommandCenter holds a weak ref.
-            std::mem::forget(target);
-        }
-    });
 }
