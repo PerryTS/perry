@@ -2,12 +2,6 @@
 
 use super::*;
 
-/// Set border color on a widget via its CALayer.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::set_border_color(handle, r, g, b, a);
-}
-
 /// Set drop shadow on any widget via its CALayer (issue #185 Phase B).
 /// Signature mirrors macOS: `(r,g,b,a)` shadow color (alpha → shadowOpacity
 /// so a non-1 alpha doesn't double-multiply via the CGColor's alpha),
@@ -46,12 +40,6 @@ pub extern "C" fn perry_ui_widget_set_shadow(
     }
 }
 
-/// Set border width on a widget via its CALayer.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_border_width(handle: i64, width: f64) {
-    widgets::set_border_width(handle, width);
-}
-
 /// Set edge insets (padding) on widgets with native content-inset support.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_edge_insets(
@@ -62,12 +50,6 @@ pub extern "C" fn perry_ui_widget_set_edge_insets(
     right: f64,
 ) {
     widgets::set_edge_insets(handle, top, left, bottom, right);
-}
-
-/// Set view opacity (alpha) in [0.0, 1.0].
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_opacity(handle: i64, alpha: f64) {
-    widgets::set_opacity(handle, alpha);
 }
 
 #[unsafe(no_mangle)]
@@ -86,55 +68,11 @@ pub extern "C" fn perry_ui_widget_set_overlay_frame(
     // Stub
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_background_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::set_background_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_background_gradient(
-    handle: i64,
-    r1: f64,
-    g1: f64,
-    b1: f64,
-    a1: f64,
-    r2: f64,
-    g2: f64,
-    b2: f64,
-    a2: f64,
-    direction: f64,
-) {
-    widgets::set_background_gradient(handle, r1, g1, b1, a1, r2, g2, b2, a2, direction);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_corner_radius(handle: i64, radius: f64) {
-    widgets::set_corner_radius(handle, radius);
-}
-
-/// Set the enabled state of a widget. enabled: 0=disabled, 1=enabled.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_enabled(handle: i64, enabled: i64) {
-    widgets::set_enabled(handle, enabled != 0);
-}
-
 /// Set a tooltip on a widget.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_tooltip(handle: i64, text_ptr: i64) {
     use perry_ffi::copy_string_from_raw as str_from_header;
     widgets::set_tooltip(handle, &unsafe { str_from_header(text_ptr as *const u8) });
-}
-
-/// Set the control size of a widget. 0=regular, 1=small, 2=mini, 3=large.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_control_size(handle: i64, size: i64) {
-    widgets::set_control_size(handle, size);
 }
 
 /// Set an on-hover callback for a widget.
@@ -147,12 +85,6 @@ pub extern "C" fn perry_ui_widget_set_on_hover(handle: i64, callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_click(handle: i64, callback: f64) {
     widgets::set_on_click(handle, callback);
-}
-
-/// Set a double-click/tap handler for a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_double_click(handle: i64, callback: f64) {
-    widgets::set_on_double_click(handle, callback);
 }
 
 /// Continuous pointer events (issue #1868). Callback receives a
@@ -170,23 +102,6 @@ pub extern "C" fn perry_ui_widget_set_on_mouse_up(handle: i64, callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_mouse_move(handle: i64, callback: f64) {
     pointer::set_on_mouse_move(handle, callback);
-}
-
-/// Animate the opacity of a widget. `duration_secs` is in seconds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_opacity(handle: i64, target: f64, duration_secs: f64) {
-    widgets::animate_opacity(handle, target, duration_secs);
-}
-
-/// Animate the position of a widget by delta. `duration_secs` is in seconds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_position(
-    handle: i64,
-    dx: f64,
-    dy: f64,
-    duration_secs: f64,
-) {
-    widgets::animate_position(handle, dx, dy, duration_secs);
 }
 
 /// Set the name a screen reader announces.
@@ -262,22 +177,8 @@ pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_hugging(handle: i64, priority: f64) {
-    widgets::set_hugging_priority(handle, priority);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
     widgets::remove_child(parent_handle, child_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_reorder_child(
-    parent_handle: i64,
-    from_index: f64,
-    to_index: f64,
-) {
-    widgets::reorder_child(parent_handle, from_index as i64, to_index as i64);
 }
 
 #[unsafe(no_mangle)]
@@ -317,3 +218,5 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
     };
     widgets::rich_tooltip::set_rich_tooltip(handle, content_handle, ms);
 }
+
+perry_ui::export_styling!(crate::uikit);

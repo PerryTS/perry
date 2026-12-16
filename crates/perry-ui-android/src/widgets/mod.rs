@@ -1125,7 +1125,7 @@ pub fn set_on_click(handle: i64, callback: f64) {
 /// Set content hugging priority (layout weight hint).
 /// On Android, this maps to LinearLayout.LayoutParams.weight.
 /// A low hugging value means the view WANTS to expand (high weight).
-pub fn set_hugging(handle: i64, priority: f64) {
+pub fn set_hugging_priority(handle: i64, priority: f64) {
     layout_intent(handle, 2, priority as f32);
 }
 

@@ -123,28 +123,6 @@ pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64) {
 }
 
 // =============================================================================
-// Keychain (perry/system)
-// =============================================================================
-
-/// Save a value to the keychain.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
-    crate::keychain::save(key_ptr as *const u8, value_ptr as *const u8);
-}
-
-/// Get a value from the keychain. Returns NaN-boxed string or TAG_UNDEFINED.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
-    crate::keychain::get(key_ptr as *const u8)
-}
-
-/// Delete a value from the keychain.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
-    crate::keychain::delete(key_ptr as *const u8);
-}
-
-// =============================================================================
 // Notifications (perry/system)
 // =============================================================================
 

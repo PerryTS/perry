@@ -1,16 +1,10 @@
-// FFI: System APIs (URL/share/AppGroup/dark mode/prefs/keychain/notifications/locale)
-// + Weather App Extensions (location).
-use crate::{keychain, location, system};
+//! Sharing, app groups, the locale and the location.
+
+use crate::location;
 
 // =============================================================================
 // System API
 // =============================================================================
-
-/// Open a URL in the default browser.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_open_url(url_ptr: i64) {
-    system::open_url(url_ptr as *const u8);
-}
 
 /// #917 — system share sheet stub on GTK4 / Linux. A real
 /// implementation would launch the XDG desktop portal's
@@ -67,53 +61,11 @@ pub extern "C" fn perry_system_app_group_delete(_key_ptr: i64) {
     );
 }
 
-/// Check if dark mode is enabled.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_is_dark_mode() -> i64 {
-    system::is_dark_mode()
-}
-
-/// Set a preference value.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
-    system::preferences_set(key_ptr as *const u8, value);
-}
-
-/// Get a preference value.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
-    system::preferences_get(key_ptr as *const u8)
-}
-
 /// perry/system hapticPlay — documented no-op: Linux desktops have no
 /// general haptic engine (the API contract is "no-op on platforms
 /// without one", so no stub warning).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(_type_ptr: i64) {}
-
-/// Save a value to the keychain.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
-    keychain::save(key_ptr as *const u8, value_ptr as *const u8);
-}
-
-/// Get a value from the keychain.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
-    keychain::get(key_ptr as *const u8)
-}
-
-/// Delete a value from the keychain.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
-    keychain::delete(key_ptr as *const u8);
-}
-
-/// Send a desktop notification.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_send(title_ptr: i64, body_ptr: i64) {
-    system::notification_send(title_ptr as *const u8, body_ptr as *const u8);
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {

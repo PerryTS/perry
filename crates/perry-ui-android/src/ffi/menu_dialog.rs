@@ -1,21 +1,6 @@
 //! Menus, file dialogs, window sizing and the app lifecycle.
 
-use crate::{app, file_dialog, menu, widgets};
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_create() -> i64 {
-    menu::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_add_item(menu_handle: i64, title_ptr: i64, callback: f64) {
-    menu::add_item(menu_handle, title_ptr as *const u8, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_context_menu(widget_handle: i64, menu_handle: i64) {
-    menu::set_context_menu(widget_handle, menu_handle);
-}
+use crate::{app, file_dialog, widgets};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_add_item_with_shortcut(

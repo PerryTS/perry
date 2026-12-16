@@ -8,12 +8,6 @@ pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
     widgets::set_width(handle, width);
 }
 
-/// Set content hugging priority: high (≥249) → resist hexpand; low → allow hexpand.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_hugging(handle: i64, priority: f64) {
-    widgets::set_hugging_priority(handle, priority);
-}
-
 /// Set edge insets (padding) on a widget.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_edge_insets(

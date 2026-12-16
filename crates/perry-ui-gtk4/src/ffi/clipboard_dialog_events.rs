@@ -1,21 +1,6 @@
-// FFI: Clipboard, Dialog, Keyboard Shortcut, Events, Animation.
-use crate::{app, clipboard, dialog, file_dialog, widgets};
+//! File dialogs, alerts, keyboard shortcuts and widget events.
 
-// =============================================================================
-// Clipboard
-// =============================================================================
-
-/// Read from clipboard.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_read() -> f64 {
-    clipboard::read()
-}
-
-/// Write to clipboard.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_write(text_ptr: i64) {
-    clipboard::write(text_ptr as *const u8);
-}
+use crate::{app, dialog, file_dialog, widgets};
 
 // =============================================================================
 // Dialog
@@ -164,12 +149,6 @@ pub extern "C" fn perry_ui_widget_set_on_click(handle: i64, callback: f64) {
     widgets::set_on_click(handle, callback);
 }
 
-/// Set a double-click callback.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_double_click(handle: i64, callback: f64) {
-    widgets::set_on_double_click(handle, callback);
-}
-
 /// Continuous pointer events (issue #1868). Callback receives a
 /// PointerEvent { x, y, button, pointerType } object.
 #[unsafe(no_mangle)]
@@ -185,25 +164,4 @@ pub extern "C" fn perry_ui_widget_set_on_mouse_up(handle: i64, callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_mouse_move(handle: i64, callback: f64) {
     widgets::set_on_mouse_move(handle, callback);
-}
-
-// =============================================================================
-// Animation
-// =============================================================================
-
-/// Animate opacity. `duration_secs` is in seconds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_opacity(handle: i64, target: f64, duration_secs: f64) {
-    widgets::animate_opacity(handle, target, duration_secs);
-}
-
-/// Animate position. `duration_secs` is in seconds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_position(
-    handle: i64,
-    dx: f64,
-    dy: f64,
-    duration_secs: f64,
-) {
-    widgets::animate_position(handle, dx, dy, duration_secs);
 }

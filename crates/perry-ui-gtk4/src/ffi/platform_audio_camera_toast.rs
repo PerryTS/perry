@@ -105,27 +105,6 @@ pub extern "C" fn perry_get_device_idiom() -> i64 {
     unsafe { js_string_from_bytes(b"desktop".as_ptr(), 7) as i64 }
 }
 
-// Audio capture (PulseAudio simple API)
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start() -> i64 {
-    audio::start()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop() {
-    audio::stop()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_level() -> f64 {
-    audio::get_level()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_peak() -> f64 {
-    audio::get_peak()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
-    audio::get_waveform(count)
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
@@ -144,20 +123,6 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
-    let filename_handle = unsafe { perry_ffi::JsString::from_raw(filename_ptr as *mut _) };
-    let filename = perry_ffi::read_string(filename_handle).unwrap_or("");
-    audio::set_output_filename(filename);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start_recording() {
-    audio::start_recording();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop_recording() {
-    audio::stop_recording();
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_register_callback(callback: f64) {

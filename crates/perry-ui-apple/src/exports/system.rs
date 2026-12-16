@@ -279,43 +279,9 @@ pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
-    background::register_task(identifier_ptr as *const u8, handler);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_schedule(
-    identifier_ptr: i64,
-    kind_ptr: i64,
-    earliest_start_ms: f64,
-    requires_network: f64,
-    requires_charging: f64,
-) {
-    background::schedule(
-        identifier_ptr as *const u8,
-        kind_ptr as *const u8,
-        earliest_start_ms,
-        requires_network,
-        requires_charging,
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
-    background::cancel(identifier_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_read() -> f64 {
-    clipboard::read()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_write(text_ptr: i64) {
-    clipboard::write(text_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
     0
 }
+
+perry_ui::export_clipboard!(super::clipboard);
+perry_ui::export_background!(super::background);

@@ -1,25 +1,6 @@
 // FFI: Text + Button widget property setters.
 use crate::widgets;
 
-/// Issue #707 — cap visible lines on a Win32 STATIC control via the
-/// SS_*ELLIPSIS style bits.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
-    widgets::text::set_number_of_lines(handle, lines);
-}
-/// Issue #707 — STATIC truncation mode.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_truncation_mode(handle: i64, mode: i64) {
-    widgets::text::set_truncation_mode(handle, mode);
-}
-
-/// Issue #3621 — horizontal text alignment (STATIC SS_LEFT/CENTER/RIGHT).
-/// `alignment`: 0=left, 1=right, 2=center, 3=justified, 4=natural.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_text_alignment(handle: i64, alignment: i64) {
-    widgets::text::set_text_alignment(handle, alignment);
-}
-
 /// Set the font family.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {

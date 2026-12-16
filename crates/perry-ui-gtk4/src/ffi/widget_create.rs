@@ -1,4 +1,6 @@
-// FFI: widget construction (Text, Button, stacks, TextField, Toggle, Slider, etc.).
+//! Widget constructors.
+
+use super::shared::{perry_system_open_url, perry_ui_text_create};
 use crate::widgets;
 
 /// Embed an external GtkWidget (from a native FFI library) as a Perry widget.
@@ -18,12 +20,6 @@ pub extern "C" fn perry_ui_embed_nsview(ptr: i64) -> i64 {
     handle
 }
 
-/// Create a Text label.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
-    widgets::text::create(text_ptr as *const u8)
-}
-
 /// A caption that also names `field` for a screen reader.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
@@ -38,12 +34,6 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr:
     widgets::set_accessibility_label(handle, text_ptr as *const u8);
 }
 
-/// Create a Button.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
-    widgets::button::create(label_ptr as *const u8, on_press)
-}
-
 /// A Link is its text; a click opens its URL.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
@@ -55,7 +45,7 @@ pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
         gesture.set_button(1);
         gesture.connect_pressed(move |_, n_press, _, _| {
             if n_press == 1 {
-                perry_ui::link::open_link(&href, super::system_weather::perry_system_open_url);
+                perry_ui::link::open_link(&href, perry_system_open_url);
             }
         });
         widget.add_controller(gesture);

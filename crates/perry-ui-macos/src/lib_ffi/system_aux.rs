@@ -13,22 +13,6 @@ pub extern "C" fn perry_system_request_location(callback: f64) {
 
 // ---- Geolocation + image picker (issue #552) ----
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_get_current(on_success: f64, on_error: f64) {
-    geolocation::get_current(on_success, on_error);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_watch(callback: f64) -> f64 {
-    geolocation::watch(callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_stop_watch(id: f64) {
-    geolocation::stop_watch(id);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_request_permission(callback: f64) {
-    geolocation::request_permission(callback);
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_image_picker_pick(
     max_count: f64,
     allow_multiple: f64,
@@ -70,45 +54,7 @@ pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
 }
 
 // ---- Network reachability (issue #582) ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_get_status(callback: f64) {
-    network::get_status(callback);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_on_change(callback: f64) -> f64 {
-    network::on_change(callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_stop_on_change(id: f64) {
-    network::stop_on_change(id);
-}
-
 // ---- perry/background (issue #538) — NSBackgroundActivityScheduler ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
-    background::register_task(identifier_ptr as *const u8, handler);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_schedule(
-    identifier_ptr: i64,
-    kind_ptr: i64,
-    earliest_start_ms: f64,
-    requires_network: f64,
-    requires_charging: f64,
-) {
-    background::schedule(
-        identifier_ptr as *const u8,
-        kind_ptr as *const u8,
-        earliest_start_ms,
-        requires_network,
-        requires_charging,
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
-    background::cancel(identifier_ptr as *const u8);
-}
-
 /// Bug-report-flow utility: stable OS-version string. Uses
 /// `[[NSProcessInfo processInfo] operatingSystemVersionString]`
 /// which returns a human-readable form like `"Version 14.5

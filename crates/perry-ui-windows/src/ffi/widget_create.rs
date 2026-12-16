@@ -1,12 +1,7 @@
 //! Widget constructors.
 
+use super::shared::{perry_system_open_url, perry_ui_text_create};
 use crate::{app, widgets};
-
-/// Create a Text label.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
-    widgets::text::create(text_ptr as *const u8)
-}
 
 /// No accessible name is set on Windows, so a Label is only its text.
 #[unsafe(no_mangle)]
@@ -27,18 +22,12 @@ pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i
     widgets::ad_banner::create(unit_id_ptr as *const u8, size_ptr as *const u8)
 }
 
-/// Create a Button.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
-    widgets::button::create(label_ptr as *const u8, on_press)
-}
-
 /// A Link is its text; a click opens its URL.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
     let href = unsafe { perry_ffi::copy_string_from_raw(href_ptr as *const u8) };
     let handle = perry_ui_text_create(text_ptr);
-    let open = perry_ui::link::open_link_callback(href, super::system::perry_system_open_url);
+    let open = perry_ui::link::open_link_callback(href, perry_system_open_url);
     crate::pointer::set_on_click(handle, open);
     handle
 }

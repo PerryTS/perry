@@ -1582,31 +1582,6 @@ pub extern "C" fn perry_ui_image_gallery_add_image(_handle: i64, _url_ptr: i64, 
 pub extern "C" fn perry_ui_image_gallery_set_index(_handle: i64, _index: i64) {}
 
 // ---- perry/background (issue #538) — WKApplication.scheduleBackgroundRefresh ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
-    background::register_task(identifier_ptr as *const u8, handler);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_schedule(
-    identifier_ptr: i64,
-    kind_ptr: i64,
-    earliest_start_ms: f64,
-    requires_network: f64,
-    requires_charging: f64,
-) {
-    background::schedule(
-        identifier_ptr as *const u8,
-        kind_ptr as *const u8,
-        earliest_start_ms,
-        requires_network,
-        requires_charging,
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
-    background::cancel(identifier_ptr as *const u8);
-}
-
 // --- WebView (issue #658) — stub on this platform; link-stability shape
 //     matching the macOS / iOS / visionOS surface. v1 returns a 0 handle
 //     and the imperative ops are no-ops; user code that imports WebView
@@ -1794,3 +1769,4 @@ pub extern "C" fn perry_ui_accessibility_announce(_text: i64) {}
 
 perry_ui::export_radio_group!();
 perry_ui::export_web_only!();
+perry_ui::export_background!(crate::background);

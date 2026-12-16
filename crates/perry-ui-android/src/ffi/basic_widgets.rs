@@ -1,6 +1,6 @@
 //! The app, text, buttons, stacks and accessibility.
 
-use crate::{app, catch_panic, catch_panic_void, widgets};
+use crate::{app, widgets};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_create(title_ptr: i64, width: f64, height: f64) -> i64 {
@@ -17,122 +17,84 @@ pub extern "C" fn perry_ui_app_run(app_handle: i64) {
     app::app_run(app_handle);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
-    catch_panic("perry_ui_text_create", || {
-        widgets::text::create(text_ptr as *const u8)
-    })
-}
-
 /// A caption that also names `field` for a screen reader.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
-    catch_panic("perry_ui_label_create", || {
-        let handle = widgets::text::create(text_ptr as *const u8);
-        widgets::set_label_for(handle, field);
-        handle
-    })
+    let handle = widgets::text::create(text_ptr as *const u8);
+    widgets::set_label_for(handle, field);
+    handle
 }
 
 /// Set the name a screen reader announces.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr: i64) {
-    catch_panic_void("perry_ui_widget_set_accessibility_label", || {
-        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
-        widgets::accessibility::set_label(handle, &text);
-    });
+    let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+    widgets::accessibility::set_label(handle, &text);
 }
 
 /// Set the role a screen reader reports; a name outside the documented set is ignored.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_role(handle: i64, role_ptr: i64) {
-    catch_panic_void("perry_ui_widget_set_accessibility_role", || {
-        let role = unsafe { app::str_from_header(role_ptr as *const u8) };
-        widgets::accessibility::set_role(handle, &role);
-    });
+    let role = unsafe { app::str_from_header(role_ptr as *const u8) };
+    widgets::accessibility::set_role(handle, &role);
 }
 
 /// Set the value a screen reader reads for a control.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_value(handle: i64, text_ptr: i64) {
-    catch_panic_void("perry_ui_widget_set_accessibility_value", || {
-        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
-        widgets::accessibility::set_value(handle, &text);
-    });
+    let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+    widgets::accessibility::set_value(handle, &text);
 }
 
 /// Set the hint a screen reader reads after the name.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_hint(handle: i64, text_ptr: i64) {
-    catch_panic_void("perry_ui_widget_set_accessibility_hint", || {
-        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
-        widgets::accessibility::set_hint(handle, &text);
-    });
+    let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+    widgets::accessibility::set_hint(handle, &text);
 }
 
 /// Set the identifier UI automation finds a widget by.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_identifier(handle: i64, id_ptr: i64) {
-    catch_panic_void("perry_ui_widget_set_accessibility_identifier", || {
-        let id = unsafe { app::str_from_header(id_ptr as *const u8) };
-        widgets::accessibility::set_identifier(handle, &id);
-    });
+    let id = unsafe { app::str_from_header(id_ptr as *const u8) };
+    widgets::accessibility::set_identifier(handle, &id);
 }
 
 /// Hide (1) or show (0) a widget for screen readers only.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_hidden(handle: i64, hidden: i64) {
-    catch_panic_void("perry_ui_widget_set_accessibility_hidden", || {
-        widgets::accessibility::set_hidden(handle, hidden != 0);
-    });
+    widgets::accessibility::set_hidden(handle, hidden != 0);
 }
 
 /// Have the screen reader speak `text`.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_accessibility_announce(text_ptr: i64) {
-    catch_panic_void("perry_ui_accessibility_announce", || {
-        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
-        widgets::accessibility::announce(&text);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
-    catch_panic("perry_ui_button_create", || {
-        widgets::button::create(label_ptr as *const u8, on_press)
-    })
+    let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+    widgets::accessibility::announce(&text);
 }
 
 /// A Link is its text; a tap opens its URL.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
-    catch_panic("perry_ui_link_create", || {
-        let href = unsafe { app::str_from_header(href_ptr as *const u8) };
-        let handle = widgets::text::create(text_ptr as *const u8);
-        let open = perry_ui::link::open_link_callback(href, super::perry_system_open_url);
-        widgets::set_on_click(handle, open);
-        handle
-    })
+    let href = unsafe { app::str_from_header(href_ptr as *const u8) };
+    let handle = widgets::text::create(text_ptr as *const u8);
+    let open = perry_ui::link::open_link_callback(href, super::perry_system_open_url);
+    widgets::set_on_click(handle, open);
+    handle
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
-    catch_panic("perry_ui_vstack_create", || {
-        widgets::vstack::create(spacing)
-    })
+    widgets::vstack::create(spacing)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
-    catch_panic("perry_ui_hstack_create", || {
-        widgets::hstack::create(spacing)
-    })
+    widgets::hstack::create(spacing)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
-    catch_panic_void("perry_ui_widget_add_child", || {
-        widgets::add_child(parent_handle, child_handle)
-    });
+    widgets::add_child(parent_handle, child_handle);
 }
 
 /// Set an existing Toggle's on/off state (issue #5076). `on` is 0 for
