@@ -302,6 +302,7 @@ fn lower_guarded_numeric_arith(
     left: &Expr,
     right: &Expr,
     fname: &str,
+    expr: &Expr,
 ) -> Result<String> {
     let leaves = [left, right];
     let facts: Vec<bool> = leaves
@@ -366,8 +367,14 @@ fn lower_guarded_numeric_arith(
             }
         };
         let native = |ctx: &mut FnCtx<'_>, l: &str, r: &str| match op {
-            BinaryOp::Sub => ctx.block().fsub(l, r),
-            BinaryOp::Mul => ctx.block().fmul(l, r),
+            BinaryOp::Sub => {
+                crate::verify_facts::zero_sign::absorb(ctx, expr, l, r);
+                ctx.block().fsub(l, r)
+            }
+            BinaryOp::Mul => {
+                crate::verify_facts::zero_sign::absorb(ctx, expr, l, r);
+                ctx.block().fmul(l, r)
+            }
             BinaryOp::Div => ctx.block().fdiv(l, r),
             BinaryOp::UShr => {
                 let v = bitwise_i32(ctx, l, r);
@@ -1854,7 +1861,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             && (matches!(op, BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div)
                                 || (is_bitwise_op(*op) && inline_nonbigint_bitwise_enabled()))
                         {
-                            return lower_guarded_numeric_arith(ctx, *op, left, right, fname);
+                            return lower_guarded_numeric_arith(ctx, *op, left, right, fname, expr);
                         }
                         return lower_rooted_dynamic_binary(ctx, fname, left, right);
                     }
@@ -1937,6 +1944,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             } else {
                 r_raw
             };
+            crate::verify_facts::zero_sign::absorb(ctx, expr, &l, &r);
             let v = match op {
                 BinaryOp::Add => {
                     // #9363: a proven byte-read reduction may reassociate, so

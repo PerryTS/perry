@@ -1335,6 +1335,7 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
         {
             let l = lower_chain_operand_i32(ctx, *op, left)?;
             let mut r = lower_chain_operand_i32(ctx, *op, right)?;
+            crate::verify_facts::zero_sign::absorb_i32(ctx, e, &l, &r);
             let blk = ctx.block();
             if matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::UShr) {
                 r = blk.js_shift_count(&r);
@@ -1837,6 +1838,7 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         } if is_i32_chain_op(*op) => {
             let l = lower_expr_native_i32(ctx, left)?.value;
             let mut r = lower_expr_native_i32(ctx, right)?.value;
+            crate::verify_facts::zero_sign::absorb_i32(ctx, e, &l, &r);
             let blk = ctx.block();
             if matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::UShr) {
                 r = blk.js_shift_count(&r);
