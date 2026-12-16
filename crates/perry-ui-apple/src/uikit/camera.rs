@@ -229,11 +229,11 @@ fn register_tap_handler_class() -> *const c_void {
                     };
 
                     // Dispatch callback on main queue
-                    // The callback may set another one, or scan the roots.
+                    // These can move the callback or set another one, so it is read after them.
+                    js_run_stdlib_pump();
+                    js_promise_run_microtasks();
                     let callback = TAP_CALLBACK.with(|cb| *cb.borrow());
                     if let Some(closure_f64) = callback {
-                        js_run_stdlib_pump();
-                        js_promise_run_microtasks();
                         let closure_ptr = js_nanbox_get_pointer(closure_f64);
                         js_closure_call2(
                             closure_ptr as *const u8,

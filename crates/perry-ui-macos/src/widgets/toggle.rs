@@ -6,33 +6,26 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSString};
 use perry_ui::geisterhand::{self, Event, Widget};
 use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-thread_local! {
-    /// Map from toggle widget handle -> NSSwitch view for two-way binding
-    static TOGGLE_SWITCHES: RefCell<HashMap<i64, Retained<NSView>>> = RefCell::new(HashMap::new());
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Set the on/off state of an existing toggle widget.
 /// `on` is 0 for off, non-zero for on.
 pub fn set_state(handle: i64, on: i64) {
-    TOGGLE_SWITCHES.with(|switches| {
-        if let Some(switch_view) = switches.borrow().get(&handle) {
-            unsafe {
-                let switch: &NSSwitch = &*(Retained::as_ptr(switch_view) as *const NSSwitch);
-                let state: i64 = if on != 0 { 1 } else { 0 };
-                let _: () = msg_send![switch, setState: state];
-            }
+    if let Some(switch) = switch(handle) {
+        unsafe {
+            let _: () = msg_send![&*switch, setState: i64::from(on != 0)];
         }
-    });
+    }
 }
 
 /// The switch inside a Toggle's container.
 pub(crate) fn switch(handle: i64) -> Option<Retained<NSView>> {
-    TOGGLE_SWITCHES.with(|switches| switches.borrow().get(&handle).cloned())
+    let toggle = super::get_widget(handle)?.downcast::<NSStackView>().ok()?;
+    let switch = toggle.arrangedSubviews().lastObject()?;
+    Some(Retained::into_super(Retained::into_super(
+        switch.downcast::<NSSwitch>().ok()?,
+    )))
 }
 
 /// Create an NSSwitch with a label and onChange callback.
@@ -70,11 +63,6 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
 
         let view: Retained<NSView> = Retained::cast_unchecked(stack);
         let handle = super::register_widget(view);
-
-        // Store the NSSwitch reference for two-way binding (set_state)
-        TOGGLE_SWITCHES.with(|switches| {
-            switches.borrow_mut().insert(handle, switch_view.clone());
-        });
 
         geisterhand::register(handle, Widget::Toggle, Event::Change, on_change, label_ptr);
 

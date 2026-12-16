@@ -5,30 +5,23 @@ use objc2::rc::Retained;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UILabel, UIStackView, UISwitch, UIView};
 use perry_ui::geisterhand::{self, Event, Widget};
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-thread_local! {
-    static TOGGLE_SWITCHES: RefCell<HashMap<i64, Retained<UIView>>> = RefCell::new(HashMap::new());
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Set the on/off state of an existing toggle widget.
 pub fn set_state(handle: i64, on: i64) {
-    TOGGLE_SWITCHES.with(|switches| {
-        if let Some(switch_view) = switches.borrow().get(&handle) {
-            unsafe {
-                let is_on = on != 0;
-                let _: () = msg_send![&**switch_view, setOn: is_on, animated: true];
-            }
+    if let Some(switch) = switch(handle) {
+        unsafe {
+            let _: () = msg_send![&*switch, setOn: on != 0, animated: true];
         }
-    });
+    }
 }
 
 /// The switch inside a Toggle's container.
 pub fn switch(handle: i64) -> Option<Retained<UIView>> {
-    TOGGLE_SWITCHES.with(|switches| switches.borrow().get(&handle).cloned())
+    let toggle = super::get_widget(handle)?.downcast::<UIStackView>().ok()?;
+    let switch = toggle.arrangedSubviews().lastObject()?;
+    super::is_kind(&switch, c"UISwitch").then_some(switch)
 }
 
 /// Create a UISwitch with a label and onChange callback.
@@ -70,10 +63,6 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
 
         let view: Retained<UIView> = Retained::cast_unchecked(stack);
         let handle = super::register_widget(view);
-
-        TOGGLE_SWITCHES.with(|switches| {
-            switches.borrow_mut().insert(handle, switch_view.clone());
-        });
 
         geisterhand::register(handle, Widget::Toggle, Event::Change, on_change, label_ptr);
 
