@@ -57,6 +57,35 @@ pub(crate) unsafe fn forward_pipe_write_value(dest: f64, chunk: f64) {
     }
 }
 
+/// Tell a `.pipe(dest)` destination it was detached from `src`:
+/// `dest.emit('unpipe', src, { hasUnpiped: false })`, as Node's `unpipe`.
+pub(crate) unsafe fn forward_pipe_unpipe(dest: f64, src: f64) {
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let dest = scope.root_nanbox(dest);
+        let src = scope.root_nanbox(src);
+        let info = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        set_own(
+            info.get(),
+            "hasUnpiped",
+            f64::from_bits(JsValue::from_bool(false).bits()),
+        );
+        let event = scope.root_nanbox(f64::from_bits(
+            JsValue::from_string_ptr(alloc_string("unpipe").as_raw()).bits(),
+        ));
+        let name = scope.root_nanbox(f64::from_bits(
+            JsValue::from_string_ptr(alloc_string("emit").as_raw()).bits(),
+        ));
+        let args = [event.get(), src.get(), info.get()];
+        js_native_call_method_str_key(
+            dest.get(),
+            (name.get().to_bits() & PTR_MASK) as i64,
+            args.as_ptr(),
+            args.len(),
+        );
+    }
+}
+
 /// Finish a `.pipe(dest)` destination once the response body ends: `dest.end()`.
 pub(crate) unsafe fn forward_pipe_end(dest_bits: u64) {
     unsafe {
@@ -176,15 +205,16 @@ pub(crate) unsafe fn fire_incoming_event(incoming: Handle, event: &str, arg: Opt
         let scope = perry_ffi::TransientRootScope::enter();
         let listeners = scope.root_addrs(&listeners);
         let arg = arg.map(|value| scope.root_nanbox(value));
+        let this = crate::client_incoming_read::this_value(incoming);
         for callback in listeners {
             if callback.get() == 0 {
                 continue;
             }
             let closure = JsClosure::from_raw(callback.get() as *const RawClosureHeader);
             if let Some(value) = &arg {
-                let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, value.get());
+                let _ = closure.call1(this, value.get());
             } else {
-                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+                let _ = closure.call0(this);
             }
         }
     }
@@ -352,6 +382,7 @@ pub(crate) unsafe fn handle_response_event(
             complete: true,
             read: Default::default(),
         });
+        crate::client_incoming_emitter::install_response_on_end(incoming);
 
         // Hand the IncomingMessage handle to the user's `(res) => { ... }`
         // callback. POINTER_TAG so the closure-arg unboxer extracts the i64.
@@ -545,6 +576,7 @@ pub(crate) unsafe fn handle_response_head_event(
             complete: false,
             read: Default::default(),
         });
+        crate::client_incoming_emitter::install_response_on_end(incoming);
         let (response_callback, response_listeners) =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
                 request.incoming_handle = incoming;

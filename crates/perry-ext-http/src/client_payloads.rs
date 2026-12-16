@@ -122,6 +122,9 @@ fn incoming_edges(msg: &IncomingMessageHandle, out: &mut Vec<u64>) {
     for &(wrapper, original) in &msg.read.once_targets {
         out.extend([address_word(wrapper), address_word(original)]);
     }
+    if msg.read.response_on_end_fn != 0 {
+        out.push(address_word(msg.read.response_on_end_fn));
+    }
     if msg.request_handle != 0 {
         out.push(handle_word(msg.request_handle));
     }
