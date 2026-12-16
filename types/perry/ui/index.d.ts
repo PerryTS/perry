@@ -898,6 +898,7 @@ export function textSetNumberOfLines(widget: Widget, lines: number): void;
  *
  * Modes: `0` = word-wrap (no ellipsis), `1` = head ("…foo"),
  * `2` = middle ("fo…ar"), `3` = tail ("foo…"). Tail is the most common.
+ * On macOS, head and middle show one line, whatever the cap is.
  */
 export function textSetTruncationMode(widget: Widget, mode: number): void;
 /**

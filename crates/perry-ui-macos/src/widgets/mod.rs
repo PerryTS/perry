@@ -213,6 +213,7 @@ fn release_widget(handle: i64) {
     PARENT_MAP.with(|parents| parents.borrow_mut().remove(&handle));
     BG_COLOR_MAP.with(|colors| colors.borrow_mut().remove(&handle));
     size::release(handle);
+    text::release(handle);
     perry_ui::widget::release(handle);
     let _ = Retained::autorelease_ptr(view);
 }

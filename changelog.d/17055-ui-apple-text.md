@@ -1,0 +1,1 @@
+macOS shows as many lines as `textSetNumberOfLines` asks for, and a decorated `Text` keeps its font, its color and its decoration when another style or the text changes. macOS and UIKit now share the code of these styles. On a Mac with Apple silicon, `textSetTextAlignment` no longer swaps center and right, and the labels of `BottomNavigation` are centered.
