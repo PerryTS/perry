@@ -21,6 +21,7 @@ pub mod qrcode;
 #[cfg(not(target_os = "tvos"))]
 pub mod rich_text;
 pub mod size;
+pub mod text;
 pub mod toast;
 #[cfg(not(target_os = "tvos"))]
 pub mod webview;

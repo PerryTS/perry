@@ -52,7 +52,7 @@ fn main() {
     perry_ui_text_set_letter_spacing(handle, 0.0);
     perry_ui_text_set_line_height(handle, 1.0);
     assert_eq!(number_attribute(field, "NSKern"), None);
-    assert_eq!(line_height(field), None);
+    assert_eq!(line_height(field), Some(0.0), "the natural height");
     println!("PASS native text spacing: attributes survive text and color updates");
 }
 

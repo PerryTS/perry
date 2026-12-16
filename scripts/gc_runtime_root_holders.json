@@ -1376,9 +1376,9 @@
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/text.rs",
-      "name": "TEXT_SPACING",
+      "name": "TEXT_STYLES",
       "verdict": "not_a_gc_pointer",
-      "why": "TextSpacing maps native widget handle indices to optional finite f64 kern and line-height scalars. Both setters reject non-finite input before storage, and no field contains a JavaScript value or GC heap pointer."
+      "why": "TextStyle maps native widget handle indices to optional finite f64 kern and line-height scalars and an integer decoration. The spacing setters reject non-finite input before storage, and no field contains a JavaScript value or GC heap pointer."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/zstack.rs",
