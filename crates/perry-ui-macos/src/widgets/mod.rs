@@ -53,7 +53,7 @@ use crate::srgb;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2_app_kit::{NSControl, NSControlSize, NSStackView, NSStackViewGravity, NSView};
+use objc2_app_kit::{NSControlSize, NSStackView, NSStackViewGravity, NSView};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
@@ -1047,7 +1047,8 @@ pub fn set_tooltip(handle: i64, text: &str) {
     }
 }
 
-/// For a view that is not a control it does nothing.
+/// Progress indicators have a size too, although they are no `NSControl`. A view without one
+/// ignores it.
 pub fn set_control_size(handle: i64, size: ControlSize) {
     let size = match size {
         ControlSize::Mini => NSControlSize::Mini,
@@ -1055,8 +1056,10 @@ pub fn set_control_size(handle: i64, size: ControlSize) {
         ControlSize::Regular => NSControlSize::Regular,
         ControlSize::Large => NSControlSize::Large,
     };
-    if let Some(control) = get_widget(handle).and_then(|view| view.downcast::<NSControl>().ok()) {
-        control.setControlSize(size);
+    if let Some(view) = get_widget(handle) {
+        if view.respondsToSelector(objc2::sel!(setControlSize:)) {
+            let _: () = unsafe { msg_send![&*view, setControlSize: size] };
+        }
     }
 }
 
