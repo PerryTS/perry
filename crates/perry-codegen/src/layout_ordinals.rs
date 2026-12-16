@@ -293,6 +293,29 @@ impl ProgramLayoutOrdinals {
         self.entries.len() as u32 + self.reserved.rows
     }
 
+    /// Refuse an image whose static rows the runtime of `target_triple`
+    /// (`None` is the host) does not accept: it would panic when its first
+    /// agent starts. A worker image's rows lie in the application's row
+    /// space, so the last row it names counts too.
+    pub fn check_static_rows(&self, target_triple: Option<&str>) -> Result<(), String> {
+        let triple = target_triple.map_or_else(
+            crate::codegen::helpers::default_target_triple,
+            str::to_string,
+        );
+        let limit =
+            perry_abi::static_layout_rows_limit(crate::target_layout::target_is_ilp32(&triple));
+        let named = self.entries.iter().map(|e| e.ordinal + 1).max();
+        let rows = self.static_rows().max(named.unwrap_or(0));
+        if rows <= limit {
+            return Ok(());
+        }
+        Err(format!(
+            "this program needs {rows} static shape rows, but target `{triple}` accepts at most \
+             {limit}. Each distinct object shape in the program takes a row, so it has too many \
+             of them to run on this target."
+        ))
+    }
+
     pub fn entry(&self, key: &LayoutKey) -> Option<&OrdinalEntry> {
         self.entries.iter().find(|entry| &entry.key == key)
     }
@@ -562,6 +585,57 @@ mod tests {
             program: &perry_abi::PerryProgramTableV1::EMPTY,
         };
         assert!(unsafe { header.valid() });
+    }
+
+    /// An application plan of exactly `rows` static rows: the reservation
+    /// counts like any other row.
+    fn plan_of(rows: u32) -> ProgramLayoutOrdinals {
+        let plain = ProgramLayoutOrdinals::assign(native_inputs(), app_inputs()).unwrap();
+        let reserved = WorkerReservation {
+            rows: rows - plain.static_rows(),
+            families: 0,
+        };
+        let plan = ProgramLayoutOrdinals::assign_reserved(native_inputs(), app_inputs(), reserved)
+            .unwrap();
+        assert_eq!(plan.static_rows(), rows);
+        plan
+    }
+
+    #[test]
+    fn an_image_over_the_targets_static_rows_fails_at_compile_time() {
+        for (target, ilp32) in [
+            ("wasm32-unknown-wasip1", true),
+            ("arm64_32-apple-watchos10.0", true),
+            ("x86_64-unknown-linux-gnu", false),
+            ("arm64-apple-watchos26.0", false),
+        ] {
+            let limit = perry_abi::static_layout_rows_limit(ilp32);
+            assert_eq!(plan_of(limit).check_static_rows(Some(target)), Ok(()));
+            let err = plan_of(limit + 1)
+                .check_static_rows(Some(target))
+                .unwrap_err();
+            for part in [&(limit + 1).to_string(), &limit.to_string(), target] {
+                assert!(err.contains(part), "{err}");
+            }
+        }
+    }
+
+    /// A worker image owns few rows, but names them in the application's space.
+    #[test]
+    fn a_worker_image_naming_rows_over_the_limit_fails_at_compile_time() {
+        let limit = perry_abi::static_layout_rows_limit(true);
+        let worker = |app_rows| {
+            let inputs = [input("w", LayoutRole::OtherStatic, 0)];
+            let bands = LayoutBands {
+                worker_other_first: app_rows - 1,
+                worker_other_count: 1,
+                ..plan_of(app_rows).bands()
+            };
+            ProgramLayoutOrdinals::assign_in_bands(native_inputs(), inputs, bands).unwrap()
+        };
+        let target = Some("wasm32-unknown-wasip1");
+        assert_eq!(worker(limit).check_static_rows(target), Ok(()));
+        assert!(worker(limit + 1).check_static_rows(target).is_err());
     }
 
     #[test]
