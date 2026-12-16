@@ -761,7 +761,7 @@ pub fn app_run(app_handle: i64) {
                     crate::screenshot::perry_ui_screenshot_capture,
                 );
                 perry_geisterhand_register_textfield_set_string(
-                    crate::ffi::textfield_scroll::perry_ui_textfield_set_string,
+                    crate::ffi::shared::perry_ui_textfield_set_string,
                 );
                 // Assertion-side hooks (query/read/scroll) — macOS has had
                 // these since the geisterhand harness landed; without them
