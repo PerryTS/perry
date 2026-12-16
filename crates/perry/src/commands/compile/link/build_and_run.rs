@@ -1415,6 +1415,10 @@ pub(crate) fn build_and_run_link(
                         }
                     }
 
+                    crate::commands::cargo_paths::remap_paths(
+                        &mut cargo_cmd,
+                        rust_target_triple(target),
+                    );
                     let cargo_status =
                         super::super::tool_output::run_internal_tool(&mut cargo_cmd, verbose)?;
                     if !cargo_status.success() {
