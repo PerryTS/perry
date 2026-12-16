@@ -91,15 +91,19 @@ pub(super) fn new(options: &ValidatedOptions) -> f64 {
     }))
     .expect("WASI configuration is JSON strings");
     let stdio = options.stdio.map(|fd| {
-        // Process stdio is inherited by the provider. Explicit descriptors
-        // from fs.openSync are Perry IDs and must be cloned through fs.
+        // An omitted descriptor inherits the process's own. An explicit one
+        // is a Perry fs ID (fs.openSync) cloned through fs, or the program's
+        // stdin/stdout/stderr (0/1/2, Node's defaults), which no fs ID names:
+        // the agent's descriptor in an embedded agent, the process's otherwise.
         fd.map(|fd| {
-            crate::fs_hook_slots::try_clone_registered_fd(fd).unwrap_or_else(|| {
-                crate::fs::validate::throw_error_with_code(
-                    "bad WASI stdio descriptor",
-                    "UVWASI_EINVAL",
-                )
-            })
+            crate::fs_hook_slots::try_clone_registered_fd(fd)
+                .or_else(|| crate::agent_state::stdio::clone_std_fd(fd))
+                .unwrap_or_else(|| {
+                    crate::fs::validate::throw_error_with_code(
+                        "bad WASI stdio descriptor",
+                        "UVWASI_EINVAL",
+                    )
+                })
         })
     });
     let context = Box::new(Context {
@@ -291,4 +295,18 @@ pub(crate) fn call_import(
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::agent_state::stdio::clone_std_fd;
+
+    #[test]
+    fn explicit_process_stdio_descriptors_are_cloned() {
+        for fd in 0..=2 {
+            assert!(clone_std_fd(fd).is_some(), "fd {fd}");
+        }
+        assert!(clone_std_fd(3).is_none());
+        assert!(clone_std_fd(-1).is_none());
+    }
 }
