@@ -932,7 +932,7 @@ pub(crate) fn finish_native_pieces(
 ) -> Result<Vec<u8>> {
     let mut objs = pieces
         .into_iter()
-        .map(|piece| finish_native_emission(piece, effective_target, clang_args))
+        .map(|piece| finish_native_emission(piece, effective_target, clang_args).map(finish_object))
         .collect::<Result<Vec<_>>>()?;
     match objs.len() {
         0 => Err(anyhow!("the in-process backend emitted no object")),
@@ -1108,7 +1108,7 @@ fn compile_ll_inprocess_in(
                 // and the directory itself cannot leak (#8072).
                 let _ = fs::remove_dir_all(&paths.scratch_dir);
             }
-            Ok(obj)
+            Ok(finish_object(obj))
         }
         Ok(mut pieces) => {
             let bytes = pieces.pop().expect("one piece");
@@ -1128,7 +1128,7 @@ fn compile_ll_inprocess_in(
                     eprintln!("[perry-codegen] kept object: {}", plan.obj_path.display());
                 }
             }
-            Ok(bytes)
+            Ok(finish_object(bytes))
         }
         Err(e) => {
             // Preserve the detailed backend error and its source chain.
@@ -1370,7 +1370,14 @@ fn compile_input_to_object_in_with_retention(
         let _ = fs::remove_dir_all(&scratch_dir);
     }
 
-    Ok(bytes)
+    Ok(finish_object(bytes))
+}
+
+fn finish_object(mut bytes: Vec<u8>) -> Vec<u8> {
+    if !cfg!(debug_assertions) {
+        perry_gc_effects::callsite_cfi::compact_object(&mut bytes);
+    }
+    bytes
 }
 
 /// Compile a module that was split into codegen units (#5391) to a SINGLE
