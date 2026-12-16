@@ -406,7 +406,7 @@ fn typed_array_copy_from_typed_array(
     }
     unsafe {
         bigint::validate_copy_kinds(dst_kind, crate::typedarray::element_kind(src));
-        let len = crate::typedarray::element_length(src);
+        let len = crate::buffer::store::validated_length(src as usize) as u32;
         let out = typed_array_alloc(dst_kind, len);
         // The kinds are validated: both sides are BigInt or neither is. A lane
         // copy allocates nothing while `out` has no root.

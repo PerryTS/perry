@@ -27,8 +27,9 @@ pub extern "C" fn js_buffer_to_string_range(
     }
 
     let decoded = {
-        let source =
-            super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(buf_ptr as i64)).unwrap();
+        let source = super::bytes::ReadLease::buffer_or_empty(crate::value::js_nanbox_pointer(
+            buf_ptr as i64,
+        ));
         let len = source.len() as i32;
         let s = start.max(0).min(len);
         let e = end.max(s).min(len);
@@ -67,8 +68,9 @@ pub extern "C" fn js_buffer_to_string(
     }
 
     let decoded = {
-        let source =
-            super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(buf_ptr as i64)).unwrap();
+        let source = super::bytes::ReadLease::buffer_or_empty(crate::value::js_nanbox_pointer(
+            buf_ptr as i64,
+        ));
         let bytes = &*source;
 
         decode_bytes_to_string(bytes, encoding)
@@ -301,16 +303,15 @@ pub extern "C" fn js_buffer_print(buf_ptr: *const BufferHeader) {
         return;
     }
     {
-        let source =
-            super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(buf_ptr as i64)).unwrap();
+        let source = super::bytes::ReadLease::buffer_or_empty(crate::value::js_nanbox_pointer(
+            buf_ptr as i64,
+        ));
         let len = source.len();
         let bytes = &*source;
         let mut out = String::with_capacity(9 + len * 3);
-        out.push_str("<Buffer");
+        out.push_str("<Buffer ");
         for (i, b) in bytes.iter().enumerate() {
-            if i == 0 {
-                out.push(' ');
-            } else {
+            if i != 0 {
                 out.push(' ');
             }
             out.push_str(&format!("{:02x}", b));
@@ -358,8 +359,8 @@ pub fn buffer_to_array(buf_ptr: *const BufferHeader) -> *mut ArrayHeader {
         return crate::array::js_array_alloc(0);
     }
     unsafe {
-        let source =
-            super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(buf_ptr as i64)).unwrap();
+        let source = super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(buf_ptr as i64))
+            .unwrap_or_else(|_| super::store::invalid_view());
         let len = source.len();
         let array = crate::array::js_array_alloc(len as u32);
         let dst = crate::array::array_elements_ptr(array) as *mut f64;
