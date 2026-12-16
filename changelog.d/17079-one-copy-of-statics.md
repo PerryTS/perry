@@ -1,0 +1,1 @@
+- Programs that import `node:net`, `node:http`, `ws`, `zlib` or `bcrypt` link one copy of the runtime's shared Rust state: worker threads give their handle ids back, and `ERR_PERRY_HANDLE_IDS_EXHAUSTED` no longer appears in long-running programs that use `node:net` (#17079).
