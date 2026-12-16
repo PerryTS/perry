@@ -225,6 +225,16 @@ pub(crate) fn to_lowercase(subject: Wtf8Str<'_>) -> Vec<u8> {
     }
 }
 
+/// `transform` over a payload's text, preserving lone surrogates verbatim.
+pub(crate) fn map_text(subject: Wtf8Str<'_>, transform: &mut dyn FnMut(&str) -> String) -> Vec<u8> {
+    match subject.as_str() {
+        Some(s) => transform(s).into_bytes(),
+        None => transform_runs(subject.bytes(), &mut |run, out| {
+            out.extend_from_slice(transform(run).as_bytes())
+        }),
+    }
+}
+
 /// Rebuild a WTF-8 payload by applying `transform` to each maximal
 /// lone-surrogate-free run and copying every lone surrogate through unchanged.
 ///

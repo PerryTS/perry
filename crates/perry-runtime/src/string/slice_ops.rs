@@ -555,7 +555,7 @@ pub extern "C" fn js_string_to_upper_case_index_of(
     }
 
     let upper = source.to_uppercase();
-    upper.find(needle).map_or(-1, |byte_offset| {
+    upper.find(&*needle).map_or(-1, |byte_offset| {
         byte_offset_to_utf16_index(&upper, byte_offset) as i32
     })
 }

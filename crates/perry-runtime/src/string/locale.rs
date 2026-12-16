@@ -250,8 +250,9 @@ fn transform_case(
     let scope = crate::gc::RuntimeHandleScope::new();
     let s_handle = scope.root_string_ptr(s);
     let (primary, s) = s_handle.across_const::<StringHeader, _>(|| resolve_primary_locale(locales));
-    let out = transform(string_as_str(s), primary.as_deref());
-    js_string_from_str(&out)
+    let text = unsafe { wtf8::Wtf8Str::from_header(s) };
+    let out = wtf8::map_text(text, &mut |run| transform(run, primary.as_deref()));
+    js_string_from_bytes(out.as_ptr(), out.len() as u32)
 }
 
 fn lower_for_locale(s: &str, primary: Option<&str>) -> String {

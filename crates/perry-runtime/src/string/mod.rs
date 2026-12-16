@@ -172,6 +172,8 @@ mod tests_guard_page;
 mod tests_validated_flag;
 #[cfg(test)]
 mod tests_wtf8_collation;
+#[cfg(test)]
+mod as_str_wtf8_tests;
 
 // Explicit named re-exports — preserve the original `crate::string::*`
 // surface 1:1. NO glob re-exports.
@@ -1394,7 +1396,13 @@ pub(crate) unsafe fn short_ascii_sso_bits(p: *const StringHeader) -> Option<u64>
     Some(crate::value::SHORT_STRING_TAG | len_bits | payload)
 }
 
-/// Get string as a Rust `&str` for immediate, non-allocating internal use.
+/// Get string as Rust text for immediate, non-allocating internal use.
+///
+/// A payload may be WTF-8 (a lone surrogate is `ED A0..BF xx`), which is not
+/// UTF-8, so only a header that proves UTF-8 or bytes that validate are
+/// borrowed; anything else is copied with one U+FFFD per lone surrogate (what
+/// Node writes when it encodes one as UTF-8) or ill-formed byte. A caller that
+/// must keep a lone surrogate reads [`string_as_bytes`] instead.
 ///
 /// The returned lifetime is caller-chosen and is not tied to a GC root. The
 /// borrow must not span any call that may allocate or otherwise poll the
@@ -1403,7 +1411,21 @@ pub(crate) unsafe fn short_ascii_sso_bits(p: *const StringHeader) -> Option<u64>
 /// when the contents must survive such a call. For long scans, root the header
 /// and use [`crate::gc::RuntimeHandle::with_string_bytes`] to re-read the
 /// payload after each possible collection point.
-pub(crate) fn string_as_str<'a>(s: *const StringHeader) -> &'a str {
+pub(crate) fn string_as_str<'a>(s: *const StringHeader) -> std::borrow::Cow<'a, str> {
+    // SAFETY: `s` is a live header (caller contract).
+    let text = unsafe { wtf8::Wtf8Str::from_header(s) };
+    match text.as_str() {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => std::borrow::Cow::Owned(
+            text.code_points()
+                .map(|cp| char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect(),
+        ),
+    }
+}
+
+/// The payload's WTF-8 bytes, under the same borrow rule as [`string_as_str`].
+pub(crate) fn string_as_bytes<'a>(s: *const StringHeader) -> &'a [u8] {
     unsafe {
         let blen = (*s).byte_len as usize;
         let cap = (*s).capacity as usize;
@@ -1413,9 +1435,7 @@ pub(crate) fn string_as_str<'a>(s: *const StringHeader) -> &'a str {
             blen,
             cap
         );
-        let data = string_data(s);
-        let bytes = slice::from_raw_parts(data, blen);
-        str::from_utf8_unchecked(bytes)
+        slice::from_raw_parts(string_data(s), blen)
     }
 }
 

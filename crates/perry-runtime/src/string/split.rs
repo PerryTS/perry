@@ -361,10 +361,10 @@ pub extern "C" fn js_string_split_n(
         return crate::array::js_array_alloc(0);
     }
 
-    let delim = if !is_valid_string_ptr(delimiter) {
-        ""
+    let delim: &[u8] = if !is_valid_string_ptr(delimiter) {
+        b""
     } else {
-        string_as_str(delimiter)
+        string_as_bytes(delimiter)
     };
     if !delim.is_empty() {
         return split_by_delimiter(s, delim, limit);
@@ -504,6 +504,30 @@ const INLINE_PARTS: usize = 16;
 /// typical split produces, spilling to a `Vec` past that. Collecting straight
 /// into a `Vec` cost a malloc/free pair per call, ~10% of a three-part split
 /// (#10519).
+/// The ranges `str::split(delimiter).take(max_parts)` would return, found by
+/// comparing bytes, for a source that is not UTF-8.
+fn push_byte_split_ranges(
+    source: &[u8],
+    delimiter: &[u8],
+    max_parts: usize,
+    ranges: &mut PartRanges,
+) {
+    let (mut part_start, mut scan, mut taken) = (0usize, 0usize, 0usize);
+    while taken < max_parts && scan + delimiter.len() <= source.len() {
+        if source[scan..].starts_with(delimiter) {
+            ranges.push((part_start as u32, (scan - part_start) as u32));
+            taken += 1;
+            scan += delimiter.len();
+            part_start = scan;
+        } else {
+            scan += 1;
+        }
+    }
+    if taken < max_parts {
+        ranges.push((part_start as u32, (source.len() - part_start) as u32));
+    }
+}
+
 struct PartRanges {
     inline: [(u32, u32); INLINE_PARTS],
     len: usize,
@@ -549,7 +573,7 @@ impl PartRanges {
 ///
 /// `delimiter` is read only while the parts are located, before the first
 /// allocation, so it may borrow the payload of an unrooted heap string.
-fn split_by_delimiter(s: *const StringHeader, delimiter: &str, limit: i32) -> *mut ArrayHeader {
+fn split_by_delimiter(s: *const StringHeader, delimiter: &[u8], limit: i32) -> *mut ArrayHeader {
     debug_assert!(!delimiter.is_empty());
     if limit == 0 {
         return crate::array::js_array_alloc(0);
@@ -577,20 +601,24 @@ fn split_by_delimiter(s: *const StringHeader, delimiter: &str, limit: i32) -> *m
     // all-ASCII source has all-ASCII parts, which IS sound per-part. Both are
     // plain `bool`s, so they stay valid if a later allocation moves the source.
     let mut ranges = PartRanges::new();
-    let part_proof = unsafe { split_part_proof(s, delimiter.as_bytes()) };
+    let part_proof = unsafe { split_part_proof(s, delimiter) };
     let (src_all_ascii, src_has_lone_surrogates) = unsafe {
-        // Perry payloads may hold malformed WTF-8. `str::split` only compares
-        // bytes and hands back subslices at match boundaries, so it never
-        // decodes through the invalid bytes.
-        let str_data = string_as_str(s);
-        let src_base = str_data.as_ptr() as usize;
+        let source = string_as_bytes(s);
+        let src_base = source.as_ptr() as usize;
         let range = |part: &str| {
             (
                 (part.as_ptr() as usize - src_base) as u32,
                 part.len() as u32,
             )
         };
-        match *delimiter.as_bytes() {
+        // `str::split` (memchr for one byte) needs both sides as `&str`; a
+        // payload with a lone surrogate or malformed bytes is not UTF-8 and
+        // takes the byte scan, which finds the same occurrences.
+        let text = wtf8::Wtf8Str::from_header(s)
+            .as_str()
+            .zip(str::from_utf8(delimiter).ok());
+        match (text, delimiter) {
+            (None, _) => push_byte_split_ranges(source, delimiter, max_parts, &mut ranges),
             // A one-byte delimiter is ASCII (WTF-8 spells every non-ASCII
             // unit, lone surrogates included, in two or more bytes), so a
             // `char` pattern names exactly the same occurrences as the `&str`
@@ -601,12 +629,12 @@ fn split_by_delimiter(s: *const StringHeader, delimiter: &str, limit: i32) -> *m
             //
             // `byte < 0x80` is not implied: storage can hold malformed bytes,
             // and `0x80 as char` is U+0080, which is two bytes wide.
-            [byte] if byte < 0x80 => {
+            (Some((str_data, _)), &[byte]) if byte < 0x80 => {
                 for part in str_data.split(byte as char).take(max_parts) {
                     ranges.push(range(part));
                 }
             }
-            _ => {
+            (Some((str_data, delimiter)), _) => {
                 for part in str_data.split(delimiter).take(max_parts) {
                     ranges.push(range(part));
                 }
@@ -618,7 +646,7 @@ fn split_by_delimiter(s: *const StringHeader, delimiter: &str, limit: i32) -> *m
             // function's own time splitting a 211-byte JWT on "." (#10519).
             // A limit can discard a very long tail (JWT split(".", 1)).
             // Only the retained ranges need an ASCII metadata proof.
-            str_data.as_bytes()[..ranges
+            source[..ranges
                 .as_slice()
                 .last()
                 .map(|&(offset, len)| (offset + len) as usize)
@@ -734,11 +762,9 @@ pub(crate) fn split_string_by_string(receiver: f64, separator: f64, limit: f64) 
     };
     let separator_jv = JSValue::from_bits(separator.to_bits());
     let mut inline = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let delimiter: &str = if separator_jv.is_short_string() {
+    let delimiter: &[u8] = if separator_jv.is_short_string() {
         let len = separator_jv.short_string_to_buf(&mut inline);
-        // SAFETY: the same unchecked byte view `string_as_str` gives a heap
-        // string; the split only compares these bytes.
-        unsafe { str::from_utf8_unchecked(&inline[..len]) }
+        &inline[..len]
     } else if separator_jv.is_string() {
         let d = separator_jv.as_string_ptr();
         if !is_valid_string_ptr(d) {
@@ -746,13 +772,12 @@ pub(crate) fn split_string_by_string(receiver: f64, separator: f64, limit: f64) 
         }
         // A live string; `split_by_delimiter` reads it only before its first
         // allocation.
-        string_as_str(d)
+        string_as_bytes(d)
     } else {
         return None;
     };
     if delimiter.is_empty()
         || delimiter
-            .as_bytes()
             .windows(2)
             .any(|w| w[0] == 0xED && (0xA0..=0xBF).contains(&w[1]))
     {

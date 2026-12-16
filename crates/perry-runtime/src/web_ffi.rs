@@ -517,7 +517,7 @@ fn describe(error: f64) -> Vec<u8> {
             let error = error.get_nanbox_f64();
             let value = crate::value::js_get_property(error, key.as_ptr() as i64, key.len() as i64);
             let text = crate::value::js_jsvalue_to_string(value);
-            crate::string::string_as_str(text).to_owned()
+            crate::string::string_as_str(text).into_owned()
         })
         .unwrap_or_default();
         if index > 0 {

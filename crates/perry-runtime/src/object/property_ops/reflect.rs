@@ -127,7 +127,7 @@ fn reflect_get_key<const CANONICAL: bool>(
             }
             let text = crate::value::js_get_string_pointer_unified(property_key)
                 as *const crate::StringHeader;
-            let name = crate::string::string_as_str(text).to_owned();
+            let name = crate::string::string_as_str(text).into_owned();
             return crate::object::global_this::host_promise_intrinsics::property_with_receiver(
                 target, &name, recv,
             );
