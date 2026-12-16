@@ -1,0 +1,1 @@
+- A function whose last `return` is a whole-number literal is no longer treated as integer-returning when a `return` nested in a loop, `try`, `catch`, `finally`, `switch` or labeled statement returns a fraction; a caller that stored the result in a variable read `0` for `return 0.25` (#16811).

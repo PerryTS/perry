@@ -200,34 +200,55 @@ fn returns_i32_identity_expr(expr: &Expr, param_id: u32) -> bool {
     }
 }
 
+/// Every `return` of the function, at any statement depth, returns an
+/// integer. A return inside a loop, `try`, `switch` or labeled statement is a
+/// return of the function too: admitting from the top-level returns alone lets
+/// a caller store `return 0.25` from a loop in an i32 slot (#16811). The match
+/// names every variant so a new statement kind must say whether it holds one.
 pub fn returns_int_stmts(ss: &[Stmt]) -> bool {
-    for s in ss {
-        match s {
-            Stmt::Return(Some(e), _) if !returns_int_expr(e) => {
-                return false;
-            }
-            // `return;` yields `undefined`, never an integer.
-            Stmt::Return(None, _) => {
-                return false;
-            }
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                if !returns_int_stmts(then_branch) {
-                    return false;
-                }
-                if let Some(eb) = else_branch {
-                    if !returns_int_stmts(eb) {
-                        return false;
-                    }
-                }
-            }
-            _ => {}
+    ss.iter().all(returns_int_stmt)
+}
+
+fn returns_int_stmt(s: &Stmt) -> bool {
+    match s {
+        Stmt::Return(Some(e), _) => returns_int_expr(e),
+        // `return;` yields `undefined`, never an integer.
+        Stmt::Return(None, _) => false,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            returns_int_stmts(then_branch) && else_branch.as_deref().map_or(true, returns_int_stmts)
         }
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => returns_int_stmts(body),
+        Stmt::For { init, body, .. } => {
+            init.as_deref().map_or(true, returns_int_stmt) && returns_int_stmts(body)
+        }
+        Stmt::Labeled { body, .. } => returns_int_stmt(body),
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+            ..
+        } => {
+            returns_int_stmts(body)
+                && catch.as_ref().map_or(true, |c| returns_int_stmts(&c.body))
+                && finally.as_deref().map_or(true, returns_int_stmts)
+        }
+        Stmt::Switch { cases, .. } => cases.iter().all(|c| returns_int_stmts(&c.body)),
+        // No nested statements, so no return of this function.
+        Stmt::Let { .. }
+        | Stmt::Expr(_)
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::LabeledBreak(_)
+        | Stmt::LabeledContinue(_)
+        | Stmt::Throw(_)
+        | Stmt::PreallocateBoxes(_)
+        | Stmt::PreallocateTdzBoxes(_)
+        | Stmt::ReleaseBoxes(_) => true,
     }
-    true
 }
 pub fn returns_int_expr(e: &Expr) -> bool {
     match e {
