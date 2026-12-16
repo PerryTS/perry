@@ -931,21 +931,23 @@ fn module_stack_identity_is_static_without_startup_registration() {
     );
 }
 
-/// wasm-ld ties no record to its body and collects an unreferenced segment,
-/// so on wasm every record is `@llvm.used`; ELF keeps it with the body.
+/// The link drops a function record with its body on every target: no record
+/// is `@llvm.used`, which would make each one a root of the link (wasm:
+/// `inprocess::function_layout` has the body name its record instead).
 #[test]
-fn wasm_function_records_survive_the_link() {
+fn no_function_record_is_a_link_root() {
     let used = |target: &str| {
         let mut opts = entry_opts("executable");
         opts.target = Some(target.into());
         opts.app_metadata.module_source_path = Some("/app/main.mts".into());
         let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        assert!(ir.contains("@main$fnrec = "), "{ir}");
         ir.lines()
             .find(|line| line.starts_with("@llvm.used = "))
-            .is_some_and(|line| line.contains("ptr @main$fnrec"))
+            .is_some_and(|line| line.contains("$fnrec"))
     };
     #[cfg(feature = "target-wasi")]
-    assert!(used("wasm32-unknown-wasip1"));
+    assert!(!used("wasm32-unknown-wasip1"));
     assert!(!used("x86_64-unknown-linux-gnu"));
 }
 
