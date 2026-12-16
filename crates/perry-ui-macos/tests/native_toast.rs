@@ -57,19 +57,26 @@ fn main() {
     unsafe { window.setReleasedWhenClosed(false) };
     window.orderFront(None);
 
-    wait(1.0);
+    let wait_for = |text: &str| {
+        for _ in 0..200 {
+            wait(0.05);
+            match shown().as_slice() {
+                [] if text.is_empty() => return,
+                [(message, _, alpha)] if message == text && *alpha == 1.0 => return,
+                _ => {}
+            }
+        }
+        panic!("{text:?} does not show, but {:?}", shown());
+    };
     for text in ["first", "second"] {
-        let toasts = shown();
-        assert_eq!(toasts.len(), 1);
-        let (message, frame, alpha) = &toasts[0];
-        assert_eq!((message.as_str(), *alpha), (text, 1.0));
+        wait_for(text);
+        let frame = shown()[0].1;
         let over = window.frame();
         let center = over.origin.x + over.size.width / 2.0;
         assert_eq!(frame.origin.x + frame.size.width / 2.0, center);
         assert!(frame.origin.y + frame.size.height < over.origin.y + over.size.height);
-        wait(2.6);
     }
-    assert!(shown().is_empty(), "every toast leaves");
+    wait_for("");
     println!("PASS native toast");
 }
 

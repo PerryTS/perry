@@ -17,7 +17,7 @@ pub fn set_overlay(overlay: &Overlay) {
 }
 
 pub fn show(message: String) {
-    toast::show(message, present);
+    glib::MainContext::default().invoke(move || toast::show(message, present));
 }
 
 fn present(message: &str) -> bool {

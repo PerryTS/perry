@@ -102,8 +102,9 @@ keep the handle around and call `sheetDismiss(handle)`:
 ## Toasts
 
 `showToast(message)` shows a message for about 2.5 seconds without taking the
-pointer. Messages show one after another, and the ones that come before the first
-window wait for it. Android and HarmonyOS show the toast of the system, with its own
+pointer. Messages show one after another, over the window. On iOS, tvOS, visionOS
+and Linux, the ones that come before the first window wait for it. On macOS and
+Windows they show over the screen while there is no window. Android and HarmonyOS show the toast of the system, with its own
 duration.
 
 ## Platform Notes

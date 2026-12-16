@@ -9,8 +9,8 @@ use std::time::Duration;
 pub const DURATION: Duration = Duration::from_millis(2500);
 pub const FADE: Duration = Duration::from_millis(250);
 
-/// Puts a message on the screen, and calls [`finished`] after [`DURATION`]. Returns `false`
-/// while it has nowhere to show it.
+/// Puts a message on the screen, and calls [`finished`] once, after [`DURATION`]. Returns
+/// `false` while it has nowhere to show it, and then does not call it.
 pub type Present = fn(message: &str) -> bool;
 
 struct Toasts {
@@ -19,6 +19,7 @@ struct Toasts {
 }
 
 thread_local! {
+    /// Of the main thread, the only one that shows toasts.
     static TOASTS: RefCell<Toasts> = const {
         RefCell::new(Toasts { waiting: VecDeque::new(), showing: false })
     };
@@ -29,7 +30,7 @@ pub fn show(message: String, present: Present) {
     resume();
 }
 
-/// Show the next toast if none is on the screen. A backend calls it when its first window opens.
+/// Show the next toast if none is on the screen. A backend calls it when a window can show one.
 pub fn resume() {
     let next = TOASTS.with_borrow_mut(|toasts| {
         if toasts.showing {

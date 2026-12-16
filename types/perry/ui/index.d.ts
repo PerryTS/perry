@@ -442,8 +442,8 @@ export function state<T>(initial: T): State<T>;
 /**
  * Show a message for about 2.5 seconds, over the window. It does not take the pointer.
  *
- * The messages show one after another, and the ones of a program that still starts wait for
- * its window. Android and HarmonyOS show the toast of the system, with its own duration.
+ * The messages show one after another. Before the first window opens they wait for it, or show
+ * over the screen on macOS and Windows. Android and HarmonyOS show the toast of the system, with its own duration.
  */
 export function showToast(message: string): void;
 

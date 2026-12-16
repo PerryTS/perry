@@ -99,7 +99,9 @@ fn present(message: &str) -> bool {
             Some(HINSTANCE::from(hinstance)),
             None,
         ) else {
-            return false;
+            // The next one can still show.
+            toast::finished();
+            return true;
         };
 
         // Clip the window to a rounded rectangle.

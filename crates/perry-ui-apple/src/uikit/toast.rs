@@ -8,13 +8,14 @@ use objc2_foundation::NSString;
 use objc2_ui_kit::{UIColor, UIFont, UILabel, UIView};
 use perry_ui::toast::{self, FADE};
 
+use crate::queue::on_main;
 use crate::widgets::toast::{center, run};
 
 const SIZE: CGSize = CGSize::new(300.0, 52.0);
 const TOP_MARGIN: f64 = 60.0;
 
 pub fn show(message: String) {
-    toast::show(message, present);
+    on_main(move || toast::show(message, present));
 }
 
 fn present(message: &str) -> bool {
