@@ -1149,8 +1149,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ChildProcessSpawnBackground { .. }
         | Expr::ChildProcessGetProcessStatus { .. }
         | Expr::ChildProcessKillProcess { .. } => shallow_host::shallow(e, n),
-        Expr::FetchWithOptions { .. }
-        | Expr::FetchGetWithAuth { .. }
+        Expr::FetchGetWithAuth { .. }
         | Expr::FetchPostWithAuth { .. }
         | Expr::NetCreateServer { .. }
         | Expr::NetCreateConnection { .. }

@@ -1523,31 +1523,6 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
                 f(e);
             }
         }
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            f(url);
-            f(method);
-            f(body);
-            for (_, v) in headers {
-                f(v);
-            }
-            if let Some(hd) = headers_dynamic {
-                f(hd);
-            }
-            if let Some(s) = signal {
-                f(s);
-            }
-            if let Some(r) = redirect {
-                f(r);
-            }
-        }
         Expr::FetchGetWithAuth { url, auth_header } => {
             f(url);
             f(auth_header);

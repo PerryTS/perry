@@ -289,7 +289,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ThisProvenClass(_)
         | Expr::Logical { .. }
         | Expr::ArrayFilter { .. }
-        | Expr::FetchWithOptions { .. }
         | Expr::ArraySome { .. }
         | Expr::ArrayEvery { .. }
         | Expr::ArrayJoin { .. }
