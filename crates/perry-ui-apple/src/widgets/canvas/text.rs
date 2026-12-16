@@ -6,7 +6,7 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
-use perry_ui::canvas_font::CanvasFont;
+use perry_ui::canvas::font::CanvasFont;
 
 /// Draws `text` into the current graphics context, its baseline starting at `origin`.
 pub(super) unsafe fn draw(text: &str, font: &CanvasFont, fill: Color, origin: CGPoint) {

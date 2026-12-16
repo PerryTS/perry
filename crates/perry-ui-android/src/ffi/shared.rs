@@ -5,7 +5,7 @@ perry_ui::export_app_lifecycle!(crate::app);
 perry_ui::export_audio!(crate::audio);
 perry_ui::export_background!(crate::background);
 perry_ui::export_camera!(crate::camera);
-perry_ui::export_canvas!(crate::widgets);
+perry_ui::export_canvas!(crate::widgets::canvas);
 perry_ui::export_chart!(crate::widgets);
 perry_ui::export_clipboard!(crate::clipboard);
 perry_ui::export_containers!(crate::widgets);

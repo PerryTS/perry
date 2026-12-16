@@ -25,7 +25,7 @@
 //!
 //! State lives in thread-local side tables keyed by widget handle (the GTK
 //! objects are not `Send`/`Sync` and run on the GTK main loop, exactly like
-//! the per-widget callback tables in `widgets/button.rs` / `widgets/canvas.rs`).
+//! the per-widget callback tables in `widgets/button.rs`).
 //!
 //! NOTE: this module is **compile-unverified in this environment and in PR
 //! CI** — the cross-host UI crates (including `perry-ui-gtk4`) are not built by

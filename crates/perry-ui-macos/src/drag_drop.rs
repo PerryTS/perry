@@ -9,7 +9,7 @@
 //! methods, then `object_setClass` the instance to it. The subclass inherits
 //! all original behavior (so an `NSButton` stays a button) and the added
 //! methods read per-view state from thread-local side tables keyed by the view
-//! pointer (the same pattern as `widgets/canvas.rs`). This is order-independent
+//! pointer. This is order-independent
 //! and works regardless of where the widget sits in the view hierarchy.
 //!
 //! Drop destination: `draggingEntered:`/`draggingUpdated:` advertise a copy

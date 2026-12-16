@@ -233,7 +233,7 @@ fn ensure_image_class_registered() {
 /// Resolve a relative asset path against the executable's directory first,
 /// falling back to the path as-is (relative to cwd). Matches macOS/GTK behavior.
 #[cfg(target_os = "windows")]
-fn resolve_asset_path(path: &str) -> String {
+pub(super) fn resolve_asset_path(path: &str) -> String {
     if std::path::Path::new(path).is_absolute() {
         return path.to_string();
     }
