@@ -17,6 +17,9 @@ pub struct Image<I> {
     height: f64,
 }
 
+/// The handle of an image, its width and its height.
+pub type Loaded = (i64, f64, f64);
+
 /// Every image loaded, each once. A handle is a position here plus one.
 pub struct Images<I>(Vec<Image<I>>);
 
@@ -26,30 +29,37 @@ impl<I> Images<I> {
         Self(Vec::new())
     }
 
-    /// The image at `path`, which `decode` turns into the backend's own with its width and
-    /// height. The answer is what `promise` takes.
+    /// The image at `path`, if it is loaded already.
+    pub fn find(&self, path: &str) -> Option<Loaded> {
+        let index = self.0.iter().position(|image| image.path == path)?;
+        let image = &self.0[index];
+        Some((index as i64 + 1, image.width, image.height))
+    }
+
+    /// Keep what `decode` made of `path`: the backend's own image, its width and its height.
+    /// Another thread may have added the same path since `find`, and then its image stays.
+    pub fn add(&mut self, path: String, (native, width, height): (I, f64, f64)) -> Loaded {
+        self.find(&path).unwrap_or_else(|| {
+            self.0.push(Image {
+                path,
+                native,
+                width,
+                height,
+            });
+            (self.0.len() as i64, width, height)
+        })
+    }
+
+    /// `find` or else `add`, for images of one thread.
     pub fn load(
         &mut self,
         path: String,
         decode: impl FnOnce(&str) -> Option<(I, f64, f64)>,
-    ) -> Result<(i64, f64, f64), String> {
-        let index = match self.0.iter().position(|image| image.path == path) {
-            Some(index) => index,
-            None => {
-                let Some((native, width, height)) = decode(&path) else {
-                    return Err(format!("Failed to load image: {path}"));
-                };
-                self.0.push(Image {
-                    path,
-                    native,
-                    width,
-                    height,
-                });
-                self.0.len() - 1
-            }
-        };
-        let image = &self.0[index];
-        Ok((index as i64 + 1, image.width, image.height))
+    ) -> Option<Loaded> {
+        match self.find(&path) {
+            Some(loaded) => Some(loaded),
+            None => decode(&path).map(|decoded| self.add(path, decoded)),
+        }
     }
 
     pub fn get(&self, handle: i64) -> Option<&Image<I>> {
@@ -69,6 +79,17 @@ impl<I> Image<I> {
         let area = |x, y, w, h| Area { x, y, w, h };
         Some((area(x, y, w, h), area(dx, dy, dw, dh)))
     }
+
+    /// Where the whole image goes for its `source` part to cover `target`.
+    pub fn whole(&self, source: Area, target: Area) -> Area {
+        let (x, y) = (target.w / source.w, target.h / source.h);
+        Area {
+            x: target.x - source.x * x,
+            y: target.y - source.y * y,
+            w: self.width * x,
+            h: self.height * y,
+        }
+    }
 }
 
 /// One axis of `placement`.
@@ -80,13 +101,14 @@ fn cut(start: f64, length: f64, own: f64, to: f64, to_length: f64) -> Option<(f6
 }
 
 /// A promise of `{ width, height }` with the handle `drawImage` takes, or of the error.
-pub fn promise(loaded: Result<(i64, f64, f64), String>) -> i64 {
+pub fn promise(path: &str, loaded: Option<Loaded>) -> i64 {
     match loaded {
-        Ok((handle, width, height)) => {
+        Some((handle, width, height)) => {
             perry_ffi::runtime_layouts::image_result(handle, width, height)
         }
-        Err(message) => unsafe {
-            js_promise_rejected(js_nanbox_string(js_string(&message) as i64)) as i64
+        None => unsafe {
+            let message = js_string(&format!("Failed to load image: {path}"));
+            js_promise_rejected(js_nanbox_string(message as i64)) as i64
         },
     }
 }
@@ -133,12 +155,10 @@ mod tests {
     fn an_image_loads_once_and_keeps_its_handle() {
         let mut images = Images::new();
         let first = images.load("a".into(), |_| Some(('a', 10.0, 20.0)));
-        assert_eq!(first, Ok((1, 10.0, 20.0)));
-        assert_eq!(
-            images.load("b".into(), |_| None),
-            Err("Failed to load image: b".into())
-        );
+        assert_eq!(first, Some((1, 10.0, 20.0)));
+        assert_eq!(images.load("b".into(), |_| None), None);
         assert_eq!(images.load("a".into(), |_| panic!("decoded twice")), first);
+        assert_eq!(images.add("a".into(), ('b', 1.0, 1.0)), first.unwrap());
         assert_eq!(images.get(1).unwrap().native, 'a');
         assert!([0, -1, 2].iter().all(|&h| images.get(h).is_none()));
     }
@@ -155,5 +175,9 @@ mod tests {
             Some((area(5.0, 0.0, 5.0, 10.0), area(0.0, 20.0, 10.0, 20.0)))
         );
         assert_eq!(image.placement(area(10.0, 0.0, 5.0, 5.0), AUTO), None);
+        assert_eq!(
+            image.whole(area(0.5, 0.25, 0.5, 0.5), area(1.0, 2.0, 10.0, 20.0)),
+            area(-9.0, -8.0, 200.0, 800.0)
+        );
     }
 }

@@ -12,8 +12,14 @@ use std::sync::Mutex;
 static IMAGES: Mutex<Images<GlobalRef>> = Mutex::new(Images::new());
 
 pub fn load(path: String) -> i64 {
-    let loaded = IMAGES.lock().unwrap().load(path, decode);
-    promise(loaded)
+    let images = || IMAGES.lock().unwrap();
+    let loaded = images().find(&path);
+    // The UI thread needs the lock to draw a frame, so it is free while the image is decoded.
+    let loaded = loaded.or_else(|| {
+        let decoded = decode(&path)?;
+        Some(images().add(path.clone(), decoded))
+    });
+    promise(&path, loaded)
 }
 
 /// The bitmap of an app asset or else of a file, with its width and height.
@@ -126,13 +132,18 @@ pub(super) fn draw(
     let Some((source, target)) = image.placement(source, target) else {
         return Ok(());
     };
-    let [left, top, right, bottom] = source.edges().map(|edge| JValue::Int(edge as i32));
-    let source = env.new_object(
-        jni::jni_str!("android/graphics/Rect"),
-        jni::jni_sig!("(IIII)V"),
-        &[left, top, right, bottom],
-    )?;
+    // A source `Rect` has whole pixels only, so the whole image is drawn and cut to the target.
+    let whole = rect_f(env, &image.whole(source, target))?;
     let target = rect_f(env, &target)?;
-    call!(env, canvas, "drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V", JValue::Object(image.native.as_obj()), JValue::Object(&source), JValue::Object(&target), JValue::Object(paint));
+    call!(env, canvas, "save", "()I");
+    call!(
+        env,
+        canvas,
+        "clipRect",
+        "(Landroid/graphics/RectF;)Z",
+        JValue::Object(&target)
+    );
+    call!(env, canvas, "drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V", JValue::Object(image.native.as_obj()), JValue::Object(&JObject::null()), JValue::Object(&whole), JValue::Object(paint));
+    call!(env, canvas, "restore", "()V");
     Ok(())
 }

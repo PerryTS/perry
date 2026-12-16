@@ -3,7 +3,7 @@
 use super::images;
 use gtk4::cairo::{Context, FontSlant, FontWeight, LineCap, LineJoin, LinearGradient, Operator};
 use perry_ui::canvas::font::CanvasFont;
-use perry_ui::canvas::path::{clockwise_end, Point};
+use perry_ui::canvas::path::{clockwise_sweep, Point};
 use perry_ui::canvas::{Area, Color, DrawCommand, DrawState};
 
 pub(super) fn draw(cr: &Context, commands: &[DrawCommand], (width, height): (f64, f64)) {
@@ -148,7 +148,10 @@ fn add_path(cr: &Context, path: &[&DrawCommand]) {
                 r,
                 start,
                 end,
-            } => cr.arc(x, y, r, start, clockwise_end(start, end)),
+            } => {
+                let (start, sweep) = clockwise_sweep(start, end);
+                cr.arc(x, y, r, start, start + sweep);
+            }
             DrawCommand::ClosePath => cr.close_path(),
             _ => {}
         }

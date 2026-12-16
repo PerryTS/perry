@@ -5,7 +5,7 @@ use crate::jni_bridge;
 use jni::errors::Result;
 use jni::objects::JObject;
 use jni::JValue;
-use perry_ui::canvas::path::{clockwise_end, Point};
+use perry_ui::canvas::path::{clockwise_sweep, Point};
 use perry_ui::canvas::{Area, Color, DrawCommand, DrawState};
 
 /// Call a method for its effect: `call!(env, object, "name", "(signature)", arguments...)`.
@@ -403,7 +403,7 @@ fn new_path<'local>(
                 start,
                 end,
             } => {
-                let sweep = clockwise_end(start, end) - start;
+                let (start, sweep) = clockwise_sweep(start, end);
                 let circle = Area {
                     x: x - r,
                     y: y - r,
@@ -411,9 +411,7 @@ fn new_path<'local>(
                     h: 2.0 * r,
                 };
                 let circle = rect_f(env, &circle)?;
-                // arcTo wraps a full turn to nothing, so an arc is two halves. Whole turns come
-                // off the start in f64, which an f32 of a huge angle would lose.
-                let start = start.rem_euclid(std::f64::consts::TAU);
+                // arcTo wraps a full turn to nothing, so an arc is two halves.
                 let half = float((sweep / 2.0).to_degrees());
                 for from in [start, start + sweep / 2.0] {
                     call!(

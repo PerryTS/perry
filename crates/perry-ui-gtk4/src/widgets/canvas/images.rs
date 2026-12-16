@@ -17,7 +17,8 @@ pub fn load(path: String) -> i64 {
     let path = path.split('\0').next().unwrap_or_default();
     let path = crate::ffi::layout::resolve_asset_path(path);
     let path = path.to_string_lossy().into_owned();
-    promise(IMAGES.with(|images| images.borrow_mut().load(path, decode)))
+    let loaded = IMAGES.with(|images| images.borrow_mut().load(path.clone(), decode));
+    promise(&path, loaded)
 }
 
 fn decode(path: &str) -> Option<(Pixbuf, f64, f64)> {

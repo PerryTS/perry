@@ -29,7 +29,8 @@ thread_local! {
 
 pub fn load(path: String) -> i64 {
     let path = crate::assets::resolve(&path);
-    promise(IMAGES.with(|images| images.borrow_mut().load(path, decode)))
+    let loaded = IMAGES.with(|images| images.borrow_mut().load(path.clone(), decode));
+    promise(&path, loaded)
 }
 
 fn decode(path: &str) -> Option<(*mut c_void, f64, f64)> {

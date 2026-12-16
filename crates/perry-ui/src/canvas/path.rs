@@ -12,19 +12,21 @@ pub struct Subpath {
     pub closed: bool,
 }
 
-/// The end angle HTML canvas `arc` reaches from `start` going clockwise: a span of 2π or
-/// more is the whole circle, any other span is taken modulo 2π.
-pub fn clockwise_end(start: f64, end: f64) -> f64 {
-    if end - start >= TAU {
-        start + TAU
+/// Where an HTML canvas `arc` starts, within one turn, and how far it goes clockwise: a span of
+/// 2π or more is the whole circle, any other span is taken modulo 2π.
+pub fn clockwise_sweep(start: f64, end: f64) -> (f64, f64) {
+    let span = end - start;
+    let sweep = if span >= TAU {
+        TAU
     } else {
-        start + (end - start).rem_euclid(TAU)
-    }
+        span.rem_euclid(TAU)
+    };
+    (start.rem_euclid(TAU), sweep)
 }
 
 /// The points of an HTML canvas `arc`, as chords of about two units, at least 8 per full turn.
 fn arc_chords(x: f64, y: f64, r: f64, start: f64, end: f64) -> impl Iterator<Item = Point> {
-    let sweep = clockwise_end(start, end) - start;
+    let (start, sweep) = clockwise_sweep(start, end);
     let min_steps = (8.0 * sweep / TAU).ceil().max(1.0) as usize;
     let steps = ((sweep * r / 2.0).ceil() as usize).clamp(min_steps, 4096);
     (0..=steps).map(move |i| {
@@ -104,11 +106,16 @@ mod tests {
 
     #[test]
     fn arcs_sweep_clockwise_as_html_canvas_does() {
-        assert_eq!(clockwise_end(0.0, FRAC_PI_2), FRAC_PI_2);
-        assert!((clockwise_end(FRAC_PI_2, 0.0) - TAU).abs() < 1e-9);
-        assert!((clockwise_end(0.0, -FRAC_PI_2) - 3.0 * FRAC_PI_2).abs() < 1e-9);
-        assert_eq!(clockwise_end(0.0, TAU), TAU);
-        assert_eq!(clockwise_end(PI, 4.0 * PI), PI + TAU);
+        assert_eq!(clockwise_sweep(0.0, FRAC_PI_2), (0.0, FRAC_PI_2));
+        assert_eq!(
+            clockwise_sweep(FRAC_PI_2, 0.0),
+            (FRAC_PI_2, 3.0 * FRAC_PI_2)
+        );
+        assert_eq!(clockwise_sweep(0.0, -FRAC_PI_2), (0.0, 3.0 * FRAC_PI_2));
+        assert_eq!(clockwise_sweep(0.0, TAU), (0.0, TAU));
+        assert_eq!(clockwise_sweep(PI, 4.0 * PI), (PI, TAU));
+        assert_eq!(clockwise_sweep(-PI, PI / 2.0), (PI, 3.0 * FRAC_PI_2));
+        assert_eq!(clockwise_sweep(1e18, 1e18 + 1024.0).1, TAU);
     }
 
     #[test]

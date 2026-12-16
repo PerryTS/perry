@@ -3,7 +3,7 @@
 use super::{image, text};
 use crate::widgets::graphics::{color_space, set_fill_color, set_stroke_color};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use perry_ui::canvas::path::{clockwise_end, Point};
+use perry_ui::canvas::path::{clockwise_sweep, Point};
 use perry_ui::canvas::{Area, DrawCommand, DrawState};
 use std::ffi::c_void;
 
@@ -154,7 +154,10 @@ unsafe fn add_path(ctx: *mut c_void, path: &[&DrawCommand]) {
                 r,
                 start,
                 end,
-            } => CGContextAddArc(ctx, x, y, r, start, clockwise_end(start, end), 0),
+            } => {
+                let (start, sweep) = clockwise_sweep(start, end);
+                CGContextAddArc(ctx, x, y, r, start, start + sweep, 0);
+            }
             DrawCommand::ClosePath if has_point => CGContextClosePath(ctx),
             _ => continue,
         }

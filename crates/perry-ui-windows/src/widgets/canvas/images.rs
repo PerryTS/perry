@@ -1,13 +1,12 @@
 //! The images `loadImage` decodes for `drawImage`.
 
-use super::to_wide;
 use perry_ui::canvas::images::{promise, Images};
 use perry_ui::canvas::Area;
 use std::cell::RefCell;
 use std::sync::OnceLock;
-use windows::core::PCWSTR;
 use windows::Win32::Graphics::Gdi::HDC;
 use windows::Win32::Graphics::GdiPlus::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
 thread_local! {
     static IMAGES: RefCell<Images<*mut GpImage>> = const { RefCell::new(Images::new()) };
@@ -15,7 +14,8 @@ thread_local! {
 
 pub fn load(path: String) -> i64 {
     let path = crate::widgets::image::resolve_asset_path(&path);
-    promise(IMAGES.with(|images| images.borrow_mut().load(path, decode)))
+    let loaded = IMAGES.with(|images| images.borrow_mut().load(path.clone(), decode));
+    promise(&path, loaded)
 }
 
 /// GDI+ stays started for as long as the images it decoded.
@@ -35,11 +35,12 @@ fn decode(path: &str) -> Option<(*mut GpImage, f64, f64)> {
     if !start_gdiplus() {
         return None;
     }
-    let path = to_wide(path);
+    // GDI+ keeps a file it loads from open, and the program could not write to it again.
+    let bytes = std::fs::read(path).ok()?;
     let mut image = std::ptr::null_mut();
     let (mut width, mut height) = (0, 0);
     unsafe {
-        GdipLoadImageFromFile(PCWSTR(path.as_ptr()), &mut image);
+        GdipLoadImageFromStream(&SHCreateMemStream(Some(&bytes))?, &mut image);
         if image.is_null() {
             return None;
         }
@@ -67,17 +68,17 @@ pub(super) unsafe fn draw(hdc: HDC, handle: i64, source: Area, target: Area) {
         const HIGH_QUALITY_BICUBIC: InterpolationMode = InterpolationMode(7);
         const PIXELS: Unit = Unit(2);
         GdipSetInterpolationMode(graphics, HIGH_QUALITY_BICUBIC);
-        GdipDrawImageRectRectI(
+        GdipDrawImageRectRect(
             graphics,
             image.native,
-            target.x as i32,
-            target.y as i32,
-            target.w as i32,
-            target.h as i32,
-            source.x as i32,
-            source.y as i32,
-            source.w as i32,
-            source.h as i32,
+            target.x as f32,
+            target.y as f32,
+            target.w as f32,
+            target.h as f32,
+            source.x as f32,
+            source.y as f32,
+            source.w as f32,
+            source.h as f32,
             PIXELS,
             std::ptr::null_mut(),
             0,
