@@ -108,6 +108,16 @@ pub(super) unsafe fn construct_function_impl(
     site: *const std::sync::atomic::AtomicU64,
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(value) = crate::web_ffi::members::call_page(
+        func_value,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+        args_ptr,
+        args_len,
+        true,
+    ) {
+        return value;
+    }
     #[cfg(feature = "native-host-objects")]
     if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
         func_value, args_ptr, args_len, func_value,

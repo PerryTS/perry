@@ -185,6 +185,10 @@ crate::cteval!(pure);
 /// `js_dyn_index_set_strict` is declared pure the same way.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(value) = crate::web_ffi::members::read_value(value, index) {
+        return value;
+    }
     let bits = value.to_bits();
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
     // TypeError rather than returning undefined (test262

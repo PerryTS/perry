@@ -161,6 +161,12 @@ pub fn dispatch_proxy_callee_or_throw_named(
     if crate::proxy_hooks::proxy_is_proxy(boxed) == 1 {
         return crate::proxy_hooks::call_proxy_value_with_this(boxed, this.as_f64(), args);
     }
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(result) = unsafe {
+        crate::web_ffi::members::call_page(boxed, this.as_f64(), args.as_ptr(), args.len(), false)
+    } {
+        return result;
+    }
     if crate::object::is_function_prototype_object_value(boxed) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
@@ -189,6 +195,10 @@ fn throw_if_not_proxy_or_function_prototype(
     callee_text: *const std::ffi::c_char,
 ) {
     let boxed = crate::value::js_nanbox_pointer(closure as i64);
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if crate::web_ffi::members::is_function(boxed) {
+        return;
+    }
     if crate::proxy_hooks::proxy_is_proxy(boxed) != 1
         && !crate::object::is_function_prototype_object_value(boxed)
     {

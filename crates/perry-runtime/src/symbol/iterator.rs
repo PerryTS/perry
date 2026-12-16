@@ -230,6 +230,10 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
 /// / index-loop arms) so they don't reach this helper.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(iterator) = crate::web_ffi::members::iterator(val_f64) {
+        return iterator;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     // Probes and symbol accessors may allocate before the iterator is found.
     let val_h = scope.root_nanbox_f64(val_f64);

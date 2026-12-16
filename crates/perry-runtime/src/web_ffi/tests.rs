@@ -206,6 +206,28 @@ pub mod page {
     pub unsafe fn perry_page_settled(_: *mut Settled) -> i32 {
         0
     }
+    /// Page object 1 is a function; every page object has `name`, its text.
+    pub unsafe fn perry_page_get(page: u32, key: u64) -> u64 {
+        if super::text_of(f64::from_bits(key)) == "name" {
+            return perry_page_string(page);
+        }
+        crate::value::TAG_UNDEFINED
+    }
+    pub unsafe fn perry_page_has(_: u32, key: u64) -> i32 {
+        (super::text_of(f64::from_bits(key)) == "name") as i32
+    }
+    /// The page object's id plus the argument count, or minus it for `new`.
+    pub unsafe fn perry_page_call(page: u32, _: u64, args: u64, construct: i32) -> u64 {
+        let count = crate::web_ffi::perry_web_ffi_count(args) as f64;
+        let sign = if construct != 0 { -1.0 } else { 1.0 };
+        (page as f64 + sign * count).to_bits()
+    }
+    pub unsafe fn perry_page_iterator(_: u32) -> u64 {
+        crate::value::TAG_UNDEFINED
+    }
+    pub unsafe fn perry_page_kind(page: u32) -> i32 {
+        (page == 1) as i32
+    }
 }
 
 #[test]
@@ -240,4 +262,51 @@ fn a_page_object_is_released_once_the_program_drops_it() {
     assert_eq!(json(promise.get_nanbox_u64()), 0);
     let text = value::js_jsvalue_to_string(kept.get_nanbox_f64());
     assert_eq!(string::string_as_str(text), "the page object number 2");
+}
+
+#[test]
+fn the_page_answers_what_the_program_side_does_not() {
+    gc::register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let object = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let read = |key: &str| {
+        let text = value::js_dyn_index_get(object.get_nanbox_f64(), boxed(key));
+        string::with_string_value_bytes(text, |bytes| String::from_utf8(bytes.to_vec()).unwrap())
+    };
+    let has = |key: &str| {
+        crate::object::js_in_operator(object.get_nanbox_f64(), boxed(key)).to_bits()
+            == value::TAG_TRUE
+    };
+
+    assert_eq!(read("name").as_deref(), Some("the page object number 2"));
+    assert_eq!(read("missing"), None);
+    assert!(has("name") && !has("missing") && has("toString"));
+    value::js_dyn_index_set(
+        object.get_nanbox_f64(),
+        boxed("name"),
+        boxed("the program's"),
+    );
+    assert_eq!(read("name").as_deref(), Some("the program's"));
+
+    let typeof_of = |word: f64| string::string_as_str(crate::builtins::js_value_typeof(word));
+    assert_eq!(typeof_of(function.get_nanbox_f64()), "function");
+    assert_eq!(typeof_of(object.get_nanbox_f64()), "object");
+
+    // The fake page returns the callee's id plus the argument count, minus it for `new`.
+    let args = [boxed("a"), boxed("b")];
+    let called = unsafe {
+        crate::closure::native_call_value_this(
+            function.get_nanbox_f64(),
+            JsThis::UNDEFINED,
+            args.as_ptr(),
+            args.len(),
+        )
+    };
+    assert_eq!(called, 3.0);
+    let constructed =
+        unsafe { members::call_page(function.get_nanbox_f64(), 0.0, args.as_ptr(), 2, true) };
+    assert_eq!(constructed, Some(-1.0));
+    let text = unsafe { members::call_page(boxed("text"), 0.0, args.as_ptr(), 2, false) };
+    assert_eq!(text, None);
 }

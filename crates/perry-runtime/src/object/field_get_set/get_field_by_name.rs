@@ -109,6 +109,10 @@ pub extern "C" fn js_object_get_field_by_name(
     if let Some(value) = primitive_tagged_get(obj as u64, key) {
         return value;
     }
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(value) = crate::web_ffi::members::read(obj, key) {
+        return value;
+    }
     if !key.is_null() {
         // The probe classifies the raw ABI word itself, after its name test:
         // a native handle id (`headers[key]`) reaches here before the handle
