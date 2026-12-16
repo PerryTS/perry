@@ -8,7 +8,6 @@ use std::panic::AssertUnwindSafe;
 use perry_ui::callback::Callback;
 
 use crate::crash_log::catch_callback_panic;
-#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 use crate::queue::{later_on_main, Carried};
 
 /// A [`Callback`] whose calls are named in the crash log.
@@ -38,13 +37,12 @@ impl HeldCallback {
     }
 }
 
-/// Call `callback` in a later turn of the main queue. UIKit can crash when a callback
-/// changes the view tree while it still processes the touch that fired it.
+/// Call `callback` in a later turn of the main queue. The system can crash when a callback
+/// changes the view tree while it still lays it out or processes the touch that fired it.
 ///
 /// The event is already accepted: the call still runs when its widget goes away or gets
 /// another callback before that turn.
-#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
-pub(crate) fn call_later(label: &'static str, callback: HeldCallback, arg: Option<f64>) {
+pub fn call_later(label: &'static str, callback: HeldCallback, arg: Option<f64>) {
     let callback = unsafe { Carried::new(callback) };
     later_on_main(move || callback.open().call(label, arg));
 }

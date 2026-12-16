@@ -1,0 +1,1 @@
+The `LazyVStack` of every native platform shares its rows and its scroll-end rule. This fixes the empty list on Windows, the repeated scroll-end callback on macOS, and short lists on macOS that did not ask for another page.

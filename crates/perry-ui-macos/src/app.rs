@@ -63,7 +63,8 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Create an app with title, width, height.
 pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
-    crate::gc::ensure_registered();
+    perry_ui::ensure_gc_scanner_registered();
+    perry_ui_apple::ensure_gc_scanner_registered();
     let title = if title_ptr.is_null() {
         "Perry App".to_owned()
     } else {

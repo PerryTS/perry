@@ -14,6 +14,7 @@ pub mod geisterhand;
 pub mod js;
 pub mod key_dispatch;
 pub mod keys;
+pub mod lazy_list;
 pub mod link;
 pub mod locale;
 pub mod media;

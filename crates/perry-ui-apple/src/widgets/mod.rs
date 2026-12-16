@@ -55,7 +55,7 @@ fn frame(width: f64, height: f64) -> objc2_core_foundation::CGRect {
 }
 
 /// Keep `delegate`, which `view` holds weakly, until the view goes away.
-pub(crate) fn keep_alive(view: &NativeView, delegate: &objc2_foundation::NSObject) {
+pub fn keep_alive(view: &NativeView, delegate: &objc2_foundation::NSObject) {
     static DELEGATE: u8 = 0;
     unsafe {
         objc2::ffi::objc_setAssociatedObject(

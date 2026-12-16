@@ -11,7 +11,6 @@ mod display_link;
 pub mod drag_drop;
 pub mod ffi;
 pub mod file_dialog;
-mod gc;
 pub mod image_picker;
 pub mod memory_pressure;
 pub mod menu;
