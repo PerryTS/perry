@@ -148,61 +148,57 @@ define_class!(
             _old_descriptors: &AnyObject,
         ) {
             let idx = self.ivars().entry_idx.get();
-            crate::catch_callback_panic("table sort callback", std::panic::AssertUnwindSafe(|| {
-                let on_sort = TABLES.with_borrow(|tables| tables.get(idx)?.on_sort.clone());
-                let Some(on_sort) = on_sort else {
+            let on_sort = TABLES.with_borrow(|tables| tables.get(idx)?.on_sort.clone());
+            let Some(on_sort) = on_sort else {
+                return;
+            };
+            unsafe {
+                let descs: *mut AnyObject = msg_send![table_view, sortDescriptors];
+                let count: usize = msg_send![descs, count];
+                if count == 0 {
                     return;
-                };
-                unsafe {
-                    let descs: *mut AnyObject = msg_send![table_view, sortDescriptors];
-                    let count: usize = msg_send![descs, count];
-                    if count == 0 {
-                        return;
-                    }
-                    let first: *mut AnyObject = msg_send![descs, objectAtIndex: 0usize];
-                    let key_ns: *mut AnyObject = msg_send![first, key];
-                    if key_ns.is_null() {
-                        return;
-                    }
-                    // Identifier shape from `create`: "col0", "col1", … —
-                    // parse the trailing integer.
-                    let utf8: *const i8 = msg_send![key_ns, UTF8String];
-                    if utf8.is_null() {
-                        return;
-                    }
-                    let cstr = std::ffi::CStr::from_ptr(utf8);
-                    let key = cstr.to_string_lossy();
-                    let col_index: i64 = key
-                        .strip_prefix("col")
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .unwrap_or(-1);
-                    if col_index < 0 {
-                        return;
-                    }
-                    let ascending: objc2::runtime::Bool = msg_send![first, ascending];
-                    let asc_f = if ascending.as_bool() { 1.0 } else { 0.0 };
-                    on_sort.call_with(|| [col_index as f64, asc_f]);
                 }
-            }));
+                let first: *mut AnyObject = msg_send![descs, objectAtIndex: 0usize];
+                let key_ns: *mut AnyObject = msg_send![first, key];
+                if key_ns.is_null() {
+                    return;
+                }
+                // Identifier shape from `create`: "col0", "col1", … —
+                // parse the trailing integer.
+                let utf8: *const i8 = msg_send![key_ns, UTF8String];
+                if utf8.is_null() {
+                    return;
+                }
+                let cstr = std::ffi::CStr::from_ptr(utf8);
+                let key = cstr.to_string_lossy();
+                let col_index: i64 = key
+                    .strip_prefix("col")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(-1);
+                if col_index < 0 {
+                    return;
+                }
+                let ascending: objc2::runtime::Bool = msg_send![first, ascending];
+                let asc_f = if ascending.as_bool() { 1.0 } else { 0.0 };
+                on_sort.call_with(|| [col_index as f64, asc_f]);
+            }
         }
 
         /// NSTableViewDelegate notification: row selection changed
         #[unsafe(method(tableViewSelectionDidChange:))]
         fn selection_did_change(&self, _notification: &AnyObject) {
             let idx = self.ivars().entry_idx.get();
-            crate::catch_callback_panic("table selection callback", std::panic::AssertUnwindSafe(|| {
-                let entry = TABLES.with_borrow(|tables| {
-                    let entry = tables.get(idx)?;
-                    Some((entry.on_select.clone()?, entry.table_view.clone()))
-                });
-                let Some((on_select, table_view)) = entry else {
-                    return;
-                };
-                let selected_row: i64 = unsafe { msg_send![&*table_view, selectedRow] };
-                if selected_row >= 0 {
-                    on_select.call(|| selected_row as f64);
-                }
-            }));
+            let entry = TABLES.with_borrow(|tables| {
+                let entry = tables.get(idx)?;
+                Some((entry.on_select.clone()?, entry.table_view.clone()))
+            });
+            let Some((on_select, table_view)) = entry else {
+                return;
+            };
+            let selected_row: i64 = unsafe { msg_send![&*table_view, selectedRow] };
+            if selected_row >= 0 {
+                on_select.call(|| selected_row as f64);
+            }
         }
     }
 );

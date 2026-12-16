@@ -1,7 +1,7 @@
 //! `BottomNavigation` on UIKit: a UITabBar. `tabbar` is one whose icons come from
 //! the labels.
 
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
 use crate::widgets::{graphics, keep_alive};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -9,18 +9,19 @@ use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSString};
 use objc2_ui_kit::{UITabBar, UITabBarItem, UIView};
 use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui::callback::Callback;
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[name = "PerryTabBarDelegate"]
-    #[ivars = HeldCallback]
+    #[ivars = Callback]
     struct PerryTabBarDelegate;
 
     impl PerryTabBarDelegate {
         #[unsafe(method(tabBar:didSelectItem:))]
         fn did_select_item(&self, _bar: &AnyObject, item: &UITabBarItem) {
             let callback = self.ivars().clone();
-            call_later("tab bar onSelect", callback, Some(item.tag() as f64));
+            call_later(callback, Some(item.tag() as f64));
         }
     }
 );
@@ -29,7 +30,7 @@ define_class!(
 pub fn create(on_select: f64) -> i64 {
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
-        let delegate = PerryTabBarDelegate::alloc().set_ivars(HeldCallback::new(on_select));
+        let delegate = PerryTabBarDelegate::alloc().set_ivars(Callback::new(on_select));
         let delegate: Retained<PerryTabBarDelegate> = msg_send![super(delegate), init];
         let bar: Retained<UIView> = msg_send![class!(UITabBar), new];
         let _: () = msg_send![&*bar, setDelegate: &*delegate];

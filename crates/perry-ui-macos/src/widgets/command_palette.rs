@@ -108,10 +108,7 @@ define_class!(
 );
 
 fn run(row: usize) {
-    crate::catch_callback_panic(
-        "command palette onRun",
-        std::panic::AssertUnwindSafe(|| command_palette::run(row, hide)),
-    );
+    command_palette::run(row, hide);
 }
 
 pub fn show() {

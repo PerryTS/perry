@@ -1,9 +1,10 @@
-use crate::callbacks::{action::on_notification, HeldCallback};
+use crate::callbacks::action::on_notification;
 use crate::widgets::text_input;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_ui_kit::UIView;
+use perry_ui::callback::Callback;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -33,12 +34,12 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         };
         let _: () = msg_send![&*text_view, setTextContainerInset: inset];
 
-        let callback = HeldCallback::new(on_change);
+        let callback = Callback::new(on_change);
         let name = "UITextViewTextDidChangeNotification";
         on_notification(&text_view, name, move |notification| {
             let view: Retained<AnyObject> = msg_send![notification, object];
             let text = perry_ui::js::string(&text_input::read(&view));
-            callback.call("textarea callback", Some(text));
+            callback.call(|| text);
         });
 
         let view: Retained<UIView> = Retained::cast_unchecked(text_view);

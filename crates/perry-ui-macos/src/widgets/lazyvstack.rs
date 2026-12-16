@@ -118,7 +118,7 @@ fn check_end(list: i64) {
     let below = end - visible.origin.y - visible.size.height;
     // AppKit reports a scroll during layout, where the callback must not reload rows.
     if let Some(callback) = lazy_list::scrolled(list, below, row_height) {
-        call_later("LazyVStack onScrollEnd", callback.into(), None);
+        call_later(callback, None);
     }
 }
 

@@ -16,10 +16,6 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
         *out_len = 0;
     }
 
-    if std::panic::catch_unwind(jni_bridge::get_vm).is_err() {
-        return std::ptr::null_mut();
-    }
-
     jni_bridge::try_with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 32);
 

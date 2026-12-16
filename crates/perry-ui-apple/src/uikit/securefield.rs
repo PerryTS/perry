@@ -19,12 +19,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let _: () = msg_send![&*text_field, setSecureTextEntry: true];
         let _: () = msg_send![&*text_field, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        super::textfield::on_text(
-            &text_field,
-            event::EDITING_CHANGED,
-            "secure field onChange",
-            on_change,
-        );
+        super::textfield::on_text(&text_field, event::EDITING_CHANGED, on_change);
 
         let view: Retained<UIView> = Retained::cast_unchecked(text_field);
         let handle = super::register_widget(view);

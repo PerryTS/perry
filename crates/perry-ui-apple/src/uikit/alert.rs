@@ -1,20 +1,21 @@
 //! Alerts.
 
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
 use crate::queue::{later_on_main, Carried};
 use crate::uikit::window::topmost_view_controller;
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
+use perry_ui::callback::Callback;
 
 /// UIKit shows it in a later turn of the main queue, from whatever thread the program runs on.
 pub fn alert(title: &str, message: &str, buttons: &[String], callback: f64) {
     let (title, message, buttons) = (title.to_string(), message.to_string(), buttons.to_vec());
-    let callback = unsafe { Carried::new(HeldCallback::new(callback)) };
+    let callback = unsafe { Carried::new(Callback::new(callback)) };
     later_on_main(move || unsafe { present_alert(&title, &message, &buttons, &callback.open()) });
 }
 
-unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback: &HeldCallback) {
+unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback: &Callback) {
     let alert_cls = match AnyClass::get(c"UIAlertController") {
         Some(c) => c,
         None => return,
@@ -63,7 +64,7 @@ unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback:
         };
         let callback = callback.clone();
         let handler = block2::RcBlock::new(move |_action: *mut AnyObject| {
-            call_later("alert onButton", callback.clone(), Some(index as f64));
+            call_later(callback.clone(), Some(index as f64));
         });
         let action: *mut AnyObject = msg_send![
             action_cls,
