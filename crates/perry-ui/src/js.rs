@@ -28,6 +28,16 @@ pub fn string(text: &str) -> f64 {
     number(JsValue::from_string_ptr(alloc_string(text).as_raw()))
 }
 
+/// `undefined` for `None`.
+pub fn optional_string(text: Option<&str>) -> f64 {
+    text.map_or(number(JsValue::UNDEFINED), string)
+}
+
+/// A string in the form the functions that return a pointer use.
+pub fn raw_string(text: &str) -> i64 {
+    alloc_string(text).as_raw() as i64
+}
+
 /// An array of `items`.
 pub fn strings(items: &[String]) -> f64 {
     let roots = TransientRootScope::enter();

@@ -11,7 +11,6 @@ mod hone;
 mod inputs;
 #[cfg(not(target_os = "visionos"))]
 mod keyboard;
-mod keychain;
 mod menus;
 #[cfg(not(target_os = "tvos"))]
 mod pickers;
@@ -30,7 +29,6 @@ pub use hone::*;
 pub use inputs::*;
 #[cfg(not(target_os = "visionos"))]
 pub use keyboard::*;
-pub use keychain::*;
 pub use menus::*;
 #[cfg(not(target_os = "tvos"))]
 pub use pickers::*;

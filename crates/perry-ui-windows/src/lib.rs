@@ -147,13 +147,17 @@ mod crash_handler {
 }
 pub mod clipboard;
 pub mod dialog;
+mod dpapi;
 pub mod file_dialog;
 pub mod folder_dialog;
 pub mod keychain;
 pub mod layout;
+pub mod locale;
 pub mod menu;
+pub mod preferences;
 pub mod sheet;
 pub mod state;
+mod storage;
 pub mod system;
 #[cfg(target_os = "windows")]
 pub mod theme;
