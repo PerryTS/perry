@@ -40,11 +40,6 @@ pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
-    widgets::text::create(text_ptr as *const u8)
-}
-
 /// A caption that also names `field` for a screen reader.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
@@ -55,25 +50,6 @@ pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_wraps(handle: i64, max_width: f64) {
     widgets::text::set_wraps(handle, max_width);
-}
-
-/// Issue #707 — cap visible lines on a Text widget. `lines = 0` is unlimited.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
-    widgets::text::set_number_of_lines(handle, lines);
-}
-
-/// Issue #707 — set truncation mode. 0=word-wrap, 1=head, 2=middle, 3=tail.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_truncation_mode(handle: i64, mode: i64) {
-    widgets::text::set_truncation_mode(handle, mode);
-}
-
-/// Issue #3621 — horizontal text alignment. `alignment`: 0=left, 1=right,
-/// 2=center, 3=justified, 4=natural.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_text_alignment(handle: i64, alignment: i64) {
-    widgets::text::set_text_alignment(handle, alignment);
 }
 
 // macOS Text spacing setters are harmless on this platform.

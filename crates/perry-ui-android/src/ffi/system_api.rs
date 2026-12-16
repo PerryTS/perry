@@ -1,22 +1,11 @@
-//! System API surface: open URL / share / app-group stubs, dark-mode,
-//! preferences, keychain, notifications (foreground/background/scheduled),
-//! location, geolocation, image picker, network reachability, deep links,
-//! background tasks (WorkManager) and locale. Originally `lib.rs` lines
-//! 1410-1714.
+//! Sharing, app groups, scheduled notifications, the location, the image picker, deep links
+//! and the locale.
 
-use crate::{
-    background, deeplinks, geolocation, image_picker, jni_bridge, keychain, location, network,
-    system,
-};
+use crate::{deeplinks, image_picker, jni_bridge, location, system};
 
 // =============================================================================
 // System API (new)
 // =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_open_url(url_ptr: i64) {
-    system::open_url(url_ptr as *const u8);
-}
 
 /// #917 — system share sheet stub on Android. Native impl will use
 /// `Intent.ACTION_SEND` with `Intent.EXTRA_TEXT` + `Intent.EXTRA_TITLE`
@@ -76,46 +65,11 @@ pub extern "C" fn perry_system_app_group_delete(_key_ptr: i64) {
     );
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_is_dark_mode() -> i64 {
-    system::is_dark_mode()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_preferences_set(key_ptr: i64, value: f64) {
-    system::preferences_set(key_ptr as *const u8, value);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
-    system::preferences_get(key_ptr as *const u8)
-}
-
 /// Play a haptic feedback effect (perry/system hapticPlay) —
 /// VibrationEffect.createPredefined on API 29+, vibrate(long) before.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
     system::haptic_play(type_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
-    keychain::save(key_ptr as *const u8, value_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
-    keychain::get(key_ptr as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
-    keychain::delete(key_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_send(title_ptr: i64, body_ptr: i64) {
-    system::notification_send(title_ptr as *const u8, body_ptr as *const u8);
 }
 
 /// Real impl (#95): kick off FCM token fetch + register the JS closure that
@@ -221,22 +175,6 @@ pub extern "C" fn perry_system_request_location(callback: f64) {
 
 // ---- Geolocation + image picker (issue #552) ----
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_get_current(on_success: f64, on_error: f64) {
-    geolocation::get_current(on_success, on_error);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_watch(callback: f64) -> f64 {
-    geolocation::watch(callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_stop_watch(id: f64) {
-    geolocation::stop_watch(id);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_request_permission(callback: f64) {
-    geolocation::request_permission(callback);
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_image_picker_pick(
     max_count: f64,
     allow_multiple: f64,
@@ -246,19 +184,6 @@ pub extern "C" fn perry_system_image_picker_pick(
 }
 
 // ---- Network reachability (issue #582) ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_get_status(callback: f64) {
-    network::get_status(callback);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_on_change(callback: f64) -> f64 {
-    network::on_change(callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_stop_on_change(id: f64) {
-    network::stop_on_change(id);
-}
-
 // ---- Deep links (issue #583) ----
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_on_open_url(callback: f64) {
@@ -275,31 +200,6 @@ pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
 }
 
 // ---- perry/background (issue #538) — WorkManager ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {
-    background::register_task(identifier_ptr as *const u8, handler);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_schedule(
-    identifier_ptr: i64,
-    kind_ptr: i64,
-    earliest_start_ms: f64,
-    requires_network: f64,
-    requires_charging: f64,
-) {
-    background::schedule(
-        identifier_ptr as *const u8,
-        kind_ptr as *const u8,
-        earliest_start_ms,
-        requires_network,
-        requires_charging,
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
-    background::cancel(identifier_ptr as *const u8);
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {
     jni_bridge::with_env(|env| {

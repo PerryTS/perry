@@ -50,5 +50,38 @@ macro_rules! export_text {
         pub extern "C" fn perry_ui_button_set_image_position(handle: i64, position: i64) {
             $($widgets)::+::button::set_image_position(handle, position);
         }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
+            $($widgets)::+::text::create(text_ptr as *const u8)
+        }
+
+        /// `lines` 0 shows every line.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
+            $($widgets)::+::text::set_number_of_lines(handle, lines);
+        }
+
+        /// 0 is left, 1 right, 2 center, 3 justified and 4 natural.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_text_set_text_alignment(handle: i64, alignment: i64) {
+            $($widgets)::+::text::set_text_alignment(handle, alignment);
+        }
+
+        /// 0 wraps by words; 1 cuts the start, 2 the middle and 3 the end.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_text_set_truncation_mode(handle: i64, mode: i64) {
+            $($widgets)::+::text::set_truncation_mode(handle, mode);
+        }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
+            $($widgets)::+::button::create(label_ptr as *const u8, on_press)
+        }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+            $($widgets)::+::button::set_text_color(handle, r, g, b, a);
+        }
     };
 }

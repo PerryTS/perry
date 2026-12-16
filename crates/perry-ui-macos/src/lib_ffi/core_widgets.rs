@@ -95,12 +95,6 @@ pub extern "C" fn perry_ui_embed_nsview(nsview_ptr: i64) -> i64 {
     widgets::register_external_nsview(nsview_ptr)
 }
 
-/// Create a Text label. text_ptr = raw string pointer. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create(text_ptr: i64) -> i64 {
-    widgets::text::create(text_ptr as *const u8)
-}
-
 /// A caption that also names `field` for a screen reader.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
@@ -155,13 +149,6 @@ pub extern "C" fn perry_ui_accessibility_announce(text_ptr: i64) {
     widgets::accessibility::announce(&text);
 }
 
-/// Create a Button. label_ptr = raw string, on_press = NaN-boxed closure.
-/// Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
-    widgets::button::create(label_ptr as *const u8, on_press)
-}
-
 /// A Link is its text; a click opens its URL.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
@@ -205,16 +192,6 @@ pub extern "C" fn perry_ui_widget_set_overlay_frame(handle: i64, x: f64, y: f64,
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
     widgets::remove_child(parent_handle, child_handle);
-}
-
-/// Reorder a child widget within a parent (NSStackView) by index.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_reorder_child(
-    parent_handle: i64,
-    from_index: f64,
-    to_index: f64,
-) {
-    widgets::reorder_child(parent_handle, from_index as i64, to_index as i64);
 }
 
 /// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
@@ -292,18 +269,6 @@ pub extern "C" fn perry_ui_hstack_create_with_insets(
     widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
 }
 
-/// Read text from the system clipboard. Returns NaN-boxed string.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_read() -> f64 {
-    clipboard::read()
-}
-
-/// Write text to the system clipboard.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_write(text_ptr: i64) {
-    clipboard::write(text_ptr as *const u8);
-}
-
 /// Add a keyboard shortcut to the app menu.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_add_keyboard_shortcut(key_ptr: i64, modifiers: f64, callback: f64) {
@@ -332,31 +297,6 @@ pub extern "C" fn perry_ui_text_set_wraps(handle: i64, max_width: f64) {
     widgets::text::set_wraps(handle, max_width);
 }
 
-/// Issue #707 — cap visible lines on a Text widget. `lines = 0` is unlimited.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
-    widgets::text::set_number_of_lines(handle, lines);
-}
-
-/// Issue #707 — set truncation mode. 0=word-wrap, 1=head, 2=middle, 3=tail.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_truncation_mode(handle: i64, mode: i64) {
-    widgets::text::set_truncation_mode(handle, mode);
-}
-
-/// Issue #3621 — horizontal text alignment. `alignment`: 0=left, 1=right,
-/// 2=center, 3=justified, 4=natural.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_text_alignment(handle: i64, alignment: i64) {
-    widgets::text::set_text_alignment(handle, alignment);
-}
-
-/// Set the text color of a Button.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::button::set_text_color(handle, r, g, b, a);
-}
-
 /// Set a Button's font family, retaining its current point size and weight.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_font_family(handle: i64, family_ptr: i64) {
@@ -379,12 +319,6 @@ pub extern "C" fn perry_ui_widget_set_max_width(handle: i64, max_width: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
     widgets::set_height(handle, height);
-}
-
-/// Set the content hugging priority on a widget (both axes).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_hugging(handle: i64, priority: f64) {
-    widgets::set_hugging_priority(handle, priority);
 }
 
 /// Pin a child view's leading and trailing to its superview so it fills the parent width.

@@ -2,8 +2,8 @@
 //! step 2 follow-up — closes #243). Per-widget setters live on the JVM
 //! side; the `crate::perry_ui_widget_*` Rust FFI exports are thin JNI
 //! bridges over them. We dispatch through those exports rather than
-//! `widgets::*` directly so the existing `catch_panic_void` wrappers
-//! still apply.
+//! `widgets::*` directly, so a style applies here exactly as it does when a
+//! program sets it.
 //!
 //! Threading: the geisterhand pump fires from `nativePumpTick` on the
 //! UI thread (PerryBridge.startPumpTimer schedules it via Android's

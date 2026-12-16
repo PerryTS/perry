@@ -67,28 +67,23 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeTableRenderCell(
     row: i32,
     col: i32,
 ) -> jni::sys::jobject {
-    crate::catch_panic(
-        "Table renderCell",
-        std::panic::AssertUnwindSafe(|| {
-            let Some(closure) = callback::get(key) else {
-                return 0;
-            };
-            let value = unsafe {
-                js_closure_call2(
-                    js_nanbox_get_pointer(closure) as *const u8,
-                    perry_ffi::JsThis::UNDEFINED,
-                    row as f64,
-                    col as f64,
-                )
-            };
-            let Some(view) = super::get_widget(value.to_bits() as i64) else {
-                return 0;
-            };
-            jni_bridge::with_unowned_env(&mut raw, |env| {
-                env.new_local_ref(view.as_obj()).unwrap().into_raw() as i64
-            })
-        }),
-    ) as jni::sys::jobject
+    let Some(closure) = callback::get(key) else {
+        return std::ptr::null_mut();
+    };
+    let value = unsafe {
+        js_closure_call2(
+            js_nanbox_get_pointer(closure) as *const u8,
+            perry_ffi::JsThis::UNDEFINED,
+            row as f64,
+            col as f64,
+        )
+    };
+    let Some(view) = super::get_widget(value.to_bits() as i64) else {
+        return std::ptr::null_mut();
+    };
+    jni_bridge::with_unowned_env(&mut raw, |env| {
+        env.new_local_ref(view.as_obj()).unwrap().into_raw()
+    })
 }
 
 pub fn set_column_header(handle: i64, col: i64, title: i64) {

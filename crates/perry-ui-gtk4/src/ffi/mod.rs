@@ -10,7 +10,6 @@ pub mod chart_cal_table_tree_combo_picker;
 pub mod clipboard_dialog_events;
 pub mod image_sheet_toolbar;
 pub mod layout;
-pub mod media;
 pub mod menu_tray;
 pub mod nav_rich_pdf_map_palette;
 pub mod platform_audio_camera_toast;

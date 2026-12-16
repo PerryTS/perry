@@ -87,12 +87,6 @@ pub extern "C" fn perry_ui_form_create() -> i64 {
     widgets::form::form_create()
 }
 
-/// Set the enabled state of a widget. enabled: 0=disabled, 1=enabled.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_enabled(handle: i64, enabled: i64) {
-    widgets::set_enabled(handle, enabled != 0);
-}
-
 /// Set a rich tooltip on a widget. The tooltip body is `content_handle`
 /// (any pre-built widget tree) and is presented in a borderless NSPanel
 /// after `hover_delay_ms` of mouse hover. See issue #479.
@@ -117,22 +111,10 @@ pub extern "C" fn perry_ui_widget_set_tooltip(handle: i64, text_ptr: i64) {
     widgets::set_tooltip(handle, &unsafe { str_from_header(text_ptr as *const u8) });
 }
 
-/// Set the control size of a widget. 0=regular, 1=small, 2=mini, 3=large.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_control_size(handle: i64, size: i64) {
-    widgets::set_control_size(handle, size);
-}
-
 /// Set an on-hover callback for a widget.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_hover(handle: i64, callback: f64) {
     widgets::set_on_hover(handle, callback);
-}
-
-/// Set a double-click/tap handler for a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_double_click(handle: i64, callback: f64) {
-    widgets::set_on_double_click(handle, callback);
 }
 
 /// Set a single-click handler for any widget.
@@ -160,21 +142,4 @@ pub extern "C" fn perry_ui_widget_set_on_mouse_up(handle: i64, callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_mouse_move(handle: i64, callback: f64) {
     crate::pointer::set_on_mouse_move(handle, callback);
-}
-
-/// Animate the opacity of a widget. `duration_secs` is in seconds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_opacity(handle: i64, target: f64, duration_secs: f64) {
-    widgets::animate_opacity(handle, target, duration_secs);
-}
-
-/// Animate the position of a widget by delta. `duration_secs` is in seconds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_position(
-    handle: i64,
-    dx: f64,
-    dy: f64,
-    duration_secs: f64,
-) {
-    widgets::animate_position(handle, dx, dy, duration_secs);
 }

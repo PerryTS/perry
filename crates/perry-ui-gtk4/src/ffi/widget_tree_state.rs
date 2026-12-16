@@ -30,18 +30,6 @@ pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle:
     widgets::remove_child(parent_handle, child_handle);
 }
 
-/// Reorder a child within its parent by positional index. Mirrors macOS
-/// `perry_ui_widget_reorder_child` — args are f64 to match the macOS
-/// signature, internally cast to i64.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_reorder_child(
-    parent_handle: i64,
-    from_index: f64,
-    to_index: f64,
-) {
-    widgets::reorder_child(parent_handle, from_index as i64, to_index as i64);
-}
-
 /// Add an overlay child on top of a parent. Mirrors macOS
 /// `perry_ui_widget_add_overlay`. On GTK4 the parent must be an `Overlay`
 /// (i.e. a `ZStack`) for the overlay to truly float above siblings.

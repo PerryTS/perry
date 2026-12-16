@@ -1,6 +1,6 @@
 //! Images, styling, events, animation, dialogs, sheets, windows and toolbars.
 
-use crate::{catch_panic_void, dialog, sheet, toolbar, widgets, window};
+use crate::{dialog, sheet, toolbar, widgets, window};
 
 /// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
 /// headers. Default build is a layout placeholder sized to the banner
@@ -16,11 +16,6 @@ pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_image_create_url(url_ptr: i64, alt_ptr: i64) -> i64 {
     widgets::image::create_url(url_ptr as *const u8, alt_ptr as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_enabled(handle: i64, enabled: i64) {
-    widgets::set_enabled(handle, enabled != 0);
 }
 
 #[unsafe(no_mangle)]
@@ -41,16 +36,6 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
     widgets::rich_tooltip::set_rich_tooltip(handle, content_handle, hover_delay_ms);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_control_size(handle: i64, size: i64) {
-    widgets::set_control_size(handle, size);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_corner_radius(handle: i64, radius: f64) {
-    widgets::set_corner_radius(handle, radius);
-}
-
 /// Set drop shadow via Material `setElevation` + (API 28+)
 /// `setOutlineSpotShadowColor` / `setOutlineAmbientShadowColor`. See
 /// `widgets::set_shadow` for the full mapping rationale (issue #185 Phase B).
@@ -69,47 +54,6 @@ pub extern "C" fn perry_ui_widget_set_shadow(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_background_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::set_background_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_background_gradient(
-    handle: i64,
-    r1: f64,
-    g1: f64,
-    b1: f64,
-    a1: f64,
-    r2: f64,
-    g2: f64,
-    b2: f64,
-    a2: f64,
-    direction: f64,
-) {
-    widgets::set_background_gradient(handle, r1, g1, b1, a1, r2, g2, b2, a2, direction);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    catch_panic_void("perry_ui_widget_set_border_color", || {
-        widgets::set_border_color(handle, r, g, b, a)
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_border_width(handle: i64, width: f64) {
-    catch_panic_void("perry_ui_widget_set_border_width", || {
-        widgets::set_border_width(handle, width)
-    });
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_edge_insets(
     handle: i64,
     top: f64,
@@ -117,26 +61,12 @@ pub extern "C" fn perry_ui_widget_set_edge_insets(
     bottom: f64,
     right: f64,
 ) {
-    catch_panic_void("perry_ui_widget_set_edge_insets", || {
-        widgets::set_edge_insets(handle, top, left, bottom, right)
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_opacity(handle: i64, alpha: f64) {
-    catch_panic_void("perry_ui_widget_set_opacity", || {
-        widgets::set_opacity(handle, alpha)
-    });
+    widgets::set_edge_insets(handle, top, left, bottom, right);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_hover(handle: i64, callback: f64) {
     widgets::set_on_hover(handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_double_click(handle: i64, callback: f64) {
-    widgets::set_on_double_click(handle, callback);
 }
 
 /// Continuous pointer events (issue #1868). Backed by a
@@ -154,21 +84,6 @@ pub extern "C" fn perry_ui_widget_set_on_mouse_up(handle: i64, callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_mouse_move(handle: i64, callback: f64) {
     crate::pointer::set_on_mouse_move(handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_opacity(handle: i64, target: f64, duration_secs: f64) {
-    widgets::animate_opacity(handle, target, duration_secs);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_animate_position(
-    handle: i64,
-    dx: f64,
-    dy: f64,
-    duration_secs: f64,
-) {
-    widgets::animate_position(handle, dx, dy, duration_secs);
 }
 
 #[unsafe(no_mangle)]

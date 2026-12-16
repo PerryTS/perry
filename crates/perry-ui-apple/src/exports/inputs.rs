@@ -9,11 +9,6 @@ pub extern "C" fn perry_ui_form_create() -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
-    widgets::button::create(label_ptr as *const u8, on_press)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textarea_create(placeholder_ptr: i64, on_change: f64) -> i64 {
     widgets::textarea::create(placeholder_ptr as *const u8, on_change)
 }
@@ -37,11 +32,6 @@ pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_font_family(_handle: i64, _family_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::button::set_text_color(handle, r, g, b, a);
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_image(handle: i64, name_ptr: i64, point_size: f64) {

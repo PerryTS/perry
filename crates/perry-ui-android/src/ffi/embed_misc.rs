@@ -1,6 +1,6 @@
-//! Embedded native views, device queries, audio, camera and media.
+//! Embedded native views, device queries and the camera.
 
-use crate::{audio, camera, file_dialog, jni_bridge, media_playback, widgets};
+use crate::{audio, camera, file_dialog, jni_bridge, widgets};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
@@ -147,27 +147,6 @@ pub extern "C" fn perry_get_device_idiom() -> i64 {
     unsafe { js_string_from_bytes(b"phone".as_ptr(), 5) }
 }
 
-// Audio capture (AudioRecord via JNI)
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start() -> i64 {
-    audio::start()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop() {
-    audio::stop()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_level() -> f64 {
-    audio::get_level()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_peak() -> f64 {
-    audio::get_peak()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
-    audio::get_waveform(count)
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
@@ -186,21 +165,6 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
-    use perry_ffi::copy_string_from_raw as str_from_header;
-    let filename = unsafe { str_from_header(filename_ptr as *const u8) };
-    audio::set_output_filename(&filename);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start_recording() {
-    audio::start_recording();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop_recording() {
-    audio::stop_recording();
-}
-
 // Camera (Camera2 API via JNI)
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_create() -> i64 {
@@ -379,98 +343,4 @@ pub extern "C" fn perry_ui_widget_set_overlay_frame(
     _h: f64,
 ) {
     // TODO: set FrameLayout.LayoutParams with margins
-}
-
-// =============================================================================
-// perry/media — streaming media playback (issue #351). AVPlayer-backed.
-// See `media_playback.rs` for the implementation; everything below is a
-// thin FFI thunk that the codegen-emitted `perry_media_*` declarations
-// resolve to at link time.
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_create_player(url_ptr: i64) -> i64 {
-    media_playback::create_player(url_ptr as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_play(handle: f64) {
-    media_playback::play(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_pause(handle: f64) {
-    media_playback::pause(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_stop(handle: f64) {
-    media_playback::stop(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_seek(handle: f64, seconds: f64) {
-    media_playback::seek(handle, seconds);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_set_volume(handle: f64, volume: f64) {
-    media_playback::set_volume(handle, volume);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_set_rate(handle: f64, rate: f64) {
-    media_playback::set_rate(handle, rate);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_get_current_time(handle: f64) -> f64 {
-    media_playback::get_current_time(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_get_duration(handle: f64) -> f64 {
-    media_playback::get_duration(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_get_state(handle: f64) -> i64 {
-    media_playback::get_state(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_is_playing(handle: f64) -> f64 {
-    media_playback::is_playing(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_on_state_change(handle: f64, closure: f64) {
-    media_playback::on_state_change(handle, closure);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_on_time_update(handle: f64, closure: f64) {
-    media_playback::on_time_update(handle, closure);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_set_now_playing(
-    handle: f64,
-    title_ptr: i64,
-    artist_ptr: i64,
-    album_ptr: i64,
-    artwork_ptr: i64,
-) {
-    media_playback::set_now_playing(
-        handle,
-        title_ptr as *const u8,
-        artist_ptr as *const u8,
-        album_ptr as *const u8,
-        artwork_ptr as *const u8,
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_destroy(handle: f64) {
-    media_playback::destroy(handle);
 }

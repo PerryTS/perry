@@ -1,21 +1,6 @@
-// FFI: clipboard, dialog (open/save/alert), keyboard shortcuts, app icon.
-use crate::{app, clipboard, dialog, file_dialog, folder_dialog};
+//! File dialogs, alerts, keyboard shortcuts and app icons.
 
-// =============================================================================
-// Clipboard
-// =============================================================================
-
-/// Read from clipboard.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_read() -> f64 {
-    clipboard::read()
-}
-
-/// Write to clipboard.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_write(text_ptr: i64) {
-    clipboard::write(text_ptr as *const u8);
-}
+use crate::{app, dialog, file_dialog, folder_dialog};
 
 // =============================================================================
 // Dialog

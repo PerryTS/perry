@@ -1,6 +1,6 @@
-//! Text styling, insets, scrolling, the clipboard and the keyboard.
+//! Text styling, insets, scrolling and the keyboard.
 
-use crate::{app, catch_panic_void, clipboard, widgets};
+use crate::{app, widgets};
 
 unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
@@ -52,16 +52,6 @@ pub extern "C" fn perry_ui_scrollview_create() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_child(scroll_handle: i64, child_handle: i64) {
     widgets::scrollview::set_child(scroll_handle, child_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_read() -> f64 {
-    clipboard::read()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_clipboard_write(text_ptr: i64) {
-    clipboard::write(text_ptr as *const u8);
 }
 
 #[unsafe(no_mangle)]
@@ -125,30 +115,6 @@ pub extern "C" fn perry_ui_current_modifiers() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
     0
-}
-
-/// Issue #707 — cap visible lines on a Text widget (TextView.setMaxLines).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_number_of_lines(handle: i64, lines: i64) {
-    catch_panic_void("perry_ui_text_set_number_of_lines", || {
-        widgets::text::set_number_of_lines(handle, lines)
-    })
-}
-/// Issue #707 — truncation mode (TextView.setEllipsize).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_truncation_mode(handle: i64, mode: i64) {
-    catch_panic_void("perry_ui_text_set_truncation_mode", || {
-        widgets::text::set_truncation_mode(handle, mode)
-    })
-}
-
-/// Issue #3621 — horizontal text alignment (TextView.setGravity).
-/// `alignment`: 0=left, 1=right, 2=center, 3=justified, 4=natural.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_text_alignment(handle: i64, alignment: i64) {
-    catch_panic_void("perry_ui_text_set_text_alignment", || {
-        widgets::text::set_text_alignment(handle, alignment)
-    })
 }
 
 #[unsafe(no_mangle)]

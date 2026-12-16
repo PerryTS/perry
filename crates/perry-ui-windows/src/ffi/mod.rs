@@ -23,7 +23,6 @@ pub mod image_sheet_toolbar_tab;
 // the codegen-declared signatures (`crates/perry-codegen/src/runtime_decls/
 // stdlib_ffi.rs`) and are the canonical AOT stubs on Windows.
 pub mod lsp_camera_misc;
-pub mod media;
 pub mod menu_tray;
 pub mod nav_gallery_webview_attrtext;
 pub mod rich_pdf_map;
