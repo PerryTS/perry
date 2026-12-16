@@ -34,6 +34,7 @@ const root = workspace();
 const bundle = compile(root, program("ffi.ts"));
 const calls = compile(root, program("ffi-calls.ts"));
 const pageObjects = compile(root, program("ffi-page-objects.ts"));
+const pageRelease = compile(root, program("ffi-page-release.ts"));
 const builtins = compile(root, program("ffi-builtins.ts"));
 copyFileSync(program("ffi-metadata-lib.ts"), join(root, "ffi-metadata-lib.ts"));
 const metadata = compile(root, program("ffi-metadata.ts"));
@@ -106,7 +107,38 @@ function pageObjectStubs() {
     };
 }
 
+function releaseStubs() {
+    const events = [];
+    window.fire = count => {
+        for (let i = 0; i < count; i++) {
+            const event = { at: i };
+            window.first ??= event;
+            events.push(new WeakRef(event));
+            window.listener(event);
+        }
+    };
+    window.alive = () => events.filter(event => event.deref()).length;
+    globalThis.__ffiImports = {
+        host_listen: fn => { window.listener = fn; },
+        host_is_first: event => event === window.first,
+    };
+}
+
 eachEngine(({ open }) => {
+    test("a page object the program dropped is released, one it kept stays the same", async t => {
+        const { page } = await open(t, pageRelease, { init: releaseStubs });
+        await page.waitForFunction(() => window.listener);
+        for (let i = 0; i < 20; i++) await page.evaluate(() => window.fire(10000));
+        await page.evaluate(() => window.listener(window.first));
+        await until(page.printed, "the first again after 200000 true\n");
+        // Only Chromium lets a test collect the page's garbage on demand.
+        if (page.context().browser().browserType().name() !== "chromium") return;
+        const session = await page.context().newCDPSession(page);
+        await session.send("HeapProfiler.collectGarbage");
+        const alive = await page.evaluate(() => window.alive());
+        assert.ok(alive >= 1 && alive < 100000, `${alive} of 200000 alive`);
+    });
+
     test("a page object converts to text and JSON, and a page promise is awaited", async t => {
         const { page } = await open(t, pageObjects, { init: pageObjectStubs });
         await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
