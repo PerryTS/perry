@@ -46,7 +46,7 @@ pub extern "C" fn js_http_server_message_class(server: f64, response: bool) -> f
         }
     }
     let key = layouts::runtime_symbol_value(atom);
-    unsafe { super::property_ops::reflect::js_reflect_get(server, key, server) }
+    super::property_ops::reflect::js_reflect_get(server, key, server)
 }
 
 /// Whether `class` is the realm's own `http.ServerResponse` (or

@@ -853,8 +853,8 @@ pub(crate) fn init_event_emitter_state_with_presence(
 
 /// The reset test of `EventEmitter.init` without a lookup, when `target` is
 /// on its instance layout under the sealed, unwritten chain the layout names:
-/// there the inherited `_events` is `EventEmitter.prototype`'s undefined, so
-/// the test is whether the own slot reads undefined. `None` otherwise.
+/// an own slot that reads undefined needs the reset. `None` otherwise: a value
+/// there can be a map copied from a prototype, which the lookup tells apart.
 fn layout_events_reset(target: f64) -> Option<bool> {
     use super::instance_birth as birth;
     let obj = crate::object::field_get_set::runtime_read_site::object_receiver(target)?;
@@ -871,7 +871,7 @@ fn layout_events_reset(target: f64) -> Option<bool> {
         let fields = (obj as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>())
             as *const u64;
         let own = *fields.add(slot as usize);
-        Some(own == crate::value::TAG_HOLE || own == crate::value::TAG_UNDEFINED)
+        (own == crate::value::TAG_HOLE || own == crate::value::TAG_UNDEFINED).then_some(true)
     }
 }
 

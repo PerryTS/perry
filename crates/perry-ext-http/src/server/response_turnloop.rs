@@ -139,9 +139,12 @@ pub(crate) fn alloc_http1_server_response_for_turnloop(
     max_requests_per_socket: f64,
 ) -> f64 {
     let response = birth_on_route(socket, response_route(socket, seq), req);
-    let handle = crate::server::server::object_handle(response);
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_nanbox(response);
+    let handle = crate::server::server::object_handle(response.get());
+    // A [[Set]]: a setter on the prototype runs program code.
     crate::server::response_payload::set_max_requests_per_socket(handle, max_requests_per_socket);
-    response
+    response.get()
 }
 
 fn birth_on_route(socket: f64, route: Option<ResponseRoute>, req: f64) -> f64 {

@@ -6,7 +6,7 @@ use super::response::ResponseState;
 use super::response_payload::{self as heap, Key};
 use super::turnloop_serve;
 use super::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
-use perry_ext_net::native_transport::RootedSocket;
+use perry_ext_net::native_transport::{self, RootedSocket};
 use perry_ffi::{JsValue, StringHeader, TransientRootScope};
 
 unsafe extern "C" {
@@ -63,15 +63,22 @@ fn state_slot(state: f64, key: Key) -> JsValue {
 }
 
 pub(crate) fn birth(socket: f64, seq: u64, req: f64) -> i64 {
-    let mut state = [TAG_UNDEFINED; Key::Seq as usize + 1];
+    let Some(incarnation) = native_transport::incarnation(socket) else {
+        return 0;
+    };
+    let mut state = [TAG_UNDEFINED; heap::KEYS];
     state[Key::Seq as usize] = JsValue::from_number(seq as f64).bits();
+    state[Key::Incarnation as usize] = JsValue::from_number(incarnation).bits();
     unsafe { heap::alloc_lean(&state, socket, req) }
 }
 
 /// Whether the response's connection is gone; `None` when it has a native state.
 pub(crate) fn receiver_gone(handle: i64) -> Option<bool> {
-    let socket = state_slot(state(handle)?, Key::Socket);
-    Some(super::response::response_route(f64::from_bits(socket.bits()), 0).is_none())
+    state(handle).map(connection_gone)
+}
+fn connection_gone(state: f64) -> bool {
+    let socket = f64::from_bits(state_slot(state, Key::Socket).bits());
+    native_transport::incarnation(socket) != Some(state_slot(state, Key::Incarnation).to_number())
 }
 
 /// Whether the response ended; `None` when it has a native state.
@@ -100,13 +107,12 @@ fn text<'a>(v: JsValue, short: &'a mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) ->
 }
 
 /// `writeHead(status, headers)` of a head whose length the program declares,
-/// on a connection that stays open. False, having changed nothing, otherwise.
-pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> bool {
-    let Some(state) = state(handle) else {
-        return false;
-    };
+/// on a connection that stays open: the response's address after the head's
+/// allocations. `None`, having changed nothing, otherwise.
+pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Option<i64> {
+    let state = state(handle)?;
     let (fields, true) = fields(handle) else {
-        return false;
+        return None;
     };
     let (headers, extra) = (
         JsValue::from_bits(arg2 as u64),
@@ -124,7 +130,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> bool
         || !headers.is_pointer()
         || !extra.is_undefined()
     {
-        return false;
+        return None;
     }
     let code = status as u16;
     let mut pairs = [0u64; 2 * MAX_FIELDS];
@@ -136,7 +142,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> bool
         )
     };
     if count <= 0 {
-        return false;
+        return None;
     }
     let mut head = Vec::with_capacity(320);
     let (mut k, mut v) = (
@@ -145,7 +151,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> bool
     );
     let message = match fields[Field::StatusMessage as usize] {
         m if m.is_undefined() => super::response::status_text(code),
-        _ => return false,
+        _ => return None,
     };
     head.extend_from_slice(b"HTTP/1.1 ");
     push_number(&mut head, code as u64);
@@ -155,35 +161,35 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> bool
     let (mut length, mut date) = (None, false);
     for pair in pairs[..2 * count as usize].chunks_exact(2) {
         let Some(name) = text(JsValue::from_bits(pair[0]), &mut k) else {
-            return false;
+            return None;
         };
         let Some(text) = text(JsValue::from_bits(pair[1]), &mut v) else {
-            return false;
+            return None;
         };
         if name.is_empty()
             || name[0].is_ascii_digit()
             || !name.iter().all(|b| is_token(*b))
             || !text.iter().all(|b| (b' '..0x7f).contains(b) || *b == b'\t')
         {
-            return false;
+            return None;
         }
         match name.len() {
             14 if name.eq_ignore_ascii_case(b"content-length") => {
                 let Some(n) = std::str::from_utf8(text).ok().and_then(|t| t.parse().ok()) else {
-                    return false;
+                    return None;
                 };
                 if length.replace(n).is_some() {
-                    return false;
+                    return None;
                 }
             }
             4 if name.eq_ignore_ascii_case(b"date") => date = true,
             10 if name.eq_ignore_ascii_case(b"connection")
                 || name.eq_ignore_ascii_case(b"keep-alive") =>
             {
-                return false
+                return None
             }
-            17 if name.eq_ignore_ascii_case(b"transfer-encoding") => return false,
-            7 if name.eq_ignore_ascii_case(b"trailer") => return false,
+            17 if name.eq_ignore_ascii_case(b"transfer-encoding") => return None,
+            7 if name.eq_ignore_ascii_case(b"trailer") => return None,
             _ => {}
         }
         head.extend_from_slice(name);
@@ -192,14 +198,14 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> bool
         head.extend_from_slice(b"\r\n");
     }
     let Some(length) = length else {
-        return false;
+        return None;
     };
     let scope = TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     let seq = state_slot(state, Key::Seq).to_number() as u64;
     let socket = RootedSocket::new(f64::from_bits(state_slot(state, Key::Socket).bits()));
     let Some(timeout) = turnloop_serve::commit_sized_head(&socket, seq, length) else {
-        return false;
+        return None;
     };
     if !date {
         head.extend_from_slice(b"Date: ");
@@ -225,7 +231,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> bool
         js_node_http_response_set_status(value(owner.get()), f64::from(code), message.get());
         js_node_http_response_store_header(value(owner.get()), head.get());
     }
-    true
+    Some(owner.get())
 }
 
 fn is_token(b: u8) -> bool {
@@ -302,10 +308,13 @@ pub(crate) fn materialize(handle: i64) {
     let mut native = ResponseState::new();
     let seq = state_slot(state, Key::Seq).to_number() as u64;
     let socket = f64::from_bits(state_slot(state, Key::Socket).bits());
-    native.turnloop = super::response::response_route(socket, seq).or(Some((
-        super::turnloop_route::ResponseConnection::Closed,
-        seq,
-    )));
+    native.turnloop = (!connection_gone(state))
+        .then(|| super::response::response_route(socket, seq))
+        .flatten()
+        .or(Some((
+            super::turnloop_route::ResponseConnection::Closed,
+            seq,
+        )));
     let code = fields[Field::StatusCode as usize];
     if code.is_number() && code.to_number() > 0.0 {
         native.status_code = code.to_number() as u16;
@@ -315,6 +324,14 @@ pub(crate) fn materialize(handle: i64) {
     native.strict_content_length = is_true(fields[Field::StrictContentLength as usize]);
     if let Some(head) = fields[Field::Header as usize].to_owned_string() {
         native.header_committed = true;
+        // The status line is the committed one: the fields may have been
+        // written since.
+        let line = head.split("\r\n").next().unwrap_or_default();
+        let mut parts = line.splitn(3, ' ').skip(1);
+        if let Some(code) = parts.next().and_then(|code| code.parse().ok()) {
+            native.status_code = code;
+            native.status_message = parts.next().map(str::to_string);
+        }
         native.committed_headers = Some(
             head.split("\r\n")
                 .skip(1)

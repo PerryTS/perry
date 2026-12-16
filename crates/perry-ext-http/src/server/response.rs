@@ -790,8 +790,8 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     arg2: i64,
     arg3: i64,
 ) -> i64 {
-    if super::response_lean::write_head(handle, status, arg2, arg3) {
-        return handle;
+    if let Some(response) = super::response_lean::write_head(handle, status, arg2, arg3) {
+        return response;
     }
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);

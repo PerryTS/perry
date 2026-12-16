@@ -175,6 +175,9 @@ pub(crate) enum Key {
     /// The connection's ordinal of the request this answers, while the
     /// response has no native state.
     Seq,
+    /// The incarnation of the socket's handle the request arrived on, while
+    /// the response has no native state: the program can reconnect a socket.
+    Incarnation,
 }
 pub(crate) fn js_state(handle: i64) -> f64 {
     let roots = TransientRootScope::enter();
@@ -183,7 +186,7 @@ pub(crate) fn js_state(handle: i64) -> f64 {
     if old.to_bits() != TAG_UNDEFINED {
         return old;
     }
-    let empty = [TAG_UNDEFINED; Key::Seq as usize + 1];
+    let empty = [TAG_UNDEFINED; KEYS];
     let state = unsafe { js_array_from_jsvalue(empty.as_ptr(), empty.len() as u32) };
     let state = roots.root_nanbox(f64::from_bits(
         JsValue::from_object_ptr(state.cast::<u8>()).bits(),
@@ -197,7 +200,8 @@ pub(crate) fn js_state(handle: i64) -> f64 {
     state.get()
 }
 /// Header values occupy the variable tail after the fixed private fields.
-pub(crate) const HEADER_VALUES_START: u32 = Key::Seq as u32 + 1;
+pub(crate) const HEADER_VALUES_START: u32 = KEYS as u32;
+pub(crate) const KEYS: usize = Key::Incarnation as usize + 1;
 pub(crate) fn existing_state(handle: i64) -> f64 {
     unsafe { js_node_http_response_state_get(value(handle)) }
 }

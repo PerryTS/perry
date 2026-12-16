@@ -704,6 +704,27 @@ mod tests {
     }
 
     #[test]
+    fn payload_attaches_beside_a_stream_record() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let owner = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+            crate::object::js_object_alloc(0, 0) as i64,
+        ));
+        let family = family();
+        crate::node_stream::js_node_http_request_set_lean_flags(owner.get_nanbox_f64(), 1.0);
+        let ptr = Box::into_raw(Box::new(vec![7u8]));
+        unsafe {
+            assert_eq!(
+                js_perry_payload_attach(owner.get_nanbox_f64(), &family, ptr.cast(), 1),
+                0
+            );
+            assert_eq!(
+                js_perry_payload_get(owner.get_nanbox_f64(), &family),
+                ptr.cast()
+            );
+        }
+    }
+
+    #[test]
     fn http_transport_preserves_primary_family_state_and_event_owner() {
         let primary = family();
         let server = PerryPayloadFamily {

@@ -79,6 +79,13 @@ const cases: Record<string, (req: any, res: any, log: (s: string) => void) => vo
     log("write " + res.write("he"));
     res.end("llo");
   },
+  statusAfterHead(_req, res, log) {
+    log("same " + (res.writeHead(201, head) === res));
+    res.statusCode = 202;
+    res.statusMessage = "Late";
+    res.end(Buffer.from(body));
+    log(show(res));
+  },
   endBuffer(_req, res) {
     res.writeHead(200, head);
     res.end(Buffer.from(body));
@@ -186,22 +193,54 @@ const cases: Record<string, (req: any, res: any, log: (s: string) => void) => vo
 
 const server = createServer((req, res) => {
   const name = req.url!.slice(1);
-  const log = (s: string) => lines.push(`  ${s}`);
-  void cases[name](req, res, log);
+  const out = lines;
+  const log = (s: string) => out.push(`  ${s}`);
+  handlers.push(Promise.resolve(cases[name](req, res, log)));
 });
 let lines: string[] = [];
+let handlers: Promise<void>[] = [];
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const port = (server.address() as any).port;
 
+// Whether `wire` (latin1) holds `count` whole responses.
+function whole(wire: string, count: number, bodyless: boolean): boolean {
+  for (let at = 0; count > 0; count--) {
+    const end = wire.indexOf("\r\n\r\n", at);
+    if (end < 0) return false;
+    const fields = wire.slice(at, end);
+    at = end + 4;
+    if (bodyless) continue;
+    const length = /content-length: *(\d+)/i.exec(fields);
+    if (length) {
+      at += Number(length[1]);
+      if (wire.length < at) return false;
+    } else {
+      const last = wire.indexOf("0\r\n\r\n", at);
+      if (last < 0) return false;
+      at = last + 5;
+    }
+  }
+  return true;
+}
+
 async function exchange(request: string): Promise<string> {
   const socket = connect(port, "127.0.0.1");
-  let wire = "";
-  socket.on("data", (d) => (wire += d.toString("utf8")));
+  const chunks: Buffer[] = [];
+  const count = request.split("Host: a").length - 1;
+  handlers = [];
   socket.on("error", () => {});
-  socket.write(request);
-  await Promise.race([new Promise<void>((r) => socket.once("close", () => r())), later(60)]);
+  await new Promise<void>((done) => {
+    socket.on("data", (d) => {
+      chunks.push(d);
+      if (whole(Buffer.concat(chunks).toString("latin1"), count, request.startsWith("HEAD"))) done();
+    });
+    socket.once("close", () => done());
+    socket.write(request);
+  });
+  await Promise.all(handlers);
+  await later(20); // the events that follow the last byte
   socket.destroy();
-  return wire.replace(/Date: [^\r]*/g, "Date: X");
+  return Buffer.concat(chunks).toString("utf8").replace(/Date: [^\r]*/g, "Date: X");
 }
 
 const get = (path: string, extra = "", verb = "GET", version = "1.1") =>
