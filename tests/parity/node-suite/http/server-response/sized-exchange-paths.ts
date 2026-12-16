@@ -100,6 +100,20 @@ const cases: Record<string, (req: any, res: any, log: (s: string) => void) => vo
     res.writeHead(200, { "content-length": 5, "x-list": ["a", "b"] });
     res.end(body);
   },
+  numericLength(_req, res, log) {
+    res.on("finish", () => log("finish"));
+    res.writeHead(200, { "Content-Length": 6, "x-test": "plain" });
+    log("stored " + res.hasHeader("content-length"));
+    res.end("h€é", () => log("end callback"));
+  },
+  numericZero(_req, res) {
+    res.writeHead(200, { "content-length": 0 });
+    res.end("");
+  },
+  largeString(_req, res) {
+    res.writeHead(200, { "content-length": 1024 });
+    res.end("a".repeat(1024));
+  },
   arrayHead(_req, res) {
     res.writeHead(200, ["content-length", "5", "x-raw", "1"]);
     res.end(body);
