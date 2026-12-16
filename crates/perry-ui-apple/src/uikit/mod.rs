@@ -18,8 +18,6 @@ pub mod camera;
 pub mod combobox;
 pub mod divider;
 pub mod form;
-#[cfg(feature = "geisterhand")]
-pub mod geisterhand_style;
 pub mod hstack;
 pub mod image;
 #[cfg(not(target_os = "tvos"))]
@@ -62,8 +60,11 @@ pub use crate::widgets::{
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
+use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
+use objc2_foundation::NSString;
 use objc2_ui_kit::{UIStackView, UIView};
+use perry_ui::geisterhand::Frame;
 use std::cell::RefCell;
 use std::ffi::c_void;
 
@@ -80,7 +81,6 @@ pub fn register_widget(view: Retained<UIView>) -> i64 {
     perry_ui::reactive::owner::on_cleanup(move || release_widget(handle));
     #[cfg(feature = "geisterhand")]
     {
-        use objc2_foundation::NSString;
         let id_str = format!("gh-{}", handle);
         let ns_id = NSString::from_str(&id_str);
         unsafe {
@@ -90,97 +90,48 @@ pub fn register_widget(view: Retained<UIView>) -> i64 {
     handle
 }
 
-#[cfg(feature = "geisterhand")]
-fn alloc_string_result(s: &str, out_len: *mut usize) -> *mut u8 {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let buf = unsafe { libc::malloc(len) as *mut u8 };
-    if buf.is_null() {
-        return std::ptr::null_mut();
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, len);
-        *out_len = len;
-    }
-    buf
+fn is_kind(view: &AnyObject, class: &std::ffi::CStr) -> bool {
+    AnyClass::get(class)
+        .is_some_and(|class| unsafe { objc2::msg_send![view, isKindOfClass: class] })
 }
 
-/// Read the current value of a widget by handle (UITextField → text, UISlider → value, UISwitch → isOn).
-#[cfg(feature = "geisterhand")]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -> *mut u8 {
+/// What Geisterhand reads in a widget.
+pub(crate) fn read_value(handle: i64) -> Option<String> {
+    let view = get_widget(handle)?;
     unsafe {
-        *out_len = 0;
-    }
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            if let Some(tf_cls) = objc2::runtime::AnyClass::get(c"UITextField") {
-                let is_tf: bool = objc2::msg_send![&*view, isKindOfClass: tf_cls];
-                if is_tf {
-                    let val: *const objc2::runtime::AnyObject = objc2::msg_send![&*view, text];
-                    if !val.is_null() {
-                        let ns: &objc2_foundation::NSString =
-                            &*(val as *const objc2_foundation::NSString);
-                        return alloc_string_result(&ns.to_string(), out_len);
-                    }
-                }
-            }
-            if let Some(slider_cls) = objc2::runtime::AnyClass::get(c"UISlider") {
-                let is_slider: bool = objc2::msg_send![&*view, isKindOfClass: slider_cls];
-                if is_slider {
-                    let val: f32 = objc2::msg_send![&*view, value];
-                    return alloc_string_result(&format!("{}", val), out_len);
-                }
-            }
-            if let Some(switch_cls) = objc2::runtime::AnyClass::get(c"UISwitch") {
-                let is_switch: bool = objc2::msg_send![&*view, isKindOfClass: switch_cls];
-                if is_switch {
-                    let on: bool = objc2::msg_send![&*view, isOn];
-                    return alloc_string_result(if on { "true" } else { "false" }, out_len);
-                }
-            }
+        if is_kind(&view, c"UITextField") {
+            let text: Option<Retained<NSString>> = objc2::msg_send![&*view, text];
+            return text.map(|text| text.to_string());
+        }
+        if is_kind(&view, c"UISlider") {
+            let value: f32 = objc2::msg_send![&*view, value];
+            return Some(value.to_string());
+        }
+        if is_kind(&view, c"UISwitch") {
+            let on: bool = objc2::msg_send![&*view, isOn];
+            return Some(on.to_string());
         }
     }
-    std::ptr::null_mut()
+    None
 }
 
-/// Query all widgets and return JSON with handle, visible, and frame data.
-#[cfg(feature = "geisterhand")]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
-    use objc2_core_foundation::CGRect;
-    let json = WIDGETS.with(|w| {
-        let widgets = w.borrow();
-        let mut s = String::from("[");
-        for (i, (handle, view)) in widgets.iter().enumerate() {
-            if i > 0 { s.push(','); }
-            unsafe {
-                let hidden: bool = objc2::msg_send![&**view, isHidden];
-                let visible = !hidden;
-                let frame: CGRect = objc2::msg_send![&**view, frame];
-                s.push_str(&format!(
-                    r#"{{"handle":{},"visible":{},"frame":{{"x":{:.0},"y":{:.0},"width":{:.0},"height":{:.0}}}}}"#,
-                    handle, visible, frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
-                ));
+/// Every widget, for Geisterhand.
+pub(crate) fn frames() -> Vec<Frame> {
+    WIDGETS.with_borrow(|widgets| {
+        let frame = |(handle, view): (i64, &Retained<UIView>)| {
+            let hidden: bool = unsafe { objc2::msg_send![&**view, isHidden] };
+            let frame: CGRect = unsafe { objc2::msg_send![&**view, frame] };
+            Frame {
+                handle,
+                visible: !hidden,
+                x: frame.origin.x,
+                y: frame.origin.y,
+                width: frame.size.width,
+                height: frame.size.height,
             }
-        }
-        s.push(']');
-        s
-    });
-    let bytes = json.into_bytes();
-    let len = bytes.len();
-    let buf = unsafe { libc::malloc(len) as *mut u8 };
-    if buf.is_null() {
-        unsafe {
-            *out_len = 0;
-        }
-        return std::ptr::null_mut();
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, len);
-        *out_len = len;
-    }
-    buf
+        };
+        widgets.iter().map(frame).collect()
+    })
 }
 
 /// Retrieve the UIView for a given handle.

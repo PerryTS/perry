@@ -44,9 +44,6 @@ const NW_INTERFACE_TYPE_WIFI: i32 = 1;
 const NW_INTERFACE_TYPE_CELLULAR: i32 = 2;
 const NW_INTERFACE_TYPE_WIRED: i32 = 3;
 
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-
 #[derive(Copy, Clone)]
 struct Status {
     connected: bool,
@@ -78,10 +75,6 @@ pub(crate) fn scan_network_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) 
 }
 static NEXT_LISTENER_ID: AtomicI64 = AtomicI64::new(1);
 
-fn bool_to_jsvalue(b: bool) -> f64 {
-    f64::from_bits(if b { TAG_TRUE } else { TAG_FALSE })
-}
-
 unsafe fn invoke_callback(closure_f64: f64, status: Status) {
     js_run_stdlib_pump();
     js_promise_run_microtasks();
@@ -89,7 +82,7 @@ unsafe fn invoke_callback(closure_f64: f64, status: Status) {
     if ptr.is_null() {
         return;
     }
-    let connected = bool_to_jsvalue(status.connected);
+    let connected = perry_ui::js::boolean(status.connected);
     let kind = perry_ui::js::string(status.kind);
     js_closure_call2(ptr, perry_ffi::JsThis::UNDEFINED, connected, kind);
 }

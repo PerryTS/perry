@@ -3,6 +3,7 @@
 use gtk4::prelude::*;
 use gtk4::{EventControllerMotion, GestureClick};
 use perry_ui::callback::Callback;
+use perry_ui::js;
 
 use crate::widgets::get_widget;
 
@@ -11,10 +12,6 @@ unsafe extern "C" {
 }
 
 const MOUSE: u32 = 0;
-
-fn boolean(value: bool) -> f64 {
-    f64::from_bits(perry_ffi::JsValue::from_bool(value).bits())
-}
 
 /// The buttons of the web count from 0, and the one that goes back is their fourth.
 fn web_button(gdk_button: u32) -> u32 {
@@ -33,8 +30,8 @@ pub fn set_on_hover(handle: i64, callback: f64) {
     let entered = Callback::new(callback);
     let left = entered.clone();
     let motion = EventControllerMotion::new();
-    motion.connect_enter(move |_, _, _| entered.call(|| boolean(true)));
-    motion.connect_leave(move |_| left.call(|| boolean(false)));
+    motion.connect_enter(move |_, _, _| entered.call(|| js::boolean(true)));
+    motion.connect_leave(move |_| left.call(|| js::boolean(false)));
     widget.add_controller(motion);
 }
 

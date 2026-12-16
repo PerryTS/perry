@@ -8,6 +8,7 @@ use objc2_foundation::{
     MainThreadMarker, NSEdgeInsets, NSNotification, NSNotificationCenter, NSObject, NSRange,
     NSRunLoop, NSString,
 };
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -295,15 +296,13 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
                 .insert(observer_addr, (on_change, tf_raw, handle));
         });
 
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 1, 1, on_change, placeholder_ptr);
-            }
-        }
+        geisterhand::register(
+            handle,
+            Widget::TextField,
+            Event::Change,
+            on_change,
+            placeholder_ptr,
+        );
 
         // Register for NSControlTextDidChangeNotification
         let center = NSNotificationCenter::defaultCenter();
@@ -462,13 +461,13 @@ pub fn set_on_submit(handle: i64, on_submit: f64) {
                 cbs.borrow_mut().insert(observer_addr, (on_submit, tf_raw));
             });
 
-            #[cfg(feature = "geisterhand")]
-            {
-                unsafe extern "C" {
-                    fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-                }
-                perry_geisterhand_register(handle, 1, 2, on_submit, std::ptr::null());
-            }
+            geisterhand::register(
+                handle,
+                Widget::TextField,
+                Event::Submit,
+                on_submit,
+                std::ptr::null(),
+            );
 
             let center = NSNotificationCenter::defaultCenter();
             let notif_name = NSString::from_str("NSControlTextDidEndEditingNotification");

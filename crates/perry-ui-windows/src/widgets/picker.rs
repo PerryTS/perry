@@ -1,6 +1,7 @@
 //! Picker widget — Win32 COMBOBOX control (CBS_DROPDOWNLIST)
 
 use crate::wide::to_wide;
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -84,19 +85,13 @@ pub fn create(label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
                 cb.borrow_mut().insert(handle, callback_ptr);
             });
 
-            #[cfg(feature = "geisterhand")]
-            {
-                unsafe extern "C" {
-                    fn perry_geisterhand_register(
-                        handle: i64,
-                        widget_type: u8,
-                        callback_kind: u8,
-                        closure_f64: f64,
-                        label_ptr: *const u8,
-                    );
-                }
-                perry_geisterhand_register(handle, 4, 1, on_change, std::ptr::null());
-            }
+            geisterhand::register(
+                handle,
+                Widget::Picker,
+                Event::Change,
+                on_change,
+                std::ptr::null(),
+            );
 
             handle
         }
@@ -109,21 +104,13 @@ pub fn create(label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
             cb.borrow_mut().insert(handle, callback_ptr);
         });
 
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(
-                    handle: i64,
-                    widget_type: u8,
-                    callback_kind: u8,
-                    closure_f64: f64,
-                    label_ptr: *const u8,
-                );
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 4, 1, on_change, std::ptr::null());
-            }
-        }
+        geisterhand::register(
+            handle,
+            Widget::Picker,
+            Event::Change,
+            on_change,
+            std::ptr::null(),
+        );
 
         handle
     }

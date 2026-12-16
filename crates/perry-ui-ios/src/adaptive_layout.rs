@@ -30,9 +30,6 @@ unsafe extern "C" {
     fn js_promise_run_microtasks() -> i32;
 }
 
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-
 fn zero_insets() -> UIEdgeInsets {
     UIEdgeInsets {
         top: 0.0,
@@ -234,10 +231,6 @@ unsafe fn string_value(value: &str) -> f64 {
     js_nanbox_string(ptr as i64)
 }
 
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value { TAG_TRUE } else { TAG_FALSE })
-}
-
 unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     let record_roots = perry_ffi::TransientRootScope::enter();
     let object = perry_ffi::runtime_layouts::RECORD_U613::rooted_record(&record_roots);
@@ -275,11 +268,11 @@ unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     );
     object.set(
         8,
-        perry_ffi::JsValue::from_bits((bool_value(snapshot.is_multitasking)).to_bits()),
+        perry_ffi::JsValue::from_bits((perry_ui::js::boolean(snapshot.is_multitasking)).to_bits()),
     );
     object.set(
         9,
-        perry_ffi::JsValue::from_bits((bool_value(snapshot.is_four_by_three)).to_bits()),
+        perry_ffi::JsValue::from_bits((perry_ui::js::boolean(snapshot.is_four_by_three)).to_bits()),
     );
     object.set(
         10,
@@ -299,12 +292,14 @@ unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     );
     object.set(
         14,
-        perry_ffi::JsValue::from_bits((bool_value(snapshot.is_interactively_resizing)).to_bits()),
+        perry_ffi::JsValue::from_bits(
+            (perry_ui::js::boolean(snapshot.is_interactively_resizing)).to_bits(),
+        ),
     );
     object.set(
         15,
         perry_ffi::JsValue::from_bits(
-            (bool_value(snapshot.is_interface_orientation_locked)).to_bits(),
+            (perry_ui::js::boolean(snapshot.is_interface_orientation_locked)).to_bits(),
         ),
     );
     object.set(

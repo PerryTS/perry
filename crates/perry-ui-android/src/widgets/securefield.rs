@@ -3,6 +3,7 @@
 use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
+use perry_ui::geisterhand::{self, Event, Widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -85,6 +86,13 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let global =
             jni_bridge::new_global_ref(env, edit_text).expect("Failed to create global ref");
         let handle = super::register_widget(global);
+        geisterhand::register(
+            handle,
+            Widget::TextField,
+            Event::Change,
+            on_change,
+            placeholder_ptr,
+        );
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }

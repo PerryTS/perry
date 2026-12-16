@@ -399,30 +399,7 @@ pub fn app_run(_app_handle: i64) {
         });
     });
 
-    // Register UI function pointers for geisterhand dispatch
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
-            fn perry_geisterhand_register_screenshot_capture(
-                f: extern "C" fn(*mut usize) -> *mut u8,
-            );
-            fn perry_geisterhand_register_textfield_set_string(f: extern "C" fn(i64, i64));
-            fn perry_geisterhand_register_apply_style(
-                f: extern "C" fn(i64, u32, f64, f64, f64, f64),
-            );
-        }
-        unsafe {
-            perry_geisterhand_register_state_set(crate::state::perry_ui_state_set);
-            perry_geisterhand_register_screenshot_capture(
-                crate::screenshot::perry_ui_screenshot_capture,
-            );
-            perry_geisterhand_register_textfield_set_string(
-                crate::ffi::shared::perry_ui_textfield_set_string,
-            );
-            perry_geisterhand_register_apply_style(crate::geisterhand_style::apply_style);
-        }
-    }
+    perry_ui::geisterhand::install(None);
 
     crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
 
@@ -698,15 +675,7 @@ fn install_timer(interval_ms: f64, callback: f64) {
                 js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
             }
         }
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_pump();
-            }
-            unsafe {
-                perry_geisterhand_pump();
-            }
-        }
+        perry_ui::geisterhand::pump();
         glib::ControlFlow::Continue
     });
 }

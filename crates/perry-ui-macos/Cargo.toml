@@ -13,7 +13,7 @@ crate-type = ["rlib", "staticlib"]
 [features]
 default = []
 plugins = []
-geisterhand = []
+geisterhand = ["perry-ui/geisterhand"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 perry-ffi.workspace = true

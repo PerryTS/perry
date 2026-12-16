@@ -3,6 +3,7 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSObject, NSString};
 use objc2_ui_kit::{UILabel, UIStackView, UISwitch, UIView};
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -18,9 +19,6 @@ pub fn scan_toggle_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
         }
     });
 }
-
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
@@ -45,11 +43,7 @@ define_class!(
                 if let Some(&closure_f64) = cbs.borrow().get(&key) {
                     // UISwitch.isOn returns Bool
                     let is_on: bool = unsafe { msg_send![sender, isOn] };
-                    let value = if is_on {
-                        f64::from_bits(TAG_TRUE)
-                    } else {
-                        f64::from_bits(TAG_FALSE)
-                    };
+                    let value = perry_ui::js::boolean(is_on);
 
                     let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
                     unsafe {
@@ -142,15 +136,7 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
             switches.borrow_mut().insert(handle, switch_view.clone());
         });
 
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 3, 1, on_change, label_ptr);
-            }
-        }
+        geisterhand::register(handle, Widget::Toggle, Event::Change, on_change, label_ptr);
 
         handle
     }

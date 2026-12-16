@@ -12,7 +12,7 @@ workspace = true
 crate-type = ["rlib", "staticlib"]
 
 [features]
-geisterhand = []
+geisterhand = ["perry-ui/geisterhand"]
 # Legacy JNI fetch (see src/lib.rs); perry-stdlib's fetch is the default.
 jni-fetch = []
 

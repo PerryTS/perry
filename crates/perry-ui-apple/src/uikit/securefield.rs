@@ -3,6 +3,7 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSObject, NSString};
 use objc2_ui_kit::UIView;
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -98,15 +99,13 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
 
         let view: Retained<UIView> = Retained::cast_unchecked(text_field);
         let handle = super::register_widget(view);
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 1, 1, on_change, placeholder_ptr);
-            }
-        }
+        geisterhand::register(
+            handle,
+            Widget::TextField,
+            Event::Change,
+            on_change,
+            placeholder_ptr,
+        );
         handle
     }
 }

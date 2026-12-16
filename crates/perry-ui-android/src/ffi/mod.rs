@@ -13,7 +13,7 @@ pub mod text_scroll;
 // Re-export every `pub extern "C"` symbol at the `crate::ffi` level (and
 // therefore — via `pub use ffi::*;` in lib.rs — at the crate root).
 // Without this, code that references `crate::perry_ui_*` (notably
-// `app.rs` and `geisterhand_style.rs`) fails to resolve.
+// `app.rs`) fails to resolve.
 pub use basic_widgets::*;
 pub use embed_misc::*;
 pub use image_nav::*;

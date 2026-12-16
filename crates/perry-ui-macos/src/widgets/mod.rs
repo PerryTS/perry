@@ -54,7 +54,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::{NSStackView, NSStackViewGravity, NSView};
+use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
+use objc2_foundation::NSString;
+use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use std::cell::RefCell;
 
 thread_local! {
@@ -79,7 +82,6 @@ pub fn register_widget(view: Retained<NSView>) -> i64 {
     perry_ui::reactive::owner::on_cleanup(move || release_widget(handle));
     #[cfg(feature = "geisterhand")]
     {
-        use objc2_foundation::NSString;
         let id_str = format!("gh-{}", handle);
         let ns_id = NSString::from_str(&id_str);
         unsafe {
@@ -89,112 +91,48 @@ pub fn register_widget(view: Retained<NSView>) -> i64 {
     handle
 }
 
-#[cfg(feature = "geisterhand")]
-fn alloc_string_result(s: &str, out_len: *mut usize) -> *mut u8 {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    // Issue #640: always allocate ≥ 1 byte so the returned pointer is
-    // non-null even for empty strings. The pump-side reader (in
-    // perry-runtime/geisterhand_registry.rs::ReadValue) treats a null
-    // pointer as "widget not found / not readable" and a non-null
-    // pointer (regardless of len) as "found, value is the bytes
-    // 0..len" — so an empty NSTextField now reports `value: ""`
-    // instead of `value: null`. malloc(0) is implementation-defined
-    // (returns either null or a unique non-null pointer); the
-    // explicit `len.max(1)` makes the contract well-defined.
-    let alloc_len = len.max(1);
-    let buf = unsafe { libc::malloc(alloc_len) as *mut u8 };
-    if buf.is_null() {
-        return std::ptr::null_mut();
-    }
-    if len > 0 {
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, len);
-        }
-    }
-    unsafe {
-        *out_len = len;
-    }
-    buf
+fn is_kind(view: &AnyObject, class: &std::ffi::CStr) -> bool {
+    AnyClass::get(class).is_some_and(|class| unsafe { msg_send![view, isKindOfClass: class] })
 }
 
-/// Read the current value of a widget by handle (text field → string, slider → number, button → state).
-#[cfg(feature = "geisterhand")]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -> *mut u8 {
+/// What Geisterhand reads in a widget.
+pub(crate) fn read_value(handle: i64) -> Option<String> {
+    let view = get_widget(handle)?;
     unsafe {
-        *out_len = 0;
-    }
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            if let Some(tf_cls) = objc2::runtime::AnyClass::get(c"NSTextField") {
-                let is_tf: bool = msg_send![&*view, isKindOfClass: tf_cls];
-                if is_tf {
-                    let val: *const objc2::runtime::AnyObject = msg_send![&*view, stringValue];
-                    if !val.is_null() {
-                        let ns: &objc2_foundation::NSString =
-                            &*(val as *const objc2_foundation::NSString);
-                        return alloc_string_result(&ns.to_string(), out_len);
-                    }
-                }
-            }
-            if let Some(slider_cls) = objc2::runtime::AnyClass::get(c"NSSlider") {
-                let is_slider: bool = msg_send![&*view, isKindOfClass: slider_cls];
-                if is_slider {
-                    let val: f64 = msg_send![&*view, doubleValue];
-                    return alloc_string_result(&format!("{}", val), out_len);
-                }
-            }
-            if let Some(btn_cls) = objc2::runtime::AnyClass::get(c"NSButton") {
-                let is_btn: bool = msg_send![&*view, isKindOfClass: btn_cls];
-                if is_btn {
-                    let state: isize = msg_send![&*view, state];
-                    return alloc_string_result(if state == 1 { "true" } else { "false" }, out_len);
-                }
-            }
+        if is_kind(&view, c"NSTextField") {
+            let text: Retained<NSString> = msg_send![&*view, stringValue];
+            return Some(text.to_string());
+        }
+        if is_kind(&view, c"NSSlider") {
+            let value: f64 = msg_send![&*view, doubleValue];
+            return Some(value.to_string());
+        }
+        if is_kind(&view, c"NSButton") {
+            let state: isize = msg_send![&*view, state];
+            return Some((state == 1).to_string());
         }
     }
-    std::ptr::null_mut()
+    None
 }
 
-/// Query all widgets and return JSON with handle, visible, and frame data.
-#[cfg(feature = "geisterhand")]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
-    use objc2_core_foundation::CGRect;
-    let json = WIDGETS.with(|w| {
-        let widgets = w.borrow();
-        let mut s = String::from("[");
-        for (i, (handle, layout_view)) in widgets.iter().enumerate() {
-            let view = max_width::content(layout_view.clone());
-            if i > 0 { s.push(','); }
-            unsafe {
-                let hidden: bool = msg_send![&**view, isHidden];
-                let visible = !hidden;
-                let frame: CGRect = msg_send![&**view, frame];
-                s.push_str(&format!(
-                    r#"{{"handle":{},"visible":{},"frame":{{"x":{:.0},"y":{:.0},"width":{:.0},"height":{:.0}}}}}"#,
-                    handle, visible, frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
-                ));
+/// Every widget, for Geisterhand.
+pub(crate) fn frames() -> Vec<Frame> {
+    WIDGETS.with_borrow(|widgets| {
+        let frame = |(handle, view): (i64, &Retained<NSView>)| {
+            let view = &max_width::content(view.clone());
+            let hidden: bool = unsafe { msg_send![&**view, isHidden] };
+            let frame: CGRect = unsafe { msg_send![&**view, frame] };
+            Frame {
+                handle,
+                visible: !hidden,
+                x: frame.origin.x,
+                y: frame.origin.y,
+                width: frame.size.width,
+                height: frame.size.height,
             }
-        }
-        s.push(']');
-        s
-    });
-    let bytes = json.into_bytes();
-    let len = bytes.len();
-    let buf = unsafe { libc::malloc(len) as *mut u8 };
-    if buf.is_null() {
-        unsafe {
-            *out_len = 0;
-        }
-        return std::ptr::null_mut();
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, len);
-        *out_len = len;
-    }
-    buf
+        };
+        widgets.iter().map(frame).collect()
+    })
 }
 
 /// Register an external NSView (e.g. from a native library) into the widget system.
@@ -1198,15 +1136,13 @@ pub fn set_on_hover(handle: i64, callback: f64) {
         cbs.borrow_mut().insert(handle, callback);
     });
 
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-        }
-        unsafe {
-            perry_geisterhand_register(handle, 0, 3, callback, std::ptr::null());
-        }
-    }
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::Hover,
+        callback,
+        std::ptr::null(),
+    );
 
     crate::pointer::set_on_hover_v2(handle, callback);
 }
@@ -1217,15 +1153,13 @@ pub fn set_on_double_click(handle: i64, callback: f64) {
         cbs.borrow_mut().insert(handle, callback);
     });
 
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-        }
-        unsafe {
-            perry_geisterhand_register(handle, 0, 4, callback, std::ptr::null());
-        }
-    }
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::DoubleClick,
+        callback,
+        std::ptr::null(),
+    );
 
     if let Some(view) = get_widget(handle) {
         unsafe {
@@ -1308,13 +1242,13 @@ pub fn set_on_click(handle: i64, callback: f64) {
             // Leak target to keep it alive
             std::mem::forget(target);
 
-            #[cfg(feature = "geisterhand")]
-            {
-                unsafe extern "C" {
-                    fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-                }
-                perry_geisterhand_register(handle, 0, 0, callback, std::ptr::null());
-            }
+            geisterhand::register(
+                handle,
+                Widget::Button,
+                Event::Click,
+                callback,
+                std::ptr::null(),
+            );
         }
     }
 }

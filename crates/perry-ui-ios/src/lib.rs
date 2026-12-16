@@ -6,8 +6,6 @@ pub use perry_ui_apple::input::{drag_drop, menu, pointer};
 pub use perry_ui_apple::system::{
     background, clipboard, file_dialog, geolocation, location, network, websocket,
 };
-#[cfg(feature = "geisterhand")]
-pub use perry_ui_apple::uikit::geisterhand_style;
 pub use perry_ui_apple::uikit::{camera, screenshot};
 pub use perry_ui_apple::{state, uikit as widgets, ws_log};
 
