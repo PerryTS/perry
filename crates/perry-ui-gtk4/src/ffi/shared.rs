@@ -14,6 +14,7 @@ perry_ui::export_images!(crate::widgets);
 perry_ui::export_inputs!(crate::widgets);
 perry_ui::export_keyboard!(crate::keyboard);
 perry_ui::export_keychain!(crate::keychain);
+perry_ui::export_layout!(crate::widgets);
 perry_ui::export_main_window!(crate::app);
 perry_ui::export_map_view!(crate::widgets);
 perry_ui::export_media_playback!(crate::media_playback);

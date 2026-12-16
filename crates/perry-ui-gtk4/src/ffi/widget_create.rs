@@ -52,18 +52,6 @@ pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
     }
     handle
 }
-/// Create a VStack container.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
-    widgets::vstack::create(spacing)
-}
-
-/// Create an HStack container.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
-    widgets::hstack::create(spacing)
-}
-
 /// Create a TextArea (multi-line text input).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textarea_create(placeholder_ptr: i64, on_change: f64) -> i64 {
@@ -119,18 +107,3 @@ pub extern "C" fn perry_ui_lazyvstack_update(handle: i64, count: i64) {
 /// it's stored but has no effect until GTK4 gets a virtualized backend.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(_handle: i64, _height: f64) {}
-
-// The macOS-only accessibility properties (role, value, hint, hidden, identifier,
-// announcements) link as no-ops here so a program using them still builds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_role(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_value(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hint(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hidden(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_identifier(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_accessibility_announce(_text: i64) {}

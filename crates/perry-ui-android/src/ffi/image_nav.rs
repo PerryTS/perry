@@ -54,17 +54,6 @@ pub extern "C" fn perry_ui_widget_set_shadow(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_edge_insets(
-    handle: i64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) {
-    widgets::set_edge_insets(handle, top, left, bottom, right);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_hover(handle: i64, callback: f64) {
     widgets::set_on_hover(handle, callback);
 }

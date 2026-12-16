@@ -60,10 +60,6 @@ pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
     widgets::lazyvstack::set_row_height(handle, height);
 }
@@ -181,17 +177,4 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
         fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
-}
-
-/// #1475 — safe-area insets. Reports all-zero for now. A real implementation
-/// reads `decorView.getRootWindowInsets().getInsets(WindowInsets.Type.systemBars())`
-/// over JNI (top status bar, bottom navigation/gesture bar) and converts px→dp;
-/// tracked as a follow-up so the host-tested iOS path can land first. The
-/// symbol is defined here so `getSafeAreaInsets()` links on Android.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    unsafe extern "C" {
-        fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
-    }
-    unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }
 }

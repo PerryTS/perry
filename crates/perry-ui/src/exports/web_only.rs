@@ -24,5 +24,18 @@ macro_rules! export_web_only {
         pub extern "C" fn perry_ui_router_current_path() -> i64 {
             $crate::empty_string()
         }
+
+        /// The type selects a browser keyboard; a native field keeps its own.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_textfield_set_input_type(_handle: i64, _type_ptr: i64) {}
+
+        /// A page uploads a file from its contents; a native program reads the path from
+        /// `openFileDialog`. Opens no dialog and reports a cancelled one: `callback("", "")`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_open_file_dialog_data(_accept_ptr: i64, callback: f64) {
+            // The inline empty string: nothing allocates between here and the call.
+            let empty = f64::from_bits(0x7FF9_0000_0000_0000);
+            unsafe { perry_ffi::call_value(callback, perry_ffi::JsThis::UNDEFINED, &[empty, empty]) };
+        }
     };
 }

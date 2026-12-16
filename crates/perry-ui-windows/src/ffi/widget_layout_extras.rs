@@ -106,12 +106,6 @@ pub extern "C" fn perry_system_request_location(_callback: f64) {}
 // implementations.
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_end_refreshing(_handle: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_refresh_control(_handle: i64, _callback: f64) {}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_stack_set_distribution(handle: i64, distribution: f64) {
     // Dispatch declares this as `[Widget, F64]` (matches every other platform).
     // The Windows runtime previously took `i64` — on Win64 ABI the f64 arg lands

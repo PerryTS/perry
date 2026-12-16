@@ -42,17 +42,6 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
     }
 }
 
-/// #1475 — safe-area insets. macOS windows have no status bar / home
-/// indicator, so report all-zero insets. Keeps the symbol present so
-/// `getSafeAreaInsets()` links on the host build.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    unsafe extern "C" {
-        fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
-    }
-    unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }
-}
-
 // ---- Network reachability (issue #582) ----
 // ---- perry/background (issue #538) — NSBackgroundActivityScheduler ----
 /// Bug-report-flow utility: stable OS-version string. Uses

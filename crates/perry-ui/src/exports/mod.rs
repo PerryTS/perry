@@ -5,6 +5,7 @@
 //! `perry-ui` is also inside the runtime archive: functions it exported itself would be
 //! defined twice in a program that links both archives.
 
+mod accessibility;
 mod app_lifecycle;
 mod attributed_text;
 mod audio;
@@ -21,6 +22,7 @@ mod images;
 mod inputs;
 mod keyboard;
 mod keychain;
+mod layout;
 mod main_window;
 mod map_view;
 mod media_playback;

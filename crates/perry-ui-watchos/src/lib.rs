@@ -432,9 +432,6 @@ pub extern "C" fn perry_ui_button_set_title(handle: i64, title_ptr: i64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_font_family(_handle: i64, _family_ptr: i64) {}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     tree::with_node_mut(handle, |node| {
         node.color = Some((r, g, b, a));
@@ -691,10 +688,6 @@ pub extern "C" fn perry_ui_clipboard_read() -> f64 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_clipboard_write(_text: i64) {}
-/// Android-only (system Back); no-op here.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_on_back(_callback: f64) {}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
     0
@@ -713,20 +706,6 @@ pub extern "C" fn perry_ui_stack_set_distribution(_handle: i64, _dist: f64) {}
 pub extern "C" fn perry_ui_stack_set_alignment(_handle: i64, _align: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_focus(_handle: i64) {}
-// The input type selects a browser keyboard (web only); a native field keeps its own.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_input_type(_handle: i64, _input_type: i64) {}
-// Selection control is currently macOS-specific; retain the shared UI ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_selection_range(_handle: i64, _start: f64, _end: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_selection_start(_handle: i64) -> f64 {
-    0.0
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_selection_end(_handle: i64) -> f64 {
-    0.0
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_string(_handle: i64, _text: i64) {}
 #[unsafe(no_mangle)]
@@ -763,10 +742,6 @@ pub extern "C" fn perry_ui_scrollview_get_offset(_handle: i64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_offset(_handle: i64, _x: f64, _y: f64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_refresh_control(_handle: i64, _cb: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_end_refreshing(_handle: i64) {}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_create() -> i64 {
     0
 }
@@ -775,19 +750,8 @@ pub extern "C" fn perry_ui_menu_add_item(_menu: i64, _title: i64, _cb: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_context_menu(_widget: i64, _menu: i64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_add_standard_action(_m: i64, _t: i64, _sel: i64, _s: i64) {}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_file_dialog(_cb: f64) {}
 
-/// A file's contents as a `data:` URL is what a browser page needs to upload it; a
-/// native program reads the path from `openFileDialog` instead. This backend opens no
-/// dialog and reports a cancelled one: `callback("", "")`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_open_file_dialog_data(_accept_ptr: i64, callback: f64) {
-    // The inline empty string: nothing allocates between here and the call.
-    let empty = f64::from_bits(0x7FF9_0000_0000_0000);
-    unsafe { perry_ffi::call_value(callback, perry_ffi::JsThis::UNDEFINED, &[empty, empty]) };
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_timer(_app_handle: i64, _interval_ms: f64, _cb: f64) {}
 #[unsafe(no_mangle)]
@@ -956,8 +920,6 @@ pub extern "C" fn perry_ui_alert(_title: i64, _msg: i64, _btns: f64, _cb: f64) {
 pub extern "C" fn perry_ui_alert_simple(_title: i64, _msg: i64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_icon(_path: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_quit_on_last_window_close(_app_handle: i64, _value: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_create(_count: f64, _render: f64) -> i64 {
     perry_ui_vstack_create(0.0)
@@ -1243,17 +1205,6 @@ pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
-    _handle: i64,
-    _callback: f64,
-    _threshold_items: i64,
-) {
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
     _handle: i64,
     _callback: f64,
@@ -1331,17 +1282,6 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
 
-/// #1475 — safe-area insets. watchOS layout uses the system-provided safe
-/// area implicitly; no explicit inset query is exposed here, so report
-/// all-zero. Keeps the symbol present so `getSafeAreaInsets()` links.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    unsafe extern "C" {
-        fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
-    }
-    unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }
-}
-
 /// Load an image asset for Canvas.drawImage. watchOS currently has no real
 /// Canvas backend, so expose a proper rejected Promise rather than a bare 0.
 #[unsafe(no_mangle)]
@@ -1372,33 +1312,6 @@ pub extern "C" fn perry_ui_canvas_draw_image(
     _dh: f64,
 ) {
 }
-
-/// Responsive max-width is not implemented on this backend yet.
-/// Export the shared ABI so portable perry/ui code continues to compile.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_max_width(_handle: i64, _max_width: f64) {}
-
-// macOS Text spacing setters are harmless on this platform.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_letter_spacing(_handle: i64, _points: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_line_height(_handle: i64, _multiple: f64) {}
-
-// The macOS-only accessibility properties (role, value, hint, hidden, identifier,
-// announcements) link as no-ops here so a program using them still builds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_role(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_value(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hint(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hidden(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_identifier(_handle: i64, _arg: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_accessibility_announce(_text: i64) {}
 
 perry_ui::export_radio_group!();
 perry_ui::export_web_only!();

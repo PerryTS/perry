@@ -1,5 +1,6 @@
 //! The functions that forward the same way in every backend.
 
+perry_ui::export_accessibility!(crate::widgets::accessibility);
 perry_ui::export_app_lifecycle!(crate::app);
 perry_ui::export_audio!(crate::audio);
 perry_ui::export_background!(crate::background);
@@ -13,6 +14,7 @@ perry_ui::export_images!(crate::widgets);
 perry_ui::export_inputs!(crate::widgets);
 perry_ui::export_keyboard!(crate::keyboard);
 perry_ui::export_keychain!(crate::keychain);
+perry_ui::export_layout!(crate::widgets);
 perry_ui::export_map_view!(crate::widgets);
 perry_ui::export_media_playback!(crate::media_playback);
 perry_ui::export_menu!(crate::menu);

@@ -2,24 +2,6 @@
 
 use crate::widgets;
 
-/// Set a fixed width constraint on a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
-    widgets::set_width(handle, width);
-}
-
-/// Set edge insets (padding) on a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_edge_insets(
-    handle: i64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) {
-    widgets::set_edge_insets(handle, top, left, bottom, right);
-}
-
 /// Get the current text content of a TextField.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
@@ -29,24 +11,6 @@ pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handle: i64) {
     // GTK4 handles tab navigation automatically via the widget tree
-}
-
-/// Make a widget expand to fill its parent's width.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_width(handle: i64) {
-    widgets::match_parent_width(handle);
-}
-
-/// Make a widget expand to fill its parent's height.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_height(handle: i64) {
-    widgets::match_parent_height(handle);
-}
-
-/// Set a fixed height constraint on a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
-    widgets::set_height(handle, height);
 }
 
 /// Set distribution on a stack (GtkBox).
@@ -122,32 +86,3 @@ pub(crate) fn resolve_asset_path(path: &str) -> std::path::PathBuf {
     // Fallback to the path as-is (relative to cwd)
     p.to_path_buf()
 }
-
-/// Create a VStack with custom insets.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::vstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-/// Create an HStack with custom insets.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-/// Responsive max-width is not implemented on this backend yet.
-/// Export the shared ABI so portable perry/ui code continues to compile.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_max_width(_handle: i64, _max_width: f64) {}

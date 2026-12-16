@@ -37,25 +37,6 @@ pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64) {
     widgets::splitview::add_child(parent, child);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_create() -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_add_child(_parent: i64, _child: i64, _slot: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_finalize(_parent: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_create(_left_width: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_add_child(_parent: i64, _child: i64) {}
-
 // =============================================================================
 // Screen detection stubs — iOS-only, macOS uses desktop defaults in TS.
 // Return 0/NaN so the TS validation rejects them and falls back to defaults.
@@ -95,27 +76,6 @@ pub extern "C" fn perry_on_layout_change(_callback: f64) {}
 pub extern "C" fn perry_get_device_idiom() -> i64 {
     unsafe { js_string_from_bytes(b"mac".as_ptr(), 3) as i64 }
 }
-
-// --- TabBar stubs (not yet implemented for macOS) ---
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_create(_on_change: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_add_tab(_handle: i64, _label_ptr: i64, _content: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_set_selected(_handle: i64, _index: i64) {}
-
-// --- ScrollView refresh control stubs (macOS has no native pull-to-refresh idiom) ---
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_refresh_control(_handle: i64, _callback: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_end_refreshing(_handle: i64) {}
 
 // --- Issue #553: ScrollView + LazyVStack onScrollEnd, LazyVStack pull-to-refresh ---
 
