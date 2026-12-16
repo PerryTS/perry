@@ -15,7 +15,8 @@ use crate::winui::backend::{self, RenderBackend};
 pub use perry_ui_windows::widgets::{
     ad_banner, attributed_text, bloomview, bottom_nav, calendar, canvas, chart, combobox,
     command_palette, date_picker, image, image_gallery, map_view, navstack, pdf_view, picker,
-    qrcode, rich_text, rich_tooltip, table, textarea, toast, tree_view, webview, WidgetKind,
+    qrcode, rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview,
+    WidgetKind,
 };
 
 unsafe extern "C" {
@@ -844,13 +845,12 @@ pub fn set_shadow(
     }
 }
 
-pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
+pub fn set_tooltip(handle: i64, text: &str) {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_tooltip(handle, text_ptr);
+        perry_ui_windows::widgets::set_tooltip(handle, text);
         return;
     }
-    let value = read_string(text_ptr);
-    with_node_mut(handle, |node| node.common.tooltip = Some(value));
+    with_node_mut(handle, |node| node.common.tooltip = Some(text.to_owned()));
 }
 
 pub fn set_control_size(handle: i64, size: i64) {
@@ -860,6 +860,11 @@ pub fn set_control_size(handle: i64, size: i64) {
 }
 
 pub fn set_on_click(handle: i64, callback: f64) {
+    if !is_fluent() {
+        perry_ui_windows::widgets::set_on_click(handle, callback);
+        return;
+    }
+    perry_ui_windows::widgets::register_click(handle, callback);
     let callback = callback_ptr(callback);
     with_node_mut(handle, |node| node.common.on_click = callback);
 }
@@ -1042,15 +1047,14 @@ pub mod text {
         });
     }
 
-    pub fn set_font_family(handle: i64, family_ptr: *const u8) {
+    pub fn set_font_family(handle: i64, family: &str) {
         if !is_fluent() {
-            perry_ui_windows::widgets::text::set_font_family(handle, family_ptr);
+            perry_ui_windows::widgets::text::set_font_family(handle, family);
             return;
         }
-        let family = read_string(family_ptr);
         with_node_mut(handle, |node| {
             if let NodeKind::Text { font_family, .. } = &mut node.kind {
-                *font_family = Some(family);
+                *font_family = Some(family.to_owned());
             }
         });
     }
@@ -1116,9 +1120,11 @@ pub mod button {
         });
     }
 
-    pub fn set_image(handle: i64, name_ptr: *const u8) {
+    pub use set_text_color as set_content_tint_color;
+
+    pub fn set_image(handle: i64, name_ptr: *const u8, point_size: f64) {
         if !is_fluent() {
-            perry_ui_windows::widgets::button::set_image(handle, name_ptr);
+            perry_ui_windows::widgets::button::set_image(handle, name_ptr, point_size);
         }
     }
     pub fn set_image_position(handle: i64, position: i64) {
@@ -1235,6 +1241,8 @@ pub mod textfield {
         unsafe { js_string_from_bytes(value.as_ptr(), value.len() as u32) as i64 }
     }
 
+    pub use perry_ui_windows::widgets::textfield::set_on_submit;
+
     pub fn set_borderless(handle: i64, value: f64) {
         if !is_fluent() {
             perry_ui_windows::widgets::textfield::set_borderless(handle, value);
@@ -1304,7 +1312,7 @@ pub mod toggle {
             callback: callback_ptr(callback),
         })
     }
-    pub fn set_state(handle: i64, value: i32) {
+    pub fn set_state(handle: i64, value: i64) {
         if !is_fluent() {
             perry_ui_windows::widgets::toggle::set_state(handle, value);
             return;

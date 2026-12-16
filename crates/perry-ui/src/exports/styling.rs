@@ -99,5 +99,37 @@ macro_rules! export_styling {
         pub extern "C" fn perry_ui_widget_set_on_double_click(handle: i64, callback: f64) {
             $($widgets)::+::set_on_double_click(handle, callback);
         }
+
+        /// A positive `offset_y` moves the shadow down.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_widget_set_shadow(
+            handle: i64,
+            r: f64,
+            g: f64,
+            b: f64,
+            a: f64,
+            blur: f64,
+            offset_x: f64,
+            offset_y: f64,
+        ) {
+            $($widgets)::+::set_shadow(handle, r, g, b, a, blur, offset_x, offset_y);
+        }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_widget_set_on_click(handle: i64, callback: f64) {
+            $($widgets)::+::set_on_click(handle, callback);
+        }
+
+        /// Touch screens have no hover.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_widget_set_on_hover(handle: i64, callback: f64) {
+            $($widgets)::+::set_on_hover(handle, callback);
+        }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_widget_set_tooltip(handle: i64, text_ptr: i64) {
+            let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
+            $($widgets)::+::set_tooltip(handle, &text);
+        }
     };
 }

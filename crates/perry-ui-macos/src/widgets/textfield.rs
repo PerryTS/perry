@@ -428,7 +428,7 @@ pub fn set_string_value(handle: i64, text_ptr: *const u8) {
 /// The returned string is pinned (GC_FLAG_PINNED) so it survives garbage collection
 /// until the caller has consumed it. Without pinning, the GC can collect the string
 /// between the return and the caller's use, causing undefined values.
-pub fn get_string_value(handle: i64) -> *const u8 {
+pub fn get_string(handle: i64) -> *const u8 {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
             let tf: &NSTextField = &*(Retained::as_ptr(&view) as *const NSTextField);

@@ -6,10 +6,11 @@ Every snippet below is excerpted from
 CI compiles and links the file on every PR, so the API drawn here is the API
 the runtime exposes.
 
-All file dialogs are **callback-based** (the OS-modal panel is non-blocking on
-Apple platforms, so a synchronous return wouldn't be possible without freezing
-the app's run loop). The callback receives an empty string when the user
-cancels.
+All file dialogs are **callback-based**. The callback receives an empty string
+when the user cancels, and on the systems that have no such dialog.
+
+On Android the callback of `openFileDialog` receives the text of the file
+instead of a path.
 
 ## File Open Dialog
 
@@ -82,7 +83,9 @@ Display a native alert dialog:
 
 `alertWithButtons(title, message, buttons, callback)` invokes the callback
 with the 0-based index of the button the user clicked. By convention put a
-destructive label last and check the index in the callback.
+destructive label last and check the index in the callback. On Windows and Linux,
+closing the alert another way counts as its last button. Windows writes its own
+labels (OK, Cancel, Yes, No) and shows at most three buttons.
 
 ## Sheets
 
@@ -96,13 +99,13 @@ keep the handle around and call `sheetDismiss(handle)`:
 
 ## Platform Notes
 
-| Dialog | macOS | iOS | Windows | Linux | Web |
-|--------|-------|-----|---------|-------|-----|
-| File Open | NSOpenPanel | UIDocumentPicker | IFileOpenDialog | GtkFileChooserDialog | `<input type="file">` |
-| File Save | NSSavePanel | — | IFileSaveDialog | GtkFileChooserDialog | `prompt()` for a name |
-| Folder | NSOpenPanel | — | IFileOpenDialog | GtkFileChooserDialog | `<input type="file" webkitdirectory>` |
-| Alert | NSAlert | UIAlertController | MessageBoxW | MessageDialog | `<dialog>` |
-| Sheet | NSSheet | Modal VC | Modal Dialog | Modal Window | `<dialog>` |
+| Dialog | macOS | iOS | Android | Windows | Linux | Web |
+|--------|-------|-----|---------|---------|-------|-----|
+| File Open | NSOpenPanel | — | `ACTION_OPEN_DOCUMENT` | IFileOpenDialog | GtkFileChooserDialog | `<input type="file">` |
+| File Save | NSSavePanel | — | — | IFileSaveDialog | GtkFileChooserDialog | `prompt()` for a name |
+| Folder | NSOpenPanel | — | — | IFileOpenDialog | GtkFileChooserDialog | `<input type="file" webkitdirectory>` |
+| Alert | NSAlert | UIAlertController | AlertDialog | MessageBoxW | MessageDialog | `<dialog>` |
+| Sheet | NSSheet | Modal VC | Dialog | Modal Dialog | Modal Window | `<dialog>` |
 
 ## Complete Example: minimal text editor
 

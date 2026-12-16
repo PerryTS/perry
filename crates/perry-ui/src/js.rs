@@ -51,6 +51,11 @@ pub fn strings(items: &[String]) -> f64 {
     array.get()
 }
 
+/// The address in a pointer value, or 0 for any other value.
+pub fn pointer(value: f64) -> i64 {
+    unsafe { js_nanbox_get_pointer(value) }
+}
+
 /// The items of an array of strings, with an empty one for any other value, so that each keeps
 /// its position.
 pub fn read_strings(array: i64) -> Vec<String> {

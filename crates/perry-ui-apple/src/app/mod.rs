@@ -38,7 +38,7 @@ pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
 
 /// Create the app and return its handle. UIKit sizes the window, so only the
 /// title is kept.
-pub fn app_create(title_ptr: *const u8) -> i64 {
+pub fn app_create(title_ptr: *const u8, _width: f64, _height: f64) -> i64 {
     perry_ui::ensure_gc_scanner_registered();
     crate::ensure_gc_scanner_registered();
     let title = unsafe { perry_ffi::copy_string_from_raw(title_ptr) }.to_string();
@@ -52,7 +52,7 @@ pub fn title() -> String {
 }
 
 /// Set the root widget (body) of the app.
-pub fn app_set_body(root_handle: i64) {
+pub fn app_set_body(_app_handle: i64, root_handle: i64) {
     ROOT_WIDGET.set(Some(root_handle));
 }
 

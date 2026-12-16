@@ -34,7 +34,8 @@ thread_local! {
 }
 
 /// Create a multi-line text area. Returns widget handle.
-pub fn create(on_change: f64) -> i64 {
+/// An edit control of many lines cannot show the placeholder.
+pub fn create(_placeholder_ptr: *const u8, on_change: f64) -> i64 {
     let callback_ptr = unsafe { js_nanbox_get_pointer(on_change) } as *const u8;
     let control_id = alloc_control_id();
 

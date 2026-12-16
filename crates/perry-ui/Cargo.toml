@@ -11,6 +11,8 @@ workspace = true
 crate-type = ["rlib"]
 
 [dependencies]
+libc.workspace = true
+perry-base64.workspace = true
 perry-ffi.workspace = true
 perry-ui-model.workspace = true
 url.workspace = true

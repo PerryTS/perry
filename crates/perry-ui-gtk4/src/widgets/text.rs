@@ -197,12 +197,11 @@ pub fn set_text_alignment(handle: i64, alignment: i64) {
 }
 
 /// Set the font family of a Text widget.
-pub fn set_font_family(handle: i64, family_ptr: *const u8) {
-    let family = unsafe { str_from_header(family_ptr) };
+pub fn set_font_family(handle: i64, family: &str) {
     if let Some(widget) = super::get_widget(handle) {
         if let Some(label) = widget.downcast_ref::<Label>() {
             let attrs = label.attributes().unwrap_or_else(pango::AttrList::new);
-            let resolved = match family.as_str() {
+            let resolved = match family {
                 "monospace" | "monospaced" => "monospace",
                 "serif" => "serif",
                 "sans-serif" => "sans-serif",

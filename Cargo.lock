@@ -5796,6 +5796,8 @@ name = "perry-ui"
 version = "0.5.1663"
 dependencies = [
  "dirs",
+ "libc",
+ "perry-base64",
  "perry-ffi",
  "perry-ui-model",
  "tempfile",

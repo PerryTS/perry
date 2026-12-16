@@ -273,7 +273,7 @@ pub fn sf_symbol_to_emoji(name: &str) -> Option<&'static str> {
 
 /// Set an icon on a button (equivalent of SF Symbols on iOS).
 /// On Android, uses Unicode emoji which are universally supported.
-pub fn set_image(handle: i64, name_ptr: *const u8) {
+pub fn set_image(handle: i64, name_ptr: *const u8, _point_size: f64) {
     let name = unsafe { str_from_header(name_ptr) };
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {

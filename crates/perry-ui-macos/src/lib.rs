@@ -39,8 +39,8 @@ pub mod geisterhand_style;
 mod lib_ffi {
     pub mod advanced_widgets;
     pub mod core_widgets;
-    pub mod dialogs_lifecycle;
     pub mod interactivity;
+    pub mod notifications;
     pub mod shared;
     pub mod style;
     pub mod system;
@@ -56,8 +56,8 @@ mod lib_ffi {
 // purely about Rust path resolution inside the crate.
 pub use lib_ffi::advanced_widgets::*;
 pub use lib_ffi::core_widgets::*;
-pub use lib_ffi::dialogs_lifecycle::*;
 pub use lib_ffi::interactivity::*;
+pub use lib_ffi::notifications::*;
 pub use lib_ffi::shared::*;
 pub use lib_ffi::style::*;
 pub use lib_ffi::system::*;

@@ -341,56 +341,27 @@ pub fn set_hidden(handle: i64, hidden: bool) {
     }
 }
 
-/// Set detachesHiddenViews on an NSStackView.
-/// When false, hidden views still participate in layout (occupy space but are invisible).
-pub fn set_detaches_hidden_views(handle: i64, detaches: bool) {
-    if let Some(view) = get_widget(handle) {
-        let is_stack = if let Some(cls) = AnyClass::get(c"NSStackView") {
-            view.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            unsafe {
-                let _: () = msg_send![&*view, setDetachesHiddenViews: detaches];
-            }
-        }
+fn stack(handle: i64) -> Option<Retained<NSView>> {
+    let class = AnyClass::get(c"NSStackView")?;
+    get_widget(handle).filter(|view| view.isKindOfClass(class))
+}
+
+pub fn set_detaches_hidden(handle: i64, detaches: bool) {
+    if let Some(stack) = stack(handle) {
+        let _: () = unsafe { msg_send![&*stack, setDetachesHiddenViews: detaches] };
     }
 }
 
-/// Set distribution on an NSStackView.
-/// 0 = Fill, 1 = FillEqually, 2 = FillProportionally,
-/// 3 = EqualSpacing, 4 = EqualCentering, -1 = GravityAreas.
+/// -1 places the children by gravity areas.
 pub fn set_distribution(handle: i64, distribution: i64) {
-    if let Some(view) = get_widget(handle) {
-        let is_stack = if let Some(cls) = AnyClass::get(c"NSStackView") {
-            view.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            unsafe {
-                let _: () = msg_send![&*view, setDistribution: distribution];
-            }
-        }
+    if let Some(stack) = stack(handle) {
+        let _: () = unsafe { msg_send![&*stack, setDistribution: distribution] };
     }
 }
 
-/// Set alignment on an NSStackView.
-/// For vertical stacks: Leading=5, CenterX=9, Width=7.
-/// For horizontal stacks: CenterY=12, Top=3, Bottom=4.
 pub fn set_alignment(handle: i64, alignment: i64) {
-    if let Some(view) = get_widget(handle) {
-        let is_stack = if let Some(cls) = AnyClass::get(c"NSStackView") {
-            view.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            unsafe {
-                let _: () = msg_send![&*view, setAlignment: alignment];
-            }
-        }
+    if let Some(stack) = stack(handle) {
+        let _: () = unsafe { msg_send![&*stack, setAlignment: alignment] };
     }
 }
 

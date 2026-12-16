@@ -1,12 +1,6 @@
 //! Embedded native views and device queries.
 
-use crate::{audio, file_dialog, jni_bridge, widgets};
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
-    // On Android, use the same file dialog (SAF) for folder picking
-    file_dialog::open_dialog(callback);
-}
+use crate::{audio, jni_bridge, widgets};
 
 /// Register an external Android View (from a native library) as a Perry widget.
 /// The pointer must be a JNI GlobalRef to an Android View object.

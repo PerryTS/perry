@@ -95,17 +95,6 @@ pub extern "C" fn perry_ui_image_gallery_set_index(handle: i64, index: i64) {
 }
 
 // --- WebView (issue #658) — stub on this platform; link-stability shape
-/// Create a BloomView render-surface host (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
-    widgets::bloomview::create(width, height)
-}
-
-/// Return the BloomView's native handle token (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
-    widgets::bloomview::get_native_handle(handle)
-}
 // AttributedText (Issue #710) — Android SpannableStringBuilder-backed.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
@@ -143,38 +132,7 @@ pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
 }
 
 // ---- In-app screen capture (issue #918) ----
-/// Capture the root View as a PNG and return a base64-encoded string.
-/// Returns an empty string if capture is unavailable (e.g. the geisterhand
-/// feature is OFF, the Activity is not attached, or the JNI call fails).
-#[cfg(feature = "geisterhand")]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    }
-    use perry_base64::Engine as _;
-    unsafe {
-        let mut len: usize = 0;
-        let ptr = crate::screenshot::perry_ui_screenshot_capture(&mut len as *mut usize);
-        if ptr.is_null() || len == 0 {
-            return js_string_from_bytes(std::ptr::null(), 0) as i64;
-        }
-        let bytes = std::slice::from_raw_parts(ptr, len);
-        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(bytes);
-        libc::free(ptr as *mut libc::c_void);
-        js_string_from_bytes(encoded.as_ptr(), encoded.len() as i64) as i64
-    }
-}
-
 // Screenshot capture lives in the geisterhand renderer. Under the default
 // Android Views (JNI) backend that module is configured out, so honor the
 // documented contract and return an empty string instead of referencing
 // the absent `crate::screenshot` (which broke the default Android build).
-#[cfg(not(feature = "geisterhand"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
-}

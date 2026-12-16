@@ -147,7 +147,7 @@ pub fn set_text_str(handle: i64, text: &str) {
 }
 
 /// Get the current string value from a UITextField, returns a StringHeader pointer.
-pub fn get_string_value(handle: i64) -> *const u8 {
+pub fn get_string(handle: i64) -> *const u8 {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
             let text: Retained<NSString> = msg_send![&*view, text];

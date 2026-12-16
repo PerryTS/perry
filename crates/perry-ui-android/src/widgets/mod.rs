@@ -313,8 +313,7 @@ pub fn set_enabled(handle: i64, enabled: bool) {
 }
 
 /// Set tooltip (API 26+).
-pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { crate::app::str_from_header(text_ptr) };
+pub fn set_tooltip(handle: i64, text: &str) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
@@ -991,10 +990,43 @@ pub fn match_parent_height(child_handle: i64) {
     layout_intent(child_handle, 4, 1.0);
 }
 
-/// Set detachesHiddenViews equivalent — no-op on Android.
-/// LinearLayout already excludes GONE views from layout.
-pub fn set_detaches_hidden_views(_handle: i64, _detaches: bool) {
-    // No-op: Android LinearLayout already excludes GONE views from layout.
+/// Nothing to set: a `LinearLayout` always gives the space of a hidden child to the others.
+pub fn set_detaches_hidden(_handle: i64, _detaches: bool) {}
+
+fn set_stack_property(handle: i64, setter: &'static jni::strings::JNIStr, value: i32) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    jni_bridge::in_frame(8, |env| {
+        let bridge = jni_bridge::with_cache(|cache| env.new_local_ref(&cache.perry_bridge_class))?;
+        env.call_static_method(
+            &bridge,
+            setter,
+            jni::jni_sig!("(Landroid/view/View;I)V"),
+            &[jni::JValue::Object(view.as_obj()), jni::JValue::Int(value)],
+        )
+        .map(drop)
+    });
+}
+
+/// Every value but 1, which gives each child the same space, lays out as 0. The bridge keeps it
+/// in the stack, so it also applies to the children that are added later.
+pub fn set_distribution(handle: i64, distribution: i64) {
+    let equally = i32::from(distribution == 1);
+    set_stack_property(handle, jni::jni_str!("setStackDistribution"), equally);
+}
+
+/// `alignment` is a value of `NSLayoutAttribute`. The bridge takes 0 for fill, 1 for the start,
+/// 3 for the center and 4 for the end.
+pub fn set_alignment(handle: i64, alignment: i64) {
+    let alignment = match alignment {
+        0 | 7 | 8 => 0,
+        1 | 3 | 5 | 11 | 12 => 1,
+        2 | 4 | 6 => 4,
+        9 | 10 => 3,
+        _ => return,
+    };
+    set_stack_property(handle, jni::jni_str!("setStackAlignment"), alignment);
 }
 
 /// Set border color (GradientDrawable stroke). PerryBridge keeps colour and

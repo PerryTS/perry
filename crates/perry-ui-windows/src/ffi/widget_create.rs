@@ -1,6 +1,6 @@
 //! Widget constructors.
 
-use super::shared::{perry_system_open_url, perry_ui_text_create};
+use super::shared::perry_ui_text_create;
 use crate::{app, widgets};
 
 /// No accessible name is set on Windows, so a Label is only its text.
@@ -22,15 +22,6 @@ pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i
     widgets::ad_banner::create(unit_id_ptr as *const u8, size_ptr as *const u8)
 }
 
-/// A Link is its text; a click opens its URL.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
-    let href = unsafe { perry_ffi::copy_string_from_raw(href_ptr as *const u8) };
-    let handle = perry_ui_text_create(text_ptr);
-    let open = perry_ui::link::open_link_callback(href, perry_system_open_url);
-    crate::pointer::set_on_click(handle, open);
-    handle
-}
 /// Create a VStack container (spacing DPI-scaled).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
@@ -41,27 +32,6 @@ pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
     widgets::hstack::create(spacing * app::get_dpi_scale())
-}
-
-/// Create a BloomView render-surface host (issue #2395). Returns a widget
-/// handle; pair with `perry_ui_bloomview_get_hwnd` to embed an external GPU
-/// renderer (the Bloom engine) into the reserved child window.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
-    widgets::bloomview::create(width, height)
-}
-
-/// Return the raw HWND value for a BloomView handle (as an integer), so user
-/// TypeScript can hand it to the Bloom package's `attachToHwnd`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
-    widgets::bloomview::get_hwnd_value(handle)
-}
-
-/// Create a Form container.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_form_create() -> i64 {
-    widgets::form::create()
 }
 
 /// Create a LazyVStack.

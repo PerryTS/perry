@@ -20,23 +20,6 @@ pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
 }
 
 // =============================================================================
-// SplitView — NSSplitView with a draggable vertical divider.
-// The dispatch table calls `SplitView()` with no arguments and
-// `splitViewAddChild(parent, child)` with two, so `_left_width` / `_index`
-// carry whatever is left in those registers and are ignored.
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create() -> i64 {
-    widgets::splitview::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64) {
-    widgets::splitview::add_child(parent, child);
-}
-
-// =============================================================================
 // Screen detection stubs — iOS-only, macOS uses desktop defaults in TS.
 // Return 0/NaN so the TS validation rejects them and falls back to defaults.
 // =============================================================================

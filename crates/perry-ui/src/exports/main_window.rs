@@ -1,4 +1,5 @@
-//! The main window of a desktop app, and the hotkeys the whole system sees.
+//! What only a desktop app has: a main window it can shape, the hotkeys the whole system sees and
+//! the icons of other apps.
 
 #[macro_export]
 macro_rules! export_main_window {
@@ -48,6 +49,12 @@ macro_rules! export_main_window {
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_register_global_hotkey(key_ptr: i64, modifiers: f64, callback: f64) {
             $($module)::+::register_global_hotkey(key_ptr as *const u8, modifiers, callback);
+        }
+
+        /// An image widget, or 0 when the app at that path has no icon.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_system_get_app_icon(path_ptr: i64) -> i64 {
+            $($module)::+::get_app_icon(path_ptr as *const u8)
         }
     };
 }

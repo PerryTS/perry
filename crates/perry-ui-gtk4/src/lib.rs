@@ -19,6 +19,7 @@ pub mod locale;
 pub mod location;
 pub mod media_playback;
 pub mod menu;
+pub mod pointer;
 pub mod preferences;
 pub mod sheet;
 pub mod state;

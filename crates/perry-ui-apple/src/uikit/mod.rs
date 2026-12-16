@@ -809,11 +809,67 @@ pub fn match_parent_height(child_handle: i64) {
     }
 }
 
-/// Set detachesHiddenViews equivalent — no-op on iOS.
-/// UIStackView on iOS automatically adjusts for hidden views.
-pub fn set_detaches_hidden_views(_handle: i64, _detaches: bool) {
-    // No-op: UIStackView on iOS doesn't have this property.
-    // Hidden arranged subviews are automatically excluded from layout.
+/// Nothing to set: a `UIStackView` always gives the space of a hidden child to the others.
+pub fn set_detaches_hidden(_handle: i64, _detaches: bool) {}
+
+fn stack(handle: i64) -> Option<Retained<UIView>> {
+    use objc2_foundation::NSObjectProtocol;
+    let class = AnyClass::get(c"UIStackView")?;
+    get_widget(handle).filter(|view| view.isKindOfClass(class))
+}
+
+pub fn set_distribution(handle: i64, distribution: i64) {
+    if let Some(stack) = stack(handle) {
+        let _: () = unsafe { objc2::msg_send![&*stack, setDistribution: distribution.max(0)] };
+    }
+}
+
+/// `alignment` is a value of `NSLayoutAttribute`, and `setAlignment:` raises for any other than
+/// its own 0 to 5.
+pub fn set_alignment(handle: i64, alignment: i64) {
+    let alignment: i64 = match alignment {
+        0 | 7 | 8 => 0, // Width and height fill.
+        1 | 3 | 5 => 1, // Left, top and leading.
+        2 | 4 | 6 => 4, // Right, bottom and trailing.
+        9 | 10 => 3,    // Both centers.
+        11 => 5,        // Last baseline.
+        12 => 2,        // First baseline.
+        _ => return,
+    };
+    if let Some(stack) = stack(handle) {
+        let _: () = unsafe { objc2::msg_send![&*stack, setAlignment: alignment] };
+    }
+}
+
+/// A layer ignores the alpha of the color, so it goes in the opacity of the shadow.
+pub fn set_shadow(
+    handle: i64,
+    r: f64,
+    g: f64,
+    b: f64,
+    a: f64,
+    blur: f64,
+    offset_x: f64,
+    offset_y: f64,
+) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    unsafe {
+        let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
+        if layer.is_null() {
+            return;
+        }
+        let color = create_cg_color(r, g, b, 1.0);
+        let _: () = objc2::msg_send![layer, setShadowColor: color];
+        CGColorRelease(color);
+        let _: () = objc2::msg_send![layer, setShadowOpacity: a as f32];
+        let _: () = objc2::msg_send![layer, setShadowRadius: blur];
+        let offset = objc2_core_foundation::CGSize::new(offset_x, offset_y);
+        let _: () = objc2::msg_send![layer, setShadowOffset: offset];
+        // A layer that clips also clips its shadow.
+        let _: () = objc2::msg_send![layer, setMasksToBounds: false];
+    }
 }
 
 /// Set the content hugging priority for both axes.

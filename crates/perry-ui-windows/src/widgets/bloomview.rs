@@ -133,7 +133,7 @@ pub fn create(width: f64, height: f64) -> i64 {
 
 /// Return the raw HWND value for a BloomView handle as an integer, for handing
 /// to an external renderer (`attachToHwnd`). Returns 0 if the handle is unknown.
-pub fn get_hwnd_value(handle: i64) -> i64 {
+pub fn get_native_handle(handle: i64) -> i64 {
     #[cfg(target_os = "windows")]
     {
         match super::get_hwnd(handle) {

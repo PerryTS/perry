@@ -3,7 +3,6 @@
 //! A function is here when the three systems answer it the same way, or when only
 //! tvOS lacks it. The backend exports the rest, and the stubs tvOS needs.
 
-mod app;
 mod containers;
 mod content;
 mod dialogs;
@@ -21,7 +20,6 @@ mod text;
 mod widget;
 mod windows;
 
-pub use app::*;
 pub use containers::*;
 pub use content::*;
 pub use dialogs::*;
@@ -43,7 +41,7 @@ use crate::ffi::{js_get_string_pointer_unified, js_string_from_bytes};
 use crate::input::menu;
 #[cfg(not(target_os = "tvos"))]
 use crate::system::clipboard;
-use crate::system::{background, file_dialog, location, websocket};
+use crate::system::{background, location, websocket};
 use crate::uikit as widgets;
 #[cfg(target_os = "tvos")]
 use crate::unsupported::clipboard;

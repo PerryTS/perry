@@ -117,25 +117,6 @@ pub extern "C" fn perry_system_request_location(callback: f64) {
     location::request_location(callback);
 }
 
-/// Capture the key window as a PNG and return a base64-encoded string.
-/// Returns an empty string if no key window is available (e.g. before the
-/// scene is attached, in tests, or in CLI builds) or capture fails.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    use perry_base64::Engine as _;
-    unsafe {
-        let mut len: usize = 0;
-        let ptr = widgets::screenshot::perry_ui_screenshot_capture(&mut len as *mut usize);
-        if ptr.is_null() || len == 0 {
-            return js_string_from_bytes(std::ptr::null(), 0) as i64;
-        }
-        let bytes = std::slice::from_raw_parts(ptr, len);
-        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(bytes);
-        libc::free(ptr as *mut libc::c_void);
-        js_string_from_bytes(encoded.as_ptr(), encoded.len() as u32) as i64
-    }
-}
-
 /// #1475 — safe-area insets. Reads `UIWindow.safeAreaInsets` from the key
 /// window and returns `{ top, right, bottom, left }` (points). Falls back to
 /// all-zero when no key window is attached yet (e.g. before the scene
@@ -172,3 +153,5 @@ pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
 
 perry_ui::export_clipboard!(super::clipboard);
 perry_ui::export_background!(super::background);
+
+perry_ui::export_screenshot!(crate::uikit::screenshot::perry_ui_screenshot_capture);
