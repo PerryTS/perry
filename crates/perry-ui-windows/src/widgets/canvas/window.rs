@@ -1,6 +1,7 @@
 //! The canvas's window class.
 
-use super::{draw, to_wide, RECORDINGS};
+use super::{draw, RECORDINGS};
+use crate::wide::to_wide;
 use crate::widgets::{find_handle_by_hwnd, get_hwnd, get_parking_hwnd};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;

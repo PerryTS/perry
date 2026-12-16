@@ -12,8 +12,9 @@
 //! it's a leaf widget the layout engine sizes; there is no kind-specific
 //! dispatch.
 
-#[cfg(target_os = "windows")]
 use super::{register_widget_with_layout, set_fixed_height, set_fixed_width, WidgetKind};
+#[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
@@ -23,11 +24,6 @@ use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 /// Default window proc for the host window. Bloom classic-subclasses this once
 /// attached; until then (and for any messages Bloom doesn't handle) it just

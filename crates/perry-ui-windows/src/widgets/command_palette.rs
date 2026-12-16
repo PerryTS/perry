@@ -14,6 +14,7 @@
 //! boost, async command sources, command groups, OS-level global
 //! hotkey wiring (user binds `commandPaletteShow()` to a shortcut).
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 
 #[cfg(target_os = "windows")]
@@ -60,11 +61,6 @@ pub(crate) fn scan_windows_command_palette_gc_roots(visitor: &mut perry_ffi::GcR
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 pub fn register(id_ptr: *const u8, label_ptr: *const u8, subtitle_ptr: *const u8, on_run: f64) {
     let id = unsafe { str_from_header(id_ptr) };

@@ -6,6 +6,7 @@
 //! this is a static display surface that mirrors the macOS/iOS
 //! NSAttributedString builder.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -20,11 +21,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::{alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 const EM_SETSEL: u32 = 0x00B1;

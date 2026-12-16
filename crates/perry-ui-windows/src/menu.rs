@@ -1,5 +1,6 @@
 //! Context menus and menu bars — CreatePopupMenu, CreateMenu, TrackPopupMenu, SetMenu
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 
 #[cfg(target_os = "windows")]
@@ -112,7 +113,7 @@ pub fn add_item(menu_handle: i64, title_ptr: *const u8, callback: f64) {
         if idx < menus.len() {
             #[cfg(target_os = "windows")]
             {
-                let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                let wide: Vec<u16> = to_wide(&title);
                 unsafe {
                     let _ = AppendMenuW(
                         menus[idx].hmenu,
@@ -175,10 +176,7 @@ pub fn add_item_with_shortcut(
         if idx < menus.len() {
             #[cfg(target_os = "windows")]
             {
-                let wide: Vec<u16> = display_title
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
+                let wide: Vec<u16> = to_wide(&display_title);
                 unsafe {
                     let _ = AppendMenuW(
                         menus[idx].hmenu,
@@ -244,7 +242,7 @@ pub fn add_submenu(menu_handle: i64, title_ptr: *const u8, submenu_handle: i64) 
         if idx < menus.len() && sub_idx < menus.len() {
             #[cfg(target_os = "windows")]
             {
-                let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                let wide: Vec<u16> = to_wide(&title);
                 unsafe {
                     let _ = AppendMenuW(
                         menus[idx].hmenu,
@@ -293,8 +291,7 @@ pub fn menubar_add_menu(bar_handle: i64, title_ptr: *const u8, menu_handle: i64)
                 if menu_idx < menus.len() {
                     #[cfg(target_os = "windows")]
                     {
-                        let wide: Vec<u16> =
-                            title.encode_utf16().chain(std::iter::once(0)).collect();
+                        let wide: Vec<u16> = to_wide(&title);
                         unsafe {
                             let _ = AppendMenuW(
                                 bars[bar_idx].hmenu,

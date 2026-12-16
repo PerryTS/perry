@@ -7,6 +7,7 @@
 //! WM_MOUSELEAVE arrive correctly, then re-parent the content
 //! widget into the popup on first show.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -42,11 +43,6 @@ thread_local! {
 
 #[cfg(target_os = "windows")]
 const TIP_SUBCLASS_ID: usize = 0x72_74_69_70; // 'r','t','i','p'
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 pub fn set_rich_tooltip(handle: i64, content_handle: i64, hover_delay_ms: f64) {
     let delay = hover_delay_ms.max(0.0) as u32;

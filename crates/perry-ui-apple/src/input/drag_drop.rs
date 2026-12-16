@@ -20,28 +20,14 @@
 //! NOTE: compile-checked for `aarch64-apple-ios` but not behaviorally verified
 //! (drag gestures require a device/simulator session).
 
-use crate::ffi::js_string_from_bytes;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, define_class, msg_send, AnyThread};
 use objc2_foundation::{NSArray, NSString};
+use perry_ui::drag_drop::Dropped;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::rc::Rc;
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
-    fn js_object_set_field_by_name(obj: *mut c_void, key: *const c_void, value: f64);
-    fn js_array_alloc(capacity: u32) -> *mut c_void;
-    fn js_array_push_f64(arr: *mut c_void, value: f64) -> *mut c_void;
-    fn js_jsvalue_to_string(value: f64) -> *const u8;
-}
 
 // UIDropOperationCopy = 2.
 const UI_DROP_OPERATION_COPY: isize = 2;
@@ -60,32 +46,6 @@ pub(crate) fn scan_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>
                 visitor.visit_nanbox_f64_slot(callback);
             }
         });
-    }
-}
-
-use perry_ffi::copy_string_from_raw as str_from_header;
-
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
-
-fn js_key(name: &[u8]) -> *const c_void {
-    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as u32) as *const c_void }
-}
-
-unsafe fn call_provider(cb: f64) -> Option<String> {
-    let p = js_nanbox_get_pointer(cb) as *const u8;
-    if p.is_null() {
-        return None;
-    }
-    let ret = js_closure_call0(p, perry_ffi::JsThis::UNDEFINED);
-    let sh = js_jsvalue_to_string(ret);
-    if sh.is_null() {
-        None
-    } else {
-        Some(unsafe { str_from_header(sh) })
     }
 }
 
@@ -155,16 +115,12 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
     // Accumulate the two async loads (strings, urls); fire the JS callback when
     // both have completed.
     struct Accum {
-        text: Option<String>,
-        files: Vec<String>,
-        urls: Vec<String>,
+        dropped: Dropped,
         pending: u8,
         cb: f64,
     }
     let accum = Rc::new(RefCell::new(Accum {
-        text: None,
-        files: Vec::new(),
-        urls: Vec::new(),
+        dropped: Dropped::default(),
         pending: 2,
         cb,
     }));
@@ -175,30 +131,9 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
         if a.pending != 0 {
             return;
         }
-        let obj = js_object_alloc(0, 3);
-        if obj.is_null() {
-            return;
-        }
-        if let Some(t) = &a.text {
-            js_object_set_field_by_name(obj, js_key(b"text"), nanbox_str(t));
-        }
-        if !a.files.is_empty() {
-            let mut arr = js_array_alloc(a.files.len() as u32);
-            for f in &a.files {
-                arr = js_array_push_f64(arr, nanbox_str(f));
-            }
-            js_object_set_field_by_name(obj, js_key(b"files"), js_nanbox_pointer(arr as i64));
-        }
-        if !a.urls.is_empty() {
-            let mut arr = js_array_alloc(a.urls.len() as u32);
-            for u in &a.urls {
-                arr = js_array_push_f64(arr, nanbox_str(u));
-            }
-            js_object_set_field_by_name(obj, js_key(b"urls"), js_nanbox_pointer(arr as i64));
-        }
-        let payload = js_nanbox_pointer(obj as i64);
-        let cb_ptr = js_nanbox_get_pointer(a.cb) as *const u8;
-        js_closure_call1(cb_ptr, perry_ffi::JsThis::UNDEFINED, payload);
+        let (dropped, cb) = (std::mem::take(&mut a.dropped), a.cb);
+        drop(a);
+        dropped.deliver(cb);
     }
 
     // text
@@ -209,7 +144,7 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
             if count > 0 {
                 let s: *mut NSString = unsafe { msg_send![objs, objectAtIndex: 0usize] };
                 if !s.is_null() {
-                    a_text.borrow_mut().text = Some(unsafe { (*s).to_string() });
+                    a_text.borrow_mut().dropped.text = Some(unsafe { (*s).to_string() });
                 }
             }
         }
@@ -237,9 +172,9 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
                 if !s.is_null() {
                     let rs = unsafe { (*s).to_string() };
                     if is_file {
-                        a_url.borrow_mut().files.push(rs);
+                        a_url.borrow_mut().dropped.files.push(rs);
                     } else {
-                        a_url.borrow_mut().urls.push(rs);
+                        a_url.borrow_mut().dropped.urls.push(rs);
                     }
                 }
             }
@@ -300,20 +235,20 @@ unsafe fn drag_items_impl(interaction: *mut AnyObject) -> Retained<NSArray> {
     };
 
     if let Some(cb) = DRAG_TEXT.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(s) = call_provider(cb) {
+        if let Some(s) = perry_ui::js::call_for_string(cb) {
             let ns = NSString::from_str(&s);
             add_item(Retained::as_ptr(&ns) as *mut AnyObject);
         }
     }
     if let Some(cb) = DRAG_FILE.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(path) = call_provider(cb) {
+        if let Some(path) = perry_ui::js::call_for_string(cb) {
             let url: *mut AnyObject =
                 msg_send![class!(NSURL), fileURLWithPath: &*NSString::from_str(&path)];
             add_item(url);
         }
     }
     if let Some(cb) = DRAG_URL.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(s) = call_provider(cb) {
+        if let Some(s) = perry_ui::js::call_for_string(cb) {
             let url: *mut AnyObject =
                 msg_send![class!(NSURL), URLWithString: &*NSString::from_str(&s)];
             add_item(url);

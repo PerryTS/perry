@@ -1,5 +1,6 @@
 //! Sheet — modal popup window (Win32)
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -9,11 +10,6 @@ thread_local! {
     #[cfg(not(target_os = "windows"))]
     static SHEETS: RefCell<HashMap<i64, isize>> = RefCell::new(HashMap::new());
     static NEXT_SHEET_ID: RefCell<i64> = RefCell::new(1);
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(target_os = "windows")]

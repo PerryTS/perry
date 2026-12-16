@@ -34,11 +34,6 @@ pub fn save_file_dialog(
 /// given labels; `cb` gets the 0-based index. `arr_ptr` is the unboxed JS
 /// array of label strings (0 = just "OK").
 pub fn alert(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_array_get_length(arr: i64) -> i64;
-        fn js_array_get_element(arr: i64, index: i64) -> f64;
-        fn js_get_string_pointer_unified(val: f64) -> i64;
-    }
     let title = if title_ptr.is_null() {
         String::new()
     } else {
@@ -49,22 +44,7 @@ pub fn alert(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callbac
     } else {
         unsafe { str_from_header(message_ptr) }.to_string()
     };
-    let mut labels: Vec<String> = Vec::new();
-    if arr_ptr != 0 {
-        let len = unsafe { js_array_get_length(arr_ptr) };
-        for i in 0..len {
-            let elem = unsafe { js_array_get_element(arr_ptr, i) };
-            let p = unsafe { js_get_string_pointer_unified(elem) } as *const u8;
-            labels.push(if p.is_null() {
-                String::new()
-            } else {
-                unsafe { str_from_header(p) }.to_string()
-            });
-        }
-    }
-    if labels.is_empty() {
-        labels.push("OK".to_string());
-    }
+    let labels = perry_ui::dialog::button_labels(arr_ptr);
 
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 16);

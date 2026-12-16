@@ -25,13 +25,6 @@ use objc2::{define_class, msg_send, AnyThread};
 use objc2_foundation::{NSObject, NSString};
 
 unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_array_alloc(capacity: u32) -> *mut std::ffi::c_void;
-    fn js_array_push_f64(arr: *mut std::ffi::c_void, value: f64) -> *mut std::ffi::c_void;
-    fn js_string_from_bytes(data: *const u8, len: u32) -> *mut perry_runtime::string::StringHeader;
     static _dispatch_main_q: std::ffi::c_void;
     fn dispatch_async_f(
         queue: *const std::ffi::c_void,
@@ -296,18 +289,6 @@ unsafe extern "C" fn deliver_trampoline(ctx: *mut std::ffi::c_void) {
         let Some(callback) = PICK_CALLBACK.with(|c| c.borrow_mut().take()) else {
             return;
         };
-        let mut arr = js_array_alloc(paths.len() as u32);
-        for p in &paths {
-            let s = js_string_from_bytes(p.as_ptr(), p.len() as u32);
-            arr = js_array_push_f64(arr, js_nanbox_string(s as i64));
-        }
-        let cb_ptr = js_nanbox_get_pointer(callback) as *const u8;
-        if !cb_ptr.is_null() {
-            js_closure_call1(
-                cb_ptr,
-                perry_ffi::JsThis::UNDEFINED,
-                js_nanbox_pointer(arr as i64),
-            );
-        }
+        perry_ui::js::call(callback, || perry_ui::js::strings(&paths));
     });
 }

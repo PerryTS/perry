@@ -6,6 +6,7 @@
 //! inside it. The source, map, and native interop interface are retained for the
 //! widget lifetime; a host-window subclass keeps the island sized to its parent.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -76,11 +77,6 @@ thread_local! {
     // one alive for as long as Perry's UI thread can own MapViews.
     #[cfg(target_os = "windows")]
     static XAML_MANAGER: RefCell<Option<WindowsXamlManager>> = const { RefCell::new(None) };
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;

@@ -27,6 +27,7 @@
 //! notifications so interactive cells behave like the view-based macOS
 //! implementation.
 
+use crate::wide::to_wide;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -52,11 +53,6 @@ unsafe extern "C" {
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[derive(Clone)]
 enum CellContent {

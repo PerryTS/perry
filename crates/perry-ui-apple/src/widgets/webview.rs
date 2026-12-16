@@ -375,18 +375,7 @@ pub fn set_user_agent(handle: i64, user_agent_ptr: *const u8) {
 
 /// Replace the hosts the page may visit with a JS array of strings.
 pub fn set_allowed_domains(handle: i64, domains: i64) {
-    unsafe extern "C" {
-        fn js_array_get_length(arr: i64) -> i64;
-        fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
-        fn js_get_string_pointer_unified(value: f64) -> i64;
-    }
-    let domains = unsafe {
-        (0..js_array_get_length(domains))
-            .map(|i| js_get_string_pointer_unified(js_array_get_element_f64(domains, i)))
-            .filter(|domain| *domain != 0)
-            .map(|domain| copy_string_from_raw(domain as *const u8))
-            .collect()
-    };
+    let domains = perry_ui::js::read_strings(domains);
     update(handle, |state| state.allowed_domains = domains);
 }
 

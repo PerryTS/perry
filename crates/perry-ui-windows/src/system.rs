@@ -1,5 +1,6 @@
 //! System APIs — open_url, dark mode, preferences, keychain, notifications (Win32)
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -266,8 +267,8 @@ pub fn open_url(url_ptr: *const u8) {
     {
         use windows::core::PCWSTR;
         use windows::Win32::UI::Shell::ShellExecuteW;
-        let url_wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-        let open_wide: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+        let url_wide: Vec<u16> = to_wide(&url);
+        let open_wide: Vec<u16> = to_wide("open");
         unsafe {
             ShellExecuteW(
                 None,
@@ -293,14 +294,8 @@ pub fn is_dark_mode() -> i64 {
         use windows::Win32::System::Registry::*;
         unsafe {
             let key_wide: Vec<u16> =
-                "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
-            let value_wide: Vec<u16> = "AppsUseLightTheme"
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
+                to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+            let value_wide: Vec<u16> = to_wide("AppsUseLightTheme");
             let mut hkey = HKEY::default();
             if RegOpenKeyExW(
                 HKEY_CURRENT_USER,
@@ -433,8 +428,8 @@ pub fn notification_send(title_ptr: *const u8, body_ptr: *const u8) {
         // message rather than silently dropping it.
         use windows::core::PCWSTR;
         use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
-        let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-        let body_wide: Vec<u16> = body.encode_utf16().chain(std::iter::once(0)).collect();
+        let title_wide: Vec<u16> = to_wide(&title);
+        let body_wide: Vec<u16> = to_wide(&body);
         MessageBoxW(
             None,
             PCWSTR(body_wide.as_ptr()),
@@ -457,6 +452,7 @@ pub fn notification_send(title_ptr: *const u8, body_ptr: *const u8) {
 /// the shell to hand it to the Action Center, then tear everything down.
 #[cfg(target_os = "windows")]
 mod win_notify {
+    use crate::wide::to_wide;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -495,10 +491,6 @@ mod win_notify {
     const NIN_BALLOONHIDE: u32 = WM_USER + 3;
     const NIN_BALLOONTIMEOUT: u32 = WM_USER + 4;
     const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
-
-    fn to_wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
 
     /// Copy `s` (truncated to fit, leaving room for the NUL) into a fixed-size
     /// UTF-16 `NOTIFYICONDATAW` field (`szInfoTitle` is `[u16; 64]`, `szInfo`

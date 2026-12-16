@@ -1,4 +1,3 @@
-use crate::ffi::js_get_string_pointer_unified;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -29,28 +28,9 @@ pub fn show(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback
         let ns_message = NSString::from_str(&message);
         let _: () = msg_send![&*alert, setInformativeText: &*ns_message];
 
-        // Extract button labels from JS array
-        unsafe extern "C" {
-            fn js_array_get_length(arr: i64) -> i64;
-            fn js_array_get_element(arr: i64, index: i64) -> f64;
-        }
-
-        let len = if arr_ptr != 0 {
-            js_array_get_length(arr_ptr)
-        } else {
-            0
-        };
-        if len == 0 {
-            let ns_ok = NSString::from_str("OK");
-            let _: Retained<AnyObject> = msg_send![&*alert, addButtonWithTitle: &*ns_ok];
-        } else {
-            for i in 0..len {
-                let elem = js_array_get_element(arr_ptr, i);
-                let str_ptr = js_get_string_pointer_unified(elem) as *const u8;
-                let label = str_from_header(str_ptr);
-                let ns_label = NSString::from_str(&label);
-                let _: Retained<AnyObject> = msg_send![&*alert, addButtonWithTitle: &*ns_label];
-            }
+        for label in perry_ui::dialog::button_labels(arr_ptr) {
+            let ns_label = NSString::from_str(&label);
+            let _: Retained<AnyObject> = msg_send![&*alert, addButtonWithTitle: &*ns_label];
         }
 
         // Run modal

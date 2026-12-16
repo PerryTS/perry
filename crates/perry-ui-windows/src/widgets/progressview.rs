@@ -1,6 +1,7 @@
 //! ProgressView widget — Win32 PROGRESS_CLASS (msctls_progress32)
 
 #[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 #[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -10,11 +11,6 @@ use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 // Progress bar messages
 #[cfg(target_os = "windows")]

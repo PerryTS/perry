@@ -8,6 +8,7 @@
 //! and zoom renders post their result back to the widget without blocking the
 //! UI thread.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,11 +98,6 @@ fn next_render_request() -> usize {
     } else {
         request
     }
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn normalized_scale(scale: f64) -> f64 {

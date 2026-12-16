@@ -3,7 +3,6 @@
 //! `location.rs` answers the older API with a `(lat, lon)` callback. This one has
 //! a success callback `(lat, lng, accuracy, timestamp)` and an error callback.
 
-use crate::ffi::js_string_from_bytes;
 use crate::ffi::{
     class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
     sel_registerName,
@@ -28,7 +27,6 @@ unsafe extern "C" {
         arg2: f64,
         arg3: f64,
     ) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
 }
 
 #[repr(C)]
@@ -95,12 +93,6 @@ pub(crate) fn scan_geolocation_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'
 }
 static NEXT_WATCH_ID: AtomicI64 = AtomicI64::new(1);
 
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
-
 unsafe fn pump() {
     js_run_stdlib_pump();
     js_promise_run_microtasks();
@@ -125,14 +117,14 @@ unsafe fn invoke_error(closure_f64: f64, message: &str) {
     }
     pump();
     let ptr = js_nanbox_get_pointer(closure_f64) as *const u8;
-    let msg = nanbox_str(message);
+    let msg = perry_ui::js::string(message);
     js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, msg);
 }
 
 unsafe fn invoke_status(closure_f64: f64, status: &str) {
     pump();
     let ptr = js_nanbox_get_pointer(closure_f64) as *const u8;
-    let msg = nanbox_str(status);
+    let msg = perry_ui::js::string(status);
     js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, msg);
 }
 

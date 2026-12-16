@@ -1,5 +1,6 @@
 //! Multi-window support (Win32)
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -36,11 +37,6 @@ pub fn is_perry_window_hwnd(hwnd_val: isize) -> bool {
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn window_default_wnd_proc(

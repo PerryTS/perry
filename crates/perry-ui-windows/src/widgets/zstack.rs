@@ -2,6 +2,7 @@
 //! overlapping each other (z-order determines visual stacking).
 
 #[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 #[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::HBRUSH;
@@ -14,11 +15,6 @@ use super::{register_widget_with_layout, WidgetKind};
 
 #[cfg(target_os = "windows")]
 static ZSTACK_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 fn ensure_class_registered() {

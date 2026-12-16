@@ -1,6 +1,7 @@
 //! HStack widget — custom window class for horizontal layout container
 
 #[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 #[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{
@@ -15,11 +16,6 @@ use super::{register_widget_with_layout, WidgetKind};
 
 #[cfg(target_os = "windows")]
 static HSTACK_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 fn ensure_class_registered() {

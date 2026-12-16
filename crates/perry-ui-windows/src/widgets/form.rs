@@ -1,6 +1,7 @@
 //! Form/Section widgets — Form is a VStack-like container, Section is a BS_GROUPBOX frame
 
 #[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 #[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::HBRUSH;
@@ -12,11 +13,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::{alloc_control_id, register_widget_with_layout, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 static FORM_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();

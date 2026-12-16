@@ -1,0 +1,124 @@
+//! Values that cross between a backend and the program. Allocating one can move every other,
+//! so each is read again from its root after an allocation.
+
+use perry_ffi::{
+    alloc_object, alloc_string, copy_string_from_raw, js_array_alloc, js_array_get,
+    js_array_length, js_array_push, ArrayHeader, JsThis, JsValue, TransientRootScope,
+};
+use std::ffi::c_void;
+
+unsafe extern "C" {
+    fn js_is_truthy(value: f64) -> i32;
+    fn js_jsvalue_to_string(value: f64) -> *const u8;
+    fn js_nanbox_get_pointer(value: f64) -> i64;
+    fn js_closure_call0(closure: *const u8, this: JsThis) -> f64;
+    fn js_closure_call1(closure: *const u8, this: JsThis, arg: f64) -> f64;
+    fn js_object_set_field_by_name(object: *mut c_void, key: *const c_void, value: f64);
+}
+
+fn number(value: JsValue) -> f64 {
+    f64::from_bits(value.bits())
+}
+
+pub fn truthy(value: f64) -> bool {
+    unsafe { js_is_truthy(value) != 0 }
+}
+
+pub fn string(text: &str) -> f64 {
+    number(JsValue::from_string_ptr(alloc_string(text).as_raw()))
+}
+
+/// An array of `items`.
+pub fn strings(items: &[String]) -> f64 {
+    let roots = TransientRootScope::enter();
+    let array = unsafe { js_array_alloc(items.len() as u32) };
+    let array = roots.root_nanbox(number(JsValue::from_object_ptr(array)));
+    for item in items {
+        let item = JsValue::from_bits(string(item).to_bits());
+        // It was allocated with room for every item, so a push leaves it in place.
+        unsafe { js_array_push(js_nanbox_get_pointer(array.get()) as *mut ArrayHeader, item) };
+    }
+    array.get()
+}
+
+/// The items of an array of strings, with an empty one for any other value, so that each keeps
+/// its position.
+pub fn read_strings(array: i64) -> Vec<String> {
+    let array = array as *const ArrayHeader;
+    if array.is_null() {
+        return Vec::new();
+    }
+    unsafe {
+        (0..js_array_length(array))
+            .map(|i| js_array_get(array, i).to_owned_string().unwrap_or_default())
+            .collect()
+    }
+}
+
+/// What `callback` returns, as a string. `None` for undefined or null, or without a callback.
+pub fn call_for_string(callback: f64) -> Option<String> {
+    unsafe {
+        let closure = js_nanbox_get_pointer(callback) as *const u8;
+        if closure.is_null() {
+            return None;
+        }
+        let value = js_closure_call0(closure, JsThis::UNDEFINED);
+        if [JsValue::UNDEFINED.bits(), JsValue::NULL.bits()].contains(&value.to_bits()) {
+            return None;
+        }
+        let text = js_jsvalue_to_string(value);
+        (!text.is_null()).then(|| copy_string_from_raw(text))
+    }
+}
+
+/// Call `callback` with the value `argument` builds, when there is a callback.
+pub fn call(callback: f64, argument: impl FnOnce() -> f64) {
+    let roots = TransientRootScope::enter();
+    let callback = roots.root_nanbox(callback);
+    let argument = argument();
+    unsafe {
+        let closure = js_nanbox_get_pointer(callback.get()) as *const u8;
+        if !closure.is_null() {
+            js_closure_call1(closure, JsThis::UNDEFINED, argument);
+        }
+    }
+}
+
+/// An object of `fields`, whose values are built one at a time.
+pub fn object(fields: &[(&str, &dyn Fn() -> f64)]) -> f64 {
+    let roots = TransientRootScope::enter();
+    let object = roots.root_nanbox(number(alloc_object()));
+    for (key, value) in fields {
+        let value = roots.root_nanbox(value());
+        let key = alloc_string(key);
+        unsafe {
+            js_object_set_field_by_name(
+                js_nanbox_get_pointer(object.get()) as *mut c_void,
+                key.as_raw().cast(),
+                value.get(),
+            );
+        }
+    }
+    object.get()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strings_go_into_an_array_and_back() {
+        let items = ["", "ok", "a string too long to store inline"].map(String::from);
+        let array = strings(&items);
+        assert_eq!(read_strings(unsafe { js_nanbox_get_pointer(array) }), items);
+        assert_eq!(read_strings(0), [""; 0]);
+    }
+
+    #[test]
+    fn an_item_that_is_no_string_keeps_its_place() {
+        let array = unsafe { js_array_alloc(2) };
+        let array = unsafe { js_array_push(array, JsValue::from_number(1.0)) };
+        let array = unsafe { js_array_push(array, JsValue::from_bits(string("b").to_bits())) };
+        assert_eq!(read_strings(array as i64), ["", "b"]);
+    }
+}

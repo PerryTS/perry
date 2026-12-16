@@ -87,7 +87,7 @@ pub fn alert(title_ptr: *const u8, message_ptr: *const u8, buttons_ptr: *const u
     let title = unsafe { str_from_header(title_ptr) };
     let message = unsafe { str_from_header(message_ptr) };
 
-    let button_labels = parse_button_labels(buttons_ptr);
+    let button_labels = perry_ui::dialog::button_labels(buttons_ptr as i64);
 
     let window: Option<Window> = None;
     let dialog = gtk4::MessageDialog::new(
@@ -120,30 +120,4 @@ pub fn alert(title_ptr: *const u8, message_ptr: *const u8, buttons_ptr: *const u
     });
 
     dialog.show();
-}
-
-/// Parse button labels from a Perry array pointer.
-/// The array is stored as: [length (f64), element0 (f64), element1 (f64), ...]
-/// Each element is a NaN-boxed string.
-fn parse_button_labels(ptr: *const u8) -> Vec<String> {
-    if ptr.is_null() {
-        return vec!["OK".to_string()];
-    }
-    unsafe extern "C" {
-        fn js_array_get_length(arr: i64) -> i64;
-        fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
-        fn js_get_string_pointer_unified(value: f64) -> *const u8;
-    }
-    let arr = ptr as i64;
-    let len = unsafe { js_array_get_length(arr) };
-    let mut labels = Vec::new();
-    for i in 0..len {
-        let elem = unsafe { js_array_get_element_f64(arr, i) };
-        let str_ptr = unsafe { js_get_string_pointer_unified(elem) };
-        if !str_ptr.is_null() {
-            let s = unsafe { str_from_header(str_ptr) };
-            labels.push(s.to_string());
-        }
-    }
-    labels
 }
