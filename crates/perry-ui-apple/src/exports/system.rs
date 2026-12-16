@@ -124,14 +124,8 @@ pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
         right: 0.0,
     };
     unsafe {
-        if let Some(app_cls) = objc2::runtime::AnyClass::get(c"UIApplication") {
-            let app: *mut objc2::runtime::AnyObject = objc2::msg_send![app_cls, sharedApplication];
-            if !app.is_null() {
-                let key_window: *mut objc2::runtime::AnyObject = objc2::msg_send![app, keyWindow];
-                if !key_window.is_null() {
-                    insets = objc2::msg_send![key_window, safeAreaInsets];
-                }
-            }
+        if let Some(window) = widgets::window::key_window() {
+            insets = objc2::msg_send![&*window, safeAreaInsets];
         }
         perry_safe_area_insets_make(insets.top, insets.right, insets.bottom, insets.left)
     }

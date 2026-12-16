@@ -57,17 +57,13 @@ fn drain_if_idle() {
 
 fn present_toast(msg: String) {
     unsafe {
-        // Find the key UIWindow to anchor the toast overlay.
-        let app_cls = AnyClass::get(c"UIApplication").expect("UIApplication");
-        let app: *mut AnyObject = msg_send![app_cls, sharedApplication];
-        let key_window: *mut AnyObject = msg_send![app, keyWindow];
-        if key_window.is_null() {
+        let Some(key_window) = super::window::key_window() else {
             PRESENTING.with(|p| p.set(false));
             drain_if_idle();
             return;
-        }
+        };
 
-        let win_bounds: objc2_core_foundation::CGRect = msg_send![key_window, bounds];
+        let win_bounds = key_window.bounds();
         let toast_x = (win_bounds.size.width - TOAST_WIDTH) / 2.0;
         let toast_y = TOAST_TOP_MARGIN;
 
@@ -152,7 +148,7 @@ fn present_toast(msg: String) {
         let _: () = msg_send![tc, setActive: true];
 
         // Add to key window (above all content), then fade in.
-        let _: () = msg_send![key_window, addSubview: &*toast_view];
+        let _: () = msg_send![&*key_window, addSubview: &*toast_view];
         let view_ptr = Retained::as_ptr(&toast_view) as usize;
         ACTIVE_VIEW.with(|av| *av.borrow_mut() = Some(toast_view.clone()));
         let _ = Retained::into_raw(toast_view);
