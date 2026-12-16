@@ -12,18 +12,12 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, Encode, Encoding, RefEncode};
 use objc2_core_foundation::CGRect;
 use objc2_ui_kit::UIView;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use crate::uikit as widgets;
-
-unsafe extern "C" {
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-}
 
 // Core Video / Core Media C API
 type CVPixelBufferRef = *mut c_void;
@@ -56,16 +50,8 @@ thread_local! {
     static CAMERA_VIEW: RefCell<Option<Retained<UIView>>> = RefCell::new(None);
     static DELEGATE_INSTANCE: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
     static DELEGATE_REGISTERED: RefCell<bool> = RefCell::new(false);
-    static TAP_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
+    static TAP_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
     static TAP_TARGET: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-}
-
-pub(crate) fn scan_camera_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TAP_CALLBACK.with(|slot| {
-        if let Some(callback) = slot.borrow_mut().as_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
 }
 
 // =============================================================================
@@ -227,19 +213,11 @@ fn register_tap_handler_class() -> *const c_void {
                         0.5
                     };
 
-                    // Dispatch callback on main queue
-                    // These can move the callback or set another one, so it is read after them.
-                    js_run_stdlib_pump();
-                    js_promise_run_microtasks();
-                    let callback = TAP_CALLBACK.with(|cb| *cb.borrow());
-                    if let Some(closure_f64) = callback {
-                        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-                        js_closure_call2(
-                            closure_ptr as *const u8,
-                            perry_ffi::JsThis::UNDEFINED,
-                            norm_x,
-                            norm_y,
-                        );
+                    // The program can set another callback here, so it is read after.
+                    perry_ui::js::pump();
+                    let callback = TAP_CALLBACK.with_borrow(|callback| callback.clone());
+                    if let Some(callback) = callback {
+                        callback.call_with(|| [norm_x, norm_y]);
                     }
                 }
             }
@@ -612,7 +590,7 @@ pub fn sample_color(x: f64, y: f64) -> f64 {
 /// Set a tap handler that receives normalized (x, y) coordinates.
 pub fn set_on_tap(handle: i64, callback: f64) {
     TAP_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
+        *cb.borrow_mut() = Some(Callback::new(callback));
     });
 
     if let Some(view) = widgets::get_widget(handle) {

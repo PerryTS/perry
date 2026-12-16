@@ -5,29 +5,23 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSObject, NSString};
-use perry_ffi::{copy_string_from_raw, JsThis, TransientRootScope};
+use perry_ffi::copy_string_from_raw;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::{get_widget, NativeView};
 use crate::callbacks::HeldCallback;
 use crate::crash_log::catch_callback_panic;
-use crate::ffi::{js_nanbox_get_pointer, js_string};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: JsThis, arg: f64) -> f64;
-    fn js_closure_call2(closure: *const u8, this: JsThis, arg1: f64, arg2: f64) -> f64;
-    fn js_is_truthy(value: f64) -> i32;
-}
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
-/// 0.0 stands for a callback that is not set.
 #[derive(Default)]
 struct WebViewState {
-    on_should_navigate: f64,
-    on_loaded: f64,
-    on_error: f64,
+    on_should_navigate: Option<Callback>,
+    on_loaded: Option<Callback>,
+    on_error: Option<Callback>,
     /// Empty allows every host.
     allowed_domains: Vec<String>,
 }
@@ -35,30 +29,6 @@ struct WebViewState {
 thread_local! {
     /// Keyed by the address of the web view, whose delegate removes the entry.
     static WEBVIEW_STATES: RefCell<HashMap<usize, WebViewState>> = RefCell::new(HashMap::new());
-}
-
-pub(super) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    WEBVIEW_STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_should_navigate);
-            visitor.visit_nanbox_f64_slot(&mut state.on_loaded);
-            visitor.visit_nanbox_f64_slot(&mut state.on_error);
-        }
-    });
-}
-
-/// Call `callback` with one string. `None` when there is nothing to call.
-fn call_with_string(callback: f64, text: &str) -> Option<f64> {
-    if callback == 0.0 {
-        return None;
-    }
-    let scope = TransientRootScope::enter();
-    let callback = scope.root_nanbox(callback);
-    let text = js_string(text);
-    unsafe {
-        let closure = js_nanbox_get_pointer(callback.get()) as *const u8;
-        (!closure.is_null()).then(|| js_closure_call1(closure, JsThis::UNDEFINED, text))
-    }
 }
 
 /// The text of a nullable `NSString`.
@@ -85,15 +55,20 @@ fn navigation_allowed(webview: usize, url: &str) -> bool {
         states
             .borrow()
             .get(&webview)
-            .map(|state| (state.on_should_navigate, state.allowed_domains.clone()))
+            .map(|state| {
+                (
+                    state.on_should_navigate.clone(),
+                    state.allowed_domains.clone(),
+                )
+            })
             .unwrap_or_default()
     });
     if !perry_ui::webview_navigation::navigation_allowed(url, &domains) {
         return false;
     }
-    call_with_string(callback, url).is_none_or(|answer| {
-        answer.to_bits() == TAG_UNDEFINED || unsafe { js_is_truthy(answer) != 0 }
-    })
+    callback
+        .and_then(|callback| callback.call_with(|| [js::string(url)]))
+        .is_none_or(|answer| answer.to_bits() == TAG_UNDEFINED || js::truthy(answer))
 }
 
 pub struct PerryWebViewDelegateIvars {
@@ -146,11 +121,13 @@ define_class!(
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, webview: *mut AnyObject, _navigation: *mut AnyObject) {
-            let on_loaded = self.callback(|state| state.on_loaded);
+            let Some(on_loaded) = self.callback(|state| &state.on_loaded) else {
+                return;
+            };
             catch_callback_panic(
                 "webview onLoaded",
                 std::panic::AssertUnwindSafe(|| {
-                    call_with_string(on_loaded, &unsafe { url_of(webview) });
+                    on_loaded.call(|| js::string(&unsafe { url_of(webview) }));
                 }),
             );
         }
@@ -185,20 +162,14 @@ impl PerryWebViewDelegate {
         unsafe { msg_send![super(this), init] }
     }
 
-    fn callback(&self, which: impl Fn(&WebViewState) -> f64) -> f64 {
-        WEBVIEW_STATES.with(|states| {
-            states
-                .borrow()
-                .get(&self.ivars().webview)
-                .map_or(0.0, which)
-        })
+    fn callback(&self, which: impl Fn(&WebViewState) -> &Option<Callback>) -> Option<Callback> {
+        WEBVIEW_STATES.with_borrow(|states| which(states.get(&self.ivars().webview)?).clone())
     }
 
     fn dispatch_error(&self, error: *mut AnyObject) {
-        let on_error = self.callback(|state| state.on_error);
-        if on_error == 0.0 {
+        let Some(on_error) = self.callback(|state| &state.on_error) else {
             return;
-        }
+        };
         catch_callback_panic(
             "webview onError",
             std::panic::AssertUnwindSafe(|| unsafe {
@@ -208,13 +179,7 @@ impl PerryWebViewDelegate {
                     let code: isize = msg_send![error, code];
                     (code, text(msg_send![error, localizedDescription]))
                 };
-                let scope = TransientRootScope::enter();
-                let on_error = scope.root_nanbox(on_error);
-                let message = js_string(&message);
-                let closure = js_nanbox_get_pointer(on_error.get()) as *const u8;
-                if !closure.is_null() {
-                    js_closure_call2(closure, JsThis::UNDEFINED, code as f64, message);
-                }
+                on_error.call_with(|| [code as f64, js::string(&message)]);
             }),
         );
     }
@@ -325,7 +290,7 @@ pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
         } else {
             unsafe { text(msg_send![result, description]) }
         };
-        callback.call("webview evaluateJs", Some(js_string(&result)));
+        callback.call("webview evaluateJs", Some(js::string(&result)));
     });
     unsafe {
         let _: () = msg_send![
@@ -367,7 +332,7 @@ pub fn set_user_agent(handle: i64, user_agent_ptr: *const u8) {
 
 /// Replace the hosts the page may visit with a JS array of strings.
 pub fn set_allowed_domains(handle: i64, domains: i64) {
-    let domains = perry_ui::js::read_strings(domains);
+    let domains = js::read_strings(domains);
     update(handle, |state| state.allowed_domains = domains);
 }
 
@@ -395,13 +360,19 @@ fn update(handle: i64, change: impl FnOnce(&mut WebViewState)) {
 }
 
 pub fn set_on_should_navigate(handle: i64, closure: f64) {
-    update(handle, |state| state.on_should_navigate = closure);
+    update(handle, |state| {
+        state.on_should_navigate = Some(Callback::new(closure))
+    });
 }
 
 pub fn set_on_loaded(handle: i64, closure: f64) {
-    update(handle, |state| state.on_loaded = closure);
+    update(handle, |state| {
+        state.on_loaded = Some(Callback::new(closure))
+    });
 }
 
 pub fn set_on_error(handle: i64, closure: f64) {
-    update(handle, |state| state.on_error = closure);
+    update(handle, |state| {
+        state.on_error = Some(Callback::new(closure))
+    });
 }

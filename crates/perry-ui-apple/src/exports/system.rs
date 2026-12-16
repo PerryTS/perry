@@ -2,15 +2,6 @@
 
 use super::*;
 
-unsafe extern "C" {
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
-fn nanbox_static_str(s: &'static [u8]) -> f64 {
-    let ptr = unsafe { js_string_from_bytes(s.as_ptr(), s.len() as u32) };
-    unsafe { js_nanbox_string(ptr as i64) }
-}
-
 /// Check if dark mode is active. Returns 1 if dark, 0 if light.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
@@ -76,9 +67,9 @@ pub extern "C" fn perry_get_orientation() -> f64 {
         let main_screen: *mut objc2::runtime::AnyObject = objc2::msg_send![screen_cls, mainScreen];
         let bounds: objc2_core_foundation::CGRect = objc2::msg_send![main_screen, bounds];
         if bounds.size.width > bounds.size.height {
-            nanbox_static_str(b"landscape")
+            perry_ui::js::string("landscape")
         } else {
-            nanbox_static_str(b"portrait")
+            perry_ui::js::string("portrait")
         }
     }
 }

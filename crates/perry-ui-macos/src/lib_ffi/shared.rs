@@ -12,7 +12,7 @@ perry_ui::export_command_palette!(crate::widgets::command_palette);
 perry_ui::export_containers!(crate::widgets);
 perry_ui::export_device_idiom!("mac");
 perry_ui::export_file_dialogs!(crate::file_dialog);
-perry_ui::export_geolocation!(crate::geolocation);
+perry_ui::export_geolocation!(crate::location);
 perry_ui::export_image_gallery!(crate::widgets);
 perry_ui::export_images!(crate::widgets);
 perry_ui::export_inputs!(crate::widgets);

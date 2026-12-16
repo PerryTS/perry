@@ -68,8 +68,3 @@ pub(crate) fn keep_alive(view: &NativeView, delegate: &objc2_foundation::NSObjec
         );
     }
 }
-
-#[cfg(not(target_os = "tvos"))]
-pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    webview::scan_gc_roots(visitor);
-}

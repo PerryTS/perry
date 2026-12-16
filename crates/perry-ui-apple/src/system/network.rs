@@ -7,17 +7,12 @@
 //! the status is `(false, "unknown")`.
 
 use block2::RcBlock;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI64, Ordering};
-
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
-}
 
 unsafe extern "C" {
     fn nw_path_monitor_create() -> *mut c_void;
@@ -57,28 +52,13 @@ thread_local! {
     static MONITOR: RefCell<Option<*mut c_void>> = const { RefCell::new(None) };
     static MONITOR_BLOCK: RefCell<Option<RcBlock<dyn Fn(*mut c_void)>>> = const { RefCell::new(None) };
     static CACHED: RefCell<Status> = const { RefCell::new(Status::unknown()) };
-    static LISTENERS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
+    static LISTENERS: RefCell<HashMap<i64, Callback>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_network_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    LISTENERS.with(|listeners| {
-        for listener in listeners.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(listener);
-        }
-    });
-}
 static NEXT_LISTENER_ID: AtomicI64 = AtomicI64::new(1);
 
-unsafe fn invoke_callback(closure_f64: f64, status: Status) {
-    js_run_stdlib_pump();
-    js_promise_run_microtasks();
-    let ptr = js_nanbox_get_pointer(closure_f64) as *const u8;
-    if ptr.is_null() {
-        return;
-    }
-    let connected = perry_ui::js::boolean(status.connected);
-    let kind = perry_ui::js::string(status.kind);
-    js_closure_call2(ptr, perry_ffi::JsThis::UNDEFINED, connected, kind);
+fn call(callback: &Callback, status: Status) {
+    callback.call_with(|| [js::boolean(status.connected), js::string(status.kind)]);
 }
 
 fn classify(path: *mut c_void) -> Status {
@@ -123,10 +103,17 @@ fn ensure_monitor_started() {
             let block = RcBlock::new(move |path: *mut c_void| {
                 let status = classify(path);
                 CACHED.with(|c| *c.borrow_mut() = status);
-                let listeners: Vec<f64> =
-                    LISTENERS.with(|l| l.borrow().values().copied().collect());
-                for cb in listeners {
-                    invoke_callback(cb, status);
+                // A listener that the pump adds has seen this status, and one that it removes
+                // wants no more.
+                let subscribed: Vec<i64> =
+                    LISTENERS.with_borrow(|listeners| listeners.keys().copied().collect());
+                js::pump();
+                let listeners: Vec<Callback> = LISTENERS.with_borrow(|listeners| {
+                    let callback = |id| listeners.get(id).cloned();
+                    subscribed.iter().filter_map(callback).collect()
+                });
+                for listener in &listeners {
+                    call(listener, status);
                 }
             });
             nw_path_monitor_set_update_handler(monitor, &*block);
@@ -139,18 +126,17 @@ fn ensure_monitor_started() {
 }
 
 pub fn get_status(callback: f64) {
+    let callback = Callback::new(callback);
     ensure_monitor_started();
-    let status = CACHED.with(|c| *c.borrow());
-    unsafe {
-        invoke_callback(callback, status);
-    }
+    js::pump();
+    call(&callback, CACHED.with(|c| *c.borrow()));
 }
 
 pub fn on_change(callback: f64) -> f64 {
     ensure_monitor_started();
     let id = NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed);
     LISTENERS.with(|l| {
-        l.borrow_mut().insert(id, callback);
+        l.borrow_mut().insert(id, Callback::new(callback));
     });
     id as f64
 }

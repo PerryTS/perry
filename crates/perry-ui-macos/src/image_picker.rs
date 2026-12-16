@@ -5,11 +5,6 @@ use objc2::msg_send;
 use objc2_app_kit::NSOpenPanel;
 use objc2_foundation::{MainThreadMarker, NSArray, NSString};
 
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-}
-
 pub fn pick(max_count: f64, allow_multiple: f64, callback: f64) {
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     let allow_multi = !allow_multiple.is_nan() && allow_multiple != 0.0
@@ -57,8 +52,7 @@ pub fn pick(max_count: f64, allow_multiple: f64, callback: f64) {
             }
         }
 
-        js_run_stdlib_pump();
-        js_promise_run_microtasks();
+        perry_ui::js::pump();
 
         perry_ui::js::call(callback, || perry_ui::js::strings(&paths));
     }

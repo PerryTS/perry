@@ -14,6 +14,17 @@ unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: JsThis) -> f64;
     fn js_closure_call_array(closure: i64, this: JsThis, args: *const f64, count: i64) -> f64;
     fn js_object_set_field_by_name(object: *mut c_void, key: *const c_void, value: f64);
+    fn js_run_stdlib_pump();
+    fn js_promise_run_microtasks() -> i32;
+}
+
+/// Let the program finish what it has ready, before an event of the system calls it. This runs
+/// program code, so a callback is read after it.
+pub fn pump() {
+    unsafe {
+        js_run_stdlib_pump();
+        js_promise_run_microtasks();
+    }
 }
 
 fn number(value: JsValue) -> f64 {
@@ -35,6 +46,14 @@ pub fn string(text: &str) -> f64 {
 /// `undefined` for `None`.
 pub fn optional_string(text: Option<&str>) -> f64 {
     text.map_or(number(JsValue::UNDEFINED), string)
+}
+
+/// Two values that are both allocated, as the arguments of a call.
+pub fn pair(first: impl FnOnce() -> f64, second: impl FnOnce() -> f64) -> [f64; 2] {
+    let roots = TransientRootScope::enter();
+    let first = roots.root_nanbox(first());
+    let second = second();
+    [first.get(), second]
 }
 
 /// A string in the form the functions that return a pointer use.

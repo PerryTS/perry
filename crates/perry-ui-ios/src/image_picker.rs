@@ -23,25 +23,17 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{define_class, msg_send, AnyThread};
 use objc2_foundation::{NSObject, NSString};
+use perry_ui::callback::Callback;
 
 thread_local! {
-    /// The JS callback of the pick in progress (rooted for the GC while the
-    /// picker is up). A new pick replaces it; the old one gets no answer.
-    static PICK_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
+    /// Answers the pick in progress. A new pick replaces it; the old one gets no answer.
+    static PICK_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
     /// `picker.delegate` is weak, so the delegate lives here.
     static PICK_DELEGATE: RefCell<Option<Retained<PerryPhotoPickerDelegate>>> = const { RefCell::new(None) };
 }
 
 /// Bumped per pick: results of a superseded pick are dropped.
 static PICK_SEQ: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn scan_image_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PICK_CALLBACK.with(|slot| {
-        if let Some(cb) = slot.borrow_mut().as_mut() {
-            visitor.visit_nanbox_f64_slot(cb);
-        }
-    });
-}
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -93,7 +85,7 @@ pub fn pick(max_count: f64, allow_multiple: f64, callback: f64) {
         0
     };
     PICK_SEQ.fetch_add(1, Ordering::SeqCst);
-    PICK_CALLBACK.with(|c| *c.borrow_mut() = Some(callback));
+    PICK_CALLBACK.with(|c| *c.borrow_mut() = Some(Callback::new(callback)));
     unsafe {
         if !load_photos_ui() || !present_picker(limit) {
             deliver(PICK_SEQ.load(Ordering::SeqCst), Vec::new());
@@ -269,6 +261,6 @@ fn deliver(seq: u64, paths: Vec<String>) {
         let Some(callback) = PICK_CALLBACK.with(|c| c.borrow_mut().take()) else {
             return;
         };
-        perry_ui::js::call(callback, || perry_ui::js::strings(&paths));
+        callback.call(|| perry_ui::js::strings(&paths));
     });
 }
