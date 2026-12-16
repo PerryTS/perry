@@ -173,9 +173,7 @@ pub(super) unsafe fn write_replaced_scalar(buf: &mut String, replaced: f64) -> b
     let replaced_tag = replaced_bits & 0xFFFF_0000_0000_0000;
     if replaced_tag == STRING_TAG {
         let str_ptr = (replaced_bits & POINTER_MASK) as *const StringHeader;
-        if let Some(s) = str_from_header(str_ptr) {
-            write_escaped_string(buf, s);
-        } else {
+        if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
         }
     } else if replaced_tag == crate::value::SHORT_STRING_TAG {
@@ -343,9 +341,7 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
         }
         crate::gc::GC_TYPE_STRING => {
             let str_ptr = ptr as *const StringHeader;
-            if let Some(s) = str_from_header(str_ptr) {
-                write_escaped_string(buf, s);
-            } else {
+            if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
         }
@@ -511,8 +507,9 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         {
             continue;
         }
-        // Get the key as a string
-        let (key_str_ptr, key_str_opt) = if f < keys_len {
+        // Get the key as raw WTF-8 bytes (copied so GC in user replacer
+        // callbacks cannot invalidate the slice).
+        let (key_str_ptr, key_bytes_opt) = if f < keys_len {
             let key_f64 = *keys_elements.add(f as usize);
             let key_bits = key_f64.to_bits();
             let key_tag = key_bits & 0xFFFF_0000_0000_0000;
@@ -521,7 +518,7 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
             } else {
                 key_bits as *const StringHeader
             };
-            (kp, str_from_header(kp))
+            (kp, bytes_from_header(kp).map(<[u8]>::to_vec))
         } else {
             (std::ptr::null(), None)
         };
@@ -580,8 +577,8 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         // Write the key. Must go through the escaper, not a raw `push_str` —
         // a key can contain `"`/`\`/control characters (test262
         // JSON/stringify/value-string-escape-ascii pattern).
-        if let Some(key_str) = key_str_opt {
-            write_escaped_string(buf, key_str);
+        if let Some(key_bytes) = key_bytes_opt {
+            write_escaped_wtf8_bytes(buf, &key_bytes, false);
             buf.push_str(if use_pretty { ": " } else { ":" });
         } else {
             let _ = write!(buf, "\"field{}\"{}", f, if use_pretty { ": " } else { ":" });
@@ -847,9 +844,7 @@ pub(crate) unsafe fn stringify_value_pretty(
     let tag = bits & 0xFFFF_0000_0000_0000;
     if tag == STRING_TAG {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
-        if let Some(s) = str_from_header(str_ptr) {
-            write_escaped_string(buf, s);
-        } else {
+        if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
         }
         return;
@@ -870,9 +865,7 @@ pub(crate) unsafe fn stringify_value_pretty(
     if tag == BIGINT_TAG {
         let bigint_ptr = (bits & POINTER_MASK) as *const crate::BigIntHeader;
         let str_ptr = crate::bigint_hooks::js_bigint_to_string(bigint_ptr);
-        if let Some(s) = str_from_header(str_ptr) {
-            write_escaped_string(buf, s);
-        } else {
+        if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
         }
         return;
@@ -1015,8 +1008,8 @@ pub(crate) unsafe fn stringify_value_pretty(
                 stringify_object_pretty(ptr, buf, indent, depth);
             } else {
                 let str_ptr = ptr as *const StringHeader;
-                if let Some(s) = str_from_header(str_ptr) {
-                    write_escaped_string(buf, s);
+                if let Some(bytes) = bytes_from_header(str_ptr) {
+                    write_escaped_wtf8_bytes(buf, bytes, false);
                 } else {
                     buf.push_str("null");
                 }
@@ -1112,7 +1105,7 @@ pub(crate) unsafe fn stringify_object_pretty(
         crate::object::field_get_set::own_keys_may_hide(ptr as *const crate::ObjectHeader);
 
     // Collect non-undefined, non-closure fields
-    let mut entries: Vec<(String, f64)> = Vec::new();
+    let mut entries: Vec<(Vec<u8>, f64)> = Vec::new();
     // OrdinaryOwnPropertyKeys order: array indices ascending, then strings.
     let key_order = crate::object::ecma_own_key_order(keys_view);
     for j in 0..actual_fields {
@@ -1159,7 +1152,7 @@ pub(crate) unsafe fn stringify_object_pretty(
         if field_bits == TAG_UNDEFINED || is_closure_value(field_bits) {
             continue;
         }
-        let key_name = if f < keys_len {
+        let key_name: Vec<u8> = if f < keys_len {
             let key_f64 = *keys_elements.add(f as usize);
             let key_bits = key_f64.to_bits();
             let key_tag = key_bits & 0xFFFF_0000_0000_0000;
@@ -1168,11 +1161,11 @@ pub(crate) unsafe fn stringify_object_pretty(
             } else {
                 key_bits as *const StringHeader
             };
-            str_from_header(key_ptr)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("field{}", f))
+            bytes_from_header(key_ptr)
+                .map(<[u8]>::to_vec)
+                .unwrap_or_else(|| format!("field{}", f).into_bytes())
         } else {
-            format!("field{}", f)
+            format!("field{}", f).into_bytes()
         };
         entries.push((key_name, field_val));
     }
@@ -1191,7 +1184,7 @@ pub(crate) unsafe fn stringify_object_pretty(
         }
         // Escape the key, not a raw `push_str` — see the compact path's
         // matching fix (test262 JSON/stringify/value-string-escape-ascii).
-        write_escaped_string(buf, key_name);
+        write_escaped_wtf8_bytes(buf, key_name, false);
         buf.push_str(": ");
         stringify_value_pretty(*field_val, TYPE_UNKNOWN, buf, indent, inner_indent_count);
         if i + 1 < entries.len() {
@@ -1275,7 +1268,7 @@ unsafe fn stringify_elements_backed_pretty(
                 buf.push_str(indent);
             }
         }
-        write_escaped_string(buf, &String::from_utf8_lossy(&name));
+        write_escaped_wtf8_bytes(buf, &name, false);
         buf.push_str(if use_pretty { ": " } else { ":" });
         match &replacer_h {
             None => stringify_value_pretty(value, TYPE_UNKNOWN, buf, indent, inner_depth),
@@ -1547,8 +1540,11 @@ pub unsafe extern "C" fn js_json_stringify_full(
     } else if spacer_tag == STRING_TAG {
         let sp_ptr = (spacer_bits & POINTER_MASK) as *const StringHeader;
         // Spec §25.5.2 step 7a: only first 10 UTF-16 code units of string space are used.
-        let full = str_from_header(sp_ptr).unwrap_or("");
-        indent_str = truncate_to_10_utf16_units(full);
+        // A `String` gap cannot hold a lone surrogate; it becomes U+FFFD.
+        let full = bytes_from_header(sp_ptr)
+            .map(String::from_utf8_lossy)
+            .unwrap_or_default();
+        indent_str = truncate_to_10_utf16_units(&full);
     } else if spacer_tag == crate::value::SHORT_STRING_TAG {
         // v0.5.213 SSO: spacer passed as inline short string
         // (e.g. `JSON.stringify(obj, null, "  ")` where "  " is 2

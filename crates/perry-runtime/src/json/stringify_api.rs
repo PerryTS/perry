@@ -427,9 +427,10 @@ pub unsafe extern "C" fn js_json_is_valid(text_ptr: *const StringHeader) -> f64 
 
 // ─── Utility functions ────────────────────────────────────────────────────────
 
-/// Legacy wrapper that allocates a String from a StringHeader
+/// Legacy wrapper that allocates a String from a StringHeader. A lone
+/// surrogate has no `String` form and becomes U+FFFD.
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
-    str_from_header(ptr).map(|s| s.to_string())
+    bytes_from_header(ptr).map(|bytes| String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// Get a value from parsed JSON by key (for object access)

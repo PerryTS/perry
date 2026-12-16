@@ -78,9 +78,7 @@ pub(super) unsafe fn emit_validated(arr: *const crate::ArrayHeader, buf: &mut St
             _ => match bits & crate::value::TAG_MASK {
                 STRING_TAG => {
                     let ptr = (bits & POINTER_MASK) as *const StringHeader;
-                    if let Some(s) = str_from_header(ptr) {
-                        write_escaped_string(buf, s);
-                    } else {
+                    if !write_heap_string(buf, ptr) {
                         buf.push_str("null");
                     }
                 }
