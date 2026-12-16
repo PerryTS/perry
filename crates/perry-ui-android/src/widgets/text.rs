@@ -75,11 +75,7 @@ pub fn set_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
-            let ai = (a * 255.0) as i32;
-            let ri = (r * 255.0) as i32;
-            let gi = (g * 255.0) as i32;
-            let bi = (b * 255.0) as i32;
-            let color = (ai << 24) | (ri << 16) | (gi << 8) | bi;
+            let color = super::argb([r, g, b, a]);
             let _ = env.call_method(
                 view_ref.as_obj(),
                 jni::jni_str!("setTextColor"),

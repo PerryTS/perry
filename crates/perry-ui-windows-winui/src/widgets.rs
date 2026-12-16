@@ -273,13 +273,8 @@ fn invoke_node_string(handle: i64, slot: CallbackSlot, value: &str) {
 }
 
 fn color(r: f64, g: f64, b: f64, a: f64) -> Color {
-    let channel = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color {
-        a: channel(a),
-        r: channel(r),
-        g: channel(g),
-        b: channel(b),
-    }
+    let [r, g, b, a] = perry_ui::color::bytes([r, g, b, a]);
+    Color { a, r, g, b }
 }
 
 fn register(kind: NodeKind) -> i64 {

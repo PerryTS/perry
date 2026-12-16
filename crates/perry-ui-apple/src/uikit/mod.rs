@@ -60,7 +60,7 @@ pub use crate::widgets::{
     date::{calendar, field as date_picker},
     qrcode, rich_text,
 };
-use crate::widgets::{gradient, layer, size, view};
+use crate::widgets::{gradient, graphics, layer, size, view};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -289,13 +289,7 @@ pub fn set_edge_insets(handle: i64, top: f64, left: f64, bottom: f64, right: f64
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = get_widget(handle) {
         unsafe {
-            let ui_color: Retained<AnyObject> = objc2::msg_send![
-                AnyClass::get(c"UIColor").unwrap(),
-                colorWithRed: r,
-                green: g,
-                blue: b,
-                alpha: a
-            ];
+            let ui_color = graphics::color([r, g, b, a]);
             let _: () = objc2::msg_send![&*view, setBackgroundColor: &*ui_color];
 
             // Layer-level fallback for views known to drop or override

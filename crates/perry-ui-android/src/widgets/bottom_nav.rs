@@ -616,18 +616,11 @@ fn apply_styling(handle: i64) {
     })
 }
 
-/// Pack RGBA 0..1 into Android ARGB int (`0xAARRGGBB`).
-fn rgba_to_argb(r: f64, g: f64, b: f64, a: f64) -> i32 {
-    let to_u8 = |v: f64| -> u32 { (v.clamp(0.0, 1.0) * 255.0).round() as u32 };
-    let argb = (to_u8(a) << 24) | (to_u8(r) << 16) | (to_u8(g) << 8) | to_u8(b);
-    argb as i32
-}
-
 /// Issue #706 — override the active tab's tint. Stored in `BottomNavState`
 /// and applied via `setColorFilter` (icon) + `setTextColor` (label) on the
 /// next `apply_styling` pass.
 pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = rgba_to_argb(r, g, b, a);
+    let argb = super::argb([r, g, b, a]);
     STATES.with(|s| {
         if let Some(state) = s.borrow_mut().get_mut(&handle) {
             state.selected_tint = Some(argb);
@@ -638,7 +631,7 @@ pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 
 /// Issue #706 — override inactive tabs' tint.
 pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = rgba_to_argb(r, g, b, a);
+    let argb = super::argb([r, g, b, a]);
     STATES.with(|s| {
         if let Some(state) = s.borrow_mut().get_mut(&handle) {
             state.unselected_tint = Some(argb);

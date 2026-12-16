@@ -112,7 +112,8 @@ imperative free-function setters: `widgetSet*`, `textSet*`,
 remain available for cases where you want fine-grained control or
 need to mutate styles after creation. Colors here are RGBA floats in
 `[0.0, 1.0]` (divide each hex byte by 255 — `0xFF3B30` →
-`(1.0, 0.231, 0.188, 1.0)`).
+`(1.0, 0.231, 0.188, 1.0)`). A component outside of that range takes its nearest
+end.
 
 Every snippet below is excerpted from
 [`docs/examples/ui/styling/snippets.ts`](../../examples/ui/styling/snippets.ts),

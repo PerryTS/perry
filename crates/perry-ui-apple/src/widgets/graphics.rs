@@ -7,7 +7,7 @@ use objc2::{class, msg_send};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-pub use perry_ui::canvas::Color;
+pub use perry_ui::color::Color;
 
 unsafe extern "C" {
     #[cfg(not(target_os = "macos"))]
@@ -53,7 +53,7 @@ pub(super) unsafe fn current_context() -> *mut c_void {
 }
 
 /// An sRGB `NSColor` or `UIColor`.
-pub(super) fn color([r, g, b, a]: Color) -> Retained<AnyObject> {
+pub(crate) fn color([r, g, b, a]: Color) -> Retained<AnyObject> {
     #[cfg(target_os = "macos")]
     return unsafe { msg_send![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: a] };
     #[cfg(not(target_os = "macos"))]

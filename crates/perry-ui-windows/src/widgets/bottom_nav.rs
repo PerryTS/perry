@@ -54,6 +54,7 @@ thread_local! {
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui::color::colorref;
 
 pub fn create(on_select: f64) -> i64 {
     let control_id = alloc_control_id();
@@ -239,19 +240,13 @@ fn select_and_notify(handle: i64, index: i64) {
     action::call(handle, || index as f64);
 }
 
-fn pack_rgb(r: f64, g: f64, b: f64) -> u32 {
-    // Windows COLORREF is 0x00BBGGRR.
-    let to_u8 = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    to_u8(r) | (to_u8(g) << 8) | (to_u8(b) << 16)
-}
-
 /// Issue #706 — store the active tab tint. Win32 standard BUTTON
 /// controls don't honor WM_CTLCOLORBTN text color (they're rendered by
 /// the theme service), so the visual effect waits on a future
 /// owner-drawn rewrite. The state is persisted on the NavEntry and is
 /// authoritative for that rewrite + introspection.
 pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
-    let packed = pack_rgb(r, g, b);
+    let packed = colorref([r, g, b, 1.0]);
     NAVS.with(|n| {
         if let Some(entry) = n.borrow_mut().get_mut(&handle) {
             entry.selected_tint = Some(packed);
@@ -271,7 +266,7 @@ pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
 
 /// Issue #706 — store the inactive-tabs tint. See `set_tint_color`.
 pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
-    let packed = pack_rgb(r, g, b);
+    let packed = colorref([r, g, b, 1.0]);
     NAVS.with(|n| {
         if let Some(entry) = n.borrow_mut().get_mut(&handle) {
             entry.unselected_tint = Some(packed);

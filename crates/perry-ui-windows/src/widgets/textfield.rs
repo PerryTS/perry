@@ -1,6 +1,7 @@
 //! TextField widget — Win32 EDIT control (ES_AUTOHSCROLL)
 
 use crate::wide::{to_wide, window_text};
+use perry_ui::color;
 use perry_ui::geisterhand::{self, Event, Widget};
 use perry_ui::js;
 use std::cell::RefCell;
@@ -146,10 +147,7 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
             m.borrow_mut().remove(&handle);
         }
     });
-    let ri = (r * 255.0).round().min(255.0).max(0.0) as u32;
-    let gi = (g * 255.0).round().min(255.0).max(0.0) as u32;
-    let bi = (b * 255.0).round().min(255.0).max(0.0) as u32;
-    let colorref = ri | (gi << 8) | (bi << 16);
+    let colorref = color::colorref([r, g, b, a]);
     let brush = unsafe { CreateSolidBrush(COLORREF(colorref)) };
     TEXTFIELD_BG.with(|bg| {
         bg.borrow_mut().insert(handle, (colorref, brush));
@@ -183,13 +181,7 @@ pub fn handle_ctlcoloredit(hdc: HDC, child_hwnd: HWND) -> Option<isize> {
         Some((r, g, b, a)) => {
             let under = super::find_ancestor_hwnd_bg_color(child_hwnd)
                 .unwrap_or(crate::theme::control_background_color().0);
-            let mix = |c: f64, shift: u32| {
-                let base = ((under >> shift) & 0xFF) as f64 / 255.0;
-                ((c * a + base * (1.0 - a)) * 255.0)
-                    .round()
-                    .clamp(0.0, 255.0) as u32
-            };
-            let color = mix(r, 0) | (mix(g, 8) << 8) | (mix(b, 16) << 16);
+            let color = color::colorref(color::over([r, g, b, a], color::from_colorref(under)));
             let brush = BLEND_BRUSHES.with(|m| {
                 *m.borrow_mut()
                     .entry(color)
@@ -237,11 +229,9 @@ pub fn set_font_size(handle: i64, size: f64) {
 /// Set the foreground color of the TextField's EDIT control.
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     let _ = a;
-    let ri = (r * 255.0).round().clamp(0.0, 255.0) as u32;
-    let gi = (g * 255.0).round().clamp(0.0, 255.0) as u32;
-    let bi = (b * 255.0).round().clamp(0.0, 255.0) as u32;
     TEXTFIELD_FG.with(|fg| {
-        fg.borrow_mut().insert(handle, ri | (gi << 8) | (bi << 16));
+        fg.borrow_mut()
+            .insert(handle, color::colorref([r, g, b, a]));
     });
     if let Some(hwnd) = super::get_hwnd(handle) {
         unsafe {

@@ -509,7 +509,7 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 24);
-            let color = argb_color(a, r, g, b);
+            let color = argb([r, g, b, a]);
 
             // Clear backgroundTint so MaterialButton doesn't paint over our drawable.
             // Signature: setBackgroundTintList(ColorStateList?) — pass null.
@@ -678,7 +678,7 @@ pub fn set_shadow(
             // API 28+ shadow tinting; both call_method results are ignored
             // because older API levels just don't have the method and we
             // accept the system default in that case.
-            let color = argb_color(a, r, g, b);
+            let color = argb([r, g, b, a]);
             let _ = env.call_method(
                 view_ref.as_obj(),
                 jni::jni_str!("setOutlineSpotShadowColor"),
@@ -716,8 +716,8 @@ pub fn set_background_gradient(
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 16);
 
-            let c1 = argb_color(a1, r1, g1, b1);
-            let c2 = argb_color(a2, r2, g2, b2);
+            let c1 = argb([r1, g1, b1, a1]);
+            let c2 = argb([r2, g2, b2, a2]);
 
             let gd = env
                 .new_object(
@@ -1036,7 +1036,7 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
-            let color = argb_color(a, r, g, b);
+            let color = argb([r, g, b, a]);
             let bridge_class =
                 jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
             let bridge_cls: &jni::objects::JClass = &bridge_class;
@@ -1163,12 +1163,9 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
     layout_intent(handle, 2, priority as f32);
 }
 
-fn argb_color(a: f64, r: f64, g: f64, b: f64) -> i32 {
-    let ai = (a * 255.0) as u32;
-    let ri = (r * 255.0) as u32;
-    let gi = (g * 255.0) as u32;
-    let bi = (b * 255.0) as u32;
-    ((ai << 24) | (ri << 16) | (gi << 8) | bi) as i32
+/// A colour the way Java takes it: the bits of `0xAARRGGBB`.
+fn argb(color: perry_ui::color::Color) -> i32 {
+    perry_ui::color::argb(color) as i32
 }
 
 /// Convert dp to pixels via PerryBridge.

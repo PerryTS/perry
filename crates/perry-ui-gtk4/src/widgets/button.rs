@@ -1,6 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::Button;
 use perry_ui::callback::Callback;
+use perry_ui::color::css;
 use perry_ui::geisterhand::{self, Event, Widget};
 
 /// Extract a &str from a *const StringHeader pointer.
@@ -46,13 +47,7 @@ pub fn set_title(handle: i64, title_ptr: *const u8) {
 /// Set the tint color of a button's image/icon via CSS (mirrors set_corner_radius pattern).
 pub fn set_content_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(widget) = super::get_widget(handle) {
-        let rgba = format!(
-            "rgba({},{},{},{})",
-            (r * 255.0) as u8,
-            (g * 255.0) as u8,
-            (b * 255.0) as u8,
-            a
-        );
+        let rgba = css([r, g, b, a]);
         let class_name = format!("perry-ctc-{}", handle);
         widget.add_css_class(&class_name);
         let css = format!("button.{} image {{ color: {}; }}", class_name, rgba);
@@ -92,13 +87,7 @@ pub fn set_image_position(_handle: i64, _position: i64) {}
 /// Set the text color of a button's label via CSS.
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(widget) = super::get_widget(handle) {
-        let rgba = format!(
-            "rgba({},{},{},{})",
-            (r * 255.0) as u8,
-            (g * 255.0) as u8,
-            (b * 255.0) as u8,
-            a
-        );
+        let rgba = css([r, g, b, a]);
         // Use display-level CSS with unique class to override flat button text color
         let class_name = format!("perry-tc-{}", handle);
         widget.add_css_class(&class_name);

@@ -1,5 +1,6 @@
 use crate::callbacks::action::{event, on_event};
 use crate::callbacks::HeldCallback;
+use crate::widgets::graphics;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, sel};
@@ -112,14 +113,7 @@ pub fn set_borderless(handle: i64, borderless: f64) {
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"UIColor").unwrap();
-            let color: Retained<AnyObject> = msg_send![
-                cls,
-                colorWithRed: r as f64,
-                green: g as f64,
-                blue: b as f64,
-                alpha: a as f64
-            ];
+            let color = graphics::color([r, g, b, a]);
             let _: () = msg_send![&*view, setBackgroundColor: &*color];
         }
     }
@@ -140,14 +134,7 @@ pub fn set_font_size(handle: i64, size: f64) {
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"UIColor").unwrap();
-            let color: Retained<AnyObject> = msg_send![
-                cls,
-                colorWithRed: r as f64,
-                green: g as f64,
-                blue: b as f64,
-                alpha: a as f64
-            ];
+            let color = graphics::color([r, g, b, a]);
             let _: () = msg_send![&*view, setTextColor: &*color];
         }
     }

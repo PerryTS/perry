@@ -1,5 +1,6 @@
 //! Replays a frame into a bitmap through `android.graphics.Canvas`.
 
+use super::super::argb;
 use super::{images, text};
 use crate::jni_bridge;
 use jni::errors::Result;
@@ -247,11 +248,6 @@ impl Frame<'_> {
 
 fn float(value: f64) -> JValue<'static> {
     JValue::Float(value as f32)
-}
-
-fn argb(color: Color) -> i32 {
-    let [r, g, b, a] = color.map(|part| (part * 255.0) as u8);
-    i32::from_be_bytes([a, r, g, b])
 }
 
 pub(super) fn rect_f<'local>(env: &mut jni::Env<'local>, area: &Area) -> Result<JObject<'local>> {
