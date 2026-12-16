@@ -197,3 +197,8 @@ harness = false
 name = "native_lazy_list"
 path = "tests/native_lazy_list.rs"
 harness = false
+
+[[test]]
+name = "native_rich_tooltip"
+path = "tests/native_rich_tooltip.rs"
+harness = false

@@ -39,6 +39,7 @@ perry_ui::export_screenshot!(crate::ffi::perry_ui_screenshot_capture);
 perry_ui::export_sheet!(crate::sheet);
 perry_ui::export_splitview!(crate::widgets::splitview);
 perry_ui::export_stack!(crate::widgets);
+perry_ui::export_rich_tooltip!(crate::widgets);
 perry_ui::export_styling!(crate::widgets);
 perry_ui::export_system!(crate::system);
 perry_ui::export_table!(crate::widgets::table);

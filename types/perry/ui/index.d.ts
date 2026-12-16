@@ -1021,11 +1021,11 @@ export function accessibilityAnnounce(text: string): void;
 export function Label(text: string, field: Widget): Widget;
 /**
  * Attach a rich (widget-tree) tooltip to `widget`. The `content` widget
- * is presented in a borderless floating panel after `hoverDelayMs` of
- * mouse hover (default 500ms when ≤0). Currently wired on macOS via
- * `NSPanel` + `NSTrackingArea`; iOS/tvOS/visionOS/watchOS/Android/
- * Windows/GTK4 stub the FFI so calls compile but produce no overlay
- * yet — track in issue #479. For plain-text tooltips, prefer
+ * shows under `widget` after `hoverDelayMs` of mouse hover on macOS,
+ * Windows and GTK4 (default 500ms when ≤0). On iOS and visionOS it shows
+ * over a press of that duration, until the finger lifts; on Android over a
+ * long press, whose duration belongs to the system. A no-op on tvOS and
+ * watchOS. A second call replaces the first. For plain-text tooltips, prefer
  * `widgetSetTooltip` so the OS handles VoiceOver / a11y correctly.
  */
 export function widgetSetRichTooltip(widget: Widget, content: Widget, hoverDelayMs: number): void;

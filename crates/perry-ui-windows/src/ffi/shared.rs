@@ -32,6 +32,7 @@ perry_ui::export_preferences!(crate::preferences);
 perry_ui::export_qrcode!(crate::widgets::qrcode);
 perry_ui::export_radio_group!();
 perry_ui::export_rich_content!(crate::widgets);
+perry_ui::export_rich_tooltip!(crate::widgets);
 perry_ui::export_screenshot!(crate::screenshot::perry_ui_screenshot_capture);
 perry_ui::export_scrolling!(crate::widgets);
 perry_ui::export_sheet!(crate::sheet);

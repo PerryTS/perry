@@ -54,6 +54,7 @@ mod system;
 mod table;
 mod text;
 mod toolbar;
+mod tooltip;
 mod tray;
 mod web_only;
 mod webview;
