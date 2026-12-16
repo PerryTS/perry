@@ -132,7 +132,7 @@
     "crates/perry-ui-android/src/widgets/picker.rs": 1,
     "crates/perry-ui-android/src/widgets/scrollview.rs": 1,
     "crates/perry-ui-android/src/widgets/toggle.rs": 1,
-    "crates/perry-ui-android/src/widgets/webview.rs": 2,
+    "crates/perry-ui-android/src/widgets/webview.rs": 1,
     "crates/perry-ui-android/src/window.rs": 1,
     "crates/perry-ui-apple/src/app/keyboard_avoidance.rs": 2,
     "crates/perry-ui-apple/src/app/mod.rs": 3,
@@ -160,7 +160,6 @@
     "crates/perry-ui-apple/src/uikit/visionos/toggle.rs": 1,
     "crates/perry-ui-apple/src/widgets/canvas/image.rs": 1,
     "crates/perry-ui-apple/src/widgets/size.rs": 2,
-    "crates/perry-ui-apple/src/widgets/webview.rs": 1,
     "crates/perry-ui-gtk4/src/app.rs": 9,
     "crates/perry-ui-gtk4/src/audio.rs": 1,
     "crates/perry-ui-gtk4/src/camera.rs": 2,
@@ -269,6 +268,7 @@
     "crates/perry-ui/src/scroll_view.rs": 1,
     "crates/perry-ui/src/toast.rs": 1,
     "crates/perry-ui/src/tooltip.rs": 1,
+    "crates/perry-ui/src/webview/mod.rs": 1,
     "crates/perry-ui/src/window.rs": 1
   }
 }
