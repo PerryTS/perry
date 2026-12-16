@@ -682,6 +682,53 @@ struct DescBandEmit {
     end: u32,
     record: Option<(u32, u32, u64, [u64; 2], [u64; 2])>,
     class_proto: u32,
+    /// R-ROW-IMAGE (desc rows): the row's whole record
+    /// ([`desc_image_record`]); `None` on a 32-bit target or a row without
+    /// its record facts.
+    image: Option<ImageRecord>,
+}
+
+/// R-ROW-IMAGE (desc rows): a descriptor row's whole record from its record
+/// facts ([`desc_row_record`]) and its list (`perry_abi::shape_record::
+/// desc_seed_row`), for band node `node` (the row's emitted node id).
+fn desc_image_record(
+    row: &crate::layout_ordinals::DescBandRow,
+    node: u32,
+    record: (u32, u32, u64, [u64; 2], [u64; 2]),
+) -> ImageRecord {
+    let (flags, enum_bits, _, colour, store) = record;
+    let mapped = row
+        .keys
+        .iter()
+        .enumerate()
+        .any(|(i, key)| key.3 as usize != i);
+    // `trailing_by_facts`: some optional key, and no required key after one.
+    let mut optional = false;
+    let mut trail = true;
+    for (_, _, attrs, _) in &row.keys {
+        let entry_optional = attrs & perry_abi::LAYOUT_KEY_OPTIONAL != 0;
+        trail &= !(optional && !entry_optional);
+        optional |= entry_optional;
+    }
+    perry_abi::shape_record::desc_seed_row(perry_abi::shape_record::DescRowInputs {
+        count: row.keys.len() as u32,
+        slot_count: row.slot_count,
+        rep: row.rep,
+        node,
+        proto_id: if row.class_proto != 0 {
+            perry_abi::facts::PROTO_ID_CLASS | u64::from(row.class_proto)
+        } else {
+            perry_abi::facts::PROTO_ID_DEFAULT
+        },
+        summary: (flags & perry_abi::DESC_ROW_SUMMARY_MASK) as u8,
+        no_function_method: flags & perry_abi::DESC_ROW_NO_FUNCTION_METHOD != 0,
+        element_descriptors: flags & perry_abi::DESC_ROW_ELEMENT_DESCRIPTORS != 0,
+        enum_bits,
+        mapped,
+        optional_trail: optional && trail,
+        colour_mask: colour,
+        colour_store_mask: store,
+    })
 }
 
 /// R-STATIC-BAND S1: the program's static band: the seed image's trie as
@@ -987,8 +1034,27 @@ fn emit_static_band(
         "@perry_static_band_desc_rows".to_owned()
     };
     let image_header = image_rows_header(llmod, image_rows);
+    // R-ROW-IMAGE (desc rows): the rows' whole records, parallel to the rows
+    // (vacant where a row has none; `keys` is the birth's).
+    let desc_records = if desc_rows.iter().any(|row| row.image.is_some()) {
+        let items: Vec<String> = desc_rows
+            .iter()
+            .map(|row| match &row.image {
+                Some(record) => image_row_ll("null", record),
+                None => format!("{IMAGE_ROW_TY} zeroinitializer"),
+            })
+            .collect();
+        llmod.add_raw_global(format!(
+            "@perry_static_band_desc_records = internal constant [{} x {IMAGE_ROW_TY}] [{}], align 8",
+            items.len(),
+            items.join(", ")
+        ));
+        "@perry_static_band_desc_records"
+    } else {
+        "null"
+    };
     llmod.add_raw_global(format!(
-        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, [2 x i32], i32, i32, ptr, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts, i32 {desc_nodes}, i32 {}, ptr {desc_table}, i32 {}, i32 {}, [2 x i32] [i32 {}, i32 {}], {} }}, align 8",
+        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, [2 x i32], i32, i32, ptr, ptr, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts, i32 {desc_nodes}, i32 {}, ptr {desc_table}, i32 {}, i32 {}, [2 x i32] [i32 {}, i32 {}], {}, ptr {desc_records} }}, align 8",
         perry_abi::PROGRAM_STATIC_BAND_SYMBOL,
         perry_abi::static_band_fingerprint() as i64,
         items.len(),
@@ -1547,13 +1613,17 @@ pub fn static_shape_seed_ll_with_plan(
                                     (band_rows.len() - 1) as u32
                                 });
                     }
+                    let record = desc_row_record(row, parent + 1, row_colours);
                     desc_band.push(DescBandEmit {
                         symbol: row.symbol.clone(),
                         node: parent,
                         first: first_new,
                         end: band_rows.len() as u32,
-                        record: desc_row_record(row, parent + 1, row_colours),
+                        record,
                         class_proto: row.class_proto,
+                        image: record
+                            .filter(|_| !crate::target_layout::target_is_ilp32(&triple))
+                            .map(|record| desc_image_record(row, parent + 1, record)),
                     });
                 }
                 // R-KEYED-BUILTINS: the function family records' two key

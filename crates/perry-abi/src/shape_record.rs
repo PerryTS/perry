@@ -234,3 +234,117 @@ pub const fn plain_seed_row(
     row.colour_store_mask = colour_store_mask;
     row
 }
+
+/// R-ROW-IMAGE (desc rows): the inputs of one band descriptor row's record
+/// that the driver derived for its image list (`PerryBandDescRowV1`: the
+/// summary, list facts and colour masks), plus the list's shape: whether a
+/// key is stored off its position (`mapped`, the list's slot table) and
+/// whether its optional keys trail (no required key after an optional one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DescRowInputs {
+    pub count: u32,
+    pub slot_count: u32,
+    pub rep: u64,
+    /// The row's band node (the record's key-list node).
+    pub node: u32,
+    pub proto_id: u64,
+    /// `crate::facts::attribute_word_summary` of the list.
+    pub summary: u8,
+    pub no_function_method: bool,
+    pub element_descriptors: bool,
+    /// The keys' enumeration bits (`crate::facts::ENUM_*`).
+    pub enum_bits: u32,
+    pub mapped: bool,
+    pub optional_trail: bool,
+    pub colour_mask: [u64; 2],
+    pub colour_store_mask: [u64; 2],
+}
+
+/// R-ROW-IMAGE (desc rows): one band descriptor row's record as the runtime's
+/// `birth_declared_row` writes it (`declared_record`, then the positional,
+/// key-list and runtime-base refreshes over the image list's facts): an
+/// `Ordinary` external carrier, generation 0, no hole, no integrity, its
+/// rep with no ConstFn slot. The fields only the birth knows stay 0 and the
+/// birth writes them: `keys` (the list its node published), `proto_cell`
+/// (this agent's identity word of the prototype), the family descriptor
+/// index, `shape_id` (the descriptor's section position) and `layout_word`.
+/// The runtime base code is 0: a descriptor row's image list holds string
+/// keys only, and every runtime base layout and the native payload prefix
+/// name a symbol key. The runtime's unit test asserts this record equal to
+/// the computed one; verify mode compares every born row with it.
+pub const fn desc_seed_row(r: DescRowInputs) -> PerryShapeRecordV1 {
+    use crate::facts::{ENUM_ANY, ENUM_INDEX_KEY, ENUM_INTERNAL_KEY};
+    const SUMMARY_ACCESSOR: u8 = 0x01;
+    const SUMMARY_NON_ENUMERABLE: u8 = 0x04;
+    const SUMMARY_PRIVATE: u8 = 0x10;
+    const SUMMARY_HOLES: u8 = 0x20;
+    const EF_KEYS: u32 = 0x01;
+    const EF_ALL_ENUM: u32 = 0x02;
+    const EF_NO_HOLES: u32 = 0x04;
+    const EF_SLOTS: u32 = 0x08;
+    const EF_TRAIL: u32 = 0x10;
+    let summary = r.summary & crate::facts::SUMMARY_KEY_BITS;
+    // Positional: an ordinary layout of generation 0, no hole, keys, no
+    // accessor or optional key, every key at its position.
+    let position_bound = if summary & (SUMMARY_ACCESSOR | SUMMARY_HOLES) == 0 && !r.mapped {
+        if r.count < r.slot_count {
+            r.count
+        } else {
+            r.slot_count
+        }
+    } else {
+        0
+    };
+    // Key-prefix facts: element kind (bits 0-1), E2 bits (2-4),
+    // function-method absence (bit 7).
+    let element_kind = if summary != 0 && r.element_descriptors {
+        1
+    } else {
+        0
+    };
+    let enum_bits = if r.count == 0 {
+        0
+    } else {
+        r.enum_bits & (ENUM_INDEX_KEY | ENUM_ANY | ENUM_INTERNAL_KEY)
+    };
+    let key_facts =
+        element_kind | ((enum_bits >> 8) << 2) | if r.no_function_method { 0x80 } else { 0 };
+    // ENUM facts byte (an immutable, symbol-free prefix of an `Ordinary`).
+    let enum_facts = if r.count == 0
+        || r.count >= 1 << 28
+        || summary & SUMMARY_PRIVATE != 0
+        || enum_bits & (ENUM_INDEX_KEY | ENUM_INTERNAL_KEY) != 0
+    {
+        0
+    } else {
+        let mut f = EF_KEYS;
+        if summary & SUMMARY_NON_ENUMERABLE == 0 {
+            f |= EF_ALL_ENUM;
+        }
+        if summary & SUMMARY_HOLES == 0 {
+            f |= EF_NO_HOLES;
+        }
+        if r.count <= r.slot_count && !r.mapped {
+            f |= EF_SLOTS;
+            if summary & SUMMARY_HOLES != 0 && summary & SUMMARY_ACCESSOR == 0 && r.optional_trail {
+                f |= EF_TRAIL;
+            }
+        }
+        f
+    };
+    PerryShapeRecordV1 {
+        logical_key_count: r.count,
+        live_inline_slot_count: r.slot_count,
+        // Present, facts-indexed, external carrier; kind `Ordinary` (code 0).
+        flags_and_kind: 0x83 | (summary as u32) << 16,
+        position_bound,
+        rep: r.rep,
+        proto_id: r.proto_id,
+        keys_node_and_element_kind: key_facts | (r.node + 1) << RECORD_KEYS_NODE_SHIFT,
+        // Symbol absence (bit 23) and the ENUM facts byte.
+        family_and_enum: 1 << 23 | enum_facts << 24,
+        colour_mask: r.colour_mask,
+        colour_store_mask: r.colour_store_mask,
+        ..PerryShapeRecordV1::EMPTY
+    }
+}
