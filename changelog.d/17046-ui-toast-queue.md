@@ -1,0 +1,1 @@
+`showToast`: macOS, iOS, Linux and Windows share one queue. Toasts that come before the first window wait for it instead of being lost (macOS, iOS), and macOS shows them while another application is active.
