@@ -7,7 +7,6 @@ use jni::{
 unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, row: f64, col: f64) -> f64;
-    fn js_string_from_bytes(bytes: *const u8, len: i64) -> *const u8;
 }
 fn with_table<R>(handle: i64, default: R, f: impl FnOnce(&mut Env, &JObject) -> R) -> R {
     let Some(view) = super::get_widget(handle) else {
@@ -246,5 +245,5 @@ pub fn get_filter_text(handle: i64) -> i64 {
         text.try_to_string(env)
             .expect("Table filter is not a string")
     });
-    unsafe { js_string_from_bytes(text.as_ptr(), text.len() as i64) as i64 }
+    perry_ui::js::raw_string(&text)
 }

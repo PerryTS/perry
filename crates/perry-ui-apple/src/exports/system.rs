@@ -22,7 +22,7 @@ pub extern "C" fn perry_system_is_dark_mode() -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
+    perry_ui::js::raw_string("")
 }
 
 /// perry_get_screen_width() → logical width in points (e.g. 820 for iPad Air portrait)

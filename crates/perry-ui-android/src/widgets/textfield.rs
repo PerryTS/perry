@@ -134,10 +134,6 @@ pub fn set_string_str(handle: i64, text: &str) {
     }
 }
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-}
-
 /// Get the current text of an EditText. Returns a raw StringHeader pointer.
 pub fn get_string(handle: i64) -> *const u8 {
     if let Some(view_ref) = super::get_widget(handle) {
@@ -164,18 +160,14 @@ pub fn get_string(handle: i64) -> *const u8 {
                                     jni::objects::JString::from_raw(env, jstr.into_raw())
                                 };
                                 if let Ok(rust_str) = jstr.try_to_string(env) {
-                                    // Copy to owned String before pop_local_frame frees JNI refs.
-                                    let bytes = rust_str.as_bytes();
-                                    let str_ptr = unsafe {
-                                        js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64)
-                                    };
+                                    let text = perry_ui::js::raw_string(&rust_str);
                                     unsafe {
                                         let _ = jni_bridge::pop_local_frame(
                                             env,
                                             &jni::objects::JObject::null(),
                                         );
                                     }
-                                    return Some(str_ptr);
+                                    return Some(text as *const u8);
                                 }
                             }
                         }
@@ -191,7 +183,7 @@ pub fn get_string(handle: i64) -> *const u8 {
             return str_ptr;
         }
     }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
+    perry_ui::js::raw_string("") as *const u8
 }
 
 /// Set whether the text field is borderless (stub).

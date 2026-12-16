@@ -12,8 +12,6 @@ unsafe extern "C" {
     // Perry codegen expects Promise* (i64) return types
     fn js_promise_resolved(value: f64) -> i64;
     fn js_promise_rejected(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
 
@@ -170,10 +168,7 @@ pub unsafe extern "C" fn js_fetch_with_options(
         }
         Err(_e) => {
             __android_log_print(6, b"PerryFetch\0".as_ptr(), b"fetch: error\0".as_ptr());
-            let err_msg = b"Fetch failed";
-            let s = js_string_from_bytes(err_msg.as_ptr(), err_msg.len() as i64);
-            let val = js_nanbox_string(s as i64);
-            js_promise_rejected(val)
+            js_promise_rejected(perry_ui::js::string("Fetch failed"))
         }
     }
 }
@@ -185,11 +180,7 @@ pub extern "C" fn js_fetch_response_status(handle: i64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_response_status_text(handle: i64) -> i64 {
-    with_response(handle, |r| {
-        let bytes = r.status_text.as_bytes();
-        unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) as i64 }
-    })
-    .unwrap_or(0)
+    with_response(handle, |r| perry_ui::js::raw_string(&r.status_text)).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -216,22 +207,7 @@ pub unsafe extern "C" fn js_fetch_response_text(handle: i64) -> i64 {
     match body {
         Some(b) => {
             let text = String::from_utf8_lossy(&b);
-            let preview = if text.len() > 200 {
-                &text[..200]
-            } else {
-                &text
-            };
-            let preview_c = format!("{}\0", preview);
-            __android_log_print(
-                3,
-                b"PerryFetch\0".as_ptr(),
-                b"response_text: len=%d body=%s\0".as_ptr(),
-                text.len() as i32,
-                preview_c.as_ptr(),
-            );
-            let s = js_string_from_bytes(text.as_ptr(), text.len() as i64);
-            let val = js_nanbox_string(s as i64);
-            js_promise_resolved(val)
+            js_promise_resolved(perry_ui::js::string(&text))
         }
         None => {
             __android_log_print(
@@ -239,10 +215,7 @@ pub unsafe extern "C" fn js_fetch_response_text(handle: i64) -> i64 {
                 b"PerryFetch\0".as_ptr(),
                 b"response_text: handle not found\0".as_ptr(),
             );
-            let err = b"Invalid response handle";
-            let s = js_string_from_bytes(err.as_ptr(), err.len() as i64);
-            let val = js_nanbox_string(s as i64);
-            js_promise_rejected(val)
+            js_promise_rejected(perry_ui::js::string("Invalid response handle"))
         }
     }
 }

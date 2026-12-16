@@ -1,4 +1,3 @@
-use crate::ffi::js_string_from_bytes;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -122,9 +121,9 @@ pub fn get_string(handle: i64) -> *const u8 {
                 let text: Retained<AnyObject> = msg_send![tv, string];
                 let ns_str: &NSString = &*(Retained::as_ptr(&text) as *const NSString);
                 let s = ns_str.to_string();
-                return js_string_from_bytes(s.as_ptr(), s.len() as u32) as *const u8;
+                return perry_ui::js::raw_string(&s) as *const u8;
             }
         }
     }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as *const u8 }
+    perry_ui::js::raw_string("") as *const u8
 }

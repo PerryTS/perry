@@ -5,9 +5,6 @@ use std::ffi::c_void;
 unsafe extern "C" {
     #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
     pub(crate) fn js_get_string_pointer_unified(value: f64) -> i64;
-    #[cfg(not(target_os = "watchos"))]
-    /// The runtime returns a `*mut StringHeader`; the UI ABI carries it as `i64`.
-    pub(crate) fn js_string_from_bytes(data: *const u8, len: u32) -> *mut c_void;
 
     pub(crate) fn objc_allocateClassPair(
         superclass: *const c_void,
