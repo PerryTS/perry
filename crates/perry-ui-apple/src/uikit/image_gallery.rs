@@ -28,7 +28,7 @@ define_class!(
         #[unsafe(method(scrollViewDidEndDecelerating:))]
         fn did_end_decelerating(&self, scroll: &AnyObject) {
             let offset: CGPoint = unsafe { msg_send![scroll, contentOffset] };
-            gallery::turn(self.ivars().get(), (offset.x / PAGE_WIDTH).round() as i64);
+            gallery::turn(self.ivars().get(), (offset.x / PAGE_WIDTH).round() as i64, || ());
         }
     }
 );
@@ -106,8 +106,8 @@ pub fn set_index(handle: i64, index: i64) {
     let Some(scroll) = super::get_widget(handle) else {
         return;
     };
-    if gallery::turn(handle, index) {
+    gallery::turn(handle, index, || {
         let page = page_frame(index).origin;
         let _: () = unsafe { msg_send![&*scroll, setContentOffset: page, animated: true] };
-    }
+    });
 }

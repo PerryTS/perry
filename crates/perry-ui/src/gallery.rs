@@ -36,9 +36,10 @@ pub fn add(gallery: i64) -> Option<i64> {
     })
 }
 
-/// The user or the program turned to the page `index`: tell the program when it is another one.
-/// Returns whether there is such a page.
-pub fn turn(gallery: i64, index: i64) -> bool {
+/// The user or the program turned to the page `index`: `show` it when there is such a page, then
+/// tell the program when it is another one. The callback comes last, so that a page it turns to
+/// is the one that stays.
+pub fn turn(gallery: i64, index: i64, show: impl FnOnce()) {
     let turned = GALLERIES.with_borrow_mut(|galleries| {
         let pages = galleries
             .get_mut(&gallery)
@@ -46,10 +47,13 @@ pub fn turn(gallery: i64, index: i64) -> bool {
         let changed = std::mem::replace(&mut pages.current, index) != index;
         Some(changed.then(|| pages.on_change.clone()))
     });
-    if let Some(Some(on_change)) = &turned {
+    let Some(on_change) = turned else {
+        return;
+    };
+    show();
+    if let Some(on_change) = on_change {
         on_change.call(|| index as f64);
     }
-    turned.is_some()
 }
 
 #[cfg(test)]
@@ -59,6 +63,11 @@ mod tests {
     #[test]
     fn only_an_existing_page_can_be_shown() {
         let gallery = 1;
+        let turn = |gallery, index| {
+            let mut shown = false;
+            turn(gallery, index, || shown = true);
+            shown
+        };
         assert_eq!(add(gallery), None);
         open(gallery, 0.0);
         assert!(!turn(gallery, 0));

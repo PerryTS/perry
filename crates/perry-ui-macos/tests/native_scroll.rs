@@ -15,10 +15,15 @@ fn main() {
 
     thread_local! {
         static PAGES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+        /// The gallery whose next page is refused.
+        static GO_BACK: Cell<Option<i64>> = const { Cell::new(None) };
         static ENDS: Cell<u32> = const { Cell::new(0) };
     }
     extern "C" fn page(_: *const ClosureHeader, _: JsThis, index: f64) -> f64 {
         PAGES.with_borrow_mut(|pages| pages.push(index));
+        if let Some(gallery) = GO_BACK.take() {
+            image_gallery::set_index(gallery, 0);
+        }
         0.0
     }
     extern "C" fn end(_: *const ClosureHeader, _: JsThis) -> f64 {
@@ -66,6 +71,16 @@ fn main() {
         let _: () = msg_send![&*center, postNotificationName: &*name, object: &*view];
     }
     assert_eq!(PAGES.take(), [1.0], "the user turned a page");
+
+    GO_BACK.set(Some(gallery));
+    image_gallery::set_index(gallery, 2);
+    NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.5));
+    assert_eq!(PAGES.take(), [2.0, 0.0]);
+    assert_eq!(
+        view.contentView().bounds().origin.x,
+        0.0,
+        "the last page stays"
+    );
 
     let scroll = scrollview::create();
     for _ in 0..2 {

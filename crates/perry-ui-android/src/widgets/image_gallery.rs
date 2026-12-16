@@ -235,6 +235,10 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
 }
 
 pub fn set_index(handle: i64, index: i64) {
+    // The state of a gallery outlives its widget.
+    let Some(scroll) = super::get_widget(handle) else {
+        return;
+    };
     let turned = STATES.with_borrow_mut(|states| {
         let state = states
             .get_mut(&handle)
@@ -245,20 +249,18 @@ pub fn set_index(handle: i64, index: i64) {
     let Some((page_px, on_index_change)) = turned else {
         return;
     };
-    if let Some(scroll_ref) = super::get_widget(handle) {
-        jni_bridge::with_env(|env| {
-            let _ = jni_bridge::push_local_frame(env, 8);
-            let _ = env.call_method(
-                scroll_ref.as_obj(),
-                jni::jni_str!("smoothScrollTo"),
-                jni::jni_sig!("(II)V"),
-                &[JValue::Int(page_px * index as i32), JValue::Int(0)],
-            );
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-            }
-        })
-    }
+    jni_bridge::with_env(|env| {
+        let _ = jni_bridge::push_local_frame(env, 8);
+        let _ = env.call_method(
+            scroll.as_obj(),
+            jni::jni_str!("smoothScrollTo"),
+            jni::jni_sig!("(II)V"),
+            &[JValue::Int(page_px * index as i32), JValue::Int(0)],
+        );
+        unsafe {
+            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
+        }
+    });
     // It can add an image, which borrows the states.
     if let Some(key) = on_index_change.filter(|key| *key != 0) {
         callback::invoke1(key, index as f64);

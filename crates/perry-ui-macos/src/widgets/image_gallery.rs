@@ -129,16 +129,13 @@ pub fn set_index(handle: i64, index: i64) {
     let Some(scroll) = super::get_widget(handle) else {
         return;
     };
-    if !gallery::turn(handle, index) {
-        return;
-    }
-    unsafe {
+    gallery::turn(handle, index, || unsafe {
         let clip: Retained<NSView> = msg_send![&*scroll, contentView];
         let animator: Retained<AnyObject> = msg_send![&*clip, animator];
         let page = CGPoint::new(index as f64 * PAGE_WIDTH, 0.0);
         let _: () = msg_send![&*animator, setBoundsOrigin: page];
         let _: () = msg_send![&*scroll, reflectScrolledClipView: &*clip];
-    }
+    });
 }
 
 fn turn_to_visible_page(handle: i64) {
@@ -148,7 +145,7 @@ fn turn_to_visible_page(handle: i64) {
     let clip: Retained<NSView> = unsafe { msg_send![&*scroll, contentView] };
     let visible = clip.bounds();
     let center = visible.origin.x + visible.size.width / 2.0;
-    gallery::turn(handle, (center / PAGE_WIDTH).floor() as i64);
+    gallery::turn(handle, (center / PAGE_WIDTH).floor() as i64, || ());
 }
 
 /// Load a remote image on the shared worker pool and set it on the main thread.

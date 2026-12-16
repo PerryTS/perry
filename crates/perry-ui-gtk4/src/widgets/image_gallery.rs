@@ -24,6 +24,7 @@ pub fn create(on_index_change: f64) -> i64 {
         gallery::turn(
             handle,
             (position.value() / f64::from(PAGE_PX)).round() as i64,
+            || (),
         );
     });
     handle
@@ -66,8 +67,8 @@ pub fn set_index(handle: i64, index: i64) {
     let Some(scrolled) = scrolled_window(handle) else {
         return;
     };
-    if gallery::turn(handle, index) {
+    gallery::turn(handle, index, || {
         let position = index as f64 * f64::from(PAGE_PX);
         scrolled.hadjustment().set_value(position);
-    }
+    });
 }
