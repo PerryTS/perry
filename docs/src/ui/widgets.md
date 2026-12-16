@@ -269,9 +269,13 @@ imageGalleryAddImage(gallery, "/photos/01.jpg", "Hero shot");
 imageGalleryAddImage(gallery, "https://cdn.example/photo2.jpg", "Wide angle");
 ```
 
-Real on macOS (`NSScrollView` paging), iOS and visionOS (`UIScrollView`
-with `scrollViewDidEndDecelerating`), Android (`HorizontalScrollView`), GTK4
-(`GtkScrolledWindow` + `GtkPicture`). Stub on Windows, tvOS, watchOS.
+The callback gets the index of the page after the user turns to another one, or
+after `imageGallerySetIndex` does. A jump does not report the pages it passes.
+
+Real on macOS (`NSScrollView`), iOS and visionOS (`UIScrollView` paging), Android
+(`HorizontalScrollView`), GTK4 (`GtkScrolledWindow` + `GtkPicture`). Android and
+GTK4 show local files only, and Android reports `imageGallerySetIndex` but not a
+swipe. Stub on Windows, tvOS, watchOS.
 
 ### Pull-to-refresh
 

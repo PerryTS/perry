@@ -9,6 +9,7 @@ pub mod drag_drop;
 mod exports;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod frame;
+pub mod gallery;
 pub mod geisterhand;
 pub mod js;
 pub mod key_dispatch;
@@ -20,6 +21,7 @@ pub mod menu;
 pub mod pointer;
 pub mod reactive;
 pub mod screenshot;
+pub mod scroll_view;
 pub mod slots;
 pub mod sound_level;
 pub mod state;

@@ -4,7 +4,9 @@ pub type WidgetHandle = i64;
 /// Drop the callbacks of a widget that goes away. Its native view can outlive it and still get
 /// an event.
 pub fn release(widget: WidgetHandle) {
+    crate::gallery::release(widget);
     crate::pointer::release(widget);
+    crate::scroll_view::release(widget);
 }
 
 /// Widget type discriminant

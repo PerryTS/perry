@@ -1,18 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::ScrolledWindow;
-use perry_ui::callback::Callback;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-struct ScrollEndState {
-    callback: Callback,
-    threshold_px: f64,
-    armed: bool,
-}
-
-thread_local! {
-    static SCROLL_END_STATES: RefCell<HashMap<i64, ScrollEndState>> = RefCell::new(HashMap::new());
-}
+use perry_ui::scroll_view;
 
 /// Create a GtkScrolledWindow with vertical scrollbar. Returns widget handle.
 pub fn create() -> i64 {
@@ -70,32 +58,12 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
     let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>() else {
         return;
     };
-    SCROLL_END_STATES.with(|s| {
-        s.borrow_mut().insert(
-            scroll_handle,
-            ScrollEndState {
-                callback: Callback::new(callback),
-                threshold_px: if threshold_px > 0.0 {
-                    threshold_px
-                } else {
-                    200.0
-                },
-                armed: true,
-            },
-        );
-    });
-    let h = scroll_handle;
+    if !scroll_view::on_end(scroll_handle, callback, threshold_px) {
+        return;
+    }
     scrolled.vadjustment().connect_value_changed(move |adj| {
-        let visible_bottom = adj.value() + adj.page_size();
-        let upper = adj.upper();
-        let reached = SCROLL_END_STATES.with_borrow_mut(|states| {
-            let state = states.get_mut(&h)?;
-            let in_zone = visible_bottom >= upper - state.threshold_px;
-            let reached = in_zone && state.armed;
-            state.armed = !in_zone;
-            reached.then(|| state.callback.clone())
-        });
-        if let Some(callback) = reached {
+        let below = adj.upper() - adj.value() - adj.page_size();
+        if let Some(callback) = scroll_view::scrolled(scroll_handle, below) {
             callback.run();
         }
     });

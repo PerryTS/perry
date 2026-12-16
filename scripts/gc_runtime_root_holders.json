@@ -1345,12 +1345,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-apple/src/uikit/image_gallery.rs",
-      "name": "DELEGATE_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/navstack.rs",
       "name": "NAV_STACKS",
       "verdict": "not_a_gc_pointer",
@@ -1393,12 +1387,6 @@
       "why": "App entries retain native window/application objects and scalar window configuration. Callback roots are kept in dedicated scanned tables."
     },
     {
-      "file": "crates/perry-ui-macos/src/widgets/image_gallery.rs",
-      "name": "OBSERVER_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/lazyvstack.rs",
       "name": "SCROLL_END_OBSERVER_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
@@ -1427,12 +1415,6 @@
       "name": "BINDINGS",
       "verdict": "not_a_gc_pointer",
       "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/scrollview.rs",
-      "name": "SCROLL_END_OBSERVER_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/text.rs",
