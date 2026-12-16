@@ -451,9 +451,8 @@ fn navstack_dispatch_state_change(_synth_id: &str, _new_value: f64) {
 // `render(i)` callback for each `i in [0..n)` and replaces the host
 // container's children. The handler itself lives in the platform crate
 // (perry-ui-macos / perry-ui-gtk4 / etc.) and is set via
-// `js_register_foreach_render_handler` at app startup; before registration
-// the handler stays null and dispatch silently no-ops (the binding is still
-// recorded so a later-registered handler picks up subsequent changes).
+// `js_register_foreach_handlers` at app startup, which paints the bindings
+// recorded before it.
 // =============================================================================
 
 #[derive(Clone)]
@@ -525,22 +524,7 @@ static FOREACH_RENDER_HANDLER: AtomicPtr<()> = AtomicPtr::new(null_mut());
 #[cfg(not(feature = "ohos-napi"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_foreach_render_handler(f: ForEachRenderHandler) {
-    let first = FOREACH_RENDER_HANDLER
-        .swap(f as *mut (), Ordering::AcqRel)
-        .is_null();
-    if !first {
-        return;
-    }
-    // A `ForEach` in the `App` body registers before `App` installs this
-    // handler; paint those hosts now.
-    let synth_ids: Vec<String> = crate::gc::lock_gc_root_registry(&FOREACH_REGISTRY)
-        .as_ref()
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-    for synth_id in synth_ids {
-        let count = with_state_values(|m| m.get(&synth_id).copied()).unwrap_or(f64::NAN);
-        foreach_dispatch_state_change(&synth_id, count);
-    }
+    FOREACH_RENDER_HANDLER.store(f as *mut (), Ordering::Release);
 }
 
 #[cfg(feature = "ohos-napi")]
@@ -577,6 +561,32 @@ pub extern "C" fn js_register_foreach_keyed_handler(f: ForEachKeyedHandler) {
 #[cfg(feature = "ohos-napi")]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_foreach_keyed_handler(_f: ForEachKeyedHandler) {}
+
+/// Register both `ForEach` handlers of an app that is starting, then paint the hosts its
+/// `App` body registered. Both are in place before the first paint, so that a row which
+/// creates a `ForEach` of the other kind paints it while the row owns it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_register_foreach_handlers(
+    render: ForEachRenderHandler,
+    keyed: ForEachKeyedHandler,
+) {
+    #[cfg(not(feature = "ohos-napi"))]
+    {
+        FOREACH_KEYED_HANDLER.store(keyed as *mut (), Ordering::Release);
+        FOREACH_RENDER_HANDLER.store(render as *mut (), Ordering::Release);
+        let synth_ids: Vec<String> = crate::gc::lock_gc_root_registry(&FOREACH_REGISTRY)
+            .as_ref()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        for synth_id in synth_ids {
+            let count = with_state_values(|m| m.get(&synth_id).copied()).unwrap_or(f64::NAN);
+            foreach_dispatch_state_change(&synth_id, count);
+        }
+    }
+    js_register_foreach_keyed_handler(keyed);
+    #[cfg(feature = "ohos-napi")]
+    let _ = render;
+}
 
 /// `__foreach_keyed_register("synth_id", container_handle, key, render)`:
 /// records one keyed `ForEach` binding and paints its initial rows from the
@@ -971,18 +981,24 @@ pub(crate) fn test_keyed_foreach_roots_snapshot() -> (u64, u64) {
 
 #[cfg(all(test, not(feature = "ohos-napi")))]
 #[test]
-fn a_count_for_each_built_before_the_handler_paints_when_it_registers() {
-    static PAINTED: Mutex<Vec<(i64, f64)>> = Mutex::new(Vec::new());
+fn a_for_each_built_before_the_handlers_paints_once_both_are_registered() {
+    static PAINTED: Mutex<Vec<(i64, f64, bool)>> = Mutex::new(Vec::new());
     extern "C" fn paint(container: i64, _render: f64, count: f64) {
-        PAINTED.lock().unwrap().push((container, count));
+        let keyed_ready = !FOREACH_KEYED_HANDLER.load(Ordering::Acquire).is_null();
+        PAINTED
+            .lock()
+            .unwrap()
+            .push((container, count, keyed_ready));
     }
-    let previous = FOREACH_RENDER_HANDLER.swap(null_mut(), Ordering::AcqRel);
+    extern "C" fn paint_keyed(_: i64, _: f64, _: f64, _: f64) {}
+    let render = FOREACH_RENDER_HANDLER.swap(null_mut(), Ordering::AcqRel);
+    let keyed = FOREACH_KEYED_HANDLER.swap(null_mut(), Ordering::AcqRel);
     test_seed_ui_text_registry_roots(3.0, f64::NAN);
 
-    js_register_foreach_render_handler(paint);
-    js_register_foreach_render_handler(paint);
+    js_register_foreach_handlers(paint, paint_keyed);
 
-    FOREACH_RENDER_HANDLER.store(previous, Ordering::Release);
+    FOREACH_RENDER_HANDLER.store(render, Ordering::Release);
+    FOREACH_KEYED_HANDLER.store(keyed, Ordering::Release);
     test_clear_ui_text_registry_roots();
-    assert_eq!(*PAINTED.lock().unwrap(), [(1, 3.0)]);
+    assert_eq!(*PAINTED.lock().unwrap(), [(1, 3.0, true)]);
 }

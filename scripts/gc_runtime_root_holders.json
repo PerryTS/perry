@@ -1939,6 +1939,12 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
+      "file": "crates/perry-ui/src/reactive/text_ids.rs",
+      "name": "TEXT_IDS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Maps Rust string ids to numeric widget handles; it contains no JavaScript value."
+    },
+    {
       "file": "crates/perry-ui-windows/src/widgets/tree_view.rs",
       "name": "NODES",
       "verdict": "not_a_gc_pointer",

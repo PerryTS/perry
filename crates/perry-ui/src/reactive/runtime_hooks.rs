@@ -12,8 +12,10 @@ unsafe extern "C" {
     fn js_register_set_text_handler(f: extern "C" fn(*const u8, usize, *const u8, usize));
     fn js_register_text_id_handler(f: extern "C" fn(i64, *const u8, usize));
     fn js_register_widget_hidden_handler(f: extern "C" fn(i64, i32));
-    fn js_register_foreach_render_handler(f: extern "C" fn(i64, f64, f64));
-    fn js_register_foreach_keyed_handler(f: extern "C" fn(i64, f64, f64, f64));
+    fn js_register_foreach_handlers(
+        render: extern "C" fn(i64, f64, f64),
+        keyed: extern "C" fn(i64, f64, f64, f64),
+    );
 }
 
 static INSTALLED: OnceLock<&'static NativeOps> = OnceLock::new();
@@ -36,8 +38,7 @@ pub fn install_runtime_hooks(ops: &'static NativeOps, show_toast: ShowToast) {
         js_register_text_id_handler(register_text_id);
         js_register_set_text_handler(set_text);
         js_register_widget_hidden_handler(set_hidden);
-        js_register_foreach_render_handler(render_rows);
-        js_register_foreach_keyed_handler(render_keyed_rows);
+        js_register_foreach_handlers(render_rows, render_keyed_rows);
     }
 }
 
