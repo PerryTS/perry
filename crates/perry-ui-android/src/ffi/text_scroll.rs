@@ -96,7 +96,7 @@ pub extern "C" fn perry_ui_blur_widget(handle: i64) {
     crate::keyboard::blur_widget(handle);
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_is_key_down(code: f64) -> i32 {
+pub extern "C" fn perry_ui_is_key_down(code: f64) -> i64 {
     let raw = code as i32;
     if !(0..=u16::MAX as i32).contains(&raw) {
         return 0;
@@ -108,8 +108,8 @@ pub extern "C" fn perry_ui_is_key_down(code: f64) -> i32 {
     }
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_current_modifiers() -> i32 {
-    crate::keyboard::current_modifiers() as i32
+pub extern "C" fn perry_ui_current_modifiers() -> i64 {
+    crate::keyboard::current_modifiers() as i64
 }
 
 #[unsafe(no_mangle)]

@@ -142,12 +142,12 @@ pub extern "C" fn perry_ui_table_get_filter_text(handle: i64) -> i64 {
 // =============================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create(_left_width: f64) -> i64 {
+pub extern "C" fn perry_ui_splitview_create() -> i64 {
     widgets::splitview::create()
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64, _index: i64) {
+pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64) {
     widgets::splitview::add_child(parent, child);
 }
 
@@ -218,7 +218,7 @@ pub extern "C" fn perry_ui_tabbar_create(_on_change: f64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_add_tab(_handle: i64, _label_ptr: i64) {}
+pub extern "C" fn perry_ui_tabbar_add_tab(_handle: i64, _label_ptr: i64, _content: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_set_selected(_handle: i64, _index: i64) {}

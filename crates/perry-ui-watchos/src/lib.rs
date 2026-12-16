@@ -497,10 +497,12 @@ pub extern "C" fn perry_ui_widget_set_background_gradient(
     _r1: f64,
     _g1: f64,
     _b1: f64,
+    _a1: f64,
     _r2: f64,
     _g2: f64,
     _b2: f64,
-    _vertical: f64,
+    _a2: f64,
+    _direction: f64,
 ) {
 }
 
@@ -650,11 +652,11 @@ pub extern "C" fn perry_ui_embed_nsview(_ptr: i64) -> i64 {
     0
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create(_left_width: f64) -> i64 {
+pub extern "C" fn perry_ui_splitview_create() -> i64 {
     perry_ui_hstack_create(0.0)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(p: i64, c: i64, _idx: f64) {
+pub extern "C" fn perry_ui_splitview_add_child(p: i64, c: i64) {
     tree::add_child(p, c);
 }
 #[unsafe(no_mangle)]
@@ -711,11 +713,11 @@ pub extern "C" fn perry_ui_focus_widget(_handle: i64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_blur_widget(_handle: i64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_is_key_down(_code: f64) -> i32 {
+pub extern "C" fn perry_ui_is_key_down(_code: f64) -> i64 {
     0
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_current_modifiers() -> i32 {
+pub extern "C" fn perry_ui_current_modifiers() -> i64 {
     0
 }
 #[unsafe(no_mangle)]
@@ -901,14 +903,12 @@ pub extern "C" fn perry_ui_canvas_fill_gradient(
     _r1: f64,
     _g1: f64,
     _b1: f64,
+    _a1: f64,
     _r2: f64,
     _g2: f64,
     _b2: f64,
-    _x1: f64,
-    _y1: f64,
-    _x2: f64,
-    _y2: f64,
-    _close: i64,
+    _a2: f64,
+    _direction: f64,
 ) {
 }
 #[unsafe(no_mangle)]
@@ -1096,8 +1096,8 @@ pub extern "C" fn perry_ui_table_get_selected_row_at(_h: i64, _n: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_filter_text(_h: i64, _t: i64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> f64 {
-    f64::from_bits(0x7FFC_0000_0000_0001)
+pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> i64 {
+    perry_ui::empty_string()
 }
 
 // TreeView (#480) — watchOS screen real estate makes hierarchical
@@ -1148,9 +1148,7 @@ pub extern "C" fn perry_ui_tabbar_create(_on_change: f64) -> i64 {
     perry_ui_vstack_create(0.0)
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_add_tab(h: i64, _label: i64) {
-    let _ = h;
-}
+pub extern "C" fn perry_ui_tabbar_add_tab(_h: i64, _label: i64, _content: i64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_set_selected(_h: i64, _idx: i64) {}
 #[unsafe(no_mangle)]
@@ -1165,7 +1163,7 @@ pub extern "C" fn perry_ui_open_folder_dialog(_cb: f64) {}
 pub extern "C" fn perry_ui_save_file_dialog(_cb: f64, _name: i64, _types: i64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    0
+    perry_ui::empty_string()
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_overlay(_parent: i64, _child: i64) {}
@@ -1216,7 +1214,7 @@ pub extern "C" fn perry_ui_toolbar_create() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_add_item(_tb: i64, _label: i64, _icon: i64, _cb: f64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_attach(_tb: i64) {}
+pub extern "C" fn perry_ui_toolbar_attach(_tb: i64, _window: i64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_create(_title: i64, _w: f64, _h: f64) -> i64 {
     0
@@ -1234,7 +1232,7 @@ pub extern "C" fn perry_ui_window_set_size(_window: i64, _w: f64, _h: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_on_focus_lost(_window: i64, _callback: f64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_create(_count: i64, _render: f64) -> i64 {
+pub extern "C" fn perry_ui_lazyvstack_create(_count: f64, _render: f64) -> i64 {
     perry_ui_vstack_create(0.0)
 }
 #[unsafe(no_mangle)]
