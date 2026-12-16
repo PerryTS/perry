@@ -1,0 +1,1 @@
+`server.keepAliveTimeout` and `server.keepAliveTimeoutBuffer` assigned after `createServer()` take effect again: each new connection reads them from the server, as Node does, so `Keep-Alive: timeout=` and the idle close follow the assigned value instead of the constructor default.

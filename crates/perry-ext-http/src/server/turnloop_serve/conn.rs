@@ -413,6 +413,23 @@ pub(crate) fn start_http_connection(socket: f64, server: f64) {
     let link = net::server_link(server.get()).expect("HTTP connection has a net.Server transport");
     let state = scope.root_nanbox(net::state(socket.get()));
     net::own_set(state.get(), "httpServer", server.get());
+    // `keepAliveTimeout` and `keepAliveTimeoutBuffer` are the server's own
+    // properties, which the program may write after construction: each
+    // connection takes their values when it arms its idle deadline, as Node's
+    // does. A non-number keeps the last value.
+    let timeout = unsafe { perry_ffi::runtime_get(server.get(), b"keepAliveTimeout") };
+    let buffer = unsafe { perry_ffi::runtime_get(server.get(), b"keepAliveTimeoutBuffer") };
+    crate::server::server::with_base_server_mut(
+        crate::server::server::object_handle(server.get()),
+        |base| {
+            if timeout.is_finite() {
+                base.keep_alive_timeout = timeout;
+            }
+            if buffer.is_finite() {
+                base.keep_alive_timeout_buffer = buffer;
+            }
+        },
+    );
     initialize_connection(socket.get(), ServerOwner::Http(link), false);
 }
 
