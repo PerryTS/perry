@@ -508,15 +508,20 @@ pub(crate) unsafe fn element_shape_proof(arr: *const ArrayHeader) -> Option<Elem
         clear_element_shape(arr);
         return None;
     }
-    // The rule that makes `verified_len == length` a proof: under the bit,
-    // every path that writes an element slot or raises `length` (a push, an
-    // index store, a hole fill, `length = n`) either notes the store
-    // (`note_element_store_*`) or tests the bit and misses to a store that
-    // does. A path that only LOWERS `length` (pop, `length = n`, splice) needs
-    // nothing: the record keeps its old `verified_len`, so the compare above
-    // fails until a noted store brings the two back together. Debug and test
-    // builds re-check the rule here by scanning the whole prefix; release
-    // builds trust it.
+    // Why `verified_len == length` is a proof. Under the bit, every slot below
+    // min(length, verified_len) matches the record. A shrink (pop, shift,
+    // splice, `length = n`) only lowers that bound; a noted store either keeps
+    // it (the value matches, `note_element_store_*`) or clears the proof. So
+    // `length == verified_len` can come back only through slots that were each
+    // noted. The rule this rests on: every path that writes an element slot
+    // or raises `length` either notes the store or tests the bit and misses
+    // to a store that does (the rep-keyed add tests 0x2800; the guarded store
+    // and `layout_note_slot_aware` note an add over a hole; `length = n` and a
+    // sparse index set that write no slot clear the proof). It also relies on
+    // every slot in `[length, capacity)` being a hole (`array_truncate_length`,
+    // allocation and growth keep that), so an add that raises `length` never
+    // exposes a stale value. Debug and test builds re-check both below by
+    // scanning the proven prefix and the hole tail; release builds trust them.
     #[cfg(debug_assertions)]
     {
         let length = (*arr).length as usize;
@@ -532,6 +537,13 @@ pub(crate) unsafe fn element_shape_proof(arr: *const ArrayHeader) -> Option<Elem
                 "element-shape proof is stale: slot {i} of {length} holds {bits:#018x}, \
                  not an object of class {}",
                 record.class_id
+            );
+        }
+        for i in length..(*arr).capacity as usize {
+            let bits = *elements.add(i);
+            assert!(
+                bits == crate::value::TAG_HOLE,
+                "element-shape proof over a non-hole tail: slot {i} (length {length}) holds {bits:#018x}"
             );
         }
     }

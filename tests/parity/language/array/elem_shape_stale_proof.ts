@@ -92,6 +92,22 @@ function viaDelete(kind: number): number {
   (a as any)[7] = pickValue(kind);
   return s + rd(a);
 }
+// A MATCHING record: pop, pop, then a store past the new length leaves a hole
+function matchPopPop(_k: number): number {
+  const a = mk(8);
+  let s = rd(a);
+  a.pop();
+  a.pop();
+  (a as any)[7] = { v: 1 };
+  return s + rd(a);
+}
+function matchLength(_k: number): number {
+  const a = mk(8);
+  let s = rd(a);
+  a.length = 5;
+  (a as any)[7] = { v: 1 };
+  return s + rd(a);
+}
 const fns: [string, (k: number) => number][] = [
   ["pop", viaPop],
   ["length", viaLength],
@@ -100,6 +116,8 @@ const fns: [string, (k: number) => number][] = [
   ["push", viaPush],
   ["twice", twice],
   ["delete", viaDelete],
+  ["matchPopPop", matchPopPop],
+  ["matchLength", matchLength],
 ];
 for (const [name, f] of fns) {
   let line = name + ":";
