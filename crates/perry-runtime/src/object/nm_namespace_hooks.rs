@@ -54,8 +54,9 @@ pub(crate) struct NmNamespaceOps {
 /// ([`nm_delete_member`]) read.
 #[derive(Clone, Copy)]
 pub(crate) enum NmMember {
-    /// A zlib read-only constant: non-writable, non-configurable data.
-    ZlibReadonly { enumerable: bool },
+    /// A `NODE_DEFINE_CONSTANT` (zlib, fs, os tables): non-writable,
+    /// non-configurable data.
+    ReadonlyConstant { enumerable: bool },
     /// An fs stream class or `fs.promises`: a configurable accessor.
     FsAccessor,
     /// `fs.constants`, `process.permission`: non-writable, non-configurable data.

@@ -205,10 +205,11 @@ unsafe fn stringify_object_walk(
         write_url_href_json(ptr as *mut crate::ObjectHeader, buf);
         return;
     }
-    // An elements-backed object keeps its indices outside its keys, so the
+    // An elements-backed object keeps its indices outside its keys, and a
+    // native-module namespace keeps only its module name in its slots, so the
     // slot walk below cannot see them: SerializeJSONObject over its
     // EnumerableOwnProperties, the keys and [[Get]] that Object.values uses.
-    if crate::array::subclass_elements::own_elements(ptr as usize).is_some() {
+    if keys_not_in_slots(ptr) {
         *global_proof = false;
         stringify_elements_backed_object(ptr, buf, depth, to_json_resolved);
         return;
@@ -809,7 +810,15 @@ unsafe fn stringify_object_walk(
     }
 }
 
-/// SerializeJSONObject for an elements-backed object: the own enumerable
+/// Whether `ptr`'s own enumerable properties live outside its slots: an
+/// elements-backed object or a native-module namespace.
+pub(super) unsafe fn keys_not_in_slots(ptr: *const u8) -> bool {
+    crate::array::subclass_elements::own_elements(ptr as usize).is_some()
+        || (*(ptr as *const crate::ObjectHeader)).class_id == crate::object::NATIVE_MODULE_CLASS_ID
+}
+
+/// SerializeJSONObject for an elements-backed object or a native-module
+/// namespace: the own enumerable
 /// string keys in `Object.keys` order, each value read by [[Get]] (an
 /// element, a moved index's own key and a mapped cell answer alike).
 #[cold]
