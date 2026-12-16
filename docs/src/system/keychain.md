@@ -28,6 +28,11 @@ the stored string, or `undefined` if the key isn't present), and
 > **Android and Linux do not encrypt the values.** They are as private as the
 > files of the app or of the user.
 
+> **Older versions kept one plain text file for every program:**
+> `~/.local/share/perry/keychain` on Linux and `%APPDATA%\Perry\keychain` on
+> Windows. A program reads it until it saves or deletes a secret, and never
+> changes it. Delete the file once every program has its own.
+
 > **The keychain is not encrypted on the web.** Values are plain text in
 > `localStorage`, readable by any script on the same origin and by anyone with
 > access to the browser profile. Do not keep secrets there; keep them on a

@@ -3468,7 +3468,7 @@
   "crates/perry-ui-gtk4/src/ffi/platform_audio_camera_toast.rs": "e5c1c1243d58645989b3cd931d183aa1d4652225d9386cfac8aba985ab56e575",
   "crates/perry-ui-gtk4/src/ffi/scrollview_styling.rs": "e912a9068ec882cd524515ae7d59c438d6a7f85d88fca3d7318200a237318d9f",
   "crates/perry-ui-gtk4/src/ffi/stubs_webview_attrtext_screenshot.rs": "3a6ac15471b258cfd153d2a22c9f6fa71ddb6b46116bc9f69fde1fc84ea22e29",
-  "crates/perry-ui-gtk4/src/ffi/system.rs": "aeee9ec7e05f4421a34874f0c8c47a5f0a72b8e258abfefdc310b9c21b9c53d8",
+  "crates/perry-ui-gtk4/src/ffi/system_weather.rs": "aeee9ec7e05f4421a34874f0c8c47a5f0a72b8e258abfefdc310b9c21b9c53d8",
   "crates/perry-ui-gtk4/src/ffi/text_button.rs": "b10492043e3d942e99f335744dfa29c82fb4990505208aeb4c4c97b35a6542ab",
   "crates/perry-ui-gtk4/src/ffi/widget_create.rs": "9b81277d7ae527c2f6ba085fa7a0faee32d8734ed99606f4e255a83bc9dc8004",
   "crates/perry-ui-gtk4/src/ffi/widget_tree_state.rs": "2647c324217fcf193c14a03905d3ec7479fad3ee0b93f0794a209799abf7bc79",

@@ -1,11 +1,11 @@
 //! The language of the user.
 
-use crate::jni_bridge::with_env;
+use crate::jni_bridge::in_frame;
 use jni::objects::JString;
 use jni::{jni_sig, jni_str, Env};
 
 pub fn language() -> Option<String> {
-    with_env(|env| read(env).ok()).and_then(|language| perry_ui::locale::language(&language))
+    in_frame(8, read).and_then(|language| perry_ui::locale::language(&language))
 }
 
 fn read(env: &mut Env) -> jni::errors::Result<String> {

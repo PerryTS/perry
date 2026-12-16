@@ -149,7 +149,7 @@ export function preferencesGet(key: string): string | number | undefined;
 
 /**
  * Write a preference value. `preferencesGet` returns it with the same type,
- * except with `--target web`, where it is always a string.
+ * except with `--target web-legacy`, where it is always a string.
  */
 export function preferencesSet(key: string, value: string | number): void;
 

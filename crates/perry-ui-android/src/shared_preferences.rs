@@ -1,31 +1,22 @@
 //! Files of `SharedPreferences`.
 
-use crate::jni_bridge::{self, with_env};
+use crate::jni_bridge::in_frame;
 use jni::objects::{JObject, JString};
 use jni::{jni_sig, jni_str, Env, JValue};
 
-/// A pending exception aborts the next JNI call, so none may remain after `work`.
 fn with_file<R>(
     file: &str,
     work: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<R>,
 ) -> Option<R> {
-    with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 16);
-        let result = open(env, file).and_then(|file| work(env, &file));
-        if env.exception_check() {
-            env.exception_describe();
-            env.exception_clear();
-        }
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-        }
-        result.ok()
+    in_frame(16, |env| {
+        let file = open(env, file)?;
+        work(env, &file)
     })
 }
 
 fn open<'local>(env: &mut Env<'local>, file: &str) -> jni::errors::Result<JObject<'local>> {
     const PRIVATE: i32 = 0;
-    let activity = crate::widgets::get_activity(env);
+    let activity = crate::widgets::try_activity(env)?;
     let file = env.new_string(file)?;
     env.call_method(
         &activity,

@@ -1,14 +1,22 @@
 //! A map of strings kept in a file: one `key=value` line per entry.
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-/// Names the folder of this program, so that two programs never share a store.
+/// The name of the executable, which names the folder of this program. A program that moves keeps
+/// its stores, so two with the same name share them.
 pub fn app_name() -> String {
     std::env::current_exe()
         .ok()
-        .and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
+        .and_then(|path| {
+            let name = if cfg!(windows) {
+                path.file_stem()
+            } else {
+                path.file_name()
+            };
+            Some(name?.to_string_lossy().into_owned())
+        })
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "app".to_string())
 }
@@ -31,20 +39,26 @@ pub struct FileStore {
     path: PathBuf,
     cipher: Cipher,
     values: HashMap<String, String>,
+    /// The file exists and its values are not in `values`.
+    unread: bool,
 }
 
 impl FileStore {
     /// The store at `path`. Until it is written, its values are those of `shared`: a file that
     /// every program used, with neither escapes nor a cipher. `shared` is only read.
     pub fn open(path: PathBuf, shared: &Path, cipher: Cipher) -> Self {
-        let own = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| (cipher.open)(&bytes))
-            .and_then(|bytes| String::from_utf8(bytes).ok());
-        let values = match own {
+        let own = match std::fs::read(&path) {
+            Ok(bytes) => Some((cipher.open)(&bytes).and_then(|b| String::from_utf8(b).ok())),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(_) => Some(None),
+        };
+        let unread = own == Some(None);
+        let values = match own.flatten() {
             Some(contents) => entries(&contents)
                 .map(|(key, value)| (unescape(key), unescape(value)))
                 .collect(),
+            // The values of `shared` can be ones that this program deleted from the file.
+            None if unread => HashMap::new(),
             None => entries(&std::fs::read_to_string(shared).unwrap_or_default())
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect(),
@@ -53,6 +67,7 @@ impl FileStore {
             path,
             cipher,
             values,
+            unread,
         }
     }
 
@@ -70,13 +85,16 @@ impl FileStore {
         self.save();
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
         let contents: String = self
             .values
             .iter()
             .map(|(key, value)| format!("{}={}\n", escape(key, true), escape(value, false)))
             .collect();
         if let Some(sealed) = (self.cipher.seal)(contents.as_bytes()) {
+            if std::mem::take(&mut self.unread) {
+                let _ = std::fs::rename(&self.path, self.path.with_extension("unread"));
+            }
             write_atomic(&self.path, &sealed);
         }
     }
@@ -182,5 +200,20 @@ mod tests {
             std::fs::read_to_string(&shared).unwrap(),
             "path=C:\\new=1\n"
         );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_kept_aside() {
+        let folder = tempfile::tempdir().unwrap();
+        let (own, shared) = (folder.path().join("own"), folder.path().join("shared"));
+        std::fs::write(&shared, "deleted=1\n").unwrap();
+        std::fs::write(&own, [0xFF]).unwrap();
+        let mut store = FileStore::open(own.clone(), &shared, Cipher::NONE);
+        assert_eq!(store.get("deleted"), None);
+        store.set("a", "1".to_string());
+        store.set("b", "2".to_string());
+        assert_eq!(std::fs::read(own.with_extension("unread")).unwrap(), [0xFF]);
+        let store = FileStore::open(own, &shared, Cipher::NONE);
+        assert_eq!((store.get("a"), store.get("b")), (Some("1"), Some("2")));
     }
 }
