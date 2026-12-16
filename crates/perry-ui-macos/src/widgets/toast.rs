@@ -9,6 +9,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 use perry_ui::toast::{self, FADE};
 use perry_ui_apple::queue::later_on_main;
+use perry_ui_apple::widgets::text::ALIGN_CENTER;
 use perry_ui_apple::widgets::toast::{center, run};
 
 const SIZE: CGSize = CGSize::new(320.0, 56.0);
@@ -79,7 +80,7 @@ fn present(message: &str) -> bool {
 
         let label = NSTextField::labelWithString(&NSString::from_str(message), mtm);
         let _: () = msg_send![&*label, setTextColor: &*NSColor::whiteColor()];
-        let _: () = msg_send![&*label, setAlignment: 1isize]; // NSTextAlignmentCenter
+        let _: () = msg_send![&*label, setAlignment: ALIGN_CENTER];
         let font: Retained<AnyObject> = msg_send![class!(NSFont), systemFontOfSize: 14.0f64];
         let _: () = msg_send![&*label, setFont: &*font];
         let _: () = msg_send![&*label, setMaximumNumberOfLines: 2isize];

@@ -17,6 +17,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSView;
 use objc2_foundation::{MainThreadMarker, NSString};
 use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui_apple::widgets::text::ALIGN_CENTER;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -156,7 +157,7 @@ pub fn add_item(bar_handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
         let ns_label = NSString::from_str(&label);
         let label_view: Retained<AnyObject> = msg_send![tf_cls, labelWithString: &*ns_label];
         let _: () = msg_send![&*label_view, setTranslatesAutoresizingMaskIntoConstraints: false];
-        let _: () = msg_send![&*label_view, setAlignment: 2i64]; // NSTextAlignmentCenter
+        let _: () = msg_send![&*label_view, setAlignment: ALIGN_CENTER];
         let font_cls = AnyClass::get(c"NSFont").unwrap();
         let font: Retained<AnyObject> = msg_send![font_cls, systemFontOfSize: 10.0f64];
         let _: () = msg_send![&*label_view, setFont: &*font];
@@ -244,7 +245,7 @@ pub fn set_badge(bar_handle: i64, index: i64, badge_ptr: *const u8) {
             let ns_badge = NSString::from_str(&badge_str);
             let badge: Retained<AnyObject> = msg_send![tf_cls, labelWithString: &*ns_badge];
             let _: () = msg_send![&*badge, setTranslatesAutoresizingMaskIntoConstraints: false];
-            let _: () = msg_send![&*badge, setAlignment: 2i64]; // center
+            let _: () = msg_send![&*badge, setAlignment: ALIGN_CENTER];
             let _: () = msg_send![&*badge, setBordered: false];
             let _: () = msg_send![&*badge, setDrawsBackground: true];
 

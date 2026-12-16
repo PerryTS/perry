@@ -67,5 +67,10 @@ mod tests {
         assert_eq!(get_selected(picker), 2, "there is no such item");
         set_selected(picker, -1);
         assert_eq!((get_selected(picker), get_selected(i64::MAX)), (-1, -1));
+
+        let spacer = crate::widgets::spacer::create();
+        add_item(spacer, std::ptr::null());
+        set_selected(spacer, -1);
+        assert_eq!(get_selected(spacer), -1, "another widget is not a picker");
     }
 }

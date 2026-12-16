@@ -28,8 +28,8 @@
 
 use crate::wide::to_wide;
 use perry_ui::callback::Callback;
-use perry_ui::js;
-use std::cell::{Cell, RefCell};
+use perry_ui::{js, webview};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -81,10 +81,6 @@ struct WebViewState {
     host_hwnd: HWND,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
-    on_should_navigate: Option<Callback>,
-    on_loaded: Option<Callback>,
-    on_error: Option<Callback>,
-    allowed_domains: Vec<String>,
     user_data_dir: Option<PathBuf>,
     /// Pending URL captured by `create()`'s url arg — applied once the
     /// controller resolves.
@@ -175,10 +171,6 @@ pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral_hint: f64) 
                 host_hwnd: host,
                 controller: None,
                 webview: None,
-                on_should_navigate: None,
-                on_loaded: None,
-                on_error: None,
-                allowed_domains: Vec::new(),
                 user_data_dir: Some(user_data_dir.clone()),
                 pending_url: if url.is_empty() {
                     None
@@ -367,23 +359,7 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
             s
         };
 
-        let (on_should, allowed) = WEBVIEW_STATES.with(|s| {
-            s.borrow()
-                .get(&handle)
-                .map(|st| (st.on_should_navigate.clone(), st.allowed_domains.clone()))
-                .unwrap_or_default()
-        });
-
-        // Allowlist gate first.
-        if !perry_ui::webview_navigation::navigation_allowed(&url, &allowed) {
-            unsafe {
-                let _ = args.SetCancel(true);
-            }
-            return Ok(());
-        }
-
-        let answer = on_should.and_then(|callback| callback.call_with(|| [js::string(&url)]));
-        if !js::accepts(answer) {
+        if !webview::allows(handle, &url) {
             unsafe {
                 let _ = args.SetCancel(true);
             }
@@ -394,7 +370,7 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
 
     // NavigationCompleted — onLoaded on success, onError on failure.
     let nav_completed = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
-        let webview = match sender {
+        let sender = match sender {
             Some(s) => s,
             None => return Ok(()),
         };
@@ -410,18 +386,14 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
         if success {
             let url = unsafe {
                 let mut uri = PWSTR::null();
-                let _ = webview.Source(&mut uri);
+                let _ = sender.Source(&mut uri);
                 let s = pcwstr_to_string(uri);
                 if !uri.0.is_null() {
                     CoTaskMemFree(Some(uri.0 as *const _));
                 }
                 s
             };
-            let on_loaded =
-                WEBVIEW_STATES.with_borrow(|s| s.get(&handle).and_then(|st| st.on_loaded.clone()));
-            if let Some(on_loaded) = on_loaded {
-                on_loaded.call(|| js::string(&url));
-            }
+            webview::loaded(handle, &url);
         } else {
             // Pull the error code.
             let status = unsafe {
@@ -429,12 +401,8 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
                 let _ = args.WebErrorStatus(&mut st);
                 st.0 as i64
             };
-            let on_error =
-                WEBVIEW_STATES.with_borrow(|s| s.get(&handle).and_then(|st| st.on_error.clone()));
-            if let Some(on_error) = on_error {
-                let message = format!("WebView2 error status {status}");
-                on_error.call_with(|| [status as f64, js::string(&message)]);
-            }
+            let message = format!("WebView2 error status {status}");
+            webview::failed(handle, status as f64, &message);
         }
         Ok(())
     }));
@@ -653,46 +621,12 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
     });
 }
 
-/// Replace the hosts the page may visit with a JS array of strings.
-pub fn set_allowed_domains(handle: i64, domains: i64) {
-    let domains = perry_ui::js::read_strings(domains);
-    WEBVIEW_STATES.with(|states| {
-        if let Some(state) = states.borrow_mut().get_mut(&handle) {
-            state.allowed_domains = domains;
-        }
-    });
-}
-
 pub fn set_ephemeral(_handle: i64, _ephemeral: i64) {
     // WebView2's userDataFolder is set at env-creation time and can't be
     // changed mid-flight. We default to ephemeral (a per-handle temp dir)
     // in `create()`. To opt out, the user would need a "deferred
     // initialization" entry point we haven't added yet — track as a
     // follow-up if a real use case lands.
-}
-
-pub fn set_on_should_navigate(handle: i64, closure: f64) {
-    WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.on_should_navigate = Some(Callback::new(closure));
-        }
-    });
-}
-
-pub fn set_on_loaded(handle: i64, closure: f64) {
-    WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.on_loaded = Some(Callback::new(closure));
-        }
-    });
-}
-
-pub fn set_on_error(handle: i64, closure: f64) {
-    WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.on_error = Some(Callback::new(closure));
-        }
-    });
 }
 
 // -----------------------------------------------------------------------------

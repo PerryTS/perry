@@ -5,7 +5,11 @@ use crate::{app, widgets};
 /// Add a child widget at a specific index.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
-    widgets::add_child_at(parent_handle, child_handle, index as i64);
+    widgets::add_child_at(
+        perry_ui::navigation::host(parent_handle),
+        child_handle,
+        index as i64,
+    );
     app::request_layout();
 }
 

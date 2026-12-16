@@ -216,14 +216,8 @@ unsafe fn draw_title(title: &str, rect: CGRect) {
     let font_class = class!(UIFont);
     let font: Retained<AnyObject> = msg_send![font_class, systemFontOfSize: 14.0f64];
 
-    // NSTextAlignmentCenter is 2 only in the Intel macOS ABI.
-    let center: isize = if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        2
-    } else {
-        1
-    };
     let paragraph: Retained<AnyObject> = msg_send![class!(NSMutableParagraphStyle), new];
-    let _: () = msg_send![&*paragraph, setAlignment: center];
+    let _: () = msg_send![&*paragraph, setAlignment: super::text::ALIGN_CENTER];
 
     let attributes: Retained<AnyObject> = msg_send![class!(NSMutableDictionary), new];
     for (key, value) in [

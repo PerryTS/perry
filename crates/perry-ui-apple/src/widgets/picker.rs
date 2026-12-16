@@ -1,14 +1,15 @@
 //! The items of a `Picker`: an `NSPopUpButton` or a `UISegmentedControl`.
 
 use super::{get_widget, NativeView};
-use objc2::msg_send;
+use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 
 /// The first item becomes the selected one.
 pub fn add_item(handle: i64, title_ptr: *const u8) {
     let title = NSString::from_str(&unsafe { perry_ffi::copy_string_from_raw(title_ptr) });
-    let Some(picker) = get_widget(handle) else {
+    let Some(picker) = picker(handle) else {
         return;
     };
     let index = count(&picker);
@@ -16,8 +17,8 @@ pub fn add_item(handle: i64, title_ptr: *const u8) {
         #[cfg(target_os = "macos")]
         {
             // `addItemWithTitle:` of the button removes an item that has the same title.
-            let menu: objc2::rc::Retained<AnyObject> = msg_send![&*picker, menu];
-            let _: objc2::rc::Retained<AnyObject> = msg_send![
+            let menu: Retained<AnyObject> = msg_send![&*picker, menu];
+            let _: Retained<AnyObject> = msg_send![
                 &*menu,
                 addItemWithTitle: &*title,
                 action: None::<objc2::runtime::Sel>,
@@ -39,7 +40,7 @@ pub fn add_item(handle: i64, title_ptr: *const u8) {
 
 /// -1 selects nothing. An index without an item changes nothing.
 pub fn set_selected(handle: i64, index: i64) {
-    if let Some(picker) = get_widget(handle) {
+    if let Some(picker) = picker(handle) {
         if (-1..count(&picker) as i64).contains(&index) {
             select(&picker, index as isize);
         }
@@ -48,7 +49,16 @@ pub fn set_selected(handle: i64, index: i64) {
 
 /// -1 when nothing is selected.
 pub fn get_selected(handle: i64) -> i64 {
-    get_widget(handle).map_or(-1, |picker| selected(&picker) as i64)
+    picker(handle).map_or(-1, |picker| selected(&picker) as i64)
+}
+
+/// None for a widget of another kind, which would not know the selectors of a picker.
+fn picker(handle: i64) -> Option<Retained<NativeView>> {
+    #[cfg(target_os = "macos")]
+    let class = class!(NSPopUpButton);
+    #[cfg(not(target_os = "macos"))]
+    let class = class!(UISegmentedControl);
+    get_widget(handle).filter(|view| unsafe { msg_send![&**view, isKindOfClass: class] })
 }
 
 pub fn selected(picker: &AnyObject) -> isize {
