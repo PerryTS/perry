@@ -3,18 +3,24 @@
 //! They keep no registry: a handle belongs to the backend's own, which also
 //! ends the life of its view.
 
+pub mod accessibility;
 pub mod attributed_text;
 pub mod canvas;
 pub mod chart;
+pub mod click;
 #[cfg(not(target_os = "tvos"))]
 pub mod date;
 mod exports;
 mod font;
+pub mod gradient;
 pub mod graphics;
+pub mod host_view;
 pub mod layer;
 pub mod map_view;
 #[cfg(not(target_os = "tvos"))]
 pub mod pdf_view;
+#[cfg(not(target_os = "visionos"))]
+pub mod picker;
 #[cfg(not(target_os = "tvos"))]
 pub mod qrcode;
 #[cfg(not(target_os = "tvos"))]
@@ -22,6 +28,7 @@ pub mod rich_text;
 pub mod size;
 pub mod text;
 pub mod toast;
+pub mod view;
 #[cfg(not(target_os = "tvos"))]
 pub mod webview;
 

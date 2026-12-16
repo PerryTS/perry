@@ -10,7 +10,7 @@ mod recording;
 mod state;
 
 pub use chart::Chart;
-pub use command::{Area, Color, DrawCommand};
+pub use command::{centered_start, Area, Color, DrawCommand};
 pub use recording::Recording;
 pub use state::DrawState;
 

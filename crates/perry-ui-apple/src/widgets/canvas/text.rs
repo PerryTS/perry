@@ -7,6 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
+use perry_ui::canvas::centered_start;
 use perry_ui::canvas::font::CanvasFont;
 
 /// Draws `text` into the current graphics context. Its baseline starts at `origin`, or has its
@@ -28,7 +29,7 @@ pub(super) unsafe fn draw(
     let text = NSString::from_str(text);
     if centered {
         let size: CGSize = msg_send![&*text, sizeWithAttributes: &*attributes];
-        origin.x -= size.width / 2.0;
+        origin.x = centered_start(origin.x, size.width);
     }
     // Without NSStringDrawingUsesLineFragmentOrigin the rect's origin is the baseline.
     let _: () = msg_send![

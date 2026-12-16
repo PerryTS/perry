@@ -1,7 +1,5 @@
-pub mod adbanner;
 pub mod alert;
 pub mod attributed_text;
-pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
 pub mod combobox;
@@ -40,13 +38,17 @@ pub mod vstack;
 pub mod zstack;
 
 pub use perry_ui_apple::widgets::{
+    click::{set_on_click, set_on_double_click},
     date::calendar,
     layer::{set_border_width, set_corner_radius, set_shadow},
     qrcode, rich_text,
     size::set_height,
+    view::{set_hugging_priority, set_opacity},
 };
-use perry_ui_apple::widgets::{layer, size};
+use perry_ui_apple::widgets::{gradient, layer, size, view};
 
+#[cfg(test)]
+mod host_view_tests;
 #[cfg(test)]
 mod lifetime_tests;
 #[cfg(test)]
@@ -59,12 +61,10 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::{NSControlSize, NSStackView, NSStackViewGravity, NSView};
-use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
 use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use perry_ui::ControlSize;
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 use std::cell::RefCell;
 
 thread_local! {
@@ -121,20 +121,12 @@ pub(crate) fn read_value(handle: i64) -> Option<String> {
 /// Every widget, for Geisterhand.
 pub(crate) fn frames() -> Vec<Frame> {
     WIDGETS.with_borrow(|widgets| {
-        let frame = |(handle, view): (i64, &Retained<NSView>)| {
-            let view = &max_width::content(view.clone());
-            let hidden: bool = unsafe { msg_send![&**view, isHidden] };
-            let frame: CGRect = unsafe { msg_send![&**view, frame] };
-            Frame {
-                handle,
-                visible: !hidden,
-                x: frame.origin.x,
-                y: frame.origin.y,
-                width: frame.size.width,
-                height: frame.size.height,
-            }
-        };
-        widgets.iter().map(frame).collect()
+        widgets
+            .iter()
+            .map(|(handle, widget)| {
+                view::geisterhand_frame(handle, &max_width::content(widget.clone()))
+            })
+            .collect()
     })
 }
 
@@ -225,10 +217,7 @@ pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
     let Some(view) = accessibility::target(handle) else {
         return;
     };
-    let label = objc2_foundation::NSString::from_str(&text);
-    unsafe {
-        let _: () = objc2::msg_send![&*view, setAccessibilityLabel: &*label];
-    }
+    perry_ui_apple::widgets::accessibility::set_label(&view, &text);
 }
 
 /// Set the hidden state of a widget.
@@ -540,7 +529,8 @@ fn apply_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     }
 }
 
-/// Set a linear gradient background on any widget via CAGradientLayer.
+/// Below 0.5 the gradient runs from top to bottom, otherwise from left to right.
+#[allow(clippy::too_many_arguments)]
 pub fn set_background_gradient(
     handle: i64,
     r1: f64,
@@ -553,84 +543,7 @@ pub fn set_background_gradient(
     a2: f64,
     direction: f64,
 ) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setWantsLayer: true];
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if layer.is_null() {
-                return;
-            }
-
-            // Remove any existing gradient sublayer (tagged by name "PerryGradient")
-            let sublayers: *mut AnyObject = objc2::msg_send![layer, sublayers];
-            if !sublayers.is_null() {
-                let count: usize = objc2::msg_send![sublayers, count];
-                // Iterate backwards to safely remove
-                let mut i = count;
-                while i > 0 {
-                    i -= 1;
-                    let sub: *mut AnyObject = objc2::msg_send![sublayers, objectAtIndex: i];
-                    let name: *mut AnyObject = objc2::msg_send![sub, name];
-                    if !name.is_null() {
-                        let is_ours: bool = objc2::msg_send![name, isEqualToString:
-                            &*objc2_foundation::NSString::from_str("PerryGradient")];
-                        if is_ours {
-                            let _: () = objc2::msg_send![sub, removeFromSuperlayer];
-                        }
-                    }
-                }
-            }
-
-            // Create CAGradientLayer
-            let gradient_cls =
-                AnyClass::get(c"CAGradientLayer").expect("CAGradientLayer class not found");
-            let gradient: *mut AnyObject = objc2::msg_send![gradient_cls, layer];
-
-            // Set name for later removal
-            let name = objc2_foundation::NSString::from_str("PerryGradient");
-            let _: () = objc2::msg_send![gradient, setName: &*name];
-
-            // Set frame to match layer bounds
-            let bounds: objc2_core_foundation::CGRect = objc2::msg_send![layer, bounds];
-            let _: () = objc2::msg_send![gradient, setFrame: bounds];
-
-            // Create colors array
-            let color1 = srgb::CgColor::new([r1, g1, b1, a1]);
-            let color2 = srgb::CgColor::new([r2, g2, b2, a2]);
-
-            // Wrap in NSArray via obj-c id
-            let colors: Retained<AnyObject> = {
-                let arr_cls = AnyClass::get(c"NSMutableArray").unwrap();
-                let arr: *mut AnyObject = objc2::msg_send![arr_cls, arrayWithCapacity: 2usize];
-                let _: () = objc2::msg_send![arr, addObject: color1.as_ptr() as *mut AnyObject];
-                let _: () = objc2::msg_send![arr, addObject: color2.as_ptr() as *mut AnyObject];
-                Retained::retain(arr).unwrap()
-            };
-
-            let _: () = objc2::msg_send![gradient, setColors: &*colors];
-            // Set direction
-            if direction < 0.5 {
-                // Vertical: top to bottom
-                let start = objc2_core_foundation::CGPoint::new(0.5, 0.0);
-                let end = objc2_core_foundation::CGPoint::new(0.5, 1.0);
-                let _: () = objc2::msg_send![gradient, setStartPoint: start];
-                let _: () = objc2::msg_send![gradient, setEndPoint: end];
-            } else {
-                // Horizontal: left to right
-                let start = objc2_core_foundation::CGPoint::new(0.0, 0.5);
-                let end = objc2_core_foundation::CGPoint::new(1.0, 0.5);
-                let _: () = objc2::msg_send![gradient, setStartPoint: start];
-                let _: () = objc2::msg_send![gradient, setEndPoint: end];
-            }
-
-            // Insert at index 0 (behind other sublayers)
-            let _: () = objc2::msg_send![layer, insertSublayer: gradient, atIndex: 0u32];
-
-            // Auto-resize gradient with the layer
-            let mask: u32 = (1 << 1) | (1 << 4); // kCALayerWidthSizable | kCALayerHeightSizable
-            let _: () = objc2::msg_send![gradient, setAutoresizingMask: mask];
-        }
-    }
+    gradient::set_background(handle, [r1, g1, b1, a1], [r2, g2, b2, a2], direction);
 }
 
 /// Set the border color on any widget via its layer.
@@ -646,36 +559,10 @@ pub fn set_edge_insets(handle: i64, top: f64, left: f64, bottom: f64, right: f64
     }
 }
 
-/// Set the view's alpha (opacity) in [0.0, 1.0].
-pub fn set_opacity(handle: i64, alpha: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setAlphaValue: alpha];
-        }
-    }
-}
-
 /// Set a fixed width, which replaces the maximum one.
 pub fn set_width(handle: i64, width: f64) {
     max_width::clear_cap(handle);
     size::set_width(handle, width);
-}
-
-/// Set the content hugging priority for horizontal orientation.
-/// Low values (1-250) mean the view is willing to stretch.
-/// High values (750-1000) mean the view resists stretching.
-pub fn set_hugging_priority(handle: i64, priority: f64) {
-    if let Some(view) = get_widget(handle) {
-        use objc2_app_kit::NSLayoutConstraintOrientation;
-        view.setContentHuggingPriority_forOrientation(
-            priority as f32,
-            NSLayoutConstraintOrientation::Horizontal,
-        );
-        view.setContentHuggingPriority_forOrientation(
-            priority as f32,
-            NSLayoutConstraintOrientation::Vertical,
-        );
-    }
 }
 
 /// Pin a child view's width to match its containing NSStackView.
@@ -775,12 +662,10 @@ pub fn match_parent_width(child_handle: i64) {
 // Cross-cutting: Enabled, Hover, DoubleClick, Animations, Tooltip, ControlSize
 // =============================================================================
 
-/// Set the enabled state of any NSControl-based widget.
+/// A Toggle and a TextArea are containers, so the state goes on the control inside.
 pub fn set_enabled(handle: i64, enabled: bool) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setEnabled: enabled];
-        }
+    if let Some(control) = accessibility::target(handle) {
+        view::set_enabled(&control, enabled);
     }
 }
 
@@ -856,43 +741,4 @@ pub fn set_on_hover(handle: i64, callback: f64) {
     );
 
     crate::pointer::set_on_hover(handle, callback);
-}
-
-/// Set a double-click handler for a widget.
-pub fn set_on_double_click(handle: i64, callback: f64) {
-    set_on_clicks(handle, 2, "onDoubleClick", callback);
-    geisterhand::register(
-        handle,
-        Widget::Button,
-        Event::DoubleClick,
-        callback,
-        std::ptr::null(),
-    );
-}
-
-/// Set a single-click handler for any widget.
-pub fn set_on_click(handle: i64, callback: f64) {
-    set_on_clicks(handle, 1, "onClick", callback);
-    geisterhand::register(
-        handle,
-        Widget::Button,
-        Event::Click,
-        callback,
-        std::ptr::null(),
-    );
-}
-
-/// Call `callback` each time the user clicks the widget `count` times in a row.
-fn set_on_clicks(handle: i64, count: isize, label: &'static str, callback: f64) {
-    let Some(view) = get_widget(handle) else {
-        return;
-    };
-    let callback = HeldCallback::new(callback);
-    unsafe {
-        let recognizer: Retained<AnyObject> =
-            objc2::msg_send![objc2::class!(NSClickGestureRecognizer), new];
-        let _: () = objc2::msg_send![&*recognizer, setNumberOfClicksRequired: count];
-        on_action(&recognizer, move |_| callback.call(label, None));
-        let _: () = objc2::msg_send![&*view, addGestureRecognizer: &*recognizer];
-    }
 }

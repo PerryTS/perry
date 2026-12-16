@@ -1101,8 +1101,8 @@ export function datePickerGetSelectedDate(widget: Widget): string;
 
 // ---------------------------------------------------------------------------
 // Chart widget (issue #474): line, bar or pie.
-// `kind` is 0=line, 1=bar, 2=pie. It draws one series and an optional title; the labels of the
-// points are not drawn. watchOS has no charts.
+// `kind` is 0=line, 1=bar, 2=pie. It draws one series and an optional title. Only Android draws
+// the labels of the points. watchOS has no charts.
 // ---------------------------------------------------------------------------
 
 export function Chart(kind: number, width: number, height: number): Widget;

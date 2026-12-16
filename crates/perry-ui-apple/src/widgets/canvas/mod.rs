@@ -10,20 +10,15 @@ pub use image::load as load_image;
 use super::{graphics, size, NativeView};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
-use objc2_core_foundation::{CGRect, CGSize};
+use objc2_core_foundation::CGRect;
 use objc2_foundation::MainThreadMarker;
 use perry_ui::canvas::Recording;
 use std::cell::RefCell;
 
-pub struct Canvas {
-    size: CGSize,
-    recording: RefCell<Recording>,
-}
-
 define_class!(
     #[unsafe(super(NativeView))]
     #[name = "PerryCanvasView"]
-    #[ivars = Canvas]
+    #[ivars = RefCell<Recording>]
     pub struct PerryCanvasView;
 
     impl PerryCanvasView {
@@ -35,14 +30,13 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: CGRect) {
-            let canvas = self.ivars();
             unsafe {
                 let ctx = graphics::current_context();
                 if !ctx.is_null() {
                     let bounds = self.bounds().size;
-                    let mut recording = canvas.recording.borrow_mut();
+                    let mut recording = self.ivars().borrow_mut();
                     let frame = recording.next_frame((bounds.width, bounds.height));
-                    draw::draw(ctx, frame, canvas.size);
+                    draw::draw(ctx, frame, bounds);
                 }
             }
         }
@@ -53,11 +47,10 @@ define_class!(
 pub fn create(width: f64, height: f64) -> i64 {
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     let frame = super::frame(width, height);
-    let this = PerryCanvasView::alloc(mtm).set_ivars(Canvas {
-        size: frame.size,
-        recording: RefCell::default(),
-    });
+    let this = PerryCanvasView::alloc(mtm).set_ivars(RefCell::default());
     let view: Retained<PerryCanvasView> = unsafe { msg_send![super(this), initWithFrame: frame] };
+    // What lies outside is not drawn, as on HTML canvas. AppKit does not cut it by itself.
+    let _: () = unsafe { msg_send![&*view, setClipsToBounds: true] };
     #[cfg(not(target_os = "macos"))]
     {
         view.setOpaque(false);
@@ -79,7 +72,7 @@ pub fn update(handle: i64, change: impl FnOnce(&mut Recording) -> bool) {
     let Some(canvas) = view.downcast_ref::<PerryCanvasView>() else {
         return;
     };
-    if change(&mut canvas.ivars().recording.borrow_mut()) {
+    if change(&mut canvas.ivars().borrow_mut()) {
         graphics::redraw(canvas);
     }
 }

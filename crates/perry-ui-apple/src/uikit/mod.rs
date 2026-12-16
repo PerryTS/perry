@@ -5,11 +5,8 @@
 //! exports a stub for it.
 
 pub mod accessibility;
-#[cfg(not(target_os = "tvos"))]
-pub mod adbanner;
 pub mod alert;
 pub mod attributed_text;
-pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
 #[cfg(not(target_os = "tvos"))]
@@ -52,26 +49,25 @@ pub mod wheel_picker;
 pub mod window;
 pub mod zstack;
 
+pub use crate::widgets::{
+    click::{set_on_click, set_on_double_click},
+    layer::{set_border_width, set_corner_radius, set_shadow},
+    size::{set_height, set_width},
+    view::{set_hugging_priority, set_opacity},
+};
 #[cfg(not(target_os = "tvos"))]
 pub use crate::widgets::{
     date::{calendar, field as date_picker},
     qrcode, rich_text,
 };
-use crate::widgets::{graphics::CgColor, layer, size};
-pub use crate::widgets::{
-    layer::{set_border_width, set_corner_radius, set_shadow},
-    size::{set_height, set_width},
-};
+use crate::widgets::{gradient, layer, size, view};
 
-use crate::callbacks::action::on_gesture;
-use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIStackView, UIView};
-use perry_ui::geisterhand::{self, Event, Frame, Widget};
+use perry_ui::geisterhand::Frame;
 use std::cell::RefCell;
 
 thread_local! {
@@ -122,19 +118,10 @@ pub(crate) fn read_value(handle: i64) -> Option<String> {
 /// Every widget, for Geisterhand.
 pub(crate) fn frames() -> Vec<Frame> {
     WIDGETS.with_borrow(|widgets| {
-        let frame = |(handle, view): (i64, &Retained<UIView>)| {
-            let hidden: bool = unsafe { objc2::msg_send![&**view, isHidden] };
-            let frame: CGRect = unsafe { objc2::msg_send![&**view, frame] };
-            Frame {
-                handle,
-                visible: !hidden,
-                x: frame.origin.x,
-                y: frame.origin.y,
-                width: frame.size.width,
-                height: frame.size.height,
-            }
-        };
-        widgets.iter().map(frame).collect()
+        widgets
+            .iter()
+            .map(|(handle, widget)| view::geisterhand_frame(handle, widget))
+            .collect()
     })
 }
 
@@ -162,9 +149,8 @@ pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
     let Some(view) = accessibility::target(handle) else {
         return;
     };
-    let label = objc2_foundation::NSString::from_str(&text);
+    crate::widgets::accessibility::set_label(&view, &text);
     unsafe {
-        let _: () = objc2::msg_send![&*view, setAccessibilityLabel: &*label];
         let image_view = objc2::runtime::AnyClass::get(c"UIImageView").unwrap();
         if objc2::msg_send![&*view, isKindOfClass: image_view] {
             let _: () = objc2::msg_send![&*view, setIsAccessibilityElement: true];
@@ -194,7 +180,7 @@ pub fn clear_children(handle: i64) {
     };
     for view in children.iter() {
         // The background of a gradient is not a child.
-        if view.isKindOfClass(gradient_bg_class()) {
+        if view.downcast_ref::<gradient::GradientView>().is_some() {
             continue;
         }
         if let Some(stack) = stack {
@@ -270,15 +256,6 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     layer::set_border_color(handle, [r, g, b, a]);
 }
 
-/// Set the opacity of a widget.
-pub fn set_opacity(handle: i64, alpha: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setAlpha: alpha];
-        }
-    }
-}
-
 /// Set the inner padding of a widget.
 pub fn set_edge_insets(handle: i64, top: f64, left: f64, bottom: f64, right: f64) {
     if let Some(view) = get_widget(handle) {
@@ -352,72 +329,8 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     }
 }
 
-/// Register a dynamic UIView subclass whose `layoutSubviews` keeps all sublayers
-/// sized to the view's layer bounds. Created once via ObjC runtime.
-fn gradient_bg_class() -> &'static AnyClass {
-    use std::sync::Once;
-    static REGISTER: Once = Once::new();
-    REGISTER.call_once(|| {
-        unsafe {
-            unsafe extern "C" {
-                fn objc_allocateClassPair(
-                    superclass: *const AnyClass,
-                    name: *const std::ffi::c_char,
-                    extra: usize,
-                ) -> *mut AnyClass;
-                fn objc_registerClassPair(cls: *mut AnyClass);
-                fn class_addMethod(
-                    cls: *mut AnyClass,
-                    sel: objc2::runtime::Sel,
-                    imp: *const std::ffi::c_void,
-                    types: *const std::ffi::c_char,
-                ) -> bool;
-            }
-            let superclass = AnyClass::get(c"UIView").unwrap();
-            let cls = objc_allocateClassPair(superclass, c"PerryGradientBGView".as_ptr(), 0);
-            assert!(
-                !cls.is_null(),
-                "Failed to allocate PerryGradientBGView class"
-            );
-
-            // Override layoutSubviews to resize all sublayers to layer.bounds
-            extern "C" fn layout_subviews(this: &AnyObject, _cmd: objc2::runtime::Sel) {
-                unsafe {
-                    // Call [super layoutSubviews]
-                    let sup = AnyClass::get(c"UIView").unwrap();
-                    let _: () = objc2::msg_send![super(this, sup), layoutSubviews];
-                    // Resize all sublayers to match layer bounds
-                    let layer: *mut AnyObject = objc2::msg_send![this, layer];
-                    if layer.is_null() {
-                        return;
-                    }
-                    let bounds: objc2_core_foundation::CGRect = objc2::msg_send![layer, bounds];
-                    let sublayers: *mut AnyObject = objc2::msg_send![layer, sublayers];
-                    if !sublayers.is_null() {
-                        let count: usize = objc2::msg_send![sublayers, count];
-                        for i in 0..count {
-                            let sub: *mut AnyObject = objc2::msg_send![sublayers, objectAtIndex: i];
-                            let _: () = objc2::msg_send![sub, setFrame: bounds];
-                        }
-                    }
-                }
-            }
-            class_addMethod(
-                cls,
-                objc2::sel!(layoutSubviews),
-                layout_subviews as *const std::ffi::c_void,
-                c"v@:".as_ptr(),
-            );
-            objc_registerClassPair(cls);
-        }
-    });
-    AnyClass::get(c"PerryGradientBGView").unwrap()
-}
-
-/// Set a linear gradient background on any widget.
-/// Uses a background UIView subclass (with layoutSubviews override) pinned via Auto Layout.
-/// This ensures the CAGradientLayer always matches the view bounds, even when the
-/// parent starts at zero size (common during init before Auto Layout resolves).
+/// Below 0.5 the gradient runs from top to bottom, otherwise from left to right.
+#[allow(clippy::too_many_arguments)]
 pub fn set_background_gradient(
     handle: i64,
     r1: f64,
@@ -430,91 +343,7 @@ pub fn set_background_gradient(
     a2: f64,
     direction: f64,
 ) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            // Remove any existing gradient background view (tagged 9999)
-            let subviews: Retained<AnyObject> = objc2::msg_send![&*view, subviews];
-            let count: usize = objc2::msg_send![&*subviews, count];
-            let mut i = count;
-            while i > 0 {
-                i -= 1;
-                let sub: *mut AnyObject = objc2::msg_send![&*subviews, objectAtIndex: i];
-                let tag: isize = objc2::msg_send![sub, tag];
-                if tag == 9999 {
-                    let _: () = objc2::msg_send![sub, removeFromSuperview];
-                }
-            }
-
-            // Create PerryGradientBGView (overrides layoutSubviews to resize sublayers)
-            let bg_cls = gradient_bg_class();
-            let bg_view: *mut AnyObject = objc2::msg_send![bg_cls, new];
-            let _: () = objc2::msg_send![bg_view, setTag: 9999isize];
-            let _: () =
-                objc2::msg_send![bg_view, setTranslatesAutoresizingMaskIntoConstraints: false];
-            let _: () = objc2::msg_send![bg_view, setUserInteractionEnabled: false];
-
-            // Insert as subview at index 0 (behind arranged subviews / content)
-            let _: () = objc2::msg_send![&*view, insertSubview: bg_view, atIndex: 0isize];
-
-            // Pin bg_view to parent edges via Auto Layout
-            let bg_leading: *mut AnyObject = objc2::msg_send![bg_view, leadingAnchor];
-            let bg_trailing: *mut AnyObject = objc2::msg_send![bg_view, trailingAnchor];
-            let bg_top: *mut AnyObject = objc2::msg_send![bg_view, topAnchor];
-            let bg_bottom: *mut AnyObject = objc2::msg_send![bg_view, bottomAnchor];
-
-            let p_leading: *mut AnyObject = objc2::msg_send![&*view, leadingAnchor];
-            let p_trailing: *mut AnyObject = objc2::msg_send![&*view, trailingAnchor];
-            let p_top: *mut AnyObject = objc2::msg_send![&*view, topAnchor];
-            let p_bottom: *mut AnyObject = objc2::msg_send![&*view, bottomAnchor];
-
-            let c1: *mut AnyObject =
-                objc2::msg_send![bg_leading, constraintEqualToAnchor: p_leading];
-            let c2: *mut AnyObject =
-                objc2::msg_send![bg_trailing, constraintEqualToAnchor: p_trailing];
-            let c3: *mut AnyObject = objc2::msg_send![bg_top, constraintEqualToAnchor: p_top];
-            let c4: *mut AnyObject = objc2::msg_send![bg_bottom, constraintEqualToAnchor: p_bottom];
-
-            let _: () = objc2::msg_send![c1, setActive: true];
-            let _: () = objc2::msg_send![c2, setActive: true];
-            let _: () = objc2::msg_send![c3, setActive: true];
-            let _: () = objc2::msg_send![c4, setActive: true];
-
-            // Create CAGradientLayer on the background view
-            let bg_layer: *mut AnyObject = objc2::msg_send![bg_view, layer];
-            let gradient_cls =
-                AnyClass::get(c"CAGradientLayer").expect("CAGradientLayer class not found");
-            let gradient: *mut AnyObject = objc2::msg_send![gradient_cls, layer];
-
-            // Create colors
-            let color1 = CgColor::new([r1, g1, b1, a1]);
-            let color2 = CgColor::new([r2, g2, b2, a2]);
-
-            let colors: Retained<AnyObject> = {
-                let arr_cls = AnyClass::get(c"NSMutableArray").unwrap();
-                let arr: *mut AnyObject = objc2::msg_send![arr_cls, arrayWithCapacity: 2usize];
-                let _: () = objc2::msg_send![arr, addObject: color1.as_ptr() as *mut AnyObject];
-                let _: () = objc2::msg_send![arr, addObject: color2.as_ptr() as *mut AnyObject];
-                Retained::retain(arr).unwrap()
-            };
-            let _: () = objc2::msg_send![gradient, setColors: &*colors];
-
-            // Set direction
-            if direction < 0.5 {
-                let start = objc2_core_foundation::CGPoint::new(0.5, 0.0);
-                let end = objc2_core_foundation::CGPoint::new(0.5, 1.0);
-                let _: () = objc2::msg_send![gradient, setStartPoint: start];
-                let _: () = objc2::msg_send![gradient, setEndPoint: end];
-            } else {
-                let start = objc2_core_foundation::CGPoint::new(0.0, 0.5);
-                let end = objc2_core_foundation::CGPoint::new(1.0, 0.5);
-                let _: () = objc2::msg_send![gradient, setStartPoint: start];
-                let _: () = objc2::msg_send![gradient, setEndPoint: end];
-            }
-
-            // Add gradient to the background view's layer
-            let _: () = objc2::msg_send![bg_layer, addSublayer: gradient];
-        }
-    }
+    gradient::set_background(handle, [r1, g1, b1, a1], [r2, g2, b2, a2], direction);
 }
 
 /// Remove a child view from a parent view.
@@ -640,28 +469,14 @@ pub fn set_alignment(handle: i64, alignment: i64) {
     }
 }
 
-/// Set the content hugging priority for both axes.
-pub fn set_hugging_priority(handle: i64, priority: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let p = priority as f32;
-            // UILayoutConstraintAxis: 0 = Horizontal, 1 = Vertical
-            let _: () = objc2::msg_send![&*view, setContentHuggingPriority: p, forAxis: 0isize];
-            let _: () = objc2::msg_send![&*view, setContentHuggingPriority: p, forAxis: 1isize];
-        }
-    }
-}
-
 // =============================================================================
 // Cross-cutting: Enabled, Hover, DoubleClick, Animations, Tooltip, ControlSize
 // =============================================================================
 
-/// Set the enabled state of any UIControl-based widget.
+/// A Toggle is a container, so the state goes on the control inside.
 pub fn set_enabled(handle: i64, enabled: bool) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setEnabled: enabled];
-        }
+    if let Some(control) = accessibility::target(handle) {
+        view::set_enabled(&control, enabled);
     }
 }
 
@@ -706,45 +521,3 @@ pub fn animate_position(handle: i64, dx: f64, dy: f64, duration_secs: f64) {
 
 /// Set on-hover (no-op on iOS).
 pub fn set_on_hover(_handle: i64, _callback: f64) {}
-
-/// Set a single-tap handler for any widget.
-pub fn set_on_click(handle: i64, callback: f64) {
-    set_on_taps(handle, 1, "onClick", callback);
-    geisterhand::register(
-        handle,
-        Widget::Button,
-        Event::Click,
-        callback,
-        std::ptr::null(),
-    );
-}
-
-/// Set a double-tap handler.
-pub fn set_on_double_click(handle: i64, callback: f64) {
-    set_on_taps(handle, 2, "onDoubleClick", callback);
-    geisterhand::register(
-        handle,
-        Widget::Button,
-        Event::DoubleClick,
-        callback,
-        std::ptr::null(),
-    );
-}
-
-/// Call `callback` each time the user taps the widget `count` times in a row.
-fn set_on_taps(handle: i64, count: usize, label: &'static str, callback: f64) {
-    let Some(view) = get_widget(handle) else {
-        return;
-    };
-    let callback = HeldCallback::new(callback);
-    unsafe {
-        let recognizer: Retained<AnyObject> =
-            objc2::msg_send![objc2::class!(UITapGestureRecognizer), new];
-        let _: () = objc2::msg_send![&*recognizer, setNumberOfTapsRequired: count];
-        on_gesture(&recognizer, move |_| {
-            call_later(label, callback.clone(), None)
-        });
-        let _: () = objc2::msg_send![&*view, setUserInteractionEnabled: true];
-        let _: () = objc2::msg_send![&*view, addGestureRecognizer: &*recognizer];
-    }
-}

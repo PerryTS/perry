@@ -4,25 +4,31 @@ use super::draw::colorref;
 use crate::wide::to_wide;
 use perry_ui::canvas::font::CanvasFont;
 use perry_ui::canvas::path::Point;
-use perry_ui::canvas::Color;
+use perry_ui::canvas::{centered_start, Color};
+use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::*;
 
-/// Draws `text` with its baseline at `origin`, where `align` puts its start or its middle.
+/// Draws `text` with its baseline at `origin`, its start or, when it is centered, its middle.
 pub(super) unsafe fn draw(
     hdc: HDC,
     text: &str,
     font: &CanvasFont,
     fill: Color,
-    origin: Point,
-    align: TEXT_ALIGN_OPTIONS,
+    (mut x, y): Point,
+    centered: bool,
 ) {
     let native = native_font(hdc, font);
     let old = SelectObject(hdc, native.into());
     SetTextColor(hdc, colorref(fill));
     SetBkMode(hdc, TRANSPARENT);
-    SetTextAlign(hdc, TA_BASELINE | align);
+    SetTextAlign(hdc, TA_BASELINE | TA_LEFT);
     let wide: Vec<u16> = text.encode_utf16().collect();
-    let _ = TextOutW(hdc, origin.0 as i32, origin.1 as i32, &wide);
+    if centered {
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, &wide, &mut size);
+        x = centered_start(x, size.cx as f64);
+    }
+    let _ = TextOutW(hdc, x as i32, y as i32, &wide);
     SelectObject(hdc, old);
     let _ = DeleteObject(native.into());
 }

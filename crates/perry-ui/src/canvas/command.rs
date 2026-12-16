@@ -57,6 +57,11 @@ pub enum DrawCommand {
     },
 }
 
+/// Where a centered text of this width starts. One that is wider than its view keeps its start.
+pub fn centered_start(middle: f64, width: f64) -> f64 {
+    (middle - width / 2.0).max(0.0)
+}
+
 impl DrawCommand {
     pub(super) fn is_path(&self) -> bool {
         matches!(

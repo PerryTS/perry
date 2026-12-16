@@ -410,9 +410,10 @@ const picker = DatePicker(2026, 5, (iso) => console.log("date:", iso));
 ### Chart (issue #474)
 
 A line, bar or pie chart of one series, with an optional title. `kind` is
-`0=line`, `1=bar`, `2=pie`. The chart fits the size of its view. A bar or a
-slice needs a positive value, and the labels of the points are not drawn.
-watchOS has no charts.
+`0=line`, `1=bar`, `2=pie`. The chart fits the size of its view. Give bars and
+slices positive values: on macOS, iOS, tvOS, visionOS, Windows and GTK4 any
+other has none, and the labels of the points are not drawn. Android draws the
+labels. watchOS has no charts.
 
 ```typescript,no-test
 import { Chart, chartAddDataPoint, chartSetTitle } from "perry/ui";

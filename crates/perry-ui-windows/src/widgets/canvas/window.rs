@@ -25,7 +25,8 @@ fn register_class() {
     });
 }
 
-pub(super) fn create(width: i32, height: i32) -> HWND {
+/// `None` when the system has no window left to give.
+pub(super) fn create(width: i32, height: i32) -> Option<HWND> {
     register_class();
     let class_name = to_wide("PerryCanvas");
     unsafe {
@@ -43,7 +44,7 @@ pub(super) fn create(width: i32, height: i32) -> HWND {
             Some(GetModuleHandleW(None).unwrap().into()),
             None,
         )
-        .unwrap()
+        .ok()
     }
 }
 

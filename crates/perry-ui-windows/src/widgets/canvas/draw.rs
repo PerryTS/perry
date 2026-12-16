@@ -51,10 +51,7 @@ pub(super) unsafe fn draw(hdc: HDC, commands: &[DrawCommand], client: RECT) {
                 x,
                 y,
                 centered,
-            } => {
-                let align = if *centered { TA_CENTER } else { TA_LEFT };
-                text::draw(hdc, text, &state.font, state.fill, (*x, *y), align)
-            }
+            } => text::draw(hdc, text, &state.font, state.fill, (*x, *y), *centered),
             DrawCommand::DrawImage {
                 image,
                 source,

@@ -96,15 +96,18 @@ fn main() {
         dark(0.5) && !dark(0.4) && !dark(0.6),
         "the title is centered"
     );
+    let long = perry_ffi::alloc_string(&"\u{2588}".repeat(99)).as_raw() as i64;
+    perry_ui_chart_set_title(line, long);
+    assert!(dark(0.02) && dark(0.98), "a long title keeps its start");
     perry_ui_chart_clear_data(line);
     assert_eq!(paint(line, &peak), ["background", "background"]);
 
     let stack = widgets::vstack::create(0.0);
-    widgets::add_child(stack, line);
+    widgets::add_child(stack, perry_ui_chart_create(0, 240.0, 160.0));
     let size = widgets::get_widget(stack).unwrap().fittingSize();
     assert_eq!(
         (size.width, size.height),
-        (SIZE, SIZE),
+        (240.0, 160.0),
         "its place in a stack"
     );
     println!("PASS native chart");
