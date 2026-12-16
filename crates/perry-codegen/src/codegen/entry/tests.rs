@@ -1079,5 +1079,10 @@ fn the_start_of_a_module_with_folded_imports_checks_their_modules() {
         check.contains("call i64 @keys_ts__async_record()"),
         "{check}"
     );
+    // The status is read where the runtime declares it, on every target.
+    let offset = perry_abi::ASYNC_MODULE_STATUS_OFFSET;
+    assert!(check.contains(&format!(", {offset}\n")), "{check}");
+    let evaluated = perry_abi::ASYNC_MODULE_EVALUATED;
+    assert!(check.contains(&format!(", {evaluated}\n")), "{check}");
     assert!(body_of(&ir, "__init_body()").contains("__import_const_owners()"));
 }
