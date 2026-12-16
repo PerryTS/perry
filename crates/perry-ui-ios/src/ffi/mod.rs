@@ -4,7 +4,6 @@
 //! grouped by topic. Originally lived inline in `lib.rs` (~2,900 LOC). Split
 //! purely for file-size hygiene — no behavior changes.
 
-pub mod comms;
 pub mod dialogs_lifecycle;
 pub mod notifications;
 pub mod system;

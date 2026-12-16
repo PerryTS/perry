@@ -279,10 +279,7 @@ pub fn app_run(_app_handle: i64) {
     // its Map/Set storage while the app keeps running.
     perry_runtime::event_pump::js_set_event_loop_host_driven(1);
 
-    // Phase 2 v3.3: register cross-platform showToast / setText handlers.
-    // Forwards perry_arkts_show_toast → PerryBridge.showToast (UI-thread
-    // Toast.makeText) and perry_arkts_set_text → TextView.setText via JNI.
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
 
     // main() runs on the UI thread (PerryActivity.startNative), and the 8 ms
     // pump below drives timers / promise jobs from the Looper. Like watchOS,

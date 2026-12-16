@@ -254,7 +254,7 @@ pub fn app_run(_app_handle: i64) {
                         overlay.set_halign(gtk4::Align::Fill);
                         overlay.set_valign(gtk4::Align::Fill);
                         window.set_child(Some(&overlay));
-                        crate::widgets::toast::set_toast_overlay(&overlay);
+                        crate::widgets::toast::set_overlay(&overlay);
                     }
                 }
 
@@ -367,7 +367,7 @@ pub fn app_run(_app_handle: i64) {
 
     perry_ui::geisterhand::install(None);
 
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
 
     // GTK Application::run() blocks like NSApplication.run()
     // Pass empty args since we handle our own argument parsing

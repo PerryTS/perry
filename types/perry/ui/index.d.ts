@@ -440,13 +440,10 @@ export interface State<T> {
 export function state<T>(initial: T): State<T>;
 
 /**
- * Show a transient banner/toast on supported platforms.
+ * Show a message for about 2.5 seconds, over the window. It does not take the pointer.
  *
- * On `--target harmonyos`, calls `promptAction.showToast({message})` via
- * a queue drained after each Button onClick — the message pops at the
- * bottom of the screen for ~3 seconds. On other platforms this is
- * currently a no-op (Phase 2 v3 only wires HarmonyOS); follow-ups will
- * route to NSAlert/UIAlertController/system notifications.
+ * The messages show one after another, and the ones of a program that still starts wait for
+ * its window. Android and HarmonyOS show the toast of the system, with its own duration.
  */
 export function showToast(message: string): void;
 
