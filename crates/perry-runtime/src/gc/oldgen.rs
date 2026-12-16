@@ -645,7 +645,12 @@ impl MallocSweepCycleState {
         for _ in 0..units {
             self.unvisited -= 1;
             self.visited += 1;
-            let header = MALLOC_STATE.with(|s| s.borrow().objects[self.unvisited]);
+            // A minor that could not drain this cycle sweeps the list itself.
+            let Some(header) =
+                MALLOC_STATE.with(|s| s.borrow().objects.get(self.unvisited).copied())
+            else {
+                continue;
+            };
             unsafe {
                 if self.sweep_malloc && malloc_sweep_frees(header) {
                     self.free_at(self.unvisited, header);
