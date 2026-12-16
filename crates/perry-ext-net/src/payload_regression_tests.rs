@@ -67,6 +67,103 @@ fn observer(scope: &TransientRootScope, label: f64) -> f64 {
     p::boxed_addr(callback.get())
 }
 
+#[test]
+fn retired_write_entry_releases_its_callback_and_reuses_space_before_fifo_overlap() {
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(net::new_socket(io::ROUTE, p::undefined()));
+        let state = scope.root_nanbox(socket::state(owner.get()));
+        let element = |array: f64, index| {
+            let ptr = perry_ffi::JsValue::from_bits(array.to_bits())
+                .as_pointer::<perry_ffi::ArrayHeader>();
+            // SAFETY: The rooted socket state holds the queue and its dense entries.
+            f64::from_bits(unsafe { perry_ffi::js_array_get(ptr, index) }.bits())
+        };
+        let head = || element(p::record_get(state.get(), "callbacks"), 0);
+        let first = scope.root_nanbox(observer(&scope, 5.0));
+        let second = scope.root_nanbox(observer(&scope, 6.0));
+        let a = net::write_callback(owner.get(), first.get());
+        let entry = scope.root_nanbox(head());
+        let take = |user| socket::take_callback(owner.get(), user).to_bits();
+        assert_eq!(take(a), first.get().to_bits());
+        assert_eq!(element(entry.get(), 1).to_bits(), p::undefined().to_bits());
+        socket::cancel_callbacks(owner.get(), state.get(), p::undefined());
+        let b = net::write_callback(owner.get(), second.get());
+        assert_eq!(head().to_bits(), entry.get().to_bits());
+        let c = net::write_callback(owner.get(), first.get());
+        assert!(a < b && b < c);
+        assert_eq!(take(a), p::undefined().to_bits());
+        assert_eq!(take(c), p::undefined().to_bits());
+        assert_eq!(take(b), second.get().to_bits());
+        assert_eq!(take(c), first.get().to_bits());
+        net::destroy(owner.get());
+        perry_runtime::promise::js_promise_run_microtasks();
+        SEEN.with(|seen| assert!(seen.borrow().is_empty()));
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_single_write_can_end_its_socket_from_the_success_callback() {
+    use std::os::fd::IntoRawFd;
+
+    unsafe extern "C" fn end_on_write(
+        closure: *const RawClosureHeader,
+        _: JsThis,
+        error: f64,
+    ) -> f64 {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
+        let success = perry_ffi::JsValue::from_bits(error.to_bits()).is_null();
+        SEEN.with(|seen| seen.borrow_mut().push(format!("write:{success}")));
+        let callback = scope.root_nanbox(observer(&scope, 5.0));
+        socket::end(owner.get(), p::undefined(), p::undefined(), callback.get());
+        p::undefined()
+    }
+
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        let (stream, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(socket::adopt_pipe(
+            p::undefined(),
+            stream.into_raw_fd() as f64,
+        ));
+        let finish = scope.root_nanbox(observer(&scope, 8.0));
+        socket::once(owner.get(), "finish", finish.get());
+        let chunk = scope.root_nanbox(events::string("payload"));
+        let callback = perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(end_on_write, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
+        );
+        unsafe { perry_ffi::set_closure_capture_f64(callback, 0, owner.get()) };
+        socket::write(
+            owner.get(),
+            chunk.get(),
+            p::undefined(),
+            p::boxed_addr(callback as i64),
+        );
+        assert!(SEEN.with(|seen| seen.borrow().is_empty()));
+        until(|| SEEN.with(|seen| seen.borrow().iter().any(|s| s == "finish")));
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"payload");
+        socket::destroy(owner.get(), p::undefined());
+        perry_runtime::promise::js_promise_run_microtasks();
+        SEEN.with(|seen| assert_eq!(*seen.borrow(), ["write:true", "end-one", "finish"]));
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn destroy_error_publishes_after_pending_callback_before_native_close() {
