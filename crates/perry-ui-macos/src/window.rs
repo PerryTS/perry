@@ -12,12 +12,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 thread_local! {
-    pub(crate) static WINDOWS: RefCell<Vec<WindowEntry>> = const { RefCell::new(Vec::new()) };
+    static WINDOWS: RefCell<Vec<WindowEntry>> = const { RefCell::new(Vec::new()) };
     static WINDOW_FOCUS_LOST_CBS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) struct WindowEntry {
-    pub(crate) window: Retained<NSWindow>,
+struct WindowEntry {
+    window: Retained<NSWindow>,
 }
 
 static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
@@ -31,6 +31,11 @@ static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
 
 fn window_entry(windows: &[WindowEntry], window_handle: i64) -> Option<&WindowEntry> {
     windows.get(perry_ui::window::index(window_handle)?)
+}
+
+/// The window server's number of the first window, if a program opened one.
+pub(crate) fn first_window_number() -> Option<isize> {
+    WINDOWS.with(|w| w.borrow().first().map(|entry| entry.window.windowNumber()))
 }
 
 /// Create a new window. Returns its handle.
