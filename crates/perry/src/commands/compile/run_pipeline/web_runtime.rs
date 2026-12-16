@@ -12,6 +12,7 @@ const PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Perry</title>
+<link rel="modulepreload" href="./perry-host.js">
 <pre id="output" aria-live="polite"></pre>
 <script type="module" src="./perry-host.js"></script>
 </html>

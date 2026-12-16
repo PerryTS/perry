@@ -2,6 +2,8 @@
 
 Perry compiles TypeScript apps to **WebAssembly** for the browser with `--target web`. The output is a page directory: `index.html`, `perry-host.js` and the program's `.wasm` module, which runs on Perry's Rust runtime. `web-runtime` and `wasm` are older names of `web`; they still work and print a warning.
 
+`index.html` preloads `perry-host.js`, so it downloads while the page parses. Served as `Content-Type: application/wasm`, the module compiles while it downloads (`WebAssembly.compileStreaming`); under any other type it compiles once the download ends.
+
 A page needs WebAssembly JavaScript Promise Integration (JSPI): Chrome or Edge 137, Firefox 153, Safari 27 or later. An older browser (Safari 26 and iOS 26 included) shows a message that names these versions and runs nothing.
 
 `--target web-legacy` is the previous backend (`perry-codegen-wasm`): one self-contained HTML file with the module and a JavaScript bridge embedded. It prints a deprecation warning and goes away in the next release. The sections below say where they describe it.

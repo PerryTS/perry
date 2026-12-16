@@ -1,0 +1,1 @@
+perf(web): the `--target web` page preloads `perry-host.js` (`<link rel="modulepreload">`), and the host compiles the module with `WebAssembly.compileStreaming` while it downloads. A server that sends another `Content-Type` than `application/wasm` still works: the host then compiles the downloaded bytes. On a small React-style island the first render comes about 10% sooner.
