@@ -897,6 +897,7 @@ pub(super) fn compile_method(
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
         ta_held: Default::default(),
+        ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
@@ -1890,6 +1891,7 @@ pub(super) fn compile_method(
     }
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
+    crate::expr::ta_hold::prove_regions(&mut ctx)?;
     let artifacts = take_lowered_fn_artifacts(&mut ctx);
     drop(ctx);
 

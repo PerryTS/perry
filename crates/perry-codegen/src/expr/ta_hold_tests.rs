@@ -151,6 +151,56 @@ fn a_proven_loop_holds_and_refreshes_after_every_collecting_call() {
     );
 }
 
+/// The region proof (`ta_hold::prove_region`) runs on the emitted IR: a raw
+/// collecting call line put into a live region with no refresh behind it
+/// refuses the function.
+#[test]
+fn a_raw_call_in_a_live_region_fails_the_region_proof() {
+    let module = scan(Vec::new(), &[READ_A, READ_B], params(), |_| {});
+    let mut elision = ElisionFacts::default();
+    elision.ta_elements.insert(READ_A, 1);
+    elision.ta_elements.insert(READ_B, 1);
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    crate::expr::ta_hold::INJECT_RAW_CALL.with(|c| c.set(true));
+    let result = compile_module(&module, opts);
+    crate::expr::ta_hold::INJECT_RAW_CALL.with(|c| c.set(false));
+    let err = match result {
+        Ok(_) => panic!("a raw call in a live region compiled"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(
+        err.contains("R-TA-HOLD region proof failed") && err.contains("@js_gc_collect"),
+        "unexpected error: {err}"
+    );
+}
+
+/// A binding with a proven VIEW site (R-TA-VIEW: the receiver may be a
+/// `subarray` view) is not held: the owner compute gives a view length 0.
+#[test]
+fn a_binding_with_a_proven_view_site_is_not_held() {
+    let module = scan(Vec::new(), &[READ_A, READ_B], params(), |_| {});
+    let mut elision = ElisionFacts::default();
+    elision.ta_elements.insert(READ_A, 1);
+    elision.ta_elements.insert(READ_B, 1);
+    elision.ta_view_elements.insert(READ_B);
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
+        .expect("LLVM IR should be UTF-8");
+    let f = body(&ir, "scan");
+    assert!(
+        !f.contains("; ta.hold.entry"),
+        "a view binding is held:\n{f}"
+    );
+}
+
 #[test]
 fn a_written_binding_is_not_held() {
     let write = Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::LocalGet(1))));

@@ -481,6 +481,10 @@ pub struct ElisionFacts {
     /// `element_offset`, the owner kind every receiver value of the site
     /// has (`expr::typed_element`).
     pub ta_elements: std::collections::BTreeMap<u32, u8>,
+    /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
+    /// `subarray` view of an owner of the site's kind
+    /// (`expr::typed_element::site_view`).
+    pub ta_view_elements: std::collections::BTreeSet<u32>,
     pub primitive_reads: std::collections::BTreeSet<(u32, String)>,
     pub primitive_elements: std::collections::BTreeSet<u32>,
     pub primitive_locals: std::collections::BTreeSet<u32>,

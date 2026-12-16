@@ -51,6 +51,21 @@ pub struct LlBlock {
     double_from_i64: HashMap<String, String>,
 }
 
+/// R-TA-HOLD: a direct call to `callee` needs no refresh of the held
+/// typed-array pairs after it: an LLVM intrinsic, a shadow-stack slot store,
+/// a write barrier, or a helper that neither writes memory nor can collect.
+/// The one filter of the refresh emitter and of the region proof.
+pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
+    callee.starts_with("llvm.")
+        || callee.starts_with("js_shadow_")
+        || callee.starts_with("js_write_barrier")
+        || (matches!(
+            crate::module::helper_memory_effect(callee),
+            crate::module::HelperMemoryEffect::None | crate::module::HelperMemoryEffect::ReadOnly
+        ) && counter.gc_effects().classify_direct_callee(callee)
+            == crate::gc_call_effects::GcCallEffect::CannotCollect)
+}
+
 impl LlBlock {
     pub(crate) fn retain_byte_owner_root_slot(&mut self, slot: &str) {
         self.counter.retain_byte_owner_root_slot(slot);
@@ -58,29 +73,13 @@ impl LlBlock {
 
     /// R-TA-HOLD (`expr::ta_hold`): re-derive every held typed-array length
     /// and base on the returning edge of a call that may collect or write
-    /// (same callee filter as `dirty_revalidations_before_call`).
-    ///
-    /// SOUNDNESS: a held pair stays valid only because EVERY call emitted in
-    /// a live region passes through this one choke point (the direct-call,
-    /// void-call and indirect-call emitters of `LlBlock` all end here). A
-    /// call emitted any other way (a raw `call`/`invoke` line) inside a live
-    /// region would leave a stale length/base behind it: a moved inline
-    /// store, a detached or replaced owner. The only raw calls emitted in a
-    /// live region are LLVM intrinsics (no memory effect on the receiver),
-    /// and no call is rewritten to `invoke` there (`expr::ta_hold`: no live
-    /// region in a body with a handler).
+    /// (same callee filter as `dirty_revalidations_before_call`). The direct-
+    /// call, void-call and indirect-call emitters of `LlBlock` end here. That
+    /// is not what makes a held pair sound: `expr::ta_hold::prove_region`
+    /// walks the region's EMITTED IR when it closes and refuses to compile a
+    /// region where any call (raw lines included) misses its refresh.
     fn refresh_ta_holds_after_call(&mut self, direct_callee: Option<&str>) {
-        if direct_callee.is_some_and(|callee| {
-            callee.starts_with("llvm.")
-                || callee.starts_with("js_shadow_")
-                || callee.starts_with("js_write_barrier")
-                || (matches!(
-                    crate::module::helper_memory_effect(callee),
-                    crate::module::HelperMemoryEffect::None
-                        | crate::module::HelperMemoryEffect::ReadOnly
-                ) && self.counter.gc_effects().classify_direct_callee(callee)
-                    == crate::gc_call_effects::GcCallEffect::CannotCollect)
-        }) {
+        if direct_callee.is_some_and(|callee| ta_hold_call_skips(&self.counter, callee)) {
             return;
         }
         if self.counter.ta_hold_depth() == 0 || crate::expr::ta_hold::sabotaged_norefresh() {
