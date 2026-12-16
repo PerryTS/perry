@@ -196,6 +196,14 @@ pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64) -> f64 {
         },
         (2, 1) => parse_p256_verifying_key_pem(&key_string)
             .and_then(|key| ec_p256_public_jwk_object(&key.into())),
+        (3, _) => parse_ed25519_public_surrogate(&key_string).map(|public| {
+            let secret = parse_ed25519_private_surrogate(&key_string).map(|key| key.to_bytes());
+            okp_jwk_object("Ed25519", &public.to_bytes(), secret.as_ref())
+        }),
+        (4, _) => parse_x25519_public_surrogate(&key_string).map(|public| {
+            let secret = parse_x25519_private_surrogate(&key_string);
+            okp_jwk_object("X25519", &public, secret.as_ref())
+        }),
         _ => throw_type_error(
             "KeyObject.export({ format: \"jwk\" }) is not supported for this key type",
         ),
@@ -204,6 +212,34 @@ pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64) -> f64 {
         Some(obj) => f64::from_bits(JSValue::pointer(obj as *const u8).bits()),
         None => throw_dom_exception("DataError", "The key data is invalid"),
     }
+}
+
+/// node's OKP JWK member order: `kty`, `crv`, `x`, then `d` for a private key.
+unsafe fn okp_jwk_object(
+    crv: &str,
+    public: &[u8; 32],
+    secret: Option<&[u8; 32]>,
+) -> *mut perry_runtime::ObjectHeader {
+    use perry_base64::Engine;
+    let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let obj = js_object_alloc(0, 4);
+    set_object_string_field(obj, b"kty", "OKP");
+    set_object_string_field(obj, b"crv", crv);
+    set_object_string_field(obj, b"x", &b64u(public));
+    if let Some(secret) = secret {
+        set_object_string_field(obj, b"d", &b64u(secret));
+    }
+    obj
+}
+
+/// node's `export({ format: "pem" })` of an Ed25519 / X25519 KeyObject: the
+/// PKCS#8 or SPKI PEM, not the surrogate string the KeyObject holds.
+pub(super) unsafe fn js_webcrypto_key_object_export_pem(key_bits: f64) -> f64 {
+    let pem = string_from_jsvalue(key_bits.to_bits())
+        .and_then(|key| crate::crypto::util::curve25519_pem_from_surrogate(&key))
+        .unwrap_or_else(|| throw_type_error("KeyObject.export receiver is not a KeyObject"));
+    let ptr = perry_runtime::js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
+    f64::from_bits(JSValue::string_ptr(ptr).bits())
 }
 
 /// Read a registered CryptoKey's raw material straight out of its BufferHeader.

@@ -403,6 +403,55 @@ pub(super) fn curve25519_surrogate_from_pem(pem: &str) -> Option<(String, bool)>
     }
 }
 
+/// The inverse of `curve25519_surrogate_from_pem`: an Ed25519 / X25519
+/// surrogate as the PEM node's `export()` writes, a PKCS#8 `PRIVATE KEY` for a
+/// private surrogate and an SPKI `PUBLIC KEY` for a public one.
+pub(crate) fn curve25519_pem_from_surrogate(value: &str) -> Option<String> {
+    // The fixed DER prefixes of a 32-byte Ed25519 (OID 1.3.101.112) or X25519
+    // (1.3.101.110) key: SPKI `SEQ { SEQ { OID }, BIT STRING }` and PKCS#8
+    // `SEQ { INTEGER 0, SEQ { OID }, OCTET STRING { OCTET STRING } }`.
+    const SPKI: [u8; 12] = [
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x00, 0x03, 0x21, 0x00,
+    ];
+    const PKCS8: [u8; 16] = [
+        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x00, 0x04, 0x22, 0x04,
+        0x20,
+    ];
+    const SPKI_OID_LAST: usize = 8;
+    const PKCS8_OID_LAST: usize = 11;
+    let (oid_last, private, key): (u8, bool, [u8; 32]) =
+        if value.starts_with(ED25519_PRIVATE_PREFIX) {
+            (
+                112,
+                true,
+                parse_ed25519_private_surrogate(value)?.to_bytes(),
+            )
+        } else if value.starts_with(ED25519_PUBLIC_PREFIX) {
+            (
+                112,
+                false,
+                parse_ed25519_public_surrogate(value)?.to_bytes(),
+            )
+        } else if value.starts_with(X25519_PRIVATE_PREFIX) {
+            (110, true, parse_x25519_private_surrogate(value)?)
+        } else if value.starts_with(X25519_PUBLIC_PREFIX) {
+            (110, false, parse_x25519_public_surrogate(value)?)
+        } else {
+            return None;
+        };
+    let (mut der, label) = if private {
+        let mut der = PKCS8.to_vec();
+        der[PKCS8_OID_LAST] = oid_last;
+        (der, "PRIVATE KEY")
+    } else {
+        let mut der = SPKI.to_vec();
+        der[SPKI_OID_LAST] = oid_last;
+        (der, "PUBLIC KEY")
+    };
+    der.extend_from_slice(&key);
+    pkcs8::der::pem::encode_string(label, pkcs8::der::pem::LineEnding::LF, &der).ok()
+}
+
 pub(crate) fn x25519_private_surrogate(secret: &[u8; 32]) -> String {
     let encoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret);
     format!("{X25519_PRIVATE_PREFIX}{encoded}")
@@ -907,7 +956,8 @@ pub(super) unsafe fn crypto_key_input_to_private_pem(value_bits: u64) -> Option<
         return jwk_rsa_private_to_pem(value_bits).or_else(|| jwk_ec_private_to_pem(value_bits));
     }
     let ptr = (value_bits & 0x0000_FFFF_FFFF_FFFF) as i64;
-    String::from_utf8(bytes_from_ptr(ptr)).ok()
+    let pem = String::from_utf8(bytes_from_ptr(ptr)).ok()?;
+    Some(curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate))
 }
 
 pub(super) unsafe fn crypto_key_input_to_public_pem(value_bits: u64) -> Option<String> {
@@ -995,6 +1045,29 @@ pub(super) unsafe fn keygen_encoding_wants_jwk(options_bits: u64, field: &[u8]) 
         object_field_string(encoding_bits, b"format").as_deref(),
         Some(format) if format.eq_ignore_ascii_case("jwk")
     )
+}
+
+/// A generated key as `generateKeyPairSync` returns it: the PEM text itself
+/// for a `format: "pem"` encoding, a KeyObject when the key has no encoding.
+pub(super) unsafe fn keygen_key_string(
+    key: &str,
+    options_bits: u64,
+    field: &[u8],
+    kind: KeyKind,
+    asym_type: u8,
+) -> *mut StringHeader {
+    let wants_pem = object_field_bits(options_bits, field)
+        .and_then(|encoding| object_field_string(encoding, b"format"))
+        .is_some_and(|format| format.eq_ignore_ascii_case("pem"));
+    let pem = wants_pem
+        .then(|| curve25519_pem_from_surrogate(key))
+        .flatten();
+    let text = pem.as_deref().unwrap_or(key);
+    let ptr = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    if !wants_pem {
+        mark_keyobject_string(ptr, kind, asym_type);
+    }
+    ptr
 }
 
 pub(super) unsafe fn keygen_rsa_private_encryption_passphrase(

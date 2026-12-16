@@ -483,8 +483,13 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
             );
         }
     } else {
-        let val = js_string_from_bytes(public_pem.as_ptr(), public_pem.len() as u32);
-        mark_keyobject_string(val, KeyKind::Public, 1);
+        let val = keygen_key_string(
+            &public_pem,
+            options_bits(),
+            b"publicKeyEncoding",
+            KeyKind::Public,
+            1,
+        );
         set_object_value_field(obj.get_raw_mut_ptr(), b"publicKey", nanbox_str(val));
     }
 
@@ -497,8 +502,13 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
             );
         }
     } else {
-        let val = js_string_from_bytes(private_pem.as_ptr(), private_pem.len() as u32);
-        mark_keyobject_string(val, KeyKind::Private, 1);
+        let val = keygen_key_string(
+            &private_pem,
+            options_bits(),
+            b"privateKeyEncoding",
+            KeyKind::Private,
+            1,
+        );
         set_object_value_field(obj.get_raw_mut_ptr(), b"privateKey", nanbox_str(val));
     }
 
@@ -558,8 +568,13 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
         }
     } else {
         let name = js_string_from_bytes(b"publicKey".as_ptr(), 9);
-        let val = js_string_from_bytes(public_pem.as_ptr(), public_pem.len() as u32);
-        mark_keyobject_string(val, KeyKind::Public, asym_type);
+        let val = keygen_key_string(
+            &public_pem,
+            options,
+            b"publicKeyEncoding",
+            KeyKind::Public,
+            asym_type,
+        );
         js_object_set_field_by_name(obj, name, nanbox_str(val));
     }
 
@@ -569,8 +584,13 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
         }
     } else {
         let name = js_string_from_bytes(b"privateKey".as_ptr(), 10);
-        let val = js_string_from_bytes(private_pem.as_ptr(), private_pem.len() as u32);
-        mark_keyobject_string(val, KeyKind::Private, asym_type);
+        let val = keygen_key_string(
+            &private_pem,
+            options,
+            b"privateKeyEncoding",
+            KeyKind::Private,
+            asym_type,
+        );
         js_object_set_field_by_name(obj, name, nanbox_str(val));
     }
 
@@ -584,7 +604,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
 /// keygen + sign/verify compatibility shape without exposing real KeyObjects.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ed25519(
-    _options_bits: f64,
+    options_bits: f64,
 ) -> *mut ObjectHeader {
     let mut seed = [0u8; 32];
     rand::rng().fill_bytes(&mut seed);
@@ -595,12 +615,22 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ed25519(
 
     let obj = js_object_alloc(0, 2);
     let pub_name = js_string_from_bytes(b"publicKey".as_ptr(), 9);
-    let pub_val = js_string_from_bytes(public_surrogate.as_ptr(), public_surrogate.len() as u32);
-    mark_keyobject_string(pub_val, KeyKind::Public, 3);
+    let pub_val = keygen_key_string(
+        &public_surrogate,
+        options_bits.to_bits(),
+        b"publicKeyEncoding",
+        KeyKind::Public,
+        3,
+    );
     js_object_set_field_by_name(obj, pub_name, nanbox_str(pub_val));
     let priv_name = js_string_from_bytes(b"privateKey".as_ptr(), 10);
-    let priv_val = js_string_from_bytes(private_surrogate.as_ptr(), private_surrogate.len() as u32);
-    mark_keyobject_string(priv_val, KeyKind::Private, 3);
+    let priv_val = keygen_key_string(
+        &private_surrogate,
+        options_bits.to_bits(),
+        b"privateKeyEncoding",
+        KeyKind::Private,
+        3,
+    );
     js_object_set_field_by_name(obj, priv_name, nanbox_str(priv_val));
     obj
 }
@@ -608,7 +638,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ed25519(
 /// crypto.generateKeyPairSync("x25519") -> { publicKey, privateKey }.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_x25519(
-    _options_bits: f64,
+    options_bits: f64,
 ) -> *mut ObjectHeader {
     let mut seed = [0u8; 32];
     rand::rng().fill_bytes(&mut seed);
@@ -619,12 +649,22 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_x25519(
 
     let obj = js_object_alloc(0, 2);
     let pub_name = js_string_from_bytes(b"publicKey".as_ptr(), 9);
-    let pub_val = js_string_from_bytes(public_surrogate.as_ptr(), public_surrogate.len() as u32);
-    mark_keyobject_string(pub_val, KeyKind::Public, 4);
+    let pub_val = keygen_key_string(
+        &public_surrogate,
+        options_bits.to_bits(),
+        b"publicKeyEncoding",
+        KeyKind::Public,
+        4,
+    );
     js_object_set_field_by_name(obj, pub_name, nanbox_str(pub_val));
     let priv_name = js_string_from_bytes(b"privateKey".as_ptr(), 10);
-    let priv_val = js_string_from_bytes(private_surrogate.as_ptr(), private_surrogate.len() as u32);
-    mark_keyobject_string(priv_val, KeyKind::Private, 4);
+    let priv_val = keygen_key_string(
+        &private_surrogate,
+        options_bits.to_bits(),
+        b"privateKeyEncoding",
+        KeyKind::Private,
+        4,
+    );
     js_object_set_field_by_name(obj, priv_name, nanbox_str(priv_val));
     obj
 }
@@ -672,8 +712,11 @@ pub(super) unsafe fn generate_named_key_pair(
         (&b"privateKey"[..], &private_pem, KeyKind::Private),
     ] {
         let key = scope.root_raw_mut_ptr(js_string_from_bytes(field.as_ptr(), field.len() as u32));
-        let value = js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
-        mark_keyobject_string(value, kind, asym_type);
+        let encoding: &[u8] = match kind {
+            KeyKind::Public => b"publicKeyEncoding",
+            KeyKind::Private => b"privateKeyEncoding",
+        };
+        let value = keygen_key_string(pem, options_bits.to_bits(), encoding, kind, asym_type);
         js_object_set_field_by_name(
             obj.get_raw_mut_ptr::<ObjectHeader>(),
             key.get_raw_mut_ptr(),

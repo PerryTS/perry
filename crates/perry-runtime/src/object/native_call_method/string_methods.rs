@@ -184,12 +184,35 @@ unsafe fn dispatch_installed(
                         dispatch_args.len(),
                     ));
                 }
+                "export"
+                    if crate::buffer::asymmetric_key_meta(s_ptr as usize)
+                        .is_some_and(|(_, asym_type)| matches!(asym_type, 3 | 4)) =>
+                {
+                    // An Ed25519 / X25519 KeyObject holds a surrogate string,
+                    // not PEM; the stdlib encoder writes node's PKCS#8 / SPKI.
+                    let ptr = crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH
+                        .load(std::sync::atomic::Ordering::SeqCst);
+                    if ptr.is_null() {
+                        return Some(f64::from_bits(JSValue::undefined().bits()));
+                    }
+                    let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
+                        std::mem::transmute(ptr);
+                    let key_value =
+                        f64::from_bits(JSValue::string_ptr(receiver_string() as *mut _).bits());
+                    let dispatch_args = [key_value];
+                    return Some(dispatch(
+                        b"keyObjectExportPem".as_ptr(),
+                        "keyObjectExportPem".len(),
+                        dispatch_args.as_ptr(),
+                        dispatch_args.len(),
+                    ));
+                }
                 "export" if crate::buffer::asymmetric_key_meta(s_ptr as usize).is_some() => {
                     // Minimal asymmetric KeyObject-surrogate export surface.
-                    // The native crypto layer stores PEM-backed RSA/EC keys
-                    // and internal Ed/X surrogates as heap strings. For the
-                    // high-value Node parity shape (`format: "pem"`), the
-                    // stored string is already the exported representation.
+                    // The native crypto layer stores the other asymmetric
+                    // keys as PEM heap strings. For the high-value Node parity
+                    // shape (`format: "pem"`), the stored string is already
+                    // the exported representation.
                     // Export ordinary bytes, not the marked key receiver. Own
                     // the rooted string's payload across the fresh allocation
                     // so GC cannot invalidate a borrowed heap slice.
