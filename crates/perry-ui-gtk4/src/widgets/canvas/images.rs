@@ -15,8 +15,9 @@ pub fn load(path: String) -> i64 {
     crate::app::ensure_gtk_init();
     // A path ends at a NUL, which GLib rejects.
     let path = path.split('\0').next().unwrap_or_default();
-    let path = crate::ffi::layout::resolve_asset_path(path);
-    let path = path.to_string_lossy().into_owned();
+    let path = perry_ui::assets::resolve(path)
+        .to_string_lossy()
+        .into_owned();
     let loaded = IMAGES.with(|images| images.borrow_mut().load(path.clone(), decode));
     promise(&path, loaded)
 }

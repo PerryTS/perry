@@ -114,7 +114,7 @@ pub(super) fn finish(
         result_app_dir = Some(app_dir);
     } else {
         // For Windows/Linux (non-bundle targets), copy asset directories next to the exe
-        // so that resolve_asset_path can find them relative to the executable.
+        // so that perry_ui::assets can find them relative to the executable.
         if let Some(output_dir) = exe_path.parent() {
             resources::copy_standalone_resource_dirs(&args.input, output_dir);
             if !is_harmonyos {

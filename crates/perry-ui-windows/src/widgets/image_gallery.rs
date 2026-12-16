@@ -2,7 +2,7 @@
 //!
 //! Win32 implementation: a single `PerryImage` HWND (registered via
 //! `widgets::image`) displays the current page; `set_index` swaps the
-//! URL via `image::set_url` which kicks off a fresh WinHTTP fetch on
+//! URL via `image::set_source` which kicks off a fresh WinHTTP fetch on
 //! a background thread and repaints once decoded. Images are stored
 //! as `(url, alt)` pairs — `on_index_change` fires whenever the
 //! visible page changes.
@@ -57,8 +57,8 @@ pub fn create(on_index_change: f64) -> i64 {
 }
 
 /// Update the visible image to the gallery's current `index`. Routes
-/// through `image::set_url` which clears the old bytes and kicks off
-/// a fresh WinHTTP fetch on a background thread.
+/// through `image::set_source`, which fetches an HTTP address on a
+/// background thread.
 fn refresh_image(handle: i64) {
     let url_opt = GALLERIES.with(|g| {
         g.borrow().get(&handle).and_then(|gal| {
@@ -71,7 +71,7 @@ fn refresh_image(handle: i64) {
         })
     });
     if let Some(url) = url_opt {
-        super::image::set_url(handle, perry_ui::js::raw_string(&url) as *const u8);
+        super::image::set_source(handle, &url);
     }
 }
 

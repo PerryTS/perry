@@ -99,7 +99,7 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
                 load_remote(&url, image_view.clone());
             } else {
                 let img_cls = AnyClass::get(c"NSImage").unwrap();
-                let ns_path = NSString::from_str(&url);
+                let ns_path = NSString::from_str(&perry_ui_apple::assets::resolve(&url));
                 let image: Option<Retained<AnyObject>> =
                     msg_send![msg_send![img_cls, alloc], initWithContentsOfFile: &*ns_path];
                 if let Some(image) = image {
