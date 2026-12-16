@@ -489,6 +489,16 @@ impl Model {
                     self.escape(a, reason);
                 }
             }
+            // Unknown code given a node module namespace may write the
+            // string arrays it references (`tls.rootCertificates`).
+            if let TokKind::Builtin(BuiltinNs::Module(module)) = self.toks[t as usize] {
+                for i in 0..self.ns_string_arrays.len() {
+                    let (display, _, a) = self.ns_string_arrays[i];
+                    if display.strip_prefix(module).is_some_and(|r| r.starts_with('.')) {
+                        self.escape(a, reason);
+                    }
+                }
+            }
             return;
         }
         if self.rel_phase != b'S' {
