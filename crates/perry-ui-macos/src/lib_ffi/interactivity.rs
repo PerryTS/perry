@@ -1,15 +1,5 @@
 use crate::*;
 
-// =============================================================================
-// Phase A.4: Focus & Scroll-To
-// =============================================================================
-
-/// Focus a TextField (make it the first responder).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_focus(handle: i64) {
-    widgets::textfield::focus(handle);
-}
-
 // The input type selects a browser keyboard (web only); a native field keeps its own.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_input_type(_handle: i64, _input_type: i64) {}
@@ -36,55 +26,10 @@ pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, _x: f64, y: 
     widgets::scrollview::set_offset(scroll_handle, y);
 }
 
-/// Get the vertical scroll offset.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
-    widgets::scrollview::get_offset(scroll_handle)
-}
-
 /// Set the vertical scroll offset.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y: f64) {
     widgets::scrollview::set_offset(scroll_handle, y);
-}
-
-// =============================================================================
-// Phase A.5: Context Menus, File Dialog & Window Sizing
-// =============================================================================
-
-/// Create a context menu. Returns menu handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_create() -> i64 {
-    menu::create()
-}
-
-/// Add an item to a context menu with title and callback.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_add_item(menu_handle: i64, title_ptr: i64, callback: f64) {
-    menu::add_item(menu_handle, title_ptr as *const u8, callback);
-}
-
-/// Set a context menu on a widget (right-click menu).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_context_menu(widget_handle: i64, menu_handle: i64) {
-    menu::set_context_menu(widget_handle, menu_handle);
-}
-
-/// Add a menu item with a keyboard shortcut.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_add_item_with_shortcut(
-    menu_handle: i64,
-    title_ptr: i64,
-    shortcut_ptr: i64,
-    callback: f64,
-) {
-    // Arg order matches the TS-side API: `menuAddItemWithShortcut(menu, title, shortcut, callback)`.
-    menu::add_item_with_shortcut(
-        menu_handle,
-        title_ptr as *const u8,
-        callback,
-        shortcut_ptr as *const u8,
-    );
 }
 
 /// Add a menu item with a standard action (nil target → first responder).
@@ -104,144 +49,9 @@ pub extern "C" fn perry_ui_menu_add_standard_action(
     );
 }
 
-/// Remove all items from a menu.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_clear(menu_handle: i64) {
-    menu::clear(menu_handle);
-}
-
-/// Add a separator to a menu.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_add_separator(menu_handle: i64) {
-    menu::add_separator(menu_handle);
-}
-
-/// Add a submenu to a menu.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menu_add_submenu(menu_handle: i64, title_ptr: i64, submenu_handle: i64) {
-    menu::add_submenu(menu_handle, title_ptr as *const u8, submenu_handle);
-}
-
-/// Create a menu bar. Returns bar handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menubar_create() -> i64 {
-    menu::menubar_create()
-}
-
-/// Add a menu to a menu bar with a title.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menubar_add_menu(bar_handle: i64, title_ptr: i64, menu_handle: i64) {
-    menu::menubar_add_menu(bar_handle, title_ptr as *const u8, menu_handle);
-}
-
-/// Attach a menu bar to the application.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_menubar_attach(bar_handle: i64) {
-    menu::menubar_attach(bar_handle);
-}
-
-// =============================================================================
-// Tray icon (issue #490)
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_create(icon_path_ptr: i64) -> i64 {
-    tray::create(icon_path_ptr as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_set_icon(tray_handle: i64, icon_path_ptr: i64) {
-    tray::set_icon(tray_handle, icon_path_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_set_tooltip(tray_handle: i64, tooltip_ptr: i64) {
-    tray::set_tooltip(tray_handle, tooltip_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_attach_menu(tray_handle: i64, menu_handle: i64) {
-    tray::attach_menu(tray_handle, menu_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_on_click(tray_handle: i64, callback: f64) {
-    tray::on_click(tray_handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_destroy(tray_handle: i64) {
-    tray::destroy(tray_handle);
-}
-
-// =============================================================================
-// Keyboard events (issue #1864) — widget-level onKeyDown / onKeyUp + focus
-// =============================================================================
-
-/// Subscribe to physical key-down events on a widget. Fires only while the
-/// widget owns logical focus (`perry_ui_focus_widget`). For app-level capture
-/// use `perry_ui_app_set_on_key_down`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_key_down(handle: i64, callback: f64) {
-    widgets::keyboard::set_on_key_down(handle, callback);
-}
-
-/// Subscribe to physical key-up events on a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_key_up(handle: i64, callback: f64) {
-    widgets::keyboard::set_on_key_up(handle, callback);
-}
-
 /// Android-only (system Back); no-op here.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_on_back(_callback: f64) {}
-
-/// App-level key-down fallback. Fires when no widget owns focus.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_on_key_down(callback: f64) {
-    widgets::keyboard::set_on_key_down(0, callback);
-}
-
-/// App-level key-up fallback. Fires when no widget owns focus.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_on_key_up(callback: f64) {
-    widgets::keyboard::set_on_key_up(0, callback);
-}
-
-/// Route subsequent keyboard events to this widget's handlers.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_focus_widget(handle: i64) {
-    widgets::keyboard::focus_widget(handle);
-}
-
-/// Clear focus if `handle` is the current focus owner.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_blur_widget(handle: i64) {
-    widgets::keyboard::blur_widget(handle);
-}
-
-/// Returns `1` if the given `Key` enum value is currently held. Returns `0`
-/// otherwise — including for `Key.Unknown` (0) and out-of-range codes.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_is_key_down(code: f64) -> i32 {
-    let raw = code as i32;
-    if !(0..=u16::MAX as i32).contains(&raw) {
-        return 0;
-    }
-    if widgets::keyboard::is_key_down(raw as u16) {
-        1
-    } else {
-        0
-    }
-}
-
-/// Snapshot of the current modifier bitfield (1=Cmd, 2=Shift, 4=Alt, 8=Ctrl).
-/// Accurate even when no key event is firing — updated continuously by the
-/// NSEvent monitor on `flagsChanged`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_current_modifiers() -> i32 {
-    widgets::keyboard::current_modifiers() as i32
-}
 
 /// Open a file dialog. Calls callback with selected path or undefined if cancelled.
 #[unsafe(no_mangle)]
@@ -263,24 +73,6 @@ pub extern "C" fn perry_ui_open_file_dialog_data(_accept_ptr: i64, callback: f64
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
     file_dialog::open_folder_dialog(callback);
-}
-
-/// Set minimum window size.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_min_size(app_handle: i64, w: f64, h: f64) {
-    app::set_min_size(app_handle, w, h);
-}
-
-/// Set maximum window size.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_max_size(app_handle: i64, w: f64, h: f64) {
-    app::set_max_size(app_handle, w, h);
-}
-
-/// Set the text value of an editable TextField.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_string(handle: i64, text_ptr: i64) {
-    widgets::textfield::set_string_value(handle, text_ptr as *const u8);
 }
 
 /// Get the current text content of a TextField.
@@ -309,32 +101,6 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(handle: i64, next_handle: i64) {
     widgets::textfield::set_next_key_view(handle, next_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_borderless(handle: i64, borderless: f64) {
-    widgets::textfield::set_borderless(handle, borderless);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_background_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::textfield::set_background_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_font_size(handle: i64, size: f64) {
-    widgets::textfield::set_font_size(handle, size);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::textfield::set_text_color(handle, r, g, b, a);
 }
 
 // --- TextArea (multi-line editor) ---

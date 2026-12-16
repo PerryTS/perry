@@ -239,9 +239,7 @@ timer functions work, as in a native build.
 Calling a function the object does not provide throws a `TypeError`, as a native build
 needs every symbol to link; `--target web-legacy` stubs it instead. The program can `catch` it,
 and whatever a function of the page throws. A call passes the arguments the program
-writes, whatever the declaration lists. Host objects handed to the program stay alive for the
-page's lifetime: the host never releases a handle. There is no `bootPerryWasm`:
-the host starts itself.
+writes, whatever the declaration lists. There is no `bootPerryWasm`: the host starts itself.
 
 | Value | Perry to page | Page to Perry |
 | --- | --- | --- |
@@ -255,6 +253,11 @@ it. `String(handle)`, a template and `+` give the page's `String(value)`. `JSON.
 gives the page's JSON, also for a handle nested in an object of the program. `await` (and
 `Promise.resolve` or `Promise.all`) of a page promise waits for it while the program's timers
 keep running; a rejection arrives as the error a call would throw.
+
+A handle is an ordinary object of the program, so `===`, `Map` keys and `WeakRef` work on it,
+and a property the program sets stays in the program. The host keeps the page's object while
+the program can reach the handle, and releases it some time after a collection finds it
+unreachable. An event listener that keeps no event therefore holds only the recent ones.
 
 Unlike `--target web-legacy`, the page cannot change the program's objects, and a `bigint` throws a
 `TypeError`. A `: void` function returns `undefined`. Names starting with `js_` or `perry_` and
@@ -295,8 +298,7 @@ program with that status, even when the page catches what the call throws.
 
 The program keeps each closure alive while the page can reach the function. When the
 page's garbage collector frees it, a `FinalizationRegistry` releases the closure; there
-is nothing to release by hand. Page objects passed to a program function are handles,
-which, as above, are never released.
+is nothing to release by hand.
 
 ## Module-Level Constants
 

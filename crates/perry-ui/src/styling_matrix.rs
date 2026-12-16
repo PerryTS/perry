@@ -563,7 +563,7 @@ pub const MATRIX: &[MatrixRow] = &[
 /// library so both callers share one canonical scanner implementation.
 pub mod drift {
     use super::{Platform, Status, MATRIX};
-    use std::collections::HashSet;
+    use std::collections::{BTreeSet, HashSet};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -577,7 +577,9 @@ pub mod drift {
         };
         let mut sources = vec![workspace_root.join(lib_rs).with_file_name("")];
         let left_out = |name: &str| match plat {
-            Platform::MacOS => UIKIT.contains(&name) || name == "unsupported",
+            Platform::MacOS => {
+                UIKIT.contains(&name) || name == "desktop_only.rs" || name == "unsupported"
+            }
             Platform::WatchOS => UIKIT.contains(&name) || name == "widgets",
             Platform::IOS => name == "unsupported",
             Platform::TVOS | Platform::VisionOS => false,
@@ -589,7 +591,40 @@ pub mod drift {
                 sources.push(entry.path());
             }
         }
+        for shared in macro_sources(&sources) {
+            sources.push(workspace_root.join("crates/perry-ui/src").join(shared));
+        }
         sources
+    }
+
+    /// The `perry-ui` files that define the `perry_ui::export_*!` macros `sources` call.
+    fn macro_sources(sources: &[PathBuf]) -> BTreeSet<String> {
+        fn scan(path: &Path, out: &mut BTreeSet<String>) {
+            if path.is_dir() {
+                for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+                    scan(&entry.path(), out);
+                }
+                return;
+            }
+            let source = fs::read_to_string(path).unwrap_or_default();
+            for call in source.split("perry_ui::export_").skip(1) {
+                let name = call.split('!').next().unwrap_or_default();
+                out.insert(match name.strip_prefix("unsupported_") {
+                    Some(group) if group.ends_with("notifications") => {
+                        "unsupported/notifications.rs".into()
+                    }
+                    Some(group) => format!("unsupported/{group}.rs"),
+                    None if name == "state_bindings" => "reactive/exports.rs".into(),
+                    None => format!("exports/{name}.rs"),
+                });
+            }
+        }
+
+        let mut out = BTreeSet::new();
+        for source in sources {
+            scan(source, &mut out);
+        }
+        out
     }
 
     /// Every `perry_ui_*` function a backend exports as a `pub extern "C" fn`, whether

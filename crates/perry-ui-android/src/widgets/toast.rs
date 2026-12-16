@@ -5,15 +5,6 @@
 //! `android.widget.Toast`. Toast sequencing on Android is handled natively
 //! by the system; no per-process FIFO queue is needed here.
 //!
-//! ## Wiring
-//!
-//! `app::register_cross_platform_text_handlers` calls
-//! `js_register_show_toast_handler` at app startup, passing
-//! `show_toast_handler` here as the registered fn pointer. When user TS
-//! code calls `showToast("Saved!")`, the codegen emits
-//! `perry_arkts_show_toast`; the runtime decodes the NaN-boxed string and
-//! forwards to this handler.
-//!
 //! `Toast.show()` must be called on the UI thread. The call is posted via
 //! `PerryBridge.showToast(String)`, whose Kotlin implementation posts to
 //! the UI thread's `Handler(Looper.getMainLooper())`.

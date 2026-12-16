@@ -7,15 +7,6 @@
 //! a monotonic sequence counter the SwiftUI host polls alongside
 //! `perry_watchos_tree_version`.
 //!
-//! ## Wiring
-//!
-//! `app::register_cross_platform_text_handlers` calls
-//! `js_register_show_toast_handler` at app startup, passing
-//! `show_toast_handler` here as the registered fn pointer. When user TS
-//! code calls `showToast("Saved!")`, the runtime decodes the NaN-boxed
-//! string and forwards to this handler; we push it onto a FIFO and the
-//! Swift host pops messages in turn through `perry_watchos_toast_*`.
-//!
 //! The handler may fire on any thread, so the queue is `Mutex`-guarded
 //! and the sequence counter is `AtomicU64`. The Swift side polls every
 //! frame via the existing `PerryBridge` timer.

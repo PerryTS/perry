@@ -289,22 +289,6 @@ pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
 
 // ---- Geolocation + image picker (issue #552) ----
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_get_current(on_success: f64, on_error: f64) {
-    geolocation::get_current(on_success, on_error);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_watch(callback: f64) -> f64 {
-    geolocation::watch(callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_stop_watch(id: f64) {
-    geolocation::stop_watch(id);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_geolocation_request_permission(callback: f64) {
-    geolocation::request_permission(callback);
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_image_picker_pick(
     max_count: f64,
     allow_multiple: f64,
@@ -314,19 +298,6 @@ pub extern "C" fn perry_system_image_picker_pick(
 }
 
 // ---- Network reachability (issue #582) ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_get_status(callback: f64) {
-    network::get_status(callback);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_on_change(callback: f64) -> f64 {
-    network::on_change(callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_network_stop_on_change(id: f64) {
-    network::stop_on_change(id);
-}
-
 /// Bug-report-flow utility: stable OS-version string. MVP stub on
 /// iOS; native impl will use `[[UIDevice currentDevice] systemVersion]`.
 #[unsafe(no_mangle)]
@@ -341,3 +312,6 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
+
+perry_ui::export_geolocation!(crate::geolocation);
+perry_ui::export_network!(crate::network);

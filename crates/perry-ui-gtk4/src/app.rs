@@ -413,54 +413,23 @@ pub fn app_run(_app_handle: i64) {
             );
         }
         unsafe {
-            perry_geisterhand_register_state_set(crate::perry_ui_state_set);
+            perry_geisterhand_register_state_set(crate::state::perry_ui_state_set);
             perry_geisterhand_register_screenshot_capture(
                 crate::screenshot::perry_ui_screenshot_capture,
             );
-            perry_geisterhand_register_textfield_set_string(crate::perry_ui_textfield_set_string);
+            perry_geisterhand_register_textfield_set_string(
+                crate::ffi::shared::perry_ui_textfield_set_string,
+            );
             perry_geisterhand_register_apply_style(crate::geisterhand_style::apply_style);
         }
     }
 
-    register_cross_platform_text_handlers();
+    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
 
     // GTK Application::run() blocks like NSApplication.run()
     // Pass empty args since we handle our own argument parsing
     let empty: Vec<String> = vec![];
     app.run_with_args(&empty);
-}
-
-// =============================================================================
-// Cross-platform showToast / setText / NavStack-hidden handler registration.
-// Issue #535: routes runtime-side state writes (`js_state_set`,
-// `perry_arkts_set_text`, `perry_arkts_show_toast`) to GTK4 widget mutations.
-// =============================================================================
-
-unsafe extern "C" {
-    fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
-    fn js_register_set_text_handler(
-        f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),
-    );
-    fn js_register_text_id_handler(
-        f: extern "C" fn(widget_handle: i64, id_ptr: *const u8, id_len: usize),
-    );
-    /// Issue #535 Layer 2 — `js_state_set` calls this for every NavStack
-    /// route bound to the changed state's synth id. Defined in
-    /// `perry-runtime/src/ui_text_registry.rs`'s `NAVSTACK_REGISTRY` block.
-    fn js_register_widget_hidden_handler(f: extern "C" fn(widget_handle: i64, hidden: i32));
-}
-
-extern "C" fn navstack_set_widget_hidden(widget_handle: i64, hidden: i32) {
-    crate::widgets::set_hidden(widget_handle, hidden != 0);
-}
-
-fn register_cross_platform_text_handlers() {
-    unsafe {
-        js_register_show_toast_handler(crate::widgets::toast::show_toast_handler);
-        js_register_set_text_handler(crate::widgets::text_registry::set_text_handler);
-        js_register_text_id_handler(crate::widgets::text_registry::register_text_id_handler);
-        js_register_widget_hidden_handler(navstack_set_widget_hidden);
-    }
 }
 
 /// Set the minimum window size.
@@ -593,7 +562,7 @@ pub fn app_set_activation_policy(app_handle: i64, value_ptr: *const u8) {
 }
 
 /// Record the stable name; restore after window setup and before presentation.
-pub fn app_set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
+pub fn set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
     let name = unsafe { str_from_header(value_ptr) };
     APPS.with(|apps| {
         if let Some(entry) = apps
@@ -608,7 +577,7 @@ pub fn app_set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
 /// Issue #1280 — initial window state. value_ptr points at a StringHeader
 /// for one of "normal" | "maximized" | "fullscreen". Anything else is
 /// silently ignored; the state is applied just before `window.present()`.
-pub fn app_set_window_state(app_handle: i64, value_ptr: *const u8) {
+pub fn set_window_state(app_handle: i64, value_ptr: *const u8) {
     let state_str = unsafe { str_from_header(value_ptr) };
     if state_str.is_empty() {
         return;

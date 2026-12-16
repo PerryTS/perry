@@ -65,7 +65,8 @@ async function drainHostTurns(guest, answers, state, idle) {
 function createFfiImports(names, spreadNames, getGuest, answers, state) {
     const view = new DataView(new ArrayBuffer(8));
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true }), encoder = new TextEncoder();
-    const handles = [null], ids = new Map();
+    // The page objects the program holds, by id, and the id of each.
+    const held = new Map(), ids = new Map();
     const constants = [undefined, undefined, null, false, true];
     // In the order of the runtime's `ERROR_KIND_*`.
     const errors = [Error, TypeError, RangeError, ReferenceError, SyntaxError];
@@ -176,8 +177,10 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
             case 0x7FFC: return constants[low];
             case 0x7FFE: return low | 0;
             case 0x7FF9: case 0x7FFF: return text(word);
-            case 0x7FFD: return parse(text(word));
-            case 0x7FFB: return handles[low];
+            case 0x7FFD: {
+                const id = getGuest().perry_web_ffi_page_id(word) >>> 0;
+                return id ? held.get(id) : parse(text(word));
+            }
             case 0x7FFA: throw new TypeError("web-runtime: a declare function cannot take a bigint");
             default: view.setBigUint64(0, word); return view.getFloat64(0);
         }
@@ -207,8 +210,15 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
         if (value === null) return 0x7FFC000000000002n;
         // The program's own function comes back as itself.
         if (functionIds.has(value)) return getGuest().perry_web_ffi_closure(functionIds.get(value));
-        if (!ids.has(value)) ids.set(value, handles.push(value) - 1);
-        return 0x7FFB000000000000n | BigInt(ids.get(value));
+        const guest = getGuest();
+        if (ids.has(value)) {
+            const word = guest.perry_web_ffi_page_object(ids.get(value));
+            if (BigInt.asUintN(64, word) !== 0x7FFC000000000001n) return word;
+        }
+        const word = guest.perry_web_ffi_page_new(), id = guest.perry_web_ffi_page_id(word) >>> 0;
+        held.set(id, value);
+        ids.set(value, id);
+        return word;
     }
 
     const raising = call => (...args) => {
@@ -230,21 +240,22 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
         return encode(call(...words.map(decode)));
     });
 
-    // What the runtime asks about a handle (`web_ffi.rs`).
+    // What the runtime asks about a page object (`web_ffi.rs`).
     const ffi_page = {
-        perry_page_string: raising(word => encode(String(decode(word)))),
+        perry_page_string: raising(page => encode(String(held.get(page >>> 0)))),
         // The length of the JSON lent to the guest, or -1 when the value has none.
-        perry_page_json: raising((word, indent, length) => {
-            const space = decoder.decode(new Uint8Array(getGuest().memory.buffer, indent >>> 0, length));
-            const json = JSON.stringify(decode(word), null, space);
+        perry_page_json: raising(page => {
+            const json = JSON.stringify(held.get(page >>> 0));
             return json === undefined ? -1 : lend(json);
         }),
-        perry_page_await: raising((word, id) => {
-            const value = decode(word);
-            if (typeof value.then !== "function") return 0;
-            answers.adopt(Promise.resolve(value), id);
-            return 1;
-        }),
+        perry_page_thenable: raising(page => Number(typeof held.get(page >>> 0).then === "function")),
+        perry_page_await: raising((page, id) => answers.adopt(Promise.resolve(held.get(page >>> 0)), id)),
+        perry_page_release(page) {
+            const value = held.get(page >>> 0);
+            held.delete(page >>> 0);
+            // The page passed it again after the collection, so it has a newer id.
+            if (ids.get(value) === page >>> 0) ids.delete(value);
+        },
         // Writes `{ id: u32, kind: i32, value: u64 }`, kind -2 for a fulfilled promise.
         perry_page_settled(out) {
             const next = answers.settled();
@@ -451,7 +462,6 @@ async function run() {
     try {
         const ffi = createFfiImports(declared, spread, () => instance.exports, answers, state);
         instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env, ...ffi });
-        instance.exports.perry_web_ffi_install?.();
         // Preview 1 has no working directory and libc starts at "/".
         // crt1 calls the constructors itself, so wasm-ld wraps no export in
         // them: chdir and malloc run bare, and libc finds preopens on demand.

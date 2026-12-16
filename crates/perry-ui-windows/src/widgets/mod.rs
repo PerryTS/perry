@@ -13,7 +13,6 @@ pub mod combobox;
 pub mod command_palette;
 pub mod date_picker;
 pub mod divider;
-pub mod foreach_registry;
 pub mod form;
 pub mod hstack;
 pub mod image;
@@ -33,7 +32,6 @@ pub mod slider;
 pub mod spacer;
 pub mod table;
 pub mod text;
-pub mod text_registry;
 pub mod textarea;
 pub mod textfield;
 pub mod toast;
@@ -2160,10 +2158,10 @@ pub fn set_background_gradient(
 }
 
 /// Set an on-hover callback for a widget.
-pub fn set_on_hover(handle: i64, _callback: f64) {
+pub fn set_on_hover(handle: i64, callback: f64) {
     // Win32 hover requires SetWindowSubclass + TrackMouseEvent + WM_MOUSEHOVER/LEAVE.
     // Best-effort no-op.
-    let _ = handle;
+    let _ = (handle, callback);
     #[cfg(feature = "geisterhand")]
     {
         unsafe extern "C" {
@@ -2182,10 +2180,10 @@ pub fn set_on_hover(handle: i64, _callback: f64) {
 }
 
 /// Set a double-click callback for a widget.
-pub fn set_on_double_click(handle: i64, _callback: f64) {
+pub fn set_on_double_click(handle: i64, callback: f64) {
     // Win32 double-click requires CS_DBLCLKS style + WM_LBUTTONDBLCLK handling.
     // Best-effort no-op.
-    let _ = handle;
+    let _ = (handle, callback);
     #[cfg(feature = "geisterhand")]
     {
         unsafe extern "C" {

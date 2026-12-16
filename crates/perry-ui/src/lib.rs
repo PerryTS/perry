@@ -1,5 +1,6 @@
 pub mod binding;
 pub mod canvas_font;
+mod exports;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod frame;
 pub mod key_dispatch;
@@ -11,6 +12,7 @@ pub mod sound_level;
 pub mod state;
 pub mod styling_matrix;
 pub mod test_mode;
+pub mod unsupported;
 pub mod webview_navigation;
 pub mod widget;
 pub mod window;
@@ -25,6 +27,11 @@ pub use keys::{KeyCode, KEY_TABLE};
 pub use perry_ui_model::scroll_end;
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};
+
+/// An empty runtime string in the form the `perry_*` functions return.
+pub fn empty_string() -> i64 {
+    perry_ffi::alloc_string("").as_raw() as i64
+}
 
 static GC_REGISTERED: Once = Once::new();
 

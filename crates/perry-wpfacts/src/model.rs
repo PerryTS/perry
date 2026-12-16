@@ -111,6 +111,8 @@ pub const NO_CTX: CallId = u32::MAX;
 /// target, type, listener) and the event key its registrations named.
 #[derive(Clone, Debug)]
 pub struct OnceWrap {
+    /// The emitter of the first registration.
+    pub origin: Tok,
     pub target: NodeId,
     pub ty: NodeId,
     pub listener: NodeId,
@@ -1153,21 +1155,6 @@ pub enum NativeMiss {
     Store(NodeId, SiteId),
 }
 
-/// The lookups filed on one token (`Model::own_stopped`), in filing order,
-/// and the same entries as a set for the filing's duplicate check.
-#[derive(Default, Clone)]
-pub struct OwnStopped {
-    pub list: Vec<(Tok, Atom, ChainAct)>,
-    pub seen: crate::pts::FxHashSet<(Tok, Atom, ChainAct)>,
-}
-
-impl OwnStopped {
-    pub fn push(&mut self, e: (Tok, Atom, ChainAct)) {
-        self.seen.insert(e);
-        self.list.push(e);
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChainAct {
     /// Return the installed accessor function, without invoking its body.
@@ -1659,10 +1646,12 @@ pub enum GuardWake {
     Rule(NodeId, Cons),
 }
 
+mod filed;
 mod node_constraints;
 mod node_vec;
 mod succ_list;
 pub use cons::*;
+pub use filed::Filed;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
@@ -2521,6 +2510,15 @@ pub struct Model {
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
+    /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
+    /// off): a length read is `[0, 2^32 - 1]` where nothing narrower is
+    /// known.
+    pub len_u32: bool,
+    /// Rule R-LEN: the one source of a length below 2^32 (`len_u32_into`).
+    pub(crate) len_u32_src: Option<NodeId>,
+    /// Rule R-LEN: per Array token, its length as a read sees it
+    /// (`arr_len_into`).
+    pub(crate) arr_len_u32: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
     /// Rule COPY-LEN (`solve::arr_len`, `Model::arr_copy_len`): an Array
@@ -3150,7 +3148,7 @@ pub struct Model {
     /// whether the receiver's own builtin members were skipped too).
     /// Once the key no longer shadows,
     /// the lookup takes them.
-    pub shadowed: FxHashMap<Tok, Vec<(Atom, ChainAct, bool)>>,
+    pub shadowed: FxHashMap<Tok, Filed<(Atom, ChainAct, bool)>>,
     /// The receivers of `shadowed` by the key they skipped and by each class
     /// `Model::shadows` consults for them (the template of an object; the
     /// classes a receiver token or marker stands for, also those
@@ -3168,7 +3166,7 @@ pub struct Model {
     /// receiver, answered by its own field alone. Filed with
     /// `note_shadowed`, so every event that revokes the key re-checks them
     /// (`flush_own_stopped`): the lookup then runs again, chain included.
-    pub own_stopped: FxHashMap<Tok, OwnStopped>,
+    pub own_stopped: FxHashMap<Tok, Filed<(Tok, Atom, ChainAct)>>,
     /// Rule C1: by typed array, the node its `length` loads read beside the
     /// %TypedArray%.prototype getter's Number while `Model::ta_length_getter`
     /// holds, and whether it has taken the own `length` field
@@ -3551,6 +3549,9 @@ pub struct Model {
     /// one per registration site (`once_wrap_index`).
     pub once_wraps: Vec<OnceWrap>,
     pub once_wrap_index: FxHashMap<CallId, u32>,
+    /// Emitter -> the one map that stands for every `_events` the runtime
+    /// makes for it (`builtins::program_events`, `fresh_events`).
+    pub fresh_events: FxHashMap<Tok, Tok>,
     /// A spread source node -> the one node holding its elements
     /// (`Model::spread_elems_of`).
     pub spread_elems: FxHashMap<NodeId, NodeId>,
@@ -3737,6 +3738,8 @@ pub struct Model {
     pub key_nodes: FxHashMap<NodeId, Atom>,
     /// Interned computed-key shapes (`model/key_shape.rs`; 0 is none).
     pub key_shapes: Vec<KeyShape>,
+    /// `any_symbol_shape`, which every step of an accessor walk asks for.
+    pub any_symbol_key: Option<KeyShapeId>,
     pub key_shape_ids: FxHashMap<KeyShape, KeyShapeId>,
     /// Computed-key sites generated, those with a shape, and those whose
     /// shape excludes `constructor` (the profile's `key shapes` line).

@@ -25,6 +25,8 @@ mod graph;
 #[cfg(feature = "analyzer")]
 mod instructions;
 #[cfg(feature = "analyzer")]
+mod local_key;
+#[cfg(feature = "analyzer")]
 mod record_census;
 #[cfg(feature = "analyzer")]
 mod rules;

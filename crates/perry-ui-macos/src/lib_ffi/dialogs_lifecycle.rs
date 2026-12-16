@@ -19,16 +19,6 @@ pub extern "C" fn perry_ui_save_file_dialog(
 }
 
 // =============================================================================
-// State TextField Binding (two-way)
-// =============================================================================
-
-/// Bind a TextField to a state cell (two-way binding).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_state_bind_textfield(state_handle: i64, textfield_handle: i64) {
-    state::bind_textfield(state_handle, textfield_handle);
-}
-
-// =============================================================================
 // Alert Dialog
 // =============================================================================
 
@@ -55,103 +45,6 @@ pub extern "C" fn perry_ui_alert(title_ptr: i64, message_ptr: i64, buttons: f64,
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_alert_simple(title_ptr: i64, message_ptr: i64) {
     widgets::alert::show_simple(title_ptr as *const u8, message_ptr as *const u8);
-}
-
-// =============================================================================
-// Sheet (Modal Panel)
-// =============================================================================
-
-/// Create a sheet (panel) with a body widget, width, and height. Returns
-/// the sheet handle. #1033: aligned with the TS surface
-/// `sheetCreate(body, width, height): Widget` and the perry-dispatch row
-/// `[Widget, F64, F64]`. The previous `(width, height, title)` signature
-/// silently dropped the body handle (it landed in X0; this fn read width
-/// from D0), producing a blank sheet at the requested size.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_create(body_handle: i64, width: f64, height: f64) -> i64 {
-    widgets::sheet::create(body_handle, width, height)
-}
-
-/// Present a sheet on the key window.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_present(sheet_handle: i64) {
-    widgets::sheet::present(sheet_handle);
-}
-
-/// Dismiss a sheet.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_dismiss(sheet_handle: i64) {
-    widgets::sheet::dismiss(sheet_handle);
-}
-
-// =============================================================================
-// App Lifecycle Hooks
-// =============================================================================
-
-/// Register an onTerminate callback.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_on_terminate(callback: f64) {
-    app::register_on_terminate(callback);
-}
-
-/// Register an onActivate callback.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_on_activate(callback: f64) {
-    app::register_on_activate(callback);
-}
-
-// =============================================================================
-// Toolbar
-// =============================================================================
-
-/// Create a toolbar. Returns handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_create() -> i64 {
-    widgets::toolbar::create()
-}
-
-/// Add an item to a toolbar.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_add_item(
-    toolbar_handle: i64,
-    label_ptr: i64,
-    icon_ptr: i64,
-    callback: f64,
-) {
-    widgets::toolbar::add_item(
-        toolbar_handle,
-        label_ptr as *const u8,
-        icon_ptr as *const u8,
-        callback,
-    );
-}
-
-/// Attach a toolbar to the key window.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64) {
-    widgets::toolbar::attach(toolbar_handle);
-}
-
-// =============================================================================
-// Keychain (perry/system)
-// =============================================================================
-
-/// Save a value to the keychain.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_save(key_ptr: i64, value_ptr: i64) {
-    crate::keychain::save(key_ptr as *const u8, value_ptr as *const u8);
-}
-
-/// Get a value from the keychain. Returns NaN-boxed string or TAG_UNDEFINED.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_get(key_ptr: i64) -> f64 {
-    crate::keychain::get(key_ptr as *const u8)
-}
-
-/// Delete a value from the keychain.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
-    crate::keychain::delete(key_ptr as *const u8);
 }
 
 // =============================================================================

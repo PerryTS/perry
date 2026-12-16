@@ -47,6 +47,7 @@ pub mod sheet;
 pub mod state;
 pub mod system;
 pub mod toolbar;
+pub mod unsupported;
 pub mod widgets;
 pub mod window;
 pub mod ws;
@@ -97,44 +98,6 @@ pub fn log_debug(msg: &str) {
             b"%s\0".as_ptr(),
             c_msg.as_ptr(),
         );
-    }
-}
-
-/// Catch panics from widget functions, log them, and return 0 instead of aborting.
-pub(crate) fn catch_panic(name: &str, f: impl FnOnce() -> i64 + std::panic::UnwindSafe) -> i64 {
-    match std::panic::catch_unwind(f) {
-        Ok(h) => h,
-        Err(e) => {
-            let detail = if let Some(s) = e.downcast_ref::<&str>() {
-                s.to_string()
-            } else if let Some(s) = e.downcast_ref::<String>() {
-                s.clone()
-            } else {
-                "<unknown>".to_string()
-            };
-            let msg = format!("{} panicked: {}\0", name, detail);
-            unsafe {
-                __android_log_print(6, b"PerryJNI\0".as_ptr(), b"%s\0".as_ptr(), msg.as_ptr());
-            }
-            0
-        }
-    }
-}
-
-/// Catch panics from void widget functions, log them instead of aborting.
-pub(crate) fn catch_panic_void(name: &str, f: impl FnOnce() + std::panic::UnwindSafe) {
-    if let Err(e) = std::panic::catch_unwind(f) {
-        let detail = if let Some(s) = e.downcast_ref::<&str>() {
-            s.to_string()
-        } else if let Some(s) = e.downcast_ref::<String>() {
-            s.clone()
-        } else {
-            "<unknown>".to_string()
-        };
-        let msg = format!("{} panicked: {}\0", name, detail);
-        unsafe {
-            __android_log_print(6, b"PerryJNI\0".as_ptr(), b"%s\0".as_ptr(), msg.as_ptr());
-        }
     }
 }
 

@@ -81,6 +81,16 @@ pub(crate) fn nanbox_pointer_inline_pub(blk: &mut LlBlock, ptr_i64: &str) -> Str
     nanbox_pointer_inline(blk, ptr_i64)
 }
 
+/// The value of a string a runtime producer just returned as a raw handle:
+/// `js_string_value_of` gives content of at most five ASCII bytes its inline
+/// (SSO) form, so equal short ASCII strings are equal bits, and boxes every
+/// other handle with `STRING_TAG` as [`nanbox_string_inline`] does. Use it on
+/// fresh results only; a handle boxed to be rooted, appended to in place or
+/// materialized from an inline string keeps [`nanbox_string_inline`].
+pub(crate) fn nanbox_string_result(blk: &mut LlBlock, ptr_i64: &str) -> String {
+    blk.call(DOUBLE, "js_string_value_of", &[(I64, ptr_i64)])
+}
+
 /// Inline NaN-box of a raw string handle with `STRING_TAG`.
 pub(crate) fn nanbox_string_inline(blk: &mut LlBlock, ptr_i64: &str) -> String {
     let tagged = blk.or(I64, ptr_i64, STRING_TAG_I64);

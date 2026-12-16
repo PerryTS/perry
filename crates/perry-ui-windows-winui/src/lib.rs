@@ -21,9 +21,9 @@ pub mod state;
 
 // Platform services that do not render widgets remain shared with Win32.
 pub use perry_ui_windows::{
-    audio, audio_playback, clipboard, deeplinks_stub, dialog, dpi_compat, drag_drop, dwm,
-    file_dialog, folder_dialog, issue_552_stub, keyboard, keychain, layout, media_playback, menu,
-    network_stub, screenshot, sheet, system, theme, toolbar, tray, window,
+    audio, audio_playback, clipboard, dialog, dpi_compat, drag_drop, dwm, file_dialog,
+    folder_dialog, keyboard, keychain, layout, media_playback, menu, screenshot, sheet, system,
+    theme, toolbar, tray, unsupported, window,
 };
 
 #[cfg(feature = "geisterhand")]

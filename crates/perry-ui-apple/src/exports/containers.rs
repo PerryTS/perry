@@ -3,23 +3,6 @@
 use super::*;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_create() -> i64 {
-    0 // stub
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_add_item(
-    _toolbar: i64,
-    _label: i64,
-    _icon: i64,
-    _callback: f64,
-) {
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_attach(_toolbar: i64) {}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
     widgets::lazyvstack::create(count as i64, render)
 }
@@ -43,100 +26,6 @@ pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
     widgets::lazyvstack::set_scroll_end_callback(handle, callback, threshold_items);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
-    handle: i64,
-    callback: f64,
-    threshold_px: f64,
-) {
-    widgets::scrollview::set_scroll_end_callback(handle, callback, threshold_px);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_create(on_select: f64) -> i64 {
-    widgets::bottom_nav::create(on_select)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_add_item(handle: i64, icon_ptr: i64, label_ptr: i64) {
-    widgets::bottom_nav::add_item(handle, icon_ptr as *const u8, label_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_badge(handle: i64, index: i64, badge_ptr: i64) {
-    widgets::bottom_nav::set_badge(handle, index, badge_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_selected(handle: i64, index: i64) {
-    widgets::bottom_nav::set_selected(handle, index);
-}
-
-/// Issue #706 — set the tint color of the active tab (RGBA 0.0-1.0).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::bottom_nav::set_tint_color(handle, r, g, b, a);
-}
-
-/// Issue #706 — set the tint color of inactive tabs (RGBA 0.0-1.0).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::bottom_nav::set_unselected_tint_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_create(_row_count: f64, _col_count: f64, _render: f64) -> i64 {
-    0 // stub
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_column_header(_handle: i64, _col: i64, _title_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_column_width(_handle: i64, _col: i64, _width: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_update_row_count(_handle: i64, _count: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_on_row_select(_handle: i64, _callback: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_selected_row(_handle: i64) -> i64 {
-    -1
-}
-
-// Issue #473 — table sort/filter/multi-select stubs.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_on_sort_change(_h: i64, _cb: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_allows_multiple_selection(_h: i64, _allow: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_selected_rows_count(_h: i64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_selected_row_at(_h: i64, _n: i64) -> i64 {
-    -1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_filter_text(_h: i64, _t: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> f64 {
-    f64::from_bits(0x7FFC_0000_0000_0001)
-}
-
 /// Create a TabBar. Returns widget handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_create(on_change: f64) -> i64 {
@@ -145,7 +34,7 @@ pub extern "C" fn perry_ui_tabbar_create(on_change: f64) -> i64 {
 
 /// Add a tab to a TabBar.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_add_tab(handle: i64, label_ptr: i64) {
+pub extern "C" fn perry_ui_tabbar_add_tab(handle: i64, label_ptr: i64, _content: i64) {
     widgets::tabbar::add_tab(handle, label_ptr as *const u8);
 }
 
@@ -153,31 +42,6 @@ pub extern "C" fn perry_ui_tabbar_add_tab(handle: i64, label_ptr: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_set_selected(handle: i64, index: i64) {
     widgets::tabbar::set_selected(handle, index);
-}
-
-/// Create a NavigationStack. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_navstack_create() -> i64 {
-    // Matches the 0-arg dispatch in perry-dispatch::PERRY_UI_TABLE.
-    widgets::navstack::create(std::ptr::null(), 0)
-}
-
-/// Push a view onto the NavigationStack.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_navstack_push(handle: i64, title_ptr: i64, body_handle: i64) {
-    widgets::navstack::push(handle, title_ptr as *const u8, body_handle);
-}
-
-/// Pop the top view from the NavigationStack.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_navstack_pop(handle: i64) {
-    widgets::navstack::pop(handle);
-}
-
-/// Create a ZStack (overlay layout). Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_zstack_create() -> i64 {
-    widgets::zstack::create()
 }
 
 /// Register an external UIView (from a native library) as a Perry widget.
@@ -206,22 +70,18 @@ pub extern "C" fn perry_ui_embed_nsview(uiview_ptr: i64) -> i64 {
 /// Create a split view container (plain UIView with Auto Layout, not UIStackView).
 /// Left panel gets fixed width; right panel fills remaining space.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create(left_width: f64) -> i64 {
-    widgets::splitview::create(left_width)
+pub extern "C" fn perry_ui_splitview_create() -> i64 {
+    widgets::splitview::create()
 }
 
 /// Add a child to a split view. First call adds left panel, second adds right panel.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(
-    parent_handle: i64,
-    child_handle: i64,
-    child_index: f64,
-) {
+pub extern "C" fn perry_ui_splitview_add_child(parent_handle: i64, child_handle: i64) {
     if let (Some(parent), Some(child)) = (
         widgets::get_widget(parent_handle),
         widgets::get_widget(child_handle),
     ) {
-        widgets::splitview::add_child(&parent, &child, child_index as usize);
+        widgets::splitview::add_child(&parent, &child);
     }
 }
 
@@ -270,19 +130,6 @@ pub extern "C" fn perry_ui_frame_split_add_child(parent_handle: i64, child_handl
     }
 }
 
-/// The router follows the browser's location and history, which exist on the web target
-/// only: here navigation does nothing, no change is ever reported, and the path is "".
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_navigate(_path_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_on_change(_callback: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_current_path() -> i64 {
-    perry_ffi::alloc_string("").as_raw() as i64
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
     widgets::vstack::create(spacing)
@@ -291,16 +138,6 @@ pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
     widgets::hstack::create(spacing)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_spacer_create() -> i64 {
-    widgets::spacer::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_divider_create() -> i64 {
-    widgets::divider::create()
 }
 
 #[unsafe(no_mangle)]
@@ -323,16 +160,6 @@ pub extern "C" fn perry_ui_hstack_create_with_insets(
     right: f64,
 ) -> i64 {
     widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_create() -> i64 {
-    widgets::scrollview::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_child(scroll_handle: i64, child_handle: i64) {
-    widgets::scrollview::set_child(scroll_handle, child_handle);
 }
 
 #[unsafe(no_mangle)]
@@ -401,11 +228,6 @@ pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, x: f64, y: f
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
-    widgets::scrollview::get_offset(scroll_handle)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, x: f64, y: f64) {
     widgets::scrollview::set_offset(scroll_handle, x, y);
 }
@@ -431,3 +253,7 @@ pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(handle: i64, callback:
 pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
     widgets::scrollview::end_refreshing(handle);
 }
+
+perry_ui::export_containers!(crate::uikit);
+perry_ui::export_scrolling!(crate::uikit);
+perry_ui::export_web_only!();

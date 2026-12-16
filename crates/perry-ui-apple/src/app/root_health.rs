@@ -3,7 +3,7 @@
 //! Mutating the root widget tree while a system-presented modal is on screen
 //! (the StoreKit purchase sheet, ASWebAuthenticationSession, a share sheet or a
 //! Perry alert) can crash on iOS 26, and replacing the root can leave the window
-//! detached once the sheet dismisses. `state::state_set` defers forEach rebuilds
+//! detached once the sheet dismisses. `state_set` defers forEach rebuilds
 //! while a modal is up; the pump calls [`check`], which replays them and shows
 //! the window again.
 
@@ -49,10 +49,11 @@ pub(super) fn check() {
     // deferral is the more reliable "a modal was just up" signal than `was`
     // alone. Without such evidence, leave the window alone — don't resurrect an
     // unrelated hidden window and break the no-modal behavior contract.
-    if !was && !crate::state::has_deferred_rebuilds() {
+    if !was && !perry_ui::reactive::has_deferred_rebuilds() {
         return;
     }
-    crate::state::replay_deferred_rebuilds();
+    crate::state::ready();
+    perry_ui::reactive::replay_deferred_rebuilds();
     // A dismissed modal can leave the window visible but no longer key (the
     // ASWebAuthenticationSession "white/frozen" case), not just hidden — so
     // recover both here, unconditionally, now that we know a modal was up.

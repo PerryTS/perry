@@ -13,23 +13,11 @@ pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle:
 // Stubs for symbols referenced by codegen but not yet implemented on Windows
 // =============================================================================
 
-/// Set button text color.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::button::set_text_color(handle, r, g, b, a);
-}
-
 /// Set widget width (DPI-scaled).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
     let scaled = (width * app::get_dpi_scale()) as i32;
     widgets::set_fixed_width(handle, scaled);
-}
-
-/// Set widget hugging priority.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_hugging(handle: i64, priority: f64) {
-    widgets::set_hugging_priority(handle, priority);
 }
 
 /// Set a single-click callback for any widget.
@@ -118,16 +106,6 @@ pub extern "C" fn perry_system_request_location(_callback: f64) {}
 // implementations.
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_create(data_ptr: i64, size: f64) -> i64 {
-    widgets::qrcode::create(data_ptr as *const u8, size)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_set_data(handle: i64, data_ptr: i64) {
-    widgets::qrcode::set_data(handle, data_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_end_refreshing(_handle: i64) {}
 
 #[unsafe(no_mangle)]
@@ -140,11 +118,6 @@ pub extern "C" fn perry_ui_stack_set_distribution(handle: i64, distribution: f64
     // in XMM1 while `i64` is read from RDX (uninitialized garbage), so the
     // distribution enum tag was random.
     widgets::set_distribution(handle, distribution as i64);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_reorder_child(parent: i64, from: f64, to: f64) {
-    widgets::reorder_child(parent, from as i64, to as i64);
 }
 
 // perry_debug_trace_init and perry_debug_trace_init_done are provided by perry_runtime

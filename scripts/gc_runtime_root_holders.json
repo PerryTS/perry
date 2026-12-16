@@ -1315,12 +1315,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-android/src/widgets/tree_view.rs",
       "name": "TREE_NODES",
       "verdict": "not_a_gc_pointer",
@@ -1525,36 +1519,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_COMMANDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_IMAGES",
-      "verdict": "not_a_gc_pointer",
-      "why": "CanvasImage owns native image objects and decoded raster dimensions only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/image_gallery.rs",
       "name": "DELEGATE_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
@@ -1669,36 +1633,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_COMMANDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_IMAGES",
-      "verdict": "not_a_gc_pointer",
-      "why": "CanvasImage owns native image objects and decoded raster dimensions only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/image_gallery.rs",
       "name": "OBSERVER_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
@@ -1747,12 +1681,6 @@
       "why": "TextSpacing maps native widget handle indices to optional finite f64 kern and line-height scalars. Both setters reject non-finite input before storage, and no field contains a JavaScript value or GC heap pointer."
     },
     {
-      "file": "crates/perry-ui-macos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/tree_view.rs",
       "name": "NODES",
       "verdict": "not_a_gc_pointer",
@@ -1799,12 +1727,6 @@
       "name": "VISIBILITY_BINDINGS",
       "verdict": "not_a_gc_pointer",
       "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-windows-winui/src/app.rs",
@@ -2017,10 +1939,10 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-windows/src/widgets/text_registry.rs",
+      "file": "crates/perry-ui/src/reactive/text_ids.rs",
       "name": "TEXT_IDS",
       "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
+      "why": "Maps Rust string ids to numeric widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/tree_view.rs",
@@ -2594,10 +2516,10 @@
       "why": "A #[cfg(test)] thread_local count of forced mimalloc purges (777244c494). A count in the test build only."
     },
     {
-      "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",
-      "name": "LAST_REGION_GROWTH_PURGE",
+      "file": "crates/perry-runtime/src/startup_knobs.rs",
+      "name": "WALK_ALLOWED",
       "verdict": "not_a_gc_pointer",
-      "why": "Option<Instant> of the last allocator purge on heap-region growth, used to rate-limit purge_allocator_on_region_growth. A timestamp, never an address."
+      "why": "Per-thread bool: set on the first js_gc_init thread so only it walks the environment once for the startup knobs (S4.7). A flag, never an address."
     },
     {
       "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",
@@ -2701,18 +2623,6 @@
     },
     {
       "file": "crates/perry-ui-gtk4/src/widgets/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
       "name": "CANVAS_STATE",
       "verdict": "not_a_gc_pointer",
       "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."

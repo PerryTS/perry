@@ -36,17 +36,6 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
     widgets::textfield::blur_all();
 }
 
-/// QRCode widget — stub on GTK4 (mirrors macOS pre-real-impl shape on iOS-only
-/// widgets). Returns 0 for "not supported"; perry's widget chain handles a 0
-/// handle gracefully. Real impl pending qrcodegen + GdkPixbuf wiring.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_create(_data_ptr: i64, _size: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_set_data(_handle: i64, _data_ptr: i64) {}
-
 /// TabBar — iOS-shaped widget (UITabBarController equivalent). Stub on
 /// desktop; matches macOS / Windows shape exactly. A real GTK4 impl would
 /// use GtkStackSwitcher; tracked as a follow-up.
@@ -56,7 +45,7 @@ pub extern "C" fn perry_ui_tabbar_create(_on_change: f64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_add_tab(_handle: i64, _label_ptr: i64) {}
+pub extern "C" fn perry_ui_tabbar_add_tab(_handle: i64, _label_ptr: i64, _content: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tabbar_set_selected(_handle: i64, _index: i64) {}
@@ -97,16 +86,6 @@ pub extern "C" fn perry_ui_frame_split_add_child(_parent: i64, _child: i64) {}
 //     still compiles and runs but the widget is invisible. Real backend
 //     deferred to a later phase per #658's roadmap.
 // --- WebView (issue #658 Phase 4) — real Linux backend via WebKitGTK 6.0.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_create(
-    url_ptr: i64,
-    width: f64,
-    height: f64,
-    ephemeral: f64,
-) -> i64 {
-    widgets::webview::create(url_ptr as *const u8, width, height, ephemeral)
-}
-
 /// Create a BloomView render-surface host (issue #2395).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
@@ -118,95 +97,6 @@ pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
 pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
     widgets::bloomview::get_native_handle(handle)
 }
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_user_agent(handle: i64, ua_ptr: i64) {
-    widgets::webview::set_user_agent(handle, ua_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_allowed_domains(handle: i64, arr_handle: i64) {
-    widgets::webview::set_allowed_domains(handle, arr_handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_ephemeral(handle: i64, ephemeral: i64) {
-    widgets::webview::set_ephemeral(handle, ephemeral)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_on_should_navigate(handle: i64, closure: f64) {
-    widgets::webview::set_on_should_navigate(handle, closure)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_on_loaded(handle: i64, closure: f64) {
-    widgets::webview::set_on_loaded(handle, closure)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_on_error(handle: i64, closure: f64) {
-    widgets::webview::set_on_error(handle, closure)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_load_url(handle: i64, url_ptr: i64) {
-    widgets::webview::load_url(handle, url_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_reload(handle: i64) {
-    widgets::webview::reload(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_go_back(handle: i64) {
-    widgets::webview::go_back(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_go_forward(handle: i64) {
-    widgets::webview::go_forward(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_can_go_back(handle: i64) -> i64 {
-    widgets::webview::can_go_back(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_evaluate_js(handle: i64, js_ptr: i64, callback: f64) {
-    widgets::webview::evaluate_js(handle, js_ptr as *const u8, callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_clear_cookies(handle: i64) {
-    widgets::webview::clear_cookies(handle)
-}
-
-// AttributedText (Issue #710) — GTK4 GtkLabel + Pango AttrList.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
-    widgets::attributed_text::create()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_append(
-    h: i64,
-    t: i64,
-    bold: i64,
-    italic: i64,
-    underline: i64,
-    font_size: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::attributed_text::append(
-        h,
-        t as *const u8,
-        bold,
-        italic,
-        underline,
-        font_size,
-        r,
-        g,
-        b,
-        a,
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
-    widgets::attributed_text::clear(h);
-}
-
 // ---- In-app screen capture (issue #918) ----
 /// Capture the active window as a PNG and return a base64-encoded string.
 /// Returns an empty string if no window is available or capture fails.

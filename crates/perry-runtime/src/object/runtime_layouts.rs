@@ -688,6 +688,46 @@ mod spawn_sync_result {
 pub(crate) use spawn_sync_result::spawn_sync_slot;
 pub use spawn_sync_result::SPAWN_SYNC_RESULT;
 
+/// `util.parseArgs`'s result. Node builds `{ values, positionals }` and adds
+/// `tokens` last when the config asks for them: one layout whose `tokens` is
+/// an optional member (object model §3.2), so without `tokens: true` its slot
+/// keeps the hole and the key is absent (`key_view`). It stays an ordinary,
+/// mutable object of `Object.prototype`. The config and option-descriptor
+/// names parseArgs reads are image atoms as well: a read by one of them
+/// probes the atom table and never mints a name.
+mod parse_args_result {
+    use super::*;
+    runtime_atom!(PARSE_ARGS_ATOM_POSITIONALS, "positionals", "706f736974696f6e616c73");
+    runtime_atom!(PARSE_ARGS_ATOM_TOKENS, "tokens", "746f6b656e73");
+    runtime_atom!(PARSE_ARGS_ATOM_ARGS, "args", "61726773");
+    runtime_atom!(PARSE_ARGS_ATOM_OPTIONS, "options", "6f7074696f6e73");
+    runtime_atom!(PARSE_ARGS_ATOM_STRICT, "strict", "737472696374");
+    runtime_atom!(PARSE_ARGS_ATOM_ALLOW_POSITIONALS, "allowPositionals", "616c6c6f77506f736974696f6e616c73");
+    runtime_atom!(PARSE_ARGS_ATOM_ALLOW_NEGATIVE, "allowNegative", "616c6c6f774e65676174697665");
+    runtime_atom!(reuse PARSE_ARGS_ATOM_TYPE, "type", "74797065");
+    runtime_atom!(PARSE_ARGS_ATOM_SHORT, "short", "73686f7274");
+    runtime_atom!(PARSE_ARGS_ATOM_MULTIPLE, "multiple", "6d756c7469706c65");
+    runtime_atom!(PARSE_ARGS_ATOM_DEFAULT, "default", "64656661756c74");
+    runtime_layout!(PARSE_ARGS_RESULT, untyped, 0x5041_5241, 0, crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+        BP_ATOM_VALUES,
+        PARSE_ARGS_ATOM_POSITIONALS,
+        PARSE_ARGS_ATOM_TOKENS => crate::object::key_attrs::ENTRY_OPTIONAL,
+    ], realm = ["node:sys.parseArgs"]);
+    /// The slots of [`PARSE_ARGS_RESULT`].
+    pub(crate) mod parse_args_slot {
+        pub(crate) const VALUES: u32 = 0;
+        pub(crate) const POSITIONALS: u32 = 1;
+        pub(crate) const TOKENS: u32 = 2;
+    }
+}
+pub(crate) use parse_args_result::{
+    parse_args_slot, PARSE_ARGS_ATOM_ALLOW_NEGATIVE, PARSE_ARGS_ATOM_ALLOW_POSITIONALS,
+    PARSE_ARGS_ATOM_ARGS, PARSE_ARGS_ATOM_DEFAULT, PARSE_ARGS_ATOM_MULTIPLE,
+    PARSE_ARGS_ATOM_OPTIONS, PARSE_ARGS_ATOM_SHORT, PARSE_ARGS_ATOM_STRICT, PARSE_ARGS_ATOM_TOKENS,
+    PARSE_ARGS_ATOM_TYPE,
+};
+pub use parse_args_result::PARSE_ARGS_RESULT;
+
 /// A dgram socket's `'message'` event `rinfo`: node builds it as the literal
 /// `{ address, family, port, size }`, so it is born on that final shape in one
 /// allocation and its values are stored by slot. It stays an ordinary,
@@ -1513,6 +1553,9 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "OUTGOING_MESSAGE_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("OUTGOING_MESSAGE_PROTOTYPE", 1);
+    }
+    if same(name, "PARSE_ARGS_RESULT") {
+        return crate::codegen_abi::native_layout_word("PARSE_ARGS_RESULT", 0);
     }
     if same(name, "PASSTHROUGH") {
         return crate::codegen_abi::native_layout_word("PASSTHROUGH", 1);

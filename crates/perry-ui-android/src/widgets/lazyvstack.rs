@@ -8,7 +8,6 @@ use perry_ui::reactive::owner::{self, OwnerId};
 use perry_ui::scroll_end::ScrollEnd;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
@@ -181,36 +180,31 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeLazyRow(
     position: i32,
     row: i64,
 ) -> jni::sys::jobject {
-    crate::catch_panic(
-        "LazyVStack row",
-        AssertUnwindSafe(|| {
-            let Some((render_closure, parent)) = LISTS.with_borrow(|lists| {
-                let entry = lists.get(&list)?;
-                Some((entry.render_closure, entry.parent_owner))
-            }) else {
-                return 0;
-            };
-            let row_owner = owner::create(parent);
-            LISTS.with_borrow_mut(|lists| {
-                lists
-                    .get_mut(&list)
-                    .map(|entry| entry.rows.insert(row, row_owner))
-            });
-            let child = owner::with_owner(row_owner, || unsafe {
-                js_closure_call1(
-                    js_nanbox_get_pointer(render_closure) as *const u8,
-                    perry_ffi::JsThis::UNDEFINED,
-                    position as f64,
-                )
-            });
-            let Some(view) = super::get_widget(child.to_bits() as i64) else {
-                return 0;
-            };
-            jni_bridge::with_unowned_env(&mut raw, |env| {
-                env.new_local_ref(view.as_obj()).unwrap().into_raw() as i64
-            })
-        }),
-    ) as jni::sys::jobject
+    let Some((render_closure, parent)) = LISTS.with_borrow(|lists| {
+        let entry = lists.get(&list)?;
+        Some((entry.render_closure, entry.parent_owner))
+    }) else {
+        return std::ptr::null_mut();
+    };
+    let row_owner = owner::create(parent);
+    LISTS.with_borrow_mut(|lists| {
+        lists
+            .get_mut(&list)
+            .map(|entry| entry.rows.insert(row, row_owner))
+    });
+    let child = owner::with_owner(row_owner, || unsafe {
+        js_closure_call1(
+            js_nanbox_get_pointer(render_closure) as *const u8,
+            perry_ffi::JsThis::UNDEFINED,
+            position as f64,
+        )
+    });
+    let Some(view) = super::get_widget(child.to_bits() as i64) else {
+        return std::ptr::null_mut();
+    };
+    jni_bridge::with_unowned_env(&mut raw, |env| {
+        env.new_local_ref(view.as_obj()).unwrap().into_raw()
+    })
 }
 
 /// A row left the screen or was reloaded: release what its render created.
@@ -221,12 +215,10 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeLazyRowGone(
     list: i64,
     row: i64,
 ) {
-    crate::catch_panic_void("LazyVStack row release", || {
-        let row_owner = LISTS.with_borrow_mut(|lists| lists.get_mut(&list)?.rows.remove(&row));
-        if let Some(row_owner) = row_owner {
-            owner::dispose(row_owner);
-        }
-    });
+    let row_owner = LISTS.with_borrow_mut(|lists| lists.get_mut(&list)?.rows.remove(&row));
+    if let Some(row_owner) = row_owner {
+        owner::dispose(row_owner);
+    }
 }
 
 /// Whether the list should ask for more rows, with `below` the height of the rows under the

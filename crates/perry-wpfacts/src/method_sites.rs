@@ -247,6 +247,9 @@ pub(crate) fn collect(
     }
     let mut out: BTreeMap<(u32, Site, String), (u16, String)> = BTreeMap::new();
     for ((mi, site, key), nodes) in sites {
+        // A copy whose receiver holds nothing never runs; all of them = a
+        // dead site (`Model::dead_copies_dropped`).
+        let nodes = m.dead_copies_dropped(nodes);
         let mut flags = 0;
         let mut text = String::new();
         let mut fact = |name: &str, on: bool, bit: u16, why: Option<String>| {

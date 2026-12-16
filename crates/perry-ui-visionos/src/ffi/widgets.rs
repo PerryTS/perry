@@ -17,12 +17,6 @@ pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handl
     // iOS handles tab navigation automatically
 }
 
-// Issue #478 — Rich text editor — visionOS impl via UITextView.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_rich_text_create(w: f64, h: f64, cb: f64) -> i64 {
-    widgets::rich_text::create(w, h, cb)
-}
-
 /// RadioGroup shares Picker's API and index callback; the radio buttons exist on the
 /// web target only. This backend shows its wheel picker: its Picker is a label that
 /// never calls back.

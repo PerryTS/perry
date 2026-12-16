@@ -16,7 +16,6 @@ pub mod button;
 pub mod calendar;
 #[cfg(not(target_os = "tvos"))]
 pub mod camera;
-pub mod canvas;
 #[cfg(not(target_os = "tvos"))]
 pub mod combobox;
 #[cfg(not(target_os = "tvos"))]
@@ -50,7 +49,6 @@ pub mod spacer;
 pub mod splitview;
 pub mod tabbar;
 pub mod text;
-pub mod text_registry;
 pub mod textarea;
 pub mod textfield;
 pub mod toast;

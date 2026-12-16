@@ -37,6 +37,7 @@ const fn fake(textfield: TextfieldSync, defer_foreach: Option<fn() -> bool>) -> 
         closure_ptr: nanboxed_closure_ptr,
         child_handle: nanboxed_child_handle,
         defer_foreach,
+        observe_textfield: None,
         textfield,
     }
 }
@@ -207,6 +208,11 @@ fn suppressed_textfield_is_not_written_back() {
     setup(&SUPPRESSING);
     let s = state_create(0.0);
     let binding = bind_textfield(s, 50);
+    assert_eq!(
+        take_log(),
+        ["field 50 0"],
+        "a bound field shows the state's value"
+    );
     assert!(textfield_binding(50).is_some_and(|b| Rc::ptr_eq(&b, &binding)));
     binding.suppress.set(true);
     state_set(s, 1.0);
@@ -215,6 +221,20 @@ fn suppressed_textfield_is_not_written_back() {
     state_set(s, 2.0);
     assert_eq!(take_log(), ["field 50 2"]);
     assert!(!binding.suppress.get());
+}
+
+/// An observer that writes back turns a numeric state into text if it sees the first value.
+#[test]
+fn a_textfield_is_observed_after_it_shows_the_state() {
+    static OBSERVING: NativeOps = NativeOps {
+        observe_textfield: Some(|_, field| log(format!("observe {}", field.textfield_handle))),
+        ..PLAIN
+    };
+    setup(&OBSERVING);
+    let s = state_create(42.0);
+    bind_textfield(s, 50);
+    assert_eq!(take_log(), ["field 50 42", "observe 50"]);
+    assert_eq!(state_get(s), 42.0);
 }
 
 #[test]
@@ -1041,4 +1061,21 @@ fn an_unbound_state_is_reached_through_the_runtime() {
         )),
     );
     assert_eq!(call("value", &[6.0]), 7.0);
+}
+
+#[test]
+fn set_text_reaches_the_text_with_that_id() {
+    setup(&PLAIN);
+    let id = || string_ptr("text_ids_total") as *const u8;
+    let value = || string_ptr("5") as *const u8;
+    unsafe {
+        set_text_by_id(id(), value());
+        assert!(take_log().is_empty(), "no text has the id yet");
+        name_text(901, id());
+        name_text(902, std::ptr::null());
+        set_text_by_id(id(), value());
+        set_text_by_id(id(), std::ptr::null());
+        set_text_by_id(std::ptr::null(), value());
+    }
+    assert_eq!(take_log(), ["text 901 5", "text 901 "]);
 }

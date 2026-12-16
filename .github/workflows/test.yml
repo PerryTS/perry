@@ -3417,9 +3417,7 @@ jobs:
       - name: Install the npm packages the gap tests' oracle imports
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # Every case links the archives gap-suite-build compiled once, except
-      # ext-routed ones (http/net/ws/zlib/events): no single prebuilt stdlib
-      # serves them, so they take the per-case auto-optimize path.
+      # Every case links the archives gap-suite-build compiled once.
       - name: Download the shared fast-mode build
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:

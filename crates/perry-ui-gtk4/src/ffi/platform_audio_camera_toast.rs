@@ -105,27 +105,6 @@ pub extern "C" fn perry_get_device_idiom() -> i64 {
     unsafe { js_string_from_bytes(b"desktop".as_ptr(), 7) as i64 }
 }
 
-// Audio capture (PulseAudio simple API)
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start() -> i64 {
-    audio::start()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop() {
-    audio::stop()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_level() -> f64 {
-    audio::get_level()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_peak() -> f64 {
-    audio::get_peak()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
-    audio::get_waveform(count)
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
@@ -144,20 +123,6 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
         fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
-    let filename_handle = unsafe { perry_ffi::JsString::from_raw(filename_ptr as *mut _) };
-    let filename = perry_ffi::read_string(filename_handle).unwrap_or("");
-    audio::set_output_filename(filename);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start_recording() {
-    audio::start_recording();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop_recording() {
-    audio::stop_recording();
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_register_callback(callback: f64) {
@@ -195,41 +160,6 @@ pub extern "C" fn __wrapper_hone_get_app_files_dir(_closure_ptr: i64) -> f64 {
 // keep their own AVFoundation / CameraX backends.
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_create() -> i64 {
-    crate::camera::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_start(handle: i64) {
-    crate::camera::start(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_stop(handle: i64) {
-    crate::camera::stop(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_freeze(handle: i64) {
-    crate::camera::freeze(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_unfreeze(handle: i64) {
-    crate::camera::unfreeze(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_sample_color(x: f64, y: f64) -> f64 {
-    crate::camera::sample_color(x, y)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_set_on_tap(handle: i64, callback: f64) {
-    crate::camera::set_on_tap(handle, callback)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_register_frame_callback(handle: i64, callback: f64) {
     crate::camera::register_frame_callback(handle, callback)
 }
@@ -239,32 +169,10 @@ pub extern "C" fn perry_ui_camera_unregister_frame_callback(handle: i64) {
     crate::camera::unregister_frame_callback(handle)
 }
 
-// --- Cross-platform toast + reactive setText (Phase 2 v3.3) ---
-
 /// Show a brief slide-down toast banner on the main window.
 /// msg_ptr is a raw StringHeader pointer (NaN-boxed string, unboxed to i64 by codegen).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(msg_ptr: i64) {
     let msg = unsafe { app::str_from_header(msg_ptr as *const u8) };
     widgets::toast::show_toast(&msg);
-}
-
-/// Create a Text (GtkLabel) widget and register it under a string id so that
-/// perry_ui_set_text can update it imperatively later.
-/// Returns the widget handle (1-based i64, NaN-boxed by codegen).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, id_ptr: i64) -> i64 {
-    let handle = widgets::text::create(text_ptr as *const u8);
-    let id = unsafe { app::str_from_header(id_ptr as *const u8) };
-    widgets::text_registry::register(&id, handle);
-    handle
-}
-
-/// Update the label of a Text widget previously registered via
-/// perry_ui_text_create_with_id.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_set_text(id_ptr: i64, value_ptr: i64) {
-    let id = unsafe { app::str_from_header(id_ptr as *const u8) };
-    let value = unsafe { app::str_from_header(value_ptr as *const u8) };
-    widgets::text_registry::set_text_for_id(&id, &value);
 }

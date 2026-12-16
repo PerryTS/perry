@@ -152,9 +152,162 @@ pub(super) enum RuntimeHandleSlot {
     RawBigInt(usize),
 }
 
+/// A thread's mutable root scanner list: a prefix of the runtime's own static
+/// scanner table (`gc::runtime_root_table::RUNTIME_ROOT_SCANNERS`, link-time
+/// constant) merged with the scanners registered at run time.
+///
+/// `runtime_len` table entries are present on this thread (0 until `gc_init`
+/// installs them). A registered scanner records how many table entries were
+/// present when it was pushed, and the list reads in that order: a dynamic
+/// entry with slot `s` comes right after the first `s` table entries and after
+/// every dynamic entry pushed before it. `gc_init` installs the table one
+/// segment at a time, up to each conditional registration, so the merged list
+/// is element for element the list the old one-push-per-scanner `gc_init`
+/// built, at every moment of the thread's life.
+#[derive(Clone, Default)]
+pub(super) struct MutableRootScannerList {
+    table: &'static [MutableRootScannerEntry],
+    runtime_len: usize,
+    dynamic: Vec<(usize, MutableRootScannerEntry)>,
+}
+
+impl MutableRootScannerList {
+    pub(super) const fn new() -> Self {
+        Self {
+            table: &[],
+            runtime_len: 0,
+            dynamic: Vec::new(),
+        }
+    }
+
+    /// Make the first `len` entries of `table` present (monotonic).
+    pub(super) fn install_runtime_through(
+        &mut self,
+        table: &'static [MutableRootScannerEntry],
+        len: usize,
+    ) {
+        debug_assert!(len <= table.len());
+        debug_assert!(self.runtime_len == 0 || std::ptr::eq(self.table, table));
+        debug_assert!(len >= self.runtime_len);
+        self.table = table;
+        self.runtime_len = len;
+    }
+
+    pub(super) fn push(&mut self, entry: MutableRootScannerEntry) {
+        self.dynamic.push((self.runtime_len, entry));
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.runtime_len + self.dynamic.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The merged list, in collector order (tests; readers take [`Self::to_vec`]).
+    #[cfg(test)]
+    pub(super) fn iter(&self) -> impl Iterator<Item = &MutableRootScannerEntry> + '_ {
+        let table = &self.table[..self.runtime_len];
+        let mut emitted = 0usize;
+        let mut dynamic = self.dynamic.iter().peekable();
+        std::iter::from_fn(move || {
+            if dynamic.peek().is_some_and(|(slot, _)| emitted >= *slot) {
+                return dynamic.next().map(|(_, entry)| entry);
+            }
+            let entry = table.get(emitted)?;
+            emitted += 1;
+            Some(entry)
+        })
+    }
+
+    /// The merged list as a snapshot (what the old `Vec::clone` returned):
+    /// table runs copied as slices, each dynamic entry after the table prefix
+    /// it was pushed behind.
+    pub(super) fn to_vec(&self) -> Vec<MutableRootScannerEntry> {
+        let table = &self.table[..self.runtime_len];
+        let mut out = Vec::with_capacity(self.len());
+        let mut emitted = 0usize;
+        for &(slot, entry) in &self.dynamic {
+            let slot = slot.min(table.len());
+            if slot > emitted {
+                out.extend_from_slice(&table[emitted..slot]);
+                emitted = slot;
+            }
+            out.push(entry);
+        }
+        out.extend_from_slice(&table[emitted..]);
+        out
+    }
+
+    /// Every present entry, table part then dynamic part: for order-free
+    /// questions (membership, any-of), two plain slice walks.
+    pub(super) fn entries_unordered(&self) -> impl Iterator<Item = &MutableRootScannerEntry> + '_ {
+        self.table[..self.runtime_len]
+            .iter()
+            .chain(self.dynamic.iter().map(|(_, entry)| entry))
+    }
+
+    /// Entry `index` of the merged list. Linear in the dynamic entries only.
+    #[cfg(any(test, feature = "external-gc"))]
+    pub(super) fn get(&self, index: usize) -> Option<MutableRootScannerEntry> {
+        let mut before = 0usize;
+        for (position, &(slot, entry)) in self.dynamic.iter().enumerate() {
+            let merged = slot + position;
+            if merged == index {
+                return Some(entry);
+            }
+            if merged > index {
+                break;
+            }
+            before += 1;
+        }
+        let table_index = index - before;
+        if table_index < self.runtime_len {
+            Some(self.table[table_index])
+        } else {
+            None
+        }
+    }
+
+    /// Keep the first `len` entries of the merged list.
+    #[cfg(test)]
+    pub(super) fn truncate(&mut self, len: usize) {
+        if len >= self.len() {
+            return;
+        }
+        let kept_dynamic = self
+            .dynamic
+            .iter()
+            .enumerate()
+            .take_while(|&(position, &(slot, _))| slot + position < len)
+            .count();
+        self.dynamic.truncate(kept_dynamic);
+        self.runtime_len = self.runtime_len.min(len - kept_dynamic);
+        for (slot, _) in &mut self.dynamic {
+            *slot = (*slot).min(self.runtime_len);
+        }
+    }
+
+    /// Entries registered at run time (test diagnostics).
+    #[cfg(test)]
+    pub(super) fn dynamic_entries(
+        &self,
+    ) -> impl Iterator<Item = (usize, &MutableRootScannerEntry)> + '_ {
+        self.dynamic.iter().map(|(slot, entry)| (*slot, entry))
+    }
+
+    /// How many runtime table entries are present.
+    #[cfg(test)]
+    pub(super) fn runtime_len(&self) -> usize {
+        self.runtime_len
+    }
+}
+
 crate::perry_thread_local! {
     pub(super) static ROOT_SCANNERS: RefCell<Vec<fn(&mut dyn FnMut(f64))>> = RefCell::new(Vec::new());
-    pub(super) static MUTABLE_ROOT_SCANNERS: RefCell<Vec<MutableRootScannerEntry>> = const { RefCell::new(Vec::new()) };
+    pub(super) static MUTABLE_ROOT_SCANNERS: RefCell<MutableRootScannerList> = const { RefCell::new(MutableRootScannerList::new()) };
     pub(super) static FFI_ROOT_SCANNERS: RefCell<Vec<PerryFfiRootScanner>> = RefCell::new(Vec::new());
     pub(super) static FFI_MUTABLE_ROOT_SCANNERS: RefCell<Vec<PerryFfiMutableRootScanner>> = RefCell::new(Vec::new());
     pub(super) static FFI_NAMED_MUTABLE_ROOT_SCANNERS: RefCell<Vec<(PerryFfiNamedMutableRootScanner, usize)>> = RefCell::new(Vec::new());
@@ -369,7 +522,7 @@ pub(super) fn registered_root_scanners_block_budgeted_gc() -> bool {
     let has_unbudgeted_mutable = MUTABLE_ROOT_SCANNERS.with(|scanners| {
         scanners
             .borrow()
-            .iter()
+            .entries_unordered()
             .any(|entry| entry.budgeted_scanner.is_none())
     });
     let has_ffi_mutable = FFI_MUTABLE_ROOT_SCANNERS.with(|scanners| !scanners.borrow().is_empty())
@@ -421,9 +574,8 @@ pub(crate) fn gc_register_mutable_root_scanner_named_once(
     let exists = MUTABLE_ROOT_SCANNERS.with(|scanners| {
         scanners
             .borrow()
-            .iter()
-            .rev()
-            .any(|entry| entry.name == name && std::ptr::fn_addr_eq(entry.scanner, scanner))
+            .entries_unordered()
+            .any(|entry| std::ptr::fn_addr_eq(entry.scanner, scanner) && entry.name == name)
     });
     if !exists {
         gc_register_named_mutable_root_scanner(name, scanner);
@@ -469,6 +621,7 @@ pub(super) fn gc_register_budgeted_mutable_root_scanner_with_source(
     );
 }
 
+#[cfg(test)]
 pub(super) fn gc_register_budgeted_named_mutable_root_scanner_with_source(
     name: &'static str,
     scanner: MutableRootScanner,
@@ -1718,7 +1871,8 @@ pub(super) fn mark_mutable_registered_roots_with_sources(
     valid_ptrs: &ValidPointerSet,
     mut root_sources: Option<&mut RootSourcesTraceStats>,
 ) {
-    let scanners: Vec<MutableRootScannerEntry> = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    let scanners: Vec<MutableRootScannerEntry> =
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
     if let Some(sources) = &mut root_sources {
         sources.runtime_handles.record_registered_scanners(
             scanners
@@ -1793,7 +1947,8 @@ pub(crate) fn image_visit_roots(visit: &mut dyn FnMut(u64)) {
     ensure_stack_maps_built();
     visit_shadow_stack_root_slots(|slot| visit(unsafe { slot.read() }));
     visit_global_root_slots(|slot| visit(unsafe { slot.read() }));
-    let scanners: Vec<MutableRootScannerEntry> = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    let scanners: Vec<MutableRootScannerEntry> =
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
     for entry in scanners {
         let mut mark = |value: f64| visit(value.to_bits());
         let mut visitor = RuntimeRootVisitor::for_copy(&mut mark);
@@ -1831,7 +1986,8 @@ pub(crate) fn census_visit_roots(visit: &mut dyn FnMut(&'static str, u64)) {
         visit(source, unsafe { slot.read() });
     });
     visit_global_root_slots(|slot| visit("module_global", unsafe { slot.read() }));
-    let scanners: Vec<MutableRootScannerEntry> = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    let scanners: Vec<MutableRootScannerEntry> =
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
     for entry in scanners {
         let name = entry.name;
         let mut mark = |value: f64| visit(name, value.to_bits());
