@@ -2510,6 +2510,15 @@ pub struct Model {
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
+    /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
+    /// off): a length read is `[0, 2^32 - 1]` where nothing narrower is
+    /// known.
+    pub len_u32: bool,
+    /// Rule R-LEN: the one source of a length below 2^32 (`len_u32_into`).
+    pub(crate) len_u32_src: Option<NodeId>,
+    /// Rule R-LEN: per Array token, its length as a read sees it
+    /// (`arr_len_into`).
+    pub(crate) arr_len_u32: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
     /// Rule COPY-LEN (`solve::arr_len`, `Model::arr_copy_len`): an Array

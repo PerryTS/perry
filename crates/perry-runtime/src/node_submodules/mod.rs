@@ -122,7 +122,7 @@ use stream_promises::{thunk_streamP_finished, thunk_streamP_pipeline};
 use timers::{
     timers_promises_scheduler, timers_promises_scheduler_wait, timers_promises_scheduler_yield,
 };
-pub(crate) use trace_events::{flush_trace_events_output, init_trace_events_runtime};
+pub(crate) use trace_events::flush_trace_events_output;
 
 // node:sys is a deprecated alias for node:util. Known util-backed
 // exports are rebound to util's callable singletons below so identity

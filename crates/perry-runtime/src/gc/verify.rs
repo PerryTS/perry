@@ -1111,7 +1111,8 @@ pub(super) fn verify_mutable_root_slots(verifier: EvacuationVerifier<'_>) {
 }
 
 pub(super) fn verify_mutable_registered_roots(verifier: EvacuationVerifier<'_>) {
-    let scanners: Vec<MutableRootScannerEntry> = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    let scanners: Vec<MutableRootScannerEntry> =
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
     for entry in scanners {
         let mut visitor = RuntimeRootVisitor::for_verify(verifier, entry.name);
         (entry.scanner)(&mut visitor);

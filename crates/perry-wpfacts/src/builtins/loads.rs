@@ -1470,6 +1470,11 @@ pub fn prim_load(m: &mut Model, prim: u16, key: Key, dst: NodeId) {
                 m.add_tok(dst, bf);
             }
         }
+        // Rule R-LEN: of the primitives only a String has a `length`, its
+        // `u32` code unit count (`StringHeader.utf16_len`).
+        Some(Mem::Prim(prim::NUM)) if name == "length" && prim & prim::STR != 0 => {
+            m.len_u32_into(dst)
+        }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
         Some(Mem::Ctor) => {
             for fam in members::prim_families(prim) {

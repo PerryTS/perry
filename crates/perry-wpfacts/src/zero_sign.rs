@@ -71,13 +71,14 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
             // The result carries the operand's value; it differs for `-0`
             // only where the result may be `-0` itself.
             // A loop test's bound: the clip passes the left operand's values.
-            RangeOp::Clip(_) if right => Use::Absorb,
+            RangeOp::Clip(_) | RangeOp::Gate if right => Use::Absorb,
             RangeOp::Add
             | RangeOp::Sub
             | RangeOp::Mul
             | RangeOp::Neg
             | RangeOp::Step(_)
             | RangeOp::Clip(_)
+            | RangeOp::Gate
             | RangeOp::Integral
             | RangeOp::ToNumber => {
                 if m.nodes[dst as usize].range.nz {
@@ -100,6 +101,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
             | RangeOp::BitNot
             | RangeOp::Clz32
             | RangeOp::Imul
+            | RangeOp::ULen
             | RangeOp::SClip(_) => Use::Absorb,
         },
         // A ToNumeric operand: its integer rule decides (above); without

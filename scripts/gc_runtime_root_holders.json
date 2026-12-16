@@ -2516,10 +2516,10 @@
       "why": "A #[cfg(test)] thread_local count of forced mimalloc purges (777244c494). A count in the test build only."
     },
     {
-      "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",
-      "name": "LAST_REGION_GROWTH_PURGE",
+      "file": "crates/perry-runtime/src/startup_knobs.rs",
+      "name": "WALK_ALLOWED",
       "verdict": "not_a_gc_pointer",
-      "why": "Option<Instant> of the last allocator purge on heap-region growth, used to rate-limit purge_allocator_on_region_growth. A timestamp, never an address."
+      "why": "Per-thread bool: set on the first js_gc_init thread so only it walks the environment once for the startup knobs (S4.7). A flag, never an address."
     },
     {
       "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",

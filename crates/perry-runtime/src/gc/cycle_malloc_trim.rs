@@ -336,15 +336,23 @@ pub(crate) const fn mimalloc_purge_available() -> bool {
 /// `PERRY_GC_MALLOC_PURGE=0` disables this along with the cycle purge.
 #[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 pub(crate) fn purge_allocator_on_region_growth() {
-    thread_local! {
-        static LAST_REGION_GROWTH_PURGE: Cell<Option<Instant>> = const { Cell::new(None) };
-    }
+    // A const `#[thread_local]` with no destructor, not a std `thread_local!`
+    // and not a linked-slot key: this runs under the arena block allocator,
+    // which `tls_hot::fill` reaches. A linked-slot key's cold path fills
+    // `tls_hot` and so recurses into the allocator; a std `LocalKey::with`
+    // that the optimizer leaves out of line is an indirect call through the
+    // key's accessor, which the gc-effects analyzer cannot resolve, so every
+    // allocating runtime entry becomes Reenters. This one is valid from the
+    // thread's first instruction (one thread-pointer-relative access), like
+    // `object/shapes_store.rs` AGENT_SHAPE_DIR.
+    #[thread_local]
+    static LAST_REGION_GROWTH_PURGE: Cell<Option<Instant>> = Cell::new(None);
     #[cfg(test)]
     TEST_REGION_GROWTH_PURGE_CHECKS.with(|c| c.set(c.get().saturating_add(1)));
     if !allocator_purge_enabled() {
         return;
     }
-    if !LAST_REGION_GROWTH_PURGE.with(|last| region_growth_purge_due(last, Instant::now())) {
+    if !region_growth_purge_due(&LAST_REGION_GROWTH_PURGE, Instant::now()) {
         return;
     }
     #[cfg(all(target_pointer_width = "64", feature = "alloc-mimalloc"))]

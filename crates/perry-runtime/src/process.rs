@@ -468,8 +468,8 @@ pub(crate) fn module_set_value(items: &[&str]) -> f64 {
 /// with `panic = "abort"` that is a SIGABRT with a raw Rust backtrace where
 /// Node prints the program's own output. Non-UTF-8 filenames are ordinary on
 /// Linux, so `prog $'\xff\xfe\x80abc'` reached it trivially — and
-/// `init_trace_events_runtime` reads argv from `js_gc_init`, so the process
-/// died before a line of JavaScript ran.
+/// `init_trace_events_runtime` then read argv from `js_gc_init`, so the
+/// process died before a line of JavaScript ran.
 ///
 /// Node's decoding is byte-for-byte `String::from_utf8_lossy`: verified
 /// against Node 26.5.1, `$'\xff\xfe\x80abc\xc3\x28'` arrives as the eight
