@@ -95,34 +95,9 @@ pub extern "C" fn perry_ui_poll_open_file() -> i64 {
     unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
 }
 
-/// perry_get_device_idiom() → "desktop" — Linux is always a desktop (not
-/// phone or pad). Returns a raw `*mut StringHeader` (i64); the
-/// `ReturnKind::Str` dispatch row NaN-boxes it with STRING_TAG. (The
-/// dispatch row declares no arguments — the previous `_closure_ptr`
-/// parameter was a copy-paste leftover.)
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_get_device_idiom() -> i64 {
-    unsafe { js_string_from_bytes(b"desktop".as_ptr(), 7) as i64 }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
-}
-/// Bug-report-flow utility: stable OS-version string. GTK4/Linux
-/// stub — native impl would read `/etc/os-release` or
-/// `uname -r`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_os_version() -> i64 {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_get_os_version",
-        "Linux getOSVersion (/etc/os-release) not yet implemented",
-        None,
-    );
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_register_callback(callback: f64) {

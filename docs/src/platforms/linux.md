@@ -57,8 +57,8 @@ Perry maps UI widgets to GTK4 widgets:
 - **Menu bar**: GMenu / set_menubar
 - **Toolbar**: GtkHeaderBar
 - **Dark mode**: GTK settings detection
-- **Preferences**: GSettings or file-based
-- **Keychain**: libsecret
+- **Preferences**: a file per program in `~/.config/perry`
+- **Keychain**: a file per program in `~/.local/share/perry` (not encrypted)
 - **Notifications**: GNotification
 - **File dialogs**: GtkFileChooserDialog
 - **Alerts**: GtkMessageDialog

@@ -279,18 +279,19 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
 
 /// Get the Activity context via PerryBridge.
 pub fn get_activity<'a>(env: &mut jni::Env<'a>) -> JObject<'a> {
-    let bridge_class =
-        jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
+    try_activity(env).expect("Failed to get Activity")
+}
+
+pub(crate) fn try_activity<'a>(env: &mut jni::Env<'a>) -> jni::errors::Result<JObject<'a>> {
+    let bridge_class = jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class))?;
     let bridge_cls: &jni::objects::JClass = &bridge_class;
-    let result = env
-        .call_static_method(
-            bridge_cls,
-            jni::jni_str!("getActivity"),
-            jni::jni_sig!("()Landroid/app/Activity;"),
-            &[],
-        )
-        .expect("Failed to get Activity");
-    result.l().expect("Activity is not an object")
+    env.call_static_method(
+        bridge_cls,
+        jni::jni_str!("getActivity"),
+        jni::jni_sig!("()Landroid/app/Activity;"),
+        &[],
+    )?
+    .l()
 }
 
 /// Set enabled/disabled on a widget.

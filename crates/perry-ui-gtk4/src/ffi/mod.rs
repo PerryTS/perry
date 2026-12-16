@@ -13,7 +13,7 @@ pub mod platform_audio_camera_toast;
 pub mod scrollview_styling;
 pub mod shared;
 pub mod stubs_webview_attrtext_screenshot;
-pub mod system_weather;
+pub mod system;
 pub mod text_button;
 pub mod widget_create;
 pub mod widget_tree_state;

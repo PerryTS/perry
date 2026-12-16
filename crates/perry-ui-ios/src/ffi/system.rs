@@ -3,28 +3,6 @@
 //! Extracted from `lib.rs` for file-size hygiene. No behavior changes.
 
 use crate::*;
-use core::ffi::{c_char, CStr};
-
-// Emit a first-call no-op-stub diagnostic through perry-runtime's stable
-// C-ABI shim (`perry_stub_warn_ffi`) rather than the hash-mangled Rust path
-// `perry_runtime::stub_diag::perry_stub_warn`. Under the `geisterhand`
-// feature this UI lib and the linked runtime can be built with different
-// Cargo feature sets, which makes Rust-mangled symbols unresolvable at link
-// time (#1311); a `#[unsafe(no_mangle)]` symbol resolves regardless. Mirrors how
-// perry-ui-macos reaches `perry_app_group_suite_name`. `name`/`reason`/`issue`
-// are `'static` C-string literals.
-fn stub_warn(name: &CStr, reason: &CStr, issue: Option<&CStr>) {
-    unsafe extern "C" {
-        fn perry_stub_warn_ffi(name: *const c_char, reason: *const c_char, issue: *const c_char);
-    }
-    unsafe {
-        perry_stub_warn_ffi(
-            name.as_ptr(),
-            reason.as_ptr(),
-            issue.map_or(std::ptr::null(), CStr::as_ptr),
-        );
-    }
-}
 
 /// #917 — system share sheet (text): `UIActivityViewController`.
 #[unsafe(no_mangle)]
@@ -38,131 +16,6 @@ pub extern "C" fn perry_system_share_text(text_ptr: i64, _title_ptr: i64) {
 pub extern "C" fn perry_system_share_url(url_ptr: i64, _title_ptr: i64) {
     let url = unsafe { perry_ffi::copy_string_from_raw(url_ptr as *const u8) }.to_string();
     crate::share::share(url, true);
-}
-
-// #675 + #1178 — App Group / cross-process shared storage on iOS.
-//
-// Backed by `NSUserDefaults(suiteName:)`. The suite name is baked
-// into `main()`'s prelude by the CLI from `[ios] app_group` in
-// perry.toml (see `perry-runtime::app_group::perry_app_group_init`)
-// so widget extensions sharing the same App Group container can read
-// keys written here. When no suite is configured we emit a one-shot
-// stub-warn diagnostic naming the missing `[ios] app_group` key so
-// developers see why the widget can't see the value, rather than a
-// silent in-process HashMap that lies about cross-process behavior.
-use perry_ffi::copy_string_from_raw as app_group_str_from_header_ios;
-
-/// Resolve the configured App Group suite, warning once per process
-/// when no `[ios] app_group` was baked in. Returns `None` so the
-/// caller can short-circuit before reaching for `UserDefaults`.
-fn app_group_suite_ios() -> Option<objc2::rc::Retained<objc2_foundation::NSString>> {
-    // Reach the baked-in suite name through perry-runtime's stable C-ABI
-    // accessor instead of the hash-mangled Rust `configured_suite_name()`, so
-    // the symbol resolves even when this UI lib and the linked runtime were
-    // built with different Cargo feature sets (#1311). Mirrors perry-ui-macos.
-    unsafe extern "C" {
-        fn perry_app_group_suite_name(out_len: *mut i32) -> *const u8;
-    }
-    unsafe {
-        let mut len: i32 = 0;
-        let ptr = perry_app_group_suite_name(&mut len as *mut i32);
-        if ptr.is_null() || len <= 0 {
-            return None;
-        }
-        let slice = std::slice::from_raw_parts(ptr, len as usize);
-        let suite = std::str::from_utf8(slice).ok()?;
-        Some(objc2_foundation::NSString::from_str(suite))
-    }
-}
-
-fn warn_app_group_not_configured(symbol: &CStr) {
-    stub_warn(
-        symbol,
-        c"App Group not configured. Add `[ios] app_group = \"group.com.example.shared\"` to perry.toml (#1178).",
-        Some(c"#1178"),
-    );
-}
-
-unsafe fn app_group_defaults_ios() -> *mut objc2::runtime::AnyObject {
-    let Some(suite) = app_group_suite_ios() else {
-        return std::ptr::null_mut();
-    };
-    let cls = objc2::runtime::AnyClass::get(c"NSUserDefaults").unwrap();
-    let alloc: *mut objc2::runtime::AnyObject = objc2::msg_send![cls, alloc];
-    let defaults: *mut objc2::runtime::AnyObject =
-        objc2::msg_send![alloc, initWithSuiteName: &*suite];
-    defaults
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
-    let key = unsafe { app_group_str_from_header_ios(key_ptr as *const u8) };
-    let value = unsafe { app_group_str_from_header_ios(value_ptr as *const u8) };
-    if key.is_empty() {
-        return;
-    }
-    unsafe {
-        let defaults = app_group_defaults_ios();
-        if defaults.is_null() {
-            warn_app_group_not_configured(c"perry_system_app_group_set");
-            return;
-        }
-        let ns_key = objc2_foundation::NSString::from_str(&key);
-        let ns_value = objc2_foundation::NSString::from_str(&value);
-        let _: () = objc2::msg_send![defaults, setObject: &*ns_value, forKey: &*ns_key];
-        let _: () = objc2::msg_send![defaults, synchronize];
-    }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    let empty = || unsafe { js_string_from_bytes(std::ptr::null(), 0) };
-    let key = unsafe { app_group_str_from_header_ios(key_ptr as *const u8) };
-    if key.is_empty() {
-        return empty();
-    }
-    unsafe {
-        let defaults = app_group_defaults_ios();
-        if defaults.is_null() {
-            warn_app_group_not_configured(c"perry_system_app_group_get");
-            return empty();
-        }
-        let ns_key = objc2_foundation::NSString::from_str(&key);
-        let value: *mut objc2::runtime::AnyObject =
-            objc2::msg_send![defaults, stringForKey: &*ns_key];
-        if value.is_null() {
-            return empty();
-        }
-        let utf8_ptr: *const u8 = objc2::msg_send![value, UTF8String];
-        if utf8_ptr.is_null() {
-            return empty();
-        }
-        // NSUTF8StringEncoding = 4
-        let utf8_len: usize = objc2::msg_send![value, lengthOfBytesUsingEncoding: 4u64];
-        if utf8_len == 0 {
-            return empty();
-        }
-        js_string_from_bytes(utf8_ptr, utf8_len as i32)
-    }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
-    let key = unsafe { app_group_str_from_header_ios(key_ptr as *const u8) };
-    if key.is_empty() {
-        return;
-    }
-    unsafe {
-        let defaults = app_group_defaults_ios();
-        if defaults.is_null() {
-            warn_app_group_not_configured(c"perry_system_app_group_delete");
-            return;
-        }
-        let ns_key = objc2_foundation::NSString::from_str(&key);
-        let _: () = objc2::msg_send![defaults, removeObjectForKey: &*ns_key];
-        let _: () = objc2::msg_send![defaults, synchronize];
-    }
 }
 
 // ---- Haptics (perry/system hapticPlay) ----
@@ -295,22 +148,6 @@ pub extern "C" fn perry_system_image_picker_pick(
     callback: f64,
 ) {
     image_picker::pick(max_count, allow_multiple, callback);
-}
-
-// ---- Network reachability (issue #582) ----
-/// Bug-report-flow utility: stable OS-version string. MVP stub on
-/// iOS; native impl will use `[[UIDevice currentDevice] systemVersion]`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_os_version() -> i64 {
-    stub_warn(
-        c"perry_system_get_os_version",
-        c"iOS getOSVersion not yet implemented (UIDevice.systemVersion follow-up)",
-        Some(c"#918"),
-    );
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
 
 perry_ui::export_geolocation!(crate::geolocation);
