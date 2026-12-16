@@ -184,6 +184,7 @@ pub extern "C" fn perry_ui_navstack_create() -> i64 {
     let node = |kind| tree::register_node(NodeData::new(kind));
     let ops = navigation::Ops {
         add_child: tree::add_child,
+        remove_child: tree::remove_child,
         set_hidden: tree::set_hidden,
     };
     navigation::create(node(NodeKind::NavigationStack), node(NodeKind::ZStack), ops)
@@ -241,12 +242,14 @@ pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-    tree::remove_child(navigation::host(parent_handle), child_handle);
+    if !navigation::remove(parent_handle, child_handle) {
+        tree::remove_child(navigation::host(parent_handle), child_handle);
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-    tree::clear_children(navigation::host(handle));
+    tree::clear_children(navigation::clear(handle));
 }
 
 #[unsafe(no_mangle)]

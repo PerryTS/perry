@@ -9,7 +9,8 @@ fn main() {
     use perry_ui_macos::widgets::{self, spacer};
     use perry_ui_macos::{
         perry_ui_navstack_create, perry_ui_navstack_pop, perry_ui_navstack_push,
-        perry_ui_set_widget_hidden, perry_ui_widget_add_child,
+        perry_ui_set_widget_hidden, perry_ui_widget_add_child, perry_ui_widget_clear_children,
+        perry_ui_widget_remove_child,
     };
 
     if std::env::args().any(|arg| arg == "--list") {
@@ -64,6 +65,13 @@ fn main() {
     assert_shows(route);
     perry_ui_navstack_push(stack, details, title);
     assert_shows(details);
+    perry_ui_widget_remove_child(stack, details);
+    assert_shows(route);
+    perry_ui_navstack_push(stack, details, title);
+    assert_shows(details);
+    perry_ui_widget_clear_children(stack);
+    perry_ui_widget_add_child(stack, more);
+    assert_shows(more);
     println!("PASS native navigation");
 }
 

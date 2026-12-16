@@ -81,8 +81,10 @@ pub fn clear_children(handle: i64) {
         } else if let Some(scrolled) = parent.downcast_ref::<gtk4::ScrolledWindow>() {
             scrolled.set_child(None::<&Widget>);
         } else if let Some(overlay) = parent.downcast_ref::<gtk4::Overlay>() {
-            // ZStack: Overlay cannot enumerate its overlays, so only the main child is cleared.
             overlay.set_child(None::<&Widget>);
+            while let Some(child) = overlay.first_child() {
+                overlay.remove_overlay(&child);
+            }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: clear the inner box
             if let Some(inner) = frame.child() {
@@ -151,11 +153,12 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
         } else if let Some(scrolled) = parent.downcast_ref::<gtk4::ScrolledWindow>() {
             scrolled.set_child(Some(&child));
         } else if let Some(overlay) = parent.downcast_ref::<gtk4::Overlay>() {
-            // ZStack: first child is the main child, subsequent are overlays
+            // ZStack: the first child is the main child, and the others count for its size too.
             if overlay.child().is_none() {
                 overlay.set_child(Some(&child));
             } else {
                 overlay.add_overlay(&child);
+                overlay.set_measure_overlay(&child, true);
             }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: add to the inner box

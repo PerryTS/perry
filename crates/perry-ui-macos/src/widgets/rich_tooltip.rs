@@ -162,7 +162,7 @@ fn present(widget: i64) -> Option<Panel> {
         let layer: Retained<AnyObject> = msg_send![&*body, layer];
         let _: () = msg_send![&*layer, setCornerRadius: 8.0f64];
         let _: () = msg_send![&*layer, setMasksToBounds: true];
-        let background = CgColor::new(0.10, 0.10, 0.10, 0.92);
+        let background = CgColor::new([0.10, 0.10, 0.10, 0.92]);
         let _: () = msg_send![&*layer, setBackgroundColor: background.as_ptr()];
 
         content.setFrame(CGRect::new(CGPoint::new(PADDING, PADDING), size));

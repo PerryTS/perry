@@ -74,7 +74,7 @@ fn present(message: &str) -> bool {
         let layer: Retained<AnyObject> = msg_send![&*body, layer];
         let _: () = msg_send![&*layer, setCornerRadius: 12.0f64];
         let _: () = msg_send![&*layer, setMasksToBounds: true];
-        let background = srgb::CgColor::new(0.0, 0.0, 0.0, 0.78);
+        let background = srgb::CgColor::new([0.0, 0.0, 0.0, 0.78]);
         let _: () = msg_send![&*layer, setBackgroundColor: background.as_ptr()];
 
         let label = NSTextField::labelWithString(&NSString::from_str(message), mtm);

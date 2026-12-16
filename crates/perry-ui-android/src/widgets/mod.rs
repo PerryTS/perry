@@ -188,7 +188,7 @@ pub fn clear_children(handle: i64) {
             // a cleared container are still being created.
             if crate::app::is_initialized() {
                 let root = crate::app::get_root_handle();
-                if handle == root {
+                if handle == perry_ui::navigation::host(root) {
                     let widgets = WIDGETS.lock().unwrap();
                     let root_seq = widgets.get(handle).map_or(u64::MAX, |(seq, _)| *seq);
                     let after_root: Vec<i64> = widgets

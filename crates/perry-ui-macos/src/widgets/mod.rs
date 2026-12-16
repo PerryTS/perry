@@ -39,7 +39,13 @@ pub mod tree_view;
 pub mod vstack;
 pub mod zstack;
 
-pub use perry_ui_apple::widgets::{date::calendar, qrcode, rich_text};
+pub use perry_ui_apple::widgets::{
+    date::calendar,
+    layer::{set_border_width, set_corner_radius, set_shadow},
+    qrcode, rich_text,
+    size::set_height,
+};
+use perry_ui_apple::widgets::{layer, size};
 
 #[cfg(test)]
 mod lifetime_tests;
@@ -64,10 +70,6 @@ use std::cell::RefCell;
 thread_local! {
     /// Widget handle to NSView; a handle dies with the owner it was created under.
     static WIDGETS: RefCell<perry_ui::slots::Slots<Retained<NSView>>> = const { RefCell::new(perry_ui::slots::Slots::new()) };
-    /// Stored width constraints per widget handle, so set_width can update instead of duplicate.
-    static WIDTH_CONSTRAINTS: RefCell<std::collections::HashMap<i64, Retained<AnyObject>>> = RefCell::new(std::collections::HashMap::new());
-    /// Stored height constraints per widget handle, so set_height can update instead of duplicate.
-    static HEIGHT_CONSTRAINTS: RefCell<std::collections::HashMap<i64, Retained<AnyObject>>> = RefCell::new(std::collections::HashMap::new());
     /// Parent tracking: child_handle -> (parent_handle, insertion_index)
     /// Used by set_hidden to re-insert views that NSStackView detached.
     static PARENT_MAP: RefCell<std::collections::HashMap<i64, (i64, usize)>> = RefCell::new(std::collections::HashMap::new());
@@ -208,7 +210,9 @@ fn release_widget(handle: i64) {
     let Some(view) = WIDGETS.with(|w| w.borrow_mut().remove(handle)) else {
         return;
     };
-    cleanup_widget_maps(&[handle]);
+    PARENT_MAP.with(|parents| parents.borrow_mut().remove(&handle));
+    BG_COLOR_MAP.with(|colors| colors.borrow_mut().remove(&handle));
+    size::release(handle);
     perry_ui::widget::release(handle);
     let _ = Retained::autorelease_ptr(view);
 }
@@ -314,128 +318,25 @@ fn find_handle_for_view(view: &NSView) -> Option<i64> {
     })
 }
 
-/// Recursively collect widget handles for all descendants of a view.
-fn collect_subtree_handles(view: &NSView) -> Vec<i64> {
-    let mut handles = Vec::new();
-    let is_stack = if let Some(cls) = AnyClass::get(c"NSStackView") {
-        view.isKindOfClass(cls)
-    } else {
-        false
-    };
-    if is_stack {
-        let stack: &NSStackView = unsafe { &*(view as *const NSView as *const NSStackView) };
-        let subviews = stack.arrangedSubviews();
-        let count = subviews.len();
-        for i in 0..count {
-            let sv: *const NSView = unsafe { objc2::msg_send![&subviews, objectAtIndex: i] };
-            if !sv.is_null() {
-                let sv_ref = unsafe { &*sv };
-                if let Some(h) = find_handle_for_view(sv_ref) {
-                    handles.push(h);
-                }
-                // Recurse into nested stacks
-                handles.extend(collect_subtree_handles(sv_ref));
-            }
-        }
-    }
-    if view.downcast_ref::<max_width::MaxWidthView>().is_some() {
-        for child in view.subviews() {
-            if let Some(h) = find_handle_for_view(&child) {
-                handles.push(h);
-            }
-            handles.extend(collect_subtree_handles(&child));
-        }
-    }
-    handles
-}
-
-/// Clean up metadata maps for a list of widget handles.
-fn cleanup_widget_maps(handles: &[i64]) {
-    for handle in handles {
-        PARENT_MAP.with(|m| {
-            m.borrow_mut().remove(handle);
-        });
-        BG_COLOR_MAP.with(|m| {
-            m.borrow_mut().remove(handle);
-        });
-        WIDTH_CONSTRAINTS.with(|wc| {
-            if let Some(old) = wc.borrow_mut().remove(handle) {
-                unsafe {
-                    let _: () = objc2::msg_send![&*old, setActive: false];
-                }
-            }
-        });
-        HEIGHT_CONSTRAINTS.with(|hc| {
-            if let Some(old) = hc.borrow_mut().remove(handle) {
-                unsafe {
-                    let _: () = objc2::msg_send![&*old, setActive: false];
-                }
-            }
-        });
-    }
-}
-
-/// Remove all arranged subviews from a container (NSStackView).
-/// Safe implementation: snapshots subviews before mutation, deactivates
-/// constraints in batch, removes in reverse order, and cleans up metadata maps.
+/// Remove the children of a stack or of a `ZStack`.
+/// The children stay whole, with their sizes and their own children, to be added again.
 pub fn clear_children(handle: i64) {
-    if let Some(parent) = get_widget(handle) {
-        let is_stack = if let Some(cls) = AnyClass::get(c"NSStackView") {
-            parent.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            let stack: &NSStackView =
-                unsafe { &*(Retained::as_ptr(&parent) as *const NSStackView) };
-
-            // Phase 1: Snapshot subviews into a Vec (avoid iterator invalidation)
-            let subviews = stack.arrangedSubviews();
-            let count = subviews.len();
-            let mut views: Vec<Retained<NSView>> = Vec::with_capacity(count);
-            for i in 0..count {
-                let sv: *const NSView = unsafe { objc2::msg_send![&subviews, objectAtIndex: i] };
-                if !sv.is_null() {
-                    if let Some(retained) = unsafe { Retained::retain(sv as *mut NSView) } {
-                        views.push(retained);
-                    }
-                }
-            }
-
-            // Phase 2: Collect all handles (including nested descendants)
-            let mut all_handles = Vec::new();
-            for sv in &views {
-                if let Some(h) = find_handle_for_view(sv) {
-                    all_handles.push(h);
-                }
-                all_handles.extend(collect_subtree_handles(sv));
-            }
-
-            // Phase 3: Batch deactivate constraints on all views
-            for sv in &views {
-                if sv.downcast_ref::<max_width::MaxWidthView>().is_some() {
-                    continue;
-                }
-                unsafe {
-                    let constraints: Retained<AnyObject> = objc2::msg_send![&**sv, constraints];
-                    let c_count: usize = objc2::msg_send![&*constraints, count];
-                    for i in 0..c_count {
-                        let c: *mut AnyObject = objc2::msg_send![&*constraints, objectAtIndex: i];
-                        if !c.is_null() {
-                            let _: () = objc2::msg_send![c, setActive: false];
-                        }
-                    }
-                }
-            }
-
-            // Phase 4: Remove views in reverse order
-            for sv in views.iter().rev() {
-                stack.removeArrangedSubview(sv);
-                sv.removeFromSuperview();
-            }
-
-            // Phase 5: Clean up metadata maps for all removed widgets
-            cleanup_widget_maps(&all_handles);
+    let Some(parent) = get_widget(handle) else {
+        return;
+    };
+    let stack = parent.downcast_ref::<NSStackView>();
+    let children = match stack {
+        Some(stack) => stack.arrangedSubviews(),
+        None if zstack::is_zstack(handle) => parent.subviews(),
+        None => return,
+    };
+    for view in children.iter() {
+        if let Some(stack) = stack {
+            stack.removeArrangedSubview(&view);
+        }
+        view.removeFromSuperview();
+        if let Some(child) = find_handle_for_view(&view) {
+            PARENT_MAP.with(|parents| parents.borrow_mut().remove(&child));
         }
     }
 }
@@ -483,8 +384,7 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
             .map(|class| parent.isKindOfClass(class))
             .unwrap_or(false);
         if is_stack {
-            // A move must detach from the previous arranged-view list without
-            // remove_child's disposal cleanup (which deactivates width/height).
+            // A move must detach from the previous arranged-view list.
             let previous = PARENT_MAP.with(|parents| parents.borrow().get(&child_handle).copied());
             if let Some((old_handle, _)) = previous {
                 if let Some(old_view) = get_widget(old_handle) {
@@ -537,7 +437,7 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
 
 /// Remove a child view from a parent view.
 /// If the parent is an NSStackView, removes from arranged subviews first.
-/// Also cleans up metadata maps for the removed child and its descendants.
+/// The child stays whole, with its size and its own children, to be added again.
 pub fn remove_child(parent_handle: i64, child_handle: i64) {
     if let (Some(parent), Some(child)) =
         (get_widget(parent_handle), get_layout_widget(child_handle))
@@ -548,10 +448,6 @@ pub fn remove_child(parent_handle: i64, child_handle: i64) {
             false
         };
 
-        // Collect handles for cleanup before removal
-        let mut handles_to_clean = vec![child_handle];
-        handles_to_clean.extend(collect_subtree_handles(&child));
-
         if is_stack {
             let stack: &NSStackView =
                 unsafe { &*(Retained::as_ptr(&parent) as *const NSStackView) };
@@ -559,8 +455,7 @@ pub fn remove_child(parent_handle: i64, child_handle: i64) {
         }
         child.removeFromSuperview();
 
-        // Clean up metadata maps
-        cleanup_widget_maps(&handles_to_clean);
+        PARENT_MAP.with(|parents| parents.borrow_mut().remove(&child_handle));
         if is_stack {
             let stack = unsafe { &*(Retained::as_ptr(&parent) as *const NSStackView) };
             refresh_stack_parent_map(parent_handle, stack);
@@ -637,7 +532,7 @@ fn apply_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
             let _: () = objc2::msg_send![&*view, setWantsLayer: true];
             let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
             if !layer.is_null() {
-                let cg_color = srgb::CgColor::new(r, g, b, a);
+                let cg_color = srgb::CgColor::new([r, g, b, a]);
                 let _: () = objc2::msg_send![layer, setBackgroundColor: cg_color.as_ptr()];
             }
         }
@@ -699,8 +594,8 @@ pub fn set_background_gradient(
             let _: () = objc2::msg_send![gradient, setFrame: bounds];
 
             // Create colors array
-            let color1 = srgb::CgColor::new(r1, g1, b1, a1);
-            let color2 = srgb::CgColor::new(r2, g2, b2, a2);
+            let color1 = srgb::CgColor::new([r1, g1, b1, a1]);
+            let color2 = srgb::CgColor::new([r2, g2, b2, a2]);
 
             // Wrap in NSArray via obj-c id
             let colors: Retained<AnyObject> = {
@@ -740,75 +635,7 @@ pub fn set_background_gradient(
 /// Set the border color on any widget via its layer.
 pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     dynamic_color::clear_layer_color(handle, true);
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setWantsLayer: true];
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let cg_color = srgb::CgColor::new(r, g, b, a);
-                let _: () = objc2::msg_send![layer, setBorderColor: cg_color.as_ptr()];
-            }
-        }
-    }
-}
-
-/// Set the border width on any widget via its layer.
-pub fn set_border_width(handle: i64, width: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setWantsLayer: true];
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let _: () = objc2::msg_send![layer, setBorderWidth: width];
-            }
-        }
-    }
-}
-
-/// Set a drop shadow on any widget via its layer.
-///
-/// `(r, g, b, a)` is the shadow color (0.0–1.0); `a` is folded into
-/// `setShadowOpacity:` because CALayer treats `shadowColor` as opaque
-/// regardless of the CGColor's alpha. `blur` is `setShadowRadius:`.
-/// `(offset_x, offset_y)` is `setShadowOffset:` — note CALayer uses
-/// CGSize{width = x, height = y} where positive y is **downward** on
-/// macOS (matches HTML's `box-shadow: x y blur color`). Setting blur
-/// to 0 with a non-zero offset gives a hard shadow; setting all of
-/// blur + offset_x + offset_y to 0 effectively clears the shadow.
-pub fn set_shadow(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-    blur: f64,
-    offset_x: f64,
-    offset_y: f64,
-) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setWantsLayer: true];
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                // Color: opaque CGColor; alpha rides on shadowOpacity.
-                let cg_color = srgb::CgColor::new(r, g, b, 1.0);
-                let _: () = objc2::msg_send![layer, setShadowColor: cg_color.as_ptr()];
-                let _: () = objc2::msg_send![layer, setShadowOpacity: a as f32];
-                let _: () = objc2::msg_send![layer, setShadowRadius: blur];
-                // CGSize is {f64 width, f64 height}; objc2_core_foundation
-                // already provides this layout-compatible struct.
-                let offset = objc2_core_foundation::CGSize::new(offset_x, offset_y);
-                let _: () = objc2::msg_send![layer, setShadowOffset: offset];
-                // CALayer shadows are clipped by `masksToBounds`. iOS
-                // sets this in its mirror impl; the macOS version was
-                // missing it — the bug visible in
-                // `docs/examples/ui/styling/visual_test.ts` section 4
-                // before this fix landed (FFI args correct per the IR
-                // dump but no visible shadow).
-                let _: () = objc2::msg_send![layer, setMasksToBounds: false];
-            }
-        }
-    }
+    layer::set_border_color(handle, [r, g, b, a]);
 }
 
 /// Set edge insets (padding) on widgets with native content-inset support.
@@ -827,73 +654,10 @@ pub fn set_opacity(handle: i64, alpha: f64) {
     }
 }
 
-/// Set corner radius on any widget via its layer.
-pub fn set_corner_radius(handle: i64, radius: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setWantsLayer: true];
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let _: () = objc2::msg_send![layer, setCornerRadius: radius];
-                let _: () = objc2::msg_send![layer, setMasksToBounds: true];
-            }
-        }
-    }
-}
-
-/// Set a fixed width constraint on a widget.
-/// Idempotent: deactivates any previous width constraint before creating a new one.
+/// Set a fixed width, which replaces the maximum one.
 pub fn set_width(handle: i64, width: f64) {
     max_width::clear_cap(handle);
-    if let Some(view) = get_widget(handle) {
-        // Deactivate old width constraint if any
-        WIDTH_CONSTRAINTS.with(|wc| {
-            let mut map = wc.borrow_mut();
-            if let Some(old) = map.remove(&handle) {
-                unsafe {
-                    let _: () = msg_send![&*old, setActive: false];
-                }
-            }
-        });
-        unsafe {
-            let width_anchor: Retained<AnyObject> = msg_send![&*view, widthAnchor];
-            let constraint: Retained<AnyObject> = msg_send![
-                &*width_anchor, constraintEqualToConstant: width
-            ];
-            let _: () = msg_send![&*constraint, setActive: true];
-            // Store for future updates
-            WIDTH_CONSTRAINTS.with(|wc| {
-                wc.borrow_mut().insert(handle, constraint);
-            });
-        }
-    }
-}
-
-/// Set a fixed height constraint on a widget.
-/// Idempotent: deactivates any previous height constraint before creating a new one.
-pub fn set_height(handle: i64, height: f64) {
-    if let Some(view) = get_widget(handle) {
-        // Deactivate old height constraint if any
-        HEIGHT_CONSTRAINTS.with(|hc| {
-            let mut map = hc.borrow_mut();
-            if let Some(old) = map.remove(&handle) {
-                unsafe {
-                    let _: () = msg_send![&*old, setActive: false];
-                }
-            }
-        });
-        unsafe {
-            let height_anchor: Retained<AnyObject> = msg_send![&*view, heightAnchor];
-            let constraint: Retained<AnyObject> = msg_send![
-                &*height_anchor, constraintEqualToConstant: height
-            ];
-            let _: () = msg_send![&*constraint, setActive: true];
-            // Store for future updates
-            HEIGHT_CONSTRAINTS.with(|hc| {
-                hc.borrow_mut().insert(handle, constraint);
-            });
-        }
-    }
+    size::set_width(handle, width);
 }
 
 /// Set the content hugging priority for horizontal orientation.
@@ -953,28 +717,10 @@ pub fn match_stack_width(child_handle: i64) {
     }
 }
 
-/// Pin a child view's top and bottom anchors to its superview, forcing it to
-/// fill the parent's height.  Useful for HStack children that should stretch
-/// vertically instead of being centered.
+/// Fill the height of the parent.
 pub fn match_parent_height(child_handle: i64) {
     if let Some(child) = get_layout_widget(child_handle) {
-        unsafe {
-            let superview_ptr: *const NSView = msg_send![&*child, superview];
-            if superview_ptr.is_null() {
-                eprintln!("match_parent_height: view has no superview");
-                return;
-            }
-            let child_top: Retained<AnyObject> = msg_send![&*child, topAnchor];
-            let child_bottom: Retained<AnyObject> = msg_send![&*child, bottomAnchor];
-            let parent_top: Retained<AnyObject> = msg_send![superview_ptr, topAnchor];
-            let parent_bottom: Retained<AnyObject> = msg_send![superview_ptr, bottomAnchor];
-            let top_c: Retained<AnyObject> =
-                msg_send![&*child_top, constraintEqualToAnchor: &*parent_top];
-            let bot_c: Retained<AnyObject> =
-                msg_send![&*child_bottom, constraintEqualToAnchor: &*parent_bottom];
-            let _: () = msg_send![&*top_c, setActive: true];
-            let _: () = msg_send![&*bot_c, setActive: true];
-        }
+        size::match_parent_height(&child);
     }
 }
 

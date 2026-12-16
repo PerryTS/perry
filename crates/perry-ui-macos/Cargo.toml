@@ -209,6 +209,11 @@ path = "tests/native_toast.rs"
 harness = false
 
 [[test]]
+name = "native_view_style"
+path = "tests/native_view_style.rs"
+harness = false
+
+[[test]]
 name = "native_rich_tooltip"
 path = "tests/native_rich_tooltip.rs"
 harness = false

@@ -23,6 +23,7 @@ macro_rules! export_containers {
             use $($widgets)::+ as widgets;
             let ops = $crate::navigation::Ops {
                 add_child: widgets::add_child,
+                remove_child: widgets::remove_child,
                 set_hidden: widgets::set_hidden,
             };
             $crate::navigation::create(widgets::zstack::create(), widgets::zstack::create(), ops)

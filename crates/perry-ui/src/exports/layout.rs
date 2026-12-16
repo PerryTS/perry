@@ -15,12 +15,15 @@ macro_rules! export_layout {
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-            $($module)::+::remove_child($crate::navigation::host(parent_handle), child_handle);
+            use $crate::navigation;
+            if !navigation::remove(parent_handle, child_handle) {
+                $($module)::+::remove_child(navigation::host(parent_handle), child_handle);
+            }
         }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-            $($module)::+::clear_children($crate::navigation::host(handle));
+            $($module)::+::clear_children($crate::navigation::clear(handle));
         }
 
         #[unsafe(no_mangle)]
