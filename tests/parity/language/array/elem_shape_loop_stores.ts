@@ -40,6 +40,7 @@ function w_st3_num_tail(): string { const a = mk8(); let s = rd(a); const b = a 
 function w_st3_str_all(): string { const a = mk8(); let s = rd(a); const b = a as any[]; for (let i = 0; i < 8; i += 3) b[i] = 's'; s += rd(a); return String(s); }
 function w_st3_str_head(): string { const a = mk8(); let s = rd(a); const b = a as any[]; for (let i = 0; i < 4; i += 3) b[i] = 's'; s += rd(a); return String(s); }
 function w_st3_str_tail(): string { const a = mk8(); let s = rd(a); const b = a as any[]; for (let i = 4; i < 8; i += 3) b[i] = 's'; s += rd(a); return String(s); }
+function w_window(): string { const a = mk8(); let s = rd(a); const b = a as any[]; b.length = 4; for (let i = 0; i < 4; i++) b.push(i + 0.5); for (let i = 4; i < 8; i++) b[i] = b[i] * 2 + 1; s += rd(a); return String(s); }
 try { console.log(w_innum()); } catch (e) { console.log((e as Error).name); }
 try { console.log(w_inobj()); } catch (e) { console.log((e as Error).name); }
 try { console.log(w_loopnum()); } catch (e) { console.log((e as Error).name); }
@@ -77,3 +78,4 @@ try { console.log("w_st3_num_tail", w_st3_num_tail()); } catch (e) { console.log
 try { console.log("w_st3_str_all", w_st3_str_all()); } catch (e) { console.log("w_st3_str_all", (e as Error).name); }
 try { console.log("w_st3_str_head", w_st3_str_head()); } catch (e) { console.log("w_st3_str_head", (e as Error).name); }
 try { console.log("w_st3_str_tail", w_st3_str_tail()); } catch (e) { console.log("w_st3_str_tail", (e as Error).name); }
+try { console.log("w_window", w_window()); } catch (e) { console.log("w_window", (e as Error).name); }
