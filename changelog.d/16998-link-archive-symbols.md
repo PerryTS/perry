@@ -1,0 +1,1 @@
+perf(compile): the first link of a program that uses `http`, `net` or `ws` prepares its native archives in about a third of the time, and every program that links the stdlib skips a full symbol listing of the runtime. Archive symbols are read in process instead of through `nm`.
