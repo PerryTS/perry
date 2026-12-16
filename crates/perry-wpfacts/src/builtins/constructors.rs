@@ -247,6 +247,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             if let Some(o) = arg(m, call, options) {
                 let ca = m.atom("cause");
                 let f = m.error_birth_field(e, ca);
+                // InstallErrorCause (20.5.8.1): HasProperty(options,
+                // "cause") (a Proxy's `has` trap), then Get when present.
+                m.cons(
+                    o,
+                    Cons::HasProp {
+                        key: Key::Named(ca),
+                        idx: NO_NODE,
+                        dst: NO_NODE,
+                    },
+                );
                 m.cons(
                     o,
                     Cons::Load {

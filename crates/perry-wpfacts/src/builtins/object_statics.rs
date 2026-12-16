@@ -32,9 +32,11 @@ pub(crate) fn set_prototype_of(m: &mut Model, on: NodeId, pn: NodeId, reason: u3
     m.cons(on, Cons::ProtoFrom { src: pn });
 }
 
-/// The [[Get]]s ToPropertyDescriptor makes on `desc` (`DESCRIPTOR_KEYS`);
-/// returns the nodes of `value`, `get` and `set`. `node` makes a load's
-/// destination.
+/// What ToPropertyDescriptor (ECMA-262 6.2.6.5) does to `desc` for each
+/// field (`DESCRIPTOR_KEYS`): HasProperty(Obj, field) (on a Proxy its `has`
+/// trap, 10.5.7; on an ordinary object the chain, `Cons::HasProp`), then,
+/// when present, a [[Get]] of it (a getter or a `get` trap runs). Returns
+/// the nodes of `value`, `get` and `set`. `node` makes a load's destination.
 pub(crate) fn descriptor_reads(
     m: &mut Model,
     desc: NodeId,
@@ -44,6 +46,14 @@ pub(crate) fn descriptor_reads(
     for name in DESCRIPTOR_KEYS {
         let a = m.atom(name);
         let v = node(m);
+        m.cons(
+            desc,
+            Cons::HasProp {
+                key: Key::Named(a),
+                idx: NO_NODE,
+                dst: NO_NODE,
+            },
+        );
         m.cons(
             desc,
             Cons::Load {

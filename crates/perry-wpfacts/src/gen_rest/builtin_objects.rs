@@ -1124,6 +1124,16 @@ impl<'a> Gen<'a> {
                 );
                 let o = self.expr(fx, options);
                 let ca = self.m.atom("cause");
+                // InstallErrorCause (20.5.8.1): HasProperty(options,
+                // "cause") (a Proxy's `has` trap), then Get when present.
+                self.m.cons(
+                    o,
+                    Cons::HasProp {
+                        key: Key::Named(ca),
+                        idx: NO_NODE,
+                        dst: NO_NODE,
+                    },
+                );
                 let c = self.load(o, Key::Named(ca));
                 self.error_obj(mi, Some(c))
             }
@@ -1145,6 +1155,15 @@ impl<'a> Gen<'a> {
                 let c = options.as_ref().map(|o| {
                     let on = self.expr(fx, o);
                     let ca = self.m.atom("cause");
+                    // InstallErrorCause (20.5.8.1): HasProperty, then Get.
+                    self.m.cons(
+                        on,
+                        Cons::HasProp {
+                            key: Key::Named(ca),
+                            idx: NO_NODE,
+                            dst: NO_NODE,
+                        },
+                    );
                     self.load(on, Key::Named(ca))
                 });
                 let n = self.error_obj(mi, c);
