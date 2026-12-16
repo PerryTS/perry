@@ -1,0 +1,1 @@
+`appSetActivationPolicy` also works while the app runs, on macOS, Windows and GTK4. On macOS a frameless accessory app no longer shows its window at launch, and `appSetSize` keeps the top left corner of the window.
