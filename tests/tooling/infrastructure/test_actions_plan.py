@@ -191,6 +191,17 @@ class CategoryRoutingTests(unittest.TestCase):
                          "${{ !cancelled() && needs.plan.result == 'success' && needs.gap-suite-build.result == 'success'"
                          " && fromJSON(needs.plan.outputs.plan).jobs.test262 }}")
 
+    def test_runtime_abi_gate_runs_after_a_sibling_lint_step_fails(self):
+        # #15737: without a status check the step inherits `success()`, so any
+        # earlier failing lint audit skipped it and a stale wasm32 table passed.
+        from pathlib import Path
+        import yaml
+        workflow = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)
+        [step] = [s for s in workflow["jobs"]["lint"]["steps"]
+                  if "runtime_abi_check.py --check-wasm-abi" in s.get("run", "")]
+        self.assertEqual(step.get("if"), "${{ !cancelled() }}")
+        self.assertNotIn("continue-on-error", step)
+
     def test_required_wasi_job_executes_all_command_suites(self):
         from pathlib import Path
         import yaml

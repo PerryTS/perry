@@ -1001,6 +1001,7 @@ jobs:
       # a PR that changes a runtime signature regenerates the table itself
       # (`python3 scripts/runtime_abi_check.py --emit-wasm-abi`).
       - name: Native runtime ABI consistency
+        if: ${{ !cancelled() }}
         run: |
           python3 scripts/runtime_abi_check.py --self-test
           python3 scripts/runtime_abi_check.py --check-native
