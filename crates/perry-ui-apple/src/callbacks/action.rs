@@ -15,6 +15,7 @@ use super::HeldCallback;
 pub mod event {
     pub const TOUCH_UP_INSIDE: usize = 1 << 6;
     pub const VALUE_CHANGED: usize = 1 << 12;
+    pub const EDITING_DID_BEGIN: usize = 1 << 16;
     pub const EDITING_CHANGED: usize = 1 << 17;
     /// Return was pressed.
     pub const EDITING_DID_END_ON_EXIT: usize = 1 << 19;

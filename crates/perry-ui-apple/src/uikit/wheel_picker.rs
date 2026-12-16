@@ -1,19 +1,14 @@
 //! Native iOS wheel picker backed by `UIPickerView` (issue #5873).
 
 use crate::callbacks::{call_later, HeldCallback};
+use crate::widgets::keep_alive;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
-use objc2_foundation::{NSObject, NSString};
-use objc2_ui_kit::UIView;
+use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_ui_kit::{UIPickerView, UIView};
 use perry_ffi::copy_string_from_raw as str_from_header;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-
-thread_local! {
-    // UIPickerView keeps its data source and delegate weakly.
-    static PICKERS: RefCell<HashMap<i64, Retained<PerryWheelPickerDelegate>>> = RefCell::new(HashMap::new());
-}
 
 struct Picker {
     items: RefCell<Vec<Retained<NSString>>>,
@@ -59,8 +54,9 @@ define_class!(
 );
 
 fn picker(handle: i64) -> Option<(Retained<UIView>, Retained<PerryWheelPickerDelegate>)> {
-    let picker = PICKERS.with_borrow(|pickers| pickers.get(&handle).cloned())?;
-    Some((super::get_widget(handle)?, picker))
+    let view = super::get_widget(handle)?.downcast::<UIPickerView>().ok()?;
+    let delegate: Option<Retained<AnyObject>> = unsafe { msg_send![&*view, delegate] };
+    Some((view.into_super(), delegate?.downcast().ok()?))
 }
 
 fn select_row(view: &UIView, row: i64) {
@@ -68,6 +64,7 @@ fn select_row(view: &UIView, row: i64) {
 }
 
 pub fn create(on_change: f64) -> i64 {
+    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
         let delegate = PerryWheelPickerDelegate::alloc().set_ivars(Picker {
             items: RefCell::default(),
@@ -78,9 +75,8 @@ pub fn create(on_change: f64) -> i64 {
         let view: Retained<UIView> = msg_send![class!(UIPickerView), new];
         let _: () = msg_send![&*view, setDataSource: &*delegate];
         let _: () = msg_send![&*view, setDelegate: &*delegate];
-        let handle = super::register_widget(view);
-        PICKERS.with_borrow_mut(|pickers| pickers.insert(handle, delegate));
-        handle
+        keep_alive(&view, &delegate);
+        super::register_widget(view)
     }
 }
 

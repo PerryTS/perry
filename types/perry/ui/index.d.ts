@@ -1322,9 +1322,9 @@ export function textfieldGetSelectionStart(widget: Widget): number;
 export function textfieldGetSelectionEnd(widget: Widget): number;
 export function textfieldBlurAll(): void;
 export function textfieldSetNextKeyView(widget: Widget, next: Widget): void;
-/** Runs when the user presses Return, and not when the field loses the focus. */
+/** Runs when the user presses Return, and not when the field loses the focus. No-op on Windows and watchOS. */
 export function textfieldSetOnSubmit(widget: Widget, callback: () => void): void;
-/** Runs each time the field gets the focus. */
+/** Runs each time the field gets the focus. No-op on Windows, Android and watchOS. */
 export function textfieldSetOnFocus(widget: Widget, callback: () => void): void;
 export function textfieldSetBackgroundColor(widget: Widget, r: number, g: number, b: number, a: number): void;
 export function textfieldSetBorderless(widget: Widget, borderless: number): void;

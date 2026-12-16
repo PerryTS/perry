@@ -27,6 +27,7 @@ define_class!(
 
 /// Create a UITabBar. Items are added with `add_item`.
 pub fn create(on_select: f64) -> i64 {
+    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
         let delegate = PerryTabBarDelegate::alloc().set_ivars(HeldCallback::new(on_select));
         let delegate: Retained<PerryTabBarDelegate> = msg_send![super(delegate), init];

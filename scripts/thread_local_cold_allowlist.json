@@ -165,7 +165,6 @@
     "crates/perry-ui-apple/src/uikit/tree_view.rs": 1,
     "crates/perry-ui-apple/src/uikit/visionos/picker.rs": 2,
     "crates/perry-ui-apple/src/uikit/visionos/toggle.rs": 1,
-    "crates/perry-ui-apple/src/uikit/wheel_picker.rs": 1,
     "crates/perry-ui-apple/src/widgets/canvas/image.rs": 1,
     "crates/perry-ui-apple/src/widgets/webview.rs": 1,
     "crates/perry-ui-gtk4/src/app.rs": 9,
