@@ -192,6 +192,10 @@ pub fn invoke_audio_callback(samples_ptr: *const f32, num_samples: usize) {
     let samples = unsafe { std::slice::from_raw_parts(samples_ptr, num_samples) }.to_vec();
     gtk4::glib::idle_add_once(move || {
         PENDING_CALLBACKS.fetch_sub(1, Ordering::AcqRel);
+        // The program can remove the callback while this buffer waits.
+        if !HAS_CALLBACK.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(callback) = CALLBACK.with_borrow(|callback| callback.clone()) {
             callback.call_with(|| [js::address(&samples), samples.len() as f64]);
         }
