@@ -76,3 +76,9 @@ fn install_test_mode_exit_timer() {
         std::process::exit(0);
     });
 }
+
+/// A turn of the program, from the timer of the Swift shell.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_watchos_pump() {
+    perry_ui::pump::turn(perry_ui::pump::frames);
+}

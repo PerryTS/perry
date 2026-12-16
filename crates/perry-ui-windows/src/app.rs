@@ -8,6 +8,7 @@ use crate::wide::to_wide;
 use perry_ui::callback::Callback;
 use perry_ui::frame::WindowState;
 use perry_ui::main_window::ActivationPolicy;
+use perry_ui::pump;
 use perry_ui::slots::Slots;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,16 +32,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 // to start on Win7, so the Win10 DPI APIs are resolved lazily via
 // LoadLibraryW + GetProcAddress in `crate::dpi_compat`. See
 // `docs/src/platforms/windows-7.md`.
-
-unsafe extern "C" {
-    fn js_callback_timer_tick() -> i32;
-    fn js_interval_timer_tick() -> i32;
-    fn js_frame_pump_default() -> i32;
-    // perry-runtime's embedder GC stepper: spends up to `budget_us`
-    // advancing an ACTIVE budgeted collection in bounded work units; a
-    // cheap status probe when no cycle is active (out=null is allowed).
-    fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
-}
 
 /// Timer ID fired when `PERRY_UI_TEST_MODE=1` — writes a screenshot (if configured)
 /// and exits cleanly so doc-example programs can be verified in CI without a human.
@@ -241,30 +232,14 @@ impl Drop for FrameDriver {
     }
 }
 
-fn service_runtime_deadlines() {
-    unsafe {
-        js_callback_timer_tick();
-        js_interval_timer_tick();
-    }
-    perry_runtime::event_pump::perry_poll();
-    // Turn this thread's turnloop: fetch / node:http progress only on a turn.
-    perry_runtime::event_pump::js_loop_turn_nonblocking();
-    // Preserve the previous 2 ms incremental-GC maintenance budget, but run it
-    // at a deadline/wake boundary instead of after a fixed UI timer message.
-    unsafe {
-        js_gc_step_us(2_000, std::ptr::null_mut());
-    }
-}
-
 fn service_runtime_deadlines_and_reset(last_service: &mut std::time::Instant) {
-    service_runtime_deadlines();
+    // `onFrame` has its own driver.
+    pump::turn(|| {});
     *last_service = std::time::Instant::now();
 }
 
 fn service_frame() {
-    unsafe {
-        js_frame_pump_default();
-    }
+    pump::frames();
     // An onFrame callback can resolve promises; drain them in the same turn.
     perry_runtime::event_pump::perry_poll();
 }
@@ -651,7 +626,6 @@ pub fn app_run(app_handle: i64) {
                 // perry/media (#351) — UI-thread state poll for active
                 // MediaPlayer instances. Internally throttled to ~10 Hz.
                 crate::media_playback::pump_tick();
-                perry_ui::geisterhand::pump();
             }
         }
 

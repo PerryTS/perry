@@ -2405,14 +2405,6 @@
   {
    "file": "crates/perry-runtime/src/lib.rs",
    "names": [
-    "EXT_PUMP_FN"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Extension process_pending fn pointer stored by js_register_ext_pump (lib.rs:416) at extension init; code address."
-  },
-  {
-   "file": "crates/perry-runtime/src/lib.rs",
-   "names": [
     "STDLIB_PUMP_FN"
    ],
    "verdict": "no_heap_address",
