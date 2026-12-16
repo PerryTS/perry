@@ -408,6 +408,8 @@ fn static_shape_seed_ll_impl(
 /// `%PerryStaticSeedV1` (perry-abi): rep, request, packed names, keys, list,
 /// ConstFn entries, packed length, key count, live bound, entry count.
 const SEED_TY: &str = "{ i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32 }";
+/// LP64 `perry_abi::shape_record::PerryShapeExtrasV1`.
+const EXTRAS_TY: &str = "{ ptr, i64, ptr, i64, ptr, i64, [8 x i32], i16, ptr }";
 /// `perry_abi::PerrySeedImageEntryV2`: node ordinal, flags, facts key,
 /// colour mask, colour store mask.
 const SEED_ENTRY_TY: &str = "{ i32, i32, i64, [2 x i64], [2 x i64] }";
@@ -1252,9 +1254,7 @@ pub fn static_shape_seed_ll_with_plan(
             "@perry_static_seed_keys_{i} = private unnamed_addr constant [{} x i8] c\"{bytes}\"",
             shape.keys.len()
         ));
-        let constfn = if shape.constfn.is_empty() {
-            "ptr null".to_string()
-        } else {
+        let body_entries = (!shape.constfn.is_empty()).then(|| {
             let mut prior = None;
             let mut mask = 0u32;
             let entries = shape
@@ -1286,12 +1286,8 @@ pub fn static_shape_seed_ll_with_plan(
                 .filter(|slot| (shape.rep >> (2 * slot)) & 3 == 3)
                 .fold(0u32, |mask, slot| mask | (1 << slot));
             assert_eq!(mask, special, "ConstFn seed rep/body mismatch");
-            llmod.add_raw_global(format!(
-                "@perry_static_seed_constfn_{i} = private constant [{} x {{ i32, ptr }}] [{entries}]",
-                shape.constfn.len()
-            ));
-            format!("ptr @perry_static_seed_constfn_{i}")
-        };
+            entries
+        });
         // The key list as image data: every key an atom, the cell its
         // strings in key order. A key the pool cannot image (empty, WTF-8)
         // leaves the seed to the by-names mint.
@@ -1464,6 +1460,27 @@ pub fn static_shape_seed_ll_with_plan(
                 (facts, colour, store)
             }
             None => (0, [0; 2], [0; 2]),
+        };
+        let constfn = if let Some(bodies) = body_entries {
+            let count = shape.constfn.len();
+            let array = format!("[{count} x {{ i32, ptr }}]");
+            let symbol = format!("@perry_static_seed_constfn_{i}");
+            if flags & perry_abi::SEED_RECORD_IMAGED != 0
+                && !crate::target_layout::target_is_ilp32(&triple)
+            {
+                let tail =
+                    perry_abi::shape_record::constfn_tail_words(shape.constfn.last().unwrap().slot);
+                let storage = format!("{{ {array}, {EXTRAS_TY}, [{tail} x i32] }}");
+                let words = format!("getelementptr ({storage}, ptr {symbol}, i32 0, i32 2)");
+                llmod.add_raw_global(format!(
+                    "{symbol} = private global {storage} {{ {array} [{bodies}], {EXTRAS_TY} {{ ptr {symbol}, i64 {count}, ptr null, i64 0, ptr {words}, i64 {tail}, [8 x i32] zeroinitializer, i16 0, ptr null }}, [{tail} x i32] zeroinitializer }}, align 8"
+                ));
+            } else {
+                llmod.add_raw_global(format!("{symbol} = private constant {array} [{bodies}]"));
+            }
+            format!("ptr {symbol}")
+        } else {
+            "ptr null".to_owned()
         };
         entries.push(format!(
             "{SEED_ENTRY_TY} {{ i32 {}, i32 {flags}, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}] }}",
@@ -2777,8 +2794,24 @@ mod tests {
             brands: Vec::new(),
             attrs: Vec::new(),
         };
-        let ll = static_shape_seed_ll_impl(&[(0x1000_0044, shape)], true, None);
-        assert!(ll.contains("@perry_static_seed_constfn_0 = private constant [1 x { i32, ptr }] [{ i32, ptr } { i32 0, ptr @perry_closure_m__method$info }]"), "{ll}");
+        let seeds = [(0x1000_0044, shape)];
+        let plan = crate::ProgramLayoutOrdinals::assign(
+            crate::layout_ordinals::native_inputs(),
+            seeds.iter().map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
+        ).unwrap();
+        let ll = static_shape_seed_ll_with_plan(
+            &seeds, &plan, true, None, true, None, &[], Some(true), None,
+        );
+        assert!(
+            ll.contains("@perry_static_seed_constfn_0 = private global"),
+            "{ll}"
+        );
+        assert!(
+            ll.contains(
+                "[1 x { i32, ptr }] [{ i32, ptr } { i32 0, ptr @perry_closure_m__method$info }]"
+            ),
+            "{ll}"
+        );
         assert!(ll.contains("@perry_closure_m__method$info = external constant { ptr, i16, i16, i32, i32, i32, ptr, i64, ptr, i32, i16, i16, i64, i16 }"), "{ll}");
         assert!(ll.contains("{ i64 3, ptr @perry_layout_request_268435524, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_6d6574686f6400, i64 8), ptr @perry_static_seed_constfn_0, i32 7, i32 1, i32 1, i32 1 }"), "{ll}");
         let object = compile_ll_to_object(&ll, None).expect("body-aware seed LLVM compiles");

@@ -653,8 +653,12 @@ unsafe fn birth_constfn_rows(
             )
         };
         let record = templates[usize::from(n <= live)]
-            .with_plain_row(list, n, live, seed.rep, node, id, word, colour, store)
-            .with_special_facts(seed.rep, &infos, &[]);
+            .with_plain_row(list, n, live, seed.rep, node, id, word, colour, store);
+        let record = if adopted && cfg!(target_pointer_width = "64") {
+            record.with_image_extras(seed, shapes_store::constfn_mask(&infos, live).unwrap())
+        } else {
+            record.with_special_facts(seed.rep, &infos, &[])
+        };
         #[cfg(debug_assertions)]
         if let Some(what) = constfn_record_differs(&record, &infos) {
             panic!("the ConstFn row differs from the derived one: {what}");
