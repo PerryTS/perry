@@ -160,12 +160,12 @@ unsafe extern "system" fn window_default_wnd_proc(
 }
 
 static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
-    set_body: crate::ffi::app_window::perry_ui_window_set_body,
-    show: crate::ffi::app_window::perry_ui_window_show,
-    hide: crate::ffi::app_window::perry_ui_window_hide,
-    close: crate::ffi::app_window::perry_ui_window_close,
-    set_size: crate::ffi::app_window::perry_ui_window_set_size,
-    on_focus_lost: crate::ffi::app_window::perry_ui_window_on_focus_lost,
+    set_body,
+    show,
+    hide,
+    close,
+    set_size,
+    on_focus_lost,
 };
 
 /// Create a new window.
@@ -233,7 +233,7 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 }
 
 /// Set the body (root widget) of a window.
-pub fn set_body(window_handle: i64, widget_handle: i64) {
+pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     debug_log(&format!(
         "[perry-window] set_body: window={} widget={}",
         window_handle, widget_handle
@@ -282,7 +282,7 @@ pub fn set_body(window_handle: i64, widget_handle: i64) {
 }
 
 /// Show a window.
-pub fn show(window_handle: i64) {
+pub extern "C" fn show(window_handle: i64) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::Foundation::*;
@@ -322,7 +322,7 @@ pub fn show(window_handle: i64) {
 }
 
 /// Close a window.
-pub fn close(window_handle: i64) {
+pub extern "C" fn close(window_handle: i64) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::UI::WindowsAndMessaging::*;
@@ -353,7 +353,7 @@ pub(crate) fn scan_windows_window_gc_roots(visitor: &mut perry_ffi::GcRootVisito
 }
 
 /// Hide a window without destroying it.
-pub fn hide(window_handle: i64) {
+pub extern "C" fn hide(window_handle: i64) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::UI::WindowsAndMessaging::*;
@@ -372,7 +372,7 @@ pub fn hide(window_handle: i64) {
 }
 
 /// Set window size.
-pub fn set_size(window_handle: i64, width: f64, height: f64) {
+pub extern "C" fn set_size(window_handle: i64, width: f64, height: f64) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::UI::WindowsAndMessaging::*;
@@ -399,7 +399,7 @@ pub fn set_size(window_handle: i64, width: f64, height: f64) {
 }
 
 /// Register a callback for focus loss. Store it and handle in wndproc WM_ACTIVATE.
-pub fn on_focus_lost(window_handle: i64, callback: f64) {
+pub extern "C" fn on_focus_lost(window_handle: i64, callback: f64) {
     FOCUS_LOST_CALLBACKS.with(|cbs| {
         cbs.borrow_mut().insert(window_handle, callback);
     });

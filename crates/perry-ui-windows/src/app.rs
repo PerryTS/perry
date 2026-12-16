@@ -755,14 +755,15 @@ pub fn app_run(app_handle: i64) {
                     f: extern "C" fn(i64, u32, f64, f64, f64, f64),
                 );
             }
+            extern "C" fn textfield_set_string(handle: i64, text_ptr: i64) {
+                crate::widgets::textfield::set_string_value(handle, text_ptr as *const u8);
+            }
             unsafe {
                 perry_geisterhand_register_state_set(crate::state::perry_ui_state_set);
                 perry_geisterhand_register_screenshot_capture(
                     crate::screenshot::perry_ui_screenshot_capture,
                 );
-                perry_geisterhand_register_textfield_set_string(
-                    crate::ffi::shared::perry_ui_textfield_set_string,
-                );
+                perry_geisterhand_register_textfield_set_string(textfield_set_string);
                 // Assertion-side hooks (query/read/scroll) — macOS has had
                 // these since the geisterhand harness landed; without them
                 // Windows UI state was write-only from a test's viewpoint.
