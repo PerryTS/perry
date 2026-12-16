@@ -14,7 +14,6 @@ pub(crate) fn ensure_registered() {
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::app::scan_macos_app_gc_roots(visitor);
-    crate::drag_drop::scan_macos_drag_drop_gc_roots(visitor);
     crate::widgets::image_gallery::scan_macos_image_gallery_gc_roots(visitor);
     crate::widgets::lazyvstack::scan_macos_lazyvstack_gc_roots(visitor);
     crate::widgets::scrollview::scan_macos_scrollview_gc_roots(visitor);

@@ -401,12 +401,9 @@ pub fn find_handle_by_hwnd(hwnd: HWND) -> i64 {
     WIDGETS.with(|w| {
         match w.try_borrow() {
             Ok(widgets) => {
-                for (i, widget) in widgets.iter().enumerate() {
-                    if widget.hwnd == hwnd {
-                        return (i + 1) as i64;
-                    }
-                }
-                0
+                // Windows gives the number of a closed window to a new one, which is later.
+                let last = widgets.iter().rposition(|widget| widget.hwnd == hwnd);
+                last.map_or(0, |index| index as i64 + 1)
             }
             Err(_) => 0, // Re-entrant call — return 0 (not found)
         }

@@ -113,6 +113,21 @@ pub fn on_notification(sender: &AnyObject, name: &str, run: impl Fn(&AnyObject) 
     }
 }
 
+/// Call `run` when `owner` goes away.
+pub fn when_gone(owner: &AnyObject, run: impl Fn() + 'static) {
+    struct Gone<F: Fn()>(F);
+    impl<F: Fn()> Drop for Gone<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+    let gone = Gone(run);
+    Action::new(move |_| {
+        let _ = &gone;
+    })
+    .belong_to(owner);
+}
+
 /// The timer of `appSetTimer`: call `callback` every `interval_ms` until the program ends.
 pub fn set_timer(interval_ms: f64, callback: f64) {
     let callback = HeldCallback::new(callback);
@@ -137,6 +152,17 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
+
+    #[test]
+    fn the_end_of_an_owner_is_told_once() {
+        let ends = Rc::new(Cell::new(0));
+        let owner: Retained<NSObject> = NSObject::new();
+        let seen = ends.clone();
+        when_gone(&owner, move || seen.set(seen.get() + 1));
+        assert_eq!(ends.get(), 0);
+        drop(owner);
+        assert_eq!(ends.get(), 1);
+    }
 
     #[test]
     fn a_target_lives_as_long_as_its_owner_even_while_it_runs() {
