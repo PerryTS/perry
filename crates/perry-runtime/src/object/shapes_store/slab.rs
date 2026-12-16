@@ -1244,10 +1244,17 @@ unsafe fn list_facts_for(record: &ShapeRecord) -> ListFacts {
 unsafe fn verify_plain_list(record: &ShapeRecord) {
     let read = ListFacts::of(record);
     if read != ListFacts::PLAIN {
-        eprintln!(
-            "Perry internal error: the seed image's plain key facts differ from the list's: {read:?} (keys {:#x}, {} keys)",
-            record.keys, record.logical_key_count
-        );
+        // Through `raw_stderr`, not `eprintln!`: the first touch of the shape
+        // table runs this under GC-leaf helpers (`init_state` from a probe).
+        let mut line = crate::raw_stderr::Line::new();
+        line.str("Perry internal error: the seed image's plain key facts differ from the list's: ");
+        read.report(&mut line);
+        line.str(" (keys ")
+            .hex(record.keys as u64)
+            .str(", ")
+            .dec(u64::from(record.logical_key_count))
+            .str(" keys)")
+            .emit();
         std::process::abort();
     }
     crate::object::canonical_keys::note_plain_list_verified();
