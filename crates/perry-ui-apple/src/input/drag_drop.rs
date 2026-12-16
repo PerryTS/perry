@@ -3,8 +3,7 @@
 //! Widget-level drag/drop setters that attach behavior to an existing widget
 //! handle. Unlike AppKit, UIKit lets any `UIView` host drag/drop via
 //! `addInteraction:` — no subclassing/swizzling. We create a shared
-//! `UIDragInteraction` / `UIDropInteraction` delegate (one singleton each,
-//! mirroring `widgets/button.rs`'s `PerryButtonTarget` pattern), add the
+//! `UIDragInteraction` / `UIDropInteraction` delegate (one singleton each), add the
 //! matching interaction to the target view, and key per-view state in
 //! thread-local side tables by the view pointer.
 //!
