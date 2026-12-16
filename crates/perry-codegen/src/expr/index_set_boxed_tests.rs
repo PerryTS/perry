@@ -103,7 +103,10 @@ fn a_boolean_into_a_boxed_rep_is_stored_inline() {
     assert!(!f.contains("dynarr.ta"), "{f}");
     // Kind Any is tested before the slot is read.
     assert!(f.contains("arep.set.anykind"), "{f}");
-    assert!(f.contains("and i16") && f.contains(", 4224"), "{f}");
+    // One load, one mask: the kind bits (0x1080) and the note bits (0x2800).
+    assert!(f.contains("and i16") && f.contains(", 14464"), "{f}");
+    let add = block(&f, "arep.set.add");
+    assert!(!add.contains("load i16"), "the add reuses the loaded word\n{add}");
     // The overwritten element must be a singleton special.
     let store = block(&f, "arep.set.store");
     assert!(

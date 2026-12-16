@@ -121,6 +121,10 @@ fn the_guarded_store_appends_at_the_length_inline() {
         "{append}"
     );
     assert!(!append.contains(" call "), "no runtime call\n{append}");
+    // An add over a hole notes the layout when the header claims all-pointer
+    // elements or an element shape (0x2800), whatever the value's class.
+    assert!(f.contains(", 10240"), "{f}");
+    assert!(f.contains("idxset.runtime_key.laynote"), "{f}");
     // Anything else still reaches the exact store.
     assert!(
         f.contains("@js_typed_feedback_array_set_index_or_string("),
@@ -146,6 +150,18 @@ fn a_rep_store_fills_a_hole_and_appends_inline() {
     );
     // The frontier row follows the store.
     assert!(f.contains("ek.frontier.raise"), "{f}");
+    // The add tests the note bits (0x2000 all-pointer claim, 0x0800 element
+    // shape proof) before it stores; a claimed Array takes the guarded store.
+    let unnoted = block(&f, "arep.set.add.unnoted");
+    assert!(!unnoted.is_empty(), "{f}");
+    let add = block(&f, "arep.set.add");
+    assert!(
+        add.contains("load i16") && add.contains("and i16") && add.contains(", 10240"),
+        "{add}"
+    );
+    let first = add.lines().position(|l| l.contains(", 10240")).unwrap();
+    let store = add.lines().position(|l| l.contains("store double")).unwrap();
+    assert!(first < store, "the note test precedes the store\n{add}");
     // A rep's Arrays never carry a custom prototype: no
     // `GC_ARRAY_CUSTOM_PROTO` test on the add arm.
     let add = block(&f, "arep.set.add");
