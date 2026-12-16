@@ -1,0 +1,168 @@
+//! R-ROW-IMAGE: the shape record's field layout, ONE definition
+//! the runtime and the driver share. The runtime's `ShapeRecord` has this
+//! layout field for field (asserted beside it, so a record and its image row
+//! are the same bytes; its methods hold the field rules); the driver writes
+//! image rows of this type. Size and every offset
+//! generated code or the driver names are asserted here.
+use crate::{LayoutWord, ShapeId};
+
+/// The table-owned record of one ShapeId (the runtime's `ShapeRecord` has
+/// this layout: one layout authority for the runtime and the driver, which
+/// writes records into the program image, R-ROW-IMAGE). `keys` is first and 8-aligned: it
+/// is the word the collector marks through and rewrites in place.
+#[repr(C, align(8))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryShapeRecordV1 {
+    /// Raw ArrayHeader address in Perry's fixed-width heap-word ABI (0 for a
+    /// keyless shape).
+    pub keys: u64,
+    pub semantic_generation: u64,
+    /// The receiver's [[Prototype]] identity (`shapes::object_proto_id`). An
+    /// identity fact like every other field here: two objects share a ShapeId
+    /// only if they share their prototype, so anything a site learns about a
+    /// ShapeId's inherited behaviour is keyed by the shape itself.
+    pub proto_id: u64,
+    pub logical_key_count: u32,
+    pub live_inline_slot_count: u32,
+    pub hole_count: u32,
+    /// Low 8 bits: the `RECORD_FLAG_*` set. Bits 8-11 and 22: `ShapeObjectKind`
+    /// (code bits 0-3 and 4, `record_kind_bits`).
+    /// Bits 12-14 and 30: births a keyless birth shape served while tracking its
+    /// width (#10905). Bit 15: a weak-collection brand; bit 31 distinguishes WeakSet.
+    /// Bit 23: immutable integrity facts are present in the cold extension.
+    /// attribute SUMMARY bits 16-21 (`key_attrs::SUMMARY_*`), an identity fact.
+    /// Bits 24-29: the inline width a keyless birth shape's descendants grow
+    /// to (#10905), stored minus one. The two #10905 fields are learned facts of the record,
+    /// never identity.
+    ///
+    /// This word replaces the old `flags: u8` plus `_pad: [u8; 3]`. It is the
+    /// same four bytes in the same place, so the record stays 32 bytes and
+    /// 8-aligned (asserted below) and the slab geometry is unchanged — the
+    /// kind field is free, it lives in padding that was already paid for.
+    pub flags_and_kind: u32,
+    /// POSBOUND: how many leading key positions ARE inline slots of every
+    /// receiver carrying this shape — `min(logical_key_count,
+    /// live_inline_slot_count)` when the shape answers by position
+    /// (`Self::positional_by_facts`), 0 otherwise. A function of the
+    /// record's facts, rewritten by `Self::refresh_positional` wherever an
+    /// input changes, read by `Self::position_bound`.
+    ///
+    /// ONE field so the megamorphic read confirm (`js_object_read_confirm`)
+    /// answers "is the guess a position of this shape" with one compare —
+    /// `guess < position_bound` — instead of a flag test and a `min`.
+    /// Offsets: bound 40, special mask 44, rep 48, extras 56, prototype cell 64.
+    pub position_bound: u32,
+    /// For a `REP_SPECIAL` lane, one means ConstFn and zero reserves the
+    /// NoPointer interpretation for P5. This uses the padding at 44; with no special lanes it
+    /// is zero and shape identity is unaffected.
+    pub special_constfn_mask: u32,
+    /// Charter step 5: the per-slot field representation, two bits per inline
+    /// slot 0..32 (`field_rep`). An identity fact under
+    /// `field_rep::identity`, folded into the
+    /// facts key only when nonzero.
+    pub rep: u64,
+    /// Zero, a low-bit-tagged scalar rollback parent, or an aligned, owned
+    /// `ShapeExtras` address. Ordinary reverse edges need no allocation.
+    /// Fixed width keeps the slab layout identical on ILP32/LP64.
+    pub extras: u64,
+    /// Borrowed stable identity-word address; zero for DEFAULT/null/per-object.
+    /// GC rewrites the word, not this derived address; no new identity fact.
+    pub proto_cell: u64,
+    /// Low byte: element properties described by this immutable key
+    /// prefix: 0 plain, 1 indexed/length descriptors, 2 a per-object mutable
+    /// key list. Bits 8-31: the canonical trie node of `keys` plus one, 0 for
+    /// none (an owned list, no keys, or a holder that never learned it). The
+    /// node is the list's identity in this agent (CKI S1), carried here so
+    /// a receiver's keys reach the trie with no address lookup; it is a fact
+    /// of the key list, never of shape identity (`facts_match` compares the
+    /// `keys` word). Offset 72; codegen never reads it.
+    pub keys_node_and_element_kind: u32,
+    /// The class family layout (its ShapeId, `layout_desc`) this record is a
+    /// class evaluation's copy of: the family's keys, slots, holes, kind,
+    /// attributes and lanes at the identity `MIXED | class | serial` naming
+    /// that evaluation's prototype (`shapes::shape_is_evaluation_layout_of`),
+    /// or 0. Written once, by the prototype transition that reached the
+    /// record from the family layout, after checking those facts; a function
+    /// of the two records' immutable facts, never identity. Offset 76, in
+    /// what was the high half of `element_kind`. Low 23 bits
+    /// (`FAMILY_DESC_INDEX_MASK`, read through
+    /// `ShapeRecord::family_desc_index_plus_one`); bit 23 is the key
+    /// prefix's symbol-absence proof (`RECORD_KEYS_NO_SYMBOLS`, derived, not
+    /// identity); the top 8 bits are the
+    /// record's ENUM facts byte (`ShapeRecord::enum_facts`, DYNP2 step 3),
+    /// derived when the record is minted (`refresh_enum_facts`).
+    pub family_and_enum: u32,
+    /// The key index of this record's key list for the unknown-receiver
+    /// probe (`object/layout_probe.rs`): 0 until the first probe derives it
+    /// from the record's immutable key list, then `PROBE_*` bits plus the
+    /// address of an owned position table (0 for a list short enough to
+    /// scan). A function of the list alone; never invalidated, released with
+    /// the record. Offset 80.
+    pub probe: u64,
+    /// The coloured keys this record's receivers hold as inline data at
+    /// their colour slot (OBJECT_MODEL §3.7 case 2c; bit = the key's colour
+    /// bit, `perry-codegen` `layout_families`). Derived with `probe`; a read
+    /// site of a coloured key tests its bit and loads the slot. Offset 88.
+    pub colour_mask: [u64; 2],
+    /// The coloured keys a store may write at their colour slot: the read
+    /// bit, plus a writable `Any`- or `F64`-lane key of a store-admitted
+    /// layout with no integrity level (never a `Special` lane). A store into
+    /// an `F64` lane must be a plain double: the site tests the lane (`rep`,
+    /// offset 48) unless it is. Offset 104.
+    pub colour_store_mask: [u64; 2],
+    pub shape_id: ShapeId,
+    pub layout_word: LayoutWord,
+}
+
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    type R = PerryShapeRecordV1;
+    assert!(size_of::<R>() == crate::SHAPE_RECORD_SIZE);
+    assert!(size_of::<R>() == 128 && align_of::<R>() == 8);
+    assert!(offset_of!(R, keys) == 0);
+    assert!(offset_of!(R, semantic_generation) == 8);
+    assert!(offset_of!(R, proto_id) == 16);
+    assert!(offset_of!(R, logical_key_count) == 24);
+    assert!(offset_of!(R, live_inline_slot_count) == 28);
+    assert!(offset_of!(R, hole_count) == 32);
+    assert!(offset_of!(R, flags_and_kind) == 36);
+    assert!(offset_of!(R, position_bound) == 40);
+    assert!(offset_of!(R, special_constfn_mask) == 44);
+    assert!(offset_of!(R, rep) == 48 && offset_of!(R, rep) == crate::SHAPE_RECORD_REP);
+    assert!(offset_of!(R, extras) == 56);
+    assert!(offset_of!(R, proto_cell) == 64);
+    assert!(offset_of!(R, keys_node_and_element_kind) == 72);
+    assert!(offset_of!(R, family_and_enum) == 76);
+    assert!(offset_of!(R, probe) == 80);
+    assert!(offset_of!(R, colour_mask) == 88 && 88 == crate::SHAPE_RECORD_COLOUR_MASK);
+    assert!(
+        offset_of!(R, colour_store_mask) == 104 && 104 == crate::SHAPE_RECORD_COLOUR_STORE_MASK
+    );
+    assert!(offset_of!(R, shape_id) == 120);
+    assert!(offset_of!(R, layout_word) == 124);
+};
+
+impl PerryShapeRecordV1 {
+    /// The vacant row: every field zero.
+    pub const EMPTY: Self = Self {
+        keys: 0,
+        semantic_generation: 0,
+        proto_id: 0,
+        logical_key_count: 0,
+        live_inline_slot_count: 0,
+        hole_count: 0,
+        flags_and_kind: 0,
+        position_bound: 0,
+        special_constfn_mask: 0,
+        rep: 0,
+        extras: 0,
+        proto_cell: 0,
+        keys_node_and_element_kind: 0,
+        family_and_enum: 0,
+        probe: 0,
+        colour_mask: [0; 2],
+        colour_store_mask: [0; 2],
+        shape_id: ShapeId(0),
+        layout_word: LayoutWord(0),
+    };
+}

@@ -29,6 +29,7 @@ pub use set_cells::*;
 mod realm_cells;
 pub use realm_cells::*;
 pub mod builtin_records;
+pub mod shape_record;
 pub mod facts;
 pub mod layouts;
 pub use layouts::*;
