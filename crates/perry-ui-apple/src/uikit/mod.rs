@@ -58,6 +58,11 @@ pub use crate::widgets::{
     date::{calendar, field as date_picker},
     qrcode, rich_text,
 };
+use crate::widgets::{graphics::CgColor, layer, size};
+pub use crate::widgets::{
+    layer::{set_border_width, set_corner_radius, set_shadow},
+    size::{set_height, set_width},
+};
 
 use crate::callbacks::action::on_gesture;
 use crate::callbacks::{call_later, HeldCallback};
@@ -69,13 +74,10 @@ use objc2_foundation::NSString;
 use objc2_ui_kit::{UIStackView, UIView};
 use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use std::cell::RefCell;
-use std::ffi::c_void;
 
 thread_local! {
     /// Widget handle to UIView; a handle dies with the owner it was created under.
     static WIDGETS: RefCell<perry_ui::slots::Slots<Retained<UIView>>> = const { RefCell::new(perry_ui::slots::Slots::new()) };
-    /// Stored height constraints per widget handle, so set_height can update instead of duplicate.
-    static HEIGHT_CONSTRAINTS: RefCell<std::collections::HashMap<i64, Retained<AnyObject>>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// Store a UIView and return its handle (1-based i64).
@@ -148,13 +150,7 @@ fn release_widget(handle: i64) {
     let Some(view) = WIDGETS.with(|w| w.borrow_mut().remove(handle)) else {
         return;
     };
-    HEIGHT_CONSTRAINTS.with(|hc| {
-        if let Some(old) = hc.borrow_mut().remove(&handle) {
-            unsafe {
-                let _: () = objc2::msg_send![&*old, setActive: false];
-            }
-        }
-    });
+    size::release(handle);
     scrollview::release(handle);
     perry_ui::widget::release(handle);
     let _ = Retained::autorelease_ptr(view);
@@ -187,8 +183,6 @@ pub fn set_hidden(handle: i64, hidden: bool) {
 }
 
 /// Remove all arranged subviews from a container (UIStackView).
-/// Safe implementation: snapshots subviews before mutation, removes in reverse
-/// order, and cleans up HEIGHT_CONSTRAINTS for removed widgets.
 pub fn clear_children(handle: i64) {
     if let Some(parent) = get_widget(handle) {
         let is_stack = if let Some(cls) = AnyClass::get(c"UIStackView") {
@@ -200,7 +194,6 @@ pub fn clear_children(handle: i64) {
             let stack: &UIStackView =
                 unsafe { &*(Retained::as_ptr(&parent) as *const UIStackView) };
 
-            // Phase 1: Snapshot subviews into a Vec (avoid iterator invalidation)
             let subviews = stack.arrangedSubviews();
             let count = subviews.len();
             let mut views: Vec<Retained<UIView>> = Vec::with_capacity(count);
@@ -213,38 +206,11 @@ pub fn clear_children(handle: i64) {
                 }
             }
 
-            // Phase 2: Collect handles for cleanup
-            let handles: Vec<i64> = views
-                .iter()
-                .filter_map(|sv| {
-                    WIDGETS.with(|w| {
-                        w.borrow()
-                            .iter()
-                            .find(|(_, widget)| {
-                                std::ptr::eq(Retained::as_ptr(widget), &**sv as *const UIView)
-                            })
-                            .map(|(handle, _)| handle)
-                    })
-                })
-                .collect();
-
-            // Phase 3: Remove views in reverse order
             for sv in views.iter().rev() {
                 unsafe {
                     let _: () = objc2::msg_send![stack, removeArrangedSubview: &**sv];
                     sv.removeFromSuperview();
                 }
-            }
-
-            // Phase 4: Clean up HEIGHT_CONSTRAINTS for removed widgets
-            for h in &handles {
-                HEIGHT_CONSTRAINTS.with(|hc| {
-                    if let Some(old) = hc.borrow_mut().remove(h) {
-                        unsafe {
-                            let _: () = objc2::msg_send![&*old, setActive: false];
-                        }
-                    }
-                });
             }
         }
     }
@@ -311,48 +277,9 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
 // Widget Styling (Background, Gradient, Corner Radius)
 // =============================================================================
 
-type CGFloat = f64;
-
-unsafe extern "C" {
-    fn CGColorRelease(color: *mut c_void);
-    fn CGColorCreateSRGB(
-        red: CGFloat,
-        green: CGFloat,
-        blue: CGFloat,
-        alpha: CGFloat,
-    ) -> *mut c_void;
-}
-
-/// Create a retained CGColor from RGBA using CGColorCreateSRGB (iOS 14+).
-/// Returns a +1 retained CGColorRef that must be released with CGColorRelease.
-pub unsafe fn create_cg_color(r: f64, g: f64, b: f64, a: f64) -> *mut c_void {
-    CGColorCreateSRGB(r, g, b, a)
-}
-
 /// Set the border color of a widget's layer.
 pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let color = create_cg_color(r, g, b, a);
-                let _: () = objc2::msg_send![layer, setBorderColor: color];
-                CGColorRelease(color);
-            }
-        }
-    }
-}
-
-/// Set the border width of a widget's layer.
-pub fn set_border_width(handle: i64, width: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let _: () = objc2::msg_send![layer, setBorderWidth: width];
-            }
-        }
-    }
+    layer::set_border_color(handle, [r, g, b, a]);
 }
 
 /// Set the opacity of a widget.
@@ -571,19 +498,17 @@ pub fn set_background_gradient(
             let gradient: *mut AnyObject = objc2::msg_send![gradient_cls, layer];
 
             // Create colors
-            let color1 = create_cg_color(r1, g1, b1, a1);
-            let color2 = create_cg_color(r2, g2, b2, a2);
+            let color1 = CgColor::new([r1, g1, b1, a1]);
+            let color2 = CgColor::new([r2, g2, b2, a2]);
 
             let colors: Retained<AnyObject> = {
                 let arr_cls = AnyClass::get(c"NSMutableArray").unwrap();
                 let arr: *mut AnyObject = objc2::msg_send![arr_cls, arrayWithCapacity: 2usize];
-                let _: () = objc2::msg_send![arr, addObject: color1 as *mut AnyObject];
-                let _: () = objc2::msg_send![arr, addObject: color2 as *mut AnyObject];
+                let _: () = objc2::msg_send![arr, addObject: color1.as_ptr() as *mut AnyObject];
+                let _: () = objc2::msg_send![arr, addObject: color2.as_ptr() as *mut AnyObject];
                 Retained::retain(arr).unwrap()
             };
             let _: () = objc2::msg_send![gradient, setColors: &*colors];
-            CGColorRelease(color1);
-            CGColorRelease(color2);
 
             // Set direction
             if direction < 0.5 {
@@ -600,58 +525,6 @@ pub fn set_background_gradient(
 
             // Add gradient to the background view's layer
             let _: () = objc2::msg_send![bg_layer, addSublayer: gradient];
-        }
-    }
-}
-
-/// Set corner radius on any widget via its layer.
-pub fn set_corner_radius(handle: i64, radius: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let _: () = objc2::msg_send![layer, setCornerRadius: radius];
-            }
-            let _: () = objc2::msg_send![&*view, setClipsToBounds: true];
-        }
-    }
-}
-
-/// Set a fixed width constraint on a widget.
-pub fn set_width(handle: i64, width: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let width_anchor: Retained<AnyObject> = objc2::msg_send![&*view, widthAnchor];
-            let constraint: Retained<AnyObject> = objc2::msg_send![
-                &*width_anchor, constraintEqualToConstant: width
-            ];
-            let _: () = objc2::msg_send![&*constraint, setActive: true];
-        }
-    }
-}
-
-/// Set a fixed height constraint on a widget.
-/// Idempotent: deactivates any previous height constraint before creating a new one.
-pub fn set_height(handle: i64, height: f64) {
-    if let Some(view) = get_widget(handle) {
-        // Deactivate old height constraint if any
-        HEIGHT_CONSTRAINTS.with(|hc| {
-            let mut map = hc.borrow_mut();
-            if let Some(old) = map.remove(&handle) {
-                unsafe {
-                    let _: () = objc2::msg_send![&*old, setActive: false];
-                }
-            }
-        });
-        unsafe {
-            let height_anchor: Retained<AnyObject> = objc2::msg_send![&*view, heightAnchor];
-            let constraint: Retained<AnyObject> = objc2::msg_send![
-                &*height_anchor, constraintEqualToConstant: height
-            ];
-            let _: () = objc2::msg_send![&*constraint, setActive: true];
-            HEIGHT_CONSTRAINTS.with(|hc| {
-                hc.borrow_mut().insert(handle, constraint);
-            });
         }
     }
 }
@@ -740,26 +613,10 @@ pub fn match_parent_width(child_handle: i64) {
     }
 }
 
-/// Pin a child view's top and bottom anchors to its superview, forcing it to
-/// fill the parent's height.
+/// Fill the height of the parent.
 pub fn match_parent_height(child_handle: i64) {
     if let Some(child) = get_widget(child_handle) {
-        unsafe {
-            let superview_ptr: *const UIView = objc2::msg_send![&*child, superview];
-            if superview_ptr.is_null() {
-                return;
-            }
-            let child_top: Retained<AnyObject> = objc2::msg_send![&*child, topAnchor];
-            let child_bottom: Retained<AnyObject> = objc2::msg_send![&*child, bottomAnchor];
-            let parent_top: Retained<AnyObject> = objc2::msg_send![superview_ptr, topAnchor];
-            let parent_bottom: Retained<AnyObject> = objc2::msg_send![superview_ptr, bottomAnchor];
-            let top_c: Retained<AnyObject> =
-                objc2::msg_send![&*child_top, constraintEqualToAnchor: &*parent_top];
-            let bot_c: Retained<AnyObject> =
-                objc2::msg_send![&*child_bottom, constraintEqualToAnchor: &*parent_bottom];
-            let _: () = objc2::msg_send![&*top_c, setActive: true];
-            let _: () = objc2::msg_send![&*bot_c, setActive: true];
-        }
+        size::match_parent_height(&child);
     }
 }
 
@@ -795,37 +652,6 @@ pub fn set_alignment(handle: i64, alignment: i64) {
     }
 }
 
-/// A layer ignores the alpha of the color, so it goes in the opacity of the shadow.
-pub fn set_shadow(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-    blur: f64,
-    offset_x: f64,
-    offset_y: f64,
-) {
-    let Some(view) = get_widget(handle) else {
-        return;
-    };
-    unsafe {
-        let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-        if layer.is_null() {
-            return;
-        }
-        let color = create_cg_color(r, g, b, 1.0);
-        let _: () = objc2::msg_send![layer, setShadowColor: color];
-        CGColorRelease(color);
-        let _: () = objc2::msg_send![layer, setShadowOpacity: a as f32];
-        let _: () = objc2::msg_send![layer, setShadowRadius: blur];
-        let offset = objc2_core_foundation::CGSize::new(offset_x, offset_y);
-        let _: () = objc2::msg_send![layer, setShadowOffset: offset];
-        // A layer that clips also clips its shadow.
-        let _: () = objc2::msg_send![layer, setMasksToBounds: false];
-    }
-}
-
 /// Set the content hugging priority for both axes.
 pub fn set_hugging_priority(handle: i64, priority: f64) {
     if let Some(view) = get_widget(handle) {
@@ -857,45 +683,36 @@ pub fn set_tooltip(_handle: i64, _text: &str) {}
 /// Set control size variant (no-op on iOS).
 pub fn set_control_size(_handle: i64, _size: perry_ui::ControlSize) {}
 
+/// Run `changes` as one animation, during which the views still take touches.
+pub(crate) fn animate(duration_secs: f64, changes: impl Fn() + 'static) {
+    const ALLOW_USER_INTERACTION: usize = 1 << 1;
+    let changes = block2::RcBlock::new(changes);
+    let _: () = unsafe {
+        objc2::msg_send![
+            objc2::class!(UIView),
+            animateWithDuration: duration_secs,
+            delay: 0.0f64,
+            options: ALLOW_USER_INTERACTION,
+            animations: &*changes,
+            completion: std::ptr::null::<block2::Block<dyn Fn(objc2::runtime::Bool)>>()
+        ]
+    };
+}
+
 /// Animate the opacity of a widget. `duration_secs` is in seconds.
 pub fn animate_opacity(handle: i64, target: f64, duration_secs: f64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            let anim_cls = AnyClass::get(c"CABasicAnimation").unwrap();
-            let key = objc2_foundation::NSString::from_str("opacity");
-            let anim: *mut AnyObject = objc2::msg_send![anim_cls, animationWithKeyPath: &*key];
-            let target_ns: Retained<AnyObject> = objc2::msg_send![
-                AnyClass::get(c"NSNumber").unwrap(), numberWithDouble: target
-            ];
-            let _: () = objc2::msg_send![anim, setToValue: &*target_ns];
-            let _: () = objc2::msg_send![anim, setDuration: duration_secs];
-            let _: () = objc2::msg_send![anim, setFillMode:
-                &*objc2_foundation::NSString::from_str("forwards")];
-            let _: () = objc2::msg_send![anim, setRemovedOnCompletion: false];
-            let _: () = objc2::msg_send![layer, addAnimation: anim, forKey: &*key];
-            let _: () = objc2::msg_send![&*view, setAlpha: target];
-        }
-    }
+    animate(duration_secs, move || set_opacity(handle, target));
 }
 
 /// Animate the position of a widget by delta. `duration_secs` is in seconds.
 pub fn animate_position(handle: i64, dx: f64, dy: f64, duration_secs: f64) {
     if let Some(view) = get_widget(handle) {
-        unsafe {
-            let frame: objc2_core_foundation::CGRect = objc2::msg_send![&*view, frame];
-            let new_frame = objc2_core_foundation::CGRect::new(
-                objc2_core_foundation::CGPoint::new(frame.origin.x + dx, frame.origin.y + dy),
-                frame.size,
-            );
-            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
-            let anim_cls = AnyClass::get(c"CABasicAnimation").unwrap();
-            let key = objc2_foundation::NSString::from_str("position");
-            let anim: *mut AnyObject = objc2::msg_send![anim_cls, animationWithKeyPath: &*key];
-            let _: () = objc2::msg_send![anim, setDuration: duration_secs];
-            let _: () = objc2::msg_send![layer, addAnimation: anim, forKey: &*key];
-            let _: () = objc2::msg_send![&*view, setFrame: new_frame];
-        }
+        animate(duration_secs, move || {
+            let mut frame = view.frame();
+            frame.origin.x += dx;
+            frame.origin.y += dy;
+            view.setFrame(frame);
+        });
     }
 }
 

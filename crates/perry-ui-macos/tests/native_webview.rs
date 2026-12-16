@@ -6,8 +6,11 @@ unsafe extern "C" {}
 
 #[cfg(target_os = "macos")]
 fn main() {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
     use objc2_app_kit::NSApplication;
-    use objc2_foundation::{MainThreadMarker, NSDate, NSRunLoop};
+    use objc2_foundation::{MainThreadMarker, NSDate, NSRunLoop, NSString};
     use perry_runtime::array::{js_array_alloc, js_array_push_f64};
     use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
     use perry_runtime::JSValue;
@@ -16,7 +19,7 @@ fn main() {
         perry_ui_webview_set_on_error, perry_ui_webview_set_on_loaded,
         perry_ui_webview_set_on_should_navigate,
     };
-    use perry_ui_macos as _; // gives its widget registry
+    use perry_ui_macos::widgets;
     use std::cell::{Cell, RefCell};
     use std::time::{Duration, Instant};
 
@@ -79,7 +82,14 @@ fn main() {
 
     REFUSE.set(true);
     perry_ui_webview_load_url(view, string(SECOND));
-    assert_eq!(events_until("asks")[0], format!("asks {SECOND}"));
+    assert_eq!(events_until("asks"), [format!("asks {SECOND}")]);
+    NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.5));
+    let web_view = widgets::get_widget(view).unwrap();
+    let shown: Retained<NSString> = unsafe {
+        let url: Retained<AnyObject> = msg_send![&*web_view, URL];
+        msg_send![&*url, absoluteString]
+    };
+    assert_eq!((shown.to_string().as_str(), EVENTS.take()), (FIRST, vec![]));
     REFUSE.set(false);
     perry_ui_webview_load_url(view, string(CLOSED_PORT));
     let events = events_until(&format!("asks {CLOSED_PORT}"));

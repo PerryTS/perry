@@ -51,16 +51,9 @@ fn present(message: &str) -> bool {
     let fading = view.clone();
     let fade = move |alpha: f64| {
         let view = fading.clone();
-        let animation = block2::RcBlock::new(move || {
+        super::animate(FADE.as_secs_f64(), move || {
             let _: () = unsafe { msg_send![&*view, setAlpha: alpha] };
         });
-        let _: () = unsafe {
-            msg_send![
-                class!(UIView),
-                animateWithDuration: FADE.as_secs_f64(),
-                animations: &*animation
-            ]
-        };
     };
     run(fade, move || view.removeFromSuperview());
     true

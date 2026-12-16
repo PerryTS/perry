@@ -60,7 +60,10 @@ define_class!(
                         let request: *const AnyObject = msg_send![action, request];
                         url_of(request)
                     };
-                    if !webview::allows(self.ivars().widget, &url) {
+                    // The rules of a page go away with its widget, but something else may
+                    // still hold the view.
+                    let widget = self.ivars().widget;
+                    if get_widget(widget).is_none() || !webview::allows(widget, &url) {
                         policy.set(POLICY_CANCEL);
                     }
                 }),
