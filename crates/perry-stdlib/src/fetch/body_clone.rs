@@ -131,11 +131,13 @@ pub unsafe extern "C" fn js_response_static_json(
     headers_handle: f64,
 ) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[value, init_status, headers_handle]);
-    // Stringify via runtime (type_hint 1 = object)
+    // Stringify via runtime with no type hint (0): `data` can be any JSON
+    // value. Hint 1 forces the plain-object path, which turned an array into
+    // `{}` (`Response.json([1, 2])` sent `{}`).
     unsafe extern "C" {
         fn js_json_stringify(value: f64, type_hint: u32) -> *mut StringHeader;
     }
-    let str_ptr = js_json_stringify(value, 1);
+    let str_ptr = js_json_stringify(value, 0);
     let body_str = if str_ptr.is_null() {
         "null".to_string()
     } else {

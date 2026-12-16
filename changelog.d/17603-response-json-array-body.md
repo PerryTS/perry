@@ -1,0 +1,1 @@
+- `Response.json(data)` now serializes arrays and other non-object values correctly. An array body used to be sent as `{}`.
