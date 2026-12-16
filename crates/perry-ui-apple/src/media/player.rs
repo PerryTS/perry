@@ -254,21 +254,22 @@ pub fn set_now_playing(
             (entry.state, elapsed_time, entry.duration_seconds)
         })
     });
-    if let Some((state, elapsed_time, duration)) = snapshot {
-        if now_playing::publish(
-            handle as i64,
-            &title,
-            &artist,
-            &album,
-            &artwork,
-            state,
-            elapsed_time,
-            duration,
-        ) {
-            // Apple explicitly forbids mixing NowPlaying with the legacy
-            // MediaPlayer now-playing APIs in one local session.
-            return;
-        }
+    let Some((state, elapsed_time, duration)) = snapshot else {
+        return;
+    };
+    if now_playing::publish(
+        handle as i64,
+        &title,
+        &artist,
+        &album,
+        &artwork,
+        state,
+        elapsed_time,
+        duration,
+    ) {
+        // Apple explicitly forbids mixing NowPlaying with the legacy
+        // MediaPlayer now-playing APIs in one local session.
+        return;
     }
 
     // MPNowPlayingInfoCenter is process-wide, so the most recent call wins

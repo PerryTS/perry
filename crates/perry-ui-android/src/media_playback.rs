@@ -199,94 +199,102 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
 }
 
 pub fn play(handle: f64) {
-    PLAYERS.with(|p| {
+    let acted = PLAYERS.with(|p| {
         p.with_mut(handle, |entry| {
-            if let Some(global) = lock_player(&entry.native.player) {
-                with_env(|env| {
-                    let _ = env.call_method(
-                        global.as_obj(),
-                        jni::jni_str!("start"),
-                        jni::jni_sig!("()V"),
-                        &[],
-                    );
-                    let _ = env.exception_clear();
-                });
-                entry.has_started = true;
-            }
+            let Some(global) = lock_player(&entry.native.player) else {
+                return false;
+            };
+            with_env(|env| {
+                let _ = env.call_method(
+                    global.as_obj(),
+                    jni::jni_str!("start"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                );
+                let _ = env.exception_clear();
+            });
+            entry.has_started = true;
+            true
         })
     });
-    if MEDIA_SESSION.get().is_some() {
+    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
         push_playback_state(MediaState::Playing, get_current_time(handle));
     }
 }
 
 pub fn pause(handle: f64) {
-    PLAYERS.with(|p| {
+    let acted = PLAYERS.with(|p| {
         p.with_mut(handle, |entry| {
-            if let Some(global) = lock_player(&entry.native.player) {
-                with_env(|env| {
-                    let _ = env.call_method(
-                        global.as_obj(),
-                        jni::jni_str!("pause"),
-                        jni::jni_sig!("()V"),
-                        &[],
-                    );
-                    let _ = env.exception_clear();
-                });
-            }
+            let Some(global) = lock_player(&entry.native.player) else {
+                return false;
+            };
+            with_env(|env| {
+                let _ = env.call_method(
+                    global.as_obj(),
+                    jni::jni_str!("pause"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                );
+                let _ = env.exception_clear();
+            });
+            true
         })
     });
-    if MEDIA_SESSION.get().is_some() {
+    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
         push_playback_state(MediaState::Paused, get_current_time(handle));
     }
 }
 
 pub fn stop(handle: f64) {
-    PLAYERS.with(|p| {
+    let acted = PLAYERS.with(|p| {
         p.with_mut(handle, |entry| {
-            if let Some(global) = lock_player(&entry.native.player) {
-                with_env(|env| {
-                    let _ = env.call_method(
-                        global.as_obj(),
-                        jni::jni_str!("pause"),
-                        jni::jni_sig!("()V"),
-                        &[],
-                    );
-                    let _ = env.call_method(
-                        global.as_obj(),
-                        jni::jni_str!("seekTo"),
-                        jni::jni_sig!("(I)V"),
-                        &[JValue::Int(0)],
-                    );
-                    let _ = env.exception_clear();
-                });
-                entry.has_started = false;
-            }
+            let Some(global) = lock_player(&entry.native.player) else {
+                return false;
+            };
+            with_env(|env| {
+                let _ = env.call_method(
+                    global.as_obj(),
+                    jni::jni_str!("pause"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                );
+                let _ = env.call_method(
+                    global.as_obj(),
+                    jni::jni_str!("seekTo"),
+                    jni::jni_sig!("(I)V"),
+                    &[JValue::Int(0)],
+                );
+                let _ = env.exception_clear();
+            });
+            entry.has_started = false;
+            true
         })
     });
-    if MEDIA_SESSION.get().is_some() {
+    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
         push_playback_state(MediaState::Idle, 0.0);
     }
 }
 
 pub fn seek(handle: f64, seconds: f64) {
-    PLAYERS.with(|p| {
+    let acted = PLAYERS.with(|p| {
         p.with_mut(handle, |entry| {
-            if let Some(global) = lock_player(&entry.native.player) {
-                let ms = (seconds * 1000.0).max(0.0) as i32;
-                with_env(|env| {
-                    let _ = env.call_method(
-                        global.as_obj(),
-                        jni::jni_str!("seekTo"),
-                        jni::jni_sig!("(I)V"),
-                        &[JValue::Int(ms)],
-                    );
-                    let _ = env.exception_clear();
-                });
-            }
+            let Some(global) = lock_player(&entry.native.player) else {
+                return false;
+            };
+            let ms = (seconds * 1000.0).max(0.0) as i32;
+            with_env(|env| {
+                let _ = env.call_method(
+                    global.as_obj(),
+                    jni::jni_str!("seekTo"),
+                    jni::jni_sig!("(I)V"),
+                    &[JValue::Int(ms)],
+                );
+                let _ = env.exception_clear();
+            });
+            true
         })
     });
-    if MEDIA_SESSION.get().is_some() {
+    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
         let state = PLAYERS
             .with(|p| p.with(handle, |e| e.state))
             .unwrap_or(MediaState::Idle);
