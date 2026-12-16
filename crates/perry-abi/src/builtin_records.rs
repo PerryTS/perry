@@ -138,6 +138,22 @@ pub const fn builtin_keyed_facts(
     )
 }
 
+/// R-KEYED-BUILTINS: the summary bits a function family record's key list
+/// gives it: the attributes of `[length, name]` (and `prototype` when
+/// `constructing`, [`crate::FUNCTION_FAMILY_KEYS`]) folded as the runtime's
+/// `key_attrs::keys_summary` folds a list's attribute words. A keyed family
+/// record's summary is its row's `summary` with these bits.
+pub const fn family_keys_summary(constructing: bool) -> u8 {
+    let n = if constructing { 3 } else { 2 };
+    let mut word = 0;
+    let mut i = 0;
+    while i < n {
+        word = crate::canonical_key_attribute_word(word, crate::FUNCTION_FAMILY_KEYS[i].1, 0, None);
+        i += 1;
+    }
+    crate::facts::attribute_word_summary(word)
+}
+
 const fn row(
     identity: u32,
     word: u32,
