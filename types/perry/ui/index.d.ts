@@ -1208,6 +1208,7 @@ export function richTextGetHtml(widget: Widget): string;
 export function richTextToggleBold(widget: Widget): void;
 export function richTextToggleItalic(widget: Widget): void;
 export function richTextToggleUnderline(widget: Widget): void;
+/** `size`: `0` mini, `1` small, `2` regular, `3` large. */
 export function widgetSetControlSize(widget: Widget, size: number): void;
 /**
  * @deprecated Use `setPadding(widget, value)` or

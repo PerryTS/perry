@@ -44,6 +44,7 @@ pub mod zstack;
 use crate::jni_bridge::GlobalRef;
 use jni::objects::JObject;
 use jni::JValue;
+use perry_ui::ControlSize;
 use std::sync::Mutex;
 
 use crate::jni_bridge;
@@ -380,15 +381,15 @@ pub fn set_label_for(label: i64, field: i64) {
 }
 
 /// Set control size (map to scale).
-pub fn set_control_size(handle: i64, size: i64) {
+pub fn set_control_size(handle: i64, size: ControlSize) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
             let scale = match size {
-                0 => 0.75f32, // mini
-                1 => 0.85f32, // small
-                3 => 1.15f32, // large
-                _ => 1.0f32,  // regular
+                ControlSize::Mini => 0.75f32,
+                ControlSize::Small => 0.85f32,
+                ControlSize::Regular => 1.0f32,
+                ControlSize::Large => 1.15f32,
             };
             let _ = env.call_method(
                 view_ref.as_obj(),

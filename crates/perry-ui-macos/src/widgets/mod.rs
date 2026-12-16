@@ -53,11 +53,12 @@ use crate::srgb;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2_app_kit::{NSStackView, NSStackViewGravity, NSView};
+use objc2_app_kit::{NSControl, NSControlSize, NSStackView, NSStackViewGravity, NSView};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
 use perry_ui::geisterhand::{self, Event, Frame, Widget};
+use perry_ui::ControlSize;
 use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 use std::cell::RefCell;
 
@@ -1046,13 +1047,16 @@ pub fn set_tooltip(handle: i64, text: &str) {
     }
 }
 
-/// Set control size variant on NSControl-based widgets.
-/// 0=regular, 1=small, 2=mini, 3=large
-pub fn set_control_size(handle: i64, size: i64) {
-    if let Some(view) = get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setControlSize: size as u64];
-        }
+/// For a view that is not a control it does nothing.
+pub fn set_control_size(handle: i64, size: ControlSize) {
+    let size = match size {
+        ControlSize::Mini => NSControlSize::Mini,
+        ControlSize::Small => NSControlSize::Small,
+        ControlSize::Regular => NSControlSize::Regular,
+        ControlSize::Large => NSControlSize::Large,
+    };
+    if let Some(control) = get_widget(handle).and_then(|view| view.downcast::<NSControl>().ok()) {
+        control.setControlSize(size);
     }
 }
 

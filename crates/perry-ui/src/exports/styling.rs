@@ -46,11 +46,9 @@ macro_rules! export_styling {
             $($widgets)::+::set_corner_radius(handle, radius);
         }
 
-        /// 1 is small and 3 large. 0 is mini and 2 regular on Linux, Windows and Android;
-        /// macOS takes the values of `NSControlSize`, where those two are swapped.
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_widget_set_control_size(handle: i64, size: i64) {
-            $($widgets)::+::set_control_size(handle, size);
+            $($widgets)::+::set_control_size(handle, $crate::ControlSize::from(size));
         }
 
         /// From 0, invisible, to 1.

@@ -39,6 +39,7 @@ pub mod zstack;
 pub use crate::pointer::{set_on_click, set_on_double_click, set_on_hover};
 use gtk4::prelude::*;
 use gtk4::Widget;
+use perry_ui::ControlSize;
 use std::cell::RefCell;
 
 thread_local! {
@@ -303,20 +304,18 @@ pub fn set_labelled_by(field: i64, label: i64) {
     }
 }
 
-/// Set control size via CSS classes (perry-small, perry-mini, perry-large).
-pub fn set_control_size(handle: i64, size: i64) {
+/// The style sheet of the application has a class for each size.
+pub fn set_control_size(handle: i64, size: ControlSize) {
     if let Some(widget) = get_widget(handle) {
-        widget.remove_css_class("perry-small");
-        widget.remove_css_class("perry-mini");
-        widget.remove_css_class("perry-large");
-        widget.remove_css_class("perry-regular");
-        match size {
-            0 => widget.add_css_class("perry-mini"),
-            1 => widget.add_css_class("perry-small"),
-            2 => widget.add_css_class("perry-regular"),
-            3 => widget.add_css_class("perry-large"),
-            _ => {}
+        for class in ["perry-mini", "perry-small", "perry-regular", "perry-large"] {
+            widget.remove_css_class(class);
         }
+        widget.add_css_class(match size {
+            ControlSize::Mini => "perry-mini",
+            ControlSize::Small => "perry-small",
+            ControlSize::Regular => "perry-regular",
+            ControlSize::Large => "perry-large",
+        });
     }
 }
 

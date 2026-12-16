@@ -38,7 +38,7 @@ use perry_ffi::{
 };
 
 pub use keys::{KeyCode, KEY_TABLE};
-pub use perry_ui_model::scroll_end;
+pub use perry_ui_model::{control_size::ControlSize, scroll_end};
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};
 

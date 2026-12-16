@@ -853,7 +853,7 @@ pub fn set_tooltip(handle: i64, text: &str) {
     with_node_mut(handle, |node| node.common.tooltip = Some(text.to_owned()));
 }
 
-pub fn set_control_size(handle: i64, size: i64) {
+pub fn set_control_size(handle: i64, size: perry_ui::ControlSize) {
     if !is_fluent() {
         perry_ui_windows::widgets::set_control_size(handle, size);
     }

@@ -854,7 +854,7 @@ pub fn set_enabled(handle: i64, enabled: bool) {
 pub fn set_tooltip(_handle: i64, _text: &str) {}
 
 /// Set control size variant (no-op on iOS).
-pub fn set_control_size(_handle: i64, _size: i64) {}
+pub fn set_control_size(_handle: i64, _size: perry_ui::ControlSize) {}
 
 /// Animate the opacity of a widget. `duration_secs` is in seconds.
 pub fn animate_opacity(handle: i64, target: f64, duration_secs: f64) {
