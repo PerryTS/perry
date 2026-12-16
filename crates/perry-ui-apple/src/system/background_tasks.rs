@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use perry_ui::callback::Callback;
 
 unsafe extern "C" {
-    fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
 }
 
@@ -34,10 +33,7 @@ pub fn run(identifier: &str) -> bool {
     let Some(handler) = HANDLERS.with_borrow(|handlers| handlers.get(identifier).cloned()) else {
         return false;
     };
-    unsafe {
-        js_run_stdlib_pump();
-        js_promise_run_microtasks();
-    }
+    perry_ui::js::pump();
     handler.run();
     unsafe { js_promise_run_microtasks() };
     true

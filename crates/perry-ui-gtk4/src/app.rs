@@ -614,10 +614,7 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
 fn install_timer(interval_ms: f64, callback: Callback) {
     let ms = interval_ms as u64;
     glib::timeout_add_local(std::time::Duration::from_millis(ms), move || {
-        unsafe {
-            js_run_stdlib_pump();
-            js_promise_run_microtasks();
-        }
+        perry_ui::js::pump();
         callback.run();
         perry_ui::geisterhand::pump();
         glib::ControlFlow::Continue

@@ -952,7 +952,6 @@ pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     textarea::scan_textarea_gc_roots(visitor);
     #[cfg(not(target_os = "tvos"))]
     {
-        camera::scan_camera_gc_roots(visitor);
         image_gallery::scan_image_gallery_gc_roots(visitor);
         wheel_picker::scan_wheel_picker_gc_roots(visitor);
     }

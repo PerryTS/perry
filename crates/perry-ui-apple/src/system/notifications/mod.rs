@@ -30,12 +30,6 @@ unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
 }
 
-pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    tap::scan_gc_roots(visitor);
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    remote::scan_gc_roots(visitor);
-}
-
 unsafe fn center() -> Option<Retained<AnyObject>> {
     let cls = AnyClass::get(c"UNUserNotificationCenter")?;
     Some(msg_send![cls, currentNotificationCenter])

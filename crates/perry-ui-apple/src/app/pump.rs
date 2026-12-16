@@ -7,9 +7,10 @@ use objc2::{define_class, msg_send, AnyThread};
 use objc2_foundation::NSObject;
 
 use crate::crash_log::catch_callback_panic;
-use crate::ffi::{js_promise_run_microtasks, js_run_stdlib_pump};
 
 unsafe extern "C" {
+    fn js_run_stdlib_pump();
+    fn js_promise_run_microtasks() -> i32;
     fn js_callback_timer_tick() -> i32;
     fn js_interval_timer_tick() -> i32;
     fn js_frame_pump_default() -> i32;

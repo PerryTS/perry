@@ -14,8 +14,6 @@ unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: JsThis, a: f64, b: f64) -> f64;
     fn js_string_new_sso(data: *const u8, len: u32) -> f64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -190,10 +188,7 @@ impl<N> Players<N> {
     fn pump_for(&self, handle: f64, callback: impl FnOnce(&Player<N>) -> Option<f64>) -> bool {
         let wanted = self.with(handle, callback).flatten().is_some();
         if wanted {
-            unsafe {
-                js_run_stdlib_pump();
-                js_promise_run_microtasks();
-            }
+            crate::js::pump();
         }
         wanted
     }

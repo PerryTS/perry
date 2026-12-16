@@ -1,243 +1,261 @@
-//! `perry/system` `getLocation`: one `CLLocationManager` fix per request.
+//! Where the device is, on `CLLocationManager`: `getLocation` and the `geolocation*` functions
+//! of `perry/system`. Each request has a manager of its own until it is answered.
 
-use crate::ffi::{
-    class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
-    sel_registerName,
-};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{msg_send, Encode, Encoding, RefEncode};
-use std::cell::RefCell;
+use objc2::runtime::{AnyClass, AnyObject, NSObject};
+use objc2::{define_class, msg_send, AnyThread, DefinedClass, Encode, Encoding};
+use objc2_foundation::NSString;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
+/// Latitude, longitude, accuracy in meters and time in milliseconds.
+type Position = [f64; 4];
+
+enum Request {
+    Position(Box<dyn FnOnce(Result<Position, &str>)>),
+    Updates(Callback),
+    Permission(Callback),
+}
+
+/// The manager does not retain its delegate.
+struct Session {
+    request: Request,
+    manager: Retained<AnyObject>,
+    _delegate: Retained<LocationDelegate>,
 }
 
 thread_local! {
-    static LOCATION_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
-    /// Prevent the CLLocationManager and delegate from being deallocated.
-    static RETAINED_MANAGER: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-    static RETAINED_DELEGATE: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-    static DELEGATE_REGISTERED: RefCell<bool> = RefCell::new(false);
+    static SESSIONS: RefCell<HashMap<i64, Session>> = RefCell::default();
+    static LAST_SESSION: Cell<i64> = const { Cell::new(0) };
 }
 
-pub(crate) fn scan_location_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    LOCATION_CALLBACK.with(|slot| {
-        if let Some(callback) = slot.borrow_mut().as_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
+// CLAuthorizationStatus
+const NOT_DETERMINED: i32 = 0;
+const RESTRICTED: i32 = 1;
+const AUTHORIZED_ALWAYS: i32 = 3;
+const AUTHORIZED_WHEN_IN_USE: i32 = 4;
+
+fn is_granted(status: i32) -> bool {
+    matches!(status, AUTHORIZED_ALWAYS | AUTHORIZED_WHEN_IN_USE)
 }
 
-/// Invoke the stored JS callback with (lat, lon), draining promises first.
-unsafe fn invoke_callback(lat: f64, lon: f64) {
-    let cb = LOCATION_CALLBACK.with(|c| c.borrow_mut().take());
-    if let Some(closure_f64) = cb {
-        js_run_stdlib_pump();
-        js_promise_run_microtasks();
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        js_closure_call2(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            lat,
-            lon,
-        );
+fn status_name(status: i32) -> &'static str {
+    match status {
+        _ if is_granted(status) => "granted",
+        RESTRICTED => "restricted",
+        _ => "denied",
     }
-}
-
-// =============================================================================
-// CLLocationManagerDelegate methods (registered dynamically)
-// =============================================================================
-
-/// locationManager:didUpdateLocations:
-unsafe extern "C" fn did_update_locations(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    _manager: *mut AnyObject,
-    locations: *mut AnyObject,
-) {
-    println!("[location] didUpdateLocations called");
-    // [locations lastObject]
-    let location: *mut AnyObject = msg_send![locations, lastObject];
-    if location.is_null() {
-        println!("[location] location is null");
-        invoke_callback(f64::NAN, f64::NAN);
-        return;
-    }
-    let coord: CLLocationCoordinate2D = get_coordinate(location);
-    println!(
-        "[location] got coordinates: {}, {}",
-        coord.latitude, coord.longitude
-    );
-    invoke_callback(coord.latitude, coord.longitude);
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
-struct CLLocationCoordinate2D {
+struct Coordinate {
     latitude: f64,
     longitude: f64,
 }
 
-unsafe impl Encode for CLLocationCoordinate2D {
+unsafe impl Encode for Coordinate {
     const ENCODING: Encoding = Encoding::Struct(
         "CLLocationCoordinate2D",
         &[Encoding::Double, Encoding::Double],
     );
 }
 
-unsafe impl RefEncode for CLLocationCoordinate2D {
-    const ENCODING_REF: Encoding = Encoding::Pointer(&<Self as Encode>::ENCODING);
-}
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "PerryLocationDelegate"]
+    #[ivars = i64]
+    struct LocationDelegate;
 
-/// Extract coordinate from a CLLocation* via objc_msgSend_stret / direct.
-unsafe fn get_coordinate(location: *mut AnyObject) -> CLLocationCoordinate2D {
-    // On arm64, structs up to 4 registers (32 bytes) are returned in registers,
-    // not via stret. CLLocationCoordinate2D is 16 bytes, so direct msg_send works.
-    let coord: CLLocationCoordinate2D = msg_send![location, coordinate];
-    coord
-}
-
-/// locationManager:didFailWithError:
-unsafe extern "C" fn did_fail_with_error(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    _manager: *mut AnyObject,
-    _error: *mut AnyObject,
-) {
-    println!("[location] didFailWithError called");
-    invoke_callback(f64::NAN, f64::NAN);
-}
-
-/// locationManagerDidChangeAuthorization:
-unsafe extern "C" fn did_change_authorization(
-    _this: *mut AnyObject,
-    _sel: *const std::ffi::c_void,
-    manager: *mut AnyObject,
-) {
-    // Check authorization status
-    let status: i32 = msg_send![manager, authorizationStatus];
-    println!("[location] didChangeAuthorization, status: {}", status);
-    // 3 = authorizedWhenInUse, 4 = authorizedAlways
-    if status == 3 || status == 4 {
-        // Only request if we have a pending callback
-        let has_callback = LOCATION_CALLBACK.with(|c| c.borrow().is_some());
-        if has_callback {
-            let _: () = msg_send![manager, requestLocation];
+    impl LocationDelegate {
+        #[unsafe(method(locationManager:didUpdateLocations:))]
+        fn did_update(&self, _manager: &AnyObject, locations: &AnyObject) {
+            let position = unsafe { last_position(locations) };
+            let updates = SESSIONS.with_borrow(|sessions| match &sessions.get(self.ivars())?.request {
+                Request::Updates(callback) => Some(callback.clone()),
+                _ => None,
+            });
+            match (updates, position) {
+                (Some(callback), Some(position)) => {
+                    js::pump();
+                    callback.call_with(|| position);
+                }
+                (Some(_), None) => {}
+                (None, position) => answer(*self.ivars(), position.ok_or("no-location")),
+            }
         }
-    } else if status == 2 {
-        // 2 = denied
-        unsafe {
-            invoke_callback(f64::NAN, f64::NAN);
+
+        #[unsafe(method(locationManager:didFailWithError:))]
+        fn did_fail(&self, _manager: &AnyObject, error: &AnyObject) {
+            let description: Option<Retained<NSString>> =
+                unsafe { msg_send![error, localizedDescription] };
+            let description = description.map(|text| text.to_string());
+            answer(
+                *self.ivars(),
+                Err(description.as_deref().unwrap_or("location-error")),
+            );
+        }
+
+        /// The system also calls this when the manager is created, while the user has not
+        /// decided yet.
+        #[unsafe(method(locationManagerDidChangeAuthorization:))]
+        fn did_change_authorization(&self, manager: &AnyObject) {
+            let status = status(manager);
+            if status == NOT_DETERMINED {
+                return;
+            }
+            let id = *self.ivars();
+            if let Some(callback) = take(id, |request| match request {
+                Request::Permission(callback) => Ok(callback),
+                other => Err(other),
+            }) {
+                js::pump();
+                callback.call(|| js::string(status_name(status)));
+            } else if !is_granted(status) {
+                answer(id, Err("permission-denied"));
+            } else if waits_for_position(id) {
+                let _: () = unsafe { msg_send![manager, requestLocation] };
+            }
         }
     }
-    // status 0 = notDetermined — wait for user to respond
-    // status 1 = restricted — wait or fail
+);
+
+fn status(manager: &AnyObject) -> i32 {
+    unsafe { msg_send![manager, authorizationStatus] }
 }
 
-/// Register the PerryLocationDelegate class dynamically at runtime.
-fn register_location_delegate() {
-    DELEGATE_REGISTERED.with(|reg| {
-        if *reg.borrow() {
-            return;
-        }
-        *reg.borrow_mut() = true;
+unsafe fn last_position(locations: &AnyObject) -> Option<Position> {
+    let location: Option<Retained<AnyObject>> = msg_send![locations, lastObject];
+    let location = location?;
+    let coordinate: Coordinate = msg_send![&*location, coordinate];
+    let accuracy: f64 = msg_send![&*location, horizontalAccuracy];
+    let time: Option<Retained<AnyObject>> = msg_send![&*location, timestamp];
+    let seconds: f64 = time.map_or(0.0, |time| msg_send![&*time, timeIntervalSince1970]);
+    Some([
+        coordinate.latitude,
+        coordinate.longitude,
+        accuracy,
+        seconds * 1000.0,
+    ])
+}
 
-        unsafe {
-            let superclass = objc_getClass(c"NSObject".as_ptr());
-            let cls = objc_allocateClassPair(superclass, c"PerryLocationDelegate".as_ptr(), 0);
-            if cls.is_null() {
-                return; // Already registered
+/// End session `id` if `pick` wants its request, and leave it as it is otherwise.
+fn take<T>(id: i64, pick: impl FnOnce(Request) -> Result<T, Request>) -> Option<T> {
+    SESSIONS.with_borrow_mut(|sessions| {
+        let session = sessions.remove(&id)?;
+        match pick(session.request) {
+            Ok(picked) => Some(picked),
+            Err(request) => {
+                sessions.insert(id, Session { request, ..session });
+                None
             }
-
-            // locationManager:didUpdateLocations: — type: v@:@@
-            let sel1 = sel_registerName(c"locationManager:didUpdateLocations:".as_ptr());
-            class_addMethod(
-                cls,
-                sel1,
-                did_update_locations as *const std::ffi::c_void,
-                c"v@:@@".as_ptr(),
-            );
-
-            // locationManager:didFailWithError: — type: v@:@@
-            let sel2 = sel_registerName(c"locationManager:didFailWithError:".as_ptr());
-            class_addMethod(
-                cls,
-                sel2,
-                did_fail_with_error as *const std::ffi::c_void,
-                c"v@:@@".as_ptr(),
-            );
-
-            // locationManagerDidChangeAuthorization: — type: v@:@
-            let sel3 = sel_registerName(c"locationManagerDidChangeAuthorization:".as_ptr());
-            class_addMethod(
-                cls,
-                sel3,
-                did_change_authorization as *const std::ffi::c_void,
-                c"v@:@".as_ptr(),
-            );
-
-            objc_registerClassPair(cls);
         }
+    })
+}
+
+fn waits_for_position(id: i64) -> bool {
+    SESSIONS.with_borrow(|sessions| {
+        matches!(
+            sessions.get(&id),
+            Some(Session {
+                request: Request::Position(_),
+                ..
+            })
+        )
+    })
+}
+
+/// Answer the request for one position of session `id`, when it still waits.
+fn answer(id: i64, position: Result<Position, &str>) {
+    let waiting = take(id, |request| match request {
+        Request::Position(answer) => Ok(answer),
+        other => Err(other),
+    });
+    if let Some(answer) = waiting {
+        js::pump();
+        answer(position);
+    }
+}
+
+fn begin(request: Request) -> (i64, Retained<AnyObject>) {
+    let id = LAST_SESSION.get() + 1;
+    LAST_SESSION.set(id);
+    let class = AnyClass::get(c"CLLocationManager")
+        .expect("CLLocationManager not found: link CoreLocation.framework");
+    let manager: Retained<AnyObject> = unsafe { msg_send![class, new] };
+    let delegate = LocationDelegate::alloc().set_ivars(id);
+    let delegate: Retained<LocationDelegate> = unsafe { msg_send![super(delegate), init] };
+    let _: () = unsafe { msg_send![&*manager, setDelegate: &*delegate] };
+    let session = Session {
+        request,
+        manager: manager.clone(),
+        _delegate: delegate,
+    };
+    SESSIONS.with_borrow_mut(|sessions| sessions.insert(id, session));
+    (id, manager)
+}
+
+/// Get one position, and first the permission when the user has not decided yet.
+fn request_position(give: impl FnOnce(Result<Position, &str>) + 'static) {
+    let (id, manager) = begin(Request::Position(Box::new(give)));
+    match status(&manager) {
+        NOT_DETERMINED => {
+            let _: () = unsafe { msg_send![&*manager, requestWhenInUseAuthorization] };
+        }
+        status if is_granted(status) => {
+            let _: () = unsafe { msg_send![&*manager, requestLocation] };
+        }
+        _ => answer(id, Err("permission-denied")),
+    }
+}
+
+/// `callback` gets the latitude and the longitude, both `NaN` when there is no position.
+pub fn request_location(callback: f64) {
+    let callback = Callback::new(callback);
+    request_position(move |position| {
+        let [latitude, longitude, ..] = position.unwrap_or([f64::NAN; 4]);
+        callback.call_with(|| [latitude, longitude]);
     });
 }
 
-/// Request a one-shot location. Callback receives (lat, lon) on success or (NaN, NaN) on error.
-/// Handles authorization automatically — if not determined, requests When In Use first.
-pub fn request_location(callback: f64) {
-    println!(
-        "[location] request_location called, callback bits: {:016x}",
-        callback.to_bits()
-    );
-    register_location_delegate();
-
-    // Store the callback
-    LOCATION_CALLBACK.with(|c| {
-        *c.borrow_mut() = Some(callback);
-    });
-
-    unsafe {
-        // Create CLLocationManager
-        let mgr_cls = AnyClass::get(c"CLLocationManager")
-            .expect("CLLocationManager not found — link CoreLocation.framework");
-        let manager: Retained<AnyObject> = msg_send![mgr_cls, new];
-        println!("[location] CLLocationManager created");
-
-        // Create delegate
-        let del_cls = AnyClass::get(c"PerryLocationDelegate").unwrap();
-        let delegate: Retained<AnyObject> = msg_send![del_cls, new];
-        println!("[location] delegate created");
-
-        // Set delegate on manager
-        let _: () = msg_send![&*manager, setDelegate: &*delegate];
-
-        // Check current authorization status
-        let status: i32 = msg_send![&*manager, authorizationStatus];
-        println!("[location] authorization status: {}", status);
-
-        // Retain manager and delegate so they stay alive
-        RETAINED_MANAGER.with(|m| {
-            *m.borrow_mut() = Some(manager.clone());
-        });
-        RETAINED_DELEGATE.with(|d| {
-            *d.borrow_mut() = Some(delegate);
-        });
-
-        if status == 3 || status == 4 {
-            println!("[location] already authorized, requesting location");
-            let _: () = msg_send![&*manager, requestLocation];
-        } else if status == 0 {
-            println!("[location] not determined, requesting authorization");
-            let _: () = msg_send![&*manager, requestWhenInUseAuthorization];
-        } else {
-            println!(
-                "[location] denied/restricted (status={}), sending NaN",
-                status
-            );
-            invoke_callback(f64::NAN, f64::NAN);
+pub fn get_current(on_success: f64, on_error: f64) {
+    let (on_success, on_error) = (Callback::new(on_success), Callback::new(on_error));
+    request_position(move |position| match position {
+        Ok(position) => {
+            on_success.call_with(|| position);
         }
+        Err(message) => on_error.call(|| js::string(message)),
+    });
+}
+
+pub fn watch(callback: f64) -> f64 {
+    let (id, manager) = begin(Request::Updates(Callback::new(callback)));
+    let _: () = unsafe { msg_send![&*manager, startUpdatingLocation] };
+    id as f64
+}
+
+pub fn stop_watch(id: f64) {
+    let id = id as i64;
+    let watched = SESSIONS.with_borrow_mut(|sessions| {
+        matches!(sessions.get(&id)?.request, Request::Updates(_)).then(|| sessions.remove(&id))?
+    });
+    if let Some(session) = watched {
+        let _: () = unsafe { msg_send![&*session.manager, stopUpdatingLocation] };
+    }
+}
+
+pub fn request_permission(callback: f64) {
+    let callback = Callback::new(callback);
+    let (id, manager) = begin(Request::Permission(callback.clone()));
+    let status = status(&manager);
+    if status == NOT_DETERMINED {
+        let _: () = unsafe { msg_send![&*manager, requestWhenInUseAuthorization] };
+    } else {
+        SESSIONS.with_borrow_mut(|sessions| sessions.remove(&id));
+        js::pump();
+        callback.call(|| js::string(status_name(status)));
     }
 }

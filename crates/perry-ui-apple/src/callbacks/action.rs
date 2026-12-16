@@ -117,10 +117,7 @@ pub fn on_notification(sender: &AnyObject, name: &str, run: impl Fn(&AnyObject) 
 pub fn set_timer(interval_ms: f64, callback: f64) {
     let callback = HeldCallback::new(callback);
     let action = Action::new(move |_| {
-        crate::crash_log::catch_callback_panic("timer microtasks", || unsafe {
-            crate::ffi::js_run_stdlib_pump();
-            crate::ffi::js_promise_run_microtasks();
-        });
+        perry_ui::js::pump();
         callback.call("timer callback", None);
     });
     let _: Retained<AnyObject> = unsafe {

@@ -106,5 +106,5 @@ pub extern "C" fn perry_system_image_picker_pick(
     image_picker::pick(max_count, allow_multiple, callback);
 }
 
-perry_ui::export_geolocation!(crate::geolocation);
+perry_ui::export_geolocation!(crate::location);
 perry_ui::export_network!(crate::network);
