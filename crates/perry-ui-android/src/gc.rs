@@ -16,6 +16,5 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::callback::scan_android_callback_gc_roots(visitor);
     crate::media_playback::scan_android_media_playback_gc_roots(visitor);
     crate::widgets::picker::scan_android_picker_gc_roots(visitor);
-    crate::widgets::webview::scan_android_webview_gc_roots(visitor);
     crate::ws::scan_android_ws_gc_roots(visitor);
 }

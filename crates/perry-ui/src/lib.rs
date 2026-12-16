@@ -33,7 +33,7 @@ pub mod toast;
 pub mod tooltip;
 pub mod tree;
 pub mod unsupported;
-pub mod webview_navigation;
+pub mod webview;
 pub mod widget;
 pub mod window;
 
