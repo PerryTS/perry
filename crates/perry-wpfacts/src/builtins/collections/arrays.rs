@@ -58,8 +58,10 @@ pub(in crate::builtins) fn array_method_on(m: &mut Model, t: Tok, name: &str, ca
 /// LengthOfArrayLike (Get `length`, then ToLength: ToPrimitive of what it
 /// read), Set `length` (the methods that store it), DeletePropertyOrThrow
 /// of an index (the program's `delete o[i]`: E7), `toString`'s Invoke of
-/// `join`, `concat`'s Get of `@@isConcatSpreadable`. HasProperty runs
-/// program code only as a Proxy's `has` trap, and a Proxy is ⊤.
+/// `join`, `concat`'s Get of `@@isConcatSpreadable`, and HasProperty of
+/// an index (`index_presence`), which runs program code only as a Proxy's
+/// `has` trap, on `t` or on its chain. A Proxy `t` keeps no elements in
+/// fields: its index Get and Set are its traps (`proxy_index_access`).
 ///
 /// Everything but `toString`'s `join` call reads `t` and `name` only, never
 /// the call: it is made once per (receiver, method) (`array_like_model`,
@@ -178,6 +180,10 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
         m.add_prim(idx, prim::STR);
         m.cons(recv, Cons::DeleteIdx { idx, reason });
     }
+    index_presence(m, recv, name);
+    if matches!(m.toks[t as usize], TokKind::Proxy(_)) {
+        proxy_index_access(m, t, recv, name);
+    }
     if name == "concat" {
         let k = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
         let v = m.node_l("array-like-spreadable");
@@ -191,6 +197,94 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
         );
     }
     recv
+}
+
+/// HasProperty(O, ! ToString(𝔽(k))) of the receiver `recv` holds, for the
+/// Array.prototype methods whose algorithm tests an index before it reads
+/// it (ECMA-262 23.1.3): `concat` (IsConcatSpreadable `this`, step 5.b.iv.2),
+/// `copyWithin` (step 13.c), `every` / `filter` / `forEach` / `map` / `some`
+/// / `reduce` / `reduceRight` (`kPresent`), `flat` / `flatMap`
+/// (FlattenIntoArray step 3.b), `indexOf` / `lastIndexOf` (`kPresent`),
+/// `reverse` (`lowerExists`, `upperExists`), `shift` / `unshift` /
+/// `splice` (`fromPresent`), `slice` (`kPresent`) and `sort`
+/// (SortIndexedProperties with skip-holes). The other methods (`at`,
+/// `find*`, `includes`, `join`, `to*`, `with`, ...) only Get. On an ordinary
+/// object HasProperty goes on along its chain (`Cons::HasProp`), where only
+/// a Proxy runs code; on a Proxy it is the `has` trap (10.5.7).
+fn index_presence(m: &mut Model, recv: NodeId, name: &str) {
+    if matches!(
+        name,
+        "concat"
+            | "copyWithin"
+            | "every"
+            | "filter"
+            | "flat"
+            | "flatMap"
+            | "forEach"
+            | "indexOf"
+            | "lastIndexOf"
+            | "map"
+            | "reduce"
+            | "reduceRight"
+            | "reverse"
+            | "shift"
+            | "slice"
+            | "some"
+            | "sort"
+            | "splice"
+            | "unshift"
+    ) {
+        let key = Key::Any(m.number_key_shape());
+        m.cons(
+            recv,
+            Cons::HasProp {
+                key,
+                idx: NO_NODE,
+                dst: NO_NODE,
+            },
+        );
+    }
+}
+
+/// Proxy receiver `t` (held by `recv`): the index Get(O, ! ToString(𝔽(k)))
+/// and Set(O, ! ToString(𝔽(k)), v, true) of Array.prototype `name` are
+/// p.[[Get]] / p.[[Set]] with Receiver `p` (10.5.8, 10.5.9: the `get` /
+/// `set` trap and the forward), not fields of `t`. What Get returns is an
+/// element the method reads (`field_any(t)`, `array_like_elems`), what Set
+/// stores are those elements. Get: every method that reads an element
+/// (ECMA-262 23.1.3; `keys` reads only `length`, `fill` and `push` only
+/// set, `toString` invokes `join`, a call of its own). Set: `copyWithin`,
+/// `fill`, `push`, `reverse`, `shift`, `sort`, `splice` and `unshift`.
+/// `length` (LengthOfArrayLike, its Set) and DeletePropertyOrThrow are
+/// rules of the receiver beside it (`array_like_model`).
+fn proxy_index_access(m: &mut Model, t: Tok, recv: NodeId, name: &str) {
+    let key = Key::Any(m.number_key_shape());
+    let elems = m.field_any(t);
+    if !matches!(name, "keys" | "fill" | "push" | "toString") {
+        m.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst: elems,
+                region: m.thrown,
+            },
+        );
+    }
+    if matches!(
+        name,
+        "copyWithin" | "fill" | "push" | "reverse" | "shift" | "sort" | "splice" | "unshift"
+    ) {
+        let site = m.anon_store_site();
+        m.cons(
+            recv,
+            Cons::Store {
+                key,
+                src: elems,
+                site,
+                region: m.thrown,
+            },
+        );
+    }
 }
 
 /// An object of the realm whose member writes are recorded per key
