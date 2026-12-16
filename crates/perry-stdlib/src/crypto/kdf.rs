@@ -623,23 +623,34 @@ pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::Ar
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_ciphers() -> *mut perry_runtime::array::ArrayHeader {
+    // Exactly the names `CipherKind::parse` accepts, in node's sorted order;
+    // a name listed here that `createCipheriv` rejects is a bug.
     string_array(&[
         "aes-128-cbc",
         "aes-128-ecb",
         "aes-128-gcm",
-        "aes128-wrap",
-        "id-aes128-wrap",
+        "aes-128-wrap",
         "aes-192-cbc",
         "aes-192-ecb",
         "aes-192-gcm",
-        "aes192-wrap",
-        "id-aes192-wrap",
+        "aes-192-wrap",
         "aes-256-cbc",
         "aes-256-ecb",
         "aes-256-gcm",
+        "aes-256-wrap",
+        "aes128",
+        "aes128-wrap",
+        "aes192",
+        "aes192-wrap",
+        "aes256",
         "aes256-wrap",
-        "id-aes256-wrap",
         "chacha20-poly1305",
+        "id-aes128-gcm",
+        "id-aes128-wrap",
+        "id-aes192-gcm",
+        "id-aes192-wrap",
+        "id-aes256-gcm",
+        "id-aes256-wrap",
     ])
 }
 
@@ -655,7 +666,7 @@ pub(super) struct CipherInfo {
 
 pub(super) fn cipher_info_for_name(name: &str) -> Option<CipherInfo> {
     match name.to_ascii_lowercase().as_str() {
-        "aes-128-cbc" => Some(CipherInfo {
+        "aes-128-cbc" | "aes128" => Some(CipherInfo {
             name: "aes-128-cbc",
             nid: 419.0,
             block_size: Some(16.0),
@@ -663,7 +674,7 @@ pub(super) fn cipher_info_for_name(name: &str) -> Option<CipherInfo> {
             key_len: 16.0,
             mode: "cbc",
         }),
-        "aes-192-cbc" => Some(CipherInfo {
+        "aes-192-cbc" | "aes192" => Some(CipherInfo {
             name: "aes-192-cbc",
             nid: 423.0,
             block_size: Some(16.0),
@@ -671,7 +682,7 @@ pub(super) fn cipher_info_for_name(name: &str) -> Option<CipherInfo> {
             key_len: 24.0,
             mode: "cbc",
         }),
-        "aes-256-cbc" => Some(CipherInfo {
+        "aes-256-cbc" | "aes256" => Some(CipherInfo {
             name: "aes-256-cbc",
             nid: 427.0,
             block_size: Some(16.0),
@@ -703,7 +714,7 @@ pub(super) fn cipher_info_for_name(name: &str) -> Option<CipherInfo> {
             key_len: 32.0,
             mode: "ecb",
         }),
-        "id-aes128-wrap" | "aes128-wrap" => Some(CipherInfo {
+        "id-aes128-wrap" | "aes128-wrap" | "aes-128-wrap" => Some(CipherInfo {
             name: "id-aes128-wrap",
             nid: 788.0,
             block_size: Some(8.0),
@@ -711,7 +722,7 @@ pub(super) fn cipher_info_for_name(name: &str) -> Option<CipherInfo> {
             key_len: 16.0,
             mode: "wrap",
         }),
-        "id-aes192-wrap" | "aes192-wrap" => Some(CipherInfo {
+        "id-aes192-wrap" | "aes192-wrap" | "aes-192-wrap" => Some(CipherInfo {
             name: "id-aes192-wrap",
             nid: 789.0,
             block_size: Some(8.0),
@@ -719,7 +730,7 @@ pub(super) fn cipher_info_for_name(name: &str) -> Option<CipherInfo> {
             key_len: 24.0,
             mode: "wrap",
         }),
-        "id-aes256-wrap" | "aes256-wrap" => Some(CipherInfo {
+        "id-aes256-wrap" | "aes256-wrap" | "aes-256-wrap" => Some(CipherInfo {
             name: "id-aes256-wrap",
             nid: 790.0,
             block_size: Some(8.0),

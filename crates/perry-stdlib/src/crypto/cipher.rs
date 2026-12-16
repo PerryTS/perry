@@ -20,18 +20,18 @@ pub(super) enum CipherKind {
 impl CipherKind {
     fn parse(alg: &str) -> Option<Self> {
         match alg.to_ascii_lowercase().as_str() {
-            "aes-128-cbc" => Some(Self::Aes128Cbc),
-            "aes-192-cbc" => Some(Self::Aes192Cbc),
-            "aes-256-cbc" => Some(Self::Aes256Cbc),
+            "aes-128-cbc" | "aes128" => Some(Self::Aes128Cbc),
+            "aes-192-cbc" | "aes192" => Some(Self::Aes192Cbc),
+            "aes-256-cbc" | "aes256" => Some(Self::Aes256Cbc),
             "aes-128-ecb" => Some(Self::Aes128Ecb),
             "aes-192-ecb" => Some(Self::Aes192Ecb),
             "aes-256-ecb" => Some(Self::Aes256Ecb),
-            "id-aes128-wrap" | "aes128-wrap" => Some(Self::Aes128Wrap),
-            "id-aes192-wrap" | "aes192-wrap" => Some(Self::Aes192Wrap),
-            "id-aes256-wrap" | "aes256-wrap" => Some(Self::Aes256Wrap),
-            "aes-128-gcm" => Some(Self::Aes128Gcm),
-            "aes-192-gcm" => Some(Self::Aes192Gcm),
-            "aes-256-gcm" => Some(Self::Aes256Gcm),
+            "id-aes128-wrap" | "aes128-wrap" | "aes-128-wrap" => Some(Self::Aes128Wrap),
+            "id-aes192-wrap" | "aes192-wrap" | "aes-192-wrap" => Some(Self::Aes192Wrap),
+            "id-aes256-wrap" | "aes256-wrap" | "aes-256-wrap" => Some(Self::Aes256Wrap),
+            "aes-128-gcm" | "id-aes128-gcm" => Some(Self::Aes128Gcm),
+            "aes-192-gcm" | "id-aes192-gcm" => Some(Self::Aes192Gcm),
+            "aes-256-gcm" | "id-aes256-gcm" => Some(Self::Aes256Gcm),
             "chacha20-poly1305" => Some(Self::ChaCha20Poly1305),
             _ => None,
         }
