@@ -15,8 +15,10 @@
 //! widget so `WM_MOUSELEAVE` actually fires — that's also what drives
 //! the `onHover(false)` callback on exit.
 
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::thread::LocalKey;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::SystemServices::SS_NOTIFY;
@@ -30,21 +32,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
 }
 
 const POINTER_TYPE_MOUSE: u32 = 0;
 const SUBCLASS_ID: usize = 0xAFA_1868;
 
+/// By widget handle.
+type Callbacks = RefCell<HashMap<i64, Callback>>;
+
 thread_local! {
-    static MOUSE_DOWN_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static MOUSE_UP_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static MOUSE_MOVE_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static HOVER_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static CLICK_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
+    static MOUSE_DOWN_CB: Callbacks = RefCell::default();
+    static MOUSE_UP_CB: Callbacks = RefCell::default();
+    static MOUSE_MOVE_CB: Callbacks = RefCell::default();
+    static HOVER_CB: Callbacks = RefCell::default();
+    static CLICK_CB: Callbacks = RefCell::default();
     /// HWND addresses that already have our subclass proc installed.
     static SUBCLASSED: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
     /// HWNDs that called TrackMouseEvent during their last WM_MOUSEMOVE
@@ -54,20 +56,15 @@ thread_local! {
     static HOVER_STATE: RefCell<HashMap<i64, bool>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_windows_pointer_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for callbacks in [
-        &MOUSE_DOWN_CB,
-        &MOUSE_UP_CB,
-        &MOUSE_MOVE_CB,
-        &HOVER_CB,
-        &CLICK_CB,
-    ] {
-        callbacks.with(|callbacks| {
-            for callback in callbacks.borrow_mut().values_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
+fn set(callbacks: &'static LocalKey<Callbacks>, handle: i64, callback: f64) {
+    let callback = Callback::new(callback);
+    callbacks.with_borrow_mut(|callbacks| callbacks.insert(handle, callback));
+    install_subclass(handle);
+}
+
+/// Outside the borrow: a callback may create widgets.
+fn get(callbacks: &'static LocalKey<Callbacks>, handle: i64) -> Option<Callback> {
+    callbacks.with_borrow(|callbacks| callbacks.get(&handle).cloned())
 }
 
 fn install_subclass(handle: i64) {
@@ -176,9 +173,7 @@ fn dispatch_message(handle: i64, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 });
                 fire_hover(handle, true);
             }
-            if let Some(cb) = MOUSE_MOVE_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, 0);
-            }
+            fire_pointer_event(&MOUSE_MOVE_CB, handle, x, y, 0);
         }
         m if m == WM_MOUSELEAVE => {
             TRACKING.with(|s| {
@@ -191,96 +186,64 @@ fn dispatch_message(handle: i64, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
         }
         m if m == WM_LBUTTONDOWN => {
             let (x, y) = decode_xy(lparam);
-            if let Some(cb) = MOUSE_DOWN_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, 0);
-            }
+            fire_pointer_event(&MOUSE_DOWN_CB, handle, x, y, 0);
         }
         m if m == WM_LBUTTONUP => {
             let (x, y) = decode_xy(lparam);
-            if let Some(cb) = MOUSE_UP_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, 0);
-            }
+            fire_pointer_event(&MOUSE_UP_CB, handle, x, y, 0);
             fire_click(handle);
         }
         m if m == WM_RBUTTONDOWN => {
             let (x, y) = decode_xy(lparam);
-            if let Some(cb) = MOUSE_DOWN_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, 2);
-            }
+            fire_pointer_event(&MOUSE_DOWN_CB, handle, x, y, 2);
         }
         m if m == WM_RBUTTONUP => {
             let (x, y) = decode_xy(lparam);
-            if let Some(cb) = MOUSE_UP_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, 2);
-            }
+            fire_pointer_event(&MOUSE_UP_CB, handle, x, y, 2);
         }
         m if m == WM_MBUTTONDOWN => {
             let (x, y) = decode_xy(lparam);
-            if let Some(cb) = MOUSE_DOWN_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, 1);
-            }
+            fire_pointer_event(&MOUSE_DOWN_CB, handle, x, y, 1);
         }
         m if m == WM_MBUTTONUP => {
             let (x, y) = decode_xy(lparam);
-            if let Some(cb) = MOUSE_UP_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, 1);
-            }
+            fire_pointer_event(&MOUSE_UP_CB, handle, x, y, 1);
         }
         m if m == WM_XBUTTONDOWN => {
             let (x, y) = decode_xy(lparam);
             let btn = js_button_from_x_wparam(wparam);
-            if let Some(cb) = MOUSE_DOWN_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, btn);
-            }
+            fire_pointer_event(&MOUSE_DOWN_CB, handle, x, y, btn);
         }
         m if m == WM_XBUTTONUP => {
             let (x, y) = decode_xy(lparam);
             let btn = js_button_from_x_wparam(wparam);
-            if let Some(cb) = MOUSE_UP_CB.with(|c| c.borrow().get(&handle).copied()) {
-                fire_pointer_event(cb, x, y, btn);
-            }
+            fire_pointer_event(&MOUSE_UP_CB, handle, x, y, btn);
         }
         _ => {}
     }
 }
 
 fn fire_click(handle: i64) {
-    let Some(cb_f64) = CLICK_CB.with(|c| c.borrow().get(&handle).copied()) else {
-        return;
-    };
-    unsafe {
-        let closure_ptr = js_nanbox_get_pointer(cb_f64);
-        if closure_ptr != 0 {
-            js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-        }
+    if let Some(callback) = get(&CLICK_CB, handle) {
+        callback.run();
     }
 }
 
-fn fire_pointer_event(cb_f64: f64, x: f64, y: f64, button: u32) {
-    unsafe {
-        let closure_ptr = js_nanbox_get_pointer(cb_f64);
-        if closure_ptr == 0 {
-            return;
-        }
-        let pe = js_pointer_event_new(x, y, button, POINTER_TYPE_MOUSE);
-        js_closure_call1(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED, pe);
+fn fire_pointer_event(
+    callbacks: &'static LocalKey<Callbacks>,
+    handle: i64,
+    x: f64,
+    y: f64,
+    button: u32,
+) {
+    if let Some(callback) = get(callbacks, handle) {
+        callback.call(|| unsafe { js_pointer_event_new(x, y, button, POINTER_TYPE_MOUSE) });
     }
 }
 
 fn fire_hover(handle: i64, is_hovering: bool) {
-    let Some(cb_f64) = HOVER_CB.with(|c| c.borrow().get(&handle).copied()) else {
-        return;
-    };
-    unsafe {
-        let closure_ptr = js_nanbox_get_pointer(cb_f64);
-        if closure_ptr == 0 {
-            return;
-        }
-        js_closure_call1(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            perry_ui::js::boolean(is_hovering),
-        );
+    if let Some(callback) = get(&HOVER_CB, handle) {
+        callback.call(|| perry_ui::js::boolean(is_hovering));
     }
 }
 
@@ -289,39 +252,24 @@ fn fire_hover(handle: i64, is_hovering: bool) {
 // ---------------------------------------------------------------------------
 
 pub fn set_on_mouse_down(handle: i64, callback: f64) {
-    MOUSE_DOWN_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    install_subclass(handle);
+    set(&MOUSE_DOWN_CB, handle, callback);
 }
 
 pub fn set_on_mouse_up(handle: i64, callback: f64) {
-    MOUSE_UP_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    install_subclass(handle);
+    set(&MOUSE_UP_CB, handle, callback);
 }
 
 pub fn set_on_mouse_move(handle: i64, callback: f64) {
-    MOUSE_MOVE_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    install_subclass(handle);
+    set(&MOUSE_MOVE_CB, handle, callback);
 }
 
 pub fn set_on_hover(handle: i64, callback: f64) {
-    HOVER_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    install_subclass(handle);
+    set(&HOVER_CB, handle, callback);
 }
 
 pub fn set_on_click(handle: i64, callback: f64) {
-    CLICK_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
     enable_static_notifications(handle);
-    install_subclass(handle);
+    set(&CLICK_CB, handle, callback);
 }
 
 #[cfg(test)]
@@ -331,11 +279,10 @@ mod tests {
     #[test]
     fn click_registration_replaces_the_previous_callback() {
         let handle = i64::MAX - 6614;
+        let registered = || CLICK_CB.with_borrow(|callbacks| callbacks.len());
+        let before = registered();
         set_on_click(handle, 1.25);
         set_on_click(handle, 2.5);
-        assert_eq!(
-            CLICK_CB.with(|c| c.borrow().get(&handle).copied()),
-            Some(2.5)
-        );
+        assert_eq!(registered(), before + 1);
     }
 }

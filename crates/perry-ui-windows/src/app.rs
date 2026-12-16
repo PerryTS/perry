@@ -1,6 +1,7 @@
 //! App lifecycle — window creation, message pump, keyboard shortcuts (Win32)
 
 use crate::wide::to_wide;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -25,8 +26,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 // `docs/src/platforms/windows-7.md`.
 
 unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_callback_timer_tick() -> i32;
     fn js_interval_timer_tick() -> i32;
     fn js_frame_pump_default() -> i32;
@@ -267,13 +266,10 @@ unsafe fn dispatch_ui_message(msg: &MSG) {
     // WM_HOTKEY is posted to the thread message queue, not to a window.
     if msg.message == WM_HOTKEY {
         let hotkey_id = msg.wParam.0 as i32;
-        GLOBAL_HOTKEY_CALLBACKS.with(|cbs| {
-            if let Some(cb_ptr) = cbs.borrow().get(&hotkey_id) {
-                unsafe {
-                    js_closure_call0(*cb_ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
+        let callback = GLOBAL_HOTKEYS.with_borrow(|hotkeys| hotkeys.get(&hotkey_id).cloned());
+        if let Some(callback) = callback {
+            callback.run();
+        }
         return;
     }
     if crate::widgets::map_view::pre_translate_message(msg) {
@@ -328,23 +324,17 @@ pub(crate) enum WindowState {
     Fullscreen,
 }
 
-struct PendingShortcut {
-    key: String,
-    modifiers: f64,
-    callback: f64,
-}
-
 struct ShortcutEntry {
     vk: u16,
     ctrl: bool,
     shift: bool,
     alt: bool,
-    callback_ptr: *const u8,
+    callback: Callback,
 }
 
 struct TimerEntry {
     interval_ms: u32,
-    callback_ptr: *const u8,
+    callback: Callback,
 }
 
 thread_local! {
@@ -353,12 +343,11 @@ thread_local! {
     /// builds the AppEntry. Handle-agnostic, mirroring the macOS backend, so
     /// the synthetic 0 app-handle from the 1-arg TS form still works.
     static PENDING_ACTIVATION_POLICY: RefCell<Option<String>> = const { RefCell::new(None) };
-    static PENDING_SHORTCUTS: RefCell<Vec<PendingShortcut>> = RefCell::new(Vec::new());
     static SHORTCUTS: RefCell<Vec<ShortcutEntry>> = RefCell::new(Vec::new());
     static TIMERS: RefCell<Vec<TimerEntry>> = RefCell::new(Vec::new());
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<*const u8>> = RefCell::new(None);
-    static ON_TERMINATE_CALLBACK: RefCell<Option<*const u8>> = RefCell::new(None);
-    static GLOBAL_HOTKEY_CALLBACKS: RefCell<HashMap<i32, *const u8>> = RefCell::new(HashMap::new());
+    static ON_ACTIVATE: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    static ON_TERMINATE: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    static GLOBAL_HOTKEYS: RefCell<HashMap<i32, Callback>> = RefCell::new(HashMap::new());
     static NEXT_HOTKEY_ID: std::cell::Cell<i32> = std::cell::Cell::new(1);
 }
 
@@ -488,36 +477,6 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     }
 }
 
-pub(crate) fn scan_windows_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PENDING_SHORTCUTS.with(|shortcuts| {
-        for shortcut in shortcuts.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_f64_slot(&mut shortcut.callback);
-        }
-    });
-    SHORTCUTS.with(|shortcuts| {
-        for shortcut in shortcuts.borrow_mut().iter_mut() {
-            visitor.visit_raw_const_ptr_slot(&mut shortcut.callback_ptr);
-        }
-    });
-    TIMERS.with(|timers| {
-        for timer in timers.borrow_mut().iter_mut() {
-            visitor.visit_raw_const_ptr_slot(&mut timer.callback_ptr);
-        }
-    });
-    for slot in [&ON_ACTIVATE_CALLBACK, &ON_TERMINATE_CALLBACK] {
-        slot.with(|slot| {
-            if let Some(callback) = slot.borrow_mut().as_mut() {
-                visitor.visit_raw_const_ptr_slot(callback);
-            }
-        });
-    }
-    GLOBAL_HOTKEY_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_raw_const_ptr_slot(callback);
-        }
-    });
-}
-
 /// Set the root widget of an app.
 pub fn app_set_body(app_handle: i64, root_handle: i64) {
     let hwnd = APPS.with(|apps| {
@@ -550,14 +509,6 @@ pub fn app_set_body(app_handle: i64, root_handle: i64) {
 /// Run the app event loop (blocks until window closes).
 pub fn app_run(app_handle: i64) {
     crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
-
-    // Install pending keyboard shortcuts
-    PENDING_SHORTCUTS.with(|pending| {
-        let shortcuts: Vec<PendingShortcut> = pending.borrow_mut().drain(..).collect();
-        for s in shortcuts {
-            install_shortcut(&s.key, s.modifiers, s.callback);
-        }
-    });
 
     // Native placement/show calls synchronously dispatch messages. Release
     // the app table borrow first so callbacks can read or mutate app state.
@@ -764,15 +715,17 @@ pub fn app_run(app_handle: i64) {
     }
 }
 
-fn install_shortcut(key: &str, modifiers: f64, callback: f64) {
+/// A shortcut that works in every window of the app.
+pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) {
+    let key = unsafe { str_from_header(key_ptr) };
     let mods = modifiers as u32;
     // Perry modifier flags: 1=Cmd(->Ctrl on Win), 2=Shift, 4=Option(->Alt), 8=Control(->Ctrl)
     let ctrl = (mods & 1) != 0 || (mods & 8) != 0;
     let shift = (mods & 2) != 0;
     let alt = (mods & 4) != 0;
 
-    let Some(key) = find_key(key) else { return };
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
+    let Some(key) = find_key(&key) else { return };
+    let callback = Callback::new(callback);
 
     SHORTCUTS.with(|s| {
         s.borrow_mut().push(ShortcutEntry {
@@ -780,7 +733,7 @@ fn install_shortcut(key: &str, modifiers: f64, callback: f64) {
             ctrl: ctrl || key.control,
             shift: shift || key.shift,
             alt: alt || key.alt,
-            callback_ptr,
+            callback,
         });
     });
 }
@@ -900,27 +853,15 @@ fn try_handle_shortcut(vk: u16) -> bool {
             .find(|s| {
                 s.vk == vk && s.ctrl == ctrl_down && s.shift == shift_down && s.alt == alt_down
             })
-            .map(|s| s.callback_ptr)
+            .map(|s| s.callback.clone())
     });
     match hit {
-        Some(ptr) => {
-            unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+        Some(callback) => {
+            callback.run();
             true
         }
         None => crate::menu::run_shortcut(vk, ctrl_down, shift_down, alt_down),
     }
-}
-
-/// Add a keyboard shortcut (buffered until app_run).
-pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) {
-    let key = unsafe { str_from_header(key_ptr) }.to_string();
-    PENDING_SHORTCUTS.with(|pending| {
-        pending.borrow_mut().push(PendingShortcut {
-            key,
-            modifiers,
-            callback,
-        });
-    });
 }
 
 /// Set minimum window size.
@@ -1167,7 +1108,7 @@ pub fn app_set_activation_policy(app_handle: i64, value_ptr: *const u8) {
 
 /// Set a repeating timer.
 pub fn set_timer(interval_ms: f64, callback: f64) {
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
+    let callback = Callback::new(callback);
     let ms = interval_ms as u32;
 
     TIMERS.with(|t| {
@@ -1175,7 +1116,7 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
         let timer_id = timers.len() + 1;
         timers.push(TimerEntry {
             interval_ms: ms,
-            callback_ptr,
+            callback,
         });
 
         {
@@ -1195,18 +1136,12 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
 
 /// Register callback for app activation (WM_ACTIVATEAPP).
 pub fn on_activate(callback: f64) {
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-    ON_ACTIVATE_CALLBACK.with(|c| {
-        *c.borrow_mut() = Some(callback_ptr);
-    });
+    ON_ACTIVATE.set(Some(Callback::new(callback)));
 }
 
 /// Register callback for app termination (WM_CLOSE/WM_DESTROY).
 pub fn on_terminate(callback: f64) {
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-    ON_TERMINATE_CALLBACK.with(|c| {
-        *c.borrow_mut() = Some(callback_ptr);
-    });
+    ON_TERMINATE.set(Some(Callback::new(callback)));
 }
 
 /// Handle WM_TIMER — dispatch to registered timer callbacks.
@@ -1238,33 +1173,31 @@ pub fn handle_timer(hwnd: HWND, timer_id: usize) {
 
     // Recurring timers (setInterval via Win32 SetTimer / perry_ui_app_set_timer)
     // Call outside the borrow: the callback may add a timer.
-    let ptr = TIMERS.with(|t| {
-        let timers = t.borrow();
-        let idx = timer_id - 1;
-        (idx < timers.len()).then(|| timers[idx].callback_ptr)
-    });
-    if let Some(ptr) = ptr {
-        unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+    let callback =
+        TIMERS.with_borrow(|timers| timers.get(timer_id - 1).map(|timer| timer.callback.clone()));
+    if let Some(callback) = callback {
+        callback.run();
     }
 }
 
 /// Handle WM_ACTIVATEAPP — call on_activate callback.
 pub fn handle_activate(activating: bool) {
     if activating {
-        let ptr = ON_ACTIVATE_CALLBACK.with(|c| *c.borrow());
-        if let Some(ptr) = ptr {
-            unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
-        }
+        run(&ON_ACTIVATE);
     }
 }
 
 /// Handle WM_DESTROY — call on_terminate callback before quit.
 pub fn handle_terminate() {
-    ON_TERMINATE_CALLBACK.with(|c| {
-        if let Some(ptr) = *c.borrow() {
-            unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
-        }
-    });
+    run(&ON_TERMINATE);
+}
+
+/// Outside the borrow: the callback may set another one.
+fn run(slot: &'static std::thread::LocalKey<RefCell<Option<Callback>>>) {
+    let callback = slot.with_borrow(Clone::clone);
+    if let Some(callback) = callback {
+        callback.run();
+    }
 }
 
 /// Get app min/max sizes for WM_GETMINMAXINFO.
@@ -1678,7 +1611,7 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
     if key.alt {
         win_mods |= 0x0001;
     }
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
+    let callback = Callback::new(callback);
 
     let id = NEXT_HOTKEY_ID.with(|c| {
         let id = c.get();
@@ -1686,9 +1619,7 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
         id
     });
 
-    GLOBAL_HOTKEY_CALLBACKS.with(|cbs| {
-        cbs.borrow_mut().insert(id, callback_ptr);
-    });
+    GLOBAL_HOTKEYS.with_borrow_mut(|hotkeys| hotkeys.insert(id, callback));
 
     unsafe {
         unsafe extern "system" {

@@ -28,6 +28,8 @@
 //! implementation.
 
 use crate::wide::to_wide;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -39,12 +41,6 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindow
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -58,9 +54,9 @@ struct TableEntry {
     handle: i64,
     row_count: i64,
     col_count: i64,
-    render_closure: f64,
-    select_closure: f64,
-    sort_closure: f64,
+    render: Callback,
+    on_select: Option<Callback>,
+    on_sort: Option<Callback>,
     sort_ascending: HashMap<i64, bool>,
     filter_text: String,
     /// Cached per-cell content. The dispinfo callback fills this on demand;
@@ -71,16 +67,6 @@ struct TableEntry {
 thread_local! {
     static TABLES: RefCell<HashMap<i64, TableEntry>> = RefCell::new(HashMap::new());
     static TABLE_LAYOUT_IN_PROGRESS: Cell<bool> = const { Cell::new(false) };
-}
-
-pub(crate) fn scan_windows_table_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TABLES.with(|tables| {
-        for table in tables.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut table.render_closure);
-            visitor.visit_nanbox_f64_slot(&mut table.select_closure);
-            visitor.visit_nanbox_f64_slot(&mut table.sort_closure);
-        }
-    });
 }
 
 const TABLE_SUBCLASS_ID: usize = 0x6616;
@@ -105,30 +91,16 @@ fn decode_widget_handle(value: f64) -> i64 {
 
 /// Render a single cell by invoking the user's render closure.
 fn render_cell(handle: i64, row: i64, col: i64) -> CellContent {
-    let render_closure = TABLES.with(|t| {
-        t.borrow()
-            .get(&handle)
-            .map(|e| e.render_closure)
-            .unwrap_or(0.0)
-    });
-    if render_closure == 0.0 {
+    // Outside the borrow: the callback creates widgets.
+    let Some(render) = TABLES.with_borrow(|t| t.get(&handle).map(|e| e.render.clone())) else {
         return CellContent::Text(String::new());
-    }
-    let closure_ptr = unsafe { js_nanbox_get_pointer(render_closure) } as *const u8;
-    if closure_ptr.is_null() {
-        return CellContent::Text(String::new());
-    }
+    };
     // The closure is `(row, col) => widget`. We get back a NaN-boxed widget
     // handle (POINTER_TAG'd small integer) or a string-typed widget for the
     // simplest Text-only path. The string-typed return shape (top16 ==
     // 0x7FFF) is the common case — extract the bytes directly.
-    let result = unsafe {
-        js_closure_call2(
-            closure_ptr,
-            perry_ffi::JsThis::UNDEFINED,
-            row as f64,
-            col as f64,
-        )
+    let Some(result) = render.call_with(|| [row as f64, col as f64]) else {
+        return CellContent::Text(String::new());
     };
     let bits = result.to_bits();
     let top16 = (bits >> 48) as u16;
@@ -342,7 +314,8 @@ unsafe extern "system" fn table_subclass_proc(
 }
 
 /// Create a table backed by a Win32 ListView (LVS_REPORT + LVS_OWNERDATA).
-pub fn create(row_count: f64, col_count: f64, render_closure: f64) -> i64 {
+pub fn create(row_count: f64, col_count: f64, render: f64) -> i64 {
+    let render = Callback::new(render);
     let row_count = row_count as i64;
     let col_count = col_count as i64;
     let control_id = alloc_control_id();
@@ -441,9 +414,9 @@ pub fn create(row_count: f64, col_count: f64, render_closure: f64) -> i64 {
                     handle: table_handle,
                     row_count,
                     col_count,
-                    render_closure,
-                    select_closure: 0.0,
-                    sort_closure: 0.0,
+                    render,
+                    on_select: None,
+                    on_sort: None,
                     sort_ascending: HashMap::new(),
                     filter_text: String::new(),
                     cell_cache: HashMap::new(),
@@ -525,7 +498,7 @@ pub fn update_row_count(handle: i64, count: i64) {
 pub fn set_on_row_select(handle: i64, callback: f64) {
     TABLES.with(|t| {
         if let Some(entry) = t.borrow_mut().get_mut(&handle) {
-            entry.select_closure = callback;
+            entry.on_select = Some(Callback::new(callback));
         }
     });
 }
@@ -552,7 +525,7 @@ pub fn get_selected_row(handle: i64) -> i64 {
 pub fn set_on_sort_change(handle: i64, callback: f64) {
     TABLES.with(|t| {
         if let Some(entry) = t.borrow_mut().get_mut(&handle) {
-            entry.sort_closure = callback;
+            entry.on_sort = Some(Callback::new(callback));
         }
     });
 }
@@ -630,9 +603,7 @@ pub fn get_filter_text(handle: i64) -> i64 {
             .map(|e| e.filter_text.clone())
             .unwrap_or_default()
     });
-    let bytes = text.as_bytes();
-    let str_ptr = perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    str_ptr as i64
+    js::raw_string(&text)
 }
 
 /// Dispatch LVN_GETDISPINFO — caller (handle_notify) provides the lparam.
@@ -740,25 +711,9 @@ pub fn handle_itemchanged(handle: i64, lparam: LPARAM) {
     if !became_selected {
         return;
     }
-    let select_closure = TABLES.with(|t| {
-        t.borrow()
-            .get(&handle)
-            .map(|e| e.select_closure)
-            .unwrap_or(0.0)
-    });
-    if select_closure == 0.0 {
-        return;
-    }
-    let closure_ptr = unsafe { js_nanbox_get_pointer(select_closure) } as *const u8;
-    if closure_ptr.is_null() {
-        return;
-    }
-    unsafe {
-        js_closure_call1(
-            closure_ptr,
-            perry_ffi::JsThis::UNDEFINED,
-            info.i_item as f64,
-        );
+    let on_select = TABLES.with_borrow(|t| t.get(&handle).and_then(|e| e.on_select.clone()));
+    if let Some(on_select) = on_select {
+        on_select.call(|| info.i_item as f64);
     }
 }
 
@@ -783,32 +738,16 @@ pub fn handle_columnclick(handle: i64, lparam: LPARAM) {
     }
     let info = unsafe { &*(lparam.0 as *const NmlistView) };
     let col = info.i_sub_item as i64;
-    let (sort_closure, ascending) = TABLES.with(|t| {
-        let mut tables = t.borrow_mut();
-        if let Some(entry) = tables.get_mut(&handle) {
-            let prev = entry.sort_ascending.get(&col).copied().unwrap_or(false);
-            let next = !prev;
-            entry.sort_ascending.insert(col, next);
-            (entry.sort_closure, next)
-        } else {
-            (0.0, true)
-        }
+    let sorted = TABLES.with_borrow_mut(|tables| {
+        let entry = tables.get_mut(&handle)?;
+        let ascending = entry.sort_ascending.entry(col).or_insert(false);
+        *ascending = !*ascending;
+        Some((entry.on_sort.clone()?, *ascending))
     });
-    if sort_closure == 0.0 {
+    let Some((on_sort, ascending)) = sorted else {
         return;
-    }
-    let closure_ptr = unsafe { js_nanbox_get_pointer(sort_closure) } as *const u8;
-    if closure_ptr.is_null() {
-        return;
-    }
-    unsafe {
-        js_closure_call2(
-            closure_ptr,
-            perry_ffi::JsThis::UNDEFINED,
-            col as f64,
-            if ascending { 1.0 } else { 0.0 },
-        );
-    }
+    };
+    on_sort.call_with(|| [col as f64, f64::from(ascending as u8)]);
     // Clear the cache so next paint re-renders post-sort.
     let old_contents = drain_cell_contents(handle);
     detach_widget_cells(old_contents);
@@ -842,9 +781,9 @@ mod tests {
                     handle,
                     row_count: 1,
                     col_count: 2,
-                    render_closure: 0.0,
-                    select_closure: 0.0,
-                    sort_closure: 0.0,
+                    render: Callback::new(0.0),
+                    on_select: None,
+                    on_sort: None,
                     sort_ascending: HashMap::new(),
                     filter_text: String::new(),
                     cell_cache: HashMap::from([

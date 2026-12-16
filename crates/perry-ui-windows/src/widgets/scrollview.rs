@@ -1,6 +1,7 @@
 //! ScrollView widget — custom scrollable container (WS_VSCROLL + manual scroll logic)
 
 use crate::wide::to_wide;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -28,30 +29,15 @@ thread_local! {
 }
 
 struct ScrollEndEntry {
-    closure: f64,
+    on_end: Callback,
     threshold_px: i32,
     armed: bool,
 }
 
-pub(crate) fn scan_windows_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    SCROLL_END_STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.closure);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 fn check_scroll_end(handle: i64) {
-    let (closure_to_fire, _) = SCROLL_END_STATES.with(|s| {
+    let reached = SCROLL_END_STATES.with(|s| {
         let mut states = s.borrow_mut();
-        let Some(entry) = states.get_mut(&handle) else {
-            return (0.0, false);
-        };
+        let entry = states.get_mut(&handle)?;
         let (offset, content_height, viewport_height) = SCROLL_STATES.with(|ss| {
             let states = ss.borrow();
             states
@@ -61,21 +47,12 @@ fn check_scroll_end(handle: i64) {
         });
         let visible_bottom = offset + viewport_height;
         let in_zone = visible_bottom >= content_height - entry.threshold_px;
-        if in_zone && entry.armed {
-            entry.armed = false;
-            (entry.closure, true)
-        } else if !in_zone && !entry.armed {
-            entry.armed = true;
-            (0.0, false)
-        } else {
-            (0.0, false)
-        }
+        let reached = in_zone && entry.armed;
+        entry.armed = !in_zone;
+        reached.then(|| entry.on_end.clone())
     });
-    if closure_to_fire != 0.0 {
-        unsafe {
-            let ptr = js_nanbox_get_pointer(closure_to_fire) as *const u8;
-            js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-        }
+    if let Some(on_end) = reached {
+        on_end.run();
     }
 }
 
@@ -87,7 +64,7 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
         s.borrow_mut().insert(
             scroll_handle,
             ScrollEndEntry {
-                closure: callback,
+                on_end: Callback::new(callback),
                 threshold_px: if threshold_px > 0.0 {
                     threshold_px as i32
                 } else {
