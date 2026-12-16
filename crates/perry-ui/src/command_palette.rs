@@ -66,19 +66,30 @@ pub fn set_query(query: &str) {
     change(|palette| palette.query = query.to_lowercase());
 }
 
+impl Command {
+    fn row(&self) -> String {
+        if self.subtitle.is_empty() {
+            self.label.clone()
+        } else {
+            format!("{}    {}", self.label, self.subtitle)
+        }
+    }
+}
+
 /// The text of each row.
 pub fn rows() -> Vec<String> {
     PALETTE.with_borrow(|palette| {
-        let row = |&i: &usize| {
-            let command = &palette.commands[i];
-            if command.subtitle.is_empty() {
-                command.label.clone()
-            } else {
-                format!("{}    {}", command.label, command.subtitle)
-            }
-        };
+        let row = |&i: &usize| palette.commands[i].row();
         palette.matches.iter().map(row).collect()
     })
+}
+
+pub fn row_count() -> usize {
+    PALETTE.with_borrow(|palette| palette.matches.len())
+}
+
+pub fn row(at: usize) -> Option<String> {
+    PALETTE.with_borrow(|palette| Some(palette.commands[*palette.matches.get(at)?].row()))
 }
 
 /// Close the palette with `hide` and run the command of `row`, which can open it again.
@@ -113,6 +124,10 @@ mod tests {
         assert_eq!(rows(), ["Export PDF"]);
         add("save", "Save as PDF", "");
         assert_eq!(rows(), ["Save as PDF", "Export PDF"]);
+        assert_eq!(
+            (row_count(), row(1), row(2)),
+            (2, Some("Export PDF".into()), None)
+        );
 
         unregister("save");
         assert_eq!(rows(), ["Export PDF"]);

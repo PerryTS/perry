@@ -37,12 +37,8 @@ pub fn create(id: String, label: String) -> i64 {
 
 /// Add `child` after the other children of `parent`, unless the tree would contain itself.
 pub fn add_child(parent: i64, child: i64) {
-    let mut below = vec![child];
-    while let Some(node) = below.pop() {
-        if node == parent {
-            return;
-        }
-        below.extend(children(node));
+    if descendants(child).contains(&parent) {
+        return;
     }
     let mut nodes = nodes();
     if let Some(parent) = index(parent).and_then(|i| nodes.get_mut(i)) {
@@ -60,6 +56,26 @@ pub fn label(node: i64) -> Option<String> {
 
 pub fn children(node: i64) -> Vec<i64> {
     read(node, |node| node.children.clone()).unwrap_or_default()
+}
+
+pub fn child_count(node: i64) -> usize {
+    read(node, |node| node.children.len()).unwrap_or(0)
+}
+
+pub fn child_at(node: i64, at: usize) -> Option<i64> {
+    read(node, |node| node.children.get(at).copied())?
+}
+
+/// `node` and every node below it, each once: a parent can hold the same child twice.
+fn descendants(node: i64) -> HashSet<i64> {
+    let mut seen = HashSet::new();
+    let mut below = vec![node];
+    while let Some(node) = below.pop() {
+        if seen.insert(node) {
+            below.extend(children(node));
+        }
+    }
+    seen
 }
 
 pub fn is_branch(node: i64) -> bool {
@@ -98,12 +114,7 @@ impl Outline {
     }
 
     pub fn expand_all(&mut self) {
-        let mut below = vec![self.root];
-        while let Some(node) = below.pop() {
-            if self.open.insert(node) || node == self.root {
-                below.extend(children(node));
-            }
-        }
+        self.open = descendants(self.root);
     }
 
     /// Close every node but the root.
@@ -167,6 +178,30 @@ mod tests {
         outline.toggle(root);
         outline.expand_all();
         assert_eq!(drawn(&outline), open);
+    }
+
+    #[test]
+    fn expand_all_opens_what_is_below_an_open_node() {
+        let (root, a, b, leaf) = (node("root"), node("a"), node("b"), node("leaf"));
+        add_child(b, leaf);
+        add_child(a, b);
+        add_child(root, a);
+        let mut outline = Outline::new(root);
+        outline.toggle(a);
+        outline.expand_all();
+        assert_eq!(drawn(&outline).last(), Some(&("leaf".to_string(), 3)));
+    }
+
+    #[test]
+    fn repeated_children_are_kept_and_searched_once() {
+        let chain: Vec<i64> = (0..40).map(|_| node("n")).collect();
+        for pair in chain.windows(2).rev() {
+            add_child(pair[0], pair[1]);
+            add_child(pair[0], pair[1]);
+        }
+        assert_eq!(child_count(chain[0]), 2);
+        assert_eq!(child_at(chain[0], 1), Some(chain[1]));
+        assert_eq!(child_at(chain[0], 2), None);
     }
 
     #[test]

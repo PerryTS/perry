@@ -504,6 +504,10 @@ richTextSetHtml(editor, "<p>Hello <b>world</b></p>");
 richTextToggleBold(editor);
 ```
 
+On Apple platforms the system reads the HTML with WebKit, which can load the
+images and styles it refers to. Do not pass `richTextSetHtml` HTML you do not
+trust.
+
 ### Rich tooltip (issue #479)
 
 `widgetSetRichTooltip(widget, content, hoverDelayMs)` — like

@@ -57,7 +57,7 @@ define_class!(
     impl PerryCmdPaletteDelegate {
         #[unsafe(method(numberOfRowsInTableView:))]
         fn number_of_rows(&self, _table: &AnyObject) -> isize {
-            command_palette::rows().len() as isize
+            command_palette::row_count() as isize
         }
 
         #[unsafe(method(tableView:viewForTableColumn:row:))]
@@ -67,10 +67,9 @@ define_class!(
             _column: Option<&AnyObject>,
             row: isize,
         ) -> *mut NSView {
-            let rows = command_palette::rows();
-            let text = rows.get(row as usize).map_or("", String::as_str);
+            let text = command_palette::row(row as usize).unwrap_or_default();
             let label: Retained<NSView> = unsafe {
-                msg_send![class!(NSTextField), labelWithString: &*NSString::from_str(text)]
+                msg_send![class!(NSTextField), labelWithString: &*NSString::from_str(&text)]
             };
             Retained::autorelease_ptr(label)
         }

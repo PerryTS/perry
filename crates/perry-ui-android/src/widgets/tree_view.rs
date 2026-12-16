@@ -129,7 +129,10 @@ fn rows(outline: &Outline) -> (Vec<String>, Vec<i64>) {
     )
 }
 
+/// The lock spans reading the rows and posting them, so the last rows posted are the newest.
 fn refresh(handle: i64) {
+    static ORDER: Mutex<()> = Mutex::new(());
+    let _order = ORDER.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(view) = super::get_widget(handle) else {
         return;
     };

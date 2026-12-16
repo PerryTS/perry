@@ -168,7 +168,11 @@ pub fn expand_all(handle: i64) {
 /// The root stays open.
 pub fn collapse_all(handle: i64) {
     if let Some(hwnd) = super::get_hwnd(handle) {
-        unsafe { set_open_below(hwnd, next(hwnd, TVGN_ROOT, 0), TVE_COLLAPSE) };
+        unsafe {
+            let root = next(hwnd, TVGN_ROOT, 0);
+            set_open_below(hwnd, root, TVE_COLLAPSE);
+            set_open(hwnd, root, TVE_EXPAND);
+        }
     }
 }
 

@@ -79,10 +79,16 @@ pub fn expand_all(handle: i64) {
     }
 }
 
-/// The root stays open.
+/// The root stays open. Closing it too would drop a selection among its children.
 pub fn collapse_all(handle: i64) {
     if let Some(view) = view(handle) {
-        view.collapse_all();
+        let children = view.model().and_then(|model| {
+            let root = model.iter_first()?;
+            Some(model.iter_n_children(Some(&root)))
+        });
+        for child in 0..children.unwrap_or(0) {
+            view.collapse_row(&gtk4::TreePath::from_indices(&[0, child]));
+        }
         open_root(&view);
     }
 }

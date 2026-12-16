@@ -62,7 +62,7 @@ fn toggle(handle: i64, style: usize) {
                 attribute: &*key,
                 atIndex: at,
                 longestEffectiveRange: &mut run,
-                inRange: selected
+                inRange: NSRange::new(at, end - at)
             ];
             let add = *add.get_or_insert_with(|| !has_style(font.as_deref(), style));
             let font = with_style(font, style, Some(add));

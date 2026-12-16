@@ -54,7 +54,7 @@ define_class!(
     impl PerryTreeDelegate {
         #[unsafe(method(outlineView:numberOfChildrenOfItem:))]
         fn number_of_children(&self, _outline: &AnyObject, item: Option<&PerryTreeItem>) -> isize {
-            tree::children(self.node(item)).len() as isize
+            tree::child_count(self.node(item)) as isize
         }
 
         #[unsafe(method(outlineView:child:ofItem:))]
@@ -64,9 +64,8 @@ define_class!(
             index: isize,
             item: Option<&PerryTreeItem>,
         ) -> *mut PerryTreeItem {
-            let children = tree::children(self.node(item));
-            let child = children.get(index as usize);
-            child.map_or(std::ptr::null_mut(), |&child| {
+            let child = tree::child_at(self.node(item), index as usize);
+            child.map_or(std::ptr::null_mut(), |child| {
                 Retained::autorelease_ptr(item_of(child))
             })
         }
