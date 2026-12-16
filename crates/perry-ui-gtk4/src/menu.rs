@@ -116,7 +116,9 @@ fn accelerator(shortcut: &Shortcut) -> Option<String> {
         },
         _ => {
             let mut name = shortcut.key.clone();
-            name[..1].make_ascii_uppercase();
+            if let Some(first) = name.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
             gdk::Key::from_name(&shortcut.key).or_else(|| gdk::Key::from_name(&name))?
         }
     };

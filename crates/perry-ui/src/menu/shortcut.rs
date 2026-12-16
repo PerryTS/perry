@@ -13,6 +13,7 @@ pub struct Shortcut {
 
 impl Shortcut {
     /// `"Cmd+Shift+N"`, or a key alone: `"n"` is Command and N, `"N"` is Command, Shift and N.
+    /// `None` for a modifier without a name here, so that its key alone does nothing.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         // The plus sign is also a key.
@@ -39,7 +40,7 @@ impl Shortcut {
                 "shift" => shortcut.shift = true,
                 "option" | "alt" => shortcut.option = true,
                 "ctrl" | "control" => shortcut.control = true,
-                _ => {}
+                _ => return None,
             }
         }
         Some(shortcut)
@@ -76,8 +77,13 @@ mod tests {
         ] {
             let shortcut = Shortcut::parse(text).unwrap();
             let modifiers = shortcut.modifiers("Ctrl", "Alt", "Shift").join(" ");
-            assert_eq!((modifiers.as_str(), shortcut.key.as_str()), (names, key), "{text}");
+            assert_eq!(
+                (modifiers.as_str(), shortcut.key.as_str()),
+                (names, key),
+                "{text}"
+            );
         }
         assert_eq!(Shortcut::parse(""), None);
+        assert_eq!(Shortcut::parse("Fn+N"), None);
     }
 }

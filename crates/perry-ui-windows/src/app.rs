@@ -851,23 +851,32 @@ fn install_shortcut(key: &str, modifiers: f64, callback: f64) {
     let shift = (mods & 2) != 0;
     let alt = (mods & 4) != 0;
 
-    let vk = key_to_vk(key);
+    let Some(key) = find_key(key) else { return };
     let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
 
     SHORTCUTS.with(|s| {
         s.borrow_mut().push(ShortcutEntry {
-            vk,
-            ctrl,
-            shift,
-            alt,
+            vk: key.code,
+            ctrl: ctrl || key.control,
+            shift: shift || key.shift,
+            alt: alt || key.alt,
             callback_ptr,
         });
     });
 }
 
-/// 0 for a key that the keyboard does not have.
-pub(crate) fn key_to_vk(key: &str) -> u16 {
-    match key.to_lowercase().as_str() {
+/// A key, and the modifiers that the keyboard layout needs to type its symbol with it.
+#[derive(Default)]
+pub(crate) struct Key {
+    pub code: u16,
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+}
+
+/// `None` for a key that the keyboard does not have.
+pub(crate) fn find_key(key: &str) -> Option<Key> {
+    let code = match key.to_lowercase().as_str() {
         "a" => 0x41,
         "b" => 0x42,
         "c" => 0x43,
@@ -908,7 +917,8 @@ pub(crate) fn key_to_vk(key: &str) -> u16 {
         "escape" | "esc" => 0x1B,
         "tab" => 0x09,
         "space" => 0x20,
-        "delete" | "backspace" => 0x08,
+        "backspace" => 0x08,
+        "delete" => 0x2E,
         "up" => 0x26,
         "down" => 0x28,
         "left" => 0x25,
@@ -929,23 +939,26 @@ pub(crate) fn key_to_vk(key: &str) -> u16 {
         "end" => 0x23,
         "pageup" => 0x21,
         "pagedown" => 0x22,
-        _ => symbol_to_vk(key),
-    }
+        _ => return find_symbol(key),
+    };
+    Some(Key {
+        code,
+        ..Key::default()
+    })
 }
 
-fn symbol_to_vk(key: &str) -> u16 {
+fn find_symbol(key: &str) -> Option<Key> {
     let mut units = key.encode_utf16();
-    match (units.next(), units.next()) {
-        (Some(unit), None) => {
-            let scan = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW(unit) };
-            if scan == -1 {
-                0
-            } else {
-                scan as u16 & 0xFF
-            }
-        }
-        _ => 0,
-    }
+    let (Some(unit), None) = (units.next(), units.next()) else {
+        return None;
+    };
+    let scan = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW(unit) };
+    (scan != -1).then(|| Key {
+        code: scan as u16 & 0xFF,
+        shift: scan & 0x100 != 0,
+        control: scan & 0x200 != 0,
+        alt: scan & 0x400 != 0,
+    })
 }
 
 fn try_handle_shortcut(vk: u16) -> bool {
@@ -1801,7 +1814,18 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
     } // MOD_ALT
     win_mods |= 0x4000; // MOD_NOREPEAT
 
-    let vk = key_to_vk(&key_str);
+    let Some(key) = find_key(&key_str) else {
+        return;
+    };
+    if key.control {
+        win_mods |= 0x0002;
+    }
+    if key.shift {
+        win_mods |= 0x0004;
+    }
+    if key.alt {
+        win_mods |= 0x0001;
+    }
     let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
 
     let id = NEXT_HOTKEY_ID.with(|c| {
@@ -1820,7 +1844,7 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
             unsafe extern "system" {
                 fn RegisterHotKey(hwnd: isize, id: i32, modifiers: u32, vk: u32) -> i32;
             }
-            RegisterHotKey(0, id, win_mods, vk as u32);
+            RegisterHotKey(0, id, win_mods, u32::from(key.code));
         }
     }
 }

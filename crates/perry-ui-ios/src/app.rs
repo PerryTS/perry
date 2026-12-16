@@ -5,7 +5,7 @@ use std::ffi::c_void;
 
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{define_class, msg_send, ClassType};
-use objc2_foundation::NSObject;
+use objc2_ui_kit::UIResponder;
 
 use perry_ui_apple::app;
 pub use perry_ui_apple::app::{app_set_body, set_timer};
@@ -18,12 +18,23 @@ unsafe extern "C" {
 pub struct PerryAppDelegateIvars {}
 
 define_class!(
-    #[unsafe(super(NSObject))]
+    // UIKit builds the main menu only with responders.
+    #[unsafe(super(UIResponder))]
     #[name = "PerryAppDelegate"]
     #[ivars = PerryAppDelegateIvars]
     pub struct PerryAppDelegate;
 
     impl PerryAppDelegate {
+        #[unsafe(method(buildMenuWithBuilder:))]
+        fn build_menu(&self, builder: &AnyObject) {
+            unsafe {
+                let _: () = msg_send![super(self), buildMenuWithBuilder: builder];
+                perry_ui_apple::input::menu::build_menubar_for_builder(
+                    builder as *const _ as *mut AnyObject,
+                );
+            }
+        }
+
         #[unsafe(method(application:didFinishLaunchingWithOptions:))]
         fn did_finish_launching(&self, _application: &AnyObject, _options: *const AnyObject) -> bool {
             // Window creation is handled by PerrySceneDelegate.

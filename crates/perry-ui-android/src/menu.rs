@@ -45,7 +45,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeGetMenuItemCount(
     _class: jni::objects::JClass,
     menu: jni::sys::jlong,
 ) -> jni::sys::jint {
-    menu::items(menu).len() as i32
+    menu::len(menu) as i32
 }
 
 #[unsafe(no_mangle)]
@@ -55,8 +55,8 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeGetMenuItemTitle(
     menu: jni::sys::jlong,
     index: jni::sys::jint,
 ) -> jni::sys::jstring {
-    let title = match menu::items(menu).get(index as usize) {
-        Some(Item::Action(action)) => action.title.clone(),
+    let title = match menu::item(menu, index as usize) {
+        Some(Item::Action(action)) => action.title,
         _ => String::new(),
     };
     jni_bridge::with_unowned_env(&mut env, |env| {
@@ -73,7 +73,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMenuItemSelected(
     menu: jni::sys::jlong,
     index: jni::sys::jint,
 ) {
-    if let Some(Item::Action(action)) = menu::items(menu).get(index as usize) {
+    if let Some(Item::Action(action)) = menu::item(menu, index as usize) {
         let key = CALLBACK_KEYS.with_borrow(|keys| keys.get(&action.id).copied());
         if let Some(key) = key {
             callback::invoke0(key);

@@ -35,6 +35,26 @@ struct Menus {
     last_id: u32,
 }
 
+impl Menus {
+    fn items(&self, menu: i64) -> &[Item] {
+        self.menus.get(index(menu)).map_or(&[], Vec::as_slice)
+    }
+
+    /// `menu` and the menus inside it, outer ones first. Each one is there once, although many
+    /// menus can share a submenu.
+    fn tree(&self, menu: i64, tree: &mut Vec<i64>) {
+        if tree.contains(&menu) {
+            return;
+        }
+        tree.push(menu);
+        for item in self.items(menu) {
+            if let Item::Submenu { menu, .. } = item {
+                self.tree(*menu, tree);
+            }
+        }
+    }
+}
+
 /// The tray of Linux reads its menu from another thread.
 static MENUS: Mutex<Menus> = Mutex::new(Menus {
     menus: Vec::new(),
@@ -52,7 +72,10 @@ fn menus() -> MutexGuard<'static, Menus> {
 }
 
 fn index(handle: i64) -> usize {
-    usize::try_from(handle - 1).unwrap_or(usize::MAX)
+    let index = handle.checked_sub(1);
+    index
+        .and_then(|index| usize::try_from(index).ok())
+        .unwrap_or(usize::MAX)
 }
 
 fn text(pointer: *const u8) -> String {
@@ -71,14 +94,24 @@ fn notify() {
 }
 
 fn push(menu: i64, item: Item) -> bool {
-    let added = menus()
-        .menus
-        .get_mut(index(menu))
-        .map(|items| items.push(item));
-    if added.is_some() {
+    let added = {
+        let mut menus = menus();
+        let mut inside = Vec::new();
+        if let Item::Submenu { menu: submenu, .. } = item {
+            menus.tree(submenu, &mut inside);
+        }
+        match menus.menus.get_mut(index(menu)) {
+            Some(items) if !inside.contains(&menu) => {
+                items.push(item);
+                true
+            }
+            _ => false,
+        }
+    };
+    if added {
         notify();
     }
-    added.is_some()
+    added
 }
 
 pub fn create() -> i64 {
@@ -124,24 +157,14 @@ pub fn add_separator(menu: i64) {
 
 /// Put `submenu` in `menu`, unless `menu` is already inside `submenu`.
 pub fn add_submenu(menu: i64, title: *const u8, submenu: i64) {
-    if !contains(submenu, menu) {
-        let title = text(title);
-        push(
-            menu,
-            Item::Submenu {
-                title,
-                menu: submenu,
-            },
-        );
-    }
-}
-
-/// Whether `menu` is `outer` or inside it.
-pub fn contains(outer: i64, menu: i64) -> bool {
-    outer == menu
-        || items(outer)
-            .iter()
-            .any(|item| matches!(item, Item::Submenu { menu: inner, .. } if contains(*inner, menu)))
+    let title = text(title);
+    push(
+        menu,
+        Item::Submenu {
+            title,
+            menu: submenu,
+        },
+    );
 }
 
 /// Remove every item, and drop their callbacks.
@@ -162,7 +185,15 @@ pub fn clear(menu: i64) {
 }
 
 pub fn items(menu: i64) -> Vec<Item> {
-    menus().menus.get(index(menu)).cloned().unwrap_or_default()
+    menus().items(menu).to_vec()
+}
+
+pub fn len(menu: i64) -> usize {
+    menus().items(menu).len()
+}
+
+pub fn item(menu: i64, position: usize) -> Option<Item> {
+    menus().items(menu).get(position).cloned()
 }
 
 pub fn menubar_create() -> i64 {
@@ -187,22 +218,24 @@ pub fn bar(bar: i64) -> Vec<(String, i64)> {
     menus().bars.get(index(bar)).cloned().unwrap_or_default()
 }
 
-/// The first action in `bar` whose shortcut satisfies `pressed`.
-pub fn action_for(menu_bar: i64, pressed: impl Fn(&Shortcut) -> bool) -> Option<u32> {
-    fn search(menu: i64, pressed: &dyn Fn(&Shortcut) -> bool) -> Option<u32> {
-        items(menu).iter().find_map(|item| match item {
+/// The first action in `bar` whose shortcut satisfies `pressed`. The items of a menu come before
+/// those of its submenus.
+pub fn action_for(bar: i64, pressed: impl Fn(&Shortcut) -> bool) -> Option<u32> {
+    let menus = menus();
+    let mut tree = Vec::new();
+    for (_, menu) in menus.bars.get(index(bar))? {
+        menus.tree(*menu, &mut tree);
+    }
+    tree.iter()
+        .flat_map(|menu| menus.items(*menu))
+        .find_map(|item| match item {
             Item::Action(action) => action
                 .shortcut
                 .as_ref()
-                .is_some_and(pressed)
+                .is_some_and(&pressed)
                 .then_some(action.id),
-            Item::Submenu { menu, .. } => search(*menu, pressed),
-            Item::Separator => None,
+            _ => None,
         })
-    }
-    bar(menu_bar)
-        .iter()
-        .find_map(|(_, menu)| search(*menu, &pressed))
 }
 
 /// Call the callback of an action, on the thread that added it. An action that was removed while
@@ -274,9 +307,27 @@ mod tests {
     }
 
     #[test]
+    fn a_submenu_that_many_menus_share_is_searched_once() {
+        let first = create();
+        let mut last = first;
+        for _ in 0..64 {
+            let next = create();
+            add_submenu(last, title("a"), next);
+            add_submenu(last, title("b"), next);
+            last = next;
+        }
+        let bar = menubar_create();
+        menubar_add_menu(bar, title("File"), first);
+        assert_eq!(action_for(bar, |_| true), None);
+        add_submenu(last, title("First"), first);
+        assert_eq!(len(last), 0);
+    }
+
+    #[test]
     fn a_handle_that_names_no_menu_adds_nothing() {
         assert_eq!(append(0, title("a"), ""), None);
         assert_eq!(append(i64::MAX, title("a"), ""), None);
+        assert_eq!(append(i64::MIN, title("a"), ""), None);
         add_separator(-1);
         clear(0);
         assert!(bar(0).is_empty());

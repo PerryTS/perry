@@ -44,13 +44,17 @@ fn rebuild() {
 /// Not implemented: it needs a `UIContextMenuInteraction`.
 pub fn set_context_menu(_widget: i64, _menu: i64) {}
 
-/// `buildMenuWithBuilder:` of the root controller.
+/// `buildMenuWithBuilder:` of the application delegate. UIKit asks no view controller for the
+/// main menu, and only iOS has one.
 pub unsafe fn build_menubar_for_builder(builder: *mut AnyObject) {
+    #[link(name = "UIKit", kind = "framework")]
+    unsafe extern "C" {
+        static UIMenuRoot: &'static NSString;
+    }
     for (title, handle) in menu::bar(ATTACHED.get()) {
         if let Some(menu) = ui_menu(&title, handle) {
-            let root = NSString::from_str("UIMenuRoot");
             let _: () =
-                msg_send![builder, insertSiblingMenu: &*menu, afterMenuForIdentifier: &*root];
+                msg_send![builder, insertChildMenu: &*menu, atEndOfMenuForIdentifier: UIMenuRoot];
         }
     }
 }

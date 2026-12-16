@@ -41,8 +41,13 @@ The third argument to `menuAddItemWithShortcut` is the shortcut key:
 | `"Cmd+Option+N"` | Cmd+Option+N | Ctrl+Alt+N |
 
 Uppercase letters imply Shift when the key stands alone. `Cmd` is the Control key
-outside Apple systems. A shortcut works while its menu is in the attached menu
-bar; in a context menu it is only a label.
+outside Apple systems, and an item whose shortcut names an unknown modifier has no
+shortcut. A shortcut works while its menu is in the attached menu
+bar; in a context menu it is only a label. On Windows a symbol takes the modifiers that
+the keyboard layout needs to type it: with a US layout, `"+"` is Ctrl+Shift+=.
+
+Android has no menu bar, and its context menus omit the items that
+`menuAddItemWithShortcut` adds. Use `menuAddItem` there.
 
 ## Context Menus
 

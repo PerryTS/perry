@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use perry_ui::menu::{self, Action, Item};
 use windows::core::PCWSTR;
@@ -16,15 +17,34 @@ pub use perry_ui::menu::{
 };
 
 /// A command has 16 bits, and the controls of the program use the low ones.
-const FIRST_COMMAND: u32 = 40_000;
-const COMMANDS_COUNT: u32 = 25_000;
+const FIRST_COMMAND: u16 = 40_000;
+const COMMANDS_COUNT: u16 = 25_000;
+
+/// The action of each command, for one menu that the system shows.
+#[derive(Default)]
+struct Commands(HashMap<u16, u32>);
+
+impl Commands {
+    /// A new number each time: a command that waits in the queue does not run what replaced it.
+    fn add(&mut self, action: u32) -> u16 {
+        static ADDED: AtomicU32 = AtomicU32::new(0);
+        let added = ADDED.fetch_add(1, Ordering::Relaxed) % u32::from(COMMANDS_COUNT);
+        let command = FIRST_COMMAND + added as u16;
+        self.0.insert(command, action);
+        command
+    }
+
+    fn action(&self, command: u16) -> Option<u32> {
+        self.0.get(&command).copied()
+    }
+}
 
 thread_local! {
     static ATTACHED: Cell<i64> = const { Cell::new(0) };
     /// Whether the menus changed after the menu bar was filled.
     static CHANGED: Cell<bool> = const { Cell::new(false) };
-    /// The action of each command.
-    static COMMANDS: RefCell<HashMap<u16, u32>> = RefCell::default();
+    /// The commands of the menu bar.
+    static BAR_COMMANDS: RefCell<Commands> = RefCell::default();
     /// The context menu of each widget.
     static CONTEXT_MENUS: RefCell<HashMap<i64, i64>> = RefCell::default();
 }
@@ -47,7 +67,10 @@ pub fn attach_pending_menubar(window: HWND) {
         let Ok(handle) = CreateMenu() else { return };
         fill_bar(handle, bar);
         let previous = GetMenu(window);
-        let _ = SetMenu(window, Some(handle));
+        if SetMenu(window, Some(handle)).is_err() {
+            let _ = DestroyMenu(handle);
+            return;
+        }
         let _ = DrawMenuBar(window);
         if !previous.is_invalid() {
             let _ = DestroyMenu(previous);
@@ -78,28 +101,29 @@ pub fn refresh_menubar(window: HWND, handle: HMENU) {
 
 unsafe fn fill_bar(handle: HMENU, bar: i64) {
     CHANGED.set(false);
+    let mut commands = Commands::default();
     for (title, menu) in menu::bar(bar) {
-        append_submenu(handle, &title, menu);
+        append_submenu(handle, &title, menu, &mut commands);
     }
+    BAR_COMMANDS.set(commands);
 }
 
-unsafe fn append_submenu(handle: HMENU, title: &str, menu: i64) {
+unsafe fn append_submenu(handle: HMENU, title: &str, menu: i64, commands: &mut Commands) {
     if let Ok(submenu) = CreatePopupMenu() {
-        fill(submenu, menu);
+        fill(submenu, menu, commands);
         append(handle, MF_POPUP, submenu.0 as usize, title);
     }
 }
 
-unsafe fn fill(handle: HMENU, menu: i64) {
+unsafe fn fill(handle: HMENU, menu: i64, commands: &mut Commands) {
     for item in menu::items(menu) {
         match item {
             Item::Action(action) => {
-                let command = (FIRST_COMMAND + action.id % COMMANDS_COUNT) as u16;
-                COMMANDS.with_borrow_mut(|commands| commands.insert(command, action.id));
+                let command = commands.add(action.id);
                 append(handle, MF_STRING, command as usize, &label(&action));
             }
             Item::Separator => append(handle, MF_SEPARATOR, 0, ""),
-            Item::Submenu { title, menu } => append_submenu(handle, &title, menu),
+            Item::Submenu { title, menu } => append_submenu(handle, &title, menu, commands),
         }
     }
 }
@@ -126,13 +150,12 @@ fn label(action: &Action) -> String {
 /// Run the action of the menu bar that has this shortcut.
 pub fn run_shortcut(key: u16, control: bool, shift: bool, alt: bool) -> bool {
     let action = menu::action_for(ATTACHED.get(), |shortcut| {
-        // The layout of the keyboard decides whether a symbol needs Shift.
-        let symbol = !shortcut.key.chars().all(char::is_alphanumeric);
-        key != 0
-            && key == crate::app::key_to_vk(&shortcut.key)
-            && control == (shortcut.command || shortcut.control)
-            && alt == shortcut.option
-            && (shift == shortcut.shift || symbol)
+        crate::app::find_key(&shortcut.key).is_some_and(|found| {
+            key == found.code
+                && control == (shortcut.command || shortcut.control || found.control)
+                && alt == (shortcut.option || found.alt)
+                && shift == (shortcut.shift || found.shift)
+        })
     });
     if let Some(action) = action {
         menu::run(action);
@@ -159,18 +182,19 @@ pub fn open(menu: i64, window: HWND, x: i32, y: i32, flags: TRACK_POPUP_MENU_FLA
         let Ok(handle) = CreatePopupMenu() else {
             return;
         };
-        fill(handle, menu);
+        let mut commands = Commands::default();
+        fill(handle, menu, &mut commands);
         let command = TrackPopupMenu(handle, TPM_RETURNCMD | flags, x, y, Some(0), window, None);
         let _ = DestroyMenu(handle);
-        if command.as_bool() {
-            dispatch_menu_item(command.0 as u16);
+        if let Some(action) = commands.action(command.0 as u16) {
+            menu::run(action);
         }
     }
 }
 
-/// For the `WM_COMMAND` of a menu.
+/// For the `WM_COMMAND` of the menu bar.
 pub fn dispatch_menu_item(command: u16) {
-    let action = COMMANDS.with_borrow(|commands| commands.get(&command).copied());
+    let action = BAR_COMMANDS.with_borrow(|commands| commands.action(command));
     if let Some(action) = action {
         menu::run(action);
     }
