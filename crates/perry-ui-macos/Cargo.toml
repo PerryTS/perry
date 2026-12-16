@@ -192,3 +192,8 @@ harness = false
 name = "native_chart"
 path = "tests/native_chart.rs"
 harness = false
+
+[[test]]
+name = "native_lazy_list"
+path = "tests/native_lazy_list.rs"
+harness = false

@@ -1369,12 +1369,6 @@
       "why": "App entries retain native window/application objects and scalar window configuration. Callback roots are kept in dedicated scanned tables."
     },
     {
-      "file": "crates/perry-ui-macos/src/widgets/lazyvstack.rs",
-      "name": "SCROLL_END_OBSERVER_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/mod.rs",
       "name": "BG_COLOR_MAP",
       "verdict": "not_a_gc_pointer",

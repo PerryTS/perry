@@ -50,14 +50,12 @@ pub extern "C" fn perry_on_layout_change(_callback: f64) {}
 // --- Issue #553: ScrollView + LazyVStack onScrollEnd, LazyVStack pull-to-refresh ---
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(handle: i64, callback: f64) {
-    widgets::lazyvstack::set_refresh_control(handle, callback);
+pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {
+    // AppKit has no pull to refresh.
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
-    widgets::lazyvstack::end_refreshing(handle);
-}
+pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(

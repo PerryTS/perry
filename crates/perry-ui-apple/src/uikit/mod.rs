@@ -943,8 +943,3 @@ fn set_on_taps(handle: i64, count: usize, label: &'static str, callback: f64) {
         let _: () = objc2::msg_send![&*view, addGestureRecognizer: &*recognizer];
     }
 }
-
-/// Visit the callbacks held by live widgets.
-pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    lazyvstack::scan_lazyvstack_gc_roots(visitor);
-}
