@@ -1,0 +1,1 @@
+Whole-program facts know that the `Resolver` of `node:dns` and of `node:dns/promises` each own a `prototype` object holding `constructor`, as the runtime makes it. The realm listed the `prototype` key without a value, so the solver read `undefined` there, a member read of it was claimed to throw, and what followed was claimed dead: `PERRY_VERIFY_FACTS=1` stopped there (exit 86).
