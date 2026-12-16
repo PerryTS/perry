@@ -1225,12 +1225,6 @@
       "why": "A field-by-field audit of widgets/bloomview.rs:BLOOM_WINDOWS (Mutex<Vec<(i64, i64)>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/bottom_nav.rs",
-      "name": "STATES",
-      "verdict": "not_a_gc_pointer",
-      "why": "A field-by-field audit of widgets/bottom_nav.rs:STATES (RefCell<HashMap<i64, BottomNavState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-android/src/widgets/image_gallery.rs",
       "name": "STATES",
       "verdict": "not_a_gc_pointer",
@@ -1373,12 +1367,6 @@
       "name": "Q",
       "verdict": "not_a_gc_pointer",
       "why": "The queued f64 is a numeric media-player handle paired with a WinRT transport-button enum, not a NaN-boxed JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/bottom_nav.rs",
-      "name": "ITEM_LOOKUP",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/button.rs",

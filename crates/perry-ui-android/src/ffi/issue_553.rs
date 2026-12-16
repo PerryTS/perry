@@ -1,4 +1,4 @@
-//! Issue #553 follow-up exports — bottom navigation, image gallery,
+//! Issue #553 follow-up exports — image gallery,
 //! scroll-end callbacks, webview stubs, attributed text, and in-app
 //! screen capture. Originally `lib.rs` lines 2549-2837.
 
@@ -6,10 +6,6 @@ use crate::widgets;
 
 // =============================================================================
 // Issue #553 — Real Android implementations.
-//
-// BottomNavigation: horizontal LinearLayout of (ImageView + TextView) tabs
-// with optional badge TextView, plain android.widget.* (no Material/AndroidX
-// dependency, matching the existing tabbar.rs convention).
 //
 // ImageGallery: HorizontalScrollView containing a LinearLayout of equal-page
 // ImageViews. `set_index` calls smoothScrollTo for animated paging; user
@@ -23,41 +19,6 @@ use crate::widgets;
 // Pull-to-refresh on LazyVStack: stays no-op — SwipeRefreshLayout requires
 // AndroidX, same constraint that limits the existing scrollview impl.
 // =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_create(on_select: f64) -> i64 {
-    widgets::bottom_nav::create(on_select)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_add_item(handle: i64, icon_ptr: i64, label_ptr: i64) {
-    widgets::bottom_nav::add_item(handle, icon_ptr as *const u8, label_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_badge(handle: i64, index: i64, badge_ptr: i64) {
-    widgets::bottom_nav::set_badge(handle, index, badge_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_selected(handle: i64, index: i64) {
-    widgets::bottom_nav::set_selected(handle, index)
-}
-/// Issue #706 — Android bottom-nav active-tab tint. Stored on
-/// BottomNavState; applied via setColorFilter + setTextColor in
-/// apply_styling.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::bottom_nav::set_tint_color(handle, r, g, b, a)
-}
-/// Issue #706 — Android bottom-nav inactive-tabs tint.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::bottom_nav::set_unselected_tint_color(handle, r, g, b, a)
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {

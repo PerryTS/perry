@@ -230,7 +230,7 @@
     "crates/perry-ui-windows/src/widgets/action.rs": 2,
     "crates/perry-ui-windows/src/widgets/attributed_text.rs": 1,
     "crates/perry-ui-windows/src/widgets/bloomview.rs": 1,
-    "crates/perry-ui-windows/src/widgets/bottom_nav.rs": 3,
+    "crates/perry-ui-windows/src/widgets/bottom_nav.rs": 2,
     "crates/perry-ui-windows/src/widgets/button.rs": 5,
     "crates/perry-ui-windows/src/widgets/canvas/images.rs": 1,
     "crates/perry-ui-windows/src/widgets/canvas/mod.rs": 1,

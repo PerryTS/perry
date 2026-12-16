@@ -1,6 +1,7 @@
 //! The images `loadImage` decodes for `drawImage`.
 
-use super::draw::{call, rect_f};
+use super::draw::rect_f;
+use crate::jni_bridge::call;
 use crate::jni_bridge::{self, GlobalRef};
 use jni::objects::JObject;
 use jni::JValue;

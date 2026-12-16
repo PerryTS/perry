@@ -2,25 +2,12 @@
 
 use super::super::argb;
 use super::{images, text};
-use crate::jni_bridge;
+use crate::jni_bridge::{self, call};
 use jni::errors::Result;
 use jni::objects::JObject;
 use jni::JValue;
 use perry_ui::canvas::path::{clockwise_sweep, Point};
 use perry_ui::canvas::{Area, Color, DrawCommand, DrawState};
-
-/// Call a method for its effect: `call!(env, object, "name", "(signature)", arguments...)`.
-macro_rules! call {
-    ($env:expr, $object:expr, $name:literal, $signature:literal $(, $argument:expr)*) => {
-        $env.call_method(
-            $object,
-            jni::jni_str!($name),
-            jni::jni_sig!($signature),
-            &[$($argument),*],
-        )?
-    };
-}
-pub(super) use call;
 
 /// Draws in the program's units, which the canvas scales to the bitmap's pixels.
 pub(super) fn draw(
