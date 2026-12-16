@@ -220,8 +220,6 @@ impl PerryWebViewDelegate {
     }
 }
 
-static DELEGATE_KEY: u8 = 0;
-
 /// Create a web view and start loading `url`. `ephemeral` is applied here because
 /// a web view copies its configuration: the first load needs the right data store.
 pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral: f64) -> i64 {
@@ -244,13 +242,7 @@ pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral: f64) -> i6
         WEBVIEW_STATES.with(|states| states.borrow_mut().insert(key, WebViewState::default()));
         let delegate = PerryWebViewDelegate::new(key);
         let _: () = msg_send![&*view, setNavigationDelegate: &*delegate];
-        // `navigationDelegate` is weak: the association keeps the delegate alive.
-        objc2::ffi::objc_setAssociatedObject(
-            Retained::as_ptr(&view) as *mut AnyObject,
-            &DELEGATE_KEY as *const u8 as *const std::ffi::c_void,
-            Retained::as_ptr(&delegate) as *mut AnyObject,
-            objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
-        );
+        super::keep_alive(&view, &delegate);
 
         load(&view, &url);
         super::register_widget(view)

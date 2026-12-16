@@ -21,7 +21,6 @@ fn scan_gtk4_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     crate::tray::scan_gtk4_tray_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_gtk4_bottom_nav_gc_roots(visitor);
     crate::widgets::button::scan_gtk4_button_gc_roots(visitor);
-    crate::widgets::command_palette::scan_gtk4_command_palette_gc_roots(visitor);
     crate::widgets::image_gallery::scan_gtk4_image_gallery_gc_roots(visitor);
     crate::widgets::lazyvstack::scan_gtk4_lazyvstack_gc_roots(visitor);
     crate::widgets::picker::scan_gtk4_picker_gc_roots(visitor);

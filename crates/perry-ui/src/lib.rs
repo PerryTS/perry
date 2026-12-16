@@ -1,7 +1,9 @@
 pub mod ad_banner;
 pub mod binding;
+pub mod callback;
 pub mod canvas;
 pub mod capture;
+pub mod command_palette;
 pub mod dialog;
 pub mod drag_drop;
 mod exports;
@@ -20,6 +22,7 @@ pub mod state;
 pub mod storage;
 pub mod styling_matrix;
 pub mod test_mode;
+pub mod tree;
 pub mod unsupported;
 pub mod webview_navigation;
 pub mod widget;
@@ -61,6 +64,7 @@ impl StandaloneRootScanner for UiRoots {
     const SOURCE: &'static str = "perry-ui";
 
     fn scan(visitor: &mut GcRootVisitor<'_>) {
+        callback::scan_gc_roots(visitor);
         key_dispatch::scan_key_dispatch_gc_roots(visitor);
         reactive::scan_gc_roots(visitor);
     }

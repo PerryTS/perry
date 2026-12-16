@@ -6,12 +6,12 @@ pub mod attributed_text;
 pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
-pub mod calendar;
 pub mod canvas;
 pub mod chart;
 pub mod combobox;
 pub mod command_palette;
-pub mod date_picker;
+pub mod date;
+pub use date::{calendar, field as date_picker};
 pub mod divider;
 pub mod form;
 pub mod hstack;
@@ -1041,12 +1041,12 @@ pub fn handle_notify(lparam: LPARAM) {
     });
     // MCN_SELCHANGE = -749 (calendar)
     if hdr.code == -749 && matches!(kind, Some(WidgetKind::Calendar)) {
-        calendar::handle_selection_change(handle);
+        date::handle_selection_change(handle);
         return;
     }
     // DTN_DATETIMECHANGE = -759 (date picker)
-    if hdr.code == date_picker::DTN_DATETIMECHANGE && matches!(kind, Some(WidgetKind::DatePicker)) {
-        date_picker::handle_selection_change(handle);
+    if hdr.code == date::DTN_DATETIMECHANGE && matches!(kind, Some(WidgetKind::DatePicker)) {
+        date::handle_selection_change(handle);
         return;
     }
     // TVN_SELCHANGEDW = -411 (tree view — actual tree, not the table-shaped

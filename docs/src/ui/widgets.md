@@ -355,8 +355,11 @@ comboboxAddItem(combo, "avocado");
 ### TreeView / Outline (issue #480)
 
 Hierarchical disclosure list. Build the topology bottom-up via `TreeNode`
-+ `treeNodeAddChild`, then mount it via `TreeView`. macOS uses
-`NSOutlineView`; other platforms stub.
++ `treeNodeAddChild`, then mount it via `TreeView`. The root starts open, and
+`treeViewCollapseAll` closes every node below it. macOS uses `NSOutlineView`,
+which does not show the root itself; Windows uses `SysTreeView32`, GTK4
+`GtkTreeView`, iOS and visionOS `UITableView`, and Android `ListView`. tvOS and
+watchOS stub.
 
 ```typescript,no-test
 import { TreeNode, treeNodeAddChild, TreeView } from "perry/ui";
@@ -371,8 +374,10 @@ const tree = TreeView(root, (id) => console.log("selected:", id));
 
 ### Calendar (issue #481)
 
-Month-grid date picker. macOS uses `NSDatePicker` in graphical style;
-other platforms stub. `onChange` receives the selected date as an ISO
+Month-grid date picker. macOS uses `NSDatePicker` in graphical style, iOS and
+visionOS `UIDatePicker` (`.inline`), Windows `SysMonthCal32`, GTK4
+`GtkCalendar`, and Android `android.widget.CalendarView`. tvOS and watchOS
+stub. Years are Gregorian whatever calendar the user prefers. `onChange` receives the selected date as an ISO
 `yyyy-MM-dd` string.
 
 ```typescript,no-test
@@ -416,8 +421,10 @@ chartAddDataPoint(chart, "Wed", 9);
 
 ### Command palette (issue #477)
 
-⌘K-style fuzzy command launcher. macOS shows a floating `NSPanel`; other
-platforms stub. Bind `commandPaletteShow()` to ⌘K via
+⌘K-style command launcher. It lists the commands whose label or subtitle
+contains the query; Return runs the first one or, on Windows, the selected one,
+and Escape closes it. macOS shows a floating `NSPanel`, Windows a popup window
+and GTK4 a modal window; other platforms stub. Bind `commandPaletteShow()` to ⌘K via
 `addKeyboardShortcut` to wire the default hotkey.
 
 ```typescript,no-test
@@ -496,6 +503,10 @@ const editor = RichTextEditor(600, 400, (text) => console.log(text));
 richTextSetHtml(editor, "<p>Hello <b>world</b></p>");
 richTextToggleBold(editor);
 ```
+
+On Apple platforms the system reads the HTML with WebKit, which can load the
+images and styles it refers to. Do not pass `richTextSetHtml` HTML you do not
+trust.
 
 ### Rich tooltip (issue #479)
 

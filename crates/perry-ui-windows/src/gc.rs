@@ -23,16 +23,12 @@ fn scan_windows_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     crate::window::scan_windows_window_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_windows_bottom_nav_gc_roots(visitor);
     crate::widgets::button::scan_windows_button_gc_roots(visitor);
-    crate::widgets::calendar::scan_windows_calendar_gc_roots(visitor);
     crate::widgets::combobox::scan_windows_combobox_gc_roots(visitor);
-    crate::widgets::command_palette::scan_windows_command_palette_gc_roots(visitor);
-    crate::widgets::date_picker::scan_windows_date_picker_gc_roots(visitor);
     crate::widgets::image_gallery::scan_windows_image_gallery_gc_roots(visitor);
     crate::widgets::lazyvstack::scan_windows_lazyvstack_gc_roots(visitor);
     crate::widgets::rich_text::scan_windows_rich_text_gc_roots(visitor);
     crate::widgets::scrollview::scan_windows_scrollview_gc_roots(visitor);
     crate::widgets::slider::scan_windows_slider_gc_roots(visitor);
     crate::widgets::table::scan_windows_table_gc_roots(visitor);
-    crate::widgets::tree_view::scan_windows_tree_view_gc_roots(visitor);
     crate::widgets::webview::scan_windows_webview_gc_roots(visitor);
 }

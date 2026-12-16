@@ -6,11 +6,17 @@
 pub mod canvas;
 #[cfg(not(target_os = "tvos"))]
 pub mod chart;
+#[cfg(not(target_os = "tvos"))]
+pub mod date;
 mod exports;
 pub mod graphics;
 pub mod map_view;
 #[cfg(not(target_os = "tvos"))]
 pub mod pdf_view;
+#[cfg(not(target_os = "tvos"))]
+pub mod qrcode;
+#[cfg(not(target_os = "tvos"))]
+pub mod rich_text;
 #[cfg(not(target_os = "tvos"))]
 pub mod webview;
 
@@ -46,6 +52,21 @@ fn frame(width: f64, height: f64) -> objc2_core_foundation::CGRect {
         objc2_core_foundation::CGPoint::new(0.0, 0.0),
         objc2_core_foundation::CGSize::new(width, height),
     )
+}
+
+/// Keep `delegate`, which `view` holds weakly, until the view goes away.
+#[cfg(not(target_os = "tvos"))]
+pub(crate) fn keep_alive(view: &NativeView, delegate: &objc2_foundation::NSObject) {
+    static DELEGATE: u8 = 0;
+    unsafe {
+        objc2::ffi::objc_setAssociatedObject(
+            (view as *const NativeView as *mut NativeView).cast(),
+            (&raw const DELEGATE).cast(),
+            (delegate as *const objc2_foundation::NSObject as *mut objc2_foundation::NSObject)
+                .cast(),
+            objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        );
+    }
 }
 
 #[cfg(not(target_os = "tvos"))]
