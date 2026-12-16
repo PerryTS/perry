@@ -25,7 +25,8 @@ fn register_class() {
     });
 }
 
-pub(super) fn create(width: i32, height: i32) -> HWND {
+/// `None` when the system has no window left to give.
+pub(super) fn create(width: i32, height: i32) -> Option<HWND> {
     register_class();
     let class_name = to_wide("PerryCanvas");
     unsafe {
@@ -43,7 +44,7 @@ pub(super) fn create(width: i32, height: i32) -> HWND {
             Some(GetModuleHandleW(None).unwrap().into()),
             None,
         )
-        .unwrap()
+        .ok()
     }
 }
 
@@ -71,7 +72,8 @@ unsafe extern "system" fn wnd_proc(
     let _ = GetClientRect(hwnd, &mut client);
     RECORDINGS.with(|all| {
         if let Some(recording) = all.borrow_mut().get_mut(&find_handle_by_hwnd(hwnd)) {
-            draw::draw(hdc, recording.next_frame(), client);
+            let size = (client.right as f64, client.bottom as f64);
+            draw::draw(hdc, recording.next_frame(size), client);
         }
     });
     let _ = EndPaint(hwnd, &ps);

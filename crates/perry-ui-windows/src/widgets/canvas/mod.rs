@@ -7,7 +7,7 @@ mod window;
 
 pub use images::load as load_image;
 
-use super::{register_widget_with_layout, WidgetKind};
+use super::{register_widget_with_layout, set_fixed_height, set_fixed_width, WidgetKind};
 use perry_ui::canvas::Recording;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,9 +18,20 @@ thread_local! {
 
 /// Create a Canvas of a fixed size.
 pub fn create(width: f64, height: f64) -> i64 {
-    let hwnd = window::create(width as i32, height as i32);
-    let handle = register_widget_with_layout(hwnd, WidgetKind::Canvas, 0.0, (0.0, 0.0, 0.0, 0.0));
-    RECORDINGS.with(|all| all.borrow_mut().insert(handle, Recording::default()));
+    let (width, height) = (width as i32, height as i32);
+    let window = window::create(width, height);
+    let handle = register_widget_with_layout(
+        window.unwrap_or_default(),
+        WidgetKind::Canvas,
+        0.0,
+        (0.0, 0.0, 0.0, 0.0),
+    );
+    // In pixels, as the drawing.
+    set_fixed_width(handle, width);
+    set_fixed_height(handle, height);
+    if window.is_some() {
+        RECORDINGS.with(|all| all.borrow_mut().insert(handle, Recording::default()));
+    }
     handle
 }
 

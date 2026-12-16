@@ -1,17 +1,19 @@
 //! The drawing calls of one canvas, grouped into the frames it paints.
 
 use super::font::parse_canvas_font;
-use super::{Area, DrawCommand};
+use super::{Area, Chart, DrawCommand};
 
 /// The commands recorded between two paints form a frame. A call answers whether the canvas
 /// has to be drawn again, and records nothing for an argument HTML canvas ignores.
 #[derive(Default)]
 pub struct Recording {
-    pending: Vec<DrawCommand>,
+    pub(super) pending: Vec<DrawCommand>,
     /// The state in effect after the last frame: a setter lasts until the next one and the
     /// path until the next BeginPath, as on HTML canvas.
     state: Vec<DrawCommand>,
     frame: Vec<DrawCommand>,
+    /// Takes the place of the calls.
+    chart: Option<Chart>,
 }
 
 impl Recording {
@@ -58,12 +60,33 @@ impl Recording {
     }
 
     pub fn fill_text(&mut self, text: String, x: f64, y: f64) -> bool {
-        x.is_finite() && y.is_finite() && self.record(DrawCommand::FillText { text, x, y })
+        x.is_finite()
+            && y.is_finite()
+            && self.record(DrawCommand::FillText {
+                text,
+                x,
+                y,
+                centered: false,
+            })
+    }
+
+    pub fn set_chart(&mut self, chart: Chart) -> bool {
+        self.chart = Some(chart);
+        true
+    }
+
+    pub fn change_chart(&mut self, change: impl FnOnce(&mut Chart)) -> bool {
+        self.chart.as_mut().map(change).is_some()
     }
 
     /// The commands to paint now: the pending ones when they draw something, or else the
     /// last frame again. A frame starts with the earlier state, so it replays alone.
-    pub fn next_frame(&mut self) -> &[DrawCommand] {
+    /// `size` is the one that the view has now.
+    pub fn next_frame(&mut self, size: (f64, f64)) -> &[DrawCommand] {
+        if let Some(chart) = &self.chart {
+            self.frame = chart.frame(size);
+            return &self.frame;
+        }
         if self.pending.iter().any(DrawCommand::renders) {
             self.frame.clone_from(&self.state);
             self.carry_state();
@@ -93,6 +116,7 @@ mod tests {
     use super::DrawCommand::*;
     use super::*;
 
+    const SIZE: (f64, f64) = (10.0, 10.0);
     const RED: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
 
     fn record(recording: &mut Recording, commands: &[DrawCommand]) {
@@ -105,9 +129,9 @@ mod tests {
     fn a_setter_carries_into_the_next_frame() {
         let mut canvas = Recording::default();
         record(&mut canvas, &[SetFillColor(RED), FillPath]);
-        assert_eq!(canvas.next_frame(), [SetFillColor(RED), FillPath]);
+        assert_eq!(canvas.next_frame(SIZE), [SetFillColor(RED), FillPath]);
         canvas.record(StrokePath);
-        assert_eq!(canvas.next_frame(), [SetFillColor(RED), StrokePath]);
+        assert_eq!(canvas.next_frame(SIZE), [SetFillColor(RED), StrokePath]);
     }
 
     #[test]
@@ -116,27 +140,31 @@ mod tests {
         let path = [MoveTo(0.0, 0.0), LineTo(10.0, 10.0)];
         record(&mut canvas, &path);
         canvas.record(StrokePath);
-        canvas.next_frame();
+        canvas.next_frame(SIZE);
         canvas.record(FillPath);
         assert_eq!(
-            canvas.next_frame(),
+            canvas.next_frame(SIZE),
             [path[0].clone(), path[1].clone(), FillPath]
         );
         record(&mut canvas, &[BeginPath, StrokePath]);
-        canvas.next_frame();
+        canvas.next_frame(SIZE);
         canvas.record(FillPath);
-        assert_eq!(canvas.next_frame(), [FillPath]);
+        assert_eq!(canvas.next_frame(SIZE), [FillPath]);
     }
 
     #[test]
     fn commands_that_draw_nothing_wait_for_one_that_does() {
         let mut canvas = Recording::default();
         assert!(canvas.record(StrokePath));
-        canvas.next_frame();
+        canvas.next_frame(SIZE);
         assert!(!canvas.set_line_width(4.0));
-        assert_eq!(canvas.next_frame(), [StrokePath], "the last frame repaints");
+        assert_eq!(
+            canvas.next_frame(SIZE),
+            [StrokePath],
+            "the last frame repaints"
+        );
         canvas.record(FillPath);
-        assert_eq!(canvas.next_frame(), [SetLineWidth(4.0), FillPath]);
+        assert_eq!(canvas.next_frame(SIZE), [SetLineWidth(4.0), FillPath]);
     }
 
     #[test]
@@ -144,9 +172,9 @@ mod tests {
         let mut canvas = Recording::default();
         record(&mut canvas, &[SetFillColor(RED), FillPath]);
         assert!(canvas.clear());
-        assert_eq!(canvas.next_frame(), [SetFillColor(RED), Clear]);
+        assert_eq!(canvas.next_frame(SIZE), [SetFillColor(RED), Clear]);
         canvas.record(FillPath);
-        assert_eq!(canvas.next_frame(), [SetFillColor(RED), FillPath]);
+        assert_eq!(canvas.next_frame(SIZE), [SetFillColor(RED), FillPath]);
     }
 
     #[test]
@@ -164,6 +192,6 @@ mod tests {
         canvas.set_line_width(0.0);
         canvas.set_font("nonsense");
         canvas.record(FillPath);
-        assert_eq!(canvas.next_frame(), [FillPath]);
+        assert_eq!(canvas.next_frame(SIZE), [FillPath]);
     }
 }
