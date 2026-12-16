@@ -2,7 +2,7 @@
 //! badge. The icon is the name of a drawable of the app, and stays empty without one.
 
 use super::{argb, dp_to_px, get_activity, get_widget, register_widget};
-use crate::jni_bridge::{self, call};
+use crate::jni_bridge::{self, call, GlobalRef};
 use jni::errors::Result;
 use jni::objects::JObject;
 use jni::{Env, JValue};
@@ -76,7 +76,7 @@ pub fn add_item(handle: i64, icon: *const u8, label: *const u8) {
                     JValue::Int(1)
                 )
                 .l()?;
-                let (tab, item) = Item::new(env, &icon, &label)?;
+                let (tab, views) = new_tab(env, &icon, &label)?;
                 let bridge = jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class))?;
                 env.call_static_method(
                     &bridge,
@@ -90,7 +90,8 @@ pub fn add_item(handle: i64, icon: *const u8, label: *const u8) {
                     ],
                 )?;
                 add_view(env, &row, &tab)?;
-                Ok(item)
+                let [icon, label, badge] = views.map(register_widget);
+                Ok(Item { icon, label, badge })
             })
         })
     });
@@ -101,78 +102,77 @@ pub(crate) fn tapped(key: i64, index: f64) {
     BARS.with(|bars| bars.tapped(-key, index as i64));
 }
 
-impl Item {
-    /// Also the view that holds the others.
-    fn new<'local>(
-        env: &mut Env<'local>,
-        icon: &str,
-        label: &str,
-    ) -> Result<(JObject<'local>, Self)> {
-        let tab = new_column(env)?;
-        call!(env, &tab, "setGravity", "(I)V", JValue::Int(CENTER));
-        let padding = JValue::Int(dp_to_px(env, 8.0));
+/// The view of a tab, and its icon, label and badge. Those are not registered yet, so that a tab
+/// that does not reach the bar leaves nothing behind.
+fn new_tab<'local>(
+    env: &mut Env<'local>,
+    icon: &str,
+    label: &str,
+) -> Result<(JObject<'local>, [GlobalRef; 3])> {
+    let tab = new_column(env)?;
+    call!(env, &tab, "setGravity", "(I)V", JValue::Int(CENTER));
+    let padding = JValue::Int(dp_to_px(env, 8.0));
+    call!(
+        env,
+        &tab,
+        "setPadding",
+        "(IIII)V",
+        padding,
+        padding,
+        padding,
+        padding
+    );
+    // All the tabs are equally wide.
+    set_size(env, &tab, 0, WRAP_CONTENT, 1.0)?;
+
+    let image = new_view(env, "android/widget/ImageView")?;
+    let side = dp_to_px(env, 24.0);
+    set_size(env, &image, side, side, 0.0)?;
+    let drawable = drawable(env, icon)?;
+    if drawable != 0 {
         call!(
             env,
-            &tab,
-            "setPadding",
-            "(IIII)V",
-            padding,
-            padding,
-            padding,
-            padding
-        );
-        // All the tabs are equally wide.
-        set_size(env, &tab, 0, WRAP_CONTENT, 1.0)?;
-
-        let image = new_view(env, "android/widget/ImageView")?;
-        let side = dp_to_px(env, 24.0);
-        set_size(env, &image, side, side, 0.0)?;
-        let drawable = drawable(env, icon)?;
-        if drawable != 0 {
-            call!(
-                env,
-                &image,
-                "setImageResource",
-                "(I)V",
-                JValue::Int(drawable)
-            );
-        }
-        add_view(env, &tab, &image)?;
-
-        let text = new_text(env, 11.0)?;
-        set_text(env, &text, label)?;
-        add_view(env, &tab, &text)?;
-
-        let badge = new_text(env, 9.0)?;
-        call!(env, &badge, "setTextColor", "(I)V", JValue::Int(-1));
-        call!(
-            env,
-            &badge,
-            "setBackgroundColor",
+            &image,
+            "setImageResource",
             "(I)V",
-            JValue::Int(0xFFD8_3333_u32 as i32)
+            JValue::Int(drawable)
         );
-        let side = JValue::Int(dp_to_px(env, 4.0));
-        call!(
-            env,
-            &badge,
-            "setPadding",
-            "(IIII)V",
-            side,
-            JValue::Int(0),
-            side,
-            JValue::Int(0)
-        );
-        show(env, &badge, false)?;
-        add_view(env, &tab, &badge)?;
-
-        let item = Self {
-            icon: register(env, &image)?,
-            label: register(env, &text)?,
-            badge: register(env, &badge)?,
-        };
-        Ok((tab, item))
     }
+    add_view(env, &tab, &image)?;
+
+    let text = new_text(env, 11.0)?;
+    set_text(env, &text, label)?;
+    add_view(env, &tab, &text)?;
+
+    let badge = new_text(env, 9.0)?;
+    call!(env, &badge, "setTextColor", "(I)V", JValue::Int(-1));
+    call!(
+        env,
+        &badge,
+        "setBackgroundColor",
+        "(I)V",
+        JValue::Int(0xFFD8_3333_u32 as i32)
+    );
+    let side = JValue::Int(dp_to_px(env, 4.0));
+    call!(
+        env,
+        &badge,
+        "setPadding",
+        "(IIII)V",
+        side,
+        JValue::Int(0),
+        side,
+        JValue::Int(0)
+    );
+    show(env, &badge, false)?;
+    add_view(env, &tab, &badge)?;
+
+    let views = [
+        jni_bridge::new_global_ref(env, &image)?,
+        jni_bridge::new_global_ref(env, &text)?,
+        jni_bridge::new_global_ref(env, &badge)?,
+    ];
+    Ok((tab, views))
 }
 
 impl Tab for Item {
