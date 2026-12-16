@@ -1465,6 +1465,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "NATIVE_CTOR_WRITABLE",
     "OBJECT_PROTOTYPE",
     "OUTGOING_MESSAGE_PROTOTYPE",
+    "PARSE_ARGS_RESULT",
     "PASSTHROUGH",
     "PASSTHROUGH_PROTOTYPE",
     "READABLE",
@@ -1730,7 +1731,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 156);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 157);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(
