@@ -1143,6 +1143,73 @@ pub(crate) extern "C" fn usp_proto_size_getter(
     f64::from(js_url_search_params_size(params))
 }
 
+/// `URLSearchParams.prototype[util.inspect.custom](recurseTimes, ctx)`, node's
+/// body in `lib/internal/url.js`. `util.inspect` renders params without it
+/// (`builtins::formatting::url_search_params`); this answers a program that
+/// calls the method itself.
+pub(crate) extern "C" fn usp_proto_inspect_custom(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    recurse_times: f64,
+    ctx: f64,
+) -> f64 {
+    let Some(params) = search_params_of(this.as_f64()) else {
+        throw_invalid_search_params_this();
+    };
+    let pairs = crate::url_hooks::try_read_as_search_params(params).unwrap_or_default();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this.as_f64());
+    let ctx = scope.root_nanbox_f64(ctx);
+    let get = |object: f64, key: &str| unsafe {
+        crate::value::js_get_property(object, key.as_ptr() as i64, key.len() as i64)
+    };
+    let string = |text: &str| {
+        crate::value::js_nanbox_string(js_string_from_bytes(text.as_ptr(), text.len() as u32) as i64)
+    };
+    let stylize = scope.root_nanbox_f64(get(ctx.get_nanbox_f64(), "stylize"));
+    let call_stylize = |text: &str, style: &str| {
+        let args = [string(text), string(style)];
+        unsafe {
+            crate::closure::js_native_call_value(
+                stylize.get_nanbox_f64(),
+                crate::closure::JsThis::from_f64(ctx.get_nanbox_f64()),
+                args.as_ptr(),
+                args.len(),
+            )
+        }
+    };
+    let jsvalue = |value: f64| crate::value::JSValue::from_bits(value.to_bits());
+    let text_of = |value: f64| {
+        let text = crate::value::js_jsvalue_to_string(value);
+        crate::builtins::jsvalue_string_content(crate::value::js_nanbox_string(text as i64))
+            .unwrap_or_default()
+    };
+    if jsvalue(recurse_times).is_number() && recurse_times < 0.0 {
+        return call_stylize("[Object]", "special");
+    }
+    let colors = crate::value::js_is_truthy(get(ctx.get_nanbox_f64(), "colors")) != 0;
+    let has_stylize = !jsvalue(stylize.get_nanbox_f64()).is_undefined();
+    let render = |quoted: String| {
+        if has_stylize {
+            text_of(call_stylize(&quoted, "string"))
+        } else if colors {
+            format!("\x1b[32m{quoted}\x1b[39m")
+        } else {
+            quoted
+        }
+    };
+    let break_length = get(ctx.get_nanbox_f64(), "breakLength");
+    let break_length = if jsvalue(break_length).is_number() {
+        break_length
+    } else {
+        f64::NAN
+    };
+    let constructor = get(this.get_nanbox_f64(), "constructor");
+    let name = text_of(get(constructor, "name"));
+    let text = crate::builtins::custom_inspect_params(&name, &pairs, break_length, render);
+    string(&text)
+}
+
 /// Fused dynamic method call (`sp.append(...)` through `js_native_call_method`
 /// on a type-erased receiver): dispatch the covered URLSearchParams surface to
 /// the natives. Returns `None` for uncovered names so the generic dispatch

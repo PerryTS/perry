@@ -1,0 +1,1 @@
+`URLSearchParams.prototype` has node's `[util.inspect.custom](recurseTimes, ctx)` method, between `toString` and `Symbol.toStringTag`, so a program that calls it gets node's rendering, and `util.inspect` does not run a prototype object's own `[util.inspect.custom]` hook, as in node (#12725).

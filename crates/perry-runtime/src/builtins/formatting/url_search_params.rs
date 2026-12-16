@@ -73,26 +73,40 @@ pub(super) unsafe fn format_url_search_params(
 }
 
 fn format_params(name: &str, pairs: &[(String, String)]) -> String {
+    custom_inspect_params(name, pairs, BREAK_LENGTH as f64, |quoted| quoted)
+}
+
+/// The params rendering of Node's `URLSearchParams.prototype[util.inspect.custom]`
+/// after its receiver and depth checks: `stylize` styles each quoted name and
+/// value, and the entries break onto their own lines once their joined,
+/// uncoloured length exceeds `break_length` (NaN: never).
+pub(crate) fn custom_inspect_params(
+    name: &str,
+    pairs: &[(String, String)],
+    break_length: f64,
+    mut stylize: impl FnMut(String) -> String,
+) -> String {
     if pairs.is_empty() {
         return format!("{name} {{}}");
     }
     let output: Vec<String> = pairs
         .iter()
         .map(|(k, v)| {
-            format!(
-                "{} => {}",
-                inspect_string_value(k, 0),
-                inspect_string_value(v, 0)
-            )
+            let k = stylize(inspect_string_value(k, 0));
+            format!("{k} => {}", stylize(inspect_string_value(v, 0)))
         })
         .collect();
-    // Node sums each entry's `.length` plus a ", " between entries.
+    // Node sums each entry's `removeColors(entry).length` plus a ", " between
+    // entries.
     let length: usize = output
         .iter()
-        .map(|entry| entry.encode_utf16().count() + 2)
+        .map(|entry| {
+            let plain = super::strip_vt::strip_vt_control_sequences(entry.as_bytes());
+            String::from_utf8_lossy(&plain).encode_utf16().count() + 2
+        })
         .sum::<usize>()
         - 2;
-    if length > BREAK_LENGTH {
+    if length as f64 > break_length {
         format!("{name} {{\n  {} }}", output.join(",\n  "))
     } else {
         format!("{name} {{ {} }}", output.join(", "))

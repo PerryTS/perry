@@ -3704,6 +3704,7 @@ native	URLSearchParams	toLocaleString	Object.prototype.toLocaleString
 native	URLSearchParams	toString	Function.prototype.toString
 native	URLSearchParams	valueOf	Object.prototype.valueOf
 native	URLSearchParams.prototype	@@iterator	URLSearchParams.prototype.entries
+native	URLSearchParams.prototype	@for:nodejs.util.inspect.custom	URLSearchParams.prototype["@runtime:nodejs.util.inspect.custom"]
 native	URLSearchParams.prototype	append	URLSearchParams.prototype.append
 native	URLSearchParams.prototype	constructor	URLSearchParams
 native	URLSearchParams.prototype	delete	URLSearchParams.prototype.delete

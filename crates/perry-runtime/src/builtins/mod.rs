@@ -122,6 +122,7 @@ pub(crate) use fn_metadata_owner::function_registries_census;
 mod formatting;
 mod function_definition;
 pub(crate) use formatting::install_json_format;
+pub(crate) use formatting::custom_inspect_params;
 pub use function_definition::{perry_function_definition_copy_v2, PerryFunctionDefinitionV1};
 mod globals;
 mod numbers;

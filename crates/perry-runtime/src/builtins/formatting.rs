@@ -37,6 +37,7 @@ mod prototype_equality;
 mod strip_vt;
 mod typed_array_equality;
 mod url_search_params;
+pub(crate) use url_search_params::custom_inspect_params;
 mod util_format;
 pub(crate) use util_format::install_json_format;
 mod value_repr;
@@ -997,8 +998,9 @@ fn plain_object_ptr(v: f64) -> Option<*const crate::object::ObjectHeader> {
 }
 
 /// The `[util.inspect.custom]` hook an object carries: its own entry for
-/// `Symbol.for("nodejs.util.inspect.custom")` when that is a closure, else a
-/// class method `[util.inspect.custom]() {}`, which HIR renames to
+/// `Symbol.for("nodejs.util.inspect.custom")` when that is a closure and the
+/// object is not a prototype object, else a class method
+/// `[util.inspect.custom]() {}`, which HIR renames to
 /// `__perry_inspect_custom__` on the class vtable (#1248).
 #[derive(Clone, Copy)]
 enum InspectCustomHook {
@@ -1009,6 +1011,20 @@ enum InspectCustomHook {
         has_synthetic_arguments: bool,
         has_rest: bool,
     },
+}
+
+/// Node does not run a prototype object's own hook (`util.inspect(C.prototype)`
+/// lists its members): one whose `constructor.prototype` is the object itself.
+unsafe fn is_prototype_object(obj_ptr: *const crate::object::ObjectHeader) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
+    let constructor =
+        crate::value::js_get_property(obj.get_nanbox_f64(), b"constructor".as_ptr() as i64, 11);
+    if !crate::JSValue::from_bits(constructor.to_bits()).is_pointer() {
+        return false;
+    }
+    let prototype = crate::value::js_get_property(constructor, b"prototype".as_ptr() as i64, 9);
+    prototype.to_bits() == obj.get_nanbox_f64().to_bits()
 }
 
 unsafe fn inspect_custom_hook(
@@ -1030,7 +1046,7 @@ unsafe fn inspect_custom_hook(
                 break;
             }
             let gc_header = val_ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-            if (*gc_header).obj_type != crate::gc::GC_TYPE_CLOSURE {
+            if (*gc_header).obj_type != crate::gc::GC_TYPE_CLOSURE || is_prototype_object(obj_ptr) {
                 break;
             }
             return Some(InspectCustomHook::Own(
