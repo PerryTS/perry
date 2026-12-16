@@ -103,9 +103,15 @@ fn ensure_monitor_started() {
             let block = RcBlock::new(move |path: *mut c_void| {
                 let status = classify(path);
                 CACHED.with(|c| *c.borrow_mut() = status);
+                // A listener that the pump adds has seen this status, and one that it removes
+                // wants no more.
+                let subscribed: Vec<i64> =
+                    LISTENERS.with_borrow(|listeners| listeners.keys().copied().collect());
                 js::pump();
-                let listeners: Vec<Callback> =
-                    LISTENERS.with_borrow(|listeners| listeners.values().cloned().collect());
+                let listeners: Vec<Callback> = LISTENERS.with_borrow(|listeners| {
+                    let callback = |id| listeners.get(id).cloned();
+                    subscribed.iter().filter_map(callback).collect()
+                });
                 for listener in &listeners {
                     call(listener, status);
                 }
