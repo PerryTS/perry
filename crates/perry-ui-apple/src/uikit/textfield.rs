@@ -1,8 +1,8 @@
 use crate::callbacks::action::{event, on_event};
 use crate::callbacks::HeldCallback;
-use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2::{class, msg_send, sel};
 use objc2_foundation::NSString;
 use objc2_ui_kit::UIView;
 use perry_ui::geisterhand::{self, Event, Widget};
@@ -164,5 +164,30 @@ pub fn set_on_submit(handle: i64, on_submit: f64) {
                 on_submit,
             );
         }
+    }
+}
+
+/// Call `on_focus` when the field gets the keyboard.
+pub fn set_on_focus(handle: i64, on_focus: f64) {
+    if let Some(view) = super::get_widget(handle) {
+        let callback = HeldCallback::new(on_focus);
+        let run = move |_: &AnyObject| callback.call("text field onFocus", None);
+        unsafe { on_event(&view, event::EDITING_DID_BEGIN, run) };
+    }
+}
+
+/// Take the keyboard from the field that has it.
+pub fn blur_all() {
+    let nobody = std::ptr::null::<AnyObject>();
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![class!(UIApplication), sharedApplication];
+        // An action without a target goes to the first responder.
+        let _: bool = msg_send![
+            &*app,
+            sendAction: sel!(resignFirstResponder),
+            to: nobody,
+            from: nobody,
+            forEvent: nobody
+        ];
     }
 }

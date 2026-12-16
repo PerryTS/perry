@@ -12,7 +12,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::UIView;
 use perry_ffi::copy_string_from_raw as str_from_header;
 use perry_ui::gallery;
@@ -44,6 +44,7 @@ fn page_frame(index: i64) -> CGRect {
 }
 
 pub fn create(on_index_change: f64) -> i64 {
+    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
         let scroll: Retained<UIView> =
             msg_send![msg_send![class!(UIScrollView), alloc], initWithFrame: page_frame(0)];

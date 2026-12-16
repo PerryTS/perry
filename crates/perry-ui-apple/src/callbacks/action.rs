@@ -15,6 +15,7 @@ use super::HeldCallback;
 pub mod event {
     pub const TOUCH_UP_INSIDE: usize = 1 << 6;
     pub const VALUE_CHANGED: usize = 1 << 12;
+    pub const EDITING_DID_BEGIN: usize = 1 << 16;
     pub const EDITING_CHANGED: usize = 1 << 17;
     /// Return was pressed.
     pub const EDITING_DID_END_ON_EXIT: usize = 1 << 19;
@@ -96,7 +97,6 @@ pub unsafe fn on_gesture(recognizer: &AnyObject, run: impl Fn(&AnyObject) + 'sta
 }
 
 /// Call `run` with the notification each time `sender` posts `name`.
-#[cfg(target_os = "macos")]
 pub fn on_notification(sender: &AnyObject, name: &str, run: impl Fn(&AnyObject) + 'static) {
     let action = Action::new(run);
     action.belong_to(sender);

@@ -11,9 +11,6 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
 
 use crate::widgets;
 pub use perry_ui_apple::callbacks::action::set_timer;
@@ -32,8 +29,8 @@ struct PendingShortcut {
 }
 
 thread_local! {
-    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
+    static ON_TERMINATE_CALLBACK: RefCell<Option<HeldCallback>> = const { RefCell::new(None) };
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<HeldCallback>> = const { RefCell::new(None) };
     static PENDING_ICON_PATH: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Files requested to be opened via macOS Open With / double-click.
     static PENDING_OPEN_FILES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -739,30 +736,6 @@ pub fn app_set_size(app_handle: i64, width: f64, height: f64) {
 // Keyboard Shortcuts
 // ============================================
 
-static GLOBAL_HOTKEY_CALLBACKS: LazyLock<Mutex<HashMap<usize, f64>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-static NEXT_GLOBAL_HOTKEY_CALLBACK: AtomicUsize = AtomicUsize::new(1);
-
-fn invoke_global_hotkey_callback(key: usize) {
-    let callback = GLOBAL_HOTKEY_CALLBACKS
-        .lock()
-        .ok()
-        .and_then(|callbacks| callbacks.get(&key).copied());
-    if let Some(callback) = callback {
-        let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-        if !callback_ptr.is_null() {
-            unsafe {
-                js_closure_call0(callback_ptr, perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-    }
-}
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 /// Set the application dock icon from a file path.
 /// Stores the path; the icon is applied in app_run after activation policy is set.
 pub fn app_set_icon(path_ptr: *const u8) {
@@ -991,12 +964,6 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
         return;
     }
 
-    let callback_key = NEXT_GLOBAL_HOTKEY_CALLBACK.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut callbacks) = GLOBAL_HOTKEY_CALLBACKS.lock() {
-        callbacks.insert(callback_key, callback);
-    } else {
-        return;
-    }
     let mod_bits = modifiers as u64;
     let target_key = key_str.to_lowercase();
 
@@ -1016,73 +983,37 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
         ns_mods |= 1 << 18;
     } // Control
 
+    /// The modifiers a hotkey can ask for. Caps Lock or Fn does not stop it.
+    const MODIFIERS: u64 = 0xF << 17;
+    const KEY_DOWN_MASK: u64 = 1 << 10;
+
+    let callback = HeldCallback::new(callback);
+    let pressed = move |event: *const AnyObject| unsafe {
+        let key: Option<Retained<NSString>> = msg_send![event, charactersIgnoringModifiers];
+        let flags: u64 = msg_send![event, modifierFlags];
+        let is_key = key.is_some_and(|key| key.to_string().to_lowercase() == target_key);
+        if is_key && flags & MODIFIERS == ns_mods {
+            callback.call("global hotkey", None);
+        }
+    };
+    // One monitor hears the keys of the other apps, and one those of this app.
+    let others = block2::RcBlock::new(pressed.clone());
+    let own = block2::RcBlock::new(move |event: *const AnyObject| {
+        pressed(event);
+        event
+    });
+    // AppKit copies a block, and a monitor runs until it is removed.
     unsafe {
-        // NSEventMask for keyDown = 1 << 10
-        let key_down_mask: u64 = 1 << 10;
-
-        // Global monitor (fires when app is NOT focused)
-        let target_key_global = target_key.clone();
-        let global_block = block2::RcBlock::new(move |event: *const AnyObject| {
-            if event.is_null() {
-                return;
-            }
-            let chars: *const AnyObject = msg_send![event, charactersIgnoringModifiers];
-            if !chars.is_null() {
-                let utf8: *const std::os::raw::c_char = msg_send![chars, UTF8String];
-                if !utf8.is_null() {
-                    let event_key = std::ffi::CStr::from_ptr(utf8)
-                        .to_str()
-                        .unwrap_or("")
-                        .to_lowercase();
-                    let event_mods: u64 = msg_send![event, modifierFlags];
-                    // Mask to device-independent modifier flags only
-                    let relevant_mods = event_mods & 0xFFFF0000;
-                    if event_key == target_key_global && relevant_mods == ns_mods {
-                        invoke_global_hotkey_callback(callback_key);
-                    }
-                }
-            }
-        });
-
-        let ns_event_cls = objc2::class!(NSEvent);
-        let _: *const AnyObject = msg_send![
-            ns_event_cls,
-            addGlobalMonitorForEventsMatchingMask: key_down_mask,
-            handler: &*global_block
+        let _: Option<Retained<AnyObject>> = msg_send![
+            objc2::class!(NSEvent),
+            addGlobalMonitorForEventsMatchingMask: KEY_DOWN_MASK,
+            handler: &*others
         ];
-        std::mem::forget(global_block);
-
-        // Local monitor (fires when app IS focused)
-        let target_key_local = target_key;
-        let local_block =
-            block2::RcBlock::new(move |event: *const AnyObject| -> *const AnyObject {
-                if event.is_null() {
-                    return event;
-                }
-                let chars: *const AnyObject = msg_send![event, charactersIgnoringModifiers];
-                if !chars.is_null() {
-                    let utf8: *const std::os::raw::c_char = msg_send![chars, UTF8String];
-                    if !utf8.is_null() {
-                        let event_key = std::ffi::CStr::from_ptr(utf8)
-                            .to_str()
-                            .unwrap_or("")
-                            .to_lowercase();
-                        let event_mods: u64 = msg_send![event, modifierFlags];
-                        let relevant_mods = event_mods & 0xFFFF0000;
-                        if event_key == target_key_local && relevant_mods == ns_mods {
-                            invoke_global_hotkey_callback(callback_key);
-                        }
-                    }
-                }
-                event // Return the event (don't consume it)
-            });
-
-        let _: *const AnyObject = msg_send![
-            ns_event_cls,
-            addLocalMonitorForEventsMatchingMask: key_down_mask,
-            handler: &*local_block
+        let _: Option<Retained<AnyObject>> = msg_send![
+            objc2::class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: KEY_DOWN_MASK,
+            handler: &*own
         ];
-        std::mem::forget(local_block);
     }
 }
 
@@ -1409,42 +1340,14 @@ define_class!(
 );
 
 fn invoke_terminate_callback() {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    let cb = ON_TERMINATE_CALLBACK.with(|c| *c.borrow());
-    if let Some(callback) = cb {
-        unsafe {
-            let ptr = js_nanbox_get_pointer(callback) as *const u8;
-            if !ptr.is_null() {
-                js_closure_call1(
-                    ptr,
-                    perry_ffi::JsThis::UNDEFINED,
-                    f64::from_bits(0x7FFC_0000_0000_0001),
-                ); // undefined
-            }
-        }
+    if let Some(callback) = ON_TERMINATE_CALLBACK.with_borrow(Clone::clone) {
+        callback.call("onTerminate", None);
     }
 }
 
 fn invoke_activate_callback() {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    let cb = ON_ACTIVATE_CALLBACK.with(|c| *c.borrow());
-    if let Some(callback) = cb {
-        unsafe {
-            let ptr = js_nanbox_get_pointer(callback) as *const u8;
-            if !ptr.is_null() {
-                js_closure_call1(
-                    ptr,
-                    perry_ffi::JsThis::UNDEFINED,
-                    f64::from_bits(0x7FFC_0000_0000_0001),
-                ); // undefined
-            }
-        }
+    if let Some(callback) = ON_ACTIVATE_CALLBACK.with_borrow(Clone::clone) {
+        callback.call("onActivate", None);
     }
 }
 
@@ -1473,31 +1376,12 @@ pub fn poll_open_file() -> String {
 
 /// Register an onTerminate callback.
 pub fn on_terminate(callback: f64) {
-    ON_TERMINATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
-    });
+    ON_TERMINATE_CALLBACK.set(Some(HeldCallback::new(callback)));
 }
 
 /// Register an onActivate callback.
 pub fn on_activate(callback: f64) {
-    ON_ACTIVATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
-    });
-}
-
-pub(crate) fn scan_macos_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for slot in [&ON_TERMINATE_CALLBACK, &ON_ACTIVATE_CALLBACK] {
-        slot.with(|slot| {
-            if let Some(callback) = slot.borrow_mut().as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-    if let Ok(mut callbacks) = GLOBAL_HOTKEY_CALLBACKS.lock() {
-        for callback in callbacks.values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    }
+    ON_ACTIVATE_CALLBACK.set(Some(HeldCallback::new(callback)));
 }
 
 // ============================================
