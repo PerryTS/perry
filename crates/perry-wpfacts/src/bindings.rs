@@ -46,8 +46,9 @@ pub(crate) struct BindingNodes<'m> {
 
 /// Every node a per-binding fact reads through `BindingNodes::of`: each
 /// module's locals, each function's `this`, the arguments of the calls
-/// `collect` gives ranges for, and the receiver and index of each element
-/// site. `Model::binding_reads` holds them while the summaries are built.
+/// `collect` gives ranges for, the callee of each `new f(..)` site
+/// (R-NEW-CLASS), and the receiver and index of each element site.
+/// `Model::binding_reads` holds them while the summaries are built.
 pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
     let mut s: FxHashSet<NodeId> = FxHashSet::default();
     for info in &g.mods {
@@ -62,6 +63,7 @@ pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
     for (_, _, args) in &g.call_args_at {
         s.extend(args.iter().copied());
     }
+    s.extend(g.new_callees_at.iter().map(|&(_, _, c)| c));
     for site in &g.element_sites {
         s.extend([site.recv, site.idx]);
     }
