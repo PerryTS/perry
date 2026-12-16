@@ -1412,9 +1412,7 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
         Expr::AsyncStepChain { value, .. } | Expr::AsyncStepDone { value, .. } => {
             Type::Promise(Box::new(infer_expr_type(value, env)))
         }
-        Expr::FetchWithOptions { .. }
-        | Expr::FetchGetWithAuth { .. }
-        | Expr::FetchPostWithAuth { .. } => {
+        Expr::FetchGetWithAuth { .. } | Expr::FetchPostWithAuth { .. } => {
             Type::Promise(Box::new(Type::Named("Response".to_string())))
         }
         Expr::DynamicImport { .. } => Type::Promise(Box::new(Type::Object(ObjectType::default()))),

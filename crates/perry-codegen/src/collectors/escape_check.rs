@@ -814,31 +814,6 @@ pub fn check_escapes_in_expr(
                 check_escapes_in_expr(a, candidates, classes, escaped);
             }
         }
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            check_escapes_in_expr(url, candidates, classes, escaped);
-            check_escapes_in_expr(method, candidates, classes, escaped);
-            check_escapes_in_expr(body, candidates, classes, escaped);
-            for (_, v) in headers {
-                check_escapes_in_expr(v, candidates, classes, escaped);
-            }
-            if let Some(hd) = headers_dynamic {
-                check_escapes_in_expr(hd, candidates, classes, escaped);
-            }
-            if let Some(s) = signal {
-                check_escapes_in_expr(s, candidates, classes, escaped);
-            }
-            if let Some(r) = redirect {
-                check_escapes_in_expr(r, candidates, classes, escaped);
-            }
-        }
         Expr::SuperCall(args, _)
         | Expr::StaticMethodCall { args, .. }
         | Expr::SuperMethodCall { args, .. } => {

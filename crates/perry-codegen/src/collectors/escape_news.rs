@@ -900,31 +900,6 @@ fn collect_used_new_fields_in_expr(
         Expr::ChildProcessGetProcessStatus(handle) | Expr::ChildProcessKillProcess(handle) => {
             collect_used_new_fields_in_expr(handle, non_escaping_news, used);
         }
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            collect_used_new_fields_in_expr(url, non_escaping_news, used);
-            collect_used_new_fields_in_expr(method, non_escaping_news, used);
-            collect_used_new_fields_in_expr(body, non_escaping_news, used);
-            for (_, value) in headers {
-                collect_used_new_fields_in_expr(value, non_escaping_news, used);
-            }
-            if let Some(hd) = headers_dynamic {
-                collect_used_new_fields_in_expr(hd, non_escaping_news, used);
-            }
-            if let Some(s) = signal {
-                collect_used_new_fields_in_expr(s, non_escaping_news, used);
-            }
-            if let Some(r) = redirect {
-                collect_used_new_fields_in_expr(r, non_escaping_news, used);
-            }
-        }
         Expr::FetchGetWithAuth { url, auth_header } => {
             collect_used_new_fields_in_expr(url, non_escaping_news, used);
             collect_used_new_fields_in_expr(auth_header, non_escaping_news, used);

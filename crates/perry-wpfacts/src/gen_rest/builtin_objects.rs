@@ -943,7 +943,6 @@ impl<'a> Gen<'a> {
             | Expr::ChildProcessExecFile { .. }
             | Expr::ChildProcessExecFileSync { .. }
             | Expr::ChildProcessSpawnBackground { .. }
-            | Expr::FetchWithOptions { .. }
             | Expr::FetchGetWithAuth { .. }
             | Expr::FetchPostWithAuth { .. }
             | Expr::NetCreateServer { .. }

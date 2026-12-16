@@ -271,7 +271,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ChildProcessExec { .. } | Expr::ChildProcessExecFile { .. }
         | Expr::ChildProcessExecFileSync { .. } | Expr::ChildProcessSpawnBackground { .. }
         | Expr::ChildProcessGetProcessStatus { .. } | Expr::ChildProcessKillProcess { .. } => Node::Spec("child_process"),
-        Expr::FetchWithOptions { .. } | Expr::FetchGetWithAuth { .. }
+        Expr::FetchGetWithAuth { .. }
         | Expr::FetchPostWithAuth { .. } => Node::Entry("fetch"),
         Expr::NetCreateServer { .. } | Expr::NetCreateConnection { .. }
         | Expr::NetConnect { .. } => Node::Spec("net"),
