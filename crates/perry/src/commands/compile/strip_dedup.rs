@@ -282,241 +282,6 @@ pub(super) fn find_nightly_llvm_tool(tool: &str) -> Option<PathBuf> {
     None
 }
 
-/// Parse `nm --defined-only` archive output into a per-member symbol map.
-///
-/// LLVM `--format=just-symbols` output shape:
-/// ```text
-/// member1.o:
-/// SYM_A
-/// SYM_B
-///
-/// member2.o:
-/// SYM_C
-/// ```
-/// Lines ending in `:` start a member; subsequent non-empty lines are
-/// symbol names. GNU `nm --format=bsd` uses the same member headers but
-/// includes address/type fields before each symbol. Some nm versions wrap
-/// the header as `archive.a(member.o):` — we strip the parens so the map is
-/// keyed off the bare member name, matching `ar t` output.
-fn parse_nm_archive_output(
-    nm_stdout: &str,
-) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
-    let mut map: std::collections::HashMap<String, std::collections::HashSet<String>> =
-        std::collections::HashMap::new();
-    let mut current: Option<String> = None;
-    for line in nm_stdout.lines() {
-        let trimmed = line.trim_end();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(raw) = trimmed.strip_suffix(':') {
-            let member = if let (Some(open), Some(close)) = (raw.rfind('('), raw.rfind(')')) {
-                if open < close {
-                    raw[open + 1..close].to_string()
-                } else {
-                    raw.to_string()
-                }
-            } else {
-                raw.to_string()
-            };
-            current = Some(member);
-        } else if let Some(ref m) = current {
-            map.entry(m.clone())
-                .or_default()
-                .insert(parse_nm_symbol_line(trimmed).to_string());
-        }
-    }
-    map
-}
-
-fn parse_nm_symbol_line(line: &str) -> &str {
-    let mut parts = line.split_whitespace();
-    let first = parts.next().unwrap_or(line);
-    let second = parts.next();
-    if let Some(value) = second {
-        if is_nm_symbol_type(value) {
-            return parts.next().unwrap_or(line);
-        }
-    }
-    if is_nm_symbol_type(first) {
-        return second.unwrap_or(line);
-    }
-    line
-}
-
-fn is_nm_symbol_type(value: &str) -> bool {
-    value.len() == 1 && value.as_bytes()[0].is_ascii_alphabetic()
-}
-
-/// Run `nm --defined-only` on an archive and parse the output into a
-/// per-member symbol map. Returns `None` if the nm invocation fails so callers
-/// can fall back to the legacy name-pattern path.
-fn collect_archive_symbols_by_member(
-    llvm_nm: &Path,
-    archive: &Path,
-) -> Option<std::collections::HashMap<String, std::collections::HashSet<String>>> {
-    let out = nm_command(llvm_nm)
-        .arg("--defined-only")
-        .arg("--format=bsd")
-        .arg(archive)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let parsed = parse_nm_archive_output(&String::from_utf8_lossy(&out.stdout));
-    if !parsed.is_empty() {
-        return Some(parsed);
-    }
-
-    let out = nm_command(llvm_nm)
-        .arg("--defined-only")
-        .arg("--format=just-symbols")
-        .arg(archive)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(parse_nm_archive_output(&String::from_utf8_lossy(
-        &out.stdout,
-    )))
-}
-
-/// Per-member map of *externally-defined* symbols only — the per-member
-/// analogue of [`collect_archive_global_symbols_flat`]. Used to compute a
-/// member's surviving-export keep-list for `--keep-global-symbols` (#8455).
-fn collect_archive_global_symbols_by_member(
-    llvm_nm: &Path,
-    archive: &Path,
-) -> Option<std::collections::HashMap<String, std::collections::HashSet<String>>> {
-    let out = nm_command(llvm_nm)
-        .arg("--defined-only")
-        .arg("--extern-only")
-        .arg("--format=bsd")
-        .arg(archive)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(parse_nm_archive_output(&String::from_utf8_lossy(
-        &out.stdout,
-    )))
-}
-
-fn parse_nm_archive_map(
-    stdout: &str,
-) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
-    let mut in_map = false;
-    let mut by_member: std::collections::HashMap<String, std::collections::HashSet<String>> =
-        std::collections::HashMap::new();
-    for line in stdout.lines() {
-        let trimmed = line.trim();
-        if trimmed == "Archive map" {
-            in_map = true;
-            continue;
-        }
-        if !in_map {
-            continue;
-        }
-        if trimmed.is_empty() {
-            break;
-        }
-        // Symbol names never contain spaces; the member path after the FIRST
-        // " in " may (so split from the left).
-        if let Some((symbol, member)) = trimmed.split_once(" in ") {
-            by_member
-                .entry(member.to_string())
-                .or_default()
-                .insert(symbol.to_string());
-        }
-    }
-    by_member
-}
-
-/// Per-member symbols the archive index says the linker can actually load.
-/// Falls back to the members' extern-defined symbols only when the archive has
-/// no index at all, matching [`collect_archive_global_symbols_flat`]'s legacy
-/// behavior for index-less COFF/ELF archives.
-fn collect_archive_provided_symbols_by_member(
-    llvm_nm: &Path,
-    archive: &Path,
-) -> Option<std::collections::HashMap<String, std::collections::HashSet<String>>> {
-    let out = nm_command(llvm_nm)
-        .arg("--print-armap")
-        .arg(archive)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let indexed = parse_nm_archive_map(&String::from_utf8_lossy(&out.stdout));
-    if !indexed.is_empty() {
-        return Some(indexed);
-    }
-    collect_archive_global_symbols_by_member(llvm_nm, archive)
-}
-
-/// Flat union of every symbol defined anywhere in the archive.
-fn collect_archive_symbols_flat(
-    llvm_nm: &Path,
-    archive: &Path,
-) -> std::collections::HashSet<String> {
-    collect_archive_symbols_by_member(llvm_nm, archive)
-        .map(|by_member| by_member.into_values().flatten().collect())
-        .unwrap_or_default()
-}
-
-/// Flat union of every symbol the archive can actually PROVIDE to the linker.
-/// Distinct from [`collect_archive_symbols_flat`], which includes local
-/// definitions: a local definition cannot satisfy a cross-object reference,
-/// so callers deciding "can this reference resolve from that archive
-/// instead?" must use this variant.
-///
-/// #8455: read from the archive's symbol INDEX (armap), not the members'
-/// symbol tables — the linker selects archive members exclusively via the
-/// index, so the index is the ground truth for resolvability. The two are
-/// known to diverge: a thin-LTO build internalizes std CGU symbols (local in
-/// the nlist, absent from the index), and an `llvm-objcopy`-rewritten member
-/// can keep `N_EXT` symbols in its nlist that the index no longer carries.
-/// Counting either as "provided" drops/localizes the only loadable copy and
-/// the final link fails with `symbol(s) not found` for a symbol `nm` still
-/// shows as `T`. Falls back to nm's extern-defined view only when the archive
-/// has no index at all.
-fn collect_archive_global_symbols_flat(
-    llvm_nm: &Path,
-    archive: &Path,
-) -> std::collections::HashSet<String> {
-    collect_archive_provided_symbols_by_member(llvm_nm, archive)
-        .unwrap_or_default()
-        .into_values()
-        .flatten()
-        .collect()
-}
-
-/// Run `nm --undefined-only` on an archive and parse the output into a
-/// per-member map of the symbols each member *references* but does not define.
-/// Same parse as [`collect_archive_symbols_by_member`]; returns `None` if nm
-/// fails so callers can fall back to keeping the archive untouched.
-fn collect_archive_undefined_by_member(
-    llvm_nm: &Path,
-    archive: &Path,
-) -> Option<std::collections::HashMap<String, std::collections::HashSet<String>>> {
-    let out = nm_command(llvm_nm)
-        .arg("--undefined-only")
-        .arg("--format=bsd")
-        .arg(archive)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(parse_nm_archive_output(&String::from_utf8_lossy(
-        &out.stdout,
-    )))
-}
-
 /// Locate a member after `llvm-ar x` extracted it into `extract_dir`.
 ///
 /// COFF archives can preserve path-qualified member names (WebView2's loader
@@ -1410,10 +1175,10 @@ pub(super) fn strip_bundled_runtime_from_well_known_lib(
 
     // Rule 1: stdlib must bundle the same codegen unit (renamed member
     // contains the original member name verbatim).
-    let stdlib_members = list_members(&abs_stdlib)?;
+    let stdlib_members = MemberNames::new(&list_members(&abs_stdlib)?);
     let candidates: Vec<String> = candidates
         .into_iter()
-        .filter(|c| stdlib_members.iter().any(|s| s.contains(c.as_str())))
+        .filter(|c| stdlib_members.containing(c).next().is_some())
         .collect();
     if candidates.is_empty() {
         return Ok(lib_path.clone());
@@ -1755,11 +1520,11 @@ pub(super) fn strip_bundled_shared_deps_from_well_known_lib(
     // member contains this well-known lib's member name verbatim). No
     // crate-name restriction — the fixed-point loop below is what makes
     // considering every member safe.
-    let stdlib_members = list_members(&abs_stdlib)?;
+    let stdlib_members = MemberNames::new(&list_members(&abs_stdlib)?);
     let candidates: std::collections::BTreeSet<String> = members
         .iter()
         .filter(|m| {
-            stdlib_members.iter().any(|s| s.contains(m.as_str()))
+            stdlib_members.containing(m).next().is_some()
                 // std's bundled panic runtime. The wrapper (built
                 // panic=unwind) bundles `panic_unwind-*`; a panic=abort
                 // stdlib bundles `panic_abort-*` under a DIFFERENT member
@@ -1804,8 +1569,7 @@ pub(super) fn strip_bundled_shared_deps_from_well_known_lib(
         .iter()
         .map(|candidate| {
             let defined = stdlib_members
-                .iter()
-                .filter(|member| member.contains(candidate.as_str()))
+                .containing(candidate)
                 .filter_map(|member| stdlib_defined_by_member.get(member))
                 .flatten()
                 .cloned()
@@ -1952,10 +1716,15 @@ use object_format::object_is_coff;
 mod kept_overlap;
 use kept_overlap::localize_kept_shared_exports;
 mod android_jni;
+mod archive_symbols;
 mod nm_command;
 mod stub_symbols;
 pub(super) use android_jni::localize_bundled_jni_in_stdlib;
-use nm_command::nm_command;
+use archive_symbols::{
+    collect_archive_global_symbols_by_member, collect_archive_global_symbols_flat,
+    collect_archive_provided_symbols_by_member, collect_archive_provided_symbols_named,
+    collect_archive_symbols_by_member, collect_archive_undefined_by_member, MemberNames,
+};
 pub(super) use stub_symbols::localize_stdlib_stub_symbols;
 use stub_symbols::strip_members_present_in_reference;
 

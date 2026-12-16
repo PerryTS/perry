@@ -162,6 +162,20 @@ fn lib_name_variants(lib_name: &str, target: Option<&str>) -> Vec<String> {
     out
 }
 
+/// The directory of the LLVM tools of `rustc` on `PATH`. Asking starts two
+/// processes, so `find_llvm_tool` asks once.
+fn rust_sysroot_tools() -> Option<PathBuf> {
+    let rustc = |args: &[&str]| {
+        let output = Command::new("rustc").args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let sysroot = rustc(&["--print", "sysroot"])?;
+    let version = rustc(&["-vV"])?;
+    let host = version.lines().find_map(|l| l.strip_prefix("host:"))?;
+    let rustlib = Path::new(sysroot.trim()).join("lib").join("rustlib");
+    Some(rustlib.join(host.trim()).join("bin"))
+}
+
 pub(super) fn find_llvm_tool(tool_name: &str) -> Option<PathBuf> {
     // 1. Env var override (e.g. PERRY_LLD_LINK for "lld-link")
     let env_key = format!("PERRY_{}", tool_name.to_uppercase().replace('-', "_"));
@@ -173,29 +187,11 @@ pub(super) fn find_llvm_tool(tool_name: &str) -> Option<PathBuf> {
     }
 
     // 2. Rust sysroot: lib/rustlib/<host-triple>/bin/<tool>
-    if let Ok(output) = Command::new("rustc").arg("--print").arg("sysroot").output() {
-        let sysroot = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !sysroot.is_empty() {
-            if let Ok(vv) = Command::new("rustc").arg("-vV").output() {
-                let vv_str = String::from_utf8_lossy(&vv.stdout);
-                if let Some(host_line) = vv_str.lines().find(|l| l.starts_with("host:")) {
-                    let host_triple = host_line.trim_start_matches("host:").trim();
-                    let exe_suffix = if cfg!(target_os = "windows") {
-                        ".exe"
-                    } else {
-                        ""
-                    };
-                    let tool_path = PathBuf::from(&sysroot)
-                        .join("lib")
-                        .join("rustlib")
-                        .join(host_triple)
-                        .join("bin")
-                        .join(format!("{}{}", tool_name, exe_suffix));
-                    if tool_path.exists() {
-                        return Some(tool_path);
-                    }
-                }
-            }
+    static RUST_TOOLS: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    if let Some(dir) = RUST_TOOLS.get_or_init(rust_sysroot_tools) {
+        let tool = dir.join(format!("{tool_name}{}", std::env::consts::EXE_SUFFIX));
+        if tool.exists() {
+            return Some(tool);
         }
     }
 
