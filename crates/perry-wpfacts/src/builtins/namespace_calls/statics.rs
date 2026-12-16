@@ -67,6 +67,7 @@ fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId, rejecte
         (crate::summary::MK_PROMISE_CAP, 0, 0),
         Some(this),
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -120,7 +121,12 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     };
     let args = process_host_args(m, call, event.as_deref());
     let h = m.host_report;
-    let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, args, h);
+    // Unknown events join deliveries. uncaughtException may omit origin.
+    let list = match event.as_deref() {
+        None | Some("uncaughtException") => ArgList::Projected,
+        Some(_) => ArgList::Complete,
+    };
+    let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, args, list, h);
 }
 
 /// The event names perry-runtime and perry-stdlib emit on the process
@@ -595,7 +601,7 @@ pub(in crate::builtins) fn ns_method_inner(
             loads::tok_load(m, g, Key::Named(a), stored);
             let r = {
                 let thrown = m.thrown;
-                collections::cb_call_in(m, call, stored, ThisArg::Undef, c.args, thrown)
+                collections::cb_call_in(m, call, stored, ThisArg::Undef, c.args, c.arg_list, thrown)
             };
             m.edge(r, c.ret);
         }

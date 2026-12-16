@@ -26,6 +26,7 @@ pub mod media;
 pub mod menu;
 pub mod navigation;
 pub mod pointer;
+pub mod pump;
 pub mod reactive;
 pub mod rich_text;
 pub mod screenshot;

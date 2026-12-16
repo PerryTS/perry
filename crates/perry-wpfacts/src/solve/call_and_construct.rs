@@ -598,6 +598,10 @@ impl Model {
         let args_all = args_obj.and(args_any);
         let nparams = self.funcs[f].params.len();
         let nargs = self.calls[c].args.len();
+        debug_assert!(
+            self.calls[c].arg_list != crate::model::ArgList::Complete
+                || self.calls[c].spread.is_empty()
+        );
         // A hidden capture parameter holds its class environment slot,
         // not what the call passes (DECISIONS 117, 127).
         let caps: Vec<Option<NodeId>> = (0..nparams)
@@ -643,10 +647,12 @@ impl Model {
                 Some(env) => self.edge(env, p),
                 None => {
                     self.add_prim(p, prim::UNDEF);
-                    // R-UNSTATED: a call a builtin model makes itself
-                    // (`chain_root`) states no runtime arity: a parameter
-                    // past its arguments holds what the runtime may pass.
-                    if self.chain_root.contains_key(&call) {
+                    // R-UNSTATED: only the maker of this invocation can
+                    // certify the end of its list. Do not pad the list:
+                    // rest and arguments observe only supplied positions.
+                    if self.chain_root.contains_key(&call)
+                        && self.calls[c].arg_list != crate::model::ArgList::Complete
+                    {
                         self.add_top(p, |_| "parameter past a model-made call".into());
                         self.add_prim(p, prim::ALL);
                     }
@@ -757,7 +763,7 @@ impl Model {
             return;
         }
         let c = self.calls[call as usize].clone();
-        let (target, bthis, bargs) = self.bound[b as usize].clone();
+        let (target, bthis, bargs, _) = self.bound[b as usize].clone();
         let mut args: Vec<NodeId> = bargs.clone();
         args.extend(c.args.iter().copied());
         let Some(call2) = self.solver_call_keyed(
@@ -765,6 +771,7 @@ impl Model {
             (crate::summary::MK_BOUND_CALL, b, 0),
             None,
             CallSite {
+                arg_list: self.bound_arg_list(b, &c),
                 ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
@@ -807,7 +814,7 @@ impl Model {
         if let Some(&c) = self.bound_merged.get(&(b, k)) {
             return c;
         }
-        let (target, bthis, bargs) = self.bound[b as usize].clone();
+        let (target, bthis, bargs, _) = self.bound[b as usize].clone();
         let holder = self.tok(TokKind::Bound(b));
         let arr = self.node_l("bound-arr");
         self.add_tok(arr, holder);
@@ -815,6 +822,7 @@ impl Model {
         let ret = self.node_l("bound-ret");
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Projected,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -866,6 +874,14 @@ impl Model {
             self.edge(s, sp);
         }
         self.edge(ret, c.ret);
+    }
+
+    pub(super) fn bound_arg_list(&self, b: u32, c: &CallSite) -> crate::model::ArgList {
+        if self.bound_list_spread.contains_key(&b) || !c.spread.is_empty() {
+            crate::model::ArgList::Projected
+        } else {
+            c.arg_list.prepend(self.bound[b as usize].3)
+        }
     }
 
     /// The argument list a builtin model reads for `call` (ECMA-262
@@ -926,6 +942,7 @@ impl Model {
             CallSite {
                 // No spread leads the list: `args[0]` is still the call's
                 // own first argument, and the view says so.
+                arg_list: crate::model::ArgList::Projected,
                 ordered_spreads: Vec::new(),
                 first_arg_fixed: fixed == 1,
                 spread_pos: None,
@@ -1456,7 +1473,7 @@ impl Model {
                     self.into_merged(call, b, 1);
                     return;
                 }
-                let (target, _bthis, bargs) = self.bound[b as usize].clone();
+                let (target, _bthis, bargs, _) = self.bound[b as usize].clone();
                 let mut args = bargs;
                 args.extend(c.args.iter().copied());
                 let Some(call2) = self.solver_call_keyed(
@@ -1464,6 +1481,7 @@ impl Model {
                     (crate::summary::MK_BOUND_NEW, b, 0),
                     None,
                     CallSite {
+                        arg_list: self.bound_arg_list(b, &c),
                         ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
@@ -1546,7 +1564,7 @@ impl Model {
                     self.into_merged(call, b, 2);
                     return;
                 }
-                let (target, _bthis, bargs) = self.bound[b as usize].clone();
+                let (target, _bthis, bargs, _) = self.bound[b as usize].clone();
                 let c = self.calls[call as usize].clone();
                 let mut args = bargs;
                 args.extend(c.args.iter().copied());
@@ -1555,6 +1573,7 @@ impl Model {
                     (crate::summary::MK_BOUND_NEW_PROGRAM, b, 0),
                     None,
                     CallSite {
+                        arg_list: self.bound_arg_list(b, &c),
                         ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,

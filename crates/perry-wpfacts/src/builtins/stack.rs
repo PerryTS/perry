@@ -123,7 +123,14 @@ pub(crate) fn stack_get(m: &mut Model, call: CallId, actual: Option<Tok>) {
     let structured = m.node_l("structured-stack");
     m.add_tok(structured, frames);
     let hook = stack_hook(m);
-    let result = cb_call(m, call, hook, ThisArg::Undef, vec![receiver, structured]);
+    let result = cb_call(
+        m,
+        call,
+        hook,
+        ThisArg::Undef,
+        vec![receiver, structured],
+        ArgList::Complete,
+    );
     m.edge(result, m.calls[call as usize].ret);
 }
 

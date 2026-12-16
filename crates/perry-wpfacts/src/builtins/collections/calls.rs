@@ -35,12 +35,13 @@ pub(in crate::builtins) fn cb_call(
     cb: NodeId,
     this: ThisArg,
     args: Vec<NodeId>,
+    arg_list: ArgList,
 ) -> NodeId {
     // CALLREGION (ECMA-262 7.3.14 Call, 14.15): the builtin calls `cb`
     // synchronously, so an abrupt completion of `cb` is the builtin's
     // own, thrown into the region of the call `by` made it for.
     let region = m.calls[by as usize].region;
-    cb_call_in(m, by, cb, this, args, region)
+    cb_call_in(m, by, cb, this, args, arg_list, region)
 }
 
 /// `cb_call` whose callback throws into `region` (a job's own promise, or
@@ -52,9 +53,10 @@ pub(in crate::builtins) fn cb_call_in(
     cb: NodeId,
     this: ThisArg,
     args: Vec<NodeId>,
+    arg_list: ArgList,
     region: NodeId,
 ) -> NodeId {
-    cb_call_spread_in(m, by, cb, this, args, vec![], region, None)
+    cb_call_spread_in(m, by, cb, this, args, arg_list, vec![], region, None)
 }
 
 /// `cb_call_in` that also forwards spread arguments (`spread`: arrays whose
@@ -67,6 +69,7 @@ pub(in crate::builtins) fn cb_call_spread_in(
     cb: NodeId,
     this: ThisArg,
     args: Vec<NodeId>,
+    arg_list: ArgList,
     spread: Vec<NodeId>,
     region: NodeId,
     first_literal: Option<Atom>,
@@ -89,6 +92,7 @@ pub(in crate::builtins) fn cb_call_spread_in(
         first_literal.map_or(0, |atom| atom + 1),
         cb,
         CallSite {
+            arg_list,
             ordered_spreads: Vec::new(),
             first_arg_fixed: first_literal.is_some(),
             spread_pos: None,
@@ -135,6 +139,7 @@ pub(in crate::builtins) fn cb_construct_in(
         0,
         ctor,
         CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -188,6 +193,7 @@ pub(super) fn recv_call(
         key,
         target,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -235,6 +241,7 @@ pub(in crate::builtins) fn accessor_call(
     // Rule R-FRESH-ROOT: the receiver's birth call is the call's program site.
     let site = m.tok_call_site(call, t);
     m.calls.push(CallSite {
+        arg_list: crate::model::ArgList::Complete,
         ordered_spreads: Vec::new(),
         first_arg_fixed: false,
         spread_pos: None,
@@ -281,6 +288,7 @@ pub(crate) fn method_call(
     let site = m.solver_call(
         call,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,

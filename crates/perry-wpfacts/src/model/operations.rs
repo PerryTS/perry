@@ -1118,7 +1118,7 @@ impl Model {
                     .unwrap_or_else(|| "-".into()),
             ));
         }
-        for (i, (t, th, a)) in self.bound.iter().enumerate() {
+        for (i, (t, th, a, _)) in self.bound.iter().enumerate() {
             out.push(format!("M bound {i} target={t} this={th} args={}", join(a)));
         }
         out.push(format!(

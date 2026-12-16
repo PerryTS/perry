@@ -9,6 +9,7 @@ use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, EventControllerKey};
 use perry_ui::frame::WindowState;
 use perry_ui::main_window::{ActivationPolicy, WindowLevel};
+use perry_ui::pump;
 use perry_ui::slots::Slots;
 
 use perry_ui::callback::Callback;
@@ -64,19 +65,6 @@ struct AppEntry {
     translucent: bool,
     window_state: WindowState,
     frame_autosave_name: Option<String>,
-}
-
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_callback_timer_tick() -> i32;
-    fn js_interval_timer_tick() -> i32;
-    fn js_run_ext_pump();
-    fn js_frame_pump_default() -> i32;
-    // perry-runtime's embedder GC stepper: spends up to `budget_us`
-    // advancing an ACTIVE budgeted collection in bounded work units; a
-    // cheap status probe when no cycle is active (out=null is allowed).
-    fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
 }
 
 /// Extract a &str from a *const StringHeader pointer.
@@ -273,33 +261,8 @@ pub fn app_run(_app_handle: i64) {
             }
         });
 
-        // Start the timer pump to drive setInterval/setTimeout callbacks (~120Hz)
-        // This mirrors the implementation on other platforms (macOS, Windows, etc.)
-        glib::timeout_add_local(std::time::Duration::from_millis(8), move || {
-            unsafe {
-                js_callback_timer_tick();
-                js_interval_timer_tick();
-                // Issue #1865: perry/ui `onFrame` display-link callbacks.
-                // Real gtk_widget_add_tick_callback wiring is a follow-up.
-                js_frame_pump_default();
-                js_run_ext_pump();
-                js_run_stdlib_pump();
-                // Turn this thread's turnloop: fetch / node:http progress only on a turn.
-                {
-                    unsafe extern "C" {
-                        fn js_loop_turn_nonblocking();
-                    }
-                    js_loop_turn_nonblocking();
-                }
-                js_promise_run_microtasks();
-                // #6183 (2026-07-09 GC audit): spend a bounded idle budget
-                // on any active budgeted GC cycle at the pump boundary — the
-                // JS stack is fully unwound here, so this is a precise-root
-                // safepoint. A 2 ms slice per tick drains collection debt
-                // incrementally instead of letting an alloc-point collection
-                // land unbounded on this (main/UI) thread mid-interaction.
-                js_gc_step_us(2_000, std::ptr::null_mut());
-            }
+        glib::timeout_add_local(pump::INTERVAL, || {
+            pump::turn(pump::frames);
             glib::ControlFlow::Continue
         });
 
@@ -415,15 +378,13 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
     });
 }
 
-/// Install a recurring glib timeout that drains the stdlib pump + microtasks, invokes
-/// the JS callback, and (with `geisterhand`) ticks the geisterhand pump. Must run on
-/// the GTK main thread after the GLib MainContext is active.
+/// Install a recurring glib timeout that drains the stdlib pump + microtasks and invokes
+/// the JS callback. Must run on the GTK main thread after the GLib MainContext is active.
 fn install_timer(interval_ms: f64, callback: Callback) {
     let ms = interval_ms as u64;
     glib::timeout_add_local(std::time::Duration::from_millis(ms), move || {
         perry_ui::js::pump();
         callback.run();
-        perry_ui::geisterhand::pump();
         glib::ControlFlow::Continue
     });
 }

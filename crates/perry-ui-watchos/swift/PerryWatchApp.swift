@@ -17,21 +17,8 @@ import WatchKit
 @_silgen_name("perry_watchos_dispatch_background_task")
 func perry_watchos_dispatch_background_task(_ id: UnsafePointer<CChar>)
 
-// Timer ticks — drive setTimeout/setInterval from the JS runtime. Without
-// these the TS event loop never advances on watchOS (there is no
-// CADisplayLink here; the render Timer below is the only recurring host
-// callback).
-@_silgen_name("js_callback_timer_tick") func js_callback_timer_tick() -> Int32
-@_silgen_name("js_interval_timer_tick") func js_interval_timer_tick() -> Int32
-@_silgen_name("js_promise_run_microtasks") func js_promise_run_microtasks() -> Int32
-@_silgen_name("js_run_stdlib_pump") func js_run_stdlib_pump()
-@_silgen_name("js_loop_settle_once") func js_loop_settle_once()
-@_silgen_name("js_loop_turn_nonblocking") func js_loop_turn_nonblocking()
-// perry-runtime's embedder GC stepper (#6183): spends up to `budgetUs`
-// advancing an ACTIVE budgeted collection in bounded work units; a cheap
-// status probe when no cycle is active (out=nil is allowed).
-@_silgen_name("js_gc_step_us")
-func js_gc_step_us(_ budgetUs: UInt64, _ out: UnsafeMutablePointer<UInt8>?) -> UInt32
+// The event loop of the program never runs under this shell; the timer of PerryBridge turns it.
+@_silgen_name("perry_watchos_pump") func perry_watchos_pump()
 
 // Tree query
 @_silgen_name("perry_watchos_root_node") func perry_watchos_root_node() -> Int64
@@ -121,23 +108,7 @@ class PerryBridge: ObservableObject {
     func start() {
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            // Drive JS runtime timers (setInterval, setTimeout) each frame.
-            _ = js_callback_timer_tick()
-            _ = js_interval_timer_tick()
-            _ = js_promise_run_microtasks()
-            // The generated event loop does not run under this shell, so only
-            // these turns write a fetch, node:net or node:http request and
-            // collect its answer.
-            js_loop_settle_once()
-            js_run_stdlib_pump()
-            js_loop_turn_nonblocking()
-            // #6183 (2026-07-09 GC audit): spend a bounded idle budget on any
-            // active budgeted GC cycle at the pump boundary — the JS stack is
-            // fully unwound here, so this is a precise-root safepoint. A 2 ms
-            // slice per frame drains collection debt incrementally instead of
-            // letting an alloc-point collection land unbounded on this (main)
-            // thread mid-interaction.
-            _ = js_gc_step_us(2_000, nil)
+            perry_watchos_pump()
             let v = perry_watchos_tree_version()
             if v != self.version {
                 self.version = v
