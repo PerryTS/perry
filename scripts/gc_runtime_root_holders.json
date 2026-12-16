@@ -1279,12 +1279,6 @@
       "why": "MPRIS channel endpoint transports the private native Command enum (playback operations and scalar handles); no JavaScript value crosses it."
     },
     {
-      "file": "crates/perry-ui-gtk4/src/widgets/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
-    },
-    {
       "file": "crates/perry-ui-gtk4/src/widgets/mod.rs",
       "name": "BORDER_STATE",
       "verdict": "not_a_gc_pointer",
@@ -1403,12 +1397,6 @@
       "name": "BUTTON_CONTENT",
       "verdict": "not_a_gc_pointer",
       "why": "Button presentation cache stores Rust text/icon paths and a numeric position enum; callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/map_view.rs",

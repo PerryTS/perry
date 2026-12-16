@@ -525,13 +525,6 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
                 dpi(240)
             }
         }
-        WidgetKind::Chart => {
-            if vertical {
-                dpi(200)
-            } else {
-                dpi(240)
-            }
-        }
         WidgetKind::TextArea => {
             if vertical {
                 dpi(120)

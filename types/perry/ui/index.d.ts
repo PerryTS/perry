@@ -1100,16 +1100,9 @@ export function datePickerSetDate(widget: Widget, year: number, month: number, d
 export function datePickerGetSelectedDate(widget: Widget): string;
 
 // ---------------------------------------------------------------------------
-// Chart widget (issue #474, v1) — line / bar / pie via CoreGraphics on macOS.
-// `kind` is 0=line, 1=bar, 2=pie. iOS / tvOS / visionOS / watchOS / Android /
-// Windows / GTK4 stub the FFI today (returns 0 on create, no-op on data
-// updates). Apple Charts framework / SwiftUI Charts integration on iOS 16+ is
-// a follow-up.
-//
-// Out of scope v1 (per #474 scope): multi-series line, grouped/stacked bars,
-// donut, area, axis labels, legend, hover/tap tooltips, animated transitions,
-// color theming. The base widget plumbing lands first; richer modes follow
-// once the surface is used in TS apps.
+// Chart widget (issue #474): line, bar or pie.
+// `kind` is 0=line, 1=bar, 2=pie. It draws one series and an optional title. Only Android draws
+// the labels of the points. watchOS has no charts.
 // ---------------------------------------------------------------------------
 
 export function Chart(kind: number, width: number, height: number): Widget;

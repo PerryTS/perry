@@ -1,9 +1,9 @@
 //! The fixed width and height of a widget, and its stretch to the height of its parent.
 
 use super::{get_widget, NativeView};
-use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Sel};
+use objc2::{msg_send, sel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -64,20 +64,26 @@ fn release_from(constraints: &'static std::thread::LocalKey<Constraints>, handle
 /// Pin the top and the bottom of `child` to its superview, so a child of a horizontal stack
 /// fills the height instead of staying in the center.
 pub fn match_parent_height(child: &NativeView) {
-    unsafe {
-        let parent: Option<Retained<NativeView>> = msg_send![child, superview];
-        let Some(parent) = parent else {
-            return;
-        };
-        let child_top: Retained<AnyObject> = msg_send![child, topAnchor];
-        let child_bottom: Retained<AnyObject> = msg_send![child, bottomAnchor];
-        let parent_top: Retained<AnyObject> = msg_send![&*parent, topAnchor];
-        let parent_bottom: Retained<AnyObject> = msg_send![&*parent, bottomAnchor];
-        let constraints: [Retained<AnyObject>; 2] = [
-            msg_send![&*child_top, constraintEqualToAnchor: &*parent_top],
-            msg_send![&*child_bottom, constraintEqualToAnchor: &*parent_bottom],
-        ];
-        for constraint in constraints {
+    let parent: Option<Retained<NativeView>> = unsafe { msg_send![child, superview] };
+    if let Some(parent) = parent {
+        pin(child, &parent, [sel!(topAnchor), sel!(bottomAnchor)]);
+    }
+}
+
+/// Pin the four edges of `child` to `parent`, which already contains it.
+pub fn fill(child: &NativeView, parent: &NativeView) {
+    let _: () = unsafe { msg_send![child, setTranslatesAutoresizingMaskIntoConstraints: false] };
+    pin(child, parent, [sel!(topAnchor), sel!(bottomAnchor)]);
+    pin(child, parent, [sel!(leadingAnchor), sel!(trailingAnchor)]);
+}
+
+fn pin(child: &NativeView, parent: &NativeView, anchors: [Sel; 2]) {
+    for anchor in anchors {
+        unsafe {
+            let of_child: Retained<AnyObject> = msg_send![child, performSelector: anchor];
+            let of_parent: Retained<AnyObject> = msg_send![parent, performSelector: anchor];
+            let constraint: Retained<AnyObject> =
+                msg_send![&*of_child, constraintEqualToAnchor: &*of_parent];
             let _: () = msg_send![&*constraint, setActive: true];
         }
     }

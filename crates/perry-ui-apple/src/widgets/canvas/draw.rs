@@ -113,8 +113,14 @@ pub(super) unsafe fn draw(ctx: *mut c_void, commands: &[DrawCommand], size: CGSi
                 CGContextStrokeRect(ctx, rect(*area));
             }
             DrawCommand::ClearRect(area) => CGContextClearRect(ctx, rect(*area)),
-            DrawCommand::FillText { text, x, y } => {
-                text::draw(text, &state.font, state.fill, CGPoint::new(*x, *y))
+            DrawCommand::FillText {
+                text,
+                x,
+                y,
+                centered,
+            } => {
+                let origin = CGPoint::new(*x, *y);
+                text::draw(text, &state.font, state.fill, origin, *centered)
             }
             DrawCommand::DrawImage {
                 image,
