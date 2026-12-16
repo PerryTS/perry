@@ -9557,8 +9557,13 @@ native	node:v8.default.promiseHooks	__defineSetter__	Object.prototype.__defineSe
 native	node:v8.default.promiseHooks	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:v8.default.promiseHooks	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.default.promiseHooks	constructor	Object
+native	node:v8.default.promiseHooks	createHook	node:v8.promiseHooks.createHook
 native	node:v8.default.promiseHooks	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.default.promiseHooks	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.default.promiseHooks	onAfter	node:v8.promiseHooks.onAfter
+native	node:v8.default.promiseHooks	onBefore	node:v8.promiseHooks.onBefore
+native	node:v8.default.promiseHooks	onInit	node:v8.promiseHooks.onInit
+native	node:v8.default.promiseHooks	onSettled	node:v8.promiseHooks.onSettled
 native	node:v8.default.promiseHooks	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:v8.default.promiseHooks	toLocaleString	Object.prototype.toLocaleString
 native	node:v8.default.promiseHooks	toString	Object.prototype.toString
@@ -9579,8 +9584,13 @@ native	node:v8.promiseHooks	__defineSetter__	Object.prototype.__defineSetter__
 native	node:v8.promiseHooks	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:v8.promiseHooks	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.promiseHooks	constructor	Object
+native	node:v8.promiseHooks	createHook	node:v8.promiseHooks.createHook
 native	node:v8.promiseHooks	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.promiseHooks	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.promiseHooks	onAfter	node:v8.promiseHooks.onAfter
+native	node:v8.promiseHooks	onBefore	node:v8.promiseHooks.onBefore
+native	node:v8.promiseHooks	onInit	node:v8.promiseHooks.onInit
+native	node:v8.promiseHooks	onSettled	node:v8.promiseHooks.onSettled
 native	node:v8.promiseHooks	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:v8.promiseHooks	toLocaleString	Object.prototype.toLocaleString
 native	node:v8.promiseHooks	toString	Object.prototype.toString
@@ -12898,6 +12908,16 @@ ns	node:v8.getHeapStatistics	length
 ns	node:v8.getHeapStatistics	name
 ns	node:v8.isStringOneByteRepresentation	length
 ns	node:v8.isStringOneByteRepresentation	name
+ns	node:v8.promiseHooks.createHook	length
+ns	node:v8.promiseHooks.createHook	name
+ns	node:v8.promiseHooks.onAfter	length
+ns	node:v8.promiseHooks.onAfter	name
+ns	node:v8.promiseHooks.onBefore	length
+ns	node:v8.promiseHooks.onBefore	name
+ns	node:v8.promiseHooks.onInit	length
+ns	node:v8.promiseHooks.onInit	name
+ns	node:v8.promiseHooks.onSettled	length
+ns	node:v8.promiseHooks.onSettled	name
 ns	node:v8.queryObjects	length
 ns	node:v8.queryObjects	name
 ns	node:v8.serialize	length
