@@ -19,12 +19,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 #[derive(Clone)]
 struct NavItem {
@@ -39,7 +34,6 @@ struct NavEntry {
     handle: i64,
     items: Vec<NavItem>,
     selected: i64,
-    on_select: f64,
     /// Issue #706 — packed COLORREF (0x00BBGGRR) for the active tab.
     /// Windows standard BUTTON controls do NOT honor `WM_CTLCOLORBTN`
     /// text color (the visual style draws them with system colors), so
@@ -57,14 +51,6 @@ thread_local! {
     /// Map per-item button control_id → (parent_handle, item_index) for
     /// `handle_command` to route back to the right callback.
     static ITEM_LOOKUP: RefCell<HashMap<u16, (i64, i64)>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_windows_bottom_nav_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    NAVS.with(|navs| {
-        for nav in navs.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut nav.on_select);
-        }
-    });
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -100,12 +86,12 @@ pub fn create(on_select: f64) -> i64 {
                     handle,
                     items: Vec::new(),
                     selected: -1,
-                    on_select,
                     selected_tint: None,
                     unselected_tint: None,
                 },
             );
         });
+        action::set(handle, on_select);
         // Its buttons aren't registered widgets, so the stack layout
         // would measure the bar as empty (0 tall) or stretch it to fill
         // the window: give it a tab bar's height.
@@ -250,17 +236,7 @@ pub fn set_selected(handle: i64, index: i64) {
 /// A click on item `index`: mark it, then call `on_select(index)`.
 fn select_and_notify(handle: i64, index: i64) {
     set_selected(handle, index);
-    let on_select = NAVS.with(|n| n.borrow().get(&handle).map(|e| e.on_select).unwrap_or(0.0));
-    if on_select == 0.0 {
-        return;
-    }
-    let closure_ptr = unsafe { js_nanbox_get_pointer(on_select) } as *const u8;
-    if closure_ptr.is_null() {
-        return;
-    }
-    unsafe {
-        js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, index as f64);
-    }
+    action::call(handle, || index as f64);
 }
 
 fn pack_rgb(r: f64, g: f64, b: f64) -> u32 {

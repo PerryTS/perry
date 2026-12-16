@@ -1,19 +1,12 @@
 //! Tree view: a `SysTreeView32` filled from `perry_ui::tree`. The `lParam` of an item is its node.
 
 use crate::wide::to_wide;
-use perry_ui::callback::Callback;
 use perry_ui::{js, tree};
-use std::cell::RefCell;
-use std::collections::HashMap;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-thread_local! {
-    static CALLBACKS: RefCell<HashMap<i64, Callback>> = RefCell::new(HashMap::new());
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 // CommCtrl.h
 const TV_FIRST: u32 = 0x1100;
@@ -124,8 +117,7 @@ pub fn create(root: i64, on_select: f64) -> i64 {
             return register_widget(HWND(std::ptr::null_mut()), WidgetKind::TreeView, control_id);
         };
         let handle = register_widget(hwnd, WidgetKind::TreeView, control_id);
-        let on_select = Callback::new(on_select);
-        CALLBACKS.with_borrow_mut(|callbacks| callbacks.insert(handle, on_select));
+        action::set(handle, on_select);
         let root = insert(hwnd, TVI_ROOT, root);
         set_open(hwnd, root, TVE_EXPAND);
         handle
@@ -214,9 +206,8 @@ pub fn get_selected_id(handle: i64) -> f64 {
 
 /// The window that gets `WM_NOTIFY` calls it for `TVN_SELCHANGEDW`.
 pub fn handle_selection_change(handle: i64) {
-    let on_select = CALLBACKS.with_borrow(|callbacks| callbacks.get(&handle).cloned());
     let id = super::get_hwnd(handle).and_then(|hwnd| unsafe { selected_id(hwnd) });
-    if let (Some(on_select), Some(id)) = (on_select, id) {
-        on_select.call(|| js::string(&id));
+    if let Some(id) = id {
+        action::call(handle, || js::string(&id));
     }
 }

@@ -2,19 +2,12 @@
 
 use crate::wide::to_wide;
 use perry_ui::geisterhand::{self, Event, Widget};
-use std::cell::RefCell;
-use std::collections::HashMap;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -23,17 +16,12 @@ const CB_ADDSTRING: u32 = 0x0143;
 const CB_SETCURSEL: u32 = 0x014E;
 const CB_GETCURSEL: u32 = 0x0147;
 
-thread_local! {
-    static PICKER_CALLBACKS: RefCell<HashMap<i64, *const u8>> = RefCell::new(HashMap::new());
-}
-
 /// Create a Picker (combo box). Returns widget handle.
 /// label_ptr is currently unused (Win32 combobox has no built-in label).
 /// on_change is a NaN-boxed closure called with the selected index on CBN_SELCHANGE.
 /// style is reserved for future use (e.g., CBS_DROPDOWN vs CBS_DROPDOWNLIST).
 pub fn create(label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
     let _label = unsafe { str_from_header(label_ptr) };
-    let callback_ptr = unsafe { js_nanbox_get_pointer(on_change) } as *const u8;
     let control_id = alloc_control_id();
 
     let class_name = to_wide("COMBOBOX");
@@ -69,9 +57,7 @@ pub fn create(label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
         const CB_SETMINVISIBLE: u32 = 0x1701;
         SendMessageW(hwnd, CB_SETMINVISIBLE, Some(WPARAM(10)), Some(LPARAM(0)));
         let handle = register_widget(hwnd, WidgetKind::Picker, control_id);
-        PICKER_CALLBACKS.with(|cb| {
-            cb.borrow_mut().insert(handle, callback_ptr);
-        });
+        action::set(handle, on_change);
 
         geisterhand::register(
             handle,
@@ -127,12 +113,5 @@ pub fn get_selected(handle: i64) -> i64 {
 
 /// Handle CBN_SELCHANGE notification (notify_code == 1) from WM_COMMAND.
 pub fn handle_selchange(handle: i64) {
-    let index = get_selected(handle);
-
-    // Copy the callback out first: it may rebuild the screen and create
-    // pickers, which borrows PICKER_CALLBACKS mutably.
-    let ptr = PICKER_CALLBACKS.with(|cb| cb.borrow().get(&handle).copied());
-    if let Some(ptr) = ptr {
-        unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, index as f64) };
-    }
+    action::call(handle, || get_selected(handle) as f64);
 }

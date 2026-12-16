@@ -1,6 +1,7 @@
 //! Widget registry — Vec<WidgetEntry> with 1-based handles.
 //! Each widget has an HWND (on Windows), a kind, children list, and layout info.
 
+mod action;
 pub mod ad_banner;
 pub mod attributed_text;
 pub mod bloomview;
@@ -42,7 +43,7 @@ pub mod vstack;
 pub mod webview;
 pub mod zstack;
 
-use crate::wide::to_wide;
+use crate::wide::{to_wide, window_text};
 use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -419,12 +420,7 @@ pub(crate) fn read_value(handle: i64) -> Option<String> {
         WidgetKind::Text
         | WidgetKind::TextField
         | WidgetKind::SecureField
-        | WidgetKind::TextArea => unsafe {
-            let len = GetWindowTextLengthW(hwnd);
-            let mut text = vec![0u16; (len + 1) as usize];
-            let copied = GetWindowTextW(hwnd, &mut text);
-            Some(String::from_utf16_lossy(&text[..copied.max(0) as usize]))
-        },
+        | WidgetKind::TextArea => Some(window_text(hwnd)),
         WidgetKind::Slider => slider::get_value(handle).map(|value| value.to_string()),
         WidgetKind::Toggle | WidgetKind::Button => {
             const BM_GETCHECK: u32 = 0x00F0;

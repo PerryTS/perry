@@ -13,13 +13,9 @@
 //! API (`set_index`) + the visual feedback (real image render) match
 //! the macOS shape one-for-one.
 
+use super::action;
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 #[derive(Clone)]
 struct ImageEntry {
@@ -31,19 +27,10 @@ struct GalleryEntry {
     handle: i64,
     images: Vec<ImageEntry>,
     index: i64,
-    on_index_change: f64,
 }
 
 thread_local! {
     static GALLERIES: RefCell<HashMap<i64, GalleryEntry>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_windows_image_gallery_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    GALLERIES.with(|galleries| {
-        for gallery in galleries.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut gallery.on_index_change);
-        }
-    });
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -62,10 +49,10 @@ pub fn create(on_index_change: f64) -> i64 {
                 handle,
                 images: Vec::new(),
                 index: 0,
-                on_index_change,
             },
         );
     });
+    action::set(handle, on_index_change);
     handle
 }
 
@@ -107,7 +94,7 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
 }
 
 pub fn set_index(handle: i64, index: i64) {
-    let on_change = GALLERIES.with(|g| {
+    let changed = GALLERIES.with(|g| {
         let mut galleries = g.borrow_mut();
         if let Some(gal) = galleries.get_mut(&handle) {
             let max = gal.images.len() as i64;
@@ -116,20 +103,13 @@ pub fn set_index(handle: i64, index: i64) {
                 return None;
             }
             gal.index = new_idx;
-            Some((gal.on_index_change, new_idx))
+            Some(new_idx)
         } else {
             None
         }
     });
     refresh_image(handle);
-    if let Some((closure, idx)) = on_change {
-        if closure != 0.0 {
-            let closure_ptr = unsafe { js_nanbox_get_pointer(closure) } as *const u8;
-            if !closure_ptr.is_null() {
-                unsafe {
-                    js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, idx as f64);
-                }
-            }
-        }
+    if let Some(index) = changed {
+        action::call(handle, || index as f64);
     }
 }

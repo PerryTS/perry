@@ -10,29 +10,15 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 struct SliderInfo {
     min: f64,
     max: f64,
-    callback_ptr: *const u8,
 }
 
 thread_local! {
     static SLIDER_INFO: RefCell<HashMap<i64, SliderInfo>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_windows_slider_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    SLIDER_INFO.with(|sliders| {
-        for slider in sliders.borrow_mut().values_mut() {
-            visitor.visit_raw_const_ptr_slot(&mut slider.callback_ptr);
-        }
-    });
 }
 
 /// TBM_GETPOS is not exported by the windows crate 0.58 — define it manually.
@@ -55,7 +41,6 @@ fn pos_to_value(pos: i32, min: f64, max: f64) -> f64 {
 
 /// Create a Slider. Returns widget handle.
 pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
-    let callback_ptr = unsafe { js_nanbox_get_pointer(on_change) } as *const u8;
     let control_id = alloc_control_id();
 
     let window_text = to_wide("");
@@ -99,15 +84,9 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
 
         let handle = register_widget(hwnd, WidgetKind::Slider, control_id);
         SLIDER_INFO.with(|info| {
-            info.borrow_mut().insert(
-                handle,
-                SliderInfo {
-                    min,
-                    max,
-                    callback_ptr,
-                },
-            );
+            info.borrow_mut().insert(handle, SliderInfo { min, max });
         });
+        action::set(handle, on_change);
 
         geisterhand::register(
             handle,
@@ -136,19 +115,8 @@ pub fn get_value(handle: i64) -> Option<f64> {
 
 /// Handle WM_HSCROLL from trackbar — read position and call callback.
 pub fn handle_scroll(handle: i64) {
-    if let Some(hwnd) = super::get_hwnd(handle) {
-        let pos =
-            unsafe { SendMessageW(hwnd, TBM_GETPOS, Some(WPARAM(0)), Some(LPARAM(0))).0 as i32 };
-
-        // Outside the borrow: the callback may create sliders or set values.
-        let call = SLIDER_INFO.with(|info| {
-            info.borrow()
-                .get(&handle)
-                .map(|si| (si.callback_ptr, pos_to_value(pos, si.min, si.max)))
-        });
-        if let Some((ptr, value)) = call {
-            unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, value) };
-        }
+    if let Some(value) = get_value(handle) {
+        action::call(handle, || value);
     }
 }
 
