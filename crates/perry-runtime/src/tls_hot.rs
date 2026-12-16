@@ -2101,6 +2101,6 @@ pub(crate) fn claims_in_order(from: u32) -> Vec<(Vec<u8>, u32)> {
         .filter(|&(_, &i)| i >= from)
         .map(|(k, &i)| (k.clone(), i))
         .collect();
-    v.sort_by_key(|e| e.1);
+    crate::cold_sort::sort_by_key(&mut v, |e| e.1);
     v
 }
