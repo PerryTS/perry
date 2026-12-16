@@ -45,6 +45,21 @@ fn sees(pf: &ProgramFacts, key: &str, class: &str) {
 }
 
 #[test]
+fn static_string_array_elements_reach_map() {
+    let pf = facts(
+        r#"
+import http from "node:http";
+const methods = http.METHODS;
+console.log(methods.map(method => method.toLowerCase())[0]);
+"#,
+    );
+    for site in sites(&pf, "toLowerCase") {
+        assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
+        assert_ne!(site.receiver_prims & crate::model::prim::STR, 0);
+    }
+}
+
+#[test]
 fn identity_callers_keep_their_own_class() {
     let pf = facts(&format!(
         "{CLASSES}
