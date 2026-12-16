@@ -483,6 +483,79 @@ pub(crate) fn remove_listener(handle: Handle, event: &str, callback: i64) -> f64
     self_value(handle)
 }
 
+/// `res.unpipe(dest)` drops `dest`; `res.unpipe()` drops every destination.
+/// Losing the last destination pauses the message, as Node's `unpipe` does.
+pub(crate) fn unpipe(handle: Handle, dest: Option<f64>) -> f64 {
+    let dest = dest
+        .map(f64::to_bits)
+        .filter(|bits| !matches!(*bits, TAG_UNDEFINED | TAG_NULL));
+    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+        if im.pipes.is_empty() {
+            return;
+        }
+        match dest {
+            Some(bits) => {
+                let Some(index) = im.pipes.iter().position(|d| *d == bits) else {
+                    return;
+                };
+                im.pipes.remove(index);
+            }
+            None => im.pipes.clear(),
+        }
+        if im.pipes.is_empty() {
+            im.read.paused = true;
+        }
+    });
+    self_value(handle)
+}
+
+/// `res.emit(event, ...args)`: call `event`'s listeners with `args`; a
+/// `'data'` emit also writes `args[0]` to every pipe destination, which Node
+/// reaches through the `'data'` listener `pipe` installs. Returns whether any
+/// listener or destination received it.
+pub(crate) unsafe fn emit(handle: Handle, event: &str, args: &[f64]) -> f64 {
+    unsafe {
+        let Some((listeners, pipes)) = get_handle_mut::<IncomingMessageHandle>(handle).map(|im| {
+            let pipes = if event == "data" {
+                im.pipes.clone()
+            } else {
+                Vec::new()
+            };
+            (im.listeners.get(event).cloned().unwrap_or_default(), pipes)
+        }) else {
+            return bool_value(false);
+        };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let listeners = scope.root_addrs(&listeners);
+        let pipes = pipes
+            .iter()
+            .map(|bits| scope.root_nanbox(f64::from_bits(*bits)))
+            .collect::<Vec<_>>();
+        let args = args
+            .iter()
+            .map(|value| scope.root_nanbox(*value))
+            .collect::<Vec<_>>();
+        let mut delivered = false;
+        for callback in listeners {
+            if callback.get() == 0 {
+                continue;
+            }
+            delivered = true;
+            let values = args.iter().map(|arg| arg.get()).collect::<Vec<_>>();
+            let closure = JsClosure::from_raw(callback.get() as *const RawClosureHeader);
+            let _ = closure.call_slice(perry_ffi::JsThis::UNDEFINED, &values);
+        }
+        let chunk = args
+            .first()
+            .map_or(f64::from_bits(TAG_UNDEFINED), |arg| arg.get());
+        for dest in pipes {
+            delivered = true;
+            crate::client_events::forward_pipe_write_value(dest.get(), chunk);
+        }
+        bool_value(delivered)
+    }
+}
+
 /// `res.readable`, `res.readableEnded`, `res.closed`, `res.destroyed`.
 pub(crate) fn state_property(handle: Handle, name: &str) -> f64 {
     let value = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| match name {
