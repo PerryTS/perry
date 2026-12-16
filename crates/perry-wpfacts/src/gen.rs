@@ -493,6 +493,9 @@ pub struct Gen<'a> {
     /// handle-free hash call is read as a member of the `crypto` namespace
     /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
     pub chain_call_sabotage: bool,
+    /// Negative control `nativeexport`: an import of a body-less extern
+    /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
+    pub native_export_sabotage: bool,
     /// Integer intervals are generated (`FactsConfig::no_int_ranges`).
     pub int_ranges: bool,
     /// Array literals record their birth length (`solve::arr_len`;
@@ -1048,6 +1051,7 @@ impl<'a> Gen<'a> {
             export_sources: Default::default(),
             dynimport_sabotage: false,
             chain_call_sabotage: false,
+            native_export_sabotage: false,
             int_ranges: true,
             arr_lengths: true,
             new_array_site: None,

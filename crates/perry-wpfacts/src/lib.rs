@@ -627,6 +627,7 @@ fn generate<'a>(
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
+    g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
     g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
     if let Some(s) = g.m.stop_top.as_mut() {
         for (i, p) in s.paths.iter().enumerate() {

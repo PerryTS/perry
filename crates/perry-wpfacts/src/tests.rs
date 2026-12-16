@@ -2142,6 +2142,7 @@ mod topc;
 mod typeof_call;
 mod typeof_object;
 mod unres_import;
+mod native_export;
 mod url_setter_decls;
 mod util_call_sites;
 mod w10_idx;
