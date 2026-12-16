@@ -26,6 +26,26 @@ fn hide(state: &RefCell<State>) {
     }
 }
 
+/// Show the tooltip once the pointer rested for its delay. One that takes its place meanwhile
+/// waits for its own.
+fn wait(handle: i64, owner: gtk4::Widget, state: &Rc<RefCell<State>>) {
+    let Some(tip) = tooltip::get(handle) else {
+        return;
+    };
+    let waiting = state.clone();
+    let timer = glib::timeout_add_local_once(tip.delay, move || {
+        // The timer is over, so it is not removed.
+        waiting.replace(State::Hidden);
+        if tooltip::get(handle) == Some(tip) {
+            let shown = show(handle, &owner);
+            waiting.replace(shown);
+        } else {
+            wait(handle, owner, &waiting);
+        }
+    });
+    state.replace(State::Waiting(timer));
+}
+
 fn show(handle: i64, owner: &gtk4::Widget) -> State {
     let Some(content) = tooltip::get(handle).and_then(|tip| super::get_widget(tip.content)) else {
         return State::Hidden;
@@ -53,17 +73,9 @@ pub fn watch(handle: i64, first: bool) {
         let state = state.clone();
         move |motion, _, _| {
             hide(&state);
-            let (Some(tip), Some(owner)) = (tooltip::get(handle), motion.widget()) else {
-                return;
-            };
-            let waiting = state.clone();
-            let timer = glib::timeout_add_local_once(tip.delay, move || {
-                // The timer is over, so it is not removed.
-                waiting.replace(State::Hidden);
-                let shown = show(handle, &owner);
-                waiting.replace(shown);
-            });
-            state.replace(State::Waiting(timer));
+            if let Some(owner) = motion.widget() {
+                wait(handle, owner, &state);
+            }
         }
     });
     motion.connect_leave(move |_| hide(&state));

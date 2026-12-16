@@ -7,9 +7,9 @@ use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass};
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObject;
-use perry_ui::tooltip::{self, Rect};
+use perry_ui::tooltip::{self, Rect, Tooltip};
 use perry_ui_apple::widgets::keep_alive;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::widgets::get_widget;
 
@@ -26,6 +26,8 @@ impl Drop for Panel {
 
 struct Hover {
     widget: i64,
+    /// The tooltip whose delay runs.
+    waiting: Cell<Option<Tooltip>>,
     panel: RefCell<Option<Panel>>,
 }
 
@@ -39,16 +41,7 @@ define_class!(
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &AnyObject) {
             self.hide();
-            if let Some(tip) = tooltip::get(self.ivars().widget) {
-                let _: () = unsafe {
-                    msg_send![
-                        self,
-                        performSelector: sel!(show),
-                        withObject: std::ptr::null::<AnyObject>(),
-                        afterDelay: tip.delay.as_secs_f64()
-                    ]
-                };
-            }
+            self.wait();
         }
 
         #[unsafe(method(mouseExited:))]
@@ -58,7 +51,13 @@ define_class!(
 
         #[unsafe(method(show))]
         fn show(&self) {
-            *self.ivars().panel.borrow_mut() = present(self.ivars().widget);
+            let hover = self.ivars();
+            if tooltip::get(hover.widget) == hover.waiting.get() {
+                *hover.panel.borrow_mut() = present(hover.widget);
+            } else {
+                // Another tooltip took its place, and waits for its own delay.
+                self.wait();
+            }
         }
     }
 );
@@ -67,9 +66,25 @@ impl RichTooltip {
     fn new(widget: i64) -> Retained<Self> {
         let this = Self::alloc().set_ivars(Hover {
             widget,
+            waiting: Cell::new(None),
             panel: RefCell::new(None),
         });
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn wait(&self) {
+        let tip = tooltip::get(self.ivars().widget);
+        self.ivars().waiting.set(tip);
+        if let Some(tip) = tip {
+            let _: () = unsafe {
+                msg_send![
+                    self,
+                    performSelector: sel!(show),
+                    withObject: std::ptr::null::<AnyObject>(),
+                    afterDelay: tip.delay.as_secs_f64()
+                ]
+            };
+        }
     }
 
     /// End the wait, or take the panel away.

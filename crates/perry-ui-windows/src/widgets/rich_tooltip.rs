@@ -66,8 +66,7 @@ unsafe extern "system" fn follow_pointer(
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_HOVER | TME_LEAVE,
                     hwndTrack: hwnd,
-                    // The largest value asks for the default of the system.
-                    dwHoverTime: tip.delay.as_millis().min(u32::MAX as u128 - 1) as u32,
+                    dwHoverTime: tip.delay.as_millis() as u32,
                 };
                 let _ = TrackMouseEvent(&mut track);
             }
@@ -92,11 +91,14 @@ fn rect(r: RECT) -> Rect {
 }
 
 fn show(widget: i64, trigger: HWND) {
+    let content = tooltip::get(widget).and_then(|tip| super::get_hwnd(tip.content));
     // The pointer can rest again without leaving first.
-    if SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|tip| tip.widget == widget)) {
+    let same = |tip: &Shown| tip.widget == widget && Some(tip.content) == content;
+    if SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(same)) {
         return;
     }
-    let Some(content) = tooltip::get(widget).and_then(|tip| super::get_hwnd(tip.content)) else {
+    drop(SHOWN.take());
+    let Some(content) = content else {
         return;
     };
     unsafe {

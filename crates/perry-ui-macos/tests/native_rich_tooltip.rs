@@ -90,7 +90,11 @@ fn main() {
     }
 
     pointer(true);
+    tooltip::set(widget, contents[0], 300.0);
     wait(0.2);
+    assert!(panels().is_empty(), "the new tooltip has its own delay");
+    wait(0.3);
+    assert_eq!(panels().len(), 1);
     tooltip::set(widget, 0, 50.0);
     pointer(true);
     wait(0.2);

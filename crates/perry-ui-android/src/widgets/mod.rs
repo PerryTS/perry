@@ -125,6 +125,7 @@ fn release_widget(handle: i64) {
     let released = WIDGETS.lock().unwrap().remove(handle);
     if released.is_some() {
         toggle::forget(handle);
+        perry_ui::widget::release(handle);
     }
 }
 
