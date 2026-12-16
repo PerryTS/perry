@@ -609,8 +609,8 @@ pub(crate) fn store_alloc(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHea
 }
 
 /// A zeroed typed-array cell that is a private workspace of the runtime and
-/// is never handed to JavaScript: the two index cells of a comparator sort of
-/// more than 64 elements (`array::sort`, the only module that can build the
+/// is never handed to JavaScript: the two buffers of a comparator sort of more
+/// than 64 elements (`array::sort`, the only module that can build the
 /// [`ScratchWorkspace`](crate::array::ScratchWorkspace) it takes). It is no
 /// birth of a value, so it is the one entry that does not test the family
 /// claim: any program sorts.
