@@ -1327,12 +1327,6 @@
       "why": "The table owns OS-provided notification completion blocks with integer arguments, not JavaScript closures."
     },
     {
-      "file": "crates/perry-ui-apple/src/uikit/picker.rs",
-      "name": "PICKER_SELECTED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Picker selection cache stores only numeric widget handles and selected row indices."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/scrollview.rs",
       "name": "SCROLL_MUTATION_GATE",
       "verdict": "not_a_gc_pointer",

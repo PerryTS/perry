@@ -58,15 +58,6 @@ pub extern "C" fn perry_ui_widget_set_overlay_frame(handle: i64, x: f64, y: f64,
     widgets::set_overlay_frame(handle, x, y, w, h);
 }
 
-/// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
-/// headers (ad unit id + size key). On macOS this is a layout-only
-/// placeholder — Google Mobile Ads ships no macOS SDK — sized to match
-/// the real banner slot on iOS/Android. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i64 {
-    widgets::adbanner::create(unit_id_ptr as *const u8, size_ptr as *const u8)
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_letter_spacing(handle: i64, points: f64) {
     widgets::text::set_letter_spacing(handle, points);

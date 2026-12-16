@@ -1,7 +1,5 @@
-pub mod adbanner;
 pub mod alert;
 pub mod attributed_text;
-pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
 pub mod combobox;
@@ -47,6 +45,8 @@ pub use perry_ui_apple::widgets::{
 };
 use perry_ui_apple::widgets::{layer, size};
 
+#[cfg(test)]
+mod host_view_tests;
 #[cfg(test)]
 mod lifetime_tests;
 #[cfg(test)]
@@ -225,10 +225,7 @@ pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
     let Some(view) = accessibility::target(handle) else {
         return;
     };
-    let label = objc2_foundation::NSString::from_str(&text);
-    unsafe {
-        let _: () = objc2::msg_send![&*view, setAccessibilityLabel: &*label];
-    }
+    perry_ui_apple::widgets::accessibility::set_label(&view, &text);
 }
 
 /// Set the hidden state of a widget.
