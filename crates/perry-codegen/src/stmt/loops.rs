@@ -9,6 +9,7 @@
 mod accumulator_scope;
 pub(crate) mod bounded_poll;
 mod bulk_idioms;
+mod clone_body;
 mod counter_bound;
 mod for_loop;
 mod i32_counter;
@@ -32,6 +33,10 @@ use accumulator_scope::{emit_packed_numeric_accumulator_admission, PackedAccumul
 use bulk_idioms::{
     lower_numeric_bulk_fill_loop, lower_numeric_range_add_loop, lower_strided_tagged_fill_loop,
     match_numeric_bulk_fill_loop, match_numeric_range_add_loop, match_strided_tagged_fill_loop,
+};
+pub(super) use clone_body::{
+    begin_straight_copy, enter_only_if_leaf, statements_are_proven, trace_unproven_region,
+    CloneScope,
 };
 use counter_bound::dynamic_bound_private_counter_is_safe;
 pub(crate) use counter_bound::emit_js_value_is_number;
