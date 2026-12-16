@@ -545,7 +545,7 @@ impl ShapeRecord {
             | (u32::from(facts) << ENUM_FACTS_SHIFT);
     }
 
-    const EMPTY: ShapeRecord =
+    pub(super) const EMPTY: ShapeRecord =
         ShapeRecord::from_abi(perry_abi::shape_record::PerryShapeRecordV1::EMPTY);
 
     #[inline]

@@ -813,7 +813,14 @@ fn install_image_seeds(
                     band_adopted = adopted;
                     let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
                     let records = if born {
-                        shapes::birth_seed_records(seeds, entries, &mut born_rows, adopted)
+                        shapes::birth_seed_records(
+                            seeds,
+                            entries,
+                            &mut born_rows,
+                            adopted,
+                            band.filter(|_| adopted)
+                                .and_then(|band| shapes::BandRows::of(band, seeds.len())),
+                        )
                     } else {
                         0
                     };

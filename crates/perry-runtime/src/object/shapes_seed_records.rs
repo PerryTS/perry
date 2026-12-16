@@ -66,11 +66,73 @@ fn sabotaged(_: SeedRecordSabotage) -> bool {
 /// already the band's (laid out by the driver with the same rules), so birth
 /// only stamps and places the record; a row that cannot be born is then a
 /// broken image (the band already indexes it).
+/// R-ROW-IMAGE: the adopted band's image rows
+/// (`PerryStaticBandV1::rows`): the static rows from `first`, as whole
+/// records, and the seeds (one bit each) whose records they are.
+#[derive(Clone, Copy)]
+pub(crate) struct BandRows<'a> {
+    pub(crate) first: u32,
+    pub(crate) rows: &'a [ShapeRecord],
+    pub(crate) seeds: &'a [u64],
+}
+
+impl BandRows<'static> {
+    /// The image rows of `band`, a program band of `seeds` seeds; `None`
+    /// when the driver wrote none.
+    ///
+    /// # Safety
+    /// `band` is the program's static band.
+    pub(crate) unsafe fn of(
+        band: &'static crate::codegen_abi::PerryStaticBandV1,
+        seeds: usize,
+    ) -> Option<Self> {
+        if band.rows.is_null() || band.row_seeds.is_null() {
+            return None;
+        }
+        // SAFETY: the driver's arrays; a record and its image row are one
+        // layout (`ShapeRecord::from_abi`).
+        Some(BandRows {
+            first: band.row_first,
+            rows: std::slice::from_raw_parts(
+                band.rows.cast::<ShapeRecord>(),
+                band.row_count as usize,
+            ),
+            seeds: std::slice::from_raw_parts(band.row_seeds, seeds.div_ceil(64)),
+        })
+    }
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY` (R-ROW-IMAGE): the copied record of seed
+/// `seed` (`copied`, the slab's) against the record birth stamps for it
+/// (`stamped`); the seed must be one of the image rows' (`seeds`).
+pub(crate) fn image_row_differs(
+    seeds: &[u64],
+    seed: usize,
+    copied: Option<ShapeRecord>,
+    stamped: &ShapeRecord,
+) -> Option<&'static str> {
+    if seeds
+        .get(seed / 64)
+        .is_none_or(|word| word >> (seed % 64) & 1 == 0)
+    {
+        return Some("the seed is not one of the image rows");
+    }
+    match copied {
+        None => Some("no record was copied"),
+        Some(copied) if copied != *stamped => {
+            eprintln!("copied   {copied:?}\nstamped  {stamped:?}");
+            Some("record fields")
+        }
+        Some(_) => None,
+    }
+}
+
 pub(crate) unsafe fn birth_seed_records(
     seeds: &[PerryStaticSeedV1],
     entries: &[PerrySeedImageEntryV2],
     born: &mut [u64],
     adopted: bool,
+    rows: Option<BandRows<'_>>,
 ) -> u32 {
     use crate::codegen_abi::{
         LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED,
@@ -89,6 +151,33 @@ pub(crate) unsafe fn birth_seed_records(
     // proofs below run for it; verify mode runs them on every copied row.
     let copy_row = adopted && !verify;
     let driver_colours = crate::object::layout_probe::driver_colouring().is_some();
+    // R-ROW-IMAGE: under the driver's colouring the adopted band's image rows
+    // ARE these records: one stride pass copies and places them all, and the
+    // loop below runs only in verify mode, as the check of every copied row.
+    let rows = rows.filter(|_| adopted && driver_colours);
+    let mut placed = 0;
+    if let Some(rows) = rows {
+        if verify {
+            if let Some(what) = table.slab().static_rows_refused(rows.first, rows.rows) {
+                eprintln!(
+                    "Perry internal error: an adopted band's image rows cannot be copied: {what}"
+                );
+                ck::broken_seed_image("the adopted band's image rows cannot be copied");
+            }
+        }
+        placed = match table.slab_mut().copy_static_rows(rows.first, rows.rows) {
+            Some(placed) => placed,
+            None => {
+                ck::broken_seed_image("the adopted band's image rows are past the static prefix")
+            }
+        };
+        for (word, image) in born.iter_mut().zip(rows.seeds) {
+            *word |= image;
+        }
+        if !verify {
+            return placed + birth_constfn_rows(seeds, entries, born, &templates, adopted);
+        }
+    }
     // Verify after an adoption: the buckets and families birth would have
     // written, by the computed rules, to diff against the band's.
     let mut expected_facts: Vec<(u64, IdList)> = Vec::new();
@@ -194,7 +283,22 @@ pub(crate) unsafe fn birth_seed_records(
             ),
             "the plain row differs from the derived one"
         );
-        if adopted {
+        if let Some(rows) = rows {
+            // Verify mode: the row was copied above.
+            crate::object::layout_probe::verify_row_colours(&record);
+            if let Some(what) = image_row_differs(
+                rows.seeds,
+                i,
+                table.slab().record_ptr(id).map(|copied| *copied),
+                &record,
+            ) {
+                eprintln!(
+                    "Perry internal error: an adopted band's image row differs from the stamped record: {what} (word {:#x})",
+                    word.0
+                );
+                ck::broken_seed_image("an adopted band's image row differs");
+            }
+        } else if adopted {
             if verify {
                 crate::object::layout_probe::verify_row_colours(&record);
                 if let Some(what) = table.slab_mut().static_copy_refused(id, word, &record) {
@@ -265,6 +369,10 @@ pub(crate) unsafe fn birth_seed_records(
             eprintln!("Perry internal error: the adopted static band differs from the computed records: {what}");
             ck::broken_seed_image("the adopted band's facts or families differ");
         }
+    }
+    if rows.is_some() && count != placed {
+        eprintln!("Perry internal error: {placed} image rows copied, {count} banded seeds");
+        ck::broken_seed_image("an adopted band's image row is no banded seed's");
     }
     if adopted && verify {
         COPIED_VERIFIED.set(COPIED_VERIFIED.get() + count);
@@ -901,6 +1009,11 @@ mod tests {
                     let stamped = ShapeRecord::plain_seed_list_templates()[usize::from(n <= live)]
                         .with_plain_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
                     assert_eq!(stamped, born, "plain row n={n} live={live} rep={rep:#x}");
+                    // R-ROW-IMAGE: the driver's image row is the stamped record.
+                    let image = ShapeRecord::from_abi(perry_abi::shape_record::plain_seed_row(
+                        list, n, live, rep, node, id, word, [0; 2], [0; 2],
+                    ));
+                    assert_eq!(image, stamped, "image row n={n} live={live} rep={rep:#x}");
                     let mut fresh =
                         ShapeRecord::new(list, n, live, 0, ShapeObjectKind::Ordinary, 0)
                             .with_proto_id(PROTO_ID_DEFAULT)
@@ -935,5 +1048,40 @@ mod tests {
             }
         }
         assert!(checked >= 200, "{checked}");
+    }
+
+    /// R-ROW-IMAGE: the driver's templates are the runtime's, field by field.
+    #[test]
+    fn the_image_row_templates_are_the_plain_seed_templates() {
+        assert_eq!(
+            perry_abi::shape_record::PLAIN_SEED_ROW_TEMPLATES.map(ShapeRecord::from_abi),
+            ShapeRecord::plain_seed_list_templates()
+        );
+    }
+
+    /// R-ROW-IMAGE verify: a copied image row equal to the stamped record
+    /// passes. Twin: the driver writing one inline slot more (live + 1)
+    /// trips, as does a seed the image rows do not name.
+    #[test]
+    fn an_image_row_with_a_wrong_live_count_differs_from_the_stamped_record() {
+        let word = LayoutWord(crate::object::static_shapes::fixtures::fixture_word(0x3b0));
+        let id = ShapeId(word.0.wrapping_add(0x10000));
+        let image = |live| {
+            ShapeRecord::from_abi(perry_abi::shape_record::plain_seed_row(
+                0x1000, 2, live, 0, 5, id, word, [0; 2], [0; 2],
+            ))
+        };
+        let stamped = ShapeRecord::plain_seed_list_templates()[1]
+            .with_plain_row(0x1000, 2, 2, 0, 5, id, word, [0; 2], [0; 2]);
+        assert_eq!(image_row_differs(&[1], 0, Some(image(2)), &stamped), None);
+        assert_eq!(
+            image_row_differs(&[1], 0, Some(image(3)), &stamped),
+            Some("record fields"),
+            "the twin must go red"
+        );
+        assert_eq!(
+            image_row_differs(&[0], 0, Some(image(2)), &stamped),
+            Some("the seed is not one of the image rows")
+        );
     }
 }

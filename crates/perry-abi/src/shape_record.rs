@@ -166,3 +166,71 @@ impl PerryShapeRecordV1 {
         layout_word: LayoutWord(0),
     };
 }
+
+/// R-ROW-IMAGE: `keys_node_and_element_kind` holds the record's key-list
+/// node plus one from this bit up (bits 8-31); the low byte is the key-prefix
+/// facts. The runtime's `set_keys_node` packs with this shift.
+pub const RECORD_KEYS_NODE_SHIFT: u32 = 8;
+
+/// R-ROW-IMAGE: the records every banded plain seed's row is stamped from,
+/// indexed by whether every key has its inline slot (`count <= live`): an
+/// `Ordinary` external carrier, generation 0, no hole, the default prototype,
+/// summary 0, no special lane, with the key-list facts of a plain non-empty
+/// image list derived. These are the runtime's
+/// `ShapeRecord::plain_seed_list_templates()` (its field rules), asserted
+/// equal by its unit test; verify mode compares every image row with the
+/// record the runtime stamps.
+pub const PLAIN_SEED_ROW_TEMPLATES: [PerryShapeRecordV1; 2] = [
+    PerryShapeRecordV1 {
+        flags_and_kind: PLAIN_SEED_FLAGS_AND_KIND,
+        keys_node_and_element_kind: PLAIN_SEED_KEY_FACTS[0],
+        family_and_enum: PLAIN_SEED_FAMILY_AND_ENUM[0],
+        proto_id: crate::facts::PROTO_ID_DEFAULT,
+        ..PerryShapeRecordV1::EMPTY
+    },
+    PerryShapeRecordV1 {
+        flags_and_kind: PLAIN_SEED_FLAGS_AND_KIND,
+        keys_node_and_element_kind: PLAIN_SEED_KEY_FACTS[1],
+        family_and_enum: PLAIN_SEED_FAMILY_AND_ENUM[1],
+        proto_id: crate::facts::PROTO_ID_DEFAULT,
+        ..PerryShapeRecordV1::EMPTY
+    },
+];
+/// The plain seed templates' flag word: present, facts-indexed, external
+/// carrier, kind `Ordinary`, summary 0.
+const PLAIN_SEED_FLAGS_AND_KIND: u32 = 0x83;
+/// Their key-prefix facts byte (element kind, enumeration bits, symbol and
+/// function-method absence), by `count <= live`.
+const PLAIN_SEED_KEY_FACTS: [u32; 2] = [0x88, 0x88];
+/// Their ENUM facts byte (top 8 bits; `EF_SLOTS` only when `count <= live`).
+const PLAIN_SEED_FAMILY_AND_ENUM: [u32; 2] = [0x0780_0000, 0x0F80_0000];
+
+/// R-ROW-IMAGE: one banded plain seed's record, as the runtime stamps it
+/// (`ShapeRecord::with_plain_row`): its image list `keys` on band node
+/// `node`, `count` keys, `live` inline slots, `rep`, its static identity and
+/// word, and its colour masks.
+#[allow(clippy::too_many_arguments)]
+pub const fn plain_seed_row(
+    keys: u64,
+    count: u32,
+    live: u32,
+    rep: u64,
+    node: u32,
+    id: ShapeId,
+    word: LayoutWord,
+    colour_mask: [u64; 2],
+    colour_store_mask: [u64; 2],
+) -> PerryShapeRecordV1 {
+    let mut row = PLAIN_SEED_ROW_TEMPLATES[(count <= live) as usize];
+    row.keys = keys;
+    row.logical_key_count = count;
+    row.live_inline_slot_count = live;
+    row.rep = rep;
+    row.keys_node_and_element_kind |= (node + 1) << RECORD_KEYS_NODE_SHIFT;
+    row.shape_id = id;
+    row.layout_word = word;
+    row.position_bound = if count < live { count } else { live };
+    row.colour_mask = colour_mask;
+    row.colour_store_mask = colour_store_mask;
+    row
+}

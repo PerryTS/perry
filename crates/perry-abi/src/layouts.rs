@@ -749,7 +749,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 5;
+pub const STATIC_BAND_ABI: u64 = 6;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -848,6 +848,18 @@ pub struct PerryStaticBandV1 {
     /// ([`crate::builtin_records::builtin_keyed_facts`]); `[0, 0]` when it
     /// buckets them keyless and the runtime re-keys them.
     pub family_nodes: [u32; 2],
+    /// R-ROW-IMAGE: the static rows `row_first..row_first + row_count` as
+    /// whole records (`crate::shape_record::PerryShapeRecordV1`, the
+    /// runtime's record layout), present exactly at the banded plain seeds'
+    /// rows (zero elsewhere): the primary that adopted the band copies them
+    /// instead of stamping each seed's record. Null on a target whose records
+    /// the driver does not write (32-bit pointers).
+    pub row_first: u32,
+    pub row_count: u32,
+    pub rows: *const crate::shape_record::PerryShapeRecordV1,
+    /// One bit per seed of the program's table (`seeds.div_ceil(64)` words):
+    /// the seeds whose records `rows` holds.
+    pub row_seeds: *const u64,
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
@@ -1001,6 +1013,10 @@ impl PerryStaticBandV1 {
         complete: 0,
         builtins: 0,
         family_nodes: [0, 0],
+        row_first: 0,
+        row_count: 0,
+        rows: core::ptr::null(),
+        row_seeds: core::ptr::null(),
     };
 
     /// # Safety
