@@ -68,6 +68,10 @@ pub fn listen(widget: i64, event: Event, callback: f64) -> bool {
     })
 }
 
+pub(crate) fn release(widget: i64) {
+    WIDGETS.with_borrow_mut(|widgets| widgets.remove(&widget));
+}
+
 pub fn has_listeners() -> bool {
     WIDGETS.with_borrow(|widgets| !widgets.is_empty())
 }
@@ -132,5 +136,7 @@ mod tests {
         hover(1, false);
         assert!(!inside());
         hover(2, true);
+        crate::widget::release(1);
+        assert!(!has_listeners());
     }
 }

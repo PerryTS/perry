@@ -8,6 +8,7 @@ use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOn
 use objc2_core_foundation::CGPoint;
 use objc2_ui_kit::UIGestureRecognizer;
 use perry_ui::pointer::{self, Device, Event, Pointer};
+use std::cell::Cell;
 
 use crate::uikit::get_widget;
 
@@ -16,6 +17,8 @@ const STATE_FAILED: isize = 5;
 
 pub struct Ivars {
     widget: i64,
+    /// Where the touch was last, until its end reaches the program.
+    pressed: Cell<Option<CGPoint>>,
 }
 
 define_class!(
@@ -27,12 +30,12 @@ define_class!(
     impl PerryPointerRecognizer {
         #[unsafe(method(touchesBegan:withEvent:))]
         fn touches_began(&self, touches: &AnyObject, _event: *const AnyObject) {
-            self.fire(Event::Down, touches);
+            self.follow(Event::Down, touches);
         }
 
         #[unsafe(method(touchesMoved:withEvent:))]
         fn touches_moved(&self, touches: &AnyObject, _event: *const AnyObject) {
-            self.fire(Event::Move, touches);
+            self.follow(Event::Move, touches);
         }
 
         #[unsafe(method(touchesEnded:withEvent:))]
@@ -45,24 +48,44 @@ define_class!(
         fn touches_cancelled(&self, touches: &AnyObject, _event: *const AnyObject) {
             self.finish(touches);
         }
+
+        /// A scroll that takes the touch over fails this recognizer without a word. UIKit still
+        /// resets it.
+        #[unsafe(method(reset))]
+        fn reset(&self) {
+            let _: () = unsafe { msg_send![super(self), reset] };
+            if let Some(place) = self.ivars().pressed.take() {
+                self.fire(Event::Up, place);
+            }
+        }
     }
 );
 
 impl PerryPointerRecognizer {
     fn new(widget: i64, main: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(main).set_ivars(Ivars { widget });
+        let this = Self::alloc(main).set_ivars(Ivars {
+            widget,
+            pressed: Cell::new(None),
+        });
         unsafe { msg_send![super(this), init] }
     }
 
-    fn fire(&self, event: Event, touches: &AnyObject) {
-        let place: CGPoint = unsafe {
+    fn place(&self, touches: &AnyObject) -> Option<CGPoint> {
+        unsafe {
             let view: *mut AnyObject = msg_send![self, view];
-            let touch: *mut AnyObject = msg_send![touches, anyObject];
-            if touch.is_null() {
-                return;
-            }
-            msg_send![touch, locationInView: view]
-        };
+            let touch: Option<Retained<AnyObject>> = msg_send![touches, anyObject];
+            Some(msg_send![&*touch?, locationInView: view])
+        }
+    }
+
+    fn follow(&self, event: Event, touches: &AnyObject) {
+        if let Some(place) = self.place(touches) {
+            self.ivars().pressed.set(Some(place));
+            self.fire(event, place);
+        }
+    }
+
+    fn fire(&self, event: Event, place: CGPoint) {
         let pointer = Pointer {
             x: place.x,
             y: place.y,
@@ -73,7 +96,10 @@ impl PerryPointerRecognizer {
     }
 
     fn finish(&self, touches: &AnyObject) {
-        self.fire(Event::Up, touches);
+        let last = self.ivars().pressed.take();
+        if let Some(place) = self.place(touches).or(last) {
+            self.fire(Event::Up, place);
+        }
         unsafe {
             let _: () = msg_send![self, setState: STATE_FAILED];
         }

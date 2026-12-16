@@ -210,6 +210,7 @@ fn release_widget(handle: i64) {
         return;
     };
     cleanup_widget_maps(&[handle]);
+    perry_ui::widget::release(handle);
     let _ = Retained::autorelease_ptr(view);
 }
 
