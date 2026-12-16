@@ -223,7 +223,7 @@ pub(crate) use logical_collections::{
 };
 pub(crate) use nanbox_inline::{
     i32_bool_to_nanbox, i32_to_nanbox, nanbox_bigint_inline, nanbox_pointer_inline,
-    nanbox_pointer_inline_pub, nanbox_string_inline,
+    nanbox_pointer_inline_pub, nanbox_string_inline, nanbox_string_result,
 };
 pub(crate) use native_record::{array_kind_fact, effect_fact, raw_f64_layout_fact};
 pub(crate) use object_literal::lower_object_literal;
@@ -337,9 +337,9 @@ pub(crate) mod shadow_inline;
 mod typed_element_tests;
 #[cfg(all(test, feature = "target-wasi"))]
 mod wasm32_site_tests;
-// `pub(crate)` since #7615 slice 8: `rooting/temp_root.rs` binds a pooled
+// `pub(crate)` because `rooting/temp_root.rs` binds a pooled
 // temp alloca through the same shadow-slot emission every named local uses,
-// and it now lives outside `crate::expr`.
+// and it lives outside `crate::expr`.
 #[cfg(test)]
 mod bounded_array_index_tests;
 #[cfg(test)]
@@ -365,10 +365,9 @@ mod tagged_template_site_tests;
 // knob cannot silently acquire a second representation's sites again.
 pub(crate) use repsel_gates::{static_string_lowering_enabled, RepselContextFlags};
 // `body_context_denial` / `report_context_denial` / `MODULE_INIT_CONTEXT` are
-// deliberately NOT re-exported: since #7128 the only legitimate consumer is
+// deliberately NOT re-exported (#7128): the only legitimate consumer is
 // `repsel_gates::RepselContextFlags::derive`, and a `FnCtx` construction site
-// that reaches for the structural rule directly is exactly how the two gates
-// drifted back into one bool the last two times.
+// that reaches for the structural rule directly lets the two gates drift back into one bool.
 pub(crate) use slot_rep::{
     canonical_i32_locals_enabled, canonical_local_i32_slot, canonical_str_locals_enabled,
     collect_canonical_str_ineligible_locals, collect_closure_referenced_locals,
@@ -1512,24 +1511,15 @@ pub(crate) struct FnCtx<'a> {
     /// Whether this context permits codegen to ACT on a `Ptr<Shape>` receiver
     /// proof ([`FnCtx::ptr_shape_receiver_fact`]).
     ///
-    /// Split out from `repsel_context_allows_canonical_i32` by #7109. Phase 5a
-    /// reused that flag, so lifting the module-init gate for canonical i32/Str
-    /// would silently have turned guard-free `Ptr<Shape>` field access on in
-    /// entry bodies too — a different representation, with a live rooting bug
-    /// of its own (#6991: a compiled receiver goes stale across the
-    /// `globalThis`-population collection, which is exactly what runs around
-    /// module init). The two are now independent, and this one keeps the
-    /// pre-#7109 value everywhere: `false` in entry bodies, and elsewhere the
-    /// same "sync body AND `PERRY_CANONICAL_I32_LOCALS` on" condition it had
-    /// when it was the same field. Re-coupling it to `PERRY_PTR_SHAPE_LOCALS`
-    /// instead is #7115-adjacent follow-up work, deliberately not done here.
+    /// Independent of `repsel_context_allows_canonical_i32`: its own gate
+    /// (`collectors::ptr_shape_locals_enabled`), which alone decides in an entry body; an
+    /// ordinary body must also pass the structural rule (`RepselContextFlags::derive`).
     pub repsel_context_allows_ptr_shape: bool,
 
     /// Why this context forbids codegen from acting on a `Ptr<Shape>` receiver
     /// proof, for the `--opt-report` unconsumed-promotion record; `None` when it
-    /// permits it. Same split as `repsel_context_allows_ptr_shape` — before
-    /// #7109 this read `repsel_context_denial`, which no longer names a rule in
-    /// entry bodies because canonical selection is allowed there now.
+    /// permits it. Same split as `repsel_context_allows_ptr_shape`: `repsel_context_denial` names
+    /// no rule in entry bodies, because canonical selection is allowed there.
     pub repsel_ptr_shape_context_denial: Option<&'static str>,
 
     /// Why this context forbids canonical (i32/u32/Str) selection, for

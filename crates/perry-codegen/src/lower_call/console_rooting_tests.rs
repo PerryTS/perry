@@ -1,5 +1,5 @@
-//! Rooting and evaluation-order coverage for the `console.*` arms slice 6 of
-//! the Layer 1 migration (#7615) repaired — #7649 and its two siblings.
+//! Rooting and evaluation-order coverage for the `console.*` arms of #7649 and its two
+//! siblings (#7615, slice 6 of the Layer 1 migration).
 //!
 //! # Why unit tests on IR rather than gap tests
 //!
@@ -10,7 +10,7 @@
 //!    f())` never running `f` at all, and `console.table(a, b, c)` printing a
 //!    log line instead of a table are all plain evaluation-order / dispatch
 //!    facts. They are asserted here on IR *ordering* because that is where the
-//!    property is unconditional, and separately A/B'd against node in the PR;
+//!    property is unconditional;
 //!  * the rooting half — `data` held in a bare register across `properties`'
 //!    lowering — needs `PERRY_GC_MOVING_LOOP_POLLS=1` at **compile** time (off
 //!    by default since #7161) plus an arrangement in which the victim's bytes
@@ -201,8 +201,8 @@ fn console_table_with_one_argument_emits_no_rooting_traffic() {
     );
 }
 
-/// #7649's arity half: three or more arguments used to fall through to the
-/// generic multi-argument `console.log` arm and print the array.
+/// #7649's arity half: three or more arguments go to `console.table`, not the generic
+/// multi-argument `console.log` arm, which would print the array.
 #[test]
 fn console_table_still_renders_a_table_with_surplus_arguments() {
     let ir = compile_body(

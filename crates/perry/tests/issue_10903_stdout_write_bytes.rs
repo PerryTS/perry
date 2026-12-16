@@ -4,11 +4,11 @@
 //! window — encode a string chunk with `encoding`, and deliver all of it even
 //! when the fd is non-blocking.
 //!
-//! They used to start from the chunk's display text and ignore `encoding`, so a
-//! 4-byte little-endian frame length such as `F7 FF 0F 00` reached the reader
-//! as `EF BF BD EF BF BD 0F 00`, `new Uint16Array([0x6968])` printed `26984`,
-//! `write("6869", "hex")` wrote four characters, and on a non-blocking pipe an
-//! 8 MiB write stopped at the first `EAGAIN` (131,072 bytes delivered).
+//! They must not start from the chunk's display text or ignore `encoding`: a
+//! 4-byte little-endian frame length such as `F7 FF 0F 00` would reach the reader
+//! as `EF BF BD EF BF BD 0F 00`, `new Uint16Array([0x6968])` would print `26984`,
+//! `write("6869", "hex")` would write four characters, and on a non-blocking pipe an
+//! 8 MiB write would stop at the first `EAGAIN` (131,072 bytes delivered).
 //!
 //! The small expectations are the bytes Node 26.5.1 writes for the same fixture
 //! (`PERRY_10903_CASE=<case> node --experimental-strip-types … | xxd -p`),

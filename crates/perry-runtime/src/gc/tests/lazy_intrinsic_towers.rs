@@ -23,76 +23,44 @@
 //! touched `globalThis`, and `ensure_typed_array_intrinsic` is reachable the
 //! same way from `typedarray_props.rs:812`.
 //!
-//! # Why #7217 could not gate this directly, and what changed
+//! # How the gate observes the builder
 //!
-//! Filed rather than shipped ungated, per CLAUDE.md's knob-kill policy. Four
-//! attempts at a gate — the three the issue records, plus one made here —
-//! all passed with the window deleted before this shape was found.
+//! 1. **Force the builder's first allocation onto the slow path.** A tower is three orders
+//!    of magnitude smaller than the ~1.15 MB `populate_global_this_builtins` bootstrap and
+//!    fits inside one arena block's tail, so ordinary allocation may never reach
+//!    `gc_check_trigger()`. [`force_next_general_arena_alloc_slow`] pre-fills the current
+//!    block to (very nearly) full before the builder is called, so its first allocation
+//!    takes the slow path that calls `gc_check_trigger()` however small the tower is. This
+//!    is the lever `gc::tests::runtime_roots::generator_attach_prototype`'s #7577 gate
+//!    uses to land a collection inside a specific callee's own allocation.
 //!
-//! 1. **Arm a collection and let ordinary allocation reach it**, the way
-//!    `global_bootstrap.rs` does for the ~1.15 MB `populate_global_this_builtins`
-//!    bootstrap. A tower is three orders of magnitude smaller and fits inside
-//!    one arena block's tail, so it can reach `gc_check_trigger()` not at all —
-//!    the test measured nothing. FIXED HERE by
-//!    [`force_next_general_arena_alloc_slow`]: pre-fill the current block to
-//!    (very nearly) full before calling the builder, so the builder's own
-//!    first allocation unconditionally takes the slow path that calls
-//!    `gc_check_trigger()`, regardless of how small the tower is. This is the
-//!    same lever `gc::tests::runtime_roots::generator_attach_prototype`'s
-//!    #7577 gate uses to land a collection inside a specific callee's own
-//!    allocation.
+//! 2. **Every test thread is the first to touch a tower.** The intrinsic-tower statics
+//!    (`TYPED_ARRAY_INTRINSIC_PTR` and its siblings) are `perry_thread_local!` backing
+//!    slots in `object/mod.rs`, so each libtest thread gets a guaranteed-first touch and
+//!    shipped `perry/thread` agents do not reuse another realm's raw arena pointers
+//!    (#8002). Process statics would be built once per process by whichever test ran first.
 //!
-//! 2. **Re-exec the test binary so the child is the first to touch a tower.**
-//!    The intrinsic-tower statics were plain process-global `AtomicI64`s,
-//!    built exactly once per *process* — so whichever test happened to run
-//!    first on that binary (libtest's ordering is not something a single test
-//!    controls) built them for every other test, including a freshly
-//!    re-exec'd child, because OTHER tests in the SAME binary run before this
-//!    one and touch `globalThis`. FIXED HERE by converting the statics
-//!    (`TYPED_ARRAY_INTRINSIC_PTR`, `TYPED_ARRAY_INTRINSIC_PROTO_PTR`,
-//!    `GENERATOR_FUNCTION_INTRINSIC_PTR`, `GENERATOR_INTRINSIC_PROTO_PTR`,
-//!    `GENERATOR_PROTOTYPE_PTR`, `ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR`,
-//!    `ASYNC_GENERATOR_INTRINSIC_PROTO_PTR`, `ASYNC_GENERATOR_PROTOTYPE_PTR`)
-//!    in `object/mod.rs` from bare process statics to `perry_thread_local!`
-//!    backing slots. Each libtest thread therefore gets a guaranteed-first
-//!    touch, and shipped `perry/thread` agents no longer reuse another realm's
-//!    raw arena pointers (#8002).
+//! 3. **Call the tower builder directly**, never through `populate_global_this_builtins` /
+//!    `js_get_global_this()`. `populate_global_this_builtins` itself opens a
+//!    `GcSuppressScope` and calls both builders INSIDE it, so a probe of
+//!    `gc_is_suppressed()` from inside the builder would read `true` once any earlier test
+//!    reached `js_get_global_this()`. Calling the builder directly leaves no outer window
+//!    to be confused with.
 //!
-//! 3. **Record `gc_is_suppressed()` from inside the builder under
-//!    `#[cfg(test)]`.** Reported *suppressed* even with the scope removed,
-//!    which turned out to be attempt 2's ordering hazard again in a different
-//!    guise: `populate_global_this_builtins` itself opens a `GcSuppressScope`
-//!    and calls both builders INSIDE it, so a probe that let ANY earlier test
-//!    reach `js_get_global_this()` first would forever after read `true`.
-//!    This test structurally avoids that by calling the tower builder
-//!    directly, never through `populate_global_this_builtins` /
-//!    `js_get_global_this()` — there is no outer window to be confused with.
-//!
-//! 4. **Arm the ArenaBytes/malloc byte-threshold trigger** (`GC_NEXT_TRIGGER_BYTES`
-//!    via `GcTriggerThresholdTestGuard::make_arena_trigger_due`, the lever
-//!    `gc::tests::runtime_roots::generator_attach_prototype` uses) under
-//!    `force_legacy_gc_pacing`. **This PASSED with the scope removed, on the
-//!    first draft of this very file, and would have shipped a vacuous gate.**
-//!    The reason: `gc_check_trigger`'s nursery-churn branch only runs a
-//!    synchronous, completes-on-the-spot collection when
+//! 4. **Arm `GC_OLD_RECLAIM_PENDING`**, not the ArenaBytes/malloc byte-threshold trigger
+//!    (`GC_NEXT_TRIGGER_BYTES` via `GcTriggerThresholdTestGuard::make_arena_trigger_due`).
+//!    `gc_check_trigger`'s nursery-churn branch only runs a synchronous collection when
 //!    `gc_scavenge_enabled() || gc_moving_loop_polls_enabled() ||
-//!    registered_root_scanners_block_budgeted_gc()` — with legacy pacing
-//!    (scavenge and polls both off) and no scanner registered, an ArenaBytes
-//!    trigger being "due" just starts a *budgeted* cycle that needs an
-//!    explicit `gc_runtime_safepoint()` pump to advance. Nothing pumps one
-//!    inline, so `gc_collection_count()` never moves whether or not the
-//!    builder is suppressed — the assertion below would have been comparing
-//!    two numbers that could never differ. FIXED HERE by arming
-//!    `GC_OLD_RECLAIM_PENDING` instead (exactly `global_bootstrap.rs`'s own
-//!    lever): the `OldReclaim` branch in `gc_check_trigger` has no such
-//!    gating — `!gc_budgeted_cycle_active() &&
+//!    registered_root_scanners_block_budgeted_gc()`. With legacy pacing and no scanner
+//!    registered, a due ArenaBytes trigger starts a *budgeted* cycle that needs an
+//!    explicit `gc_runtime_safepoint()` pump, so `gc_collection_count()` never moves
+//!    whether or not the builder is suppressed. The `OldReclaim` branch in
+//!    `gc_check_trigger` has no such gating (`!gc_budgeted_cycle_active() &&
 //!    matches!(gc_budgeted_due_trigger(), Some(OldReclaim)) &&
-//!    !GC_OLD_RECLAIM_IN_PROGRESS` — and calls
-//!    `gc_collect_full_mark_sweep_with_trigger` SYNCHRONOUSLY the moment it is
-//!    reached, under any pacing. Combined with attempt 1's block-filling (so
-//!    the tiny tower's first allocation reaches `gc_check_trigger` AT ALL),
-//!    this is the first version verified — by actually deleting the fix and
-//!    watching the test go red — to test anything.
+//!    !GC_OLD_RECLAIM_IN_PROGRESS`) and calls `gc_collect_full_mark_sweep_with_trigger`
+//!    SYNCHRONOUSLY the moment it is reached under the legacy pacing these tests force
+//!    (with moving polls on it may defer to a safepoint). It is also
+//!    `global_bootstrap.rs`'s own lever.
 //!
 //! # Both halves are asserted (CLAUDE.md's fourth way a gate cannot fail)
 //!
@@ -105,9 +73,7 @@
 //! **SABOTAGE, run by hand and not merely asserted:** commenting out either
 //! `let _no_move = crate::gc::GcSuppressScope::new();` line (generator.rs:602,
 //! typed_array.rs:436) turns its test red —
-//! `a collection ran inside build_generator_tower / ensure_typed_array_intrinsic`
-//! — confirming attempt 4's mechanism actually observes the fix, unlike
-//! attempts 1-4's own false starts above.
+//! `a collection ran inside build_generator_tower / ensure_typed_array_intrinsic`.
 
 use super::super::*;
 use super::support::*;
@@ -141,7 +107,7 @@ fn force_next_general_arena_alloc_slow() {
 
 /// Make one collection due at the very next `gc_check_trigger()`, via the
 /// `OldReclaim` branch — the only one `gc_check_trigger` services
-/// synchronously regardless of scavenge/polls/scanner pacing (see attempt 4
+/// synchronously under the legacy pacing these tests force (see attempt 4
 /// above). Identical lever to `global_bootstrap.rs::arm_one_pending_collection`.
 fn arm_one_pending_collection() {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));

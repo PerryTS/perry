@@ -1,10 +1,10 @@
 //! #10420: calls through a function VALUE have no argument-count ceiling.
 //!
-//! A closure-typed local called with more than 16 arguments used to fail to
-//! compile (`closure call with 18 args (max 16)`), and the `__perry_wrap_*`
-//! value wrappers of top-level functions were capped at 16 params, so every
-//! dynamic call of an 18-param function (`apply`/`call`/spread/object-literal
-//! method) passed `0` for params 17 and 18. Up to 16 arguments must keep the
+//! A closure-typed local called with more than 16 arguments compiles (it is not
+//! `closure call with 18 args (max 16)`), and the `__perry_wrap_*` value wrappers of
+//! top-level functions are not capped at 16 params: a cap would pass `0` for params 17
+//! and 18 on every dynamic call of an 18-param function
+//! (`apply`/`call`/spread/object-literal method). Up to 16 arguments must keep the
 //! per-arity `js_closure_call{N}` fast path; wider calls marshal a stack buffer
 //! into `js_closure_call_array`.
 

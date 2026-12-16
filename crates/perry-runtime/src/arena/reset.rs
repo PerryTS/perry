@@ -469,23 +469,12 @@ pub fn arena_reset_empty_blocks(block_has_live: &[bool]) -> ArenaResetStats {
             if i >= keep_low && i <= current {
                 continue;
             }
-            // Issue #179: reset OLD observed-dead blocks immediately.
-            // The two-cycle grace that used to live here (issue #73)
-            // was a blanket safety margin, but for blocks outside the
-            // `keep_low..=current` window the register-miss risk has
-            // already closed — any allocation whose handle was in a
-            // caller-saved reg has been re-loaded from a stable slot
-            // (or the register has been repurposed and the handle is
-            // gone entirely) by the time 1+ GC cycles have passed.
-            // Holding these blocks for an extra cycle just delayed
-            // RSS reclaim by a full GC step on memory-pressured
-            // workloads like `bench_json_roundtrip`, where the first
-            // time a middle block surfaces as dead is often the last
-            // time GC fires before the benchmark ends (total bytes
-            // allocated ÷ adaptive step ≈ 3-4 cycles). Recent blocks
-            // (`keep_low..=current`) still get the full "never reset"
-            // protection above, which is where the scan-miss risk
-            // actually lives.
+            // Reset OLD observed-dead blocks immediately (issue #179). For blocks outside the
+            // `keep_low..=current` window the register-miss risk is already closed: any allocation
+            // whose handle was in a caller-saved reg has been re-loaded from a stable slot (or the
+            // register has been repurposed and the handle is gone entirely) once 1+ GC cycles have
+            // passed. Recent blocks (`keep_low..=current`) keep the full "never reset" protection
+            // above, which is where the scan-miss risk actually lives.
             reset_block_ranges.push((block.data as usize, block.size, block.offset));
             block.clear_object_starts();
             block.offset = 0;

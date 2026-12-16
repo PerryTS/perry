@@ -642,10 +642,9 @@ fn a_stale_completion_for_a_delivered_job_is_dropped() {
 
 /// #11417: [`turn`] is what a synchronous waiter loops on until its own
 /// completion lands, and nothing in that loop consumes a pending main-thread
-/// notify. The park declines to wait while one is pending — correctly — but it
-/// used to skip the turn with it, so every call returned without collecting
-/// anything and the waiter spun until some unrelated `js_wait_for_event`
-/// cleared the process-global flag. It must still collect what is ready.
+/// notify. The park declines to wait while one is pending, but the turn must not be
+/// skipped with it: the waiter would spin until some unrelated `js_wait_for_event` cleared
+/// the process-global flag. It must still collect what is ready.
 #[test]
 fn turn_collects_a_completion_while_a_main_thread_notify_is_pending() {
     let fixture = Fixture::start();

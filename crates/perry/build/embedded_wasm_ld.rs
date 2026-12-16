@@ -2,7 +2,7 @@
 //! `target-wasi` feature is on and static `lldWasm` + `lldCommon` are found:
 //! in `$PERRY_LLD_DIR/{lib,include}`, else beside LLVM in
 //! `$LLVM_SYS_221_PREFIX`. Without them `perry` still builds and a
-//! `--target wasip1` link needs an external `wasm-ld`.
+//! `--target wasi --wasi-preview 1` link needs an external `wasm-ld`.
 
 use std::path::PathBuf;
 

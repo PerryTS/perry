@@ -389,8 +389,10 @@ js_async_hooks_execution_async_resource	f64
 js_async_hooks_owned_provider_destroy	void	f64
 js_async_hooks_owned_provider_emit_init	void	f64
 js_async_hooks_owned_provider_new	f64	ptr,usize,i64
+js_async_hooks_provider_begin	i64	ptr,usize
 js_async_hooks_provider_defer_destroy	void	i64,i32u
 js_async_hooks_provider_destroy	void	i64
+js_async_hooks_provider_end	void	i64
 js_async_hooks_provider_enter	void	i64
 js_async_hooks_provider_init	i64	ptr,usize
 js_async_hooks_provider_init_with_trigger	i64	ptr,usize,i64
@@ -1934,6 +1936,7 @@ js_http_incoming_message_req	f64	i64
 js_http_incoming_message_set_encoding	i64	i64,ptr
 js_http_incoming_message_socket	f64	i64
 js_http_invalid_arg_type	void	f64,ptr,usize,ptr,usize
+js_http_is_default_message_class	bool	f64,bool
 js_http_is_incoming_message	i32s	i64
 js_http_on	i64	i64,ptr,i64
 js_http_once	i64	i64,ptr,i64
@@ -1980,6 +1983,7 @@ js_http_server_construct_with_this	f64	f64,f64,f64
 js_http_server_create	i64	f64
 js_http_server_handle_constructor	f64	i8u
 js_http_server_incoming_key	f64	
+js_http_server_message_class	f64	f64,bool
 js_http_server_optimize_key	f64	
 js_http_server_response_key	f64	
 js_http_server_unique_key	f64	
@@ -2158,6 +2162,7 @@ js_math_f16round	f64	f64
 js_math_fmod	f64	f64,f64
 js_math_fround	f64	f64
 js_math_hypot	f64	f64,f64
+js_math_hypot_n	f64	ptr,i32u
 js_math_imul	f64	f64,f64
 js_math_log	f64	f64
 js_math_log10	f64	f64
@@ -2531,7 +2536,7 @@ js_node_http_im_pause_self	i64	i64
 js_node_http_im_raw_body	f64	i64
 js_node_http_im_raw_headers_json	ptr	i64
 js_node_http_im_raw_trailers_json	ptr	i64
-js_node_http_im_read	f64	i64
+js_node_http_im_read	f64	i64,f64
 js_node_http_im_readable	i32s	i64
 js_node_http_im_remote_address	ptr	i64
 js_node_http_im_remote_port	f64	i64
@@ -2556,6 +2561,9 @@ js_node_http_is_server_instance	f64	f64
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64
 js_node_http_outgoing_message_init	void	f64
 js_node_http_outgoing_message_new	i64	
+js_node_http_plain_fields	i32s	f64,ptr,i32u
+js_node_http_request_lean_flags	f64	f64
+js_node_http_request_set_lean_flags	void	f64,f64
 js_node_http_res_add_trailers	void	i64,f64
 js_node_http_res_append_header	i64	i64,ptr,f64
 js_node_http_res_assign_socket	void	i64,f64
@@ -2601,7 +2609,10 @@ js_node_http_res_write_with_cb	i32s	i64,f64,i64
 js_node_http_response_clear_send_date	void	f64
 js_node_http_response_copy_request_limit	void	f64,f64
 js_node_http_response_enter_shape_mode	void	f64
+js_node_http_response_first_finish_listener	bool	f64,f64
+js_node_http_response_head_fields	bool	f64,ptr
 js_node_http_response_layout_receiver	i32s	f64
+js_node_http_response_lean_state	f64	f64
 js_node_http_response_mark_destroyed	void	f64,bool
 js_node_http_response_mark_ended	void	f64
 js_node_http_response_mark_header_sent	void	f64
@@ -2634,7 +2645,7 @@ js_node_http_server_ref	i64	i64
 js_node_http_server_remove_all_listeners	f64	i64,ptr
 js_node_http_server_remove_listener	f64	i64,ptr,i64
 js_node_http_server_request_timeout	f64	i64
-js_node_http_server_response_birth	f64	f64,f64
+js_node_http_server_response_create	f64	f64
 js_node_http_server_response_init	void	f64,f64
 js_node_http_server_response_standalone_new	i64	f64
 js_node_http_server_set_headers_timeout	f64	i64,f64
@@ -3868,6 +3879,7 @@ js_segments_view_next	f64	f64
 js_segments_view_open	f64	f64,f64
 js_segments_view_regexp_test	f64	f64,f64
 js_segments_view_segment	f64	f64
+js_server_install_async_dispose	void	f64,bool
 js_set_add	ptr	ptr,f64
 js_set_add_bool	ptr	ptr,i32s
 js_set_add_f32	ptr	ptr,f32
@@ -5474,7 +5486,6 @@ perry_host_object_install_get_own_descriptor_v1	bool	ptr
 perry_host_object_install_get_v2	bool	ptr
 perry_host_object_install_has_v1	bool	ptr
 perry_host_object_install_own_keys_v1	bool	ptr
-perry_host_object_install_set_v1	bool	ptr
 perry_host_object_install_structure_v1	bool	ptr
 perry_host_object_is_ordinary_v1	bool	i64
 perry_host_object_is_structured_ordinary_v1	bool	i64
@@ -5712,6 +5723,7 @@ perry_ui_focus_widget	void	i64
 perry_ui_for_each_init	void	i64,i64,f64
 perry_ui_frame_split_add_child	void	i64,i64
 perry_ui_frame_split_create	i64	f64
+perry_ui_gradient_axis	f64	f64
 perry_ui_hstack_create_with_insets	i64	f64,f64,f64,f64,f64
 perry_ui_image_create_file	i64	i64
 perry_ui_image_create_symbol	i64	i64
@@ -5721,6 +5733,8 @@ perry_ui_image_set_tint	void	i64,f64,f64,f64,f64
 perry_ui_is_key_down	i64	f64
 perry_ui_label_create	i64	i64,i64
 perry_ui_lazyvstack_create	i64	f64,f64
+perry_ui_lazyvstack_set_row_height	void	i64,f64
+perry_ui_lazyvstack_set_scroll_end_callback	void	i64,f64,i64
 perry_ui_lazyvstack_update	void	i64,i64
 perry_ui_link_create	i64	i64,i64
 perry_ui_load_image	i64	i64
@@ -5862,6 +5876,7 @@ perry_ui_widget_set_accessibility_label	void	i64,i64
 perry_ui_widget_set_accessibility_role	void	i64,i64
 perry_ui_widget_set_accessibility_value	void	i64,i64
 perry_ui_widget_set_background_gradient	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_widget_set_background_gradient_angle	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
 perry_ui_widget_set_context_menu	void	i64,i64
 perry_ui_widget_set_control_size	void	i64,i64
 perry_ui_widget_set_dynamic_background_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
@@ -5925,9 +5940,18 @@ perry_web_callback_invoke	i32s	i32s
 perry_web_callback_retain	i32s	f64
 perry_web_control_invoke	i32s	i32s,f64
 perry_web_dispose	void	
+perry_web_ffi_argument	void	i64
+perry_web_ffi_arguments	void	
+perry_web_ffi_call	i64	i32s
+perry_web_ffi_closure	i64	i32s
 perry_web_ffi_count	i32u	i64
 perry_web_ffi_element	i64	i64,i32u
+perry_web_ffi_page_id	i32u	i64
+perry_web_ffi_page_new	i64	
+perry_web_ffi_page_object	i64	i32u
+perry_web_ffi_release	i32s	i32s
 perry_web_ffi_reserve	ptr	usize
+perry_web_ffi_status	i32s	
 perry_web_ffi_string	i64	
 perry_web_ffi_text	i64	i64
 perry_web_ffi_throw	void	i32s,i64

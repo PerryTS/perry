@@ -1135,17 +1135,10 @@ pub async fn down_by_project(
     // trait yet, so we don't enumerate — instead, we let the docker
     // network/volume `remove` reject "in use" cleanly (which is the
     // right behavior: external resources mounted into our project's
-    // containers stay intact). This iteration enumerates networks
-    // we WOULD have created if a fresh `up()` had run by walking
-    // `docker network ls --filter label=perry.compose.project=<p>`.
-    // Without that filter API we make a best-effort pass: callers
-    // tearing down without a spec aren't surgical. The label-scan
-    // approach is the next iteration.
-    //
-    // For now: skip networks/volumes when there's no spec; the
-    // resources persist (volumes appropriately, networks until
-    // pruned) and the user can `docker volume prune --filter
-    // label=perry.compose.project=<p>` if they need surgery.
+    // containers stay intact). Without a label-filter API, callers
+    // tearing down without a spec aren't surgical: networks/volumes are
+    // skipped and persist, and the user can `docker volume prune --filter
+    // label=perry.compose.project=<p>`.
     let _ = opts; // honored by `down_for_spec_no_handle` below
     report
 }

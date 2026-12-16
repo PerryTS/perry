@@ -343,7 +343,7 @@ fn ordinary_index_read_preserves_its_existing_forwarding_custody() {
         index: Box::new(Expr::LocalGet(2)),
     });
     assert!(
-        ll.contains("33023") && ll.contains("js_typed_feedback_array_index_get_fallback_boxed"),
+        ll.contains("33023") && ll.contains("call double @perry_array_read_cold_shared("),
         "ordinary read rejects forwarding into its shared fallback"
     );
     assert!(

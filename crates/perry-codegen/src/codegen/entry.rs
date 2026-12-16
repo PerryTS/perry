@@ -596,6 +596,14 @@ pub(super) fn compile_module_entry(
                 Vec::new()
             }
         };
+        const LAYOUT_TAGS: &str = "perry_runtime_layout_tags";
+        if !runtime_layout_fixups.is_empty() {
+            crate::codegen::realm_image::define_tag_fixup_function(
+                llmod,
+                LAYOUT_TAGS,
+                &runtime_layout_fixups,
+            );
+        }
         let entry_name = if browser_eval {
             super::native_browser_entry::name(module_prefix, true)
         } else if is_dylib {
@@ -683,7 +691,9 @@ pub(super) fn compile_module_entry(
             }
             // Apple pointer tags the emitted key lists cannot carry statically,
             // stored before the first birth can read a list.
-            crate::codegen::realm_image::emit_tag_fixups(blk, &runtime_layout_fixups);
+            if !runtime_layout_fixups.is_empty() {
+                blk.call_void(LAYOUT_TAGS, &[]);
+            }
             // Two-phase realm: tell the runtime before anything can touch a
             // realm (an atomic store). Check mode poisons phase-B slots.
             if crate::expr::property_get::globalget::realm_two_phase() {
@@ -783,12 +793,10 @@ pub(super) fn compile_module_entry(
                 }
             }
             // Wire up stdlib HANDLE_METHOD_DISPATCH eagerly when stdlib is
-            // linked. Previously this was only called from
-            // `ensure_pump_registered`, which fires lazily on the first
-            // deferred-promise resolution — so sync-only programs (e.g.
-            // pure crypto/hash pipelines — issue #86) never registered
-            // the dispatcher and handle-based method calls fell through
-            // to `js_native_call_method` which returned a non-Perry NaN
+            // linked, not lazily from `ensure_pump_registered` (first deferred-promise
+            // resolution): a sync-only program (e.g. pure crypto/hash pipelines, issue #86) would
+            // never register the dispatcher, and handle-based method calls would fall through
+            // to `js_native_call_method`, which returns a non-Perry NaN
             // (`typeof === 'number'`). Guarded on `needs_stdlib` because
             // the runtime-only link doesn't pull in the stub symbol.
             if cross_module.needs_stdlib {
@@ -1737,13 +1745,9 @@ pub(super) fn compile_module_entry(
                 // #9441 — body_check: ask the liveness question AGAIN before
                 // the poll wait.
                 //
-                // The wait used to be unconditional: `js_wait_for_event` parks
-                // for up to `IDLE_CAP_MS` (1 s) when no timer deadline is
-                // nearer, even on the iteration that CONSUMED the last event
-                // source — the timers phase that fired the final timer — so the
-                // header discovered "nothing left to do" a second after the
-                // answer was already known. A program whose only work was a
-                // 20 ms `setTimeout` measured 1082 ms against node's 132 ms.
+                // `js_wait_for_event` parks for up to `IDLE_CAP_MS` (1 s) when no timer deadline is
+                // nearer, even on the iteration that CONSUMED the last event source; this look skips the
+                // wait.
                 //
                 // No wake can shorten that sleep, which is why the fix is a
                 // look and not a notify: the removals left unserved are the ones

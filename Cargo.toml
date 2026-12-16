@@ -16,6 +16,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-math",
     "crates/perry-intl-data",
     "crates/perry-ffi",
     "crates/perry-tls-session",
@@ -53,6 +54,7 @@ members = [
     "crates/perry-ui-ios",
     "crates/perry-ui-visionos",
     "crates/perry-ui-android",
+    "crates/perry-ui-apple",
     "crates/perry-audio-miniaudio",
     "crates/perry-ui-gtk4",
     "crates/perry-ui-windows",
@@ -579,7 +581,7 @@ http = "1"
 # exchange downgrade). Published 2026-10-14, inside the 7-day soak; locked once
 # with the owner-approved one-time publish-age override (2026-10-16). The
 # override lapses on its own on 2026-10-21, when 0.23.46 clears the window.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 rustls-pemfile = "2"
 socket2 = "0.6"
 # url 2.5.9 (Cargo.lock) fixes RUSTSEC-2026-0592 in 2.5.8. Published
@@ -615,6 +617,8 @@ perry-codegen = { path = "crates/perry-codegen" }
 perry-dispatch = { path = "crates/perry-dispatch" }
 perry-runtime-manifest = { path = "crates/perry-runtime-manifest" }
 perry-abi = { path = "crates/perry-abi", version = "0.5.1654" }
+# Math.* as Node computes it; perry-runtime adds the C math names (`c-abi`).
+perry-math = { path = "crates/perry-math" }
 perry-component-io = { path = "crates/perry-component-io" }
 # #1112: `perry-ffi` is published for external native wrappers. Its optional
 # `runtime-link` edge supplies runtime symbols to in-tree adapter tests.
@@ -659,6 +663,7 @@ perry-ext-zlib = { path = "crates/perry-ext-zlib" }
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
+perry-ui-apple = { path = "crates/perry-ui-apple" }
 perry-ui-model = { path = "crates/perry-ui-model" }
 perry-codegen-js = { path = "crates/perry-codegen-js" }
 perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }

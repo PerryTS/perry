@@ -416,10 +416,8 @@ unsafe fn dispatch_installed(
                     // ToNumber(position) — the second observable coercion, AFTER
                     // ToString(searchString) (§22.1.3.9/§22.1.3.11 step order): a
                     // `{ valueOf }` position runs user code and its throw
-                    // propagates (test262 lastIndexOf S15.5.4.8_A4_T2 —
-                    // previously `lastIndexOf` passed the raw NaN-boxed value,
-                    // which read as NaN and silently meant "search from the
-                    // end"). `arg_i32` routes through the same `ToNumber`;
+                    // propagates (test262 lastIndexOf S15.5.4.8_A4_T2). `arg_i32` routes through the same
+                    // `ToNumber`;
                     // `lastIndexOf` keeps the raw f64 because its NaN → end /
                     // clamping semantics live in the `_from` helper.
                     let pos_num = match method_name {

@@ -250,10 +250,7 @@ pub(super) fn lower_nested_fn_decl(
 
     // The function's own scope has been popped (`exit_scope` above), so the
     // live `ctx.locals.id_set()` is exactly the enclosing scope's locals — the
-    // membership view capture detection needs. Previously this was rebuilt into
-    // a fresh `HashSet` from a per-closure cloned snapshot of `ctx.locals`,
-    // which made capture analysis O(scope) per nested function = O(n²) over a
-    // scope of n sibling functions (the perf bug behind this change).
+    // membership view capture detection needs.
     let outer_local_ids = ctx.locals.id_set();
     let param_ids: std::collections::HashSet<LocalId> = params.iter().map(|p| p.id).collect();
 

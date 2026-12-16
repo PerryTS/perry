@@ -1217,12 +1217,11 @@ fn call_async_step_body(
 /// #5941: a thunk-resumed step that exits through its internal catch arm
 /// (a `throw` after the await, or an awaited rejection with no matching
 /// catch route) returns a FRESH rejected promise
-/// (`return Promise.reject(e)` in the step body's catch) — historically
-/// DISCARDED by the thunks, so the machine's real result promise (the
-/// captured per-activation `trap_next`, #5485) stayed Pending and every
-/// awaiter of the async fn hung instead of observing the throw. On the
+/// (`return Promise.reject(e)` in the step body's catch). Dropping it leaves the machine's
+/// real result promise (the captured per-activation `trap_next`, #5485) Pending, so every
+/// awaiter of the async fn hangs instead of observing the throw. On the
 /// first_call path the wrapper returns the rejected promise to the caller
-/// directly, so only the resumed path leaked. Forward the rejection into
+/// directly, so only the resumed path needs it. Forward the rejection into
 /// the activation's result. The normal resume paths return `trap_next`
 /// itself (chain/done reuse) and are skipped by the identity check;
 /// `js_async_step_done`'s non-reuse arm returning a user

@@ -370,11 +370,10 @@ pub fn closure_props_offset_bytes(_target_triple: &str) -> u64 {
 ///   `slot < max(live_inline_slot_count, INLINE_SLOT_FLOOR)`. A codegen value
 ///   LARGER than the runtime's would under-allocate for those admitted slots.
 ///
-/// So codegen must be exactly equal, not conservatively either way. (Emitted IR
-/// no longer materializes this bound itself: #8067 moved the PIC hit path onto
-/// an exact ShapeId match, and `expr/property_get/tests.rs`'s
-/// `cached_slot_bound_comes_from_the_shape_descriptor_match` asserts it stays
-/// off. #8113 then deleted the `field_count` word it used to reload.)
+/// So codegen must be exactly equal, not conservatively either way. Emitted IR does not
+/// materialize this bound itself: the PIC hit path is an exact ShapeId match, and
+/// `expr/property_get/tests.rs`'s `cached_slot_bound_comes_from_the_shape_descriptor_match`
+/// asserts it stays off.
 pub const INLINE_SLOT_FLOOR: u64 = 2;
 
 /// `INLINE_SLOT_FLOOR` as the string literal the IR emitters splice in.
@@ -561,12 +560,18 @@ mod tests {
     }
 
     /// With the feature, a wasm32 WASI module compiles end to end and its
-    /// runtime calls come out adapted (the i64-handle call below would be a
-    /// link-time signature mismatch without the pass).
+    /// runtime calls come out adapted: the array allocation below passes 64-bit
+    /// sizes, a link-time signature mismatch without the pass.
     #[cfg(feature = "target-wasi")]
     #[test]
     fn compile_module_lowers_a_wasm32_wasi_module() {
-        let module = perry_hir::Module::new("wasi_smoke");
+        let mut module = perry_hir::Module::new("wasi_smoke");
+        module
+            .init
+            .push(perry_hir::Stmt::Throw(perry_hir::Expr::Array(
+                vec![perry_hir::Expr::DateNow],
+                None,
+            )));
         let opts = crate::CompileOptions {
             target: Some("wasm32-unknown-wasip2".into()),
             emit_ir_only: true,
@@ -582,9 +587,14 @@ mod tests {
             ir.contains("target triple = \"wasm32-unknown-wasip2\""),
             "{ir}"
         );
-        // Every runtime declaration is the runtime's real signature.
+        // The declaration is the runtime's real signature, and the call goes
+        // through the adapter.
         assert!(
-            ir.contains("declare ptr @js_string_from_bytes(ptr, i32)"),
+            ir.contains("declare ptr @js_inline_arena_slow_alloc(ptr, i32, i32)"),
+            "{ir}"
+        );
+        assert!(
+            ir.contains("call ptr @__perry_wabi.js_inline_arena_slow_alloc."),
             "{ir}"
         );
     }

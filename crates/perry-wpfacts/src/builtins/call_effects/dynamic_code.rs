@@ -75,7 +75,7 @@ pub(crate) fn drain_ns_pair_replay(m: &mut Model) {
 /// DECISIONS 235: interpreted code may run, from a real eval-like source
 /// site or a solved call or construct that may be the Function constructor
 /// (a ⊤ callee, the constructor token, the constructor given to unknown
-/// code). With the interpreter linked it reads and writes any global (E20;
+/// code). With the interpreter linked it reads any global and writes the program's (E20;
 /// the prototype-write guard does not cover it) and catches what compiled
 /// code throws into its `try`. Without it the Function constructor throws.
 pub fn interpreted_code_runs(m: &mut Model) {

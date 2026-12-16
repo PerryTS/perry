@@ -485,14 +485,9 @@ const LAZY_MAX_BLOB_BYTES: usize = 16 * 1024 * 1024;
 /// without any intermediate representation.
 /// One tape-eligibility gate for BOTH parse entries.
 ///
-/// This predicate used to live inline in `js_json_parse`, and the typed entry
-/// (`js_json_parse_typed_array`) had no gate at all — it was written against
-/// the pre-tape `DirectParser` (#179 Step 1b) and never learned that Step 2
-/// made the tape the generic default. The result: the "schema-directed fast
-/// path" ran 4x slower than the generic parser it claims to specialize, and
-/// its eagerly materialized output re-stringified 8x slower than the tape's
-/// lazy values. Sharing the gate is what keeps the two entries from drifting
-/// again.
+/// Both entries share this gate so they cannot drift apart: a typed entry
+/// (`js_json_parse_typed_array`) with no gate of its own would run the "schema-directed
+/// fast path" slower than the generic tape parser it claims to specialize.
 ///
 /// Tape laziness currently pays off only for top-level arrays: object/scalar
 /// roots materialize eagerly after building the tape, so they do two parses'
@@ -590,15 +585,11 @@ unsafe fn parse_slow(text_ptr: *const StringHeader, len: usize) -> JSValue {
     // Root once for both routes and derive every later borrow from this slot.
     let text_root = parse_root_push(JSValue::string_ptr(text_ptr as *mut StringHeader));
     crate::gc::gc_collect_pending_suppressed_parse();
-    // Issue #179 Step 2 Phase 1 → default-on: tape-based lazy parse
-    // is now the default for top-level arrays on blobs larger than
-    // the size threshold. v0.5.209 runtime adaptive handling (walk
-    // cursor + cumulative-walk threshold + sparse cache + force-
-    // materialize-on-mutate) means lazy is safe for non-tiny blobs.
-    // The lower bound keeps tape-build overhead off sub-1 KB parses;
-    // #437 briefly raised it for a 21 KB iterate-all fixture, but
-    // #1090 restores 1 KB so RSS-sensitive parse-churn loops use the
-    // tape path once payloads are larger than the direct tiny case.
+    // Tape-based lazy parse is the default for top-level arrays on blobs larger than the
+    // size threshold. The runtime's adaptive handling (walk cursor + cumulative-walk threshold
+    // + sparse cache + force-materialize-on-mutate) means lazy is safe for non-tiny blobs.
+    // The lower bound keeps tape-build overhead off sub-1 KB parses, so RSS-sensitive
+    // parse-churn loops use the tape path once payloads are larger than the direct tiny case.
     //
     // Escape hatches: `PERRY_JSON_TAPE=0` forces the direct parser
     // for every parse (correctness fallback if a workload hits an
@@ -610,18 +601,14 @@ unsafe fn parse_slow(text_ptr: *const StringHeader, len: usize) -> JSValue {
     // O(n) but each unread element saves the full subtree
     // materialization. Workloads that iterate the WHOLE array (the
     // canonical "filter all records, stringify the result" shape —
-    // `benchmarks/honest_bench/workloads/1_json_pipeline`, and
-    // `benchmarks/json_polyglot`'s `field_access`) used to be strictly
-    // slower than direct, because the only adaptive signal was
-    // `lazy_get`'s cumulative walk-steps counter and that counter
-    // provably cannot see a scan: a sequential walk costs one tape
-    // step per element, so it accumulates `n` against a `2n`
-    // threshold and never trips. Every element was materialized one
-    // at a time at ~1.8× the batch parser's cost for the same tree, then
-    // merged. #7478 adds the missing signal — a consecutive-ascending
-    // streak (`LazyArrayHeader::sequential_streak`) that trips
-    // `json_tape::scan_flip_threshold` EARLY, while the sparse cache
-    // is still nearly empty, so `force_materialize_lazy` takes
+    // `benchmarks/honest_bench/workloads/1_json_pipeline`, and `benchmarks/json_polyglot`'s
+    // `field_access`) are slower than direct unless a scan is detected, and `lazy_get`'s
+    // cumulative walk-steps counter provably cannot see one: a sequential walk costs one tape
+    // step per element, so it accumulates `n` against a `2n` threshold and never trips, and
+    // every element is materialized one at a time at ~1.8× the batch parser's cost for the same
+    // tree, then merged. #7478 adds the missing signal, a consecutive-ascending streak
+    // (`LazyArrayHeader::sequential_streak`) that trips `json_tape::scan_flip_threshold` EARLY,
+    // while the sparse cache is still nearly empty, so `force_materialize_lazy` takes
     // #7499's batch reparse for the whole remainder instead of
     // finishing element-wise. The tape build itself is still additive
     // on this shape; see #7478 for the measured decomposition.
@@ -632,7 +619,7 @@ unsafe fn parse_slow(text_ptr: *const StringHeader, len: usize) -> JSValue {
     // 108 MB honest_bench full fixture, server log dumps, dataset
     // ETL — and the direct parser's tree-build is faster end-to-
     // end than tape + materialize). The upper bound keeps those
-    // very large cases direct while the restored lower bound keeps
+    // very large cases direct while the lower bound keeps
     // JSON churn bounded for sub-collector-scale payloads.
     //
     // Escape hatch via PERRY_JSON_TAPE=1 (force lazy regardless

@@ -25,7 +25,7 @@ const HOST: &str = concat!(
 
 fn with_dom(host: &str) -> String {
     let mut page = host.to_owned();
-    page.push_str("\nfunction createPerryDomSession(getGuest, page) {\n");
+    page.push_str("\nfunction createPerryDomSession(getGuest, page, state) {\n");
     page.push_str(include_str!("ui_dom.js"));
     page.push_str(include_str!("web-dom.js"));
     page.push_str(include_str!("dom-session.js"));
@@ -493,7 +493,7 @@ fn check_output(dir: &Path) -> Result<()> {
         Some("wasm") => bail!(
             "--target web writes a directory, not a .wasm file: {} \n  \
              For a page, use -o <directory> (for example -o dist).\n  \
-             For a standalone module, use --target wasip1.\n  \
+             For a standalone module, use --target wasi --wasi-preview 1.\n  \
              For the previous raw module during this release, use --target web-legacy -o app.wasm.",
             dir.display()
         ),
@@ -588,7 +588,8 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            wasm.contains("--target wasip1") && wasm.contains("--target web-legacy -o app.wasm"),
+            wasm.contains("--target wasi --wasi-preview 1")
+                && wasm.contains("--target web-legacy -o app.wasm"),
             "{wasm}"
         );
     }

@@ -306,9 +306,7 @@ pub(crate) fn arena_alloc_old_excluding_pages(
 /// birth path — since #7613's promote-on-first-copy it carries every promotion
 /// a copying minor makes, ~113 MB per json_pipeline run — and eager
 /// registration costs two `RefCell` borrows, two `Vec` allocations, and a
-/// linear dedup scan that grows as the page fills. Allocation policy is
-/// deliberately UNCHANGED: the `old_free_take` hole probe below stays,
-/// so this is a bookkeeping change only. See the flush discipline in
+/// linear dedup scan that grows as the page fills. See the flush discipline in
 /// `arena/page_meta/`.
 ///
 /// Every old-generation birth is `GC_FLAG_TENURED` (Old => TENURED): the
@@ -473,12 +471,9 @@ pub(crate) fn arena_alloc_gc_realmless(
 /// The old-gen + born-tenured shape `arena_alloc_gc` hands a LARGE object, for
 /// a caller that wants it on size-independent grounds.
 ///
-/// #7539's `LazyArrayHeader` is the caller: it used to reach this arm by being
-/// multi-megabyte (its tape was inline), and every caller outside `json_tape`
-/// relies on the resulting header address being stable across allocations.
-/// Moving the tape out shrank the header to ~88 bytes, which would have made
-/// it nursery-resident and movable; asking for this shape explicitly keeps the
-/// invariant those callers were already written against.
+/// #7539's `LazyArrayHeader` is the caller. At ~88 bytes it would be nursery-resident and
+/// movable, so it asks for this shape explicitly; every caller outside `json_tape` relies
+/// on the resulting header address being stable across allocations.
 pub(crate) fn arena_alloc_gc_old_born_tenured(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     super::alloc_sample::note(gc_padded_total_size(size, align), obj_type);
     arena_alloc_gc_old(size, align, obj_type)

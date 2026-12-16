@@ -106,26 +106,9 @@ per_test_global! {
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
-/// GC root scanner — emits every heap-pointer-bearing slot value so
-/// the tracing GC keeps `useState`/`useMemo`/`useRef` payloads alive
-/// across collections.
-///
-/// Without this, a `setMessages(messages.concat([…]))` call (or any
-/// other store-an-array-into-state pattern) leaves the new array
-/// referenced only from `SLOTS[idx].value_bits`. The very next
-/// allocation can trigger a minor GC that finds no other root for the
-/// array and reclaims it. Subsequent renders read stale bits and
-/// `messages.map(…)` produces nothing visible — the symptom that
-/// surfaced in the perry-code demo (#679 follow-up).
-///
-/// `Effect` slots intentionally don't emit `cleanup` because it's
-/// always 0 today; when cleanup-on-dep-change wiring lands the
-/// scanner will need to emit it too.
-pub fn scan_hook_slot_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_hook_slot_roots_mut(&mut visitor);
-}
-
+/// A hook slot can be the only reference to the array or object a
+/// `useState`, `useMemo` or `useRef` stored. `Effect` slots hold no cleanup
+/// value (it is always 0), so they are not visited.
 pub fn scan_hook_slot_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     let mut s = crate::gc::lock_gc_root_registry(&SLOTS);
     for slot in s.iter_mut() {
@@ -657,12 +640,10 @@ pub extern "C" fn js_perry_tui_use_memo(fn_closure: i64, deps_array: i64) -> f64
 /// (matches React).
 ///
 /// The internal id is the slot index + 1 (so it is never 0, which the
-/// dispatch layer treats as a null pointer). Since #340/#341 that id no
-/// longer crosses into JS: the handle is an OBJECT carrying the id in its
-/// `ObjectMeta.native_state`, and the SLOT owns that object so the second
-/// render's `useRef` at the same index hands back the same one — React's
-/// `useRef` is stable across renders, and it used to be stable here only
-/// because the id was a pure function of the index.
+/// dispatch layer treats as a null pointer). That id does not cross into JS (#340/#341):
+/// the handle is an OBJECT carrying the id in its `ObjectMeta.native_state`, and the SLOT
+/// owns that object so the second render's `useRef` at the same index hands back the same
+/// one, as React's `useRef` is stable across renders.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_ref(initial: f64) -> i64 {
     let idx = next_idx();
@@ -709,7 +690,7 @@ pub extern "C" fn js_perry_tui_use_ref(initial: f64) -> i64 {
 }
 
 /// `ref.get()` — read the slot's stored value. `handle` is the unboxed
-/// receiver payload: the handle OBJECT's address since #340/#341, resolved to
+/// receiver payload: the handle OBJECT's address (#340/#341), resolved to
 /// a slot id at entry before anything that could allocate.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_ref_get(handle: i64) -> f64 {

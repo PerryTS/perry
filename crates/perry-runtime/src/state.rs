@@ -1,27 +1,21 @@
 //! #6759 Phase A: explicit per-thread runtime state (perry's `Isolate`).
 //!
-//! Historically every piece of object-model metadata lived in its own
-//! `thread_local!` side table, so answering "what are property X's
-//! attributes on this receiver" cost one TLS resolution (`_tlv_get_addr`
-//! plus `LocalKey::with`'s lazy-init/destructor bookkeeping) *per table
-//! probed*. This module concentrates the hot tables into one heap-allocated
-//! [`RuntimeState`] reached through a single const-initialized TLS pointer:
+//! Each `thread_local!` table probed costs one TLS resolution (`_tlv_get_addr` plus
+//! `LocalKey::with`'s lazy-init/destructor bookkeeping). This module concentrates the hot
+//! tables into one heap-allocated [`RuntimeState`] reached through a single const-initialized
+//! TLS pointer:
 //! the fast path of [`state`] is one TLS address computation and one load —
 //! no init flag, no destructor registration — and a hot function that
 //! probes several tables can fetch the state once into a local and reuse
 //! it.
 //!
-//! Isolation semantics are unchanged: each OS thread that touches the
-//! runtime (the main JS thread, every `perry/thread` worker, and any tokio
-//! callback that reaches an object helper) lazily allocates its own
-//! `RuntimeState` on first use, exactly as each `thread_local!` table used
-//! to lazily initialize per thread. The state is freed at thread exit via
-//! [`StateOwner`]'s TLS destructor, mirroring the drop the old per-table
-//! TLS values received, except on the thread that ends the process.
+//! Each OS thread that touches the runtime (the main JS thread, every `perry/thread`
+//! worker, and any other thread that reaches an object helper) lazily allocates its own
+//! `RuntimeState` on first use. The state is freed at thread exit via [`StateOwner`]'s TLS
+//! destructor, except on the thread that ends the process.
 //!
-//! Borrow discipline is also unchanged for now (fields keep their
-//! `RefCell`/`Cell`/`UnsafeCell` wrappers); relaxing it is explicitly a
-//! later step in #6759.
+//! Fields keep their `RefCell`/`Cell`/`UnsafeCell` wrappers; relaxing the borrow
+//! discipline is a later step in #6759.
 
 use std::cell::{Cell, RefCell};
 
@@ -31,11 +25,9 @@ use std::cell::{Cell, RefCell};
 /// owns it so the table types stay private to their module.
 pub(crate) struct RuntimeState {
     /// Object field storage side tables: overflow fields, keys-index
-    /// sidecar, shape and transition caches (previously five
-    /// `thread_local!`s in `object::mod`).
+    /// sidecar, shape and transition caches.
     pub(crate) object_hot: crate::object::ObjectHotTables,
-    /// Property-lookup inline caches: the direct-mapped field cache
-    /// (previously a `thread_local!` in `object::field_get_set`).
+    /// Property-lookup inline caches: the direct-mapped field cache.
     pub(crate) field_lookup: crate::object::FieldLookupCaches,
     /// #6759 Phase C1: first-class Shape records keyed on keys_array
     /// identity (see `object::shapes` and docs/shape-tree-plan.md).

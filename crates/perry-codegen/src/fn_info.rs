@@ -13,8 +13,7 @@
 //! * every allocation site asks its block for the info of the body it
 //!   allocates (`LlBlock::fn_info_ref`), which records the request;
 //! * the module records the facts it knows about its own bodies
-//!   ([`FnInfoState::facts_mut`]) — the same metadata that used to become
-//!   module-init registration calls;
+//!   ([`FnInfoState::facts_mut`]);
 //! * after all functions exist, [`FnInfoState::render_globals`] defines one
 //!   info per body this module DEFINES that is requested here or visible to
 //!   other modules (an external-linkage value wrapper another module may

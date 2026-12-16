@@ -1,9 +1,9 @@
 //! tsconfig `compilerOptions.paths` / `baseUrl` import resolution (#5214).
 //!
-//! perry's resolver honors `perry.packageAliases` but historically ignored the
-//! TypeScript `paths`/`baseUrl` aliasing that real apps lean on heavily
-//! (opencode's 743 `@/...` imports, openclaw's 2156 `@openclaw/*`). Without
-//! this every such specifier fell through to "Could not resolve import".
+//! perry's resolver honors `perry.packageAliases` and also the TypeScript
+//! `paths`/`baseUrl` aliasing that real apps lean on heavily (opencode's 743 `@/...`
+//! imports, openclaw's 2156 `@openclaw/*`). Without it every such specifier falls
+//! through to "Could not resolve import".
 //!
 //! This module adds a purely **additive fallback**: it is consulted only when
 //! a specifier resolves as neither a relative path nor a node package — i.e.

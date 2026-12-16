@@ -15,7 +15,16 @@ pub(super) fn generate(
     stdlib_lib_resolved: &Option<PathBuf>,
     target: &Option<String>,
     wasm_host_lib_resolved: &Option<PathBuf>,
-) -> Result<()> {
+) -> Result<std::collections::BTreeSet<String>> {
+    // The functions a native glibc link may bind lazily (`link::lazy_imports`):
+    // shared-library functions the inputs reference strongly, never weakly,
+    // and do not define. This scan reads every input symbol anyway.
+    let lazy_scan = crate::commands::compile::link::lazy_imports::applies(target.as_deref());
+    let lazy_function = |name: &str| {
+        lazy_scan && crate::commands::compile::link::lazy_imports::is_host_function(name)
+    };
+    let mut lazy_strong: std::collections::BTreeSet<String> = Default::default();
+    let mut lazy_excluded: std::collections::HashSet<String> = Default::default();
     {
         use std::collections::{BTreeSet, HashSet};
         let mut undefined_syms: HashSet<String> = HashSet::new();
@@ -128,32 +137,51 @@ pub(super) fn generate(
                         || name.starts_with("perry_plugin_")
                         || name.starts_with("perry_get_")))
         };
-        let scan = |path: &Path, visit: &mut dyn FnMut(&str, bool)| {
-            global_symbols(path, &nm_cmd, &mut |name, defined| {
+        // Each file's symbols for the stubs as `(name, defined)`, and the
+        // shared-library functions it references strongly / references weakly
+        // or defines (`lazy`).
+        let scan = |path: &Path, visit: &mut dyn FnMut(&str, bool), lazy: &mut LazyRefs| {
+            global_symbols_and_weak(path, &nm_cmd, &mut |name, defined, weak| {
                 let name = if is_macho {
                     name.strip_prefix('_').unwrap_or(name)
                 } else {
                     name
                 };
-                visit(name, defined)
+                if lazy_function(name) {
+                    if weak || defined {
+                        lazy.excluded.push(name.to_string());
+                    } else {
+                        lazy.strong.push(name.to_string());
+                    }
+                }
+                if !weak {
+                    visit(name, defined)
+                }
             })
         };
         let (objects, archives) = all_scan_paths.split_at(obj_paths.len());
-        let object_symbols: Vec<(Vec<String>, Vec<String>)> = objects
+        let object_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = objects
             .par_iter()
             .map(|path| {
                 let (mut undefined, mut defined) = (Vec::new(), Vec::new());
-                scan(path, &mut |name, is_defined| {
-                    if is_defined {
-                        defined.push(name.to_string());
-                    } else {
-                        undefined.push(name.to_string());
-                    }
-                });
-                (undefined, defined)
+                let mut lazy = LazyRefs::default();
+                scan(
+                    path,
+                    &mut |name, is_defined| {
+                        if is_defined {
+                            defined.push(name.to_string());
+                        } else {
+                            undefined.push(name.to_string());
+                        }
+                    },
+                    &mut lazy,
+                );
+                (undefined, defined, lazy)
             })
             .collect();
-        for (undefined, defined) in object_symbols {
+        for (undefined, defined, lazy) in object_symbols {
+            lazy_strong.extend(lazy.strong);
+            lazy_excluded.extend(lazy.excluded);
             for name in undefined {
                 if perry_codegen::ext_registry::well_known_owner_for_symbol(&name).is_some() {
                     emitted_ext_syms.insert(name.clone());
@@ -166,7 +194,7 @@ pub(super) fn generate(
         }
         // The archives define about 100,000 symbols and only a name something
         // references can matter, so the rest are never stored.
-        let archive_symbols: Vec<(Vec<String>, Vec<String>)> = archives
+        let archive_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = archives
             .par_iter()
             .enumerate()
             .map(|(index, path)| {
@@ -174,21 +202,28 @@ pub(super) fn generate(
                 // missing-symbol stubs.
                 let is_ext = (ext_scan_start..ext_scan_end).contains(&(index + objects.len()));
                 let (mut undefined, mut defined) = (Vec::new(), Vec::new());
-                scan(path, &mut |name, is_defined| {
-                    if is_defined {
-                        if stubbed(name) || emitted_ext_syms.contains(name) {
-                            defined.push(name.to_string());
+                let mut lazy = LazyRefs::default();
+                scan(
+                    path,
+                    &mut |name, is_defined| {
+                        if is_defined {
+                            if stubbed(name) || emitted_ext_syms.contains(name) {
+                                defined.push(name.to_string());
+                            }
+                        } else if !is_ext && stubbed(name) {
+                            undefined.push(name.to_string());
                         }
-                    } else if !is_ext && stubbed(name) {
-                        undefined.push(name.to_string());
-                    }
-                });
-                (undefined, defined)
+                    },
+                    &mut lazy,
+                );
+                (undefined, defined, lazy)
             })
             .collect();
-        for (undefined, defined) in archive_symbols {
+        for (undefined, defined, lazy) in archive_symbols {
             undefined_syms.extend(undefined);
             defined_syms.extend(defined);
+            lazy_strong.extend(lazy.strong);
+            lazy_excluded.extend(lazy.excluded);
         }
         let missing_ext = optimized_libs::missing_ext_archive_diagnostics(
             &emitted_ext_syms,
@@ -227,14 +262,34 @@ pub(super) fn generate(
             obj_fingerprints.push(None);
         }
     }
-    Ok(())
+    lazy_strong.retain(|name| !lazy_excluded.contains(name));
+    Ok(lazy_strong)
+}
+
+/// One scanned file's shared-library functions (`generate`'s lazy scan): the
+/// ones it references strongly, and the ones it references weakly or defines.
+#[derive(Default)]
+struct LazyRefs {
+    strong: Vec<String>,
+    excluded: Vec<String>,
 }
 
 /// Visit every global symbol of an object or archive as `(name, defined)`,
 /// with the name as the object format spells it. A file with a member the
 /// native reader does not parse (LLVM bitcode, a COFF import member) goes to
 /// `nm` whole, which reports nothing for a file it cannot read either.
+#[cfg(test)]
 fn global_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
+    global_symbols_and_weak(path, nm, &mut |name, defined, weak| {
+        if !weak {
+            visit(name, defined)
+        }
+    })
+}
+
+/// [`global_symbols`] with the ELF and COFF weak symbols too, as
+/// `(name, defined, weak)`.
+fn global_symbols_and_weak(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool, bool)) {
     let Ok(data) = fs::read(path) else { return };
     match parse_members(&data) {
         Some(members) => {
@@ -243,18 +298,19 @@ fn global_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
                 // undefined, and a weak definition is the no-op an extension
                 // archive replaces, so its absence must still be reported.
                 let macho = member.format() == object::BinaryFormat::MachO;
-                for symbol in member
-                    .symbols()
-                    .filter(|s| s.is_global() && (macho || !s.is_weak()))
-                {
+                for symbol in member.symbols().filter(|s| s.is_global()) {
                     match symbol.name() {
-                        Ok(name) if !name.is_empty() => visit(name, !symbol.is_undefined()),
+                        Ok(name) if !name.is_empty() => visit(
+                            name,
+                            !symbol.is_undefined(),
+                            !macho && symbol.is_weak(),
+                        ),
                         _ => {}
                     }
                 }
             }
         }
-        None => nm_symbols(path, nm, visit),
+        None => nm_symbols(path, nm, &mut |name, defined| visit(name, defined, false)),
     }
 }
 

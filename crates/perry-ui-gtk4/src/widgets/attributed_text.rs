@@ -94,7 +94,6 @@ pub fn append(
         // expects. Without the upcast the build fails with E0308
         // mismatched-types (introduced in PR #716, surfaced when the
         // release-packages workflow built perry-ui-gtk4 cross-arch).
-        use gtk4::glib::object::Cast;
         if bold != 0 {
             push(pango::AttrInt::new_weight(pango::Weight::Bold).upcast());
         }

@@ -1172,22 +1172,15 @@ fn the_slot_layout_note_helpers_are_non_collecting() {
 ///
 /// `MAX_BLOCK_LOAD_PRODUCT` guards the reachability walk, and that walk runs
 /// once per `groups` entry — one per root load — not once per reloadable
-/// value. Since #7664 extended a recipe through pure bit ops, `values` counts
-/// every derivation separately, so `blocks * values` can be several times
-/// `blocks * groups`. Measuring the cap against `values` declined functions
-/// whose real cost was well inside the bound, and a declined function keeps
-/// every stale register: under the native root lowering nothing else re-reads
-/// the slot.
+/// value. `values` counts every pure-bit-op derivation separately, so `blocks * values` can
+/// be several times `blocks * groups`. Measuring the cap against `values` would decline
+/// functions whose real cost is well inside the bound, and a declined function keeps every
+/// stale register: under the native root lowering nothing else re-reads the slot.
 ///
 /// Each block below carries one root load plus a `MAX_RECIPE`-length pure
 /// derivation off it — the `masked_receiver` shape, replicated — so `values`
-/// is 8x `groups`. At 1100 blocks that is ~9.7M by the old metric against an
-/// 8M cap, and ~1.2M by the new one. The reloads must still be inserted.
-///
-/// Found on Claude-of-Duty's `Arm.constructor` (4924 blocks, 747 root loads,
-/// 2102 values): 10.35M by the old metric, 3.68M by the new. Declining there
-/// left the receiver of an inline class-field store unrooted across a call,
-/// and the store landed in a from-space object.
+/// is 8x `groups`. At 1100 blocks that is ~9.7M by `values` against an 8M cap, and ~1.2M
+/// by `groups`. The reloads must still be inserted.
 #[test]
 fn the_cap_counts_root_loads_not_derived_values() {
     // `load + bitcast + 6 * and` is exactly MAX_RECIPE (8) steps. A longer

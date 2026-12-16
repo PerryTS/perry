@@ -37,7 +37,11 @@ pub(crate) enum Sink {
 }
 
 pub(crate) fn sink_from_env(name: &str) -> Option<Sink> {
-    let raw = std::env::var(name).ok()?;
+    sink_from_value(&std::env::var(name).ok()?)
+}
+
+/// The sink a knob's (UTF-8) value arms, if any.
+pub(crate) fn sink_from_value(raw: &str) -> Option<Sink> {
     let raw = raw.trim();
     match raw {
         "" | "0" | "off" | "false" | "no" => None,
@@ -58,14 +62,19 @@ pub(crate) const HOT_DIAG_KNOBS: &[&str] = &[
 ];
 
 /// Startup check for binaries built without the instruments: a knob that
-/// would arm one (same spelling rules as [`sink_from_env`]) aborts.
+/// would arm one (same spelling rules as [`sink_from_env`]) aborts. `walked`
+/// is the one-pass environment answer of the process's first entry thread
+/// (`crate::startup_knobs`); without it the knobs are read one by one.
 #[cfg(not(perry_hot_diag))]
-pub(crate) fn refuse_knobs_without_hot_diag() {
-    if let Some(knob) = HOT_DIAG_KNOBS
-        .iter()
-        .copied()
-        .find(|knob| sink_from_env(knob).is_some())
-    {
+pub(crate) fn refuse_knobs_without_hot_diag(walked: Option<crate::startup_knobs::StartupKnobs>) {
+    let knob = match walked {
+        Some(walked) => walked.hot_diag,
+        None => HOT_DIAG_KNOBS
+            .iter()
+            .copied()
+            .find(|knob| sink_from_env(knob).is_some()),
+    };
+    if let Some(knob) = knob {
         hot_diag_unavailable(knob);
     }
 }
@@ -85,13 +94,10 @@ fn hot_diag_unavailable(knob: &str) -> ! {
     std::process::abort()
 }
 
-/// A failed file write used to be swallowed (`if ... .is_ok()`), so an
-/// unwritable path — a directory that does not exist, a read-only mount, a
-/// sandbox — produced *no file and no message*, which greps identically to
-/// "this instrument was never built". That is the campaign's own
-/// missing-exit-line trap in a second form, and it cost a lane a measurement
-/// run. Report the first failure on stderr, naming the path and the error,
-/// and keep writing there.
+/// A failed file write must not be swallowed: an unwritable path (a directory that does
+/// not exist, a read-only mount, a sandbox) would produce *no file and no message*, which
+/// greps identically to "this instrument was never built". Report the first failure on
+/// stderr, naming the path and the error, and keep writing there.
 pub(crate) fn write_sink(sink: &Sink, text: &str) {
     match sink {
         Sink::Stderr => eprint!("{text}"),
@@ -257,10 +263,8 @@ pub struct RegexDiag {
     /// or missed: this is the `memcmp` volume alone, which is what a 12 KB
     /// emoji pattern makes expensive and a 60-byte one does not.
     pub new_site_verify_bytes: u64,
-    /// Address-keyed side-table inserts performed per construction. This was
-    /// two (`REGEX_POINTERS` plus the source table) before the header's string
-    /// slots became traced edges, then one (`REGEX_SOURCE_TABLE`), and is zero
-    /// since #11503 made RegExp identity the header's own GC kind and magic.
+    /// Address-keyed side-table inserts performed per construction. Zero: RegExp identity is
+    /// on the object itself (#11503).
     pub new_side_table_inserts: u64,
     /// Split of the above by table, plus the death and evacuation sides. All
     /// are retained as zeroed after-controls for the #9908 measurement: no
@@ -775,8 +779,8 @@ const RECV_ROUTE_NAMES: [&str; 35] = [
     "retired_class_miss_shape",
     "retired_class_miss_ladder",
     // Runtime-counted: a by-name overwrite of a live inline slot on an object
-    // whose ShapeId carries an `F64` lane, which keeps that ShapeId (it used
-    // to declare the object's layout unknown).
+    // whose ShapeId carries an `F64` lane. Counted before the store check, so the
+    // store may still generalize the lane and restamp the object.
     "rt_overwrite_kept_typed",
     // Runtime-counted by `js_region_loop_prime`: refused because a key a bare
     // store may write a non-double into is not an `Any` lane (charter step 5).

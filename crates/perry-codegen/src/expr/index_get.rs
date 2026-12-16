@@ -880,21 +880,15 @@ fn lower_bounded_array_index_get_checked(
     // the receiver is lazy. Issue #233: also detect FORWARDED arrays; the
     // slow path's `clean_arr_ptr` follows the chain.
     //
-    // #7574: the test is now POSITIVE — `obj_type == GC_TYPE_ARRAY` — instead
-    // of "not lazy". `is_array_expr` is satisfied by a DECLARED `Type::Array`,
-    // and a declared type is a hint, never a layout fact (CLAUDE.md, *Known
-    // Limitations*), so `const a: number[] = new MyArr()` (a `class X extends
-    // Array` instance — a plain `ObjectHeader`) reached the raw
-    // `gep + load double` at `handle + 8 + idx*8`, i.e. straight into
-    // `parent_class_id ‖ field_count`, then the `keys_array` and `meta`
-    // POINTERS — reading two live GC child edges out as user doubles. The
-    // sibling tier in `index_get/guarded_array.rs` has always tested
-    // `GC_TYPE_ARRAY` here; this one only excluded lazy arrays.
+    // #7574: the test is POSITIVE — `obj_type == GC_TYPE_ARRAY` — not "not lazy": a DECLARED
+    // `Type::Array` is a hint, never a layout fact (CLAUDE.md, *Known Limitations*), so
+    // `const a: number[] = new MyArr()` (a `class X extends Array` instance, a plain
+    // `ObjectHeader`) must not reach the raw `gep + load double`, which would read the
+    // `keys_array` and `meta` POINTERS out as user doubles. `index_get/guarded_array.rs` tests
+    // `GC_TYPE_ARRAY` the same way.
     //
-    // Strictly more restrictive than the old test (`GC_TYPE_LAZY_ARRAY` is 9,
-    // so `!= GC_TYPE_ARRAY` subsumes `== GC_TYPE_LAZY_ARRAY`): no receiver that
-    // used to take the slow path now takes the fast one. It is also one
-    // instruction CHEAPER — a single `icmp ne` replaces `icmp eq` + `or`.
+    // `GC_TYPE_LAZY_ARRAY` is 9, so `!= GC_TYPE_ARRAY` subsumes `== GC_TYPE_LAZY_ARRAY`, and a
+    // single `icmp ne` does the whole test.
     let gc_type_addr = blk.sub(I64, &arr_handle, "8");
     let gc_type_ptr = blk.inttoptr(I64, &gc_type_addr);
     let gc_type = blk.load(I8, &gc_type_ptr);
@@ -1209,12 +1203,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         }
                     }
                     return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
-                        // An unproven index on a DECLARED typed array used to go
-                        // straight to `js_typed_array_index_get_dynamic` (a
-                        // registry kind lookup, receiver classification and
-                        // address extraction per read: 299 instructions), while
-                        // the same read through `any` takes the guarded inline
-                        // typed-array arm (60). Use that arm: its exit is the
+                        // An unproven index on a DECLARED typed array takes the guarded inline typed-array arm
+                        // (60 instructions), not `js_typed_array_index_get_dynamic` (a registry kind lookup,
+                        // receiver classification and address extraction per read: 299 instructions); a read
+                        // through `any` takes the same arm. Its exit is the
                         // complete dynamic `[[Get]]`, which covers views,
                         // buffers, non-canonical keys and a lying annotation.
                         let result =

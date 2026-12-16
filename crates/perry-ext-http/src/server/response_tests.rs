@@ -11,10 +11,9 @@ fn empty_response() -> ServerResponse {
     ServerResponse::new()
 }
 
-// `res.once(event, cb)` — one-shot listener semantics. Regression guard for
-// the static-file 64 KB truncation: `res.once('drain')` used to be dropped
-// entirely (no `once` dispatch arm), so `createReadStream().pipe(res)`
-// stalled after the first high-water-mark chunk.
+// `res.once(event, cb)` — one-shot listener semantics. Without a `once`
+// dispatch arm, `createReadStream().pipe(res)` stalls after the first
+// high-water-mark chunk, because `pipe` waits on `res.once('drain')`.
 
 #[test]
 fn once_drain_listener_fires_exactly_once() {
@@ -55,9 +54,7 @@ fn on_and_once_combine_then_once_drops() {
 // carries the numbers): `keepAliveTimeout = 0` answers `Connection:
 // keep-alive` with **no** `Keep-Alive` header and never closes the idle
 // connection; a finite timeout answers `Keep-Alive: timeout=floor(ms/1000)`
-// and FINs at `keepAliveTimeout + keepAliveTimeoutBuffer`. Perry used to fold
-// the reuse decision and the timeout together, so a zero timeout produced
-// `Connection: close` on every response and no reuse at all.
+// and FINs at `keepAliveTimeout + keepAliveTimeoutBuffer`.
 
 fn shape_with(headers: Vec<(String, String)>) -> ResponseShape {
     ResponseShape {

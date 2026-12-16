@@ -411,8 +411,6 @@ fn lower_object_assignment_from_expr(
             }
             ast::ObjectPatProp::Rest(rest) => {
                 // `{ ...rest } = source` → rest = ObjectRest(source, [named keys]).
-                // Previously skipped (same gap as assignment_expr.rs), leaving the
-                // rest binding undefined and collapsing spread-through props.
                 let exclude_keys =
                     super::helpers::collect_static_object_pattern_keys(&obj_pat.props);
                 // Computed keys (temps already holding the property key) are

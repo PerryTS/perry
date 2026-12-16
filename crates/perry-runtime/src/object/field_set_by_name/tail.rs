@@ -185,10 +185,9 @@ pub(crate) fn set_field_by_name_object_tail(
         if crate::gc_type_is_not_object!(gc_type) && gc_type != crate::gc::GC_TYPE_CLOSURE {
             // A RECOGNIZED non-object heap type (Map/Set/Buffer/TypedArray/…)
             // must never fall through to the plain-object write below: their
-            // layouts alias ObjectHeader fields. A Map with EXACTLY one entry
-            // had MapHeader.size aliasing the first ObjectHeader word,
-            // so `m.customProp = 5` walked the Map's bytes as object fields —
-            // deterministic heap corruption (2026-07-02 audit P1). The
+            // layouts alias ObjectHeader fields: a Map with EXACTLY one entry has MapHeader.size
+            // aliasing the first ObjectHeader word, so `m.customProp = 5` would walk the Map's bytes
+            // as object fields and corrupt the heap.
             return;
         }
 
@@ -554,13 +553,10 @@ pub(crate) fn set_field_by_name_object_tail(
 
         // FAST PATH: shape-transition cache with interned string pointer identity.
         //
-        // #6084 item 6: the descriptor gate here used to be the process-global
-        // `GLOBAL_DESCRIPTORS_IN_USE` latch, so ONE `Object.freeze` anywhere
-        // (even on an object never written to again) permanently forced every
-        // dynamic write in the process down the O(own-key-count) slow walk
-        // below. It is now vetted per receiver: an own descriptor is visible in
-        // this object's `OBJ_FLAG_HAS_DESCRIPTORS`, and only prototype-level
-        // interceptors need a chain walk.
+        // #6084 item 6: the descriptor gate is vetted per receiver, not by a process-global latch
+        // (one `Object.freeze` anywhere would force every dynamic write down the O(own-key-count)
+        // slow walk below). An own descriptor is visible in this object's
+        // `OBJ_FLAG_HAS_DESCRIPTORS`, and only prototype-level interceptors need a chain walk.
         let has_own_descriptors = obj_flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS != 0;
         let desc_gate_ok = !has_own_descriptors
             || crate::object::own_descriptors_skip_key(
@@ -788,9 +784,7 @@ pub(crate) fn set_field_by_name_object_tail(
         // via [[Set]] regardless of the object's frozen/sealed state (freezing
         // an accessor only clears [[Configurable]]; the setter still runs). A
         // getter-only accessor is read-only. Hoisted above the sidecar + the
-        // linear-scan blocks so BOTH key-lookup paths honor it — previously the
-        // frozen check at the top of each block threw before the accessor was
-        // consulted (test262
+        // linear-scan blocks so BOTH key-lookup paths honor it, ahead of the frozen check (test262
         // assign/target-is-frozen-accessor-property-set-succeeds).
         //
         // Gate on the per-object `OBJ_FLAG_HAS_DESCRIPTORS` flag, not just the

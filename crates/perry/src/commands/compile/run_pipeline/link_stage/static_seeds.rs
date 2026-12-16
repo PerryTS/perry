@@ -127,7 +127,7 @@ pub(super) fn write_atom_image(
         ..
     } = census;
     let verify = seed_image_verify();
-    let colours = row_colours.as_ref().map(|kept| {
+    let colours = row_colours.as_ref().map(|_| {
         let colours = census.colours(&keys);
         (
             colours.iter().map(|row| row.bytes.clone()).collect(),

@@ -47,9 +47,6 @@ import { lit } from "./a";
 lit.createAllType(external());
 console.log(lit.n + 1);
 "#;
-    // Whole program only: per unit (`compute_units`, retired 2026-11-03,
-    // reachable only through `PERRY_FACTS_UNITS=1` and tests) misses this
-    // escape for a literal whose method calls its parameter with `this`.
     escaped_whole(&[("a", a), ("b", b)]);
 }
 

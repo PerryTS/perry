@@ -15,11 +15,7 @@
 //! to that key. There is deliberately no per-fetch JS `abort` listener, so
 //! reused signals never accumulate stale listener closures.
 //!
-//! Before the reqwest fallback was removed this module also kept a registry of
-//! `tokio::sync::Notify`s that a reqwest future `select!`ed against. Every
-//! fetch now goes through the engine, which owns cancellation itself, so the
-//! registry had no reader left and went with it. Refs the AbortSignal runtime
-//! in `perry_runtime::url::abort`.
+//! Refs the AbortSignal runtime in `perry_runtime::url::abort`.
 
 use crate::common::async_bridge::{queue_deferred_resolution, queue_promise_resolution};
 use std::cell::RefCell;

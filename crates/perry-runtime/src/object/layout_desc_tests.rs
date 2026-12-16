@@ -335,7 +335,11 @@ fn runtime_layout_is_installed_by_its_first_birth() {
         let scope = crate::gc::RuntimeHandleScope::new();
         let obj = scope.root_raw_mut_ptr(perry_alloc_layout(desc));
         assert_eq!(installs(), 1);
-        assert_ne!((*desc).shape_id, 0, "the first birth draws the id");
+        assert_ne!(
+            (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire),
+            0,
+            "the first birth draws the id"
+        );
         assert!(super::shapes::shape_record_for_word(word).is_some());
         obj.with_const_ptr(|o: *const ObjectHeader| assert_eq!((*o).parent_class_id, word.0));
         let _again = scope.root_raw_mut_ptr(perry_alloc_layout(desc));
@@ -357,7 +361,7 @@ fn two_agents_install_a_runtime_layout_under_one_id() {
             crate::test_support::bootstrap_test_thread();
             let desc = desc as *const PerryLayoutDesc;
             let word = layout_word_for_birth(desc).expect("a runtime layout installs");
-            let drawn = (*desc).shape_id;
+            let drawn = (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire);
             let record = super::shapes::shape_record_for_word(LayoutWord(word)).expect("installed");
             (drawn, word, record.identity().0)
         })

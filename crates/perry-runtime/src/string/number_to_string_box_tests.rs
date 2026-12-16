@@ -213,8 +213,7 @@ fn coercion_box_twins_match_their_pointer_originals_on_other_primitives() {
 
 #[test]
 fn empty_prefix_concat_packs_short_integers_and_prints_the_rest_unchanged() {
-    // `"" + n`: the integer arm now also covers negatives, which used to be
-    // minted on the heap; everything else still takes the general arm. The
+    // `"" + n`: the integer arm covers negatives; everything else takes the general arm. The
     // text must be the pointer path's in every case.
     let empty = js_string_from_bytes(b"".as_ptr(), 0);
     let mut values: Vec<f64> = EDGES.to_vec();

@@ -734,12 +734,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 "SubtleCrypto" => 0xFFFF00C1u32,
                 "CryptoKey" => 0xFFFF00C2u32,
                 // `Object` — every non-primitive matches per ECMAScript;
-                // reserved id mapped in the runtime. Pre-#585 this fell
-                // into the `cid = 0` fallback and matched accidentally
-                // because the runtime's direct-class-id check returned
-                // true on `0 == 0`. The #585 fix gates `class_id == 0`
-                // → false, so `{} instanceof Object` would otherwise
-                // regress; thread a real id through here instead.
+                // reserved id mapped in the runtime. A `cid = 0` fallback would not match: the runtime
+                // gates `class_id == 0` → false (#585), so `{} instanceof Object` needs a real id here.
                 "Object" => 0xFFFF0050u32,
                 // `Function` — every callable value (function declaration,
                 // expression, arrow, method, bound function, native handle,

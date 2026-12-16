@@ -365,10 +365,8 @@ builtin_constructors! {
 /// to nothing and the by-name tower's catch-all throws
 /// `TypeError: EventTarget is not a function`.
 ///
-/// Both are backed by the same `global_this_builtin_noop_thunk`, and the only
-/// thing that used to separate them was the accident that constructors carried no
-/// recorded builtin `.length`. That stopped being true as
-/// [`builtin_constructor_spec_length`] below grew to cover them, so the
+/// Both are backed by the same `global_this_builtin_noop_thunk`, and constructors carry a
+/// recorded builtin `.length` ([`builtin_constructor_spec_length`] below), so the
 /// distinction has to be stated rather than inferred.
 pub(crate) fn is_global_this_builtin_constructor_name(name: &str) -> bool {
     GLOBAL_THIS_BUILTIN_CONSTRUCTORS

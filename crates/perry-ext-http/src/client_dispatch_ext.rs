@@ -229,8 +229,7 @@ unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Opti
                 handle,
                 args.first()
                     .copied()
-                    .filter(|size| size.is_finite() && *size >= 0.0)
-                    .map(|size| size as usize),
+                    .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             ),
             "destroy" => crate::client_incoming_read::destroy(
                 handle,

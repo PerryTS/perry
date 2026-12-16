@@ -32,13 +32,10 @@ pub(crate) unsafe fn object_key_field_at_with_keys(
 
 /// Get a field from an object by index
 ///
-/// #1129/#1136: the small-pointer guard below previously used a 16 MB
-/// floor (0x1000000), which rejected legitimate iOS-device heap
-/// pointers from libsystem_malloc — `splitDeepLink()` returning
-/// `{ segments }` and the caller destructuring `const { segments } = …`
-/// silently produced `undefined`. The real liveness check is the
-/// downstream `is_valid_obj_ptr` / `obj_type` validation; this gate
-/// only needs to keep the small-handle range and null/guard pages
+/// #1129/#1136: the small-pointer guard below must not use a high floor such as 16 MB: it
+/// would reject legitimate iOS-device heap pointers from libsystem_malloc. The
+/// caller supplies a live object, since nothing downstream checks it before reading it; this
+/// gate only needs to keep the small-handle range and null/guard pages
 /// out before unsafe deref. 64 KB matches the bar used elsewhere in
 /// this module (e.g. `js_object_get_field_ic_miss`).
 #[unsafe(no_mangle)]
@@ -492,8 +489,6 @@ unsafe fn prototype_property_value_with_guard(
     // `Object.prototype` can run an accessor, which is user code, and user code
     // allocates. A copying minor there moves the key string and the receiver and
     // rewrites only the slots it can see; a bare argument is not one.
-    // (#7795 removed the two resolution calls that used to allocate here as
-    // well — the rooting is still required for the prototype read itself.)
     //
     // Root all three before the first of those calls and read each back at its
     // point of use. NaN-boxed handles only, so this module adds no bare

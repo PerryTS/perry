@@ -25,7 +25,7 @@ pub(super) fn link(
     }
     if args.output_type == "staticlib" && flavour == Flavour::P1 {
         return Err(anyhow!(
-            "--target wasip1 does not support --output-type staticlib: library components are P2 only (use --target wasi)"
+            "--target wasi --wasi-preview 1 does not support --output-type staticlib: library components are P2 only (use --target wasi)"
         ));
     }
     let is_staticlib = args.output_type == "staticlib";

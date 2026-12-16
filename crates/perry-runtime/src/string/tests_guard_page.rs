@@ -191,8 +191,7 @@ fn to_char_array_does_not_read_past_payload() {
 fn slice_and_substring_do_not_read_past_payload() {
     let g = GuardedString::new(&TRUNCATED_TAIL);
     let s = g.ptr();
-    // Non-ASCII slice routes through `utf16_offset_to_byte_offset`, which
-    // walked `chars()` before #6085.
+    // A non-ASCII slice routes through `copy_utf16_range` (#6085).
     let sliced = js_string_slice(s, 0, 2);
     assert_eq!(string_as_str(sliced), "éA");
     let _ = js_string_slice(s, 1, 3);

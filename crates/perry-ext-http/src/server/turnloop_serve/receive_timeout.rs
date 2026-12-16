@@ -9,9 +9,10 @@ pub(super) enum Clock {
     Off,
 }
 impl Clock {
-    pub(super) fn receiving(&mut self, now: Instant) {
+    /// `now` is read only when receipt starts here.
+    pub(super) fn receiving(&mut self, now: impl FnOnce() -> Instant) {
         if !matches!(self, Self::Receiving(_)) {
-            *self = Self::Receiving(now);
+            *self = Self::Receiving(now());
         }
     }
 
@@ -49,7 +50,7 @@ mod tests {
     fn receipt_uses_its_start_clock_and_does_not_restart_on_activity() {
         let start = Instant::now();
         let mut clock = Clock::Receiving(start);
-        clock.receiving(start + Duration::from_millis(30));
+        clock.receiving(|| start + Duration::from_millis(30));
         assert_eq!(
             clock.remaining(false, 80.0, 40.0, 5, start + Duration::from_millis(30)),
             Some(Duration::from_millis(10))

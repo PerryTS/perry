@@ -1043,7 +1043,7 @@ pub(super) extern "C" fn ns_iter_flat_map(
 ///      iterators, custom `[Symbol.iterator]` objects) land here.
 ///
 /// `None` signals "not iterable" so the caller can fall back to the
-/// "append as a single chunk" path that pre-#1572 was the only branch.
+/// "append as a single chunk" path.
 pub(super) fn flatten_async_iterable_with_source(
     value: f64,
 ) -> Option<(*mut crate::array::ArrayHeader, Option<f64>)> {

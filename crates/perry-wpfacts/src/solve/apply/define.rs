@@ -146,6 +146,13 @@ impl Model {
                                     )
                                 };
                             if new_key {
+                                // D2 and D3 can bypass E5. R-EXPORTS-KEY
+                                // excludes a define anywhere on the template.
+                                if self.exports_tmpls.contains(&tm)
+                                    && self.exports_blocked.insert(tm)
+                                {
+                                    self.flush_present_reads(tm);
+                                }
                                 *self.adds_keys.entry(tm).or_default() += 1;
                                 if data {
                                     self.virt_revoke(t, Some(key));

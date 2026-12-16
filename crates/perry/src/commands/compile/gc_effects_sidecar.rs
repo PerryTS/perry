@@ -4,7 +4,8 @@
 //!
 //! The sidecar was computed from the archive bytes when the archives were
 //! built (`scripts/gc_call_effects/sidecars.sh`); perry only reads it. Its key
-//! is the size and SHA-256 of every archive of the link combination, re-hashed
+//! is the size and digest of every archive of the link combination (all of it
+//! but the contents of debug sections, which no table row depends on), recomputed
 //! here on every compile: a stamp or an mtime would be a cache, and a cache can
 //! be stale. The table is the one of the archive that links, for its target
 //! and variant (default or instrumented): nothing else is consulted.

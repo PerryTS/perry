@@ -1,21 +1,11 @@
-//! #7246 — a `Symbol`'s description used to be a `*mut StringHeader` inside
-//! `SymbolHeader`, and **the collector never traced or rewrote it**.
+//! #7246 — a `Symbol`'s description is a heap edge the collector must trace and rewrite.
 //!
-//! `alloc_symbol` gc_malloc's the header as `GC_TYPE_STRING`, whose type info
-//! is `pointer_free: true` / `GcRewriteDescriptorKind::Leaf` /
-//! `GcLayoutSlotKind::None`, so nothing walks into the payload. That is right
-//! for a *string*, whose payload is bytes, and wrong for a *symbol*, whose
-//! payload's third word was a heap pointer — and symbols and strings share one
-//! GC type, so no descriptor could distinguish them. A symbol that was itself
-//! perfectly rooted could have its description reaped or relocated out from
-//! under it, and `String(sym)` / `sym.description` then read recycled memory.
-//!
-//! `SYMBOL_POINTERS` did not close it either:
-//! `scan_symbol_pointer_metadata_roots_mut` visits the set with
-//! `visit_metadata_usize_slot`, which rewrites a recorded address **without
-//! marking**, and never looks at `(*ptr).description` at all.
-//!
-//! Fresh symbols now carry GC_TYPE_SYMBOL with a real description edge.
+//! A string-typed header is `pointer_free`, so nothing would walk into a symbol's third
+//! payload word, and `SYMBOL_POINTERS` rewrites a recorded address without marking it
+//! (`scan_symbol_pointer_metadata_roots_mut` uses `visit_metadata_usize_slot`). A rooted
+//! symbol would then lose or relocate its description, and `String(sym)` /
+//! `sym.description` would read recycled memory. Fresh symbols therefore carry
+//! GC_TYPE_SYMBOL with a real description edge.
 //! The edge moves and dies through ordinary tracing, without an id-keyed map.
 
 use super::*;

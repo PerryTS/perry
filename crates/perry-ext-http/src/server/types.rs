@@ -403,10 +403,8 @@ mod tests {
 
     #[test]
     fn port_zero_is_kept_for_ephemeral_binding() {
-        // Node semantic: `listen(0)` asks the OS to pick a free port. The
-        // pre-#1121 check (`n > 0.0`) treated 0 as "missing" and fell back
-        // to default_port — so user code that asked for ephemeral binding
-        // collided on the default 3000 / 8080 instead.
+        // Node semantic: `listen(0)` asks the OS to pick a free port, so 0 is
+        // not "missing" and must not fall back to default_port (#1121).
         let port = unsafe { extract_port(0.0_f64, 8080) };
         assert_eq!(
             port, 0,

@@ -1,11 +1,9 @@
 //! #7903 — a "time-budgeted" step is only as bounded as its largest single
 //! work unit.
 //!
-//! Two units used to be unbounded. Weak processing charged one unit per
-//! registered *holder*, and a `FinalizationRegistry` is one holder however many
-//! records it owns — so a single registry was an atomic, heap-sized unit behind
-//! `js_gc_step_us`. Final root remark re-scans the roots and then drains
-//! everything they newly reach, both with `usize::MAX`.
+//! Two units need slicing to stay bounded: weak processing, where a `FinalizationRegistry`
+//! is one holder however many records it owns, and final root remark, which re-scans the
+//! roots and then drains everything they newly reach.
 //!
 //! These tests are adversarial in the sense the issue asked for: they build the
 //! pathological shape rather than assert that an ordinary run stays quiet.
@@ -87,10 +85,6 @@ fn drive_one_unit_at_a_time(mut between: impl FnMut(usize)) -> usize {
 
 /// The bound itself: one registry's record array must be spread across steps,
 /// with no single step charging more records than its budget.
-///
-/// Before #7903 the whole array was scanned inside the one work unit that
-/// resolved the holder, so `weak_max_records_per_step` would equal `RECORDS`
-/// no matter how small the budget was.
 #[test]
 fn one_registry_record_array_is_sliced_across_budgeted_steps() {
     const RECORDS: usize = 64;

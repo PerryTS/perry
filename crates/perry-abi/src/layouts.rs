@@ -298,9 +298,8 @@ impl PerryLayoutImageV1 {
     }
 }
 
-/// One static literal seed of the program (WRT step 2): the facts
-/// `js_layout_seed_plain` used to take, plus the seed's canonical key list
-/// as image data. When every key is an image atom, `keys` names the atoms
+/// One static literal seed of the program (WRT step 2): the seed's facts plus
+/// its canonical key list as image data. When every key is an image atom, `keys` names the atoms
 /// (`PerryLayoutKey` records of the runtime, `key_count` of them) and `list`
 /// is the user address of a canonical key list cell in `perry_realm` holding
 /// their strings; the runtime links that cell into the agent's key-list trie
@@ -750,7 +749,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 5;
+pub const STATIC_BAND_ABI: u64 = 7;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -837,7 +836,36 @@ pub struct PerryStaticBandV1 {
     /// publishes). The primary agent that installed every row then skips the
     /// walk as a whole.
     pub complete: u32,
-    pub _pad: u32,
+    /// R-STATIC-BAND S4.6: [`crate::builtin_records::BUILTIN_RECORD_COUNT`]
+    /// when the driver wrote the built-in records' exact-facts buckets into
+    /// `facts` (behind the seeds' words, as the runtime would re-enter them);
+    /// 0 when it left them to the runtime.
+    pub builtins: u32,
+    /// R-KEYED-BUILTINS: the band node ids of the function family records'
+    /// key lists `[length, name]` and `[length, name, prototype]` (attributed
+    /// nodes past the descriptor rows' nodes), when `facts` buckets the
+    /// family records under their KEYED facts on those nodes
+    /// ([`crate::builtin_records::builtin_keyed_facts`]); `[0, 0]` when it
+    /// buckets them keyless and the runtime re-keys them.
+    pub family_nodes: [u32; 2],
+    /// R-ROW-IMAGE: the static rows `row_first..row_first + row_count` as
+    /// whole records (`crate::shape_record::PerryShapeRecordV1`, the
+    /// runtime's record layout), present exactly at the banded plain seeds'
+    /// rows (zero elsewhere): the primary that adopted the band copies them
+    /// instead of stamping each seed's record. Null on a target whose records
+    /// the driver does not write (32-bit pointers).
+    pub row_first: u32,
+    pub row_count: u32,
+    pub rows: *const crate::shape_record::PerryShapeRecordV1,
+    /// One bit per seed of the program's table (`seeds.div_ceil(64)` words):
+    /// the seeds whose records `rows` holds.
+    pub row_seeds: *const u64,
+    /// R-ROW-IMAGE (desc rows): one record per descriptor row, parallel to
+    /// `desc_rows` (`crate::shape_record::desc_seed_row`), present exactly
+    /// where the row carries its record facts (`DESC_ROW_RECORD`): the
+    /// primary copies it instead of deriving it. Null on a target whose
+    /// records the driver does not write (32-bit pointers).
+    pub desc_records: *const crate::shape_record::PerryShapeRecordV1,
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
@@ -989,7 +1017,13 @@ impl PerryStaticBandV1 {
         desc_row_count: 0,
         desc_rows: core::ptr::null(),
         complete: 0,
-        _pad: 0,
+        builtins: 0,
+        family_nodes: [0, 0],
+        row_first: 0,
+        row_count: 0,
+        rows: core::ptr::null(),
+        row_seeds: core::ptr::null(),
+        desc_records: core::ptr::null(),
     };
 
     /// # Safety
@@ -999,6 +1033,20 @@ impl PerryStaticBandV1 {
             return &[];
         }
         unsafe { core::slice::from_raw_parts(self.desc_rows, self.desc_row_count as usize) }
+    }
+
+    /// The descriptor rows' records (R-ROW-IMAGE), one per row; `None` when
+    /// the driver wrote none.
+    ///
+    /// # Safety
+    /// `self` is a static band: `desc_row_count` records at `desc_records`.
+    pub unsafe fn desc_records(&self) -> Option<&[crate::shape_record::PerryShapeRecordV1]> {
+        if self.desc_records.is_null() || self.desc_rows.is_null() {
+            return None;
+        }
+        Some(unsafe {
+            core::slice::from_raw_parts(self.desc_records, self.desc_row_count as usize)
+        })
     }
 }
 
@@ -1462,6 +1510,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "NATIVE_CTOR_WRITABLE",
     "OBJECT_PROTOTYPE",
     "OUTGOING_MESSAGE_PROTOTYPE",
+    "PARSE_ARGS_RESULT",
     "PASSTHROUGH",
     "PASSTHROUGH_PROTOTYPE",
     "READABLE",
@@ -1727,7 +1776,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 156);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 157);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(

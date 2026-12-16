@@ -252,10 +252,8 @@ pub(crate) fn install_builtin_well_known_symbol_value(
 
 /// #10482: install `Object.prototype.__proto__` as a REAL accessor
 /// descriptor — `{ get, set, enumerable: false, configurable: true }`, per
-/// ECMA-262 Annex B §B.3.1 — instead of the purely behavioral special-casing
-/// Perry had before (reads/writes worked through `__proto__` as a magic key
-/// name in several call sites, but nothing on `Object.prototype` reflected
-/// it). `hasOwnProperty`/`Object.hasOwn`/`getOwnPropertyNames`/
+/// ECMA-262 Annex B §B.3.1, not special-casing of `__proto__` as a magic key name.
+/// `hasOwnProperty`/`Object.hasOwn`/`getOwnPropertyNames`/
 /// `getOwnPropertyDescriptor`/`"__proto__" in {}`/`Reflect.ownKeys` all read
 /// `ACCESSOR_DESCRIPTORS`/`PROPERTY_DESCRIPTORS` unconditionally, so a real
 /// entry here is what makes them agree with Node.
@@ -267,9 +265,8 @@ pub(crate) fn install_builtin_well_known_symbol_value(
 /// implements the getter's exact spec shape (ToObject-style wrapper
 /// resolution for primitives, Proxy/Temporal/handle receivers, and a throw
 /// on `null`/`undefined`). The setter delegates to
-/// `proxy::legacy_dunder_proto_set`, the same Annex-B logic `proxy.rs`'s
-/// `ordinary_set_with_receiver` used to inline for this one key (#6828) —
-/// now shared so both call sites can never drift apart. Once this
+/// `proxy::legacy_dunder_proto_set`, the Annex-B logic shared with `proxy.rs`'s
+/// `ordinary_set_with_receiver` (#6828), so both call sites cannot drift apart. Once this
 /// descriptor exists, `own_set_descriptor` finds it and dispatches through
 /// the ordinary accessor-setter path before that inlined special case is
 /// ever reached (see the comment there).
@@ -1014,12 +1011,9 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             );
         }
         "Symbol" => {
-            // #4100: Symbol.prototype previously had no own methods, so
-            // reflective `Symbol.prototype.toString.call(sym)` resolved to
-            // `Object.prototype.toString` (`"[object Symbol]"`) and an
-            // incompatible receiver returned `"[object Object]"` instead of
-            // throwing. Install brand-checking thunks that re-dispatch to the
-            // canonical symbol logic (`"Symbol(x)"`).
+            // #4100: reflective `Symbol.prototype.toString.call(sym)` must not resolve to
+            // `Object.prototype.toString`, and an incompatible receiver must throw. Install
+            // brand-checking thunks that re-dispatch to the canonical symbol logic (`"Symbol(x)"`).
             install_proto_method(
                 proto_obj,
                 "toString",
@@ -1283,10 +1277,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
         // *only* on the shared `%TypedArray%.prototype` (#2145, in
         // `ensure_typed_array_intrinsic`) — reached via
         // `Object.getPrototypeOf(Int8Array.prototype) ===
-        // %TypedArray%.prototype`. Pre-#2145 they were also stamped on
-        // each per-kind proto because `getPrototypeOf(per_kind)`
-        // returned identity; now that it walks to the intrinsic, they
-        // belong on the parent (matches Node's
+        // %TypedArray%.prototype`, so they belong on the parent (matches Node's
         // `getOwnPropertyDescriptor(Int8Array.prototype, "length")` =
         // `undefined`).
         "Int8Array" | "Uint8Array" | "Uint8ClampedArray" | "Int16Array" | "Uint16Array"

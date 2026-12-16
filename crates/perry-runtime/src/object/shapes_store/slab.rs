@@ -246,6 +246,137 @@ impl<const GB: u32> ShapeSlab<GB> {
         Ok(PublishedShape { identity, word })
     }
 
+    /// R-STATIC-BAND S4.5 (R-RECORD-IMAGE): copy an adopted band's row
+    /// record, written whole from the row, to its static `word` under
+    /// `identity`: [`Self::birth_static`] without its checks. The band the
+    /// primary adopted is the driver's: every row's word is its identity's
+    /// static word and no identity or row is present before the rows are
+    /// copied (verify mode runs `birth_static`'s checks on every row).
+    ///
+    /// # Safety
+    /// `word` is a static row of `identity` that is not yet present, as the
+    /// adopted band's rows are.
+    #[inline(always)]
+    pub(in super::super) unsafe fn copy_static(
+        &mut self,
+        identity: ShapeId,
+        word: LayoutWord,
+        record: ShapeRecord,
+    ) -> Result<(), PublishError> {
+        let row = Self::row_of(word) as usize;
+        let ptr = self.region.prepare(row)?;
+        *ptr = record;
+        self.place(row, identity, ptr);
+        Ok(())
+    }
+
+    /// R-ROW-IMAGE: copy an adopted band's image rows, the static rows
+    /// `first..first + rows.len()` written whole by the driver, and place
+    /// each present one under its identity: [`Self::copy_static`] for every
+    /// row in one stride pass. A vacant (zero) image row leaves its static
+    /// row as it is. The rows' placed count; `Err` for a span past the
+    /// static prefix, or for a present image row whose static row already
+    /// holds a record (a built-in's, written at table creation): one
+    /// present-bit test per visited row, so release carries the proof. The
+    /// rows before it stay copied; the caller aborts.
+    ///
+    /// # Safety
+    /// Every present row is a static row of its identity, as the adopted
+    /// band's rows are (verify mode checks them first,
+    /// [`Self::static_rows_refused`]); that it is not yet present is checked here.
+    pub(in super::super) unsafe fn copy_static_rows(
+        &mut self,
+        first: u32,
+        rows: &[ShapeRecord],
+    ) -> Result<u32, &'static str> {
+        const PAST: &str = "the adopted band's image rows are past the static prefix";
+        let end = (first as usize).checked_add(rows.len()).ok_or(PAST)?;
+        if end > self.static_rows as usize {
+            return Err(PAST);
+        }
+        let (mut placed, mut moved, mut resized) = (0u32, false, false);
+        for (i, row) in rows.iter().enumerate() {
+            if !row.present() {
+                continue;
+            }
+            let at = first as usize + i;
+            let ptr = self.region.prepare(at).map_err(|_| PAST)?;
+            // A row already holding a record is a built-in's: never overwritten.
+            if (*ptr).present() {
+                return Err("an adopted band's image row lands on a present static row");
+            }
+            *ptr = *row;
+            moved |= self.region.published(at);
+            let (band, index) = locate(row.shape_id.0);
+            let (page, chunk, slot) = Self::split(index);
+            let dir = self.dir_mut(band as u8);
+            if page >= dir.len() {
+                dir.resize_with(page + 1, Slot::empty);
+                resized = true;
+            }
+            *dir[page].owned_or_alloc()[chunk].owned_or_alloc()[slot].get_mut() = ptr;
+            placed += 1;
+        }
+        self.len += placed as usize;
+        if resized {
+            self.publish_dir();
+        } else if moved {
+            self.publish_commit();
+        }
+        Ok(placed)
+    }
+
+    /// `PERRY_SEED_IMAGE_VERIFY`: [`Self::copy_static_rows`]'s premise for
+    /// the image rows at `first`: a vacant row is all zero, and every present
+    /// row lies at its word's row and passes [`Self::static_copy_refused`].
+    pub(in super::super) fn static_rows_refused(
+        &self,
+        first: u32,
+        rows: &[ShapeRecord],
+    ) -> Option<&'static str> {
+        for (i, row) in rows.iter().enumerate() {
+            if !row.present() {
+                if *row != ShapeRecord::EMPTY {
+                    return Some("a vacant image row is not zero");
+                }
+                continue;
+            }
+            if Self::row_of(row.layout_word) as usize != first as usize + i {
+                return Some("an image row is not at its word's row");
+            }
+            if let Some(what) = self.static_copy_refused(row.shape_id, row.layout_word, row) {
+                return Some(what);
+            }
+        }
+        None
+    }
+
+    /// `PERRY_SEED_IMAGE_VERIFY`: [`Self::birth_static`]'s checks for a row
+    /// [`Self::copy_static`] is about to copy. `None`: the copy may proceed.
+    pub(in super::super) fn static_copy_refused(
+        &self,
+        identity: ShapeId,
+        word: LayoutWord,
+        record: &ShapeRecord,
+    ) -> Option<&'static str> {
+        let row = Self::row_of(word);
+        if row >= self.static_rows {
+            return Some("the row is past the static prefix");
+        }
+        if Self::word_for(identity, row, 0, record).ok() != Some(word) {
+            return Some("the word is not the identity's static word");
+        }
+        if self.record_ptr(identity).is_some() {
+            return Some("the identity is already present");
+        }
+        let row = row as usize;
+        // SAFETY: a committed row of the region is readable.
+        if self.region.row_committed(row) && unsafe { (*self.region.base().add(row)).present() } {
+            return Some("the row is already present");
+        }
+        None
+    }
+
     pub(in super::super) fn publish_static(
         &mut self,
         identity: ShapeId,

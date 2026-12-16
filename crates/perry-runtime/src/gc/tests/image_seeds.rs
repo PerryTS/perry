@@ -94,7 +94,9 @@ struct Seed {
     packed: &'static [u8],
 }
 
-/// The `{value, done}` image list cell (its user address).
+/// The `{value, done}` image list cell (its user address). Used by the
+/// external-gc weak-host fixtures (`gc/external_weak_tests.rs`).
+#[cfg(feature = "external-gc")]
 pub(in crate::gc) fn value_done_list() -> u64 {
     let _list = hold_list();
     image_list([0, 1]) as u64
@@ -627,7 +629,7 @@ fn born_seed_record(
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
         assert_eq!(
-            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false, None),
             1
         );
         assert_eq!(born[0], 1);
@@ -656,6 +658,73 @@ fn born_seed_records_are_the_computed_records() {
         interned,
         "an intern of the seed's facts returns the born word"
     );
+}
+
+/// R-STATIC-BAND S4.5 (R-RECORD-IMAGE): the primary that adopted the band
+/// copies a plain row's record: no node-key proof, no publication check and
+/// no list derivation run, and the copy is the record the mint writes for
+/// the seed's facts. The adopted band published the row's node on its list
+/// (the fixture publishes it as the band would). Returns (born, derivations,
+/// the copy against the mint).
+fn copied_seed_record(
+    sabotage: Option<shapes::SeedRecordSabotage>,
+) -> (u32, u32, Option<&'static str>) {
+    use crate::codegen_abi::{PerrySeedImageEntryV2, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED};
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = value_done_nodes(list, k);
+    ck::reset_for_test();
+    let mut seed = Seed::new(0x3a9, b"value\0done\0");
+    let row = seed.row(Some(k), list);
+    let word = seed.word();
+    let entry = PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
+        facts: value_done_facts(),
+        colour_mask: [0, 0],
+        colour_store_mask: [0, 0],
+    };
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&rows));
+        let published =
+            ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        assert_eq!(published.node(), 2);
+        let mut born = [0u64];
+        let before = shapes::shapes_store::written_calls();
+        let copied = shapes::birth_seed_records(&[row], &[entry], &mut born, true, None);
+        let derived = shapes::shapes_store::written_calls() - before;
+        (
+            copied,
+            derived,
+            shapes::seed_record_mint_differs(&row, word),
+        )
+    };
+    crate::object::layout_probe::with_driver_colouring_for_test(Some(false), || match sabotage {
+        Some(which) => shapes::with_seed_record_sabotage(which, birth),
+        None => birth(),
+    })
+}
+
+#[test]
+fn an_adopted_bands_rows_are_copied_as_the_computed_records() {
+    let (copied, derived, differs) = copied_seed_record(None);
+    assert_eq!(copied, 1, "the row is copied");
+    assert_eq!(derived, 0, "a copied row derives nothing from its list");
+    assert_eq!(differs, None, "the copy is the record the mint writes");
+}
+
+/// Twin: a copy that stamps one inline slot more than its row differs from
+/// the mint (what verify mode reports for a wrong copy).
+#[test]
+fn sabotaged_copy_with_a_wrong_live_count_differs_from_the_computed_record() {
+    let (copied, _, differs) =
+        copied_seed_record(Some(shapes::SeedRecordSabotage::CopiedWrongLive));
+    assert_eq!(copied, 1);
+    assert_eq!(differs, Some("record fields"), "the twin must go red");
 }
 
 /// SEEDCOLOUR1: a row bit whose agent atom is another key (the bit as a
@@ -881,7 +950,7 @@ fn born_constfn_seed_record(
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
         assert_eq!(
-            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false, None),
             1
         );
         assert_eq!(born[0], 1);
@@ -1095,7 +1164,13 @@ fn band_for(
         desc_row_count: 0,
         desc_rows: std::ptr::null(),
         complete: 0,
-        _pad: 0,
+        builtins: 0,
+        family_nodes: [0, 0],
+        row_first: 0,
+        row_count: 0,
+        rows: std::ptr::null(),
+        row_seeds: std::ptr::null(),
+        desc_records: std::ptr::null(),
     }))
 }
 
@@ -1346,6 +1421,15 @@ fn value_done_facts() -> u64 {
 /// `birth_declared_row`: (born, records `ShapeSlab::written` derived during
 /// the birth, the verifier's verdict against the computed record).
 fn born_desc_row(sabotage: bool, flags: u32) -> (bool, u32, Option<String>) {
+    born_desc_row_from(sabotage, flags, None)
+}
+
+/// [`born_desc_row`], the record copied from `image` when given (R-ROW-IMAGE).
+fn born_desc_row_from(
+    sabotage: bool,
+    flags: u32,
+    image: Option<perry_abi::shape_record::PerryShapeRecordV1>,
+) -> (bool, u32, Option<String>) {
     use crate::codegen_abi::{PerryBandDescRowV1, ShapeId};
     use crate::object::canonical_keys as ck;
     let _list = hold_list();
@@ -1387,6 +1471,7 @@ fn born_desc_row(sabotage: bool, flags: u32) -> (bool, u32, Option<String>) {
             shapes::PROTO_ID_DEFAULT,
             0,
             &row,
+            image.as_ref(),
         );
         shapes::DESC_ROW_SABOTAGE.with(|s| s.set(false));
         let derived = shapes::shapes_store::written_calls() - before;
@@ -1416,6 +1501,46 @@ fn a_desc_row_record_is_copied_not_derived() {
 #[test]
 fn sabotaged_desc_row_birth_dropping_enum_bits_differs_from_the_computed_record() {
     let (born, _, differs) = born_desc_row(true, DESC_ROW_PLAIN);
+    assert!(born);
+    assert!(differs.is_some(), "the twin must go red");
+}
+
+/// R-ROW-IMAGE (desc rows): the driver's record of the `{value, done}` row
+/// (`desc_seed_row` over the row's facts), with `enum_bits` as the row's.
+fn desc_image_row(enum_bits: u32) -> perry_abi::shape_record::PerryShapeRecordV1 {
+    perry_abi::shape_record::desc_seed_row(perry_abi::shape_record::DescRowInputs {
+        count: 2,
+        slot_count: 2,
+        rep: 0,
+        node: 2,
+        proto_id: shapes::PROTO_ID_DEFAULT,
+        summary: 0,
+        no_function_method: true,
+        element_descriptors: false,
+        enum_bits,
+        mapped: false,
+        optional_trail: false,
+        colour_mask: [1 << 5, 0],
+        colour_store_mask: [1 << 5, 0],
+    })
+}
+
+/// R-ROW-IMAGE (desc rows): a descriptor row's record copied from the
+/// driver's image record is the computed one, indexed and in its family,
+/// with no list derivation.
+#[test]
+fn a_desc_image_row_is_the_computed_record() {
+    let (born, derived, differs) =
+        born_desc_row_from(false, DESC_ROW_PLAIN, Some(desc_image_row(perry_abi::facts::ENUM_ANY)));
+    assert!(born, "the row's record is born");
+    assert_eq!(derived, 0, "a copied row derives nothing from its list");
+    assert_eq!(differs, None, "the copied record is the computed one");
+}
+
+/// Twin: an image record that lost the enumeration bits differs.
+#[test]
+fn a_desc_image_row_without_its_enum_bits_differs_from_the_computed_record() {
+    let (born, _, differs) = born_desc_row_from(false, DESC_ROW_PLAIN, Some(desc_image_row(0)));
     assert!(born);
     assert!(differs.is_some(), "the twin must go red");
 }
@@ -1460,7 +1585,7 @@ fn born_unbanded_row(sabotage: Option<shapes::SeedRecordSabotage>) -> (u32, bool
         let _no_gc = GcSuppressScope::new();
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
-        let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false);
+        let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false, None);
         let before = shapes::shapes_store::written_calls();
         let unbanded = shapes::birth_unbanded_row(&row, &entry);
         let derived = shapes::shapes_store::written_calls() - before;

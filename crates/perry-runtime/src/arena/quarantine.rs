@@ -1254,6 +1254,8 @@ mod tombstone_tests {
              not hand back a pointer derived from `data = null`"
         );
 
+        // `Arena::drop` walks the block, so it runs before the memory goes.
+        drop(arena);
         // SAFETY: `backing` came from this layout and nothing else owns it.
         unsafe { std::alloc::dealloc(backing, layout) };
     }

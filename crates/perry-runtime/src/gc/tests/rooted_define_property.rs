@@ -227,8 +227,7 @@ fn unrooted_receiver_copy_still_names_from_space() {
 fn desc_view_field_values_are_rooted() {
     // `try_decode_descriptor`'s fast path reads all six `ToPropertyDescriptor`
     // fields ONCE and the caller reads them back much later, past several
-    // allocating calls. Before #7963 the six words were raw `JSValue`s in a
-    // Rust struct; now each present field is a runtime handle, so `read`
+    // allocating calls. Each present field is a runtime handle (#7963), so `read`
     // returns the post-collection address.
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

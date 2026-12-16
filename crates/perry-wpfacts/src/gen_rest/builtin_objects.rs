@@ -867,13 +867,19 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, awaited);
                 self.settled_now(v)
             }
+            // `Promise.resolve(value)` where the step ends (the HIR's
+            // definition): the activation's result promise settles with the
+            // iterator result. An async generator's `next()` returns it (the
+            // generator object is its step closure), so a `.then` handler
+            // receives `{ value, done }`; a plain async function's first
+            // call adopts it (`AsyncFirstCall`).
             Expr::AsyncStepDone {
                 value,
                 step_closure,
             } => {
                 let v = self.expr(fx, value);
                 let _ = self.expr(fx, step_closure);
-                v
+                self.promise_of(mi, v)
             }
             Expr::CurrentStepClosure => {
                 let t = self.m.funcs[fx.f as usize].token;

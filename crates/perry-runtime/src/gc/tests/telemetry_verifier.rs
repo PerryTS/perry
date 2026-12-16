@@ -31,10 +31,8 @@ fn complete_budgeted_cycle_trace() -> serde_json::Value {
 ///
 /// # Why this does not assert elapsed microseconds (#7956)
 ///
-/// It used to: every included step had to satisfy
-/// `elapsed_pause_us <= soft_pause_target_us`. That assertion failed ~2 runs in
-/// 100 of `cargo test --release -p perry-runtime` on a loaded host — and it
-/// failed for a reason no change to the GC could fix, because the quantity it
+/// Asserting `elapsed_pause_us <= soft_pause_target_us` for every included step would fail
+/// on a loaded host for a reason no change to the GC could fix, because the quantity it
 /// bounds is not one the code under test controls:
 ///
 ///   * `GcPauseBudget`'s own definition is "hard work-unit limit plus a **soft
@@ -50,19 +48,12 @@ fn complete_budgeted_cycle_trace() -> serde_json::Value {
 ///     smaller step the pacer could have chosen, so the failure carries no
 ///     information about pacing at all.
 ///
-/// The second arm was worse than uninformative: `within_soft_pause_target` is
-/// computed in `pause_step_json` as `elapsed_us <= target`, so
-/// "did not self-report within_soft_pause_target" could only fire when the
-/// first check had already fired. Two assertions, one bit — the presence-check
-/// shape, not a proof.
-///
-/// What replaces it is the part of the contract that IS deterministic: an
+/// What it asserts instead is the part of the contract that IS deterministic: an
 /// ordinary budgeted step is bounded in **work units** (the unit the trace
 /// itself names as `budget_unit`), it is never labelled unbounded, its
 /// self-report agrees with the numbers printed beside it, and the cycle-level
 /// pause aggregate is the max of the per-step figures it summarises. Elapsed
-/// microseconds stay in the trace and in these messages as a diagnostic; they
-/// are no longer a verdict.
+/// microseconds stay in the trace and in these messages as a diagnostic, not a verdict.
 fn verify_ordinary_pause_budget(event: &serde_json::Value) -> Result<(), String> {
     let steps = event["pause_steps"]
         .as_array()
@@ -172,10 +163,8 @@ fn assert_budgeted_ordinary_trace(event: &serde_json::Value, expected_kind: &str
         Some(true)
     );
     let malloc_trim = &event["allocator_maintenance"]["malloc_trim"];
-    // #6180 RSS floor: budgeted cycles now RUN allocator trim (previously
-    // skipped with reason ordinary_budgeted). The outcome is platform-
-    // dependent: executed on glibc, unsupported elsewhere — but never the
-    // old budgeted skip.
+    // #6180 RSS floor: budgeted cycles run allocator trim. The outcome is platform-dependent:
+    // executed on glibc, unsupported elsewhere, but never the `ordinary_budgeted` skip.
     assert_ne!(malloc_trim["reason"].as_str(), Some("ordinary_budgeted"));
     assert!(matches!(
         malloc_trim["status"].as_str(),
@@ -426,7 +415,7 @@ fn emergency_full_trace_is_excluded_from_ordinary_pause_stats() {
 /// Deliberately over the soft pause target (`elapsed_pause_us` 4936 against a
 /// 2000 us target — the figure from #7956's real failure), with a self-report
 /// that says so. A slow host is not a defect, and this asserts that directly:
-/// the shape that used to fail 2 runs in 100 must now VERIFY.
+/// this shape must VERIFY.
 fn coherent_ordinary_trace() -> serde_json::Value {
     serde_json::json!({
         "pause_budget": {

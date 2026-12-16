@@ -27,36 +27,22 @@
 //! notifications so interactive cells behave like the view-based macOS
 //! implementation.
 
+use crate::wide::to_wide;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient};
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Controls::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[derive(Clone)]
 enum CellContent {
@@ -68,9 +54,9 @@ struct TableEntry {
     handle: i64,
     row_count: i64,
     col_count: i64,
-    render_closure: f64,
-    select_closure: f64,
-    sort_closure: f64,
+    render: Callback,
+    on_select: Option<Callback>,
+    on_sort: Option<Callback>,
     sort_ascending: HashMap<i64, bool>,
     filter_text: String,
     /// Cached per-cell content. The dispinfo callback fills this on demand;
@@ -83,17 +69,6 @@ thread_local! {
     static TABLE_LAYOUT_IN_PROGRESS: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn scan_windows_table_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TABLES.with(|tables| {
-        for table in tables.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut table.render_closure);
-            visitor.visit_nanbox_f64_slot(&mut table.select_closure);
-            visitor.visit_nanbox_f64_slot(&mut table.sort_closure);
-        }
-    });
-}
-
-#[cfg(target_os = "windows")]
 const TABLE_SUBCLASS_ID: usize = 0x6616;
 
 /// True when `handle` belongs to a table widget (vs a real tree). Used by
@@ -116,30 +91,16 @@ fn decode_widget_handle(value: f64) -> i64 {
 
 /// Render a single cell by invoking the user's render closure.
 fn render_cell(handle: i64, row: i64, col: i64) -> CellContent {
-    let render_closure = TABLES.with(|t| {
-        t.borrow()
-            .get(&handle)
-            .map(|e| e.render_closure)
-            .unwrap_or(0.0)
-    });
-    if render_closure == 0.0 {
+    // Outside the borrow: the callback creates widgets.
+    let Some(render) = TABLES.with_borrow(|t| t.get(&handle).map(|e| e.render.clone())) else {
         return CellContent::Text(String::new());
-    }
-    let closure_ptr = unsafe { js_nanbox_get_pointer(render_closure) } as *const u8;
-    if closure_ptr.is_null() {
-        return CellContent::Text(String::new());
-    }
+    };
     // The closure is `(row, col) => widget`. We get back a NaN-boxed widget
     // handle (POINTER_TAG'd small integer) or a string-typed widget for the
     // simplest Text-only path. The string-typed return shape (top16 ==
     // 0x7FFF) is the common case — extract the bytes directly.
-    let result = unsafe {
-        js_closure_call2(
-            closure_ptr,
-            perry_ffi::JsThis::UNDEFINED,
-            row as f64,
-            col as f64,
-        )
+    let Some(result) = render.call_with(|| [row as f64, col as f64]) else {
+        return CellContent::Text(String::new());
     };
     let bits = result.to_bits();
     let top16 = (bits >> 48) as u16;
@@ -153,22 +114,15 @@ fn render_cell(handle: i64, row: i64, col: i64) -> CellContent {
         return CellContent::Text(String::new());
     }
 
-    #[cfg(target_os = "windows")]
     {
         if super::get_hwnd_safe(widget_handle).is_some() {
             return CellContent::Widget(widget_handle);
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = widget_handle;
-    }
-
     CellContent::Text(String::new())
 }
 
-#[cfg(target_os = "windows")]
 fn detach_widget_cells(contents: impl IntoIterator<Item = CellContent>) {
     let parking = super::get_parking_hwnd();
     for content in contents {
@@ -199,7 +153,6 @@ fn drain_cell_contents(handle: i64) -> Vec<CellContent> {
     })
 }
 
-#[cfg(target_os = "windows")]
 fn layout_widget_cells(handle: i64) {
     let Some(table_hwnd) = super::get_hwnd_safe(handle) else {
         return;
@@ -317,7 +270,6 @@ fn layout_widget_cells(handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn table_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -362,131 +314,99 @@ unsafe extern "system" fn table_subclass_proc(
 }
 
 /// Create a table backed by a Win32 ListView (LVS_REPORT + LVS_OWNERDATA).
-pub fn create(row_count: f64, col_count: f64, render_closure: f64) -> i64 {
+pub fn create(row_count: f64, col_count: f64, render: f64) -> i64 {
+    let render = Callback::new(render);
     let row_count = row_count as i64;
     let col_count = col_count as i64;
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        let class_name = to_wide("SysListView32");
-        let window_text = to_wide("");
-        unsafe {
-            // INITCOMMONCONTROLSEX is required to load the common-controls
-            // window class. Idempotent.
-            let mut iccex = INITCOMMONCONTROLSEX {
-                dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-                dwICC: ICC_LISTVIEW_CLASSES,
+    let class_name = to_wide("SysListView32");
+    let window_text = to_wide("");
+    unsafe {
+        // INITCOMMONCONTROLSEX is required to load the common-controls
+        // window class. Idempotent.
+        let mut iccex = INITCOMMONCONTROLSEX {
+            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LISTVIEW_CLASSES,
+        };
+        let _ = InitCommonControlsEx(&mut iccex);
+
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WINDOW_STYLE(
+                WS_CHILD.0
+                    | WS_VISIBLE.0
+                    | WS_TABSTOP.0
+                    | WS_CLIPCHILDREN.0
+                    | LVS_REPORT as u32
+                    | LVS_OWNERDATA as u32
+                    | LVS_SHOWSELALWAYS as u32
+                    | LVS_SINGLESEL as u32,
+            ),
+            0,
+            0,
+            400,
+            300,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
+
+        // LVS_EX_FULLROWSELECT + LVS_EX_GRIDLINES match the macOS look.
+        SendMessageW(
+            hwnd,
+            LVM_SETEXTENDEDLISTVIEWSTYLE,
+            Some(WPARAM(0)),
+            Some(LPARAM(
+                (LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_HEADERDRAGDROP) as isize,
+            )),
+        );
+
+        // Insert the columns. Default header is "Col N".
+        for i in 0..col_count {
+            let col_title = to_wide(&format!("Col {}", i + 1));
+            let mut lvc = LVCOLUMNW {
+                mask: LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM,
+                fmt: LVCFMT_LEFT,
+                cx: 120,
+                pszText: windows::core::PWSTR(col_title.as_ptr() as *mut u16),
+                cchTextMax: 0,
+                iSubItem: i as i32,
+                iImage: 0,
+                iOrder: 0,
+                cxMin: 0,
+                cxDefault: 0,
+                cxIdeal: 0,
             };
-            let _ = InitCommonControlsEx(&mut iccex);
-
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WS_EX_CLIENTEDGE,
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WINDOW_STYLE(
-                    WS_CHILD.0
-                        | WS_VISIBLE.0
-                        | WS_TABSTOP.0
-                        | WS_CLIPCHILDREN.0
-                        | LVS_REPORT as u32
-                        | LVS_OWNERDATA as u32
-                        | LVS_SHOWSELALWAYS as u32
-                        | LVS_SINGLESEL as u32,
-                ),
-                0,
-                0,
-                400,
-                300,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
-
-            // LVS_EX_FULLROWSELECT + LVS_EX_GRIDLINES match the macOS look.
             SendMessageW(
                 hwnd,
-                LVM_SETEXTENDEDLISTVIEWSTYLE,
-                Some(WPARAM(0)),
-                Some(LPARAM(
-                    (LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_HEADERDRAGDROP) as isize,
-                )),
+                LVM_INSERTCOLUMNW,
+                Some(WPARAM(i as usize)),
+                Some(LPARAM(&mut lvc as *mut _ as isize)),
             );
-
-            // Insert the columns. Default header is "Col N".
-            for i in 0..col_count {
-                let col_title = to_wide(&format!("Col {}", i + 1));
-                let mut lvc = LVCOLUMNW {
-                    mask: LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM,
-                    fmt: LVCFMT_LEFT,
-                    cx: 120,
-                    pszText: windows::core::PWSTR(col_title.as_ptr() as *mut u16),
-                    cchTextMax: 0,
-                    iSubItem: i as i32,
-                    iImage: 0,
-                    iOrder: 0,
-                    cxMin: 0,
-                    cxDefault: 0,
-                    cxIdeal: 0,
-                };
-                SendMessageW(
-                    hwnd,
-                    LVM_INSERTCOLUMNW,
-                    Some(WPARAM(i as usize)),
-                    Some(LPARAM(&mut lvc as *mut _ as isize)),
-                );
-            }
-
-            // Set virtual row count.
-            SendMessageW(
-                hwnd,
-                LVM_SETITEMCOUNT,
-                Some(WPARAM(row_count as usize)),
-                Some(LPARAM(0)),
-            );
-
-            let table_handle = register_widget(hwnd, WidgetKind::TreeView, control_id);
-            // We reuse WidgetKind::TreeView as a bucket for "ListView-like
-            // controls" since adding a new variant cascades into many
-            // unrelated match-arms. handle_notify routes by HWND class
-            // lookup (via the shared `find_handle_by_hwnd` registry) so
-            // the kind here only matters for layout — both Tree and
-            // Table share the same default 200×240 size.
-
-            TABLES.with(|t| {
-                t.borrow_mut().insert(
-                    table_handle,
-                    TableEntry {
-                        handle: table_handle,
-                        row_count,
-                        col_count,
-                        render_closure,
-                        select_closure: 0.0,
-                        sort_closure: 0.0,
-                        sort_ascending: HashMap::new(),
-                        filter_text: String::new(),
-                        cell_cache: HashMap::new(),
-                    },
-                );
-            });
-            let _ = SetWindowSubclass(
-                hwnd,
-                Some(table_subclass_proc),
-                TABLE_SUBCLASS_ID,
-                table_handle as usize,
-            );
-
-            table_handle
         }
-    }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (row_count, col_count, render_closure);
-        let table_handle = register_widget(0, WidgetKind::TreeView, control_id);
+        // Set virtual row count.
+        SendMessageW(
+            hwnd,
+            LVM_SETITEMCOUNT,
+            Some(WPARAM(row_count as usize)),
+            Some(LPARAM(0)),
+        );
+
+        let table_handle = register_widget(hwnd, WidgetKind::TreeView, control_id);
+        // We reuse WidgetKind::TreeView as a bucket for "ListView-like
+        // controls" since adding a new variant cascades into many
+        // unrelated match-arms. handle_notify routes by HWND class
+        // lookup (via the shared `find_handle_by_hwnd` registry) so
+        // the kind here only matters for layout — both Tree and
+        // Table share the same default 200×240 size.
+
         TABLES.with(|t| {
             t.borrow_mut().insert(
                 table_handle,
@@ -494,68 +414,61 @@ pub fn create(row_count: f64, col_count: f64, render_closure: f64) -> i64 {
                     handle: table_handle,
                     row_count,
                     col_count,
-                    render_closure,
-                    select_closure: 0.0,
-                    sort_closure: 0.0,
+                    render,
+                    on_select: None,
+                    on_sort: None,
                     sort_ascending: HashMap::new(),
                     filter_text: String::new(),
                     cell_cache: HashMap::new(),
                 },
             );
         });
+        let _ = SetWindowSubclass(
+            hwnd,
+            Some(table_subclass_proc),
+            TABLE_SUBCLASS_ID,
+            table_handle as usize,
+        );
+
         table_handle
     }
 }
 
 /// Set the title of a column header.
 pub fn set_column_header(handle: i64, col: i64, title_ptr: *const u8) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            let title = unsafe { str_from_header(title_ptr) };
-            let wide = to_wide(&title);
-            let mut lvc = LVCOLUMNW {
-                mask: LVCF_TEXT,
-                pszText: windows::core::PWSTR(wide.as_ptr() as *mut u16),
-                cchTextMax: 0,
-                iSubItem: col as i32,
-                ..Default::default()
-            };
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    LVM_SETCOLUMNW,
-                    Some(WPARAM(col as usize)),
-                    Some(LPARAM(&mut lvc as *mut _ as isize)),
-                );
-            }
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        let title = unsafe { str_from_header(title_ptr) };
+        let wide = to_wide(&title);
+        let mut lvc = LVCOLUMNW {
+            mask: LVCF_TEXT,
+            pszText: windows::core::PWSTR(wide.as_ptr() as *mut u16),
+            cchTextMax: 0,
+            iSubItem: col as i32,
+            ..Default::default()
+        };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                LVM_SETCOLUMNW,
+                Some(WPARAM(col as usize)),
+                Some(LPARAM(&mut lvc as *mut _ as isize)),
+            );
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, col, title_ptr);
     }
 }
 
 /// Set the pixel width of a column.
 pub fn set_column_width(handle: i64, col: i64, width: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    LVM_SETCOLUMNWIDTH,
-                    Some(WPARAM(col as usize)),
-                    Some(LPARAM(width as isize)),
-                );
-            }
-            layout_widget_cells(handle);
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            SendMessageW(
+                hwnd,
+                LVM_SETCOLUMNWIDTH,
+                Some(WPARAM(col as usize)),
+                Some(LPARAM(width as isize)),
+            );
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, col, width);
+        layout_widget_cells(handle);
     }
 }
 
@@ -567,24 +480,17 @@ pub fn update_row_count(handle: i64, count: i64) {
         }
     });
     let old_contents = drain_cell_contents(handle);
-    #[cfg(target_os = "windows")]
-    {
-        detach_widget_cells(old_contents);
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    LVM_SETITEMCOUNT,
-                    Some(WPARAM(count as usize)),
-                    Some(LPARAM(0)),
-                );
-                let _ = InvalidateRect(Some(hwnd), None, true);
-            }
+    detach_widget_cells(old_contents);
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            SendMessageW(
+                hwnd,
+                LVM_SETITEMCOUNT,
+                Some(WPARAM(count as usize)),
+                Some(LPARAM(0)),
+            );
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, old_contents);
     }
 }
 
@@ -592,14 +498,13 @@ pub fn update_row_count(handle: i64, count: i64) {
 pub fn set_on_row_select(handle: i64, callback: f64) {
     TABLES.with(|t| {
         if let Some(entry) = t.borrow_mut().get_mut(&handle) {
-            entry.select_closure = callback;
+            entry.on_select = Some(Callback::new(callback));
         }
     });
 }
 
 /// Return the single selected row index, or -1 if none.
 pub fn get_selected_row(handle: i64) -> i64 {
-    #[cfg(target_os = "windows")]
     {
         if let Some(hwnd) = super::get_hwnd(handle) {
             unsafe {
@@ -613,10 +518,6 @@ pub fn get_selected_row(handle: i64) -> i64 {
             }
         }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
     -1
 }
 
@@ -624,36 +525,28 @@ pub fn get_selected_row(handle: i64) -> i64 {
 pub fn set_on_sort_change(handle: i64, callback: f64) {
     TABLES.with(|t| {
         if let Some(entry) = t.borrow_mut().get_mut(&handle) {
-            entry.sort_closure = callback;
+            entry.on_sort = Some(Callback::new(callback));
         }
     });
 }
 
 /// Toggle multi-selection support by adding/removing LVS_SINGLESEL.
-pub fn set_allows_multiple_selection(handle: i64, allow: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-                let new_style = if allow != 0 {
-                    style & !(LVS_SINGLESEL as u32)
-                } else {
-                    style | LVS_SINGLESEL as u32
-                };
-                SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
-            }
+pub fn set_allows_multiple_selection(handle: i64, allow: bool) {
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let new_style = if allow {
+                style & !(LVS_SINGLESEL as u32)
+            } else {
+                style | LVS_SINGLESEL as u32
+            };
+            SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, allow);
     }
 }
 
 /// Return the count of currently selected rows.
 pub fn get_selected_rows_count(handle: i64) -> i64 {
-    #[cfg(target_os = "windows")]
     {
         if let Some(hwnd) = super::get_hwnd(handle) {
             unsafe {
@@ -663,16 +556,11 @@ pub fn get_selected_rows_count(handle: i64) -> i64 {
             }
         }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
     0
 }
 
 /// Walk the selected-row chain and return the n-th selected index.
 pub fn get_selected_row_at(handle: i64, n: i64) -> i64 {
-    #[cfg(target_os = "windows")]
     {
         if let Some(hwnd) = super::get_hwnd(handle) {
             unsafe {
@@ -692,10 +580,6 @@ pub fn get_selected_row_at(handle: i64, n: i64) -> i64 {
                 return cur;
             }
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, n);
     }
     -1
 }
@@ -719,14 +603,11 @@ pub fn get_filter_text(handle: i64) -> i64 {
             .map(|e| e.filter_text.clone())
             .unwrap_or_default()
     });
-    let bytes = text.as_bytes();
-    let str_ptr = perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    str_ptr as i64
+    js::raw_string(&text)
 }
 
 /// Dispatch LVN_GETDISPINFO — caller (handle_notify) provides the lparam.
 /// Fills the requested cell text by invoking the render closure.
-#[cfg(target_os = "windows")]
 pub fn handle_dispinfo(handle: i64, lparam: LPARAM) {
     #[repr(C)]
     struct NmlvDispInfoW {
@@ -804,7 +685,6 @@ pub fn handle_dispinfo(handle: i64, lparam: LPARAM) {
 }
 
 /// Dispatch LVN_ITEMCHANGED — fire the on-row-select callback.
-#[cfg(target_os = "windows")]
 pub fn handle_itemchanged(handle: i64, lparam: LPARAM) {
     #[repr(C)]
     struct NmlistView {
@@ -831,32 +711,15 @@ pub fn handle_itemchanged(handle: i64, lparam: LPARAM) {
     if !became_selected {
         return;
     }
-    let select_closure = TABLES.with(|t| {
-        t.borrow()
-            .get(&handle)
-            .map(|e| e.select_closure)
-            .unwrap_or(0.0)
-    });
-    if select_closure == 0.0 {
-        return;
-    }
-    let closure_ptr = unsafe { js_nanbox_get_pointer(select_closure) } as *const u8;
-    if closure_ptr.is_null() {
-        return;
-    }
-    unsafe {
-        js_closure_call1(
-            closure_ptr,
-            perry_ffi::JsThis::UNDEFINED,
-            info.i_item as f64,
-        );
+    let on_select = TABLES.with_borrow(|t| t.get(&handle).and_then(|e| e.on_select.clone()));
+    if let Some(on_select) = on_select {
+        on_select.call(|| info.i_item as f64);
     }
 }
 
 /// Dispatch LVN_COLUMNCLICK — fire the sort-change callback. Tracks
 /// per-column ascending/descending toggle so consecutive clicks flip the
 /// direction, matching NSTableView's column-click semantics.
-#[cfg(target_os = "windows")]
 pub fn handle_columnclick(handle: i64, lparam: LPARAM) {
     #[repr(C)]
     struct NmlistView {
@@ -875,32 +738,16 @@ pub fn handle_columnclick(handle: i64, lparam: LPARAM) {
     }
     let info = unsafe { &*(lparam.0 as *const NmlistView) };
     let col = info.i_sub_item as i64;
-    let (sort_closure, ascending) = TABLES.with(|t| {
-        let mut tables = t.borrow_mut();
-        if let Some(entry) = tables.get_mut(&handle) {
-            let prev = entry.sort_ascending.get(&col).copied().unwrap_or(false);
-            let next = !prev;
-            entry.sort_ascending.insert(col, next);
-            (entry.sort_closure, next)
-        } else {
-            (0.0, true)
-        }
+    let sorted = TABLES.with_borrow_mut(|tables| {
+        let entry = tables.get_mut(&handle)?;
+        let ascending = entry.sort_ascending.entry(col).or_insert(false);
+        *ascending = !*ascending;
+        Some((entry.on_sort.clone()?, *ascending))
     });
-    if sort_closure == 0.0 {
+    let Some((on_sort, ascending)) = sorted else {
         return;
-    }
-    let closure_ptr = unsafe { js_nanbox_get_pointer(sort_closure) } as *const u8;
-    if closure_ptr.is_null() {
-        return;
-    }
-    unsafe {
-        js_closure_call2(
-            closure_ptr,
-            perry_ffi::JsThis::UNDEFINED,
-            col as f64,
-            if ascending { 1.0 } else { 0.0 },
-        );
-    }
+    };
+    on_sort.call_with(|| [col as f64, f64::from(ascending as u8)]);
     // Clear the cache so next paint re-renders post-sort.
     let old_contents = drain_cell_contents(handle);
     detach_widget_cells(old_contents);
@@ -934,9 +781,9 @@ mod tests {
                     handle,
                     row_count: 1,
                     col_count: 2,
-                    render_closure: 0.0,
-                    select_closure: 0.0,
-                    sort_closure: 0.0,
+                    render: Callback::new(0.0),
+                    on_select: None,
+                    on_sort: None,
                     sort_ascending: HashMap::new(),
                     filter_text: String::new(),
                     cell_cache: HashMap::from([

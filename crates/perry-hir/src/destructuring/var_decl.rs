@@ -33,6 +33,9 @@ pub(crate) fn lower_var_decl_with_destructuring(
     is_var_decl: bool,
 ) -> Result<Vec<Stmt>> {
     let mut stmts = lower_declarator(ctx, decl, mutable, is_var_decl)?;
+    if !mutable && !is_var_decl {
+        record_cjs_required_locals(ctx, decl);
+    }
     if !is_var_decl {
         for s in &mut stmts {
             if let Stmt::Let { lexical, .. } = s {
@@ -41,6 +44,69 @@ pub(crate) fn lower_var_decl_with_destructuring(
         }
     }
     Ok(stmts)
+}
+
+/// R-CLASS-REF-NEW: a `const` bound from a compiled CommonJS module's static
+/// require edge (`__perry_require_static_N()`, which the CommonJS wrap writes
+/// for `require(S)`): `const ns = ...` and the plain keys of `const { K, K2:
+/// x } = ...` (a default value or a nested pattern binds something else).
+fn record_cjs_required_locals(ctx: &mut LoweringContext, decl: &ast::VarDeclarator) {
+    let Some(ast::Expr::Call(call)) = decl.init.as_deref() else {
+        return;
+    };
+    let ast::Callee::Expr(callee) = &call.callee else {
+        return;
+    };
+    let ast::Expr::Ident(callee) = callee.as_ref() else {
+        return;
+    };
+    let Some(edge) = callee.sym.as_ref().strip_prefix("__perry_require_static_") else {
+        return;
+    };
+    if !call.args.is_empty() {
+        return;
+    }
+    let Some(source) = ctx
+        .cjs_import_sources
+        .get(&format!("__perry_cjs_rec_{edge}"))
+        .cloned()
+    else {
+        return;
+    };
+    let mut bound: Vec<(String, Option<String>)> = Vec::new();
+    match &decl.name {
+        ast::Pat::Ident(binding) => bound.push((binding.id.sym.to_string(), None)),
+        ast::Pat::Object(object) => {
+            for prop in &object.props {
+                match prop {
+                    ast::ObjectPatProp::Assign(assign) if assign.value.is_none() => {
+                        let name = assign.key.sym.to_string();
+                        bound.push((name.clone(), Some(name)));
+                    }
+                    ast::ObjectPatProp::KeyValue(kv) => {
+                        let key = match &kv.key {
+                            ast::PropName::Ident(i) => i.sym.to_string(),
+                            ast::PropName::Str(s) => match s.value.as_str() {
+                                Some(k) => k.to_string(),
+                                None => continue,
+                            },
+                            _ => continue,
+                        };
+                        if let ast::Pat::Ident(binding) = kv.value.as_ref() {
+                            bound.push((binding.id.sym.to_string(), Some(key)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    for (name, key) in bound {
+        if let Some(id) = ctx.lookup_local(&name) {
+            ctx.cjs_required_locals.insert(id, (source.clone(), key));
+        }
+    }
 }
 
 fn lower_declarator(

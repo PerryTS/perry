@@ -1,19 +1,19 @@
 //! Widget registry — Vec<WidgetEntry> with 1-based handles.
 //! Each widget has an HWND (on Windows), a kind, children list, and layout info.
 
+mod action;
 pub mod ad_banner;
 pub mod attributed_text;
 pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
-pub mod calendar;
 pub mod canvas;
 pub mod chart;
 pub mod combobox;
 pub mod command_palette;
-pub mod date_picker;
+pub mod date;
+pub use date::{calendar, field as date_picker};
 pub mod divider;
-pub mod foreach_registry;
 pub mod form;
 pub mod hstack;
 pub mod image;
@@ -31,9 +31,9 @@ pub mod scrollview;
 pub mod securefield;
 pub mod slider;
 pub mod spacer;
+pub mod splitview;
 pub mod table;
 pub mod text;
-pub mod text_registry;
 pub mod textarea;
 pub mod textfield;
 pub mod toast;
@@ -43,19 +43,18 @@ pub mod vstack;
 pub mod webview;
 pub mod zstack;
 
+use crate::wide::{to_wide, window_text};
+use perry_ui::geisterhand::{self, Event, Widget};
+use perry_ui::ControlSize;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreateRoundRectRgn, CreateSolidBrush, GradientFill, InvalidateRect, SetWindowRgn,
     GRADIENT_FILL_RECT_H, GRADIENT_FILL_RECT_V, GRADIENT_RECT, HBRUSH, HDC, TRIVERTEX,
 };
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,10 +89,7 @@ pub enum WidgetKind {
 }
 
 pub struct WidgetEntry {
-    #[cfg(target_os = "windows")]
     pub hwnd: HWND,
-    #[cfg(not(target_os = "windows"))]
-    pub hwnd: isize,
     pub kind: WidgetKind,
     pub children: Vec<i64>,
     pub spacing: f64,
@@ -141,10 +137,8 @@ thread_local! {
     static NEXT_CONTROL_ID: RefCell<u16> = RefCell::new(1000);
     /// Hidden parking window used as a temporary parent for WS_CHILD widgets
     /// before they are reparented into the real window hierarchy.
-    #[cfg(target_os = "windows")]
     static PARKING_HWND: RefCell<Option<HWND>> = RefCell::new(None);
     /// Background color brushes keyed by widget handle
-    #[cfg(target_os = "windows")]
     static BG_BRUSHES: RefCell<HashMap<i64, HBRUSH>> = RefCell::new(HashMap::new());
     /// Background COLORREF values keyed by widget handle
     static BG_COLORS: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
@@ -153,11 +147,9 @@ thread_local! {
 /// Mutex-based handle→HWND map (stores HWND as usize for Send safety).
 /// Unlike the RefCell-based WIDGETS vec, this can be accessed during WM_PAINT
 /// even when WIDGETS is borrowed for layout.
-#[cfg(target_os = "windows")]
 static HWND_MAP: std::sync::Mutex<Vec<(i64, usize)>> = std::sync::Mutex::new(Vec::new());
 
 /// Gradient info for a widget: two COLORREF values and direction.
-#[cfg(target_os = "windows")]
 pub struct GradientInfo {
     pub c1: u32,
     pub c2: u32,
@@ -166,12 +158,10 @@ pub struct GradientInfo {
 
 /// Mutex-based HWND→GradientInfo map (keyed by HWND as isize for Send safety).
 /// Using Mutex (not RefCell) so it can be accessed during WM_PAINT without reentrancy issues.
-#[cfg(target_os = "windows")]
 pub static GRADIENT_MAP: std::sync::Mutex<Vec<(isize, GradientInfo)>> =
     std::sync::Mutex::new(Vec::new());
 
 /// Store handle→HWND mapping in the Mutex-based map (called during widget registration).
-#[cfg(target_os = "windows")]
 fn store_hwnd_mapping(handle: i64, hwnd: HWND) {
     if let Ok(mut map) = HWND_MAP.lock() {
         map.push((handle, hwnd.0 as usize));
@@ -179,7 +169,6 @@ fn store_hwnd_mapping(handle: i64, hwnd: HWND) {
 }
 
 /// Look up HWND by handle using the Mutex-based map (reentrancy-safe).
-#[cfg(target_os = "windows")]
 pub fn get_hwnd_safe(handle: i64) -> Option<HWND> {
     if let Ok(map) = HWND_MAP.lock() {
         for &(h, hwnd_val) in map.iter().rev() {
@@ -192,7 +181,6 @@ pub fn get_hwnd_safe(handle: i64) -> Option<HWND> {
 }
 
 /// Convert RGB floats (0.0-1.0) to Win32 COLORREF (0x00BBGGRR)
-#[cfg(target_os = "windows")]
 fn rgb_to_colorref(r: f64, g: f64, b: f64) -> u32 {
     let r = (r * 255.0).round().min(255.0).max(0.0) as u32;
     let g = (g * 255.0).round().min(255.0).max(0.0) as u32;
@@ -201,7 +189,6 @@ fn rgb_to_colorref(r: f64, g: f64, b: f64) -> u32 {
 }
 
 /// Get the background brush for a widget (if set).
-#[cfg(target_os = "windows")]
 pub fn get_bg_brush(handle: i64) -> Option<HBRUSH> {
     BG_BRUSHES.with(|b| b.borrow().get(&handle).copied())
 }
@@ -212,11 +199,7 @@ pub fn get_bg_color(handle: i64) -> Option<u32> {
 }
 
 /// Get (or lazily create) the hidden parking window for orphan child widgets.
-#[cfg(target_os = "windows")]
 pub fn get_parking_hwnd() -> HWND {
-    fn to_wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
     // `App({ body: Widget() })` constructs the body before app_create runs.
     // Select DPI awareness before this first hidden HWND locks the process
     // into DPI-unaware virtualization (#5884).
@@ -266,10 +249,8 @@ pub fn get_parking_hwnd() -> HWND {
     })
 }
 
-#[cfg(target_os = "windows")]
 const PARKING_SUBCLASS_ID: usize = 0x9A2C_0001;
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn parking_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -306,7 +287,6 @@ pub fn alloc_control_id() -> u16 {
 }
 
 /// Register a widget entry and return its 1-based handle.
-#[cfg(target_os = "windows")]
 pub fn register_widget(hwnd: HWND, kind: WidgetKind, control_id: u16) -> i64 {
     crate::theme::apply_control_theme(hwnd);
     let handle = WIDGETS.with(|w| {
@@ -334,33 +314,7 @@ pub fn register_widget(hwnd: HWND, kind: WidgetKind, control_id: u16) -> i64 {
     handle
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn register_widget(hwnd: isize, kind: WidgetKind, control_id: u16) -> i64 {
-    WIDGETS.with(|w| {
-        let mut widgets = w.borrow_mut();
-        widgets.push(WidgetEntry {
-            hwnd,
-            kind,
-            children: Vec::new(),
-            spacing: 0.0,
-            insets: (0.0, 0.0, 0.0, 0.0),
-            hidden: false,
-            control_id,
-            fills_remaining: false,
-            fixed_width: None,
-            fixed_height: None,
-            match_parent_height: false,
-            match_parent_width: false,
-            detaches_hidden: false,
-            distribution: 0,
-            alignment: 0,
-        });
-        widgets.len() as i64
-    })
-}
-
 /// Register a widget with spacing and insets (for stacks).
-#[cfg(target_os = "windows")]
 pub fn register_widget_with_layout(
     hwnd: HWND,
     kind: WidgetKind,
@@ -394,56 +348,8 @@ pub fn register_widget_with_layout(
     handle
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn register_widget_with_layout(
-    hwnd: isize,
-    kind: WidgetKind,
-    spacing: f64,
-    insets: (f64, f64, f64, f64),
-) -> i64 {
-    let control_id = alloc_control_id();
-    WIDGETS.with(|w| {
-        let mut widgets = w.borrow_mut();
-        widgets.push(WidgetEntry {
-            hwnd,
-            kind,
-            children: Vec::new(),
-            spacing,
-            insets,
-            hidden: false,
-            control_id,
-            fills_remaining: false,
-            fixed_width: None,
-            fixed_height: None,
-            match_parent_height: false,
-            match_parent_width: false,
-            detaches_hidden: false,
-            distribution: 0,
-            alignment: 0,
-        });
-        widgets.len() as i64
-    })
-}
-
 /// Get the HWND for a widget handle.
-#[cfg(target_os = "windows")]
 pub fn get_hwnd(handle: i64) -> Option<HWND> {
-    WIDGETS.with(|w| {
-        let widgets = match w.try_borrow() {
-            Ok(w) => w,
-            Err(_) => return None,
-        };
-        let idx = (handle - 1) as usize;
-        if idx < widgets.len() {
-            Some(widgets[idx].hwnd)
-        } else {
-            None
-        }
-    })
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn get_hwnd(handle: i64) -> Option<isize> {
     WIDGETS.with(|w| {
         let widgets = match w.try_borrow() {
             Ok(w) => w,
@@ -491,154 +397,64 @@ pub fn get_widget_info(handle: i64) -> Option<WidgetInfo> {
 /// Find the widget handle that owns a given HWND.
 /// Uses try_borrow to handle re-entrant calls from Win32 message loop
 /// (e.g. ShowWindow sends WM_SIZE while widgets are still being created).
-#[cfg(target_os = "windows")]
 pub fn find_handle_by_hwnd(hwnd: HWND) -> i64 {
     WIDGETS.with(|w| {
         match w.try_borrow() {
             Ok(widgets) => {
-                for (i, widget) in widgets.iter().enumerate() {
-                    if widget.hwnd == hwnd {
-                        return (i + 1) as i64;
-                    }
-                }
-                0
+                // Windows gives the number of a closed window to a new one, which is later.
+                let last = widgets.iter().rposition(|widget| widget.hwnd == hwnd);
+                last.map_or(0, |index| index as i64 + 1)
             }
             Err(_) => 0, // Re-entrant call — return 0 (not found)
         }
     })
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn find_handle_by_hwnd(_hwnd: isize) -> i64 {
-    0
-}
-
-// =============================================================================
-// Geisterhand (UI test automation) hooks — Windows ports of the macOS
-// implementations in `perry-ui-macos/src/widgets/mod.rs`. These are what a
-// test harness needs to ASSERT on Windows UI (the crate previously only
-// registered state_set / screenshot / textfield_set / apply_style, so
-// widget state was write-only from a harness's point of view). Returned
-// buffers are `libc::malloc`'d — the geisterhand host frees them with
-// `free()`, so the allocators must match.
-// =============================================================================
-
-/// Copy `s` into a malloc'd buffer, writing its length to `out_len`.
-/// Contract (mirrors macOS): null return = "not found / not readable";
-/// non-null with `*out_len == 0` = "found, empty value" (`len.max(1)`
-/// keeps malloc(0) well-defined).
-#[cfg(all(feature = "geisterhand", target_os = "windows"))]
-fn alloc_string_result(s: &str, out_len: *mut usize) -> *mut u8 {
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let buf = unsafe { libc::malloc(len.max(1)) as *mut u8 };
-    if buf.is_null() {
-        return std::ptr::null_mut();
-    }
-    if len > 0 {
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, len);
-        }
-    }
-    unsafe {
-        *out_len = len;
-    }
-    buf
-}
-
-/// Read the current value of a widget by handle. Kind mapping mirrors the
-/// macOS hook: text-bearing widgets → their text, Slider → its numeric
-/// value (user units), Toggle/Button → checked state as "true"/"false".
-#[cfg(all(feature = "geisterhand", target_os = "windows"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_read_widget_value(handle: i64, out_len: *mut usize) -> *mut u8 {
-    unsafe {
-        *out_len = 0;
-    }
-    let Some(info) = get_widget_info(handle) else {
-        return std::ptr::null_mut();
-    };
-    let Some(hwnd) = get_hwnd(handle) else {
-        return std::ptr::null_mut();
-    };
+/// What Geisterhand reads in a widget.
+pub(crate) fn read_value(handle: i64) -> Option<String> {
+    let info = get_widget_info(handle)?;
+    let hwnd = get_hwnd(handle)?;
     match info.kind {
         WidgetKind::Text
         | WidgetKind::TextField
         | WidgetKind::SecureField
-        | WidgetKind::TextArea => unsafe {
-            let len = GetWindowTextLengthW(hwnd);
-            let mut buf = vec![0u16; (len + 1) as usize];
-            let copied = GetWindowTextW(hwnd, &mut buf);
-            let s = String::from_utf16_lossy(&buf[..copied.max(0) as usize]);
-            alloc_string_result(&s, out_len)
-        },
-        WidgetKind::Slider => match slider::get_value(handle) {
-            Some(v) => alloc_string_result(&format!("{}", v), out_len),
-            None => std::ptr::null_mut(),
-        },
-        WidgetKind::Toggle | WidgetKind::Button => unsafe {
-            // BM_GETCHECK: BST_CHECKED == 1. Plain push buttons report
-            // "false", same as macOS's NSButton state for momentary buttons.
+        | WidgetKind::TextArea => Some(window_text(hwnd)),
+        WidgetKind::Slider => slider::get_value(handle).map(|value| value.to_string()),
+        WidgetKind::Toggle | WidgetKind::Button => {
             const BM_GETCHECK: u32 = 0x00F0;
-            let checked = SendMessageW(hwnd, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0))).0 == 1;
-            alloc_string_result(if checked { "true" } else { "false" }, out_len)
-        },
-        _ => std::ptr::null_mut(),
+            const BST_CHECKED: isize = 1;
+            let state =
+                unsafe { SendMessageW(hwnd, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0))) };
+            Some((state.0 == BST_CHECKED).to_string())
+        }
+        _ => None,
     }
 }
 
-/// Query all widgets: JSON array of handle / visible / frame, where frame
-/// is in the widget's top-level window's client coordinates (stable
-/// regardless of window position on screen). Shape mirrors macOS.
-#[cfg(all(feature = "geisterhand", target_os = "windows"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
-    let json = WIDGETS.with(|w| {
-        let widgets = w.borrow();
-        let mut s = String::from("[");
-        for (i, entry) in widgets.iter().enumerate() {
-            let handle = (i + 1) as i64;
-            if i > 0 {
-                s.push(',');
+/// Every widget, for Geisterhand. The origin is in the client area of its window, so it does not
+/// depend on where the window is.
+pub(crate) fn frames() -> Vec<perry_ui::geisterhand::Frame> {
+    WIDGETS.with_borrow(|widgets| {
+        let frame = |(i, entry): (usize, &WidgetEntry)| unsafe {
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(entry.hwnd, &mut rect);
+            let mut origin = POINT {
+                x: rect.left,
+                y: rect.top,
+            };
+            let window = GetAncestor(entry.hwnd, GA_ROOT);
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(window, &mut origin);
+            perry_ui::geisterhand::Frame {
+                handle: (i + 1) as i64,
+                visible: !entry.hidden && IsWindowVisible(entry.hwnd).as_bool(),
+                x: origin.x.into(),
+                y: origin.y.into(),
+                width: (rect.right - rect.left).into(),
+                height: (rect.bottom - rect.top).into(),
             }
-            unsafe {
-                let visible = !entry.hidden && IsWindowVisible(entry.hwnd).as_bool();
-                let mut rect = RECT::default();
-                let _ = GetWindowRect(entry.hwnd, &mut rect);
-                let root = GetAncestor(entry.hwnd, GA_ROOT);
-                let mut origin = POINT {
-                    x: rect.left,
-                    y: rect.top,
-                };
-                let _ = windows::Win32::Graphics::Gdi::ScreenToClient(root, &mut origin);
-                s.push_str(&format!(
-                    r#"{{"handle":{},"visible":{},"frame":{{"x":{},"y":{},"width":{},"height":{}}}}}"#,
-                    handle,
-                    visible,
-                    origin.x,
-                    origin.y,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top
-                ));
-            }
-        }
-        s.push(']');
-        s
-    });
-    let bytes = json.into_bytes();
-    let len = bytes.len();
-    let buf = unsafe { libc::malloc(len.max(1)) as *mut u8 };
-    if buf.is_null() {
-        unsafe {
-            *out_len = 0;
-        }
-        return std::ptr::null_mut();
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, len);
-        *out_len = len;
-    }
-    buf
+        };
+        widgets.iter().enumerate().map(frame).collect()
+    })
 }
 
 /// Find widget handle by control ID.
@@ -659,7 +475,6 @@ pub fn find_handle_by_control_id(id: u16) -> i64 {
 
 /// Add a child widget to a parent container.
 pub fn add_child(parent_handle: i64, child_handle: i64) {
-    #[cfg(target_os = "windows")]
     {
         // Re-parent the child HWND
         if let (Some(parent_hwnd), Some(child_hwnd)) =
@@ -693,7 +508,6 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
 
 /// Add a child widget at a specific index.
 pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
-    #[cfg(target_os = "windows")]
     {
         if let (Some(parent_hwnd), Some(child_hwnd)) =
             (get_hwnd(parent_handle), get_hwnd(child_handle))
@@ -782,7 +596,6 @@ pub fn remove_child(parent_handle: i64, child_handle: i64) {
         }
     });
 
-    #[cfg(target_os = "windows")]
     {
         if removed {
             let parking = get_parking_hwnd();
@@ -812,7 +625,6 @@ pub fn clear_children(handle: i64) {
         }
     });
 
-    #[cfg(target_os = "windows")]
     {
         let parking = get_parking_hwnd();
         for child in &children {
@@ -890,19 +702,15 @@ pub fn set_hidden(handle: i64, hidden: bool) {
         if idx < widgets.len() {
             widgets[idx].hidden = hidden;
 
-            #[cfg(target_os = "windows")]
-            {
-                let hwnd = widgets[idx].hwnd;
-                unsafe {
-                    let _ = ShowWindow(hwnd, if hidden { SW_HIDE } else { SW_SHOW });
-                }
+            let hwnd = widgets[idx].hwnd;
+            unsafe {
+                let _ = ShowWindow(hwnd, if hidden { SW_HIDE } else { SW_SHOW });
             }
         }
     });
 }
 
 /// Handle WM_COMMAND from WndProc — dispatch to button/textfield/toggle/picker/securefield callbacks.
-#[cfg(target_os = "windows")]
 pub fn handle_command(control_id: u16, notify_code: u16, _lparam: LPARAM) {
     // BN_CLICKED = 0
     if notify_code == 0 {
@@ -1011,14 +819,10 @@ pub fn handle_command(control_id: u16, notify_code: u16, _lparam: LPARAM) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn handle_command(_control_id: u16, _notify_code: u16, _lparam: isize) {}
-
 /// Dispatcher for WM_NOTIFY messages. lparam is `*mut NMHDR`.
 /// `MCN_SELCHANGE` (-749) → calendar; `TVN_SELCHANGEDW` (-411) → tree.
 /// Public Win32 NMHDR shape — table.rs / tree_view.rs / calendar.rs use
 /// this as the header of their per-control notification structs.
-#[cfg(target_os = "windows")]
 #[repr(C)]
 pub struct TableNmhdr {
     pub hwnd_from: HWND,
@@ -1026,7 +830,6 @@ pub struct TableNmhdr {
     pub code: i32,
 }
 
-#[cfg(target_os = "windows")]
 pub fn handle_notify(lparam: LPARAM) {
     if lparam.0 == 0 {
         return;
@@ -1045,12 +848,12 @@ pub fn handle_notify(lparam: LPARAM) {
     });
     // MCN_SELCHANGE = -749 (calendar)
     if hdr.code == -749 && matches!(kind, Some(WidgetKind::Calendar)) {
-        calendar::handle_selection_change(handle);
+        date::handle_selection_change(handle);
         return;
     }
     // DTN_DATETIMECHANGE = -759 (date picker)
-    if hdr.code == date_picker::DTN_DATETIMECHANGE && matches!(kind, Some(WidgetKind::DatePicker)) {
-        date_picker::handle_selection_change(handle);
+    if hdr.code == date::DTN_DATETIMECHANGE && matches!(kind, Some(WidgetKind::DatePicker)) {
+        date::handle_selection_change(handle);
         return;
     }
     // TVN_SELCHANGEDW = -411 (tree view — actual tree, not the table-shaped
@@ -1078,11 +881,7 @@ pub fn handle_notify(lparam: LPARAM) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn handle_notify(_lparam: isize) {}
-
 /// Handle WM_HSCROLL/WM_VSCROLL — dispatch to slider or scrollview.
-#[cfg(target_os = "windows")]
 pub fn handle_scroll(_wparam: WPARAM, lparam: LPARAM) {
     let child_hwnd = HWND(lparam.0 as *mut _);
     let handle = find_handle_by_hwnd(child_hwnd);
@@ -1106,87 +905,55 @@ pub fn handle_scroll(_wparam: WPARAM, lparam: LPARAM) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn handle_scroll(_wparam: usize, _lparam: isize) {}
-
 // =============================================================================
 // Property setters (new in parity update)
 // =============================================================================
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 /// Set the enabled/disabled state of a widget.
 pub fn set_enabled(handle: i64, enabled: bool) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = get_hwnd(handle) {
-            unsafe {
-                let _ = EnableWindow(hwnd, enabled);
-            }
+    if let Some(hwnd) = get_hwnd(handle) {
+        unsafe {
+            let _ = EnableWindow(hwnd, enabled);
         }
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, enabled);
-    }
 }
 
-/// Set the tooltip of a widget.
-pub fn set_tooltip(handle: i64, _text_ptr: *const u8) {
-    // Win32 tooltips require a shared TOOLTIPS_CLASS control with TTM_ADDTOOL.
-    // For now, this is a best-effort no-op — full tooltip support would require
-    // creating a shared tooltip window and managing per-widget TOOLINFO structs.
-    let _ = handle;
-}
+/// Not implemented: it needs a `TOOLTIPS_CLASS` control that all widgets share.
+pub fn set_tooltip(_handle: i64, _text: &str) {}
 
 /// Set the control size of a widget (maps to font size).
-pub fn set_control_size(handle: i64, size: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        let font_height = match size {
-            0 => 10, // mini
-            1 => 12, // small
-            2 => 14, // regular
-            3 => 18, // large
-            _ => 14,
-        };
-        if let Some(hwnd) = get_hwnd(handle) {
-            unsafe {
-                let font = CreateFontW(
-                    -font_height,
-                    0,
-                    0,
-                    0,
-                    400,
-                    0,
-                    0,
-                    0,
-                    windows::Win32::Graphics::Gdi::FONT_CHARSET(0),
-                    windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
-                    windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
-                    windows::Win32::Graphics::Gdi::FONT_QUALITY(0),
-                    0,
-                    windows::core::PCWSTR(
-                        "Segoe UI\0".encode_utf16().collect::<Vec<u16>>().as_ptr(),
-                    ),
-                );
-                SendMessageW(
-                    hwnd,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
+pub fn set_control_size(handle: i64, size: ControlSize) {
+    let font_height = match size {
+        ControlSize::Mini => 10,
+        ControlSize::Small => 12,
+        ControlSize::Regular => 14,
+        ControlSize::Large => 18,
+    };
+    if let Some(hwnd) = get_hwnd(handle) {
+        unsafe {
+            let font = CreateFontW(
+                -font_height,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                windows::Win32::Graphics::Gdi::FONT_CHARSET(0),
+                windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
+                windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
+                windows::Win32::Graphics::Gdi::FONT_QUALITY(0),
+                0,
+                windows::core::PCWSTR("Segoe UI\0".encode_utf16().collect::<Vec<u16>>().as_ptr()),
+            );
+            SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, size);
     }
 }
 
@@ -1249,10 +1016,7 @@ pub fn set_shadow(
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        apply_shadow(handle);
-    }
+    apply_shadow(handle);
 }
 
 /// Read back the stored shadow params for a widget. Returns `None` if no
@@ -1270,7 +1034,6 @@ pub fn get_shadow(handle: i64) -> Option<(f64, f64, f64, f64, f64, f64, f64)> {
 /// children's shadows to render. Keyed by parent HWND-as-isize for Send
 /// safety — we only hold the Mutex across the registry update, never
 /// across the actual paint cycle.
-#[cfg(target_os = "windows")]
 static PARENT_SHADOW_REGISTRY: std::sync::Mutex<Vec<(isize, Vec<i64>)>> =
     std::sync::Mutex::new(Vec::new());
 
@@ -1279,18 +1042,15 @@ static PARENT_SHADOW_REGISTRY: std::sync::Mutex<Vec<(isize, Vec<i64>)>> =
 /// is per-HWND, not across HWNDs. Different from `BORDER_SUBCLASSED`
 /// because shadows install on PARENTS while borders install on the
 /// widget HWNDs themselves.
-#[cfg(target_os = "windows")]
 thread_local! {
     static SHADOW_SUBCLASSED_PARENTS: RefCell<std::collections::HashSet<isize>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
-#[cfg(target_os = "windows")]
 const SHADOW_SUBCLASS_ID: usize = 0x70_72_73_68; // 'p','r','s','h'
 
 /// Register `child_handle` as having a shadow that should be painted by
 /// `parent_key`'s subclass. Idempotent.
-#[cfg(target_os = "windows")]
 fn register_shadow_for_parent(parent_key: isize, child_handle: i64) {
     if let Ok(mut reg) = PARENT_SHADOW_REGISTRY.lock() {
         if let Some(slot) = reg.iter_mut().find(|e| e.0 == parent_key) {
@@ -1303,7 +1063,6 @@ fn register_shadow_for_parent(parent_key: isize, child_handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn get_shadowed_children(parent_key: isize) -> Vec<i64> {
     PARENT_SHADOW_REGISTRY
         .lock()
@@ -1316,7 +1075,6 @@ fn get_shadowed_children(parent_key: isize) -> Vec<i64> {
 /// shadow paint subclass installed and that this widget is in the
 /// parent's shadow set. Idempotent — safe to call repeatedly from the
 /// layout engine (mirrors `apply_corner_radius`'s call pattern).
-#[cfg(target_os = "windows")]
 pub fn apply_shadow(handle: i64) {
     let has = SHADOW_PARAMS
         .lock()
@@ -1343,7 +1101,6 @@ pub fn apply_shadow(handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_shadow_subclass(parent_hwnd: HWND) {
     use windows::Win32::UI::Shell::SetWindowSubclass;
     let key = parent_hwnd.0 as isize;
@@ -1371,7 +1128,6 @@ fn ensure_shadow_subclass(parent_hwnd: HWND) {
 /// children paint last in their own message cycles), so the shadow
 /// shows up only in the area BETWEEN/AROUND the child — exactly the
 /// CSS `box-shadow` behavior.
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn shadow_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -1395,7 +1151,6 @@ unsafe extern "system" fn shadow_subclass_proc(
     result
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn paint_shadows(parent_hwnd: HWND, children: &[i64]) {
     use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
     let hdc = GetDC(Some(parent_hwnd));
@@ -1416,7 +1171,6 @@ unsafe fn paint_shadows(parent_hwnd: HWND, children: &[i64]) {
 /// which is a cheap visible approximation of a Gaussian box-shadow.
 /// Pixels INSIDE the widget bounds stay fully transparent so the
 /// child's own painting layers on top.
-#[cfg(target_os = "windows")]
 unsafe fn paint_shadow_for_child(
     parent_hwnd: HWND,
     parent_dc: HDC,
@@ -1637,19 +1391,11 @@ pub fn set_opacity(handle: i64, opacity: f64) {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        apply_opacity(handle, opacity);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = opacity;
-    }
+    apply_opacity(handle, opacity);
 }
 
 /// Apply the stored opacity to a widget's HWND. Idempotent — safe to
 /// call multiple times. Clamps the input to `[0, 1]`.
-#[cfg(target_os = "windows")]
 fn apply_opacity(handle: i64, opacity: f64) {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
@@ -1702,10 +1448,7 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_border_subclass(handle);
-    }
+    ensure_border_subclass(handle);
 }
 
 /// Set border width (issue #185 Phase B / #210 closure). See
@@ -1719,10 +1462,7 @@ pub fn set_border_width(handle: i64, width: f64) {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_border_subclass(handle);
-    }
+    ensure_border_subclass(handle);
 }
 
 /// Read the stored border state. Returns `None` if neither setter has
@@ -1736,7 +1476,6 @@ pub fn get_border(handle: i64) -> Option<(Option<(f64, f64, f64, f64)>, Option<f
 
 /// Apply the stored corner radius to a widget after it has been laid out
 /// and has its final size. Called from the layout engine.
-#[cfg(target_os = "windows")]
 pub fn apply_corner_radius(handle: i64) {
     let radius = if let Ok(radii) = CORNER_RADII.lock() {
         radii.iter().find(|e| e.0 == handle).map(|e| e.1)
@@ -1769,19 +1508,16 @@ pub fn apply_corner_radius(handle: i64) {
 /// so `ensure_border_subclass` is idempotent. Subclass id is fixed
 /// (`BORDER_SUBCLASS_ID`) — uniqueness within a single HWND is what
 /// matters, not across HWNDs.
-#[cfg(target_os = "windows")]
 thread_local! {
     static BORDER_SUBCLASSED: RefCell<std::collections::HashSet<i64>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
-#[cfg(target_os = "windows")]
 const BORDER_SUBCLASS_ID: usize = 0x70_72_72_79; // 'p','r','r','y'
 
 /// Install the border-drawing WM_PAINT subclass on `handle`'s HWND if
 /// not already installed, and force a repaint so a freshly-set border
 /// shows up immediately.
-#[cfg(target_os = "windows")]
 fn ensure_border_subclass(handle: i64) {
     // Win32_UI_Shell, not Win32_UI_Controls — both functions live in Shell
     // per windows-rs 0.58. The crate's own per-feature gate `Win32_UI_Shell`
@@ -1822,7 +1558,6 @@ fn ensure_border_subclass(handle: i64) {
 /// border is no border, but if the user explicitly sets 0 they want
 /// no border — we still draw with the stored color but at 0 width
 /// which is a no-op pen).
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn border_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -1935,55 +1670,44 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
 
 /// Set the background color of a widget.
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        // Alpha-blend semi-transparent colors against ancestor bg (or white)
-        let (fr, fg, fb) = if a < 0.999 {
-            let ancestor = get_hwnd_safe(handle).and_then(|h| find_ancestor_hwnd_bg_color(h));
-            let (ar, ag, ab) = match ancestor {
-                Some(c) => (
-                    (c & 0xFF) as f64 / 255.0,
-                    ((c >> 8) & 0xFF) as f64 / 255.0,
-                    ((c >> 16) & 0xFF) as f64 / 255.0,
-                ),
-                None => (1.0, 1.0, 1.0),
-            };
-            (
-                r * a + ar * (1.0 - a),
-                g * a + ag * (1.0 - a),
-                b * a + ab * (1.0 - a),
-            )
-        } else {
-            (r, g, b)
+    // Alpha-blend semi-transparent colors against ancestor bg (or white)
+    let (fr, fg, fb) = if a < 0.999 {
+        let ancestor = get_hwnd_safe(handle).and_then(|h| find_ancestor_hwnd_bg_color(h));
+        let (ar, ag, ab) = match ancestor {
+            Some(c) => (
+                (c & 0xFF) as f64 / 255.0,
+                ((c >> 8) & 0xFF) as f64 / 255.0,
+                ((c >> 16) & 0xFF) as f64 / 255.0,
+            ),
+            None => (1.0, 1.0, 1.0),
         };
-        let color = rgb_to_colorref(fr, fg, fb);
-        let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
-        BG_COLORS.with(|c| c.borrow_mut().insert(handle, color));
-        BG_BRUSHES.with(|b| b.borrow_mut().insert(handle, brush));
-        let hwnd_opt = get_hwnd_safe(handle);
-        if let Some(hwnd) = hwnd_opt {
-            set_hwnd_bg_color(hwnd, color);
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, true);
-            }
+        (
+            r * a + ar * (1.0 - a),
+            g * a + ag * (1.0 - a),
+            b * a + ab * (1.0 - a),
+        )
+    } else {
+        (r, g, b)
+    };
+    let color = rgb_to_colorref(fr, fg, fb);
+    let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
+    BG_COLORS.with(|c| c.borrow_mut().insert(handle, color));
+    BG_BRUSHES.with(|b| b.borrow_mut().insert(handle, brush));
+    let hwnd_opt = get_hwnd_safe(handle);
+    if let Some(hwnd) = hwnd_opt {
+        set_hwnd_bg_color(hwnd, color);
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, r, g, b, a);
     }
 }
 
 /// Store a background COLORREF directly on an HWND via SetPropW.
 /// This bypasses the handle lookup chain and survives RefCell reentrancy.
-#[cfg(target_os = "windows")]
 pub fn set_hwnd_bg_color(hwnd: HWND, color: u32) {
     unsafe {
         // Store color+1 so we can distinguish "not set" (0) from black (0x000000).
-        let prop_name: Vec<u16> = "PerryBgColor"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let prop_name: Vec<u16> = to_wide("PerryBgColor");
         SetPropW(
             hwnd,
             windows::core::PCWSTR(prop_name.as_ptr()),
@@ -1993,13 +1717,9 @@ pub fn set_hwnd_bg_color(hwnd: HWND, color: u32) {
 }
 
 /// Retrieve the background COLORREF stored on an HWND. Returns None if not set.
-#[cfg(target_os = "windows")]
 pub fn get_hwnd_bg_color(hwnd: HWND) -> Option<u32> {
     unsafe {
-        let prop_name: Vec<u16> = "PerryBgColor"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let prop_name: Vec<u16> = to_wide("PerryBgColor");
         let val = GetPropW(hwnd, windows::core::PCWSTR(prop_name.as_ptr()));
         if val.is_invalid() || val.0.is_null() {
             None
@@ -2010,7 +1730,6 @@ pub fn get_hwnd_bg_color(hwnd: HWND) -> Option<u32> {
 }
 
 /// Walk the HWND parent chain to find the nearest ancestor with a bg color stored via SetPropW.
-#[cfg(target_os = "windows")]
 pub fn find_ancestor_hwnd_bg_color(mut hwnd: HWND) -> Option<u32> {
     for _ in 0..10 {
         if let Ok(parent) = unsafe { GetParent(hwnd) } {
@@ -2030,7 +1749,6 @@ pub fn find_ancestor_hwnd_bg_color(mut hwnd: HWND) -> Option<u32> {
 
 /// Paint a gradient background for `hwnd` if one has been registered.
 /// Returns `true` if a gradient was painted, `false` otherwise (caller should fall through to solid color).
-#[cfg(target_os = "windows")]
 pub fn paint_gradient(hwnd: HWND, hdc: HDC, rect: &RECT) -> bool {
     let key = hwnd.0 as isize;
     let (c1, c2, vertical) = match GRADIENT_MAP.lock() {
@@ -2110,97 +1828,78 @@ pub fn set_background_gradient(
     _a2: f64,
     _direction: f64,
 ) {
-    #[cfg(target_os = "windows")]
-    {
-        let c1 = rgb_to_colorref(r1, g1, b1);
-        let c2 = rgb_to_colorref(r2, g2, b2);
-        // direction: 0 = horizontal (left to right), 1 = vertical (top to bottom)
-        let vertical = _direction != 0.0;
+    let c1 = rgb_to_colorref(r1, g1, b1);
+    let c2 = rgb_to_colorref(r2, g2, b2);
+    // Below 0.5 the gradient runs top to bottom, otherwise left to right.
+    let vertical = _direction < 0.5;
 
-        // Store gradient info in GRADIENT_MAP keyed by HWND
-        if let Some(hwnd) = get_hwnd_safe(handle) {
-            let key = hwnd.0 as isize;
-            if let Ok(mut map) = GRADIENT_MAP.lock() {
-                // Remove any existing entry for this hwnd
-                map.retain(|(k, _)| *k != key);
-                map.push((key, GradientInfo { c1, c2, vertical }));
-            }
-
-            // Also store gradient colors as HWND properties so paint handlers can
-            // detect gradient presence without the Mutex if needed
-            unsafe {
-                let prop_c1: Vec<u16> = "PerryGradC1"
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
-                let prop_c2: Vec<u16> = "PerryGradC2"
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
-                SetPropW(
-                    hwnd,
-                    windows::core::PCWSTR(prop_c1.as_ptr()),
-                    Some(HANDLE((c1 as usize + 1) as *mut _)),
-                );
-                SetPropW(
-                    hwnd,
-                    windows::core::PCWSTR(prop_c2.as_ptr()),
-                    Some(HANDLE((c2 as usize + 1) as *mut _)),
-                );
-            }
+    // Store gradient info in GRADIENT_MAP keyed by HWND
+    if let Some(hwnd) = get_hwnd_safe(handle) {
+        let key = hwnd.0 as isize;
+        if let Ok(mut map) = GRADIENT_MAP.lock() {
+            // Remove any existing entry for this hwnd
+            map.retain(|(k, _)| *k != key);
+            map.push((key, GradientInfo { c1, c2, vertical }));
         }
 
-        // Set c1 as fallback solid color for ancestor color inheritance
-        set_background_color(handle, r1, g1, b1, a1);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, r1, g1, b1, a1, r2, g2, b2, _a2, _direction);
-    }
-}
-
-/// Set an on-hover callback for a widget.
-pub fn set_on_hover(handle: i64, _callback: f64) {
-    // Win32 hover requires SetWindowSubclass + TrackMouseEvent + WM_MOUSEHOVER/LEAVE.
-    // Best-effort no-op.
-    let _ = handle;
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
+        // Also store gradient colors as HWND properties so paint handlers can
+        // detect gradient presence without the Mutex if needed
+        unsafe {
+            let prop_c1: Vec<u16> = to_wide("PerryGradC1");
+            let prop_c2: Vec<u16> = to_wide("PerryGradC2");
+            SetPropW(
+                hwnd,
+                windows::core::PCWSTR(prop_c1.as_ptr()),
+                Some(HANDLE((c1 as usize + 1) as *mut _)),
+            );
+            SetPropW(
+                hwnd,
+                windows::core::PCWSTR(prop_c2.as_ptr()),
+                Some(HANDLE((c2 as usize + 1) as *mut _)),
             );
         }
-        unsafe {
-            perry_geisterhand_register(handle, 0, 3, callback, std::ptr::null());
-        }
     }
+
+    // Set c1 as fallback solid color for ancestor color inheritance
+    set_background_color(handle, r1, g1, b1, a1);
 }
 
-/// Set a double-click callback for a widget.
-pub fn set_on_double_click(handle: i64, _callback: f64) {
-    // Win32 double-click requires CS_DBLCLKS style + WM_LBUTTONDBLCLK handling.
-    // Best-effort no-op.
-    let _ = handle;
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
-            );
-        }
-        unsafe {
-            perry_geisterhand_register(handle, 0, 4, callback, std::ptr::null());
-        }
-    }
+/// Only tell Geisterhand, for a widget that another backend draws.
+pub fn register_click(handle: i64, callback: f64) {
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::Click,
+        callback,
+        std::ptr::null(),
+    );
+}
+
+pub fn set_on_click(handle: i64, callback: f64) {
+    crate::pointer::set_on_click(handle, callback);
+    register_click(handle, callback);
+}
+
+pub fn set_on_hover(handle: i64, callback: f64) {
+    crate::pointer::set_on_hover(handle, callback);
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::Hover,
+        callback,
+        std::ptr::null(),
+    );
+}
+
+/// Not implemented: only Geisterhand can run it.
+pub fn set_on_double_click(handle: i64, callback: f64) {
+    geisterhand::register(
+        handle,
+        Widget::Button,
+        Event::DoubleClick,
+        callback,
+        std::ptr::null(),
+    );
 }
 
 /// Animate the opacity of a widget. `duration_secs` is in seconds.

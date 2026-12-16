@@ -218,6 +218,10 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     } else {
         None
     };
+    // From here until the compile returns, an interrupt removes the directory.
+    let compiling = page_dir
+        .as_ref()
+        .map(|dir| web_runtime::guard_compile(dir.path()));
 
     // Local compile path
     let compile_args = CompileArgs {
@@ -261,6 +265,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         type_check: args.type_check,
         minify: target.as_deref() == Some(web_target::WEB_LEGACY),
         brotli: false,
+        wasi_preview: None,
         features: None,
         enable_geisterhand: args.enable_geisterhand || args.geisterhand_port.is_some(),
         geisterhand_port: args.geisterhand_port,
@@ -308,6 +313,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     };
 
     let result = super::compile::run(compile_args, format, use_color, verbose)?;
+    drop(compiling);
 
     // Local iOS device builds need code signing before install
     if matches!(target.as_deref(), Some("ios") | Some("visionos")) {

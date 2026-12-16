@@ -269,10 +269,13 @@ imageGalleryAddImage(gallery, "/photos/01.jpg", "Hero shot");
 imageGalleryAddImage(gallery, "https://cdn.example/photo2.jpg", "Wide angle");
 ```
 
-Real on macOS (`NSScrollView` paging), iOS (`UIScrollView` with
-`scrollViewDidEndDecelerating`), Android (`HorizontalScrollView`), GTK4
-(`GtkScrolledWindow` + `GtkPicture`). Stub on Windows, tvOS, visionOS,
-watchOS.
+The callback gets the index of the page after the user turns to another one, or
+after `imageGallerySetIndex` does. A jump does not report the pages it passes.
+
+Real on macOS (`NSScrollView`), iOS and visionOS (`UIScrollView` paging), Android
+(`HorizontalScrollView`), GTK4 (`GtkScrolledWindow` + `GtkPicture`). Android and
+GTK4 show local files only, and Android reports `imageGallerySetIndex` but not a
+swipe. Stub on Windows, tvOS, watchOS.
 
 ### Pull-to-refresh
 
@@ -304,6 +307,8 @@ no-ops.
 Fires once when the user scrolls past `thresholdPx` (or `thresholdItems`
 for `LazyVStack`) from the bottom; re-arms after the user scrolls back
 up past the threshold so a single fetch is queued at a time.
+On macOS, iOS, tvOS, visionOS, Android and the web a `LazyVStack` also re-arms when `lazyvstackUpdate`
+adds rows, so a list shorter than the screen keeps loading pages.
 
 ```typescript,no-test
 import { ScrollView, scrollviewSetScrollEndCallback } from "perry/ui";
@@ -317,7 +322,7 @@ scrollviewSetScrollEndCallback(
 ```
 
 Real on every platform that has a scroll view: macOS
-(`NSViewBoundsDidChangeNotification`), iOS
+(`NSViewBoundsDidChangeNotification`), iOS, tvOS and visionOS
 (`UIScrollViewDelegate.scrollViewDidScroll`), Android
 (`View.OnScrollChangeListener`), GTK4 (`GtkAdjustment::value-changed`),
 Windows (`WM_VSCROLL` / `WM_MOUSEWHEEL`).
@@ -354,8 +359,11 @@ comboboxAddItem(combo, "avocado");
 ### TreeView / Outline (issue #480)
 
 Hierarchical disclosure list. Build the topology bottom-up via `TreeNode`
-+ `treeNodeAddChild`, then mount it via `TreeView`. macOS uses
-`NSOutlineView`; other platforms stub.
++ `treeNodeAddChild`, then mount it via `TreeView`. The root starts open, and
+`treeViewCollapseAll` closes every node below it. macOS uses `NSOutlineView`,
+which does not show the root itself; Windows uses `SysTreeView32`, GTK4
+`GtkTreeView`, iOS and visionOS `UITableView`, and Android `ListView`. tvOS and
+watchOS stub.
 
 ```typescript,no-test
 import { TreeNode, treeNodeAddChild, TreeView } from "perry/ui";
@@ -370,8 +378,10 @@ const tree = TreeView(root, (id) => console.log("selected:", id));
 
 ### Calendar (issue #481)
 
-Month-grid date picker. macOS uses `NSDatePicker` in graphical style;
-other platforms stub. `onChange` receives the selected date as an ISO
+Month-grid date picker. macOS uses `NSDatePicker` in graphical style, iOS and
+visionOS `UIDatePicker` (`.inline`), Windows `SysMonthCal32`, GTK4
+`GtkCalendar`, and Android `android.widget.CalendarView`. tvOS and watchOS
+stub. Years are Gregorian whatever calendar the user prefers. `onChange` receives the selected date as an ISO
 `yyyy-MM-dd` string.
 
 ```typescript,no-test
@@ -415,8 +425,10 @@ chartAddDataPoint(chart, "Wed", 9);
 
 ### Command palette (issue #477)
 
-⌘K-style fuzzy command launcher. macOS shows a floating `NSPanel`; other
-platforms stub. Bind `commandPaletteShow()` to ⌘K via
+⌘K-style command launcher. It lists the commands whose label or subtitle
+contains the query; Return runs the first one or, on Windows, the selected one,
+and Escape closes it. macOS shows a floating `NSPanel`, Windows a popup window
+and GTK4 a modal window; other platforms stub. Bind `commandPaletteShow()` to ⌘K via
 `addKeyboardShortcut` to wire the default hotkey.
 
 ```typescript,no-test
@@ -496,11 +508,17 @@ richTextSetHtml(editor, "<p>Hello <b>world</b></p>");
 richTextToggleBold(editor);
 ```
 
+On Apple platforms the system reads the HTML with WebKit, which can load the
+images and styles it refers to. Do not pass `richTextSetHtml` HTML you do not
+trust.
+
 ### Rich tooltip (issue #479)
 
 `widgetSetRichTooltip(widget, content, hoverDelayMs)` — like
 `widgetSetTooltip` but the tooltip content is itself a Perry widget.
-macOS uses `NSPanel` + `NSTrackingArea`; other platforms stub. For
+macOS, Windows and Linux show it under the widget after `hoverDelayMs`
+(500 when 0 or less). iOS and visionOS show it over a press of that duration,
+and Android over a long press. tvOS, watchOS and the web do nothing. For
 plain-text tooltips with VoiceOver / a11y support, prefer the simpler
 `widgetSetTooltip`.
 
@@ -546,12 +564,12 @@ Every widget handle accepts these:
 | `widgetSetHidden(w, flag)` | `0` visible, `1` hidden |
 | `widgetSetTooltip(w, text)` | Tooltip on hover (desktop and web) |
 | `widgetSetAccessibilityLabel(w, text)` | Name a screen reader announces for a control, not a layout container (web `aria-label`; `accessibilityLabel` on Apple targets; content description on Android, where it replaces a text field's value: use `Label`; GTK4 accessible label; no-op on Windows and HarmonyOS) |
-| `widgetSetAccessibilityRole(w, role)` | The role a screen reader reports: `"button"`, `"link"`, `"image"`, `"text"`, `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`; any other string is ignored, as is `"text"` on web. iOS has no trait for `"textfield"` or `"slider"`, which do nothing there, and reports `"radio"` as a button; Android reports `"link"` as a button (macOS, iOS, Android and web-runtime; no-op elsewhere) |
-| `widgetSetAccessibilityValue(w, text)` | The value a screen reader reads, such as "3 of 5" (macOS, iOS, Android and web-runtime; no-op elsewhere) |
-| `widgetSetAccessibilityHint(w, text)` | The hint a screen reader reads after the name (macOS, iOS, Android and web-runtime; no-op elsewhere) |
-| `widgetSetAccessibilityHidden(w, hidden)` | `1` hides a widget from screen readers while it stays on screen, `0` shows it again (macOS, iOS, Android and web-runtime; no-op elsewhere) |
-| `widgetSetAccessibilityIdentifier(w, id)` | The identifier UI automation finds the widget by, `data-testid` on web (macOS, iOS, Android and web-runtime; no-op elsewhere) |
-| `accessibilityAnnounce(text)` | Have the screen reader speak `text` without moving focus; Android drops one made before the app is on screen (macOS, iOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityRole(w, role)` | The role a screen reader reports: `"button"`, `"link"`, `"image"`, `"text"`, `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`; any other string is ignored, as is `"text"` on web. iOS has no trait for `"textfield"` or `"slider"`, which do nothing there, and reports `"radio"` as a button; Android reports `"link"` as a button (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityValue(w, text)` | The value a screen reader reads, such as "3 of 5" (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityHint(w, text)` | The hint a screen reader reads after the name (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityHidden(w, hidden)` | `1` hides a widget from screen readers while it stays on screen, `0` shows it again (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityIdentifier(w, id)` | The identifier UI automation finds the widget by, `data-testid` on web (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `accessibilityAnnounce(text)` | Have the screen reader speak `text` without moving focus; Android drops one made before the app is on screen (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
 | `widgetSetOnClick(w, cb)` | Click handler |
 | `widgetSetOnHover(w, cb)` | Hover enter/leave (desktop and web) |
 | `widgetSetOnDoubleClick(w, cb)` | Double-click handler |

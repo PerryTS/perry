@@ -468,8 +468,8 @@ pub(crate) fn module_set_value(items: &[&str]) -> f64 {
 /// with `panic = "abort"` that is a SIGABRT with a raw Rust backtrace where
 /// Node prints the program's own output. Non-UTF-8 filenames are ordinary on
 /// Linux, so `prog $'\xff\xfe\x80abc'` reached it trivially — and
-/// `init_trace_events_runtime` reads argv from `js_gc_init`, so the process
-/// died before a line of JavaScript ran.
+/// `init_trace_events_runtime` then read argv from `js_gc_init`, so the
+/// process died before a line of JavaScript ran.
 ///
 /// Node's decoding is byte-for-byte `String::from_utf8_lossy`: verified
 /// against Node 26.5.1, `$'\xff\xfe\x80abc\xc3\x28'` arrives as the eight
@@ -579,9 +579,8 @@ pub(crate) fn read_thread_cpu_micros() -> (f64, f64) {
 
 /// Get resident set size (RSS) in bytes using platform-specific APIs.
 ///
-/// 2026-07-09 audit: the mach `task_info` path is identical on every Apple
-/// OS, but was cfg-gated to macOS only — so RSS read 0 on iOS/tvOS/watchOS/
-/// visionOS and every RSS-pressure GC heuristic was silently dead exactly
+/// The mach `task_info` path is identical on every Apple OS, so it is not gated to macOS:
+/// a 0 RSS on iOS/tvOS/watchOS/visionOS would silence every RSS-pressure GC heuristic
 /// where memory is scarcest. Android reads the same procfs file as Linux.
 pub(crate) fn get_rss_bytes() -> u64 {
     #[cfg(any(

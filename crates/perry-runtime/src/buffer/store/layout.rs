@@ -20,17 +20,9 @@ pub(crate) fn buffer_payload_size(capacity: usize) -> usize {
 // (`gc/types.rs`, contiguous block). Every recognizer below is the header
 // load the runtime's other brand probes already do, plus a compare.
 //
-// It used to be membership in ten address-keyed side tables (`BUFFER_REGISTRY`,
-// `UINT8ARRAY_FROM_CTOR`, `ARRAY_BUFFER_REGISTRY`, `SHARED_ARRAY_BUFFER_REGISTRY`,
-// `DATA_VIEW_REGISTRY`, `SECRET_KEY_REGISTRY`, a process-global external
-// Uint8Array set, ...), each behind a latch and an address window. Natively
-// compiled `tsc` paid 79.7M `is_registered_buffer` probes for 9 live buffers,
-// 26.2M of them past the window into a thread-local hash (#10694); stdlib
-// threads had to publish into process-global copies because a thread-local set
-// cannot see a buffer born on another thread; and every table needed a death
-// prune, a thread-exit hook and an ABA argument. The type byte has none of
-// those problems: it is born with the cell, travels with it across threads,
-// and dies with it.
+// The type byte is born with the cell, travels with it across threads, and dies with it,
+// so it needs no address-keyed side table, latch, death prune, thread-exit hook or ABA
+// argument.
 use crate::fast_hash::{new_ptr_hash_map, PtrHashMap};
 use crate::gc::{
     is_buffer_family_type, is_uint8array_buffer_type, GcHeader, GC_HEADER_SIZE,
@@ -489,13 +481,10 @@ pub fn register_buffer(_ptr: *const BufferHeader) {
     // occupant's inline-admission entry (#9342).
 }
 
-/// Buffers this size or smaller used to come from a bump slab
-/// (`SMALL_BUF_SLAB`) that was never reclaimed. Kept as the size boundary
-/// other modules quote; the slab itself is gone.
+/// The small-buffer size boundary other modules quote.
 pub const SMALL_BUF_THRESHOLD: u32 = 256;
 
-/// Always false: the small-buffer slab no longer exists, so no buffer lives at
-/// a heap-plausible address without a `GcHeader`.
+/// Always false: no buffer lives at a heap-plausible address without a `GcHeader`.
 pub(crate) fn is_small_buf_slab_addr(_addr: usize) -> bool {
     false
 }
@@ -722,16 +711,11 @@ pub fn buffer_byte_offset(buf: usize) -> u32 {
 
 /// Allocate a buffer with the given capacity.
 ///
-/// 2026-07-09 audit: EVERY buffer is now a GC-heap (old-arena) object with a
-/// real GcHeader. The former three-tier scheme left <256 B slab buffers and
-/// 256 B–16 KB raw-`alloc`'d buffers permanently invisible to the collector
-/// — never freed, never counted by any GC trigger — so servers churning
-/// small binary data (HTTP chunks, digests, protocol frames) grew RSS
-/// monotonically with no GC recourse. The old arena is the right space:
-/// buffers are non-movable (raw data pointers are handed to FFI/tokio), and
-/// dead buffer runs are reclaimed by full-cycle whole-block resets plus the
-/// post-trace registry pruning below. Their bytes now also count toward
-/// `arena_total_bytes`, so allocation pressure finally triggers collections.
+/// EVERY buffer is a GC-heap (old-arena) object with a real GcHeader (2026-07-09 audit).
+/// The old arena is the right space: buffers are non-movable (raw data pointers are handed
+/// to FFI/tokio), and dead buffer runs are reclaimed by full-cycle whole-block resets plus
+/// the post-trace registry pruning below. Inline bytes count toward `arena_total_bytes`;
+/// a native backing is accounted as external side memory. Both press for collections.
 pub fn buffer_alloc(capacity: u32) -> *mut BufferHeader {
     let ptr = super::super::store::store_alloc(
         crate::gc::GC_TYPE_BUFFER,
@@ -974,9 +958,8 @@ pub(crate) fn is_foreign_backed_buffer(addr: usize) -> bool {
 }
 
 /// Drop every attribute-table entry keyed by a dead buffer cell's address and
-/// run a foreign-backed buffer's finalizer. The `BufferSideTables` finalize
-/// hook calls this for every buffer-family cell the sweep frees (#10694; it
-/// used to be driven by a post-trace scan of `BUFFER_REGISTRY`). The brand
+/// run a foreign-backed buffer's finalizer. The `ByteStore` finalize
+/// hook calls this for every buffer-family cell the sweep frees (#10694). The brand
 /// itself needs no pruning: it is the dead cell's type byte, and the next
 /// tenant of the address writes its own. Without this the attribute entries
 /// would leak and a recycled address would inherit them (the #6080 ABA class).

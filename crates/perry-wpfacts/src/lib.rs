@@ -627,6 +627,7 @@ fn generate<'a>(
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
+    g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
     if let Some(s) = g.m.stop_top.as_mut() {
         for (i, p) in s.paths.iter().enumerate() {
             if let Some(w) = cfg.wrap_sources.get(p) {
@@ -738,6 +739,8 @@ fn generate<'a>(
     g.leaving_writes = !cfg.no_leaving_writes;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
     g.int_ranges = !cfg.no_int_ranges;
+    g.m.len_u32 =
+        !cfg.no_int_ranges && std::env::var("PERRY_FACTS_LEN_U32").as_deref() != Ok("0");
     g.arr_lengths = g.int_ranges && !cfg.no_array_lengths;
     g.guard_ranges = g.int_ranges && !cfg.no_guard_ranges;
     g.guard_presence = !cfg.no_guard_presence;

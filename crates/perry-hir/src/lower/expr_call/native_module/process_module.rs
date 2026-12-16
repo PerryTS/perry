@@ -199,10 +199,6 @@ pub(super) fn try_process_module_methods(
                     // #1399 / #2135: process.loadEnvFile(path?)
                     // (Node 20.12+) reads a `.env` file from disk and
                     // merges its KEY=value entries into `process.env`.
-                    // Previously a no-op because `process.env.X = v`
-                    // didn't persist; #1344 has since wired writes
-                    // through `std::env::set_var`, so we lower to a
-                    // runtime call that actually reads the file.
                     // Keep the original JS value: the runtime handles
                     // omitted/undefined/null defaulting plus Buffer
                     // and file-URL path objects.

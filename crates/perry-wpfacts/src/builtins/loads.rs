@@ -1470,6 +1470,11 @@ pub fn prim_load(m: &mut Model, prim: u16, key: Key, dst: NodeId) {
                 m.add_tok(dst, bf);
             }
         }
+        // Rule R-LEN: of the primitives only a String has a `length`, its
+        // `u32` code unit count (`StringHeader.utf16_len`).
+        Some(Mem::Prim(prim::NUM)) if name == "length" && prim & prim::STR != 0 => {
+            m.len_u32_into(dst)
+        }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
         Some(Mem::Ctor) => {
             for fam in members::prim_families(prim) {
@@ -2163,6 +2168,20 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     return opaque_member(m, dst);
                 }
                 super::effects::getter_load(m, e, t, a, dst);
+            }
+            // A key the realm declares as a host array of strings held by
+            // reference (`tls.rootCertificates`): the one array the runtime
+            // made, or what the program stored there.
+            Some(n)
+                if !m.unit_mode
+                    && m.namespace_string_array(BuiltinNs::Module(module), n).is_some() =>
+            {
+                let Key::Named(a) = key else { unreachable!() };
+                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    return opaque_member(m, dst);
+                }
+                let arr = m.namespace_string_array(BuiltinNs::Module(module), n).expect("guarded");
+                m.edge(arr, dst);
             }
             _ if hostval_load(m, t, module, key, name.as_deref(), dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}

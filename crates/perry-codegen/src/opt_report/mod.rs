@@ -58,13 +58,8 @@ pub fn enabled() -> bool {
     if test_support::forced() {
         // Only the thread that opened the `Session` records. The gate and the
         // sink are both process-global while `Session`'s lock only serialises
-        // tests that TAKE it, so any concurrently-running test that lowers code
-        // without one used to emit into the holder's sink — its snapshot then
-        // saw a neighbour's rows. That is a real, observed flake, not a
-        // theoretical one: `only_the_return_position_is_marked_served` reads
-        // `rows.len() == 2` and failed at 3 roughly one run in six once slice 7
-        // (#7662) added lowering tests, which changed the parallel schedule.
-        // Diagnosed from the extra row, not from the timing.
+        // tests that TAKE it, so a concurrently-running test that lowers code without one
+        // would emit into the holder's sink and add a neighbour's rows to its snapshot.
         return test_support::recording_thread_is_current();
     }
     static CACHED: OnceLock<bool> = OnceLock::new();
@@ -770,9 +765,7 @@ fn local_byte_offset(local_id: Option<u32>, explicit: Option<u32>) -> Option<u32
 ///
 /// Same rule [`scope_or_unknown`] states for consumption: the region is taken
 /// from the ambient scope rather than re-derived from a function name, which is
-/// what makes `region == module-init` trustworthy. Before #7109 the caller
-/// passed a hard-coded `Function`, which was invisible only because module-init
-/// and closure bodies could not select a canonical rep at all.
+/// what makes `region == module-init` trustworthy.
 pub(crate) fn current_region() -> RegionKind {
     SCOPE.with(|s| {
         s.borrow()
@@ -811,10 +804,8 @@ pub(crate) fn enter(module: &str, function: &str, region: RegionKind) -> ScopeGu
 /// bodies that have no loop of their own (#7034 §8).
 ///
 /// `return_shape_producer` comes from `ModuleDispatchFacts::return_shape_class`
-/// at the call site, exactly as [`enter_function_region`] takes it. Before
-/// #7170 R1 this was hard-coded `false` and that was a *measurement* — a
-/// closure could not carry the fact. R1 makes it one, so the flag has to be
-/// passed rather than assumed.
+/// at the call site, exactly as [`enter_function_region`] takes it. The flag is passed,
+/// not assumed.
 pub(crate) fn enter_closure(
     function: &str,
     func_id: u32,

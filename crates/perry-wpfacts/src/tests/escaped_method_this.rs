@@ -1,10 +1,9 @@
 //! DECISIONS 212 (PTH, 2026-10-27): a published method that leaves its
-//! unit as a value runs on receivers its unit never saw. Found by MBW2
-//! (qb9 /root/MBW2/tmp/i2x): `C.get` is published with its class, then
-//! leaves through an object no contract describes (`C.box()`'s instance);
-//! `main` calls it with `{ pad: 0, raw: "s" }` as `this`. Per unit the site
-//! `this.raw` was proven T0 on `C` alone (the binary printed `0`), whole
-//! program sees the literal too (`s`, as node).
+//! unit as a value runs on receivers its unit never saw. `C.get` is published
+//! with its class, then leaves through an object no contract describes
+//! (`C.box()`'s instance); `main` calls it with `{ pad: 0, raw: "s" }` as `this`.
+//! The site `this.raw` is not T0 on `C` alone: whole program sees the literal
+//! too (`s`, as node).
 //!
 //! Two halves. A reader that holds a published method as a value (a
 //! result, a field, an array element, the prototype's key) admits the

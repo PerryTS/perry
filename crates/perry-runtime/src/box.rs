@@ -344,7 +344,7 @@ pub unsafe extern "C" fn js_box_get_bits_trusted_named(ptr: *mut Box, name: f64)
 crate::perry_thread_local! {
     /// #6052: >0 while codegen-emitted Perry-internal materialization reads
     /// (the `RegisterClassCaptures` decl-site snapshot refresh) are running —
-    /// a dead-zone box then reads as `undefined` (pre-#6044 behavior) instead
+    /// a dead-zone box then reads as `undefined` instead
     /// of throwing. Never spans user code: the bracketed window contains only
     /// side-effect-free capture loads.
     static TDZ_SUPPRESS_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };

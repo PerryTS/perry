@@ -172,11 +172,8 @@ pub(crate) fn on_peer_settings(conn: &mut H2Conn) {
 }
 
 /// `kind` comes from the protocol core, which enforces the distinction between
-/// the three header blocks. This used to be re-derived here — 1xx by sniffing
-/// `:status` for a leading `1`, trailers from a `head_received` flag this
-/// module kept itself — and both were duplicated state that could drift from
-/// the connection's. turnloop-http 0.1.0-alpha.6 reports it directly, so the
-/// core is now the single source of truth for which block this is.
+/// the three header blocks: the core is the single source of truth for which
+/// block this is, so nothing here re-derives it from `:status` or a flag.
 pub(crate) fn on_headers(
     conn: &mut H2Conn,
     h2_id: u32,
@@ -390,6 +387,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
         // A `'stream'` listener answers the request itself, exactly as it
         // does on the hyper path; synthesizing a default response here as
         // well would put two responses on one stream.
+        route: None,
         skip_default_response: has_stream_listener,
         h2_stream_handle: stream_handle,
         h2_stream_headers: headers_vec,

@@ -215,12 +215,8 @@ fn lower_new_birth(
     // post-dominate every one of those return paths, which no closure form can
     // own without swallowing the whole 1,000-line dispatch.
     //
-    // The null MARKER slot `temp_root_scope_begin` used to push is gone with
-    // it. It existed only because a raw truncate needs a base index even when
-    // nothing else was pushed; `RootedGroup::release` truncates at the group's
-    // own lowest slot and emits nothing at all when the group is empty, so the
-    // marker has no work left to do. One fewer slot and one fewer push per
-    // `new` site that roots anything.
+    // `RootedGroup::release` truncates at the group's own lowest slot and emits nothing at
+    // all when the group is empty, so a `new` site that roots nothing pays nothing.
     let mut group = open_rooted_group(args.len() + 1);
     let result = lower_new_impl_inner(
         ctx,
@@ -370,12 +366,11 @@ fn lower_new_impl_inner<'a>(
             // `new Function(p1, …, body)` with a RUNTIME-constructed body (the
             // const-foldable / static-literal case was handled in HIR lowering;
             // only dynamic bodies reach here). Perry is AOT-compiled and can't
-            // compile an arbitrary runtime string, so historically this produced
-            // a non-callable placeholder object. Route it through a runtime
-            // helper that recognizes the small set of well-known codegen-library
-            // templates (currently `depd`'s deprecation-wrapper, used eagerly by
-            // `send` → Next.js) and returns a working native function; anything
-            // else still gets the placeholder. NO general JS interpreter.
+            // compile an arbitrary runtime string, so route it through a runtime helper that recognizes the small
+            // set of well-known codegen-library templates (currently `depd`'s
+            // deprecation-wrapper, used eagerly by `send` → Next.js) and returns a working
+            // native function. Anything else goes to the linked evaluator
+            // (`dyn_eval_hooks`), or throws a `TypeError` when the program has none.
             if class_name == "Function" {
                 // #6986: same shape as the imported-constructor branch above —
                 // argument `i` was live in a bare SSA register across every
@@ -881,7 +876,7 @@ fn lower_new_impl_inner<'a>(
             ctx.current_block = fast_idx;
             // arm64_32 watchOS: the fields region starts at
             // `size_of::<ObjectHeader>()` past the user pointer (16 on both
-            // LP64 and ILP32 since #8047) — same derivation as every other
+            // LP64 and ILP32) — same derivation as every other
             // packed slot access.
             let header_skip = crate::target_layout::object_slot_base_bytes(
                 ctx.target_triple,
@@ -1113,17 +1108,15 @@ fn lower_new_impl_inner<'a>(
     // #7154: the slot starts at `undefined`, NOT at `this`.
     //
     // It is a plain entry alloca — not a shadow slot, not a temp root — so the
-    // collector neither marks nor rewrites it. Seeding it with `obj_box` put
+    // collector neither marks nor rewrites it. Seeding it with `obj_box` would put
     // the PRE-constructor instance address in unrooted memory for the whole
     // body; on fall-through (no explicit `return`) `js_ctor_return_override`
-    // then saw an *object* in `raw` and returned THAT — the stale address —
-    // discarding the re-read `obj_box` the reload below just recovered. The
-    // instance-root fix was defeated at its last instruction.
+    // would then see an *object* in `raw` and return THAT — the stale address —
+    // discarding the re-read `obj_box` the reload below recovers.
     //
     // `undefined` is exactly equivalent for every path and carries no address:
     //   - fall-through     → `raw` is undefined → the override yields `this_val`,
-    //                        i.e. the RE-READ instance (previously: `raw`, the
-    //                        stale one — same value only when nothing moved);
+    //                        i.e. the RE-READ instance;
     //   - bare `return;`   → the slot is untouched, so also `this_val`;
     //   - `return <expr>`  → `Stmt::Return` overwrote the slot; unchanged;
     //   - inherited-symbol ctor → the call's return value overwrote it; unchanged.

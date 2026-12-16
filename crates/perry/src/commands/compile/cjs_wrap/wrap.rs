@@ -659,7 +659,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // initialized binding → the consumer's `const x = require('./m')` lands
     // `undefined`. We blank these body lines (below) so both the require-case
     // return and the body references resolve to the module-scope import via
-    // closure. (Previously this blanking only happened when hoisting classes.)
+    // closure.
     let adopted_alias_strip_ranges: Vec<(usize, usize)> = raw_aliases
         .iter()
         .filter(|(alias, spec, _)| {

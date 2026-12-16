@@ -797,11 +797,9 @@ fn object_set_field_by_name_transition_fast_impl_value<const CHAIN_PROVEN: bool>
         if top16 >= 0x7FF8 {
             if top16 != 0x7FFD {
                 // Not a POINTER-tagged heap receiver (SSO string payload,
-                // UNDEFINED/NULL remnant, INT32, BIGINT…). The old catch-all
-                // masked these to 48 bits — a 2–5-char SSO payload lands in
-                // the 2–5.5TB range, passes the macOS heap floor, and the
-                // GcHeader read below deref'd unmapped memory (write-side
-                // #5429 twin, 2026-07-02 audit). Return 0 = defer to the
+                // UNDEFINED/NULL remnant, INT32, BIGINT…). Masking one to 48 bits is wrong: a 2–5-char
+                // SSO payload lands in the 2–5.5TB range, passes the macOS heap floor, and the GcHeader
+                // read would deref unmapped memory (write-side #5429 twin). Return 0 = defer to the
                 // full dynamic path, which triages by tag.
                 return None;
             }
@@ -914,11 +912,9 @@ fn object_set_field_by_name_transition_fast_impl_value<const CHAIN_PROVEN: bool>
             return None;
         }
 
-        // #6084 item 6: this used to be a `GLOBAL_DESCRIPTORS_IN_USE` check at
-        // the top of the function — one `Object.freeze` anywhere in the process
-        // (even on an unrelated object) permanently disabled this fast path for
-        // every object. Vet the receiver's own flag (above) and its prototype
-        // chain (here) instead. Pass semantic class id zero for an anon shape:
+        // #6084 item 6: vet the receiver's own flag (above) and its prototype chain (here), not a
+        // process-global descriptors latch, which one `Object.freeze` anywhere would trip for every
+        // object. Pass semantic class id zero for an anon shape:
         // its nonzero runtime id is an implementation detail, not a JS class
         // whose vtable/prototype chain can carry instance accessors.
         // A chain-proven store skips this: the site's verdict IS this
@@ -1301,12 +1297,9 @@ mod tests {
     fn transition_fast_rejects_object_prototype_even_with_a_cached_edge() {
         let _lock = crate::gc::global_side_table_test_lock();
         // Establish the premise instead of assuming it. `Object.prototype` does
-        // not exist until the realm global is built, and since #10836's fix
-        // `object_prototype_addr()` correctly answers 0 rather than
-        // materializing it as a side effect. Without this the test passed only
-        // when some EARLIER test in the same process had built the global —
-        // i.e. it passed in the full suite and failed run alone, which is a
-        // pass that depends on test order rather than on the code under test.
+        // not exist until the realm global is built, and `object_prototype_addr()` answers 0
+        // rather than materializing it as a side effect (#10836). Without this the test would
+        // depend on test order rather than on the code under test.
         let _ = crate::object::js_get_global_this();
         let scope = crate::gc::RuntimeHandleScope::new();
         let prototype = crate::array::object_prototype_addr() as *mut ObjectHeader;

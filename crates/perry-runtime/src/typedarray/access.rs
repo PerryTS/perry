@@ -321,11 +321,6 @@ static KEEP_JS_TYPED_ARRAY_INDEX_GET_DYNAMIC: extern "C" fn(*const TypedArrayHea
 /// `ta.at(i)` with negative-index support.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_at(ta: *const TypedArrayHeader, index: f64) -> f64 {
-    // 23.2.3.1 step 4: ToIntegerOrInfinity( index ) (an object operand runs its
-    // `valueOf`) with the receiver rooted; one tag test for a plain number.
-    let (index, ta) =
-        crate::array::index_operand_across(ta as *const crate::array::ArrayHeader, index);
-    let ta = ta as *const TypedArrayHeader;
     let ta = clean_ta_ptr(ta);
     if ta.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -336,12 +331,20 @@ pub extern "C" fn js_typed_array_at(ta: *const TypedArrayHeader, index: f64) -> 
                 crate::native_arena::native_view_from_typed_array(ta),
             );
         }
-        let len = crate::typedarray::element_length(ta) as i64;
+        let len = crate::buffer::store::validated_length(ta as usize) as i64;
+        // Only a coercion that can run JS can invalidate the original bound.
+        let (index, current) = if crate::value::JSValue::from_bits(index.to_bits()).is_number() {
+            (index, len)
+        } else {
+            let (index, _) =
+                crate::array::index_operand_across(ta as *const crate::array::ArrayHeader, index);
+            (index, crate::typedarray::element_length(ta) as i64)
+        };
         let mut idx = index as i64;
         if idx < 0 {
             idx += len;
         }
-        if idx < 0 || idx >= len {
+        if idx < 0 || idx >= len.min(current) {
             return f64::from_bits(crate::value::TAG_UNDEFINED);
         }
         load_at(ta, idx as usize)
@@ -443,8 +446,10 @@ pub(crate) fn typed_array_set_element(cell: TypedArrayCell, index: i64, value: f
 /// (§23.2.3.24.1 SetTypedArrayFromArrayLike), which is observable: a throwing
 /// element coercion must leave earlier elements written.
 enum SetSource {
-    /// Numeric source already read into f64 element values (Buffer, string).
+    /// Numeric source already read into f64 element values (Buffer).
     Buffered(Vec<f64>),
+    /// Primitive string source: one single-unit string per element.
+    CodeUnits(Vec<u16>),
     /// Another typed array: coercion-free, copied by [`copy_typed_array`].
     TypedArray(*const TypedArrayHeader),
     /// Plain JS `Array` source — read+coerce each slot lazily.
@@ -476,27 +481,11 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
     // single-char strings (length 3, "5"/"6"/"7"), each coerced per kind —
     // `ta.set("567")` writes 5, 6, 7 (test262 set/array-arg-primitive-toobject).
     if v.is_any_string() {
-        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        if let Some((data, len)) = crate::string::str_bytes_from_jsvalue(source_value, &mut scratch)
-        {
-            if data.is_null() || len == 0 {
-                return Some(SetSource::Empty);
-            }
-            let bytes = std::slice::from_raw_parts(data, len as usize);
-            let Ok(s) = std::str::from_utf8(bytes) else {
-                return Some(SetSource::Empty);
-            };
-            let mut out = Vec::new();
-            for ch in s.chars() {
-                let mut buf = [0u8; 4];
-                let cs = ch.encode_utf8(&mut buf);
-                let hdr = crate::string::js_string_from_bytes(cs.as_ptr(), cs.len() as u32);
-                let char_value = crate::value::js_nanbox_string(hdr as i64);
-                out.push(bigint::coerce_for_kind(dst_kind, char_value));
-            }
-            return Some(SetSource::Buffered(out));
-        }
-        return Some(SetSource::Empty);
+        let units = crate::string::with_string_value_bytes(
+            source_value,
+            crate::punycode::decode_wtf8_to_utf16_units,
+        );
+        return Some(SetSource::CodeUnits(units.unwrap_or_default()));
     }
     let bits = source_value.to_bits();
     let top16 = bits >> 48;
@@ -527,7 +516,7 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
             bigint::throw_bigint_number_mix();
         }
         let src = addr as *const crate::buffer::BufferHeader;
-        let len = crate::typedarray::element_length(src) as usize;
+        let len = crate::buffer::store::validated_length(src as usize);
         let mut out = Vec::with_capacity(len);
         for i in 0..len {
             out.push(crate::buffer::js_buffer_get(src, i as i32) as f64);
@@ -548,10 +537,15 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
         }
         if crate::gc_type_is_object!(obj_type) {
             // Array-like object: LengthOfArrayLike = ToLength(ToNumber(Get(o,"length"))).
-            let obj = addr as *const crate::object::ObjectHeader;
+            // Both can run user code that collects and moves the object.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let obj = scope.root_raw_const_ptr(addr as *const crate::object::ObjectHeader);
             let len_key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
-            let len_field = crate::object::js_object_get_field_by_name(obj, len_key);
-            let len_num = crate::builtins::js_number_coerce(f64::from_bits(len_field.bits()));
+            let len_field =
+                obj.with_const_ptr(|obj| crate::object::js_object_get_field_by_name(obj, len_key));
+            let (len_num, obj) = obj.across_const::<crate::object::ObjectHeader, _>(|| {
+                crate::builtins::js_number_coerce(f64::from_bits(len_field.bits()))
+            });
             return Some(SetSource::ArrayLike(obj, to_length_usize(len_num)));
         }
     }
@@ -687,6 +681,14 @@ unsafe fn copy_typed_array(
             }
         }
     }
+    // The kinds are validated: both sides are BigInt or neither is.
+    if bigint::is_bigint_kind(skind) {
+        let lanes: Vec<u64> = (0..len).map(|i| bigint::load_lane(src, i)).collect();
+        for (i, bits) in lanes.into_iter().enumerate() {
+            bigint::store_lane(ta, base + i, bits);
+        }
+        return;
+    }
     let mut elems = Vec::with_capacity(len);
     for i in 0..len {
         elems.push(load_at(src, i));
@@ -711,6 +713,11 @@ pub extern "C" fn js_typed_array_set_from(
     if ta.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
+    // The conversions below run user code that can collect: the source can move,
+    // and the receiver (which does not) can lose its last reference.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_raw_mut_ptr(ta);
+    let source_root = scope.root_nanbox_f64(source_value);
     // targetOffset = ToIntegerOrInfinity(offset): ToNumber (valueOf-aware),
     // NaN → 0, ±Infinity preserved so a negative/out-of-range infinite offset
     // still throws RangeError below.
@@ -721,24 +728,37 @@ pub extern "C" fn js_typed_array_set_from(
         offset_num.trunc()
     };
     unsafe {
-        let source = match classify_set_source(source_value, crate::typedarray::element_kind(ta)) {
+        let kind = crate::typedarray::element_kind(ta);
+        if offset < 0.0 {
+            throw_range_error(b"offset is out of bounds");
+        }
+        let target_len = crate::buffer::store::validated_length(ta as usize) as f64;
+        let source = match classify_set_source(source_root.get_nanbox_f64(), kind) {
             Some(s) => s,
             None => throw_type_error(b"Cannot convert undefined or null to object"),
         };
-        let target_len = crate::typedarray::element_length(ta) as f64;
         let src_len = match &source {
             SetSource::Buffered(v) => v.len(),
-            SetSource::TypedArray(src) => crate::typedarray::element_length(*src) as usize,
+            SetSource::CodeUnits(v) => v.len(),
+            SetSource::TypedArray(src) => crate::buffer::store::validated_length(*src as usize),
             SetSource::Array(_, n) | SetSource::ArrayLike(_, n) => *n,
             SetSource::Empty => 0,
         };
         // Range validation precedes any element write (RangeError). ±Inf offsets
         // are handled naturally by the f64 comparison.
-        if offset < 0.0 || offset + src_len as f64 > target_len {
+        if offset + src_len as f64 > target_len {
             throw_range_error(b"offset is out of bounds");
         }
         let base = offset as usize;
-        let is_bigint = bigint::is_bigint_kind(crate::typedarray::element_kind(ta));
+        let is_bigint = bigint::is_bigint_kind(kind);
+        // TypedArraySetElement: the bound is read after the conversion, which can
+        // detach or shrink the receiver's buffer.
+        let convert_and_store = |index: usize, raw: f64| {
+            let v = bigint::coerce_for_kind(kind, raw);
+            if index < crate::typedarray::element_length(ta) as usize {
+                store_at(ta, index, v);
+            }
+        };
         match source {
             // Coercion-free numeric source: bulk store (already overlap-buffered).
             SetSource::Buffered(elems) => {
@@ -750,36 +770,35 @@ pub extern "C" fn js_typed_array_set_from(
             // per element so a throwing element coercion leaves earlier elements
             // written ("values are set until exception").
             SetSource::TypedArray(src) => copy_typed_array(ta, base, src, src_len),
+            SetSource::CodeUnits(units) => {
+                for (k, unit) in units.into_iter().enumerate() {
+                    let hdr = crate::string::string_from_code_unit(unit);
+                    convert_and_store(base + k, crate::value::js_nanbox_string(hdr as i64));
+                }
+            }
             SetSource::Array(arr, len) => {
                 let stored = if is_bigint {
                     0
                 } else {
                     store_number_prefix(ta, base, arr, len)
                 };
+                let arr = scope.root_raw_const_ptr(arr);
                 for k in stored..len {
-                    let raw = crate::array::js_array_get_f64(arr, k as u32);
-                    let v = if is_bigint {
-                        bigint::to_bigint_for_store(raw)
-                    } else {
-                        crate::builtins::js_number_coerce(raw)
-                    };
-                    store_at(ta, base + k, v);
+                    let raw =
+                        arr.with_const_ptr(|arr| crate::array::js_array_get_f64(arr, k as u32));
+                    convert_and_store(base + k, raw);
                 }
             }
             SetSource::ArrayLike(obj, len) => {
+                let obj = scope.root_raw_const_ptr(obj);
                 for k in 0..len {
                     let key = k.to_string();
                     let key_ptr =
                         crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-                    let raw = f64::from_bits(
-                        crate::object::js_object_get_field_by_name(obj, key_ptr).bits(),
-                    );
-                    let v = if is_bigint {
-                        bigint::to_bigint_for_store(raw)
-                    } else {
-                        crate::builtins::js_number_coerce(raw)
-                    };
-                    store_at(ta, base + k, v);
+                    let raw = obj.with_const_ptr(|obj| {
+                        crate::object::js_object_get_field_by_name(obj, key_ptr)
+                    });
+                    convert_and_store(base + k, f64::from_bits(raw.bits()));
                 }
             }
             SetSource::Empty => {}
@@ -804,7 +823,7 @@ pub extern "C" fn js_typed_array_copy_within(
         return ta;
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as i64;
+        let len = crate::buffer::store::validated_length(ta as usize) as i64;
         let rel = |v: f64| -> i64 {
             let n = jsvalue_to_f64(v);
             if n.is_nan() {
@@ -833,10 +852,20 @@ pub extern "C" fn js_typed_array_copy_within(
         if count <= 0 {
             return ta;
         }
-        let count = count as usize;
+        let current = crate::buffer::store::validated_length(ta as usize) as i64;
+        let count = count.min(current - from).min(current - to).max(0) as usize;
         let from = from as usize;
         let to = to as usize;
         // Buffer the source block first (overlap-safe).
+        if bigint::is_bigint_kind(crate::typedarray::element_kind(ta)) {
+            let block: Vec<u64> = (0..count)
+                .map(|i| bigint::load_lane(ta, from + i))
+                .collect();
+            for (i, bits) in block.into_iter().enumerate() {
+                bigint::store_lane(ta, to + i, bits);
+            }
+            return ta;
+        }
         let block: Vec<f64> = (0..count).map(|i| load_at(ta, from + i)).collect();
         for (i, v) in block.into_iter().enumerate() {
             store_at(ta, to + i, v);

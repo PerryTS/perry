@@ -210,9 +210,7 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
     },
     // Issue #391: lowercase-v aliases for symmetry with
     // `scrollviewSetChild`. Each routes to the same runtime FFI as
-    // its `scrollView…` peer above; both spellings coexist so old
-    // code (targeting an earlier Perry that used the lowercase form)
-    // keeps working and new code can match the camelCase convention.
+    // its `scrollView…` peer above; both spellings are supported.
     MethodRow {
         method: "scrollviewGetOffset",
         runtime: "perry_ui_scrollview_get_offset",

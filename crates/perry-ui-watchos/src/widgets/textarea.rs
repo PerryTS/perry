@@ -17,7 +17,7 @@ unsafe extern "C" {
 pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::TextArea);
     node.text = cstring_from_header(placeholder_ptr);
-    node.on_change_closure = Some(on_change);
+    node.on_change = Some(perry_ui::callback::Callback::new(on_change));
     tree::register_node(node)
 }
 

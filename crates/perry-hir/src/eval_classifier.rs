@@ -2,15 +2,8 @@
 //! `eval(...)` call sites and emit a precise refusal diagnostic.
 //!
 //! Perry is an ahead-of-time compiler: it never executes a code string at
-//! runtime. Before this module, the `Function`/`eval` shapes silently fell
-//! through to a broken lowering — a bare `Function`/`eval` ident lowers to
-//! the `GlobalGet(0)` sentinel (→ runtime `TypeError: value is not a
-//! function`) and `new Function(...)` to an unknown-class `Expr::New`
-//! (→ a class_id=0 empty-object placeholder). Neither named *why* the call
-//! couldn't compile, and there was no single decision point every later
-//! phase of #1677 could build on.
-//!
-//! This module is that decision point. It buckets each call site into:
+//! runtime. This module is the single decision point that names why a call site
+//! cannot compile. It buckets each call site into:
 //!
 //! 1. [`EvalBucket::ConstFoldable`] — the body argument is a compile-time
 //!    constant string (string literal / substitution-free template, or no
@@ -33,8 +26,8 @@
 //!
 //! ## #5206 — deferred-runtime-error default vs. strict refusal
 //!
-//! As of #5206 the runtime-unknown bucket no longer blocks the build by
-//! default. Two compile modes select what happens to a bucket-3 site:
+//! The runtime-unknown bucket does not block the build by default. Two compile modes
+//! select what happens to a bucket-3 site:
 //!
 //! - **defer** (the default, non-strict): the site is compiled to a value
 //!   that throws a descriptive [`Error`] *only when it is actually
@@ -43,7 +36,7 @@
 //!   site is recorded in a thread-local sink so the compile driver can
 //!   print a single visible end-of-build notice listing the degraded
 //!   sites (count + kind + `file:line`).
-//! - **error** (strict, opt-in): restores the historical hard compile-time
+//! - **error** (strict, opt-in): the hard compile-time
 //!   refusal — every bucket-3 site fails the build with [`EvalClassification::refusal_message`].
 //!
 //! The mode is a thread-local set at compile entry from the CLI flag
@@ -320,8 +313,7 @@ pub fn eval_diag_enabled() -> bool {
 }
 
 /// Whether `PERRY_ALLOW_EVAL` is set — forces non-strict (defer) mode for a
-/// one-off build, overriding any strict flag/config (back-compat with the
-/// pre-#5206 escape hatch).
+/// one-off build, overriding any strict flag/config.
 pub fn eval_override_enabled() -> bool {
     env_flag("PERRY_ALLOW_EVAL")
 }
@@ -358,10 +350,9 @@ pub fn eval_csp_probe_unavailable() -> bool {
 
 /// Whether `PERRY_ALLOW_UNIMPLEMENTED` is set — forces non-strict (defer) mode
 /// for recognized-but-unimplemented node/stdlib APIs (#5245), overriding any
-/// strict flag/config for a one-off build. This is the back-compat alias of the
-/// pre-#5245 `#463` escape hatch: it used to skip the gate entirely (silent
-/// fall-through); it now force-defers the site to a throw-on-reach runtime error
-/// AND records it in the end-of-compile notice, like the default path.
+/// strict flag/config for a one-off build (the back-compat alias of the `#463` escape
+/// hatch). It force-defers the site to a throw-on-reach runtime error AND records it in
+/// the end-of-compile notice, like the default path.
 pub fn unimplemented_override_enabled() -> bool {
     std::env::var_os("PERRY_ALLOW_UNIMPLEMENTED").is_some()
 }
@@ -578,8 +569,7 @@ pub fn check_unimplemented_api(
 
     // Default (defer) mode or the `PERRY_ALLOW_UNIMPLEMENTED` override: record
     // the site for the visible end-of-compile notice and defer. The API name
-    // and the shim remedy ride along so the notice can name what broke and
-    // how to fix it — pre-#7204 it printed only `unimplemented API <file:line>`.
+    // and the shim remedy ride along so the notice can name what broke and how to fix it.
     record_deferred_unimplemented_api(location, api);
     UnimplementedDecision::DeferToRuntimeError(runtime_msg)
 }
@@ -1177,9 +1167,7 @@ mod tests {
         let mine: Vec<_> = sites.iter().filter(|s| s.location == loc).collect();
         assert_eq!(mine.len(), 1, "exactly one recorded site for {loc}");
         assert_eq!(mine[0].kind, UNIMPLEMENTED_API_KIND);
-        // #7204: the recorded site must name the symbol. The notice used to
-        // print only `unimplemented API   <file:line>`, which told a reader
-        // nothing about what had gone missing.
+        // #7204: the recorded site must name the symbol.
         assert_eq!(mine[0].detail.as_deref(), Some("process.binding"));
     }
 

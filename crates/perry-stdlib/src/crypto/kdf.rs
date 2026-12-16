@@ -7,18 +7,14 @@ use super::*;
 /// `digest_ptr` is the NaN-unboxed pointer to the digest-algorithm string
 /// (`'sha256'`, `'sha512'`, …). The name must be one Perry implements;
 /// anything else (including the empty string) throws node's
-/// `TypeError [ERR_CRYPTO_INVALID_DIGEST]`. Previously an unknown name was
-/// silently derived with SHA-256, so `pbkdf2Sync(..., 'md5')` and
-/// `pbkdf2Sync(..., 'not-a-digest')` both returned a SHA-256 key. The digest
-/// was silently ignored before that, so `pbkdf2Sync(..., 'sha512')` produced a
-/// SHA-256 key (#1355).
+/// `TypeError [ERR_CRYPTO_INVALID_DIGEST]` (#1355).
 /// A null/sentinel pointer means no digest argument was supplied at all: the
 /// async `pbkdf2` callback form still tolerates that and derives with SHA-256.
 /// The derivation itself: owned bytes in, owned bytes out, no JS heap.
 ///
 /// Split out of [`js_crypto_pbkdf2_bytes`] so the async entry point can hand
 /// exactly this to turnloop's blocking pool (turnloop P4); the sync entry
-/// point calls it on the caller's thread as before. Everything that reads or
+/// point calls it on the caller's thread. Everything that reads or
 /// allocates a JS value stays on the callers' side of this line.
 pub(super) fn pbkdf2_derive(
     password: &[u8],

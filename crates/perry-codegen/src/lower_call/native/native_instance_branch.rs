@@ -94,9 +94,8 @@
             }
             return ui_result;
         }
-        // Unknown instance method — fail the compile. Previously this
-        // lowered the args for side effects and returned TAG_UNDEFINED,
-        // which silently swallowed styling calls like `label.setColor(...)`
+        // Unknown instance method — fail the compile. Lowering the args for side effects and
+        // returning TAG_UNDEFINED would silently swallow styling calls like `label.setColor(...)`
         // and `btn.setCornerRadius(...)` (see types/perry/ui/index.d.ts
         // for the real method surface — styling uses the free-function
         // `textSetColor(widget, r, g, b, a)` / `setCornerRadius(widget, r)`

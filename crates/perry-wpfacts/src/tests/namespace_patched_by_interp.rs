@@ -1,10 +1,9 @@
 //! R-INTERP-NS (owner 2026-12-13): interpreted code replaces, deletes and
 //! redefines no namespace member (the runtime refuses it with a TypeError),
 //! so a namespace member call stays proven the original builtin beside
-//! reachable interpreted code. `console` keeps today's treatment (CWN Q2):
+//! reachable interpreted code. `console` is the exception (CWN Q2):
 //! interpreted code may patch it (`(0, eval)("console.log = f")`), so its
-//! call keeps the generic arm. A compiled write of a member is modelled as
-//! before.
+//! call keeps the generic arm. A compiled write of a member is modelled.
 
 use super::*;
 

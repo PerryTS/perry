@@ -1,0 +1,1 @@
+- Eleven `perry-codegen` integration tests that asserted an older lowering follow the current one. No compiler change. (#16924).

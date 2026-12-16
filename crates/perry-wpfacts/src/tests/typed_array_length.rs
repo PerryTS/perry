@@ -107,3 +107,137 @@ lock_case!(
     typed_array_length_plain_set_fails,
     r#"try { ta.length = (5n as any); } catch (e) {}"#
 );
+
+// Rule C1-B1: a HARD mark of kind B1 alone (a `.buffer` / `.byteOffset`
+// read, a view over a buffer another holder has) keeps the getter: the
+// buffer refers to none of its views, so its holders write bytes, resize,
+// grow or detach it, which changes only the Number the getter returns.
+
+/// After the solve: for every typed array (not a marker), its HARD kind and
+/// whether rule C1 still holds (`ta_length_getter`, gate not opened).
+fn c1_after(src: &str) -> Vec<(Option<crate::model::Hard>, bool)> {
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "c1.ts").unwrap(),
+    ));
+    let hir = Box::leak(Box::new(
+        perry_hir::lower_module(ast, "c1", "c1.ts").unwrap(),
+    ));
+    let mut g = crate::r#gen::Gen::new(vec![("c1.ts", &*hir)], false, false);
+    g.m.max_work = 50_000_000;
+    g.register_all();
+    g.link_exports();
+    g.walk_all();
+    g.feed_parent_values();
+    g.m.summarize_and_replay();
+    g.m.solve();
+    let m = &g.m;
+    let out: Vec<_> = (0..m.toks.len() as u32)
+        .filter(|&t| m.typed_array_elements(t) && m.ta_len_gates.contains_key(&t))
+        .map(|t| (m.hard.get(&t).map(|&(k, _)| k), m.ta_length_getter(t)))
+        .collect();
+    assert!(!out.is_empty(), "no typed array read its length");
+    out
+}
+
+fn c1_holds_under_b1(src: &str) {
+    for (k, held) in c1_after(src) {
+        assert_eq!(k, Some(crate::model::Hard::B1Exposed));
+        assert!(held, "rule C1 declined under B1 alone");
+    }
+}
+
+/// The oxipng deflate shape (deflate.ts `new DataView(data.buffer,
+/// data.byteOffset, n)`): `.buffer` and `.byteOffset` mark B1.
+#[test]
+fn c1_b1_dataview_over_buffer() {
+    c1_holds_under_b1(
+        r#"
+        function f(data: Uint8Array): number {
+          const n = data.length;
+          const dv = new DataView(data.buffer, data.byteOffset, n);
+          dv.setUint32(0, 7, true);
+          let s = 0;
+          for (let i = 0; i < n; i++) s += data[i];
+          return s + data.length;
+        }
+        console.log(f(new Uint8Array(16)));
+        "#,
+    );
+}
+
+/// A length-tracking view of a resizable buffer resized through the
+/// exposed buffer: the getter's Number changes (23.2.3.21), the getter
+/// stays the one `length` there is.
+#[test]
+fn c1_b1_resize_through_exposed_buffer() {
+    c1_holds_under_b1(
+        r#"
+        const v = new Uint8Array(new ArrayBuffer(8, { maxByteLength: 16 }));
+        const b: any = v.buffer;
+        const n0 = v.length;
+        b.resize(3);
+        console.log(n0, v.length);
+        "#,
+    );
+}
+
+/// `transfer()` detaches the exposed buffer: the getter answers +0.
+#[test]
+fn c1_b1_detach_through_exposed_buffer() {
+    c1_holds_under_b1(
+        r#"
+        const v = new Uint8Array(6);
+        const b: any = v.buffer;
+        const n0 = v.length;
+        const nb = b.transfer();
+        console.log(n0, v.length, nb.byteLength);
+        "#,
+    );
+}
+
+/// The buffer handed to unknown code: it holds no path back to the view.
+#[test]
+fn c1_b1_buffer_to_unknown_code() {
+    c1_holds_under_b1(
+        r#"
+        declare function external(x?: unknown): any;
+        const v = new Uint8Array(6);
+        external(v.buffer);
+        console.log(v.length);
+        "#,
+    );
+}
+
+/// Control: a definition after the B1 mark replaces the kind and opens the
+/// gate (`mark_hard_walk`).
+#[test]
+fn c1_b1_then_define_declines() {
+    for (k, held) in c1_after(
+        r#"
+        const v: any = new Uint8Array(6);
+        const b = v.buffer;
+        console.log(v.length, b.byteLength);
+        Object.defineProperty(v, "length", { value: 2 });
+        console.log(v.length);
+        "#,
+    ) {
+        assert_eq!(k, Some(crate::model::Hard::E5DefineProperty));
+        assert!(!held);
+    }
+}
+
+/// Control: the view itself handed to unknown code declines (escaped).
+#[test]
+fn c1_b1_view_to_unknown_code_declines() {
+    for (_, held) in c1_after(
+        r#"
+        declare function external(x?: unknown): any;
+        const v = new Uint8Array(6);
+        const b = v.buffer;
+        external(v);
+        console.log(v.length, b.byteLength);
+        "#,
+    ) {
+        assert!(!held);
+    }
+}

@@ -9,8 +9,7 @@ use std::sync::{Arc, Barrier, Mutex};
 /// object stored under that id is not: each thread owns a separate realm and
 /// arena. Bootstraps are serialized because the test harness's globalThis
 /// root slot is process-global, while the barrier keeps both arenas live
-/// until both addresses have been observed. Before #8001, agent B returned
-/// agent A's cached pointer at the first-thread-wins gate.
+/// until both addresses have been observed.
 #[test]
 fn a_second_agents_declared_prototype_address_is_its_own() {
     const CLASS_ID: u32 = 0x7d01_8001;

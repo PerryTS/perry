@@ -226,7 +226,10 @@ pub(crate) fn lower_string_self_append_chain(
 /// proven HEAP strings, so they take the two-arm dispatch below instead.
 fn proven_heap_string_operand(_ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
-        Expr::String(_) | Expr::WtfString(_) => true,
+        // A short ASCII literal's value is its inline string, not the pool's
+        // heap string (`short_string::canonical_literal`).
+        Expr::String(s) => crate::expr::short_string::canonical_literal(s).is_none(),
+        Expr::WtfString(_) => true,
         Expr::Conditional {
             then_expr,
             else_expr,
@@ -260,6 +263,13 @@ pub(crate) fn str_operand_handle_tag_dispatched(
     recv_box: &str,
 ) -> String {
     use crate::nanbox::POINTER_MASK_I64;
+    // A literal: the pool's heap string of its text, whose value may be its
+    // inline string (the same text). One load, no call.
+    if let Expr::String(s) = object {
+        if crate::expr::short_string::canonical_literal(s).is_some() {
+            return crate::expr::short_string::literal_pool_handle(ctx, s);
+        }
+    }
     if crate::expr::static_string_lowering_enabled() && proven_heap_string_operand(ctx, object) {
         let bits = ctx.block().bitcast_double_to_i64(recv_box);
         return ctx.block().and(I64, &bits, POINTER_MASK_I64);
@@ -306,10 +316,9 @@ pub(crate) fn str_operand_handle_tag_dispatched(
 }
 
 /// `s += rhs` for a local selected from a declared string type. Runtime tags,
-/// not the annotation, choose the actual `+` operator (#7841). Canonical-Str
-/// locals originally introduced this inline dispatch; ordinary boxed locals
-/// now use it too so disabling representation selection cannot reintroduce a
-/// wrong answer.
+/// not the annotation, choose the actual `+` operator (#7841). Canonical-Str locals and
+/// ordinary boxed locals both use this inline dispatch, so disabling representation
+/// selection cannot introduce a wrong answer.
 ///
 /// - **both heap** (`STRING_TAG` on both sides): `and POINTER_MASK` →
 ///   `js_string_append(h, h)` → `or STRING_TAG` — the hot accumulator-loop
@@ -675,7 +684,7 @@ fn coerce_concat_body(
             "js_value_concat_string",
             &[(DOUBLE, l_box), (I64, &r_handle)],
         );
-        return Ok(nanbox_string_inline(blk, &result_handle));
+        return Ok(crate::expr::nanbox_string_result(blk, &result_handle));
     }
 
     // Both non-string (shouldn't normally reach here) — fall back to
@@ -699,7 +708,7 @@ fn coerce_concat_body(
             "js_string_concat",
             &[(I64, &l_handle), (I64, &r_handle)],
         );
-        Ok(nanbox_string_inline(blk, &result_handle))
+        Ok(crate::expr::nanbox_string_result(blk, &result_handle))
     })
 }
 
@@ -1197,7 +1206,7 @@ pub(crate) fn emit_string_concat_parts(ctx: &mut FnCtx<'_>, parts: &[ConcatPartA
             &[(I64, &base_i64), (I32, &n.to_string())],
         )
     };
-    nanbox_string_inline(blk, &result_handle)
+    crate::expr::nanbox_string_result(blk, &result_handle)
 }
 
 /// Emit the shared stack-buffer + runtime-call core for values that have
@@ -1229,7 +1238,7 @@ pub(crate) fn emit_string_concat_chain(ctx: &mut FnCtx<'_>, parts: &[String]) ->
         "js_string_concat_chain",
         &[(I64, &base_i64), (I32, &format!("{}", n))],
     );
-    nanbox_string_inline(blk, &result_handle)
+    crate::expr::nanbox_string_result(blk, &result_handle)
 }
 
 /// Emit the shared parts buffer for an accumulator chain. `parts[0]` is the

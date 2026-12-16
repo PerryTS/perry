@@ -178,7 +178,7 @@ pub(crate) fn try_lower_static_dispatch(
                 // below regardless of what `args` themselves do; otherwise
                 // defer to the real predicate so a plain zero/literal-arg
                 // static call (the common case) still emits no rooting
-                // traffic at all, matching its pre-#7664 IR exactly.
+                // traffic at all.
                 let collects =
                     has_rest || crate::rooting::any_operand_may_collect(ctx, args.iter());
                 let recv_idx = group.adopt(ctx, object, &recv_box, collects);
@@ -260,12 +260,9 @@ pub(crate) fn try_lower_static_dispatch(
                 // factory returns an anon class whose `pipe` reads
                 // `arguments.length` to dispatch. The HIR appends a
                 // synthesized `arguments` rest param (#677 / #899). The
-                // direct-call dispatch here previously forwarded the
-                // call args 1:1 to the function whose only declared
-                // parameter is the rest array — so for
-                // `Cls.pipe(f1, f2)` the function got `arg0 = f1` (then
-                // read .length = "function" → undefined). Mirror the
-                // arg-bundling logic from the regular Call lowering
+                // direct-call dispatch here must not forward the call args 1:1 to the function whose
+                // only declared parameter is the rest array: for `Cls.pipe(f1, f2)` the function would
+                // get `arg0 = f1`. Mirror the arg-bundling logic from the regular Call lowering
                 // (lines ~720–765) so the rest slot receives a real
                 // array of all call args, matching JS `arguments`
                 // semantics. The non-synthetic rest path (e.g.
@@ -276,10 +273,9 @@ pub(crate) fn try_lower_static_dispatch(
                 // call to a same-module `function` does (`func_ref.rs`) — the
                 // rest arms through `lower_rest_call_args_rooted` (which also
                 // roots the accumulating array across the elements still being
-                // lowered), the plain arm through `lower_call_args_rooted`. The
-                // bare `Vec<String>` this used to build held every earlier
-                // argument, and the half-built rest array, across the user
-                // code of the arguments after it.
+                // lowered), the plain arm through `lower_call_args_rooted`. A bare `Vec<String>` would
+                // hold every earlier argument, and the half-built rest array, across the user code of
+                // the arguments after it.
                 let mut lowered: Vec<String> = Vec::with_capacity(args.len());
                 let args_group: crate::rooting::RootedGroup<'_>;
                 if has_rest && is_synth_args {
@@ -385,9 +381,8 @@ pub(crate) fn try_lower_static_dispatch(
         // `static make = (types) => ...` / `static unify = ...` on
         // `SchemaAST.Union`. The static-method walk above misses it (it's a
         // field), and the `js_class_static_method_call` fallback below returns
-        // the receiver class value on a method miss (historically its numeric
-        // class id, so `Union.make([...])` came back as `1`/undefined and Schema decode
-        // died reading `_tag`). Detect a string-named static field on the
+        // the receiver class value on a method miss, so `Union.make([...])` would not call the
+        // field's closure. Detect a string-named static field on the
         // class's chain, read its value (the installed closure) via
         // `StaticFieldGet`, and invoke it with the call args. Static-field
         // arrows don't use dynamic `this`, so a plain closure call is correct.

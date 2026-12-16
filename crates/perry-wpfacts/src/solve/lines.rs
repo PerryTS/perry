@@ -11,7 +11,9 @@ impl Model {
             Cons::OwnProp { key, idx } => format!("ownprop {n} {key:?} {idx}"),
             Cons::DeleteIdx { idx, .. } => format!("deleteidx {n} {idx}"),
             Cons::Meta { op, .. } => format!("meta {n} {op:?}"),
-            Cons::Load { key, dst, .. } => format!("load {n} {} {dst}", self.key_name(*key)),
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
+                format!("load {n} {} {dst}", self.key_name(*key))
+            }
             Cons::ProtoKey { key, dst } => {
                 format!("protokey {n} {} {dst}", self.key_name(Key::Named(*key)))
             }

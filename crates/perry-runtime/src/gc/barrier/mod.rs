@@ -686,9 +686,8 @@ pub(in crate::gc) fn take_cycle_old_bit_birth_bytes() -> usize {
 /// liveness claim, so it must not be running while anything else is making one
 /// through the mark bit.
 ///
-/// ★ #7946: **this thread's**, not "anywhere". It used to read
-/// `!incremental_mark_barrier_globally_idle()` directly, which is the
-/// deliberately-conservative cross-thread approximation
+/// ★ #7946: **this thread's**, not "anywhere". `!incremental_mark_barrier_globally_idle()`
+/// is the deliberately-conservative cross-thread approximation
 /// [`PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT`] exists to give the write
 /// barrier's fast path — where a false positive costs one call that returns.
 /// Here a false positive costs a *policy decision*, and it is unfounded:
@@ -696,14 +695,8 @@ pub(in crate::gc) fn take_cycle_old_bit_birth_bytes() -> usize {
 /// thread holding the barrier's `valid_ptrs` pointer can shade anything, so
 /// another agent's cycle cannot put a mark on this thread's nursery. Single
 /// threaded the two are identical ([`incremental_mark_barrier_active`]
-/// short-circuits on the same global load); with `perry/thread` agents the old
-/// form let one agent's cycle disable another's promotion policy outright.
-///
-/// It was also a live test flake: under `cargo test` "anywhere" means "any of
-/// the other 2 200 tests", and
-/// `gc::tests::promote_in_place::an_untraced_promotion_indexes_the_objects_it_
-/// could_not_prove_live` failed 25 runs in 200 with `cycles=0, objects=0`
-/// because some unrelated thread happened to be marking.
+/// short-circuits on the same global load); with `perry/thread` agents the global
+/// form would let one agent's cycle disable another's promotion policy outright.
 #[inline]
 pub(super) fn incremental_mark_in_progress_on_this_thread() -> bool {
     incremental_mark_barrier_active() || gc_birth_extra_flags() != 0
@@ -1224,22 +1217,15 @@ fn old_arena_slot_unrecorded_general(
 /// The remembered-set half of the barrier, entered with the parent address
 /// **already decoded**.
 ///
-/// #7187: every Rust-side barrier caller holds the parent as a plain `usize`
-/// GC user pointer. Routing those through [`write_barrier_slot_inner`] meant
-/// re-encoding the address as a bare `u64` so [`decode_heap_addr`] could
-/// re-derive it — and its bare-pointer arm pays a full
-/// `classify_heap_generation` to do so, immediately before
-/// [`barrier_parent_needs_remembering`] classifies the same address again.
-/// That was one of FOUR page-map classifications per barriered store on the
-/// `batch.ts` sort path (#7170 measured `classify_heap_generation` at 19.03%
-/// of that program, ~657M instructions, with zero collections running), and
-/// the only one that answered a question the caller had already answered.
+/// #7187: every Rust-side barrier caller holds the parent as a plain `usize` GC user
+/// pointer, so it enters here rather than [`write_barrier_slot_inner`], which would
+/// re-encode the address as a bare `u64` for [`decode_heap_addr`] to re-derive, paying a
+/// full `classify_heap_generation` immediately before [`barrier_parent_needs_remembering`]
+/// classifies the same address again.
 ///
-/// A malloc-GC parent classifies `Unknown`, so `decode_heap_addr` used to
-/// return 0 for it and the barrier exited at `NonPointerParentSkips`. It now
-/// reaches [`barrier_remembering_parent`], which remembers its young edges
-/// in the external form whatever `external_slot` the caller passed — a
-/// malloc parent owes the remembered set the same entries an old one does
+/// A malloc-GC parent classifies `Unknown` and reaches [`barrier_remembering_parent`],
+/// which remembers its young edges in the external form whatever `external_slot` the caller
+/// passed — a malloc parent owes the remembered set the same entries an old one does
 /// (see [`RememberingParent`]).
 ///
 /// Callers must pass a real GC user pointer. `decode_heap_addr`'s shape
@@ -1598,15 +1584,11 @@ pub(crate) fn barrier_parent_needs_remembering(parent_addr: usize) -> bool {
     )
 }
 
-/// #7187: this DEREFERENCES `parent_addr - GC_HEADER_SIZE`, and its only
-/// pre-deref guard used to be a bare `< GC_HEADER_SIZE + 0x1000` floor —
-/// which admits every handle-band id and every out-of-range garbage word.
-/// It was safe purely because its callers happened to filter first
-/// (`decode_heap_addr`'s shape pre-filter, or a NaN-box tag that a
-/// non-canonical address corrupted into rejection). That is exactly the
-/// "raw address deref behind an accidental guard" class `addr_class` exists
-/// to end, and `forwarded_heap_owner` three modules over already reaches for
-/// the safe reader. Classify the magnitude FIRST, then dereference.
+/// #7187: this DEREFERENCES `parent_addr - GC_HEADER_SIZE`, so it classifies the magnitude
+/// FIRST, then dereferences. A bare `< GC_HEADER_SIZE + 0x1000` floor admits every
+/// handle-band id and every out-of-range garbage word, and leaning on callers to filter
+/// first is the "raw address deref behind an accidental guard" class `addr_class` exists
+/// to end.
 #[inline]
 pub(super) fn malloc_gc_parent_addr(parent_addr: usize) -> bool {
     if !barrier_parent_addr_is_dereferenceable(parent_addr) {

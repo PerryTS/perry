@@ -309,6 +309,8 @@ When Perry encounters a `perry.nativeLibrary` manifest during compilation, it:
 3. Links the resulting `.a` static library into the final binary
 4. Adds any declared frameworks (e.g., `-framework StoreKit`)
 
+For source builds, Perry appends Rust path remaps for the home directory and any distinct `CARGO_HOME` and `RUSTUP_HOME` directories. Rust panic locations under those directories start with `~`. Perry preserves `CARGO_ENCODED_RUSTFLAGS` when set and otherwise uses `RUSTFLAGS`. Prebuilt archives keep the paths their producer compiled into them.
+
 ## Creating your own native extension
 
 1. Create the directory structure shown above

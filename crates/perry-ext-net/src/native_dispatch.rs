@@ -9,10 +9,7 @@
 //! this crate. The runtime calls back through `js_set_native_net_dispatch`.
 //!
 //! Registration happens in `js_ext_net_nm_install`, the install symbol codegen
-//! emits wherever it materializes a `net` namespace or bound export. It used to
-//! be perry-stdlib's http dispatcher, registered only when the stdlib was
-//! rebuilt with `external-http-server-pump` — never for a net-only program and
-//! never under `PERRY_NO_AUTO_OPTIMIZE=1`, so these forms returned `undefined`.
+//! emits wherever it materializes a `net` namespace or bound export.
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;

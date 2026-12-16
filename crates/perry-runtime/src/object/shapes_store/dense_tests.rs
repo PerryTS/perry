@@ -650,3 +650,25 @@ fn clear_offers_every_dynamic_row_again() {
     assert_eq!(slab.len(), 0);
     assert_eq!(slab.free_rows.len(), 5);
 }
+
+/// R-ROW-IMAGE: an image row at a static row that already holds a record (a
+/// built-in's) is refused in every build, and the record is left as it was.
+#[test]
+fn an_image_row_at_a_present_static_row_is_refused() {
+    let mut slab = ShapeSlab::new();
+    let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17);
+    let word = LayoutWord::new(LayoutRow(1), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
+    slab.publish_static(id, word, record()).unwrap();
+    let builtin = unsafe { *slab.record_for_handle(word) };
+    assert!(builtin.present());
+    let mut image = builtin;
+    image.shape_id = ShapeId(id.0 + 1);
+    let refused = unsafe { slab.copy_static_rows(1, &[image]) };
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(unsafe { (*slab.record_for_handle(word)).shape_id }, id);
+    // The twin: a vacant image row, or one at a vacant static row, copies.
+    assert_eq!(
+        unsafe { slab.copy_static_rows(1, &[ShapeRecord::EMPTY]) },
+        Ok(0)
+    );
+}

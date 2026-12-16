@@ -42,7 +42,7 @@ These cases pass on the legacy `--target web-legacy` backend and not on `--targe
 | Case | Reason |
 | --- | --- |
 | `node-suite/fetch/test_gap_turnloop_fetch_pool_wait` | A page cannot accept connections, so `listen` fails. The same holds for any case that starts a server. |
-| `node-suite/dgram/api/receiver-validation` | A page has no UDP sockets: `bind` never completes. The missing receiver check is also missing in native builds. |
+| `node-suite/dgram/api/receiver-validation` | A page has no UDP sockets: `bind` fails with `EADDRNOTAVAIL`, the code `listen` reports there, so a case that binds ends with that error. The missing receiver check is also missing in native builds. |
 | `language/math/test_gap_math_exp_node_exact` | arm64 hosts only; see the `Math.exp` note in [the platform page](../platforms/wasm.md). |
 | `language/function/test_issue_5908_function_ctor_inherits_proto` | Built-ins are read-only in a compiled program; a native build fails the same way. |
 | `language/class/test_issue_3558_computed_accessors`, `language/class/test_gap_element_region_capacity_bound`, `node-suite/domain/domain-constructor-requires-new`, `node-suite/globals/builtin-namespace-descriptors` | A native build prints the same wrong output, so the defect is not web-runtime's. |
@@ -83,6 +83,13 @@ In CI the `web-runtime-browser` job runs the suite against the compiler and
 archive that `wasi-execution-p1` builds. It is part of `pr-gate`: when the plan
 selects it, a failed, cancelled or skipped run fails the gate, and so does a run
 in which no test executed.
+
+The `web-doc-examples` job compiles, without a browser, every `docs/examples`
+file whose `// targets:` banner lists `web` (`npm run test:web-doc-examples`),
+with the same compiler and archive. It is part of `pr-gate` too, and fails when
+no test in its report ran. An example that cannot link yet goes in `cannotLink` in
+`tests/web-doc-examples/web.test.mjs` with its reason; the test fails when a
+listed example starts to compile.
 
 For program parity in CI, provision the compiler, WASIP1 archive, linker and
 pinned Node environment before the job. Start with the two cases above; use

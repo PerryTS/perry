@@ -40,14 +40,12 @@ impl InheritedRead {
 /// `Hit(value)` here is authoritative and the caller must not fall back to the
 /// class vtable.
 ///
-/// A miss on the custom chain is `Missed`, NOT `Hit(undefined)`. #9131
-/// originally returned `Some(undefined)` to avoid resurrecting the old class
-/// surface, but the arms BELOW both call sites are not only the class vtable:
+/// A miss on the custom chain is `Missed`, NOT `Hit(undefined)`: the arms BELOW both
+/// call sites are not only the class vtable:
 /// they are also everything Perry *synthesizes* rather than stores on a real
 /// prototype — a plain-function `.prototype`, the boxed-wrapper builtins, the
-/// iterator helpers. Swallowing the miss made those unreachable for every
-/// flagged receiver, which is #9244 (`Object(true).valueOf()` →
-/// `called on incompatible receiver`, `FooObj.prototype` → `undefined`).
+/// iterator helpers. Swallowing the miss would make those unreachable for every flagged
+/// receiver (#9244: `Object(true).valueOf()` → `called on incompatible receiver`).
 ///
 /// This is the same polarity `canonical_shape_excludes_own_property` uses: a
 /// question we cannot answer here defers to the tail rather than fabricating a
@@ -63,10 +61,9 @@ impl InheritedRead {
 /// own, for receivers WITHOUT the override flag. After a `Missed` they must
 /// skip it: it is the same walk from the same receiver, so it cannot find
 /// anything this one did not, and each hop of that walk re-enters the generic
-/// getter on the prototype, which asks this function again. Walking twice per
-/// level made an absent read cost `2^depth` generic-getter entries on an
-/// `Object.create` chain (536,047 instructions at 8 hops), and ran an
-/// inherited getter that returned `undefined` twice.
+/// getter on the prototype, which asks this function again. Walking twice per level
+/// would cost `2^depth` generic-getter entries on an absent read through an
+/// `Object.create` chain, and would run an inherited getter that returns `undefined` twice.
 pub(super) fn inherited_field_if_overridden(
     obj: *const ObjectHeader,
     key: *const crate::string::StringHeader,

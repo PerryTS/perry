@@ -96,10 +96,8 @@ const BOOLEAN_PROTO_CACHE: usize = 5;
 ///
 /// Row 2 is `Function.prototype` (#10497). The universal method dispatcher's
 /// own-override check asks `js_object_has_own`, which asks "is this receiver
-/// %Function.prototype%?" on every dispatched call, and that question used to
-/// be answered by looking `globalThis.Function` up BY NAME and then reading its
-/// `prototype` dynamic property — 5–6% of Perry's excess instructions over
-/// Node across the package suite (#11464). The identity is fixed per realm:
+/// %Function.prototype%?" on every dispatched call, so the answer is memoized instead of
+/// looked up by name on `globalThis.Function` (#11464). The identity is fixed per realm:
 /// `Function.prototype` is installed `{writable:false, configurable:false}`
 /// (`populate_global_this_builtins`), and mutating the object — adding or
 /// replacing `call`/`apply`/`bind`, `Object.setPrototypeOf` on it or on any
@@ -760,11 +758,9 @@ fn memoized_prototype_addr(cache: &Cell<usize>) -> Option<usize> {
 /// not-yet-resolved sentinel (`usize::MAX`) and any non-heap value fall
 /// straight through.
 ///
-/// #7988: the address is now always one THIS thread allocated, so the header
-/// read has an owner. It used to be able to land on another agent's arena
-/// block — possibly already swept, moved, or `dealloc`'d at that thread's exit
-/// — and a stray `GC_FLAG_FORWARDED` byte there sent `resolve_forwarding` one
-/// word further into it.
+/// #7988: the address is always one THIS thread allocated, so the header read has an owner.
+/// It must not land on another agent's arena block, which may be swept, moved, or
+/// `dealloc`'d at that thread's exit.
 #[inline]
 fn heal_prototype_addr(cache: &Cell<usize>, cached: usize) -> usize {
     if unforwarded_prototype_addr(cached) {

@@ -1,0 +1,1 @@
+- The primary agent that adopted the static band copies its plain and ConstFn seed records from link-time templates instead of re-proving them at startup. Freehand --version runs 66.7k fewer instructions, TUI first frame 86.2k fewer. (#16930).

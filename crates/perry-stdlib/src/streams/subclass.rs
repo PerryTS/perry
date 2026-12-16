@@ -54,8 +54,8 @@ pub(super) unsafe fn attach_handle_to_this(this_bits: f64, handle_id: usize) {
 /// For stream handles (the value `js_writable_stream_new` etc. return) the
 /// input is returned unchanged. For NaN-boxed pointer-tagged
 /// JS objects (subclass instances), reads the handle the instance holds.
-/// Falls back to the input when it holds none — caller's downstream FFI will then no-op on a
-/// 0-or-bogus handle exactly as it did pre-#562.
+/// Falls back to the input when it holds none — the caller's downstream FFI
+/// then no-ops on a 0-or-bogus handle.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
     let bits = value.to_bits();
@@ -336,8 +336,7 @@ pub(crate) unsafe fn dispatch_stream_method(
 /// `typeof rs.getReader === "function"` and a subsequent call routes back
 /// through `js_native_call_method`'s #1545 stream branch → `dispatch_stream_method`),
 /// or `undefined` for any other property. Crucially this NEVER dereferences
-/// the id as a pointer — the pre-#1670 generic field-get segfaulted on
-/// `res.body.locked`. Gated by the caller on stream-registry membership.
+/// the id as a pointer. Gated by the caller on stream-registry membership.
 pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let id = stream_id(handle);

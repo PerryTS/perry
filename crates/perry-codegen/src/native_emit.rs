@@ -1135,9 +1135,7 @@ mod tests {
     /// skips `mem2reg`/`sccp` on an `optnone` function while RS4GC (a module
     /// pass keyed on the `gc` attribute) still runs, so the root allocas are
     /// never promoted and the collector never sees them: no `gc-live` operand
-    /// bundle, no relocation. This is why the pre-rewrite
-    /// `PERRY_LL_PREOPT_OPTNONE_INSTRS` knob was removed rather than
-    /// calibrated, and why any future size policy must run AFTER the rewrite.
+    /// bundle, no relocation. A size policy must therefore run AFTER the rewrite.
     #[test]
     fn optnone_before_rs4gc_hides_every_root_from_the_collector() {
         let _native = crate::codegen::helpers::NativeRootsPin::native();
@@ -1481,10 +1479,8 @@ mod tests {
 
     /// Native construction builds the same numbered metadata as the text
     /// path: buffer `!alias.scope`/`!noalias` lists, a latch's `!llvm.loop`
-    /// region ID, the byte-view admission mark. It used to drop every `!N`
-    /// attachment silently and never attach typed branch metadata, so a big
-    /// split module (native by default) lost its alias facts and its region
-    /// loops (the proofs then fail closed).
+    /// region ID, the byte-view admission mark: dropping them would cost a big split
+    /// module (native by default) its alias facts and its region loops.
     #[test]
     fn native_construction_builds_the_text_paths_numbered_metadata() {
         let mut module = LlModule::new(crate::codegen::default_target_triple());
@@ -1867,19 +1863,14 @@ fn compile_module_diff_once(
 /// The `define ... {` line for `f`, delegated to the single renderer
 /// [`crate::function::LlFunction::define_header`].
 ///
-/// **#7982 — this used to be a COPY of `to_ir`'s header, and the copy
-/// drifted.** It was written against a `to_ir` that had neither
-/// `"frame-pointer"="non-leaf"` nor `gc "statepoint-example"`; both were added
-/// to `to_ir` afterwards and never here. Missing the GC strategy means RS4GC
-/// never runs on a natively-constructed module: it verifies, links and
-/// executes correctly on any program that does not collect, while having **no
-/// precise roots at all** — #7332's shape, invisible to a behaviour-parity
-/// smoke arm by construction. The only symptom was the diff arm's byte
-/// mismatch (149,105 text vs 50,995 native on the spike), and the diff arm was
-/// never reached because the native arm failed earlier.
+/// **#7982 — one renderer, not a copy of `to_ir`'s header.** A copy drifts and silently
+/// lacks attributes such as `"frame-pointer"="non-leaf"` and `gc "statepoint-example"`.
+/// Missing the GC strategy means RS4GC never runs on a natively-constructed module: it
+/// verifies, links and executes correctly on any program that does not collect, while
+/// having **no precise roots at all** — #7332's shape, invisible to a behaviour-parity
+/// smoke arm by construction.
 ///
-/// The fix is structural rather than a test for agreement: there is now one
-/// renderer, so the next attribute added to the header reaches both paths.
+/// With one renderer, the next attribute added to the header reaches both paths.
 fn synth_define_header(f: &crate::function::LlFunction, force_external: bool) -> String {
     f.define_header(force_external)
 }

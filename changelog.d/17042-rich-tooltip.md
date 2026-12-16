@@ -1,0 +1,1 @@
+Rich tooltips follow one rule for their delay and place on every native platform. This fixes the default delay on Windows, the wrong screen on macOS, and two tooltips at once after a second `widgetSetRichTooltip`.

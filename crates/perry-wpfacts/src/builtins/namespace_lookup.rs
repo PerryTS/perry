@@ -94,9 +94,8 @@ pub(super) fn node_module(name: &str) -> Option<BuiltinNs> {
     if !name.starts_with("node:") && name.contains('.') {
         return None;
     }
-    crate::native_effects::realm()
-        .iter()
-        .find(|e| e.name == name && e.kind == perry_hir::realm_manifest::RealmKind::Namespace)
+    members::static_realm_entry(name)
+        .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Namespace)
         .map(|e| BuiltinNs::Module(e.name))
 }
 

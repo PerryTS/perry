@@ -31,8 +31,7 @@ pub(crate) use stream::{
 
 /// The phase-C client completion slot; server codecs have a link sink.
 /// It is id-routed, so it may sit above the 16 link-route slots, which are
-/// all claimed (the HTTP/2 client used to share the HTTP server's slot 1,
-/// which is now a link sink).
+/// all claimed.
 pub(crate) const SUBSYSTEM: u8 = 16;
 
 /// Whether HTTP/2 on turnloop is available to a server or session created

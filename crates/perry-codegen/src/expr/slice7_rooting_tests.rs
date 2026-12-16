@@ -150,8 +150,8 @@ pub(super) fn assert_operand_survives_the_window(ir: &str, callee: &str, n: usiz
 // expr/child_proc.rs
 // ---------------------------------------------------------------------------
 
-/// The raw command pointer used to be stripped out of `cmd_box` ABOVE the
-/// options lowering — taxonomy (a), unrepairable by any re-read.
+/// The raw command pointer is stripped out of `cmd_box` BELOW the options lowering, never
+/// above it: taxonomy (a), unrepairable by any re-read.
 #[test]
 fn exec_sync_strips_its_command_pointer_below_the_options_operand() {
     let ir = compile_body(

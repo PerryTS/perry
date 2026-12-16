@@ -1,10 +1,10 @@
 //! Regression test for the fs options-object crash fixed alongside #8122.
 //!
 //! `mkdirSync(path, { recursive: true })` passes an object where the runtime
-//! also accepts a string mode. Before #8204, the generic string helper accepted
-//! any plausible NaN-boxed pointer and read the options object's ShapeId as a
+//! also accepts a string mode. The generic string helper must not accept any
+//! plausible NaN-boxed pointer and read the options object's ShapeId as a
 //! `StringHeader::byte_len`. ShapeIds have the high bit set, so the runtime
-//! attempted a roughly 2 GiB string copy and crashed in `memcpy`.
+//! would attempt a roughly 2 GiB string copy and crash in `memcpy`.
 //!
 //! Claude Code exercises this exact call shape during normal startup, while its
 //! `--version` fast path exits before touching the filesystem.

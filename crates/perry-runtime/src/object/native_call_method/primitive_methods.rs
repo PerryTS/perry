@@ -693,25 +693,17 @@ pub(super) unsafe fn dispatch_primitive(
         return Some(f64::from_bits(JSValue::pointer(result as *mut u8).bits()));
     }
 
-    // #340/#341: the timer arm that used to answer `ref` / `unref` / `hasRef` /
-    // `refresh` / `close` / `Symbol.dispose` / `valueOf` for a small registry id
-    // is gone. A timer handle is an ordinary object linked to
-    // `Timeout.prototype` / `Immediate.prototype`, so a fused dynamic call walks
-    // that prototype like any other object's. This also retires the ambiguity
-    // the old arm had to document: timer ids and perry-ffi registry handles
-    // shared the pointer-tagged small-integer band and both counted from 1, so
-    // `server.close()` on handle 1 and `clearTimeout` on timer 1 were the same
-    // value and the dispatch had to guess.
+    // #340/#341: a timer handle is an ordinary object linked to `Timeout.prototype` /
+    // `Immediate.prototype`, so a fused dynamic call that `try_timer_method_fast_dispatch`
+    // declined walks that prototype like any other object's: no timer arm here.
     // A `DateCell` is a NaN-boxed pointer but NOT an `ObjectHeader`, so a date
     // receiver must never reach the generic object dispatch below — that path
     // reinterprets the cell's bytes as an object and returns garbage. Every
     // `Date.prototype` method (getters, setters, `toISOString`, `toJSON`,
     // `toString`, …) is installed on `Date.prototype` and reads the
     // `this` receiver, so resolve the method there and dispatch with
-    // `this` bound to the cell. Previously only `toString` was routed this way;
-    // every other dynamic/computed call (`date[m](...)`, `Reflect.apply`) fell
-    // through and silently dropped setter mutations — e.g. dayjs's
-    // `this.$d[l]($)` made `.add()`/`.date(n)` no-ops (#5133).
+    // `this` bound to the cell, for every dynamic/computed call (`date[m](...)`,
+    // `Reflect.apply`): dayjs's `this.$d[l]($)` needs setters to mutate (#5133).
     if crate::date::is_date_value(object) {
         // An own callable expando shadows the intrinsic Date.prototype method:
         // `Object.defineProperty(d, "toString", {value: Number.prototype.toString});

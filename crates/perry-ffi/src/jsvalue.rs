@@ -231,6 +231,7 @@ impl JsValue {
     /// Prefer this over `is_string()` + `as_string_ptr()`: that pair is
     /// heap-only, so a short string built at runtime (`"da" + "ta"`,
     /// `String(5)`, a template) silently reads as "not a string".
+    #[inline]
     pub fn to_owned_string(self) -> Option<String> {
         if self.is_short_string() {
             let mut buf = [0u8; SHORT_STRING_MAX_LEN];
@@ -431,9 +432,8 @@ unsafe extern "C" {
     /// Number of LIVE inline field slots on `obj` — the exclusive upper bound
     /// for [`js_object_get_field`].
     ///
-    /// #8113: this used to be readable as `(*obj).field_count`. The word is
-    /// gone (the authoritative bound is the object's ShapeId descriptor), so
-    /// ask the runtime instead of reading the header.
+    /// The authoritative bound is the object's ShapeId descriptor; the header
+    /// carries no count (#8113).
     pub fn js_object_live_slot_count(obj: *const ObjectHeader) -> u32;
 
     /// Write the field at `field_index`.
@@ -576,11 +576,8 @@ pub fn alloc_null_proto_object(fields: &[(&str, JsValue)]) -> JsValue {
 /// because `alloc_string` below can collect and a moving collector then
 /// rewrites the object this is about to read from. The receiver arrived as an
 /// `f64` in a register or an FFI stack slot, which is not a root the collector
-/// can see, so the pointer had to be taken **after** the allocation and read
-/// back through the handle rather than kept across it — the
-/// `#7184`/`#7192` shape, which presents as a rooted slot holding a dangling
-/// pointer and surfaces cycles later as `TypeError: value is not a function`.
-/// It used to take the pointer first.
+/// can see, so the pointer is taken **after** the allocation and read
+/// back through the handle rather than kept across it.
 pub fn object_field_by_name(value: JsValue, key: &str) -> JsValue {
     // A value that is not an object has no fields: answer before allocating
     // the key (an absent options argument costs no garbage).

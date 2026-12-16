@@ -413,8 +413,7 @@ pub extern "C" fn js_webassembly_validate(bytes_jsval: f64) -> f64 {
 /// `new WebAssembly.Module(bytes)` — compile bytes and return a JS wrapper
 /// around the host module handle. Per spec this constructor THROWS
 /// synchronously: TypeError for a non-buffer argument, CompileError for
-/// invalid bytes (#6558 — previously logged to stderr and returned
-/// `undefined`, which crashed callers later at the first property read).
+/// invalid bytes (#6558).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_module_new(bytes_jsval: f64) -> f64 {
     match module_new_value(bytes_jsval) {

@@ -583,12 +583,9 @@ fn test_set_materializers_runtime_handles_survive_copied_minor_gc() {
 }
 
 /// #11258: an `EventEmitterAsyncResource` subclass links its own `this` to its
-/// resource. It used to sit in the never-freed native backing as a raw word no
-/// scanner visited, so a moving collection left `asyncResource.eventEmitter`
-/// naming the stale from-space copy. The link is now a hidden field of the
-/// public resource object and the emitter's only referent here, so the
-/// collection must keep it alive through the live resource and rewrite it to
-/// the moved copy -- without the field ever becoming reflectable.
+/// resource. The link is a hidden field of the public resource object and the emitter's only
+/// referent here, so the collection must keep it alive through the live resource and rewrite it
+/// to the moved copy -- without the field ever becoming reflectable.
 #[test]
 fn test_async_resource_event_emitter_link_follows_a_moved_subclass_emitter() {
     const EMITTER_CLASS_ID: u32 = 0x7A11;

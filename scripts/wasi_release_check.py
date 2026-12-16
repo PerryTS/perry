@@ -22,7 +22,7 @@ def main():
     args = parser.parse_args()
     root = wasi_release.ROOT
     flavour = wasi_release.TARGETS[args.target]
-    # The `perry compile --target` name of this bundle's flavour: wasi or wasip1.
+    # The `perry compile` target arguments of this bundle's flavour.
     perry_target = wasi_run.TARGETS[flavour]
     output = args.output.resolve()
     if output.is_relative_to(root) or output.exists():
@@ -46,7 +46,7 @@ def main():
     env.update(PERRY_NO_AUTO_OPTIMIZE="1", PERRY_NO_CACHE="1")
     source = output / "probe.ts"
     source.write_text('console.log("release runtime probe");\n')
-    result = subprocess.run([str(compiler), "compile", str(source), "--target", perry_target,
+    result = subprocess.run([str(compiler), "compile", str(source), "--target", *perry_target,
         "--no-auto-optimize", "--no-cache", "-o", str(output / "probe.wasm")],
         cwd=output, env=env, capture_output=True, timeout=120)
     (output / "missing-runtime.log").write_bytes(result.stdout + result.stderr)

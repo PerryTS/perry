@@ -1,20 +1,17 @@
 //! turnloop P10: run a host job on the loop of the agent this thread acts for.
 //!
-//! # The decline this exists to delete
+//! # Why it exists
 //!
-//! Every remaining tokio edge in a binding crate is held by the same sentence:
-//! *"a thread that could not get a loop of its own"*. Since turnloop P9 every
-//! JS agent has a loop, so that thread is no longer a worker — it is a **second
-//! thread acting for an agent another thread already owns**. Android is the
-//! shape: the `perry-native` thread runs the compiled TypeScript on the primary
-//! heap while the UI thread pumps for the same agent, and whichever of the two
-//! claims the route first leaves the other with no loop to submit on. Until now
-//! the loser's only option was to keep a whole tokio driver alive for itself.
+//! A thread that cannot get a loop of its own has nowhere to submit work. Every JS agent
+//! has a loop, so that thread is not a worker: it is a **second thread acting for an agent
+//! another thread already owns**. Android is the shape: the `perry-native` thread runs the
+//! compiled TypeScript on the primary heap while the UI thread pumps for the same agent,
+//! and whichever of the two claims the route first leaves the other with no loop to
+//! submit on.
 //!
-//! [`event_pump::post_to_agent`](crate::event_pump::post_to_agent) removed that
-//! constraint: any thread can hand work to the loop of the agent it is acting
-//! for. This module is the part the *bindings* can reach, because a binding
-//! crate depends on `perry-ffi` and not on this one — see [`abi`].
+//! [`event_pump::post_to_agent`](crate::event_pump::post_to_agent) lets any thread hand
+//! work to the loop of the agent it is acting for. This module is the part the *bindings* can
+//! reach, because a binding crate depends on `perry-ffi` and not on this one — see [`abi`].
 //!
 //! # Why it is sound
 //!

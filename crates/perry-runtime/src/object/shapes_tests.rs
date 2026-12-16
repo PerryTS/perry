@@ -363,7 +363,7 @@ mod c6804_tests {
                 2
             );
 
-            // Manufacture the pre-#6804 unstamped state and prove observing it
+            // Manufacture the unstamped state and prove observing it
             // is INERT: no token, no descriptor, and — the part that matters —
             // no rewritten live-slot bound.
             (*obj).parent_class_id = 0;
@@ -878,11 +878,9 @@ mod descriptor_tests_8067 {
     #[test]
     fn a_boxed_record_keeps_its_keys_slot_across_table_growth() {
         let _lock = crate::gc::global_side_table_test_lock();
-        // The prohibition #8067 recorded — "descriptor insertion can reallocate
-        // the table" — is what a stable-address record store answers (a Box
-        // per record before #9706, a chunked slab since). Mint one descriptor,
-        // take its slot, then mint enough siblings to grow the store across
-        // several chunks and assert the address never moved.
+        // #8067 prohibits "descriptor insertion can reallocate the table"; the chunked slab
+        // (#9706) answers it. Mint one descriptor, take its slot, then mint enough siblings to
+        // grow the store across several chunks and assert the address never moved.
         let keys = 0x8112_0000_0000_1000usize;
         let id = shape_descriptor_ensure(keys as *const ArrayHeader, 1, 1)
             .expect("shape range unexpectedly exhausted");
@@ -1202,8 +1200,7 @@ fn shape_facts_hash_folds_every_field() {
 /// A removed id must stop resolving at once, and nothing may hand out its
 /// record address afterwards.
 ///
-/// Before #9706 this pinned the lookup-way cache's invalidation epoch; the
-/// slab has no cache in front of it, so the property is asserted directly:
+/// The slab has no cache in front of it, so the property is asserted directly:
 /// removal clears the record and both by-id entry points report `None`.
 #[test]
 fn shape_lookup_cache_is_invalidated_when_a_record_is_removed() {

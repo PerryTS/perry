@@ -20,11 +20,8 @@ use crate::types::{DOUBLE, I64, VOID};
 ///
 /// These are emitted from the entry module only — the file passed on the
 /// command line, where the dylib's top-level `activate`/`deactivate` exports
-/// live. Issue #5273: this previously sat in the non-entry-module branch, so a
-/// single-file plugin (which IS the entry module) got none of the three
-/// symbols and failed to load, while a hypothetical multi-module plugin would
-/// have emitted `perry_plugin_abi_version` once per non-entry module and failed
-/// to link on the duplicate symbol.
+/// live. Only the entry module emits them: `perry_plugin_abi_version` from every
+/// non-entry module would fail to link on the duplicate symbol (#5273).
 ///
 /// `perry_plugin_abi_version` returns the ABI version the runtime checks
 /// (`PLUGIN_ABI_VERSION` in `plugin.rs` — keep in sync). `plugin_activate`

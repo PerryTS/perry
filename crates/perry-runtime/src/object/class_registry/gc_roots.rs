@@ -220,10 +220,8 @@ pub(crate) fn test_clear_class_side_table_roots() {
         }
     });
     // The static-accessor table is deliberately NOT cleared here: it holds
-    // code addresses, not heap pointers, so it is not a root, and since #8546
-    // it lives in the calling thread's class image (`object/class_image.rs`)
-    // rather than a `per_test_global!`, where a clear from a guard on another
-    // libtest thread would be the #7672 hazard this helper exists to avoid.
+    // code addresses, not heap pointers, so it is not a root. It lives in the calling
+    // thread's class image (`object/class_image.rs`).
     NEXT_SYNTHETIC_CLASS_ID.store(
         super::prototype_objects::SYNTHETIC_CLASS_ID_BASE,
         std::sync::atomic::Ordering::Relaxed,

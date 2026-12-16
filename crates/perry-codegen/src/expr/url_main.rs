@@ -323,13 +323,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         Expr::UrlSearchParamsNew(init) => {
-            // Pre-#575 this routed every init through `js_url_search_params_new`
-            // which only accepts a string — object literals (`new
-            // URLSearchParams({a:"1"})`) reached here as NaN-boxed pointers
-            // and `js_get_string_pointer_unified` re-interpreted the pointer
-            // bits as a `*mut StringHeader`, reading garbage. We now hand the
-            // init f64 to `js_url_search_params_new_any` which decodes
-            // string / record / URLSearchParams / null / undefined at runtime.
+            // The init f64 goes to `js_url_search_params_new_any`, which decodes string / record /
+            // URLSearchParams / null / undefined at runtime. `js_url_search_params_new` accepts only a
+            // string: an object literal (`new URLSearchParams({a:"1"})`) would reach it as a
+            // NaN-boxed pointer reinterpreted as a `*mut StringHeader` (#575).
             let params_obj = if let Some(init) = init {
                 let v = lower_expr(ctx, init)?;
                 ctx.block()

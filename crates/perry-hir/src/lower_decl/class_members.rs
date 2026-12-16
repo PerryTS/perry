@@ -988,9 +988,7 @@ fn lower_setter_method_in_scope(
         let param_type = extract_param_type_with_ctx(&param.pat, Some(ctx));
         // #5703: a setter with a defaulted parameter (`set a(_ = expr)`) must
         // apply the default when invoked with `undefined` (e.g. `C.a =
-        // undefined`). Previously the setter param dropped its default
-        // (`default: None`) and emitted no prologue, so the default expression
-        // never ran. Mirror the constructor/method path: lower the default
+        // undefined`). Mirror the constructor/method path: lower the default
         // BEFORE defining the param local so its references resolve to the
         // enclosing scope rather than the param or the body's hoisted `var`s —
         // i.e. the separate parameter/body VariableEnvironment the spec

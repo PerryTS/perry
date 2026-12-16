@@ -1252,9 +1252,8 @@ fn typed_feedback_object_set_fast_hits_learned_dynamic_key_transition() {
     // #6084 item 6: the dynamic-write fast path is vetted PER RECEIVER, not by
     // the process-global `GLOBAL_DESCRIPTORS_IN_USE` latch. That latch flips on
     // any descriptor install anywhere — including ones the runtime itself
-    // performs and ones earlier tests in this process performed — and it used to
-    // force this learned transition onto the fallback path (the old expectation
-    // here was `fallback_calls == 2` whenever `descriptors_in_use()`).
+    // performs and ones earlier tests in this process performed — and it would force this
+    // learned transition onto the fallback path.
     //
     // `second_obj` is a fresh plain object: no own descriptor
     // (`OBJ_FLAG_HAS_DESCRIPTORS` clear), no recorded `setPrototypeOf` target,
@@ -1888,16 +1887,14 @@ fn normalize_raw_object_addr_rejects_inline_nanboxed_receivers() {
 // `plain_array_index_guard` decides whether an element read may take the inline
 // plain-`ArrayHeader` raw-slot fast path, and it decides that by back-reading a
 // `GcHeader` at `addr - GC_HEADER_SIZE` (see `gc_header_for_user_addr`). That is
-// only sound while EVERY array-like receiver carries a real GcHeader. Before
-// #6190, typed arrays under 16 KB were raw-`alloc`'d with no header, so the
-// guard read whatever heap bytes happened to precede the block; when they looked
-// like `GC_TYPE_ARRAY` it wrongly admitted a typed array to the plain-array fast
-// path, which then reinterpreted the element bytes as f64 (denormals ~1e-312)
-// and silently summed them as zero. These tests pin the invariant.
+// only sound while EVERY array-like receiver carries a real GcHeader (#6190). A
+// header-less typed array would make the guard read whatever heap bytes precede the
+// block; when they look like `GC_TYPE_ARRAY` it would admit a typed array to the
+// plain-array fast path, which reinterprets the element bytes as f64 (denormals ~1e-312)
+// and silently sums them as zero. These tests pin the invariant.
 // ---------------------------------------------------------------------------
 
-/// Every typed array — including a SMALL one, below the 16 KB threshold that
-/// used to select the deleted raw-`alloc` tier — must carry a real GcHeader
+/// Every typed array, including a SMALL one (below 16 KB), must carry a real GcHeader
 /// tagged `GC_TYPE_TYPED_ARRAY`, sized to cover header + elements.
 #[test]
 fn typed_array_alloc_always_carries_a_real_typed_array_gc_header() {

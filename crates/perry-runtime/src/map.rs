@@ -903,12 +903,10 @@ fn map_receiver_identity(map: *const MapHeader) -> *const MapHeader {
 ///   redirected onto that backing (#7570);
 /// * a plain object that was merely *annotated* `Map<K, V>` — resolved to
 ///   null, so every entry point degrades through its existing null branch
-///   instead of reading `ObjectHeader.keys_array` as `entries` (#8113 moved
-///   which word lands there; the hazard is unchanged).
+///   instead of reading `ObjectHeader.keys_array` as `entries`.
 ///
-/// Anything with no readable `GcHeader` (handle-band ids, tag remnants,
-/// non-pointer garbage) is passed through unchanged: that is exactly the
-/// pre-#7570 behaviour, and narrowing it is a separate, riskier change.
+/// Anything else, a word with no readable `GcHeader` (handle-band ids, tag
+/// remnants, non-pointer garbage) included, resolves to null.
 #[inline(always)]
 fn clean_map_ptr(map: *const MapHeader) -> *const MapHeader {
     let map = map_receiver_identity(map);
@@ -1170,8 +1168,7 @@ fn jsvalue_eq(a: f64, b: f64) -> bool {
     }
 
     // BigInts compare by mathematical value (SameValueZero, 23.1.3.9): two
-    // distinct `1n` allocations are the SAME Map key. Pre-#6084 this fell
-    // through to `false` (identity), so `m.set(1n); m.get(1n)` missed.
+    // distinct `1n` allocations are the SAME Map key, so `m.set(1n); m.get(1n)` must hit.
     let a_big = bigint_ptr_from_bits(a_bits);
     let b_big = bigint_ptr_from_bits(b_bits);
     if !a_big.is_null() || !b_big.is_null() {
@@ -1215,9 +1212,8 @@ pub extern "C" fn js_map_alloc(capacity: u32) -> *mut MapHeader {
     // RULE 3 (`object/shape_rule3.rs`): `capacity` occupies payload `+4`, the
     // word the emitted property-read path compares against a cached ShapeId.
     // Refused before the entry buffer is sized; the bound is 2^31-1 ENTRIES,
-    // which is a 32 GiB entries block (two `f64` per entry), so no reachable
-    // program loses a Map it could previously build. V8's own ceiling for the
-    // same operation is 2^24 entries and raises the same `RangeError`.
+    // which is a 32 GiB entries block (two `f64` per entry). V8's own ceiling for
+    // the same operation is 2^24 entries and raises the same `RangeError`.
     let cap = crate::object::shape_rule3::checked_plus_four_word(
         if capacity == 0 { 4 } else { capacity },
         b"Map maximum size exceeded",
@@ -1362,9 +1358,8 @@ pub(crate) unsafe fn map_entry_value_raw(map: *const MapHeader, idx: u32) -> f64
 
 /// Squeeze the tombstones out: shift live pairs down (insertion order is
 /// preserved — only holes are removed), then rebuild the three side indexes
-/// from the dense buffer. One overlap-safe pass plus one dirty-span barrier,
-/// exactly the cost ONE ordered delete used to pay — but amortized over the
-/// deletes that created the holes.
+/// from the dense buffer. One overlap-safe pass over the whole buffer plus one
+/// dirty-span barrier, however many holes there are.
 unsafe fn compact_map_entries(map: *mut MapHeader) {
     let used = (*map).used as usize;
     let entries = entries_ptr_mut(map);

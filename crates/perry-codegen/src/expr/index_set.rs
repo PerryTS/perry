@@ -1,7 +1,6 @@
 //! IndexSet (arr[i] = v).
 //!
-//! Extracted from `expr/mod.rs` to keep that file under the 2000-line cap.
-//! Pure mechanical move — match arm bodies are verbatim copies, called from
+//! Split out of `expr/mod.rs` to keep that file under the 2000-line cap; called from
 //! `lower_expr`'s outer dispatch.
 //!
 //! # Rooting (Layer 1, slice 4)
@@ -19,13 +18,7 @@
 //! The point of the operand-list form is that it *derives* the per-operand
 //! window rather than restating it: #7201's disjunction — the receiver is live
 //! across BOTH the key and the value — falls out of the list order instead of
-//! being a hand-written `recv_collects`, and the two arms that got that flag
-//! wrong are exactly the two bugs this slice fixed (#7638, #7639).
-//!
-//! Nesting note that no longer applies: the dynamic-string-key arm used to push
-//! two guards and release them inner-to-outer, because `temp_root_truncate` is a
-//! stack CUT. One operand group has one guard, so that ordering obligation is
-//! gone rather than merely documented.
+//! being a hand-written `recv_collects`, which is easy to get wrong (#7638, #7639).
 
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
@@ -340,7 +333,7 @@ fn lower_array_index_set_via_runtime_key(
             // non-finite or >i32 value names a property, not an element, so it
             // must reach the exact helper. Recognize a canonical element index
             // at runtime instead of sending every store out of line — the read
-            // side has done this since #7286 (`aidx.canonical`). A rejected key
+            // side does this (`aidx.canonical`, #7286). A rejected key
             // becomes index -1, which the guarded in-bounds store declines
             // onto the same helper arm, so the helper is emitted once.
             // N10: every arm of that store is behind `idx <u capacity`, and
@@ -445,15 +438,11 @@ pub(super) fn emit_local_head_writeback(
 /// which is written back to the receiver's binding.
 ///
 /// #11335: the write-back goes through `emit_push_writeback`, the one storage
-/// chain `push` / `unshift` already use. It used to store the new head straight
-/// into `ctx.locals[id]` — but for a BOXED local (a `var` captured by a closure,
-/// e.g. every module-level `var` of a CommonJS module, whose body runs inside
-/// the CJS factory closure) that slot holds the box pointer, not the value.
-/// The first store that grew the array past its capacity overwrote the box
-/// pointer with the array pointer, so every later read of the binding
-/// dereferenced an array as a box: `undefined`, or a SIGSEGV. iconv-lite's
-/// `encodings/utf7.js` fills a 256-entry table this way at load time, which
-/// crashed every compiled mysql2 program at its first connection.
+/// chain `push` / `unshift` already use. Storing the new head straight into
+/// `ctx.locals[id]` is wrong for a BOXED local (a `var` captured by a closure, e.g. every
+/// module-level `var` of a CommonJS module): that slot holds the box pointer, not the value,
+/// so the grown array pointer would overwrite it and later reads would decode an array as a
+/// box.
 #[allow(clippy::too_many_arguments)]
 fn emit_array_runtime_key_store(
     ctx: &mut FnCtx<'_>,
@@ -1075,17 +1064,11 @@ fn lower_unguarded(
             if is_array_expr(ctx, object) && !is_numeric_expr(ctx, index) {
                 // #7341: receiver live across `index` and `value` lowering.
                 //
-                // #7638: the KEY was live across `value` too, and was not
-                // rooted. This arm fires exactly when the index is NOT
-                // statically numeric — a `forEach` callback's `(item, k)` where
-                // `k` came from a for-in over object keys, say — so `idx_double`
-                // is routinely a NaN-boxed heap string, and
-                // `js_typed_feedback_array_set_index_or_string` parses it as a
-                // key. An evacuating minor inside the RHS therefore left the
-                // store reading a from-space `StringHeader*` and the element
-                // landed under a garbage key. The dynamic-string-key arm below
-                // has guarded exactly this since #7154; this one was missed
-                // because its key is not *statically* a string.
+                // #7638: the KEY is live across `value` too and must be rooted. This arm fires exactly when
+                // the index is NOT statically numeric, so `idx_double` is routinely a NaN-boxed heap
+                // string that `js_typed_feedback_array_set_index_or_string` parses as a key; a from-space
+                // `StringHeader*` there stores the element under a garbage key. The dynamic-string-key arm
+                // below guards the same way (#7154).
                 //
                 // One operand group derives both windows rather than restating
                 // either: the receiver's spans `index` and `value`, the key's
@@ -1863,9 +1846,8 @@ fn lower_unguarded(
             // symbol-property side table. Otherwise fall through to the
             // string/numeric dispatch.
             //
-            // #7639: this arm had NO store-operand guard on either operand,
-            // while every sibling arm above has had one since #7154. It is the
-            // most exposed of them all — it is reached precisely when NOTHING
+            // #7639: both operands of this arm need a store-operand guard, as every sibling arm above
+            // has (#7154). It is the most exposed of them all — it is reached precisely when NOTHING
             // about the receiver or the key is statically known, so both are
             // ordinary heap values by default, and both are consumed after
             // `lower_value_for_dynamic_index_set` has lowered arbitrary user

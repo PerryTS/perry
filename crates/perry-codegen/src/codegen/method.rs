@@ -2036,6 +2036,6 @@ mod tests {
             ir.contains("@issue_9890_rodata = private constant i64 9890"),
             "{ir}"
         );
-        assert!(ir.contains("declare double @js_issue_9890(i64)"), "{ir}");
+        assert!(llmod.is_declared("js_issue_9890"));
     }
 }

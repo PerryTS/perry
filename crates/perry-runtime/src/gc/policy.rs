@@ -281,25 +281,12 @@ pub(super) const GC_THRESHOLD_MAX_BYTES: usize = 1024 * 1024 * 1024; // 1 GB
 /// min(new_total + step, ceiling))`. This avoids GC thrash when the
 /// non-nursery component of arena_total alone exceeds the ceiling.
 ///
-/// 2026-05-02 raise from 64 MB → 128 MB: ECS perf-comprehensive's
-/// allocation-heavy benches (10k two-comp + sync, 5k × 3 cmds) hit
-/// the 64 MB cap mid-round, then the >25%-freed branch halved the
-/// step to 16 MB, so the next trigger landed ~16 MB above the post-
-/// GC working set — well within a single round's allocation budget.
-/// Result: 1-2 mid-round GCs per bench, the worst of which spent
-/// 60 ms inside `mark_block_persisting_arena_objects` force-marking
-/// + tracing 40 k newly-allocated objects in the recent window.
-/// Doubling the cap lets productive sweeps accumulate full
-/// `step` headroom (up to 128 MB) before the next trigger, which
-/// shifts those GC events out of the measured rounds entirely.
-/// `bench_json_roundtrip`-class workloads still bounded — they
-/// finish under 128 MB peak and fire ≤2 GCs total.
-///
-/// Workloads unaffected: `07_object_create` / `12_binary_trees` /
-/// `bench_gc_pressure` all fit their working sets under 64 MB and
-/// fire GC at most once. The cap only changes behavior when the step
-/// would otherwise have pushed the trigger past the initial threshold,
-/// which is exactly the bench-RSS scenario this is targeting.
+/// The ceiling is 128 MB, not 64 MB: with a 64 MB cap, ECS perf-comprehensive's
+/// allocation-heavy benches (10k two-comp + sync, 5k × 3 cmds) hit the cap mid-round,
+/// the >25%-freed branch halves the step to 16 MB, and the next trigger lands ~16 MB
+/// above the post-GC working set. At 128 MB productive sweeps accumulate full `step`
+/// headroom before the next trigger. `bench_json_roundtrip`-class workloads stay
+/// bounded: they finish under 128 MB peak and fire ≤2 GCs total.
 pub(super) const GC_TRIGGER_ABSOLUTE_CEILING: usize = 128 * 1024 * 1024;
 
 // Device-derived heap budget: see gc/heap_budget.rs (split out for the
@@ -875,7 +862,7 @@ fn gc_check_trigger_evaluate() {
     }
 
     // The NURSERY-churn triggers (ArenaBytes / MallocCount) have the same
-    // hole #5476 patched for OldReclaim: whenever synchronous-only root
+    // hole as OldReclaim (#5476): whenever synchronous-only root
     // scanners are registered — every compiled program, since codegen
     // registers sync scanners at startup — `gc_budgeted_start_blocked()`
     // holds for the life of the process, the mutator-assist step below can
@@ -883,8 +870,7 @@ fn gc_check_trigger_evaluate() {
     // bound (probe: 4M small allocations → 1.9 GB RSS with ZERO collection
     // cycles; the 64 MB arena trigger was due after the first ~64 blocks
     // and simply never fired). When the budgeted machinery is structurally
-    // unavailable, run the direct synchronous minor the pre-budgeted
-    // block-alloc trigger used to run, then re-baseline the arming trigger
+    // unavailable, run the direct synchronous minor, then re-baseline the arming trigger
     // below (the budgeted finisher never runs on this arm).
     // `gc_collect_minor_with_trigger` carries its own re-entrancy guard
     // (GC_FLAG_IN_ALLOC). `force_full_scan` mirrors the OldReclaim
@@ -892,17 +878,16 @@ fn gc_check_trigger_evaluate() {
     // live only in registers, so the conservative native scan retains it —
     // which also makes copied-minor ineligible for THIS cycle, so the
     // non-moving minor runs (no relocation hazards at alloc points).
-    // PERRY_GC_SCAVENGE (Phase-1 de-risking, OFF by default): when the budgeted
+    // PERRY_GC_SCAVENGE (ON by default since #7056): when the budgeted
     // stepper is NOT blocked (all scanners budgeted), the nursery-churn triggers
     // fall through to the budgeted mutator-assist step below, which is
     // deliberately non-moving (`low_pause_non_moving = is_budgeted()`), so a
     // reallocation-heavy loop's minors free nothing. Route those triggers to the
     // direct (non-budgeted, atomic) minor here instead, so the collection is an
     // atomic minor that actually reclaims rather than a budgeted step that
-    // does not. It is NOT an evacuating one: since #7682 the guard below is
-    // unconditional, so a collection that happens here is always non-moving.
-    // Scavenge is a PACING knob and nothing more; it used to also skip that
-    // guard, which is the bug.
+    // does not. It is NOT an evacuating one: the guard below is unconditional (#7682),
+    // so a collection that happens here is always non-moving.
+    // Scavenge is a PACING knob and nothing more: it must not skip that guard.
     // `gc_moving_loop_polls_enabled()`: the SOUND moving-nursery path. When loop
     // polls are on, entering this block routes nursery pressure AWAY from the
     // budgeted non-moving stepper (which would otherwise own it and free nothing
@@ -914,11 +899,9 @@ fn gc_check_trigger_evaluate() {
     // nursery pressure becomes a moving collection, and it is why the polls
     // flag and the scavenge flag are not interchangeable.
     //
-    // #7280: that used to read "so it is sound by construction". IT IS NOT, and
-    // the overclaim is the kind that stops the next person looking. What
-    // deferring to `js_gc_loop_safepoint` buys is precise *codegen* roots — the
-    // loop body has completed, so every live value the COMPILED frame holds is a
-    // named local on the shadow stack. It buys nothing for a value parked in a
+    // Deferring to `js_gc_loop_safepoint` is NOT sound by construction (#7280). It buys
+    // precise *codegen* roots — the loop body has completed, so every live value the COMPILED
+    // frame holds is a named local on the shadow stack. It buys nothing for a value parked in a
     // RUNTIME (Rust) frame, which the precise walk does not visit at all: no
     // shadow slot, no temp root, no registered scanner. A back-edge poll that
     // fires while `js_new_function_construct` is midway through a user
@@ -926,7 +909,7 @@ fn gc_check_trigger_evaluate() {
     // `let`, and no safepoint's root set covers it. That was measured, not
     // argued — four reproducers in
     // `tests/parity/language/class/test_gap_gc_dynamic_construct_receiver_rooting.ts`, 200/200
-    // iterations wrong per route before the `RuntimeHandleScope` routing in
+    // iterations wrong per route without the `RuntimeHandleScope` routing in
     // `object/class_registry/construct.rs`. The correct statement is: the
     // loop-polls route makes the COLLECTION POINT precise; keeping runtime
     // frames rooted across it is a separate obligation, discharged by
@@ -997,8 +980,7 @@ fn gc_check_trigger_evaluate() {
             super::diagnostic_hooks::site_trigger_decision("alloc_point_slack", "nursery");
             let probe = super::diagnostic_hooks::CollectionCharge::begin();
             // THE ALLOC POINT IS REGISTER-IMPRECISE, SO THIS MINOR MUST NOT
-            // MOVE. Unconditional, and the unconditionality is the fix for
-            // #7682.
+            // MOVE. Unconditional (#7682).
             //
             // Reaching this line means the collection is happening HERE, at an
             // arbitrary allocation point inside a half-built expression — not
@@ -1014,7 +996,7 @@ fn gc_check_trigger_evaluate() {
             // (`CopiedMinorFallbackReason::ConservativeStack`), so the
             // non-moving in-place minor runs and nothing relocates.
             //
-            // ★ #7148 disposition: **keep as the bounded valve, now counted.**
+            // ★ #7148 disposition: **keep as the bounded valve, counted.**
             // The deferral above is the primary path and makes the collection
             // point precise; reaching here means the slack expired without the
             // program touching a single loop back-edge poll or microtask-pump
@@ -1027,20 +1009,7 @@ fn gc_check_trigger_evaluate() {
             // scan) is the one thing #7148 rules out — it would trade a cost
             // problem for a soundness problem.
             //
-            // #7682 is that trade, shipped. `PERRY_GC_SCAVENGE` used to gate
-            // this guard off, on the strength of a doc comment claiming the
-            // flag was "OFF by default … for measurement only" and a body
-            // comment saying it also "defers alloc-point collections to a
-            // precise safepoint". Neither held in the shipped configuration:
-            // the flag has been ON by default since #7056, and the deferral
-            // above is gated on `gc_moving_loop_polls_enabled()`, which is OFF
-            // by default since #7161. So the default build collected — and
-            // EVACUATED — right here, with no scan and no deferral. A
-            // tree-walking interpreter (`test_gap_gc_alloc_point_no_move.ts`)
-            // then read a relocated heap string out of a stale register and
-            // silently returned the wrong number.
-            //
-            // The scan-skip cannot be recovered by asking "is scavenge on?":
+            // The scan must not be skipped by asking "is scavenge on?":
             // that question is about pacing, and the precondition being
             // asserted here is about the PRECISION OF THIS PROGRAM POINT,
             // which no pacing knob can change. Scavenge keeps its other job —
@@ -1138,8 +1107,7 @@ pub(crate) fn gc_assist_quantum_trip() {
 /// completed (0 collections vs the synchronous default's 7) and RSS grew
 /// unbounded (6-22× the synchronous collector's) — the cycle crawled at 256
 /// units per arena-block allocation against a heap growing by ~16k objects
-/// per block. `GcDebtSnapshot` already measured exactly this shortfall but
-/// fed telemetry only.
+/// per block.
 ///
 /// Scale the budget linearly with the measured debt instead. Debt is how far
 /// allocation has run past the armed triggers, so between two block-alloc
@@ -1151,7 +1119,7 @@ pub(crate) fn gc_assist_quantum_trip() {
 /// floor — `GcCycleState::step` stops the moment the cycle completes, and a
 /// cycle's remaining work is bounded by the heap. The worst case is therefore
 /// finishing the whole cycle in one assist: exactly the pause the synchronous
-/// collector takes on every collection today. Under extreme allocation
+/// collector takes on every collection. Under extreme allocation
 /// pressure incremental degrades gracefully toward synchronous behavior
 /// rather than toward unbounded memory.
 pub(super) fn gc_mutator_assist_scaled_work_units() -> usize {

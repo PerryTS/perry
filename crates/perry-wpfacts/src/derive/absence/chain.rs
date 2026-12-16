@@ -50,9 +50,8 @@ pub(in crate::derive) fn builtin_protos_unwritten(
             "native member: unknown code holds the realm and may replace the member".into(),
         );
     }
-    // PSTORE (owner 2026-11-24, the E20 realm hold dropped): a program
-    // store onto a prototype on the family's chain is a member of THAT
-    // intrinsic, which every lookup on a value of the family passes
+    // PSTORE (owner 2026-11-24): a program store onto a prototype on the family's chain is a
+    // member of THAT intrinsic, which every lookup on a value of the family passes
     // (`builtins::intrinsic_miss_on`). A realm prototype taken as a value
     // (`Storage.prototype`, `Response.prototype`: `builtins::realm_proto_of`)
     // is one object of its own, its writes are recorded under its identity

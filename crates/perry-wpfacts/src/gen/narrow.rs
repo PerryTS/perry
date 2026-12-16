@@ -259,7 +259,7 @@ impl<'a> Gen<'a> {
             .filter(|(l, _, b)| {
                 *l == id
                     && !matches!(b, Bound::Char(_))
-                    && (self.guard_ranges || !matches!(b, Bound::Op(..)))
+                    && (self.guard_ranges || !matches!(b, Bound::Op(..) | Bound::Offset { .. }))
             })
             .filter(|_| simple)
             .map(|(_, k, b)| (k, b))
@@ -1087,6 +1087,16 @@ pub(crate) enum Bound {
     /// result, so an operand that may be anything but a Number makes it ⊤
     /// (no clip).
     Op(crate::model::RangeOp, std::rc::Rc<(Bound, Option<Bound>)>),
+    /// Rule R-OFFSET-CLIP: the bound of local `x` in `x + e OP y` (`sub`
+    /// false) or `x - e OP y` (`sub` true): `y - e` (`y + e`). Exact only
+    /// while the sum `x ± e` is exact, so its node is the bound gated by
+    /// the sum's interval (`RangeOp::Gate`): ⊤ (no clip) once the sum may
+    /// leave ±2^53, where `x ± e` may round.
+    Offset {
+        x: u32,
+        sub: bool,
+        ey: std::rc::Rc<(Bound, Bound)>,
+    },
 }
 
 impl Bound {
@@ -1096,6 +1106,7 @@ impl Bound {
             Bound::Local(l) | Bound::Length(l) => *l == id,
             Bound::Lit(_) | Bound::Char(_) => false,
             Bound::Op(_, ab) => ab.0.reads(id) || ab.1.as_ref().is_some_and(|b| b.reads(id)),
+            Bound::Offset { x, ey, .. } => *x == id || ey.0.reads(id) || ey.1.reads(id),
         }
     }
 }
@@ -1655,8 +1666,69 @@ fn implied<'p>(
                     }
                 }
             }
+            // Rule R-OFFSET-CLIP: `x + e OP y` is `x OP y - e` (`x - e OP
+            // y` is `x OP y + e`) for a local `x` and bounds `e`, `y` that
+            // do not read it, while `x ± e` is exact (`Bound::Offset`).
+            if let (Some((id, sub, e)), Some(y)) = (offset_of(left, subst), &r) {
+                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
+                    if let Some(kind) = k(op, positive) {
+                        out.push(Implied::Clip(id, kind, offset(id, sub, e, y.clone())));
+                    }
+                }
+            }
+            if let (Some((id, sub, e)), Some(y)) = (offset_of(right, subst), &l) {
+                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
+                    if let Some(kind) = k(&mirror(op), positive) {
+                        out.push(Implied::Clip(id, kind, offset(id, sub, e, y.clone())));
+                    }
+                }
+            }
         }
         _ => {}
+    }
+}
+
+/// Rule R-OFFSET-CLIP: `e` as `x + d`, `d + x` or `x - d` of a local `x`
+/// and a bound `d` that does not read it: `(x, subtracted, d)`.
+fn offset_of(e: &Expr, subst: &dyn Fn(u32) -> Option<Bound>) -> Option<(u32, bool, Bound)> {
+    use perry_hir::BinaryOp;
+    let Expr::Binary {
+        op, left, right, ..
+    } = e
+    else {
+        return None;
+    };
+    let local = |x: &Expr| match bound_of(x, subst) {
+        Some(Bound::Local(id)) => Some(id),
+        _ => None,
+    };
+    let other = |id: u32, d: &Expr| {
+        bound_of(d, subst).filter(|b| !matches!(b, Bound::Char(_)) && !b.reads(id))
+    };
+    match op {
+        BinaryOp::Add => {
+            if let Some(id) = local(left) {
+                if let Some(d) = other(id, right) {
+                    return Some((id, false, d));
+                }
+            }
+            let id = local(right)?;
+            Some((id, false, other(id, left)?))
+        }
+        BinaryOp::Sub => {
+            let id = local(left)?;
+            Some((id, true, other(id, right)?))
+        }
+        _ => None,
+    }
+}
+
+/// The bound of `x` in `x ± e OP y` (`offset_of`).
+fn offset(x: u32, sub: bool, e: Bound, y: Bound) -> Bound {
+    Bound::Offset {
+        x,
+        sub,
+        ey: std::rc::Rc::new((e, y)),
     }
 }
 
@@ -1741,6 +1813,31 @@ impl<'a> Gen<'a> {
                 self.range_rule(op, an, bn, dst);
                 self.m.add_prim(dst, prim::NUM);
                 dst
+            }
+            // `y - e` (`y + e` as `y - (0 - e)`: every operand a Number
+            // alone, `range_input`), gated by the interval of `x ± e`.
+            Bound::Offset { x, sub, ey } => {
+                use crate::model::RangeOp;
+                let (e, y) = (*ey).clone();
+                let en = self.bound_node(mi, e);
+                let yn = self.bound_node(mi, y);
+                let xn = self.bound_node(mi, Bound::Local(x));
+                let rule = |g: &mut Self, op: RangeOp, l: NodeId, r: NodeId| {
+                    let dst = g.tmp("narrow-bound");
+                    g.zs_carrier(dst);
+                    g.range_rule(op, l, Some(r), dst);
+                    g.m.add_prim(dst, prim::NUM);
+                    dst
+                };
+                let (d, sum) = if sub {
+                    let zero = self.num_literal(0.0);
+                    let neg = rule(self, RangeOp::Sub, zero, en);
+                    (neg, rule(self, RangeOp::Sub, xn, en))
+                } else {
+                    (en, rule(self, RangeOp::Add, xn, en))
+                };
+                let b = rule(self, RangeOp::Sub, yn, d);
+                rule(self, RangeOp::Gate, b, sum)
             }
             Bound::Lit(v) => self.num_literal(v),
             Bound::Char(c) => {

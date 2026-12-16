@@ -1,13 +1,12 @@
 //! Linux GTK4 UI system libraries for the link line.
 //!
-//! Extracted from `build_and_run.rs` (file-size gate), where the same
-//! pkg-config → warn → hardcoded-fallback shape was stamped out four times:
+//! One pkg-config → warn → hardcoded-fallback shape serves four groups:
 //! GTK4 (#181), GStreamer (#423), libshumate (#517), WebKitGTK (#658). The
 //! fallback fires in two distinct cases: pkg-config not installed (spawn
 //! fails), OR installed but the `.pc` file not on the search path (exit != 0
 //! — happens e.g. on Ubuntu hosts where a dev package is split, or when
-//! PKG_CONFIG_PATH is locked down). Pre-#181 the second case silently
-//! emitted no GTK link flags and the link bombed with hundreds of
+//! PKG_CONFIG_PATH is locked down). Emitting no GTK link flags in the second case would
+//! bomb the link with hundreds of
 //! `g_object_unref` / `gtk_widget_*` undefined references.
 
 use std::process::Command;
@@ -25,8 +24,7 @@ struct PkgConfigLibGroup {
 }
 
 /// Mirrors what `pkg-config --libs gtk4` returns on a standard libgtk-4-dev
-/// install. Pre-#181 the fallback only listed the glib/gio core, which left
-/// pango/cairo/gdk_pixbuf undefined.
+/// install. The glib/gio core alone would leave pango/cairo/gdk_pixbuf undefined.
 const GTK4: PkgConfigLibGroup = PkgConfigLibGroup {
     packages: &["gtk4"],
     what: "GTK4",

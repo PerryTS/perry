@@ -1,0 +1,1 @@
+The macOS, iOS, tvOS, visionOS and watchOS backends share one implementation of media playback, sounds and microphone capture, in the new `perry-ui-apple` crate. On tvOS and visionOS, `audioStart` now asks for microphone permission and `audioGetLevel` uses the same metering as iOS.

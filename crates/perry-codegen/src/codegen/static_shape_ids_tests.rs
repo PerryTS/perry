@@ -1177,10 +1177,9 @@ fn an_apple_keys_cell_store_survives_the_split_reader() {
 }
 
 /// DPA-F1 #1: a class keys global of an image build always names a static
-/// ordinal. A missing identity used to fall back to a runtime mint stored in
-/// a module-state global, which every agent of the image shares (perry/thread
-/// workers never run module init), while the minted word names a row of the
-/// minting agent only.
+/// ordinal: a runtime mint stored in a module-state global is shared by every agent of
+/// the image (perry/thread workers never run module init), while the minted word names
+/// a row of one agent only.
 #[test]
 #[should_panic(expected = "no static layout identity")]
 fn an_image_build_never_requests_a_dynamic_class_word() {

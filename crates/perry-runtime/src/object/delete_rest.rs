@@ -861,12 +861,7 @@ pub extern "C" fn js_object_delete_dynamic(obj: *mut ObjectHeader, key: f64) -> 
     let property_key = unsafe { js_to_property_key(key) };
     let obj = obj_handle.with_mut_ptr::<ObjectHeader, _>(|obj_handle_ptr| obj_handle_ptr);
     if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
-        // Symbol-keyed delete (`delete obj[Symbol.iterator]`). Previously this
-        // fell through to the vacuous `return 1`, so the delete *reported*
-        // success while leaving the property in place — `verifyProperty`'s
-        // `isConfigurable` (delete-then-hasOwn) then saw the property survive
-        // and flagged a configurable symbol property as non-configurable
-        // (Test262 `Map.prototype/Symbol.iterator.js`). Route to the symbol
+        // Symbol-keyed delete (`delete obj[Symbol.iterator]`): route to the symbol
         // property table delete, which honors the configurable attribute.
         let obj_f64 = crate::value::js_nanbox_pointer(obj as i64);
         return unsafe { crate::symbol::js_object_delete_symbol_property(obj_f64, property_key) };

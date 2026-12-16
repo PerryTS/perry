@@ -141,8 +141,7 @@ pub(super) fn optimize_and_emit(
     // different LLVM versions (Homebrew 22 and Apple clang 21 is the ordinary
     // macOS case) the emitted IR uses constructs the older parser rejects, and
     // the compile dies with `error: unterminated attribute group`. That is why
-    // RS4GC needed `PERRY_LLVM_CLANG` pointed at a version-matched toolchain,
-    // and why it did not work on a stock install at all.
+    // RS4GC on that path needs `PERRY_LLVM_CLANG` pointed at a version-matched toolchain.
     //
     // Here the same `TargetMachine` runs the pass and emits the object, so the
     // skew cannot exist. This matters beyond convenience: RS4GC is the only
@@ -242,6 +241,8 @@ pub(super) fn optimize_and_emit(
     }
     super::equivalent_shape_bodies::apply(module);
     if native_roots {
+        // After the optimizer, which is what shows the last constants.
+        super::constant_relocates::fold(module);
         native_homes::publish(module)?;
         module
             .verify()
@@ -938,11 +939,10 @@ entry:
         }
     }
 
-    /// `-S` used to be swallowed by the catch-all that ignores `-c`, so the
-    /// statepoint backends asked for assembly and were handed an object. The
-    /// failure was invisible here and surfaced two steps later as
-    /// `ld: unknown file type`, because #7314's compact-map rewriter rewrites
-    /// `.llvm_stackmaps` in assembly *text* and had nothing to rewrite.
+    /// `-S` must not be swallowed by the catch-all that ignores `-c`: the statepoint backends
+    /// would ask for assembly and be handed an object, and the failure would surface two
+    /// steps later as `ld: unknown file type`, because #7314's compact-map rewriter rewrites
+    /// `.llvm_stackmaps` in assembly *text* and would have nothing to rewrite.
     #[test]
     fn dash_s_requests_assembly_and_dash_c_does_not() {
         let (_, _, _, _, emit_asm) =

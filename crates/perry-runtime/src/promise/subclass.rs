@@ -2,12 +2,9 @@
 //!
 //! Perry models a class instance as a plain `ObjectHeader`, not a real
 //! `GC_TYPE_PROMISE` cell (a Promise carries its state in a dedicated
-//! allocation, not in object fields). So `super(executor)` to a `Promise`
-//! parent used to be a best-effort no-op, leaving the subclass instance with no
-//! promise state — `inst.then(...)` threw "incompatible receiver" and
-//! `NewPromiseCapability(Subclass)` never populated `resolve`/`reject`.
-//!
-//! Fix (mirrors `object::map_set_subclass`): `super(executor)` calls
+//! allocation, not in object fields). A subclass instance therefore needs a backing
+//! promise state for `inst.then(...)` and `NewPromiseCapability(Subclass)`. As in
+//! `object::map_set_subclass`, `super(executor)` calls
 //! [`js_promise_subclass_init`], which runs the ECMA-262 27.2.3.1 Promise
 //! constructor steps against a fresh backing `Promise` cell — CreateResolving
 //! Functions + `Call(executor, «resolve, reject»)` — and stashes the backing

@@ -2,24 +2,21 @@
 //! path process-wide.
 //!
 //! Both dynamic-write fast paths (`js_object_set_field_by_name_transition_fast`
-//! and the transition-cache branch inside `js_object_set_field_by_name`) used to
+//! and the transition-cache branch inside `js_object_set_field_by_name`) must not
 //! be gated on the process-global `GLOBAL_DESCRIPTORS_IN_USE` latch, which flips
 //! on ANY descriptor install anywhere — including the ones the runtime itself
 //! performs (an Error's `stack` accessor, `arguments` objects, tagged-template
 //! `raw`, typed-array props) and a userland `Object.freeze` on a completely
 //! unrelated object. Once flipped it never reverts, so every dynamic property
-//! write in the process fell back to the O(own-key-count) `[[Set]]` walk.
+//! write in the process would fall back to the O(own-key-count) `[[Set]]` walk.
 //!
-//! The gate is now per-receiver: an own descriptor is visible in the object's
+//! The gate is per-receiver: an own descriptor is visible in the object's
 //! `OBJ_FLAG_HAS_DESCRIPTORS` GcHeader bit, and only prototype-level installs
 //! (`Object.prototype`, a recorded `setPrototypeOf` target, a class prototype)
-//! need a chain walk — mirroring what `ordinary_set`'s #5054 fast path already
-//! did per receiver.
+//! need a chain walk — mirroring what `ordinary_set`'s #5054 fast path does per receiver.
 //!
 //! These tests pin the CORRECTNESS half: every interception source must still
-//! intercept a plain-data write after the fast path is re-enabled. The write
-//! fast path was effectively dead on `main` (the latch is set before user code
-//! runs), so this re-enables a path that needs its semantics nailed down.
+//! intercept a plain-data write on the per-receiver fast path.
 
 use std::path::PathBuf;
 use std::process::Command;

@@ -1,26 +1,22 @@
-//! Weak-wrapper method dispatch: `WeakMap` / `WeakSet` (moved here from
-//! `weakref.rs`, which is at the 2000-line gate) plus the `WeakRef` /
-//! `FinalizationRegistry` arms and prototype thunks added by #7947.
+//! Weak-wrapper method dispatch: `WeakMap` / `WeakSet` plus the `WeakRef` /
+//! `FinalizationRegistry` arms and prototype thunks (#7947).
 //!
 //! ## Why this module exists (#7947)
 //!
-//! `WeakMap.prototype.get` & friends have always had two independent routes: an
-//! HIR fast path that folds `wm.get(k)` straight to `js_weakmap_get`, and this
-//! dynamic route, reached from `js_native_call_method` whenever the receiver is
-//! anything the fold could not recognise. `WeakRef.prototype.deref` and
-//! `FinalizationRegistry.prototype.register`/`.unregister` had **only** the
-//! fold, and the fold keys on a bare local NAME recorded by
-//! `pre_scan_weakref_locals`. Every other receiver shape — an array element, an
-//! object property, a call result, a `for…of` binding, a function parameter, or
-//! a `const r = new WeakRef(x)` inside an *arrow function* (the pre-scan
-//! descends into function DECLARATIONS only) — resolved nothing and threw
-//! `TypeError: deref is not a function`. Two of twenty receiver shapes worked.
+//! The weak methods have a fast path and this dynamic route, reached from
+//! `js_native_call_method` whenever the fast path does not apply. For `WeakMap` / `WeakSet`
+//! the fast path is codegen's guard on the receiver's birth layout and pristine prototype
+//! (`perry-codegen/src/expr/method_site.rs`). For `WeakRef` / `FinalizationRegistry` it is an
+//! HIR fold keyed on a bare local NAME recorded by `pre_scan_weakref_locals`, so an array
+//! element, an object property, a call result, or a binding whose name the pre-scan did not
+//! record (a `const r = new WeakRef(x)` inside an *arrow function*: it descends into function
+//! DECLARATIONS only) takes the dynamic route.
 //!
-//! Three additions close that:
+//! Three entries serve it:
 //!
-//! * `try_weak_method_dispatch` gains `CLASS_ID_WEAKREF` /
+//! * `try_weak_method_dispatch` has `CLASS_ID_WEAKREF` /
 //!   `CLASS_ID_FINALIZATION_REGISTRY` arms, so a *call* on any receiver shape
-//!   reaches the runtime helper;
+//!   calls the method the receiver resolves, a program's replacement included;
 //! * `install_weakref_proto_methods` installs brand-checking
 //!   `WeakRef.prototype.deref` / `FinalizationRegistry.prototype.{register,
 //!   unregister}` thunks, so the reflective path (`.call`/`.apply`, method
@@ -33,9 +29,7 @@
 //! `pre_scan_weakref_locals` is name-keyed and scope-blind, so a module that
 //! binds `const r = new WeakRef(x)` anywhere folds EVERY `r.deref()` in that
 //! module onto `js_weakref_deref` — including an `r` that is a plain object, a
-//! user class instance, or a function parameter. `js_weakref_deref` used to
-//! read its internal slot by name off whatever it was handed and answer
-//! `undefined`: a silent wrong answer, exit code 0. The helpers now brand-check
+//! user class instance, or a function parameter. The helpers brand-check
 //! their receiver and hand a foreign one to `dispatch_foreign_weak_receiver`,
 //! which re-enters ordinary dynamic method dispatch. A mis-fold therefore
 //! degrades to the correct slow path instead of a wrong answer. Recursion is

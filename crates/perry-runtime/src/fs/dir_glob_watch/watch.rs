@@ -665,8 +665,7 @@ extern "C" fn fs_watch_has_active_extern() -> i32 {
 }
 
 /// A ref'd `fs.watch` handle or a started, persistent `fsPromises.watch`
-/// iterator keeps the event loop alive — the role the ref'd interval timer
-/// played before #9591.
+/// iterator keeps the event loop alive.
 fn fs_watch_has_active() -> bool {
     FS_WATCHERS.with(|watchers| watchers.borrow().values().any(|state| state.refed))
         || PROMISE_WATCHERS.with(|watchers| {
@@ -1593,7 +1592,7 @@ pub extern "C" fn js_fs_watch(path_value: f64, arg1: f64, arg2: f64) -> f64 {
         Err(err) => crate::exception::throw_core(err),
     };
     // Node throws ENOENT & co. at call time; one stat answers that without
-    // the pre-#9591 full walk of the target.
+    // a full walk of the target.
     if let Err(err) = fs::symlink_metadata(&path) {
         unsafe {
             crate::exception::throw_core(crate::io_error::fs_error(&err, "watch", &path));

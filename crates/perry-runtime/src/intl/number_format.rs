@@ -1055,20 +1055,16 @@ fn locale_separators(locale: &str, numbering_system: &str) -> (char, char) {
 
 /// Language-level separator table for builds without CLDR decimal data.
 ///
-/// #7429: this used to be a single `de`-vs-everything-else branch, written when
-/// `de-DE` was the only non-`en` locale under test. Every other locale that
-/// does not group with `,` was therefore wrong, not just French: measured
-/// against Node v26.5.1, `es`/`it`/`pt`/`nl`/`tr` want `.` like German, and
-/// `fr`/`ru`/`pl`/`nb`/`sv`/`fi`/`cs`/`hu`/`uk` group with a SPACE.
+/// #7429: measured against Node v26.5.1, `es`/`it`/`pt`/`nl`/`tr` want `.` like German,
+/// and `fr`/`ru`/`pl`/`nb`/`sv`/`fi`/`cs`/`hu`/`uk` group with a SPACE.
 ///
 /// The space is not one character. `fr-FR` uses U+202F (narrow no-break space)
 /// while `fr-CA` uses U+00A0, which is why the region is consulted for French
 /// and only for French — every other space-grouping locale here is U+00A0 in
 /// CLDR. Getting that wrong is invisible in a terminal and loud in a
-/// byte-for-byte oracle diff, which is exactly how #7429 was found.
+/// byte-for-byte oracle diff.
 ///
-/// Locales absent from the table keep the previous default (`,` and `.`), so
-/// this widens correctness without changing any locale it does not name.
+/// Locales absent from the table get the default (`,` and `.`).
 fn builtin_locale_separators(locale: &str) -> (char, char) {
     const NNBSP: char = '\u{202f}';
     const NBSP: char = '\u{00a0}';

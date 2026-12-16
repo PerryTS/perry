@@ -4,8 +4,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, EventControllerKey};
 
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Once;
 
 use crate::widgets;
@@ -27,37 +27,26 @@ thread_local! {
     static PENDING_ACTIVATION_POLICY: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Buffered keyboard shortcuts registered before the app is running.
     static PENDING_SHORTCUTS: RefCell<Vec<PendingShortcut>> = RefCell::new(Vec::new());
-    /// Callback map for keyboard shortcuts.
-    static SHORTCUT_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    /// Counter for generating unique callback keys.
-    static NEXT_CALLBACK_KEY: RefCell<usize> = RefCell::new(1);
     /// Reference to the GTK Application (public for sheet/toolbar/window/system access).
     pub(crate) static GTK_APP: RefCell<Option<Application>> = RefCell::new(None);
     /// Reference to the main ApplicationWindow (public for screenshot capture).
     pub(crate) static APP_WINDOW: RefCell<Option<ApplicationWindow>> = RefCell::new(None);
     /// Timer callbacks queued before the app activates (interval_ms, callback f64).
     /// After activation, set_timer schedules directly via install_timer().
-    static TIMER_CALLBACKS: RefCell<Vec<(f64, f64)>> = RefCell::new(Vec::new());
-    /// Callbacks owned by installed GLib timers, keyed so the GC can rewrite them.
-    static ACTIVE_TIMER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static NEXT_TIMER_CALLBACK_KEY: RefCell<usize> = const { RefCell::new(1) };
+    static TIMER_CALLBACKS: RefCell<Vec<(f64, Callback)>> = RefCell::new(Vec::new());
     /// True once connect_activate has fired — set_timer can then call glib::timeout_add_local
     /// directly instead of buffering.
     static APP_ACTIVATED: RefCell<bool> = RefCell::new(false);
     /// App lifecycle callbacks
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
-    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
+    static ON_TERMINATE_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
 }
 
 struct PendingShortcut {
-    key_ptr: *const u8,
+    key: String,
     modifiers: f64,
-    callback: f64,
+    callback: Callback,
 }
-
-// SAFETY: PendingShortcut contains a raw pointer that is only dereferenced on the main thread
-// where it was created. We need Send to store it in a thread_local RefCell.
-unsafe impl Send for PendingShortcut {}
 
 struct AppEntry {
     title: String,
@@ -77,8 +66,6 @@ struct AppEntry {
 }
 
 unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_callback_timer_tick() -> i32;
@@ -175,14 +162,7 @@ pub fn app_run(_app_handle: i64) {
         }
         // Install the menu bar model on the app BEFORE creating windows,
         // so that show_menubar(true) takes effect when the window is first presented.
-        let has_menubar = crate::menu::PENDING_MENUBAR.with(|p| p.borrow().is_some());
-        if has_menubar {
-            crate::menu::PENDING_MENUBAR.with(|p| {
-                if let Some(bar_handle) = *p.borrow() {
-                    crate::menu::install_menubar_on_app(app, bar_handle);
-                }
-            });
-        }
+        crate::menu::install_menubar();
 
         APPS.with(|a| {
             let apps = a.borrow();
@@ -274,7 +254,7 @@ pub fn app_run(_app_handle: i64) {
                         overlay.set_halign(gtk4::Align::Fill);
                         overlay.set_valign(gtk4::Align::Fill);
                         window.set_child(Some(&overlay));
-                        crate::widgets::toast::set_toast_overlay(&overlay);
+                        crate::widgets::toast::set_overlay(&overlay);
                     }
                 }
 
@@ -286,7 +266,7 @@ pub fn app_run(_app_handle: i64) {
                 crate::keyboard::install_on_window(&window);
 
                 // Enable the menu bar on this window before presenting it
-                if has_menubar {
+                if app.menubar().is_some() {
                     window.set_show_menubar(true);
                 }
 
@@ -318,7 +298,7 @@ pub fn app_run(_app_handle: i64) {
         // then install any timers that were queued before activate fired.
         APP_ACTIVATED.with(|a| *a.borrow_mut() = true);
         TIMER_CALLBACKS.with(|tc| {
-            let queued: Vec<(f64, f64)> = tc.borrow_mut().drain(..).collect();
+            let queued: Vec<_> = tc.borrow_mut().drain(..).collect();
             for (interval_ms, callback) in queued {
                 install_timer(interval_ms, callback);
             }
@@ -355,14 +335,7 @@ pub fn app_run(_app_handle: i64) {
         });
 
         // Call on_activate callback
-        ON_ACTIVATE_CALLBACK.with(|cb| {
-            if let Some(callback) = *cb.borrow() {
-                let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
+        run(&ON_ACTIVATE_CALLBACK);
 
         // If PERRY_UI_TEST_MODE is set, schedule an automatic exit so doc-example
         // programs can be verified in CI without a human.
@@ -389,78 +362,17 @@ pub fn app_run(_app_handle: i64) {
 
     // Install shutdown handler for on_terminate
     app.connect_shutdown(move |_app| {
-        ON_TERMINATE_CALLBACK.with(|cb| {
-            if let Some(callback) = *cb.borrow() {
-                let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
+        run(&ON_TERMINATE_CALLBACK);
     });
 
-    // Register UI function pointers for geisterhand dispatch
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
-            fn perry_geisterhand_register_screenshot_capture(
-                f: extern "C" fn(*mut usize) -> *mut u8,
-            );
-            fn perry_geisterhand_register_textfield_set_string(f: extern "C" fn(i64, i64));
-            fn perry_geisterhand_register_apply_style(
-                f: extern "C" fn(i64, u32, f64, f64, f64, f64),
-            );
-        }
-        unsafe {
-            perry_geisterhand_register_state_set(crate::perry_ui_state_set);
-            perry_geisterhand_register_screenshot_capture(
-                crate::screenshot::perry_ui_screenshot_capture,
-            );
-            perry_geisterhand_register_textfield_set_string(crate::perry_ui_textfield_set_string);
-            perry_geisterhand_register_apply_style(crate::geisterhand_style::apply_style);
-        }
-    }
+    perry_ui::geisterhand::install(None);
 
-    register_cross_platform_text_handlers();
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
 
     // GTK Application::run() blocks like NSApplication.run()
     // Pass empty args since we handle our own argument parsing
     let empty: Vec<String> = vec![];
     app.run_with_args(&empty);
-}
-
-// =============================================================================
-// Cross-platform showToast / setText / NavStack-hidden handler registration.
-// Issue #535: routes runtime-side state writes (`js_state_set`,
-// `perry_arkts_set_text`, `perry_arkts_show_toast`) to GTK4 widget mutations.
-// =============================================================================
-
-unsafe extern "C" {
-    fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
-    fn js_register_set_text_handler(
-        f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),
-    );
-    fn js_register_text_id_handler(
-        f: extern "C" fn(widget_handle: i64, id_ptr: *const u8, id_len: usize),
-    );
-    /// Issue #535 Layer 2 — `js_state_set` calls this for every NavStack
-    /// route bound to the changed state's synth id. Defined in
-    /// `perry-runtime/src/ui_text_registry.rs`'s `NAVSTACK_REGISTRY` block.
-    fn js_register_widget_hidden_handler(f: extern "C" fn(widget_handle: i64, hidden: i32));
-}
-
-extern "C" fn navstack_set_widget_hidden(widget_handle: i64, hidden: i32) {
-    crate::widgets::set_hidden(widget_handle, hidden != 0);
-}
-
-fn register_cross_platform_text_handlers() {
-    unsafe {
-        js_register_show_toast_handler(crate::widgets::toast::show_toast_handler);
-        js_register_set_text_handler(crate::widgets::text_registry::set_text_handler);
-        js_register_text_id_handler(crate::widgets::text_registry::register_text_id_handler);
-        js_register_widget_hidden_handler(navstack_set_widget_hidden);
-    }
 }
 
 /// Set the minimum window size.
@@ -593,7 +505,7 @@ pub fn app_set_activation_policy(app_handle: i64, value_ptr: *const u8) {
 }
 
 /// Record the stable name; restore after window setup and before presentation.
-pub fn app_set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
+pub fn set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
     let name = unsafe { str_from_header(value_ptr) };
     APPS.with(|apps| {
         if let Some(entry) = apps
@@ -608,7 +520,7 @@ pub fn app_set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
 /// Issue #1280 — initial window state. value_ptr points at a StringHeader
 /// for one of "normal" | "maximized" | "fullscreen". Anything else is
 /// silently ignored; the state is applied just before `window.present()`.
-pub fn app_set_window_state(app_handle: i64, value_ptr: *const u8) {
+pub fn set_window_state(app_handle: i64, value_ptr: *const u8) {
     let state_str = unsafe { str_from_header(value_ptr) };
     if state_str.is_empty() {
         return;
@@ -636,8 +548,6 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
         let matched = PENDING_SHORTCUTS.with(|ps| {
             let shortcuts = ps.borrow();
             for shortcut in shortcuts.iter() {
-                let shortcut_key = unsafe { str_from_header(shortcut.key_ptr) };
-
                 // Convert Perry modifier bits to GDK modifier state
                 let mod_bits = shortcut.modifiers as u64;
                 // Perry: 1=Cmd, 2=Shift, 4=Option, 8=Control
@@ -657,7 +567,7 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
                 }
 
                 // Check key match (case-insensitive single char)
-                let key_matches = key_name.eq_ignore_ascii_case(&shortcut_key);
+                let key_matches = key_name.eq_ignore_ascii_case(&shortcut.key);
 
                 // Check modifier match (mask out irrelevant bits)
                 let relevant = gdk::ModifierType::CONTROL_MASK
@@ -666,17 +576,14 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
                 let mod_matches = (modifier & relevant) == (expected & relevant);
 
                 if key_matches && mod_matches {
-                    return Some(shortcut.callback);
+                    return Some(shortcut.callback.clone());
                 }
             }
             None
         });
 
         if let Some(callback) = matched {
-            let closure_ptr = unsafe { js_nanbox_get_pointer(callback) };
-            unsafe {
-                js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-            }
+            callback.run();
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed
@@ -689,15 +596,14 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
 /// Add a keyboard shortcut.
 /// `key_ptr` is a StringHeader pointer to the key character (e.g., "s" for Cmd+S).
 /// `modifiers` is a bitfield: 1=Cmd, 2=Shift, 4=Option, 8=Control.
-/// `callback` is a NaN-boxed closure pointer.
 ///
 /// On Linux, Cmd (modifier 1) is transparently remapped to Ctrl.
 pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) {
     PENDING_SHORTCUTS.with(|ps| {
         ps.borrow_mut().push(PendingShortcut {
-            key_ptr,
+            key: unsafe { str_from_header(key_ptr) },
             modifiers,
-            callback,
+            callback: Callback::new(callback),
         });
     });
 }
@@ -705,70 +611,20 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
 /// Install a recurring glib timeout that drains the stdlib pump + microtasks, invokes
 /// the JS callback, and (with `geisterhand`) ticks the geisterhand pump. Must run on
 /// the GTK main thread after the GLib MainContext is active.
-fn install_timer(interval_ms: f64, callback: f64) {
+fn install_timer(interval_ms: f64, callback: Callback) {
     let ms = interval_ms as u64;
-    let callback_key = NEXT_TIMER_CALLBACK_KEY.with(|next| {
-        let mut next = next.borrow_mut();
-        let key = *next;
-        *next = next.wrapping_add(1).max(1);
-        key
-    });
-    ACTIVE_TIMER_CALLBACKS.with(|callbacks| {
-        callbacks.borrow_mut().insert(callback_key, callback);
-    });
     glib::timeout_add_local(std::time::Duration::from_millis(ms), move || {
-        unsafe {
-            js_run_stdlib_pump();
-            js_promise_run_microtasks();
-        }
-        let callback =
-            ACTIVE_TIMER_CALLBACKS.with(|callbacks| callbacks.borrow().get(&callback_key).copied());
-        if let Some(callback) = callback {
-            let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-            unsafe {
-                js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_pump();
-            }
-            unsafe {
-                perry_geisterhand_pump();
-            }
-        }
+        perry_ui::js::pump();
+        callback.run();
+        perry_ui::geisterhand::pump();
         glib::ControlFlow::Continue
     });
 }
 
-pub(crate) fn scan_gtk4_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PENDING_SHORTCUTS.with(|shortcuts| {
-        for shortcut in shortcuts.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_f64_slot(&mut shortcut.callback);
-        }
-    });
-    SHORTCUT_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    TIMER_CALLBACKS.with(|timers| {
-        for (_, callback) in timers.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    ACTIVE_TIMER_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    for slot in [&ON_ACTIVATE_CALLBACK, &ON_TERMINATE_CALLBACK] {
-        slot.with(|slot| {
-            if let Some(callback) = slot.borrow_mut().as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
+/// Call it outside the borrow, because it can set another one.
+fn run(slot: &'static std::thread::LocalKey<RefCell<Option<Callback>>>) {
+    if let Some(callback) = slot.with_borrow(|callback| callback.clone()) {
+        callback.run();
     }
 }
 
@@ -776,6 +632,7 @@ pub(crate) fn scan_gtk4_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>)
 /// Queues the timer until `connect_activate` fires; after that, schedules immediately
 /// so callers from button handlers or other timer callbacks (#429) actually run.
 pub fn set_timer(interval_ms: f64, callback: f64) {
+    let callback = Callback::new(callback);
     let activated = APP_ACTIVATED.with(|a| *a.borrow());
     if activated {
         install_timer(interval_ms, callback);
@@ -789,14 +646,14 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
 /// Register an on_activate callback (called when the app becomes active).
 pub fn on_activate(callback: f64) {
     ON_ACTIVATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
+        *cb.borrow_mut() = Some(Callback::new(callback));
     });
 }
 
 /// Register an on_terminate callback (called when the app is shutting down).
 pub fn on_terminate(callback: f64) {
     ON_TERMINATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
+        *cb.borrow_mut() = Some(Callback::new(callback));
     });
 }
 

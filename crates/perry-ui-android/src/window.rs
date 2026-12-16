@@ -18,17 +18,20 @@ struct WindowState {
 
 thread_local! {
     static WINDOWS: RefCell<HashMap<i64, WindowState>> = RefCell::new(HashMap::new());
-    static NEXT_WINDOW_ID: RefCell<i64> = RefCell::new(1);
 }
+
+static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
+    set_body,
+    show,
+    hide: crate::unsupported::perry_ui_window_hide,
+    close,
+    set_size: crate::unsupported::perry_ui_window_set_size,
+    on_focus_lost: crate::unsupported::perry_ui_window_on_focus_lost,
+};
 
 pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     let title = unsafe { str_from_header(title_ptr) }.to_string();
-    let id = NEXT_WINDOW_ID.with(|n| {
-        let mut n = n.borrow_mut();
-        let id = *n;
-        *n += 1;
-        id
-    });
+    let id = perry_ui::window::next_id(&WINDOW_OPS);
 
     WINDOWS.with(|w| {
         w.borrow_mut().insert(
@@ -46,7 +49,7 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     id
 }
 
-pub fn set_body(window_handle: i64, widget_handle: i64) {
+pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     WINDOWS.with(|w| {
         let mut windows = w.borrow_mut();
         if let Some(state) = windows.get_mut(&window_handle) {
@@ -55,7 +58,7 @@ pub fn set_body(window_handle: i64, widget_handle: i64) {
     });
 }
 
-pub fn show(window_handle: i64) {
+pub extern "C" fn show(window_handle: i64) {
     let (body, title) = WINDOWS.with(|w| {
         let windows = w.borrow();
         windows
@@ -117,7 +120,7 @@ pub fn show(window_handle: i64) {
     }
 }
 
-pub fn close(window_handle: i64) {
+pub extern "C" fn close(window_handle: i64) {
     let dialog = WINDOWS.with(|w| {
         let mut windows = w.borrow_mut();
         windows

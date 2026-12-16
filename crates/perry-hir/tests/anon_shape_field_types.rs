@@ -267,8 +267,7 @@ fn null_typed_local_value_mints_any_field() {
 /// on the type alone: a literal `null` IS its value, so the ubiquitous
 /// `{ next: null }` record keeps its exact field type — same mask, same
 /// `POINTER_FREE` eligibility, no new scanning work. (A literal `undefined`
-/// already minted `Any` before #10348 and still does; it is pinned here so the
-/// two spellings can never silently swap places.)
+/// mints `Any`; it is pinned here so the two spellings can never silently swap places.)
 #[test]
 fn literal_nullish_property_keeps_its_exact_field_type() {
     let m = lower_src(

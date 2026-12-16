@@ -109,11 +109,6 @@ pub(super) fn try_imported_module_dispatch(
         }
 
         // Skip modules handled specifically below (path, fs, child_process, etc.)
-        // `net` used to be in this list back when its method calls
-        // were short-circuited into `Expr::NetCreateConnection` etc.
-        // After A1.5 `net` goes through the generic NativeMethodCall
-        // path so the LLVM backend's NATIVE_MODULE_TABLE dispatches
-        // to `js_net_socket_*` in perry-stdlib.
         let is_handled_module = module_name == "path"
             || module_name == "node:path"
             || module_name == "fs"

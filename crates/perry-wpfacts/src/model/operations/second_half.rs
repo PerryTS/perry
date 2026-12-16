@@ -541,6 +541,30 @@ impl Model {
         })
     }
 
+    /// Node `n` holds no value at all: no token, no primitive kind, and no
+    /// marker left out of it (`dropped`, which keeps its marker or ⊤). The
+    /// code that reads it never runs in the solved program: a copy of a
+    /// site with such a receiver (a summary instance never called, the
+    /// original body of a function the transform inlined at every call)
+    /// constrains nothing about the site's other copies. A site is a dead
+    /// site only when every copy holds nothing (`dead_copies_dropped`).
+    #[inline]
+    pub(crate) fn holds_nothing(&self, n: NodeId) -> bool {
+        let node = &self.nodes[n as usize];
+        node.pts.is_empty() && node.prim == 0 && !node.dropped()
+    }
+
+    /// The receiver copies of one site (every HIR copy sharing its source
+    /// offset, every summary instance's copy) that may run: those holding
+    /// something. When none does, the site is dead and every copy is kept,
+    /// so the per-copy test still refuses it (`receiver:empty`).
+    pub(crate) fn dead_copies_dropped(&self, copies: Vec<NodeId>) -> Vec<NodeId> {
+        if copies.iter().all(|&n| self.holds_nothing(n)) {
+            return copies;
+        }
+        copies.into_iter().filter(|&n| !self.holds_nothing(n)).collect()
+    }
+
     /// A parameter marker or an argument marker (DECISIONS 44).
     #[inline]
     pub(crate) fn is_marker(&self, t: Tok) -> bool {
@@ -1053,6 +1077,37 @@ impl Model {
                 (self.atom(key), n, t)
             })
             .collect()
+    }
+
+    /// The property node of the host array of strings namespace `ns`
+    /// declares under `key` (a `strings` row: `node:tls` `rootCertificates`
+    /// = ref("node:tls.rootCertificates"), `elements = string`): it holds
+    /// the one array the runtime makes, its elements strings. One per
+    /// declaration, shared by every namespace object referencing it
+    /// (`node:tls`, its `default`). `None`: no such row.
+    pub(crate) fn namespace_string_array(&mut self, ns: BuiltinNs, key: &str) -> Option<NodeId> {
+        let display = self.declarations.namespace(ns, self).and_then(|s| {
+            self.declarations
+                .shape(s)
+                .properties
+                .iter()
+                .find(|p| p.key == key)
+                .and_then(|p| p.strings)
+        })?;
+        if let Some(&(_, n, _)) = self.ns_string_arrays.iter().find(|a| a.0 == display) {
+            return Some(n);
+        }
+        let t = self.host_string_array(display);
+        let n = self.node_l(display);
+        self.add_tok(n, t);
+        self.ns_string_arrays.push((display, n, t));
+        // Made after the namespace escaped: unknown code holding it may
+        // have written the array already (`Model::escape`, the Builtin arm).
+        let nt = self.tok(TokKind::Builtin(ns));
+        if let Some(&reason) = self.escaped.get(&nt) {
+            self.escape(t, reason);
+        }
+        Some(n)
     }
 
     pub(super) fn host_string_array(&mut self, display: &str) -> Tok {

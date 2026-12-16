@@ -11,17 +11,15 @@
 //! `lookup_typed_array_kind`. Around forty helpers in this module implement
 //! their half of that contract.
 //!
-//! Those delegations sat **after** the shared `clean_arr_ptr` funnel, which
-//! since #7574 rejects every *tracked non-array* GC object, and since the
-//! 2026-07-09 typed-array audit every typed array is a tracked
-//! `GC_TYPE_TYPED_ARRAY` allocation. So the four in-place mutators returned at
-//! `arr.is_null()` and their typed branch became unreachable code: `fill`,
-//! `reverse` and `copyWithin` silently did nothing at all, with no error and
-//! no diagnostic.
+//! Those delegations must come BEFORE the shared `clean_arr_ptr` funnel, which since #7574
+//! rejects every *tracked non-array* GC object; every typed array is a tracked
+//! `GC_TYPE_TYPED_ARRAY` allocation. A delegation after the funnel is unreachable: the
+//! in-place mutators return at `arr.is_null()`, so `fill`, `reverse` and `copyWithin` would
+//! silently do nothing, with no error and no diagnostic.
 //!
 //! `clean_arr_ptr`'s rejection is correct and stays — a `TypedArrayHeader`'s
-//! raw storage must never be read as boxed f64 `ArrayHeader` slots. What was
-//! wrong is the ORDER. `typed_array_receiver` now answers the "is this a
+//! raw storage must never be read as boxed f64 `ArrayHeader` slots. The ORDER matters:
+//! `typed_array_receiver` answers the "is this a
 //! typed array?" question up front, from the raw (possibly NaN-boxed) argument.
 //!
 //! ## What each test asserts, and how it can fail
@@ -525,22 +523,13 @@ fn an_array_buffer_receiver_is_not_treated_as_a_uint8array() {
 // registry (so the #3148 `lookup_typed_array_kind` delegations never answer for
 // it) and nulled by `clean_arr_ptr` (so a post-clean branch is unreachable).
 // `buffer_alloc` stamps a real `GC_TYPE_BUFFER` GcHeader through
-// `arena_alloc_gc_old`, which is why #8041's "reject every TRACKED non-array"
-// catches it and its predecessor "reject GC_TYPE_OBJECT / GC_TYPE_CLOSURE"
-// did not.
+// `arena_alloc_gc_old`, which is why #8041's "reject every TRACKED non-array" catches it.
 //
 // `array_iter_obj_raw` opens with that funnel, so EVERY branch below it — the
-// fs-dir arm, the Map/Set arm, and the iterator construction itself — was
-// unreachable for a Buffer receiver, and all three methods yielded an EMPTY
-// iterator. Measured against node v26.5.1 on `new Uint8Array([3,1,2])`:
-//
-//   method      node                    perry pre-fix
-//   .values()   [3,1,2]                 []
-//   .keys()     [0,1,2]                 []
-//   .entries()  [[0,3],[1,1],[2,2]]     []
-//
-// `keys` is the sharpest evidence this is a REGRESSION and not a standing gap:
-// it only ever reads `length`, so it answered correctly before #8041.
+// fs-dir arm, the Map/Set arm, and the iterator construction itself — is
+// unreachable for a Buffer receiver, and all three methods would yield an EMPTY
+// iterator. On `new Uint8Array([3,1,2])` node yields `.values()` [3,1,2], `.keys()`
+// [0,1,2] and `.entries()` [[0,3],[1,1],[2,2]].
 //
 // Reachable from BOTH a property-read receiver (`holder.u.values()`, which
 // codegen fuses to `js_array_values_iter_obj`) and a fully dynamic one

@@ -19,6 +19,8 @@ impl Model {
         if !self.accessor_atoms.insert(a) {
             return;
         }
+        // R-EXPORTS-KEY: an accessor under the key may intercept the store.
+        self.recheck_exports();
         // Rule I: a class whose construction read `a` (or any key: STAR)
         // through the chain no longer knows its inert keys present.
         let star = self.atoms[a as usize] == crate::STAR_KEY;

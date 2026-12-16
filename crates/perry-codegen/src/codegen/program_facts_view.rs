@@ -229,6 +229,10 @@ pub struct FactsArrRep {
     /// may hold stores its elements as I32 words (`expr::rest_elems`), so a
     /// rep-keyed load decodes the word through that accessor (B2).
     pub at_rest: bool,
+    /// wpfacts `ArrRep::noptr` (R-NOPTR-ELEM): no element word of any Array
+    /// the value may hold is ever a pointer (a double, an INT32 box, a
+    /// singleton special or the hole), so a Boxed store retires none.
+    pub noptr: bool,
 }
 
 /// wpfacts `ElemRep`.
@@ -325,6 +329,7 @@ impl FactsArrRep {
             fixed: a.fixed && b.fixed,
             im: a.im && b.im,
             at_rest: a.at_rest && b.at_rest,
+            noptr: a.noptr && b.noptr,
         }
     }
 }
@@ -386,6 +391,10 @@ pub struct ElisionFacts {
     /// Local id → the class id of the one class object it holds, when it
     /// holds nothing else (FVA 3.4): `x.k(...)` is `C.k(...)`.
     pub local_classes: std::collections::BTreeMap<u32, u32>,
+    /// R-NEW-CLASS: `new f(..)` byte offset -> the class id of the one class
+    /// object its callee holds at every copy, nothing else (wpfacts
+    /// `ModuleBindings::new_classes`): the construct is that class's.
+    pub new_classes: std::collections::BTreeMap<u32, u32>,
     pub indexed_owners: std::collections::BTreeMap<u32, FactsIndexedOwner>,
     pub number_inputs: std::collections::BTreeSet<u32>,
     /// Locals that hold only Numbers and `undefined` (at least a Number):
@@ -797,6 +806,7 @@ impl ElisionFacts {
             && self.this_of.is_empty()
             && self.local_bodies.is_empty()
             && self.local_classes.is_empty()
+            && self.new_classes.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
             && self.has_own_calls.is_empty()

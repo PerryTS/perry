@@ -497,6 +497,7 @@ impl Model {
             }
         }
         let iv = self.cur_range.unwrap_or(crate::model::Rg::TOP);
+        let exact = self.exact_rules;
         let node = &mut self.nodes[n as usize];
         let newp = prim & !node.prim;
         if newp != 0 {
@@ -507,7 +508,12 @@ impl Model {
         // A Number brings its interval: the delivering edge's, else ⊤. A
         // rule's result takes its interval from the rule only.
         if prim & prim::NUM != 0 && !node.ruled() {
-            changed |= grow_range(node, iv.num);
+            // R-GATE-RANGE: a gate relay holds its source's interval.
+            changed |= if node.relay() && exact {
+                grow_rule_range(node, iv.num)
+            } else {
+                grow_range(node, iv.num)
+            };
             if iv.frac && !node.frac() {
                 node.set_frac(true);
                 node.set_drange(true);
@@ -1590,6 +1596,7 @@ impl Model {
                 | Cons::IntegerEqual { .. }
                 | Cons::ProxyArmTarget { .. }
                 | Cons::Load { .. }
+                | Cons::ExportsLoad { .. }
                 | Cons::MCall { .. }
         ) {
             return None;

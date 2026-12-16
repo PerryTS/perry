@@ -113,8 +113,7 @@ pub(crate) fn lower_destructuring_assignment(
                             }
                         }
                         ast::Pat::Rest(_) => {
-                            // Rest pattern in assignment: [...rest] = arr
-                            // For now, skip (would need slice operation)
+                            // Rest pattern in assignment: [...rest] = arr (skipped).
                         }
                         ast::Pat::Array(nested_arr) => {
                             // Nested array destructuring: [[a, b], c] = expr
@@ -138,7 +137,7 @@ pub(crate) fn lower_destructuring_assignment(
                             exprs.push(nested_expr);
                         }
                         _ => {
-                            // Other patterns (Assign with default, etc.) - skip for now
+                            // Other patterns (Assign with default, etc.) are skipped.
                         }
                     }
                 }
@@ -237,7 +236,7 @@ pub(crate) fn lower_destructuring_assignment(
                                 exprs.push(nested_expr);
                             }
                             _ => {
-                                // Other patterns - skip for now
+                                // Other patterns are skipped.
                             }
                         }
                     }
@@ -262,12 +261,8 @@ pub(crate) fn lower_destructuring_assignment(
                     }
                     ast::ObjectPatProp::Rest(rest) => {
                         // `({ a, b, ...rest } = obj)` → rest = ObjectRest(obj, ["a","b"]).
-                        // Previously skipped, leaving `rest` undefined — which broke
-                        // every React-Compiler-memoized component that spreads its
-                        // remaining props via `...rest` (e.g. ink's Box/Text pass
-                        // the style props through the rest), collapsing layout to
-                        // defaults. Collect the statically-named keys to exclude and
-                        // bind the rest to a fresh object of the remaining own keys.
+                        // Collect the statically-named keys to exclude and bind the rest to a fresh
+                        // object of the remaining own keys.
                         let exclude_keys =
                             super::helpers::collect_static_object_pattern_keys(&obj_pat.props);
                         // Computed keys are excluded from the copy, not deleted

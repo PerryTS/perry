@@ -7,10 +7,7 @@
 //! capture-stashing constructor can have 130+ params (one per captured
 //! enclosing local in a giant minified bundle, e.g. Next.js app-route-turbo's
 //! route-module class `rJ`). Hand-writing a `match`-arm-per-arity dispatch caps
-//! out (the pre-#5437 64-arm cap silently transmuted a 135-param ctor to a
-//! 64-arg signature in release builds, so every param past the 64th read
-//! register/stack garbage — a captured function arrived non-callable and the
-//! ctor threw "value is not a function").
+//! out at its arm count; the portable fallback below panics above its own limit.
 //!
 //! Because EVERY argument is an `f64`, the platform C ABI is fully determined:
 //! the first 8 floating-point args go in FP argument registers and the rest are

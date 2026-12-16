@@ -138,8 +138,8 @@ srv.listen(0, (): void => {
 
 /// A server-side request has the same `pipe` contract: the handler runs once
 /// the body is buffered, so `req.pipe(dest)` has to write it to `dest`, end
-/// `dest`, and return `dest`. It used to fall through the server request's
-/// method dispatch as a silent no-op, which left a proxy
+/// `dest`, and return `dest`. It must not fall through the server request's
+/// method dispatch as a silent no-op, which would leave a proxy
 /// (`req.pipe(new PassThrough())`) empty and a `stream.pipeline` from it
 /// into a file waiting forever.
 #[test]
@@ -186,9 +186,9 @@ srv.listen(0, (): void => {
 
 /// `@fastify/multipart` does `request.once('data', onFirstData)` and then
 /// `request.pipe(busboy)`. The body reaches a `'data'` listener synchronously
-/// when it registers, which used to mark it consumed, so the pipe delivered
-/// nothing and never ended its destination: every multipart/form-data upload
-/// to Storage hung. Node hands the chunk to the listener and the destination
+/// when it registers, which must not mark it consumed, or the pipe delivers
+/// nothing and never ends its destination: every multipart/form-data upload
+/// to Storage hangs. Node hands the chunk to the listener and the destination
 /// alike.
 #[test]
 fn server_request_pipe_after_data_listener_still_delivers_body() {

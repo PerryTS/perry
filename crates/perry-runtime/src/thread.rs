@@ -424,12 +424,10 @@ pub enum SerializedValue {
     /// Symbol, Temporal, native handles, a detached ArrayBuffer; for a
     /// message also a function or an object marked uncloneable).
     ///
-    /// The serializer used to lower every one of these to `Inline(TAG_UNDEFINED)`,
-    /// so a capture/return of such a value crossed silently as `undefined`
-    /// with no diagnostic (2026-07-09 GC audit §6 / #6185). Instead we now
-    /// carry the human-readable type name here and raise a catchable
-    /// `TypeError` at the transfer boundary **on the main thread** — the
-    /// capture path throws synchronously from `spawn`/`parallelMap`, and the
+    /// Lowering these to `Inline(TAG_UNDEFINED)` would let a capture/return cross silently as
+    /// `undefined` with no diagnostic (#6185). Instead we carry the human-readable type name
+    /// here and raise a catchable `TypeError` at the transfer boundary **on the main thread** —
+    /// the capture path throws synchronously from `spawn`/`parallelMap`, and the
     /// `spawn` return path rejects the returned promise. This value is never
     /// deserialized; its presence anywhere in a serialized tree is a hard error.
     Unsupported(&'static str),

@@ -68,11 +68,8 @@ fn common_and_ffi_payloads_have_independent_domains() {
     assert_eq!(take_handle::<u64>(id), Some(47));
 }
 
-// #11196: the common registry and perry-ffi (every `perry-ext-*` wrapper) used
-// to mint ids from two independent counters over the same band, so the first
-// common handle and the first FFI handle were both `1`. An ext-net socket then
-// read as a bundled-events EventEmitter, and `events.once(socket, …)` parked
-// its promise on the emitter instead of listening on the socket.
+// #11196: the common registry and perry-ffi (every `perry-ext-*` wrapper) mint
+// ids from one pool, so a common handle and an FFI handle never share an id.
 #[test]
 fn common_and_ffi_ids_never_alias() {
     let _serial = REGISTRATION_TEST_LOCK

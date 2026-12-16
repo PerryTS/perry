@@ -178,7 +178,7 @@ pub fn analyze_producer(func: &Function) -> Option<ProducerInfo> {
     // Closures (functions with captures) live as runtime closure
     // values whose ABI is fixed by the caller's invocation shape.
     // Rewriting the param list would break the closure-call path's
-    // arity check at minimum. Skip for now.
+    // arity check at minimum. Skipped.
     if !func.captures.is_empty() {
         return None;
     }

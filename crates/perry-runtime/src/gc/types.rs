@@ -114,9 +114,8 @@ pub const GC_TYPE_TEMPORAL: u8 = 18;
 /// its owner's header slot, so ordinary tracing gives it exactly the
 /// owner's lifetime; movable, and holds one traced NaN-box slot.
 pub use crate::codegen_abi::GC_TYPE_OBJECT_META;
-/// Native `RegExpHeader`. RegExp used to share `GC_TYPE_OBJECT`, forcing every
-/// ObjectHeader consumer to inspect unrelated payload words for a magic value.
-/// A distinct GC kind is the authoritative, header-external discriminator.
+/// Native `RegExpHeader`. A distinct GC kind is the authoritative, header-external
+/// discriminator.
 pub const GC_TYPE_REGEXP: u8 = 20;
 /// Immutable Perex program words. All operands are integers/relative offsets;
 /// the allocation is a movable leaf reached through its RegExp owner.
@@ -145,12 +144,8 @@ const _: () = assert!(GC_TYPE_RECORD_ELEMS == perry_abi::GC_TYPE_RECORD_ELEMS);
 
 // Buffer-family flavors (#10694). Every one of these is a `BufferHeader` cell
 // with exactly `GC_TYPE_BUFFER`'s layout, tracing, size and lifetime; the type
-// byte is the brand. It used to be membership in ten address-keyed side tables
-// (`BUFFER_REGISTRY`, `ARRAY_BUFFER_REGISTRY`, `UINT8ARRAY_FROM_CTOR`, ...),
-// which every "is this a Buffer?" question paid a latch, an address window, a
-// thread-local and a hash for: 79.7M probes on a natively compiled `tsc` for 9
-// live buffers. Now the question is the header load every brand probe in the
-// runtime already does. `GcHeader::_reserved` was not an option (no free bit
+// byte is the brand, so "is this a Buffer?" is the header load every brand probe in the
+// runtime already does. `GcHeader::_reserved` cannot carry it (no free bit
 // survives the layout machinery), `BufferHeader` has no spare word (codegen
 // fixes its offsets), and a buffer is not a `GC_TYPE_OBJECT`, so it has no
 // class id to carry one.
@@ -861,11 +856,9 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
         true,
         GcExternalBytePolicy::None,
         GcLargeObjectPolicy::NotApplicable,
-        // pointer_free = FALSE since #6759 phase 1. The cell used to be one
-        // raw `f64` and nothing else; it now also carries a `meta` edge, so
-        // the collector must scan it. `validate_gc_type_info` enforces this
-        // pairing — a pointer-free type may not expose a rewrite descriptor —
-        // and caught the flag when it was left at `true`.
+        // pointer_free = FALSE: the cell carries a `meta` edge beside its raw `f64`, so the
+        // collector must scan it. `validate_gc_type_info` enforces this pairing: a pointer-free
+        // type may not expose a rewrite descriptor.
         false,
         // Own properties are child edges, requiring no move hook.
         GcMoveHookKind::None,
@@ -1811,11 +1804,10 @@ const _: () = assert!(GC_ARRAY_RAW_F64_LAYOUT == perry_abi::GC_ARRAY_RAW_F64_LAY
 /// array (conservatively) on the slow path.
 ///
 /// This is what the inline element guards consult per receiver instead of the
-/// process-wide `PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED` byte, which used to
-/// be flipped by the first retargeted array and then stood the index fast path
-/// — and with it the cheap element-store barrier — down for EVERY array in the
-/// program (a 33x whole-program cliff from one line of setup). The byte now
-/// only carries the genuinely global facts: an index on `Array.prototype` or
+/// process-wide `PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED` byte: one retargeted array
+/// flipping it would stand the index fast path, and with it the cheap element-store
+/// barrier, down for EVERY array in the program. The byte only carries the genuinely
+/// global facts: an index on `Array.prototype` or
 /// `Object.prototype`, a retargeted `Array.prototype`, or a retargeted lazy
 /// JSON array (whose materialized storage is a separate allocation that does
 /// not carry this bit).

@@ -35,6 +35,7 @@ mod array_iteration;
 mod array_length;
 mod array_member_mixin;
 mod array_named_keys;
+mod array_noptr;
 mod array_numeric;
 mod array_record;
 mod array_reps;
@@ -124,6 +125,7 @@ mod ctor_returns_object;
 mod data_define_named;
 mod dce_reach;
 mod dead_arm;
+mod dead_copies;
 mod dead_dynamic_import;
 mod dead_fn;
 mod dead_region;
@@ -165,6 +167,7 @@ mod escaped_contract_result;
 mod escaped_fn_own_return;
 mod escaped_method_this;
 mod export_star;
+mod exports_key;
 mod family_reach;
 pub(crate) mod family_summary;
 mod fetch_headers;
@@ -382,6 +385,7 @@ mod raw1;
 mod reach_accessor;
 mod reach_proto_members;
 mod reach_thenable;
+mod rebound_parent;
 mod realm_accessor_call;
 mod realm_accessor_receivers;
 mod realm_chain_computed_key;
@@ -1605,8 +1609,7 @@ fn cjs_cache_slot_holds_its_own_record() {
 /// store on what such a read returns (the loader's `child.parent = module`)
 /// is then a store on a record, not on a builtin (E20), and a call of it is
 /// no `Function(...)` call (E14). With `Object.prototype` as the prototype
-/// (`__perry_declared_keys_object`) the same read reaches the builtins: a
-/// store of `__proto__` relinks one and the value's members escape (E6); a
+/// (`__perry_declared_keys_object`) the same read reaches the builtins, and a
 /// store under a key the realm does not read back (`name`, `parent`) is
 /// their own field (rule R1, `realm_reads_store`).
 fn null_proto_read(births: &str, key: &str) -> Option<String> {
@@ -1635,9 +1638,8 @@ fn a_computed_read_of_a_null_prototype_record_stops_at_the_record() {
         null_proto_read("__perry_declared_keys_object", "name"),
         None
     );
-    // The runtime reads by name only (owner 2026-11-24 #1, E20 dropped; DEC
-    // 250): a `__proto__` store into an Object-prototype record escapes
-    // nothing (was E6).
+    // The runtime reads by name only (owner 2026-11-24 #1; DEC 250): a
+    // `__proto__` store into an Object-prototype record escapes nothing.
     assert_eq!(
         null_proto_read("__perry_declared_keys_object", "__proto__"),
         None
@@ -1776,6 +1778,7 @@ mod ek;
 mod ek_rest;
 mod field_read_calls;
 mod gen_next;
+mod async_step_done;
 mod gen_proto_lock;
 mod gen_proto_members;
 mod generator_results;
@@ -2032,6 +2035,7 @@ mod notunit7;
 mod notunit9;
 mod nsprim;
 mod object_prototype_method_calls;
+mod once_removal;
 mod onchange1;
 mod onchg2;
 mod oproto_red;

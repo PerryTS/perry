@@ -412,11 +412,17 @@ impl AtomTable {
     /// `slots` or `hidden` changed: refresh what lookups and the probe read
     /// (the agent's table published the probe's view at its birth).
     fn sync_probe(&mut self) {
-        let seen: &[AtomEntry] = if self.hidden { &[] } else { &self.slots };
+        // Derived from the buffer, not from `&self.slots`: the next insert
+        // writes a slot in place, which ends any borrow of the slice.
+        let seen: *const [AtomEntry] = match &mut self.slots {
+            _ if self.hidden => &[],
+            AtomSlots::Heap(v) => std::ptr::slice_from_raw_parts(v.as_mut_ptr(), v.len()),
+            AtomSlots::Image(s) => &raw const **s,
+        };
         self.seen = seen;
         (self.probe.slots, self.probe.mask) = match seen.len() {
             0 => (std::ptr::null(), 0),
-            len => (seen.as_ptr(), len - 1),
+            len => (seen.cast(), len - 1),
         };
     }
 }
@@ -634,8 +640,13 @@ pub(crate) unsafe fn key_first_atom(key: *const StringHeader) -> (*const StringH
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
     let word = key_word_of_hash(hash);
     // A shared string's text is immutable, and an image string is not this
-    // agent's to write.
-    if word >= KEY_WORD_MIN && (*key).refcount == 0 && !super::is_image_string(key) {
+    // agent's to write. Nor is an empty string: `""` may be the headerless
+    // static `PERRY_EMPTY_STRING`, and its atom is seeded at birth anyway.
+    if word >= KEY_WORD_MIN
+        && !bytes.is_empty()
+        && (*key).refcount == 0
+        && !super::is_image_string(key)
+    {
         (*(key as *mut StringHeader)).refcount = word;
     }
     match atom_lookup(bytes, hash) {
@@ -719,6 +730,10 @@ pub extern "C" fn js_string_pool_atom(
     hash: u64,
     is_wtf8: i32,
 ) -> *mut StringHeader {
+    if len == 0 && is_wtf8 == 0 {
+        // The empty text's atom is the runtime image seeded at birth.
+        return crate::object::runtime_layouts::empty_string_atom() as *mut StringHeader;
+    }
     if is_wtf8 != 0 || len == 0 || len > INTERN_MAX_BYTE_LEN || bytes.is_null() {
         return image_string(bytes, len);
     }

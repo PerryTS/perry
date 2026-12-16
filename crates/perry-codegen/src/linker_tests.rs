@@ -463,12 +463,9 @@ fn ll_temp_basename_is_content_addressed_not_clocked() {
 
 #[test]
 fn object_temp_name_is_unique_across_processes_but_ll_is_not() {
-    // The regression this test exists for: #7135 content-addressed BOTH
-    // temp names, so the `.o` lost the pid it used to carry. Two `perry`
-    // processes compiling identical IR then agreed on the object path —
-    // and `compile_ll_to_object` deletes the object after reading it, so
-    // they deleted each other's. Measured on macOS before the fix: 8 of 12
-    // concurrent same-source compiles failed with
+    // The `.o` name must carry the pid: two `perry` processes compiling identical IR would
+    // otherwise agree on the object path, and `compile_ll_to_object` deletes the object
+    // after reading it, so they would delete each other's (#7135):
     //   Failed to read clang output at …/perry_llvm_<hash>_0.o
     // Both processes start TEMP_NONCE_COUNTER at 0, so the counter cannot
     // separate them; only the pid can.

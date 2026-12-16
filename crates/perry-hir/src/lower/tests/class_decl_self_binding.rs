@@ -3,10 +3,7 @@
 //!
 //! `class RC { #s; static make() { return attachConfig(RC) } }` declared in a
 //! function takes the per-evaluation `ClassExprFresh` path, so the outer `RC`
-//! is a fresh heap class object. Its body used to read `ClassRef("RC")`, and a
-//! subclass built from that in a static factory (redis's
-//! `RedisClient.factory`) pinned the template as its parent: `instanceof RC`
-//! and `#s in` were then false for the caller's `RC`.
+//! is a fresh heap class object.
 
 use crate::ir::{Class, Module};
 

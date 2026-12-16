@@ -1042,10 +1042,8 @@ mod sve_prologue_tests {
     /// A callee-save store does not move sp, so it cannot end the prologue's
     /// run of stack adjustments.
     ///
-    /// Before #7984 the first `stp` after the frame-pointer setup ended the
-    /// run, so this frame decoded as 0x20 when its body SP is 0x50 further
-    /// down — placing every SP-relative root in it 80 bytes too high, silently,
-    /// on the walker that runs when `verify` is off.
+    /// Stopping at the first `stp` after the frame-pointer setup would decode this frame
+    /// as 0x20 when its body SP is 0x50 further down (#7984).
     #[test]
     fn callee_save_stores_do_not_end_the_stack_adjustment_run() {
         assert_eq!(

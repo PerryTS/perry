@@ -237,16 +237,14 @@ fn widen_lets_stmt(stmt: &mut Stmt, sets: &WidenSets) {
                 }
                 Type::String | Type::Boolean => sets.object_like.contains(id),
                 Type::Array(_) | Type::Tuple(_) => sets.non_array_object.contains(id),
-                // #10348: `var head = null` infers `Type::Null`, and this arm
-                // used to be `_ => false` — so no later assignment could ever
+                // #10348: `var head = null` infers `Type::Null`, and a later assignment must be able to
                 // repair it. Of every declared type this pass covers these two
                 // are the ones whose lie is not merely slow: `Null` and `Void`
                 // are not pointer-bearing
                 // (`typed_shape::type_is_pointer_bearing`), so a slot typed
                 // from such a local is left OUT of a class's compile-time GC
-                // pointer mask and the collector never scans it. The `head`
-                // holding a `{ … }` was exactly that, and its `next` chain was
-                // collected out from under a live object.
+                // pointer mask and the collector never scans it: a `head` holding a `{ … }` would have
+                // its `next` chain collected out from under a live object.
                 Type::Null | Type::Void => sets.non_nullish.contains(id),
                 _ => false,
             };

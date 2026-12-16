@@ -102,8 +102,7 @@ pub(super) const HTTP_HTTP2_ROWS: &[NativeModSig] = &[
         args: &[NA_JSV],
         ret: NR_OBJ_FROM_JSON_STR,
     },
-    // `@perryts/google-auth` is no longer bundled in perry-stdlib —
-    // since v0.5.1015 the package is published as a standalone npm
+    // `@perryts/google-auth` is not bundled in perry-stdlib; it is a standalone npm
     // module (https://github.com/PerryTS/google-auth). Codegen
     // dispatches `js_google_auth_*` symbols through `ffi_signatures`
     // built from the installed package's

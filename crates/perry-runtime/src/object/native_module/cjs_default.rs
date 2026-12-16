@@ -5,8 +5,8 @@
 use super::*;
 
 /// `"<mod>.default"` → `mod`. #9500: a thin view over the ONE shared table
-/// (`perry_dispatch::CJS_DEFAULT_NAMESPACE_MODULES`); the hand-maintained copy
-/// that used to live here is what the method-call router drifted from (#9485).
+/// (`perry_dispatch::CJS_DEFAULT_NAMESPACE_MODULES`); a hand-maintained copy would
+/// drift from the method-call router (#9485).
 pub(crate) fn cjs_default_base_module(module_name: &str) -> Option<&'static str> {
     perry_dispatch::cjs_default_base_module(module_name)
 }

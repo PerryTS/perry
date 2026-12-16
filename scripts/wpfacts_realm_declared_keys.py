@@ -132,7 +132,10 @@ def rows(realm):
                 if (node_module(name, kind) and prop.get("value", {}).get("kind") == "reference"
                         and host_object(value, declarations.get(value, {}).get("kind"))):
                     out.add(("object", name, prop["key"], value))
-                if (prop.get("value", {}).get("kind") == "dynamic"
+                # A host array of strings, held directly (`argv = runtime(process.argv)`)
+                # or as a reference to its own declaration
+                # (`rootCertificates = ref("node:tls.rootCertificates")`).
+                if (prop.get("value", {}).get("kind") in ("dynamic", "reference")
                         and declarations.get(value, {}).get("elements") == "string"):
                     out.add(("strings", name, prop["key"], value))
                 if (prop.get("value", {}).get("kind") == "dynamic"

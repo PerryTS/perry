@@ -2216,8 +2216,8 @@ fn apply_boxed_entry_inline_attrs(
 /// cold utility functions never bloat the binary (that is the anti-bloat
 /// property, proved by the binary-size gate). We skip `alwaysinline`
 /// functions (the hint would be redundant) and async/generator forms.
-/// Try-containing functions are ordinary inline candidates since #7302
-/// (invoke-EH removed the setjmp-era noinline requirement).
+/// Try-containing functions are ordinary inline candidates: invoke-based EH needs no
+/// noinline (#7302).
 pub(super) fn apply_public_inline_attrs(
     lf: &mut crate::function::LlFunction,
     f: &Function,

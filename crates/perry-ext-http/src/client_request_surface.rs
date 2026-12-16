@@ -776,10 +776,8 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
         }
         "abort" => js_http_client_request_abort(handle),
         "destroy" => handle_value(js_http_client_request_destroy(handle, undefined_value())),
-        // #4909 — the dynamic path (an untyped `out` parameter) used to fall
-        // through to the unknown-method arm here, so `.on('finish', cb)`
-        // silently dropped the listener even though the statically-typed
-        // route registered it fine via `js_http_on`.
+        // #4909 — the dynamic path (an untyped `out` parameter). The
+        // statically-typed route registers through `js_http_on`.
         "on" | "addListener" | "prependListener" => {
             let event = string_arg(args, 0).unwrap_or_default();
             let cb = client_outgoing::callback_from_bits(arg_bits(1));

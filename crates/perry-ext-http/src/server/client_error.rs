@@ -160,7 +160,12 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
     use super::server::{exchanges, object, object_handle};
     let owner_scope = TransientRootScope::enter();
     let owner = owner_scope.root_nanbox(object::value(server_handle));
-    let typed = object::state(server_handle).is_some();
+    let server = object::state(server_handle);
+    // SAFETY: the live server's own state, read before anything can run JS.
+    if server.is_some_and(|server| unsafe { (*server).pending_client_errors.is_empty() }) {
+        return 0;
+    }
+    let typed = server.is_some();
     let mut count = 0;
     while let Some((mut error, listeners)) =
         with_base_server_mut(object_handle(owner.get()), |server| {
@@ -171,8 +176,7 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
     {
         count += 1;
         if let Some(slot) = error.exchange_slot {
-            error.socket = exchanges::values(owner.get(), slot).0;
-            exchanges::release(owner.get(), slot);
+            error.socket = exchanges::take(owner.get(), slot).0;
         }
         let scope = TransientRootScope::enter();
         let socket = net::RootedSocket::new(error.socket);

@@ -1008,7 +1008,7 @@ pub(super) fn specialize_captured_class_factories(module: &mut Module, next_clas
         // standalone class with its own identity.
         cloned.aliases.clear();
         cloned.is_exported = false;
-        // Issue #740: if the only thing the synthesized ctor used to do was
+        // Issue #740: if the only thing the synthesized ctor did was
         // assign captures (now baked in as constants in fields) — i.e. the
         // ctor has no params and an empty body — drop the ctor entirely.
         // Otherwise codegen's `lower_new` finds the empty ctor and STOPS

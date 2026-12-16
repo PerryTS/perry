@@ -5,6 +5,7 @@
 //! the parent `link` module and are pulled in via `use super::*`.
 
 use super::*;
+use rayon::prelude::*;
 
 /// Construct the platform-specific linker command, append every required
 /// argument (object files, libraries, frameworks, system libs, native libs,
@@ -49,11 +50,15 @@ pub(crate) fn build_and_run_link(
     debug_symbols: bool,
     // `--verbose` (#6899): print the exact linker invocation before spawning
     // it and its exit status after. The hang reported in #6899 sits between
-    // the `[strip-dedup]` line and the `Wrote executable:` line — a window
-    // that previously logged NOTHING even under `--verbose`, so a report
-    // could not tell "linker never spawned" from "linker hung" from
-    // "post-link step hung". These two lines split that window.
+    // the `[strip-dedup]` line and the `Wrote executable:` line, a window that logs
+    // nothing without `--verbose`, so a report could not tell "linker never spawned" from
+    // "linker hung" from "post-link step hung". These two lines split that window.
     verbose: u8,
+    // The shared-library functions the inputs reference strongly, never
+    // weakly, and do not define (`symbol_stubs::generate`): a native glibc
+    // executable binds the ones its `-l` libraries define lazily
+    // (`lazy_imports`).
+    lazy_import_candidates: &std::collections::BTreeSet<String>,
 ) -> Result<LinkCacheStatus> {
     // #498 - supply-chain gate. Before any prebuilt archive hits the
     // linker, hash it and compare against `perry.lock`. First build
@@ -276,8 +281,11 @@ pub(crate) fn build_and_run_link(
             // rejects a named global the program doesn't define.
             if is_android {
                 let script = ctx.cache_dir.join("android-exports.map");
-                fs::create_dir_all(&ctx.cache_dir)?;
-                fs::write(&script, android_exports_map(&android_companion_imports))?;
+                super::super::cache_files::create_dir_all(&ctx.cache_dir)?;
+                super::super::cache_files::write_atomic(
+                    &script,
+                    android_exports_map(&android_companion_imports),
+                )?;
                 cmd.arg(format!("-Wl,--version-script={}", script.display()));
                 android_exports_script = Some(script);
             }
@@ -444,9 +452,10 @@ pub(crate) fn build_and_run_link(
         })
         .collect();
     let prepare_well_known = || {
-        let cacheable = std::cell::Cell::new(true);
+        let cacheable = std::sync::atomic::AtomicBool::new(true);
+        let failed = || cacheable.store(false, std::sync::atomic::Ordering::Relaxed);
         let paths = source_well_known_libs
-            .iter()
+            .par_iter()
             .map(|wk| {
                 // Wrappers precede stdlib here, so a wrapper's bundled
                 // perry-runtime copy would win first-definition over stdlib's
@@ -460,7 +469,7 @@ pub(crate) fn build_and_run_link(
                 let wk = match stdlib_lib {
                     Some(stdlib) => strip_bundled_runtime_from_well_known_lib(wk, stdlib)
                         .unwrap_or_else(|e| {
-                            cacheable.set(false);
+                            failed();
                             eprintln!(
                                 "[strip-dedup] bundled-runtime drop skipped for {} (non-fatal): {e}",
                                 wk.display()
@@ -494,7 +503,7 @@ pub(crate) fn build_and_run_link(
                         stdlib_resolves_retained_wrapper_refs,
                     )
                     .unwrap_or_else(|e| {
-                        cacheable.set(false);
+                        failed();
                         eprintln!(
                             "[strip-dedup] shared-deps drop skipped for {} (non-fatal): {e}",
                             wk.display()
@@ -504,7 +513,7 @@ pub(crate) fn build_and_run_link(
                     None => wk.clone(),
                 };
                 strip_duplicate_objects_from_well_known_lib(&wk).unwrap_or_else(|error| {
-                    cacheable.set(false);
+                    failed();
                     eprintln!(
                         "[strip-dedup] wrapper symbol rewrite skipped for {} (non-fatal): {error}",
                         wk.display()
@@ -513,7 +522,7 @@ pub(crate) fn build_and_run_link(
                 })
             })
             .collect();
-        (paths, cacheable.get())
+        (paths, cacheable.into_inner())
     };
     let (well_known_libs, wrappers_may_precede_stdlib): (Vec<PathBuf>, bool) =
         if prefer_well_known_before_stdlib && !source_well_known_libs.is_empty() {
@@ -911,7 +920,13 @@ pub(crate) fn build_and_run_link(
         // and we also link perry-runtime directly for symbols DCE'd from stdlib.
         // macOS Mach-O uses first-definition-wins natively; ELF linkers need this flag.
         cmd.arg("-Wl,--allow-multiple-definition")
+            // perry-runtime defines the C math names on glibc (perry-math
+            // `c-abi`): libm.so stays NEEDED only if a user or native object
+            // still calls a libm function perry does not provide. Ubuntu's gcc
+            // links as needed by default, Fedora's and Arch's do not.
+            .arg("-Wl,--push-state,--as-needed")
             .arg("-lm")
+            .arg("-Wl,--pop-state")
             .arg("-lpthread")
             .arg("-ldl");
         // No -lssl/-lcrypto: perry-stdlib bundles its own OpenSSL
@@ -944,8 +959,8 @@ pub(crate) fn build_and_run_link(
     // (`perry_watchos_tree_version` / `perry_watchos_toggle_changed` /
     // `perry_watchos_toast_seq` / `perry_watchos_toast_dismiss`) that
     // live in `libperry_ui_watchos.a`. A console-only TS program has
-    // `needs_ui = false`, so the UI lib was previously not added to the
-    // link line — leaving those four symbols undefined and the link
+    // `needs_ui = false`, so the UI lib would not be added to the
+    // link line, leaving those four symbols undefined and the link
     // failing. Forcing the UI lib for watchOS adds ~MBs but unblocks
     // `console.log("ok")`-only programs from compiling.
     let force_ui = is_watchos;
@@ -1090,20 +1105,16 @@ pub(crate) fn build_and_run_link(
                 // aws-lc's `hrss.o` calls `poly_Rq_mul`, whose defining
                 // assembly object (`hrss/asm/poly_rq_mul.S`) is missing
                 // from aws-lc-sys's cc-builder file list on linux x86_64,
-                // so `--whole-archive` turned that latent upstream gap into
+                // so `--whole-archive` would turn that latent upstream gap into
                 // a hard `undefined reference to aws_lc_0_41_0_poly_Rq_mul`
                 // for every GUI app linked against the prebuilt stdlib —
-                // and, pre-#5983, likewise dragged in the stdlib's
-                // `js_ext_http_*` references with perry-ext-http nowhere on
-                // the link line. Demand-driven pulling never loads those
+                // and would drag in the stdlib's `js_ext_http_*` references with
+                // perry-ext-http nowhere on the link line. Demand-driven pulling never loads those
                 // members. It is sound for the pumps because the runtime
                 // archive linked earlier had its no-op stdlib stubs
                 // localized (see force_stdlib_for_linux_ui / #5000): the
                 // UI lib's pump references stay undefined until this
                 // archive is scanned, so ld takes them from perry-stdlib.
-                // (That localization was load-bearing under --whole-archive
-                // too — with first-definition-wins, a force-included copy
-                // never outranked an unlocalized runtime stub.)
                 let linux_stdlib_for_ui =
                     stdlib_lib.clone().or_else(|| find_stdlib_library(target));
                 if let Some(ref stdlib) = linux_stdlib_for_ui {
@@ -1404,6 +1415,10 @@ pub(crate) fn build_and_run_link(
                         }
                     }
 
+                    crate::commands::cargo_paths::remap_paths(
+                        &mut cargo_cmd,
+                        rust_target_triple(target),
+                    );
                     let cargo_status =
                         super::super::tool_output::run_internal_tool(&mut cargo_cmd, verbose)?;
                     if !cargo_status.success() {
@@ -1849,6 +1864,31 @@ pub(crate) fn build_and_run_link(
     // `PERRY_FORCE_LINK_RESPONSE_FILE=1` forces the path for testing.
     cmd.args(super::extra_link_args());
 
+    // Lazy binding (`lazy_imports`): the stub object first on the line and one
+    // `--wrap` per function, so each binds on its first call instead of all
+    // before `main`. After the link-cache key: the stubs follow from the
+    // inputs the key covers.
+    let mut lazy_stubs_to_clean: Option<PathBuf> = None;
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) && is_native_glibc_executable(is_linux, is_musl, is_android, is_harmonyos, target)
+    {
+        let names = super::lazy_imports::wrapped_functions(lazy_import_candidates, cmd.get_args());
+        if !names.is_empty() {
+            fs::create_dir_all(&ctx.cache_dir)?;
+            // per process: two compiles of one project share its cache dir
+            let stubs = ctx
+                .cache_dir
+                .join(format!("lazy-imports-{}.o", std::process::id()));
+            fs::write(&stubs, super::lazy_imports::stub_object(&names)?)?;
+            cmd = super::lazy_imports::with_first_input(&cmd, &stubs);
+            cmd.args(super::lazy_imports::wrap_args(&names));
+            lazy_stubs_to_clean = Some(stubs);
+        }
+    }
+
     let mut response_file_to_clean: Option<PathBuf> = None;
     if cfg!(target_os = "windows")
         || std::env::var_os("PERRY_FORCE_LINK_RESPONSE_FILE").is_some()
@@ -1864,7 +1904,7 @@ pub(crate) fn build_and_run_link(
     }
 
     // #6899 breadcrumbs: everything between `[strip-dedup]` and
-    // `Wrote executable:` used to run silently, so a hang in this window was
+    // `Wrote executable:` would otherwise run silently, so a hang in this window is
     // unattributable. Print the spawn and the return, on stderr like the
     // strip-dedup lines, flushed via eprintln's line buffering.
     if verbose > 0 {
@@ -1883,6 +1923,9 @@ pub(crate) fn build_and_run_link(
         }
     }
     if let Some(path) = response_file_to_clean {
+        let _ = fs::remove_file(path);
+    }
+    if let Some(path) = lazy_stubs_to_clean {
         let _ = fs::remove_file(path);
     }
     if let Some(path) = embedded_info_plist_path {
@@ -1985,7 +2028,13 @@ mod native_glibc_link_tests {
         assert!(!native(true, false, true, false, None));
         assert!(!native(true, false, false, true, None));
         assert!(!native(false, false, false, false, None));
-        assert!(!native(true, false, false, false, Some("aarch64-linux-android")));
+        assert!(!native(
+            true,
+            false,
+            false,
+            false,
+            Some("aarch64-linux-android")
+        ));
     }
 }
 

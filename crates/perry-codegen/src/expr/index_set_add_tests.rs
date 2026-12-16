@@ -20,6 +20,7 @@ const GROWABLE: FactsArrRep = FactsArrRep {
     fixed: false,
     im: false,
     at_rest: false,
+    noptr: false,
 };
 
 /// IR of `SRC`; with `rep`, `storeNum`'s `a` is `Arr(rep)`, and with `key`

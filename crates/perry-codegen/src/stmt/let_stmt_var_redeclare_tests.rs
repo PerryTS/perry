@@ -92,7 +92,7 @@ fn var_redeclared_numeric_array_compare_against_void_stays_boxed() {
 }
 
 /// Control: the SAME shape through a `let` (no redeclaration ambiguity)
-/// already took the boxed path before this fix and must keep doing so.
+/// already takes the boxed path and must keep doing so.
 #[test]
 fn let_numeric_array_compare_against_void_stays_boxed() {
     let ir = ir_for(

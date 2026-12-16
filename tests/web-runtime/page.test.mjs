@@ -148,7 +148,7 @@ describe("perry/system", () => {
             return { page, lines: page.printed().split("\n").filter(line => line.startsWith(prefix)) };
         };
 
-        test("getLocale is the two-letter language", async t => {
+        test("getLocale is the language without its region", async t => {
             const { lines } = await answers(t, { context: { locale: "fr-CA" } }, "locale ");
             assert.deepEqual(lines, ["locale fr"]);
         });

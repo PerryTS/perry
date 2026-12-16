@@ -1814,11 +1814,9 @@ fn lower_instance_method_call(
                     // clone, when one was emitted. Hoisted above the
                     // typed-receiver branch because BOTH exits of this block
                     // are guard-free under the same Phase 3b proof — the
-                    // typed-receiver arm's own generic fallback used to call
-                    // the guard-ridden public body while the plain exit 25
-                    // lines below routed to the clone, so a proven receiver
-                    // whose ARGUMENTS happened to be non-plain-double silently
-                    // lost the receiver proof too.
+                    // typed-receiver arm's own generic fallback must route to the clone too, not to the
+                    // guard-ridden public body, or a proven receiver whose ARGUMENTS happen to be
+                    // non-plain-double would lose the receiver proof.
                     //
                     // A `pshape_methods` hit additionally proves `class_name`
                     // DECLARES `property` — so the clone's `this` is exactly

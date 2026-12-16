@@ -310,9 +310,7 @@ mod undeclared_prototype_tests;
 pub(crate) const FIELD_CACHE_SIZE: usize = 1024;
 
 /// #6759 Phase A: property-lookup inline caches, grouped as the
-/// `field_lookup` field of [`crate::state::RuntimeState`]. Previously a
-/// function-local `thread_local!` in `get_field_by_name_tail` plus a module
-/// `thread_local!` in `has_property`; reach them via
+/// `field_lookup` field of [`crate::state::RuntimeState`]; reach them via
 /// `crate::state::state().field_lookup`.
 pub(crate) struct FieldLookupCaches {
     /// Fixed-size direct-mapped cache (no allocation, no HashMap): each
@@ -497,7 +495,7 @@ mod buffer_ic_miss_tests {
             (FETCH_HANDLE_BAND_START, "fetch band start"),
             (FETCH_HANDLE_BAND_START + 1, "inside the fetch band"),
             (FETCH_HANDLE_BAND_END - 1, "fetch band end"),
-            (PROXY_ID_BAND_START, "proxy id band"),
+            (UI_STATE_ID_BAND_START, "ui state id band"),
             (HANDLE_BAND_MAX - 1, "last handle-band address"),
             (1, "smallest handle"),
         ];

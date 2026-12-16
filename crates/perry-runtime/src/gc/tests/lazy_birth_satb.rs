@@ -105,10 +105,9 @@ fn lazy_birth_during_full(identity: Id, when: When, sabotaged: bool) -> bool {
             // Map: the realm exists and binds the constructor; the family is
             // born by the first ask. EventTarget: born by realm setup, which
             // runs inside the cycle below.
-            let mut holder = 0usize;
             if !event_target {
                 let _ = crate::object::js_get_global_this();
-                holder = crate::array::intrinsic_constructor_addr_if_bound(identity);
+                let holder = crate::array::intrinsic_constructor_addr_if_bound(identity);
                 assert_ne!(holder, 0, "premise: the realm bound the constructor");
                 assert_eq!(
                     crate::array::intrinsic_prototype_addr_if_bound(identity),
@@ -145,12 +144,13 @@ fn lazy_birth_during_full(identity: Id, when: When, sabotaged: bool) -> bool {
             // judges them, and traces them before the birth below.
             promote_young_space_for_tests();
             let marker = (*marker_root & POINTER_MASK) as usize;
-            if !event_target {
-                holder = crate::array::intrinsic_constructor_addr_if_bound(identity);
-                assert!(!crate::arena::pointer_in_nursery(holder), "premise: the constructor is old");
+            let holder = if event_target {
+                marker
             } else {
-                holder = marker;
-            }
+                let holder = crate::array::intrinsic_constructor_addr_if_bound(identity);
+                assert!(!crate::arena::pointer_in_nursery(holder), "premise: the constructor is old");
+                holder
+            };
 
             // A long old chain keeps the cycle marking while the birth lands.
             let mut next = NUMBER;

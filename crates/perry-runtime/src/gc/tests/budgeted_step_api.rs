@@ -73,8 +73,8 @@ fn arena_pressure_budgeted_step_starts_bounded_minor_cycle() {
 
 #[test]
 fn synchronous_only_registered_scanner_runs_inline_under_default_incremental() {
-    // #6180 flip: incremental is the DEFAULT. Unbudgeted mutable scanners no
-    // longer block the budgeted stepper — they run synchronously inside the
+    // #6180: incremental is the DEFAULT. Unbudgeted mutable scanners do not block the
+    // budgeted stepper — they run synchronously inside the
     // initial root-scan step (a bounded initial-mark pause). The meaningful
     // contract is that the cycle starts, completes, and roots the scanner
     // sees survive.

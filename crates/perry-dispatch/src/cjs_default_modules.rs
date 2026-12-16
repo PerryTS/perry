@@ -4,17 +4,11 @@
 //! `process.getBuiltinModule('<mod>')` hand out a `<mod>.default` namespace
 //! whose method calls and property reads must reach the base module.
 //!
-//! #9500 (from #9485 / #9498): this knowledge used to live in FOUR
-//! hand-maintained copies — the runtime's `cjs_default_base_module` and
-//! `cjs_default_namespace_name` tables, the `cjs_default_export_value` match
-//! arm, the method-call router's own `<mod>.default → base` list, and the
-//! HIR's `is_cjs_style_native_default_import` (itself duplicated in two files
-//! that had already drifted apart: one lacked `ffi`, `inspector`,
-//! `inspector/promises` and `wasi`). The router's copy drifted far enough that
-//! `require('child_process').spawn(...)` dispatched under a name with no
-//! bucket and returned `undefined` WITHOUT SPAWNING, which is why claude-code's
-//! MCP stdio client reported `Failed to connect` (#9485). Every consumer now
-//! derives from this table: adding a module here is the whole edit.
+//! Every consumer (the runtime's default-namespace tables, the method-call
+//! router, the HIR) derives from this table: a module is added here and
+//! in the list `spelled_out_list_matches_the_shared_table` (perry-runtime's
+//! `native_module_dispatch.rs`) compares with it. A second hand-kept copy that drifts makes `require('<mod>').f(...)`
+//! dispatch under a name with no bucket and return `undefined` (#9485, #9500).
 //!
 //! Base names are the runtime's canonical spellings (`path.posix`, not
 //! `path/posix`; `util`, not `sys`) — the alias folding happens in

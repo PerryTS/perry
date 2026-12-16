@@ -24,7 +24,6 @@ use std::collections::HashMap;
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
     fn js_is_truthy(value: f64) -> i32;
 }
 
@@ -55,12 +54,6 @@ pub(crate) fn scan_android_webview_gc_roots(visitor: &mut perry_ffi::GcRootVisit
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let p = perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    unsafe { js_nanbox_string(p as i64) }
-}
 
 /// Create a WebView. Returns the widget handle. `ephemeral_hint` ∈
 /// {0.0, 1.0}: when 1.0 (ephemeral), wipes process-wide cookies +
@@ -375,7 +368,7 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewShouldNavigat
         if on_should == 0.0 {
             return true; // allow
         }
-        let url_nb = nanbox_str(&url_str);
+        let url_nb = perry_ui::js::string(&url_str);
         let closure_ptr = unsafe { js_nanbox_get_pointer(on_should) } as *const u8;
         if closure_ptr.is_null() {
             return true;
@@ -416,7 +409,7 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewLoaded(
             return;
         }
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let nb = nanbox_str(&url_str);
+            let nb = perry_ui::js::string(&url_str);
             unsafe { js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nb) };
         }));
     });
@@ -450,7 +443,7 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewError(
             return;
         }
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let msg_nb = nanbox_str(&msg);
+            let msg_nb = perry_ui::js::string(&msg);
             unsafe {
                 js_closure_call2(
                     closure_ptr,
@@ -493,7 +486,7 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeWebViewEvalResult(
             return;
         }
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let nb = nanbox_str(&s);
+            let nb = perry_ui::js::string(&s);
             unsafe { js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nb) };
         }));
     });
@@ -558,26 +551,12 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
     })
 }
 
-pub fn set_allowed_domains(handle: i64, domains_arr_handle: i64) {
-    unsafe extern "C" {
-        fn js_array_get_length(arr: i64) -> i64;
-        fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
-        fn js_get_string_pointer_unified(value: f64) -> *const u8;
-    }
-    let mut domains = Vec::new();
-    unsafe {
-        let len = js_array_get_length(domains_arr_handle);
-        for i in 0..len {
-            let elem = js_array_get_element_f64(domains_arr_handle, i);
-            let str_ptr = js_get_string_pointer_unified(elem);
-            if !str_ptr.is_null() {
-                domains.push(str_from_header(str_ptr).to_string());
-            }
-        }
-    }
-    WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.allowed_domains = domains;
+/// Replace the hosts the page may visit with a JS array of strings.
+pub fn set_allowed_domains(handle: i64, domains: i64) {
+    let domains = perry_ui::js::read_strings(domains);
+    WEBVIEW_STATES.with(|states| {
+        if let Some(state) = states.borrow_mut().get_mut(&handle) {
+            state.allowed_domains = domains;
         }
     });
 }

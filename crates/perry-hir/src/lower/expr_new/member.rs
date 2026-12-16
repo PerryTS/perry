@@ -230,6 +230,7 @@ pub(crate) fn lower_new_member_native(
             {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Some(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,

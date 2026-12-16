@@ -38,6 +38,7 @@ impl Model {
             | Cons::DeleteIdx { .. }
             | Cons::Meta { .. }
             | Cons::Load { .. }
+            | Cons::ExportsLoad { .. }
             | Cons::ProtoKey { .. }
             | Cons::CjsPublish { .. }
             | Cons::LenIndex { .. }

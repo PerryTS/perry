@@ -1,7 +1,7 @@
 // W3HOST (2026-11-16): `new Worker(filename, options)` (HIR WorkerNew) is a
 // host construct the model runs exactly: the filename is converted to a
 // string, the options are read by [[Get]] (getters run) and cloned, and the
-// result is a fresh host Worker object. Its operands no longer reach
+// result is a fresh host Worker object. Its operands reach no
 // "unmodeled code", so the realm's builtin prototypes stay unwritten
 // (HTML Living Standard, Worker constructor; StructuredSerialize; ECMA-262
 // 7.1.17 ToString, 10.1.8.1 OrdinaryGet).

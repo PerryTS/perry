@@ -1,0 +1,1 @@
+- Native glibc x86_64 executables bind their libc imports lazily through --wrap stubs written at link time (one link, no assembler run). Freehand --version runs 106.9k fewer instructions (-11.2%). (#16921).

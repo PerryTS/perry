@@ -1,9 +1,7 @@
-//! #6986: `lower_builtin_new`'s (`lower_call/builtin.rs`) multi-argument
-//! constructor arms threaded plain `lower_expr` sequences the same way
-//! `lower_new_impl_inner`'s three non-class branches did before #7699 —
-//! argument 0 finished, sat in a bare SSA register, and a later argument's
-//! lowering (or a discard loop lowering the tail for side effects) could
-//! collect before argument 0 was read.
+//! #6986: `lower_builtin_new`'s (`lower_call/builtin.rs`) multi-argument constructor arms
+//! must not thread plain `lower_expr` sequences: argument 0 would sit in a bare SSA
+//! register, and a later argument's lowering (or a discard loop lowering the tail for
+//! side effects) could collect before argument 0 was read.
 //!
 //! `Expr::New { class_name, .. }` reaches `lower_builtin_new` whenever
 //! `class_name` is not a key in `module.classes` — every fixture below
@@ -13,7 +11,7 @@
 //! setup the pg/sqlite/redis/mongo/decimal/rate-limiter/cron arms need.
 //!
 //! Each positive test below picks one of the three `adopt_*` shapes
-//! `builtin.rs` now uses and asserts the #6951 contract through
+//! `builtin.rs` uses and asserts the #6951 contract through
 //! [`assert_rooted_across`]: the first operand is stored into a rooted slot
 //! before the later operand's (or the discard loop's) allocation, and the
 //! consuming runtime call re-reads it from that slot rather than taking the

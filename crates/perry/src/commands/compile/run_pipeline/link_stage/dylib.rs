@@ -50,12 +50,9 @@ pub(super) fn link(
         // lld-link is preferred here: it has always honored
         // /FORCE:UNRESOLVED on the LLVM .o files that Perry emits
         // (treating the missing symbols as warnings that produce a
-        // runnable DLL). MSVC link.exe was historically excluded because
-        // it returned 0 WITHOUT writing the DLL on this input; re-tested
-        // 2026-07 against MSVC 14.50 (VS 2026 Build Tools), link.exe now
-        // writes a loadable DLL (exit 0 + LNK4088, exports resolve via
-        // GetProcAddress), so it is accepted as a fallback when lld-link
-        // is absent. The post-link existence check below turns any older
+        // runnable DLL). MSVC link.exe (14.50, VS 2026 Build Tools) writes a loadable DLL
+        // (exit 0 + LNK4088, exports resolve via GetProcAddress), so it is accepted as a
+        // fallback when lld-link is absent. The post-link existence check below turns any older
         // toolset that still silently drops the output into an
         // actionable error instead of a mystery "file not found" later.
         // See also the cross-linker note in `select_linker_command`.

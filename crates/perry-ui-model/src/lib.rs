@@ -5,6 +5,9 @@
 //! one place prevents `types/perry/ui/index.d.ts`, compiler lowering, and the
 //! event runtime from drifting silently.
 
+pub mod control_size;
+pub mod scroll_end;
+
 /// One member of Perry's public `Key` const enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyMember {

@@ -3,11 +3,8 @@
 //! `Buffer.byteLength`, and `Buffer.concat`.
 //!
 //! Node throws synchronously on bad arguments to these functions with a
-//! specific `.code` (`ERR_INVALID_ARG_TYPE` / `ERR_OUT_OF_RANGE`); Perry
-//! previously coerced silently — `Buffer.alloc('x')` returned an empty
-//! buffer, `Buffer.concat('x')` treated the string pointer as an array
-//! header — so `assert.throws`-style tests saw "Missing expected exception"
-//! once #1924 stopped masking the no-throw case.
+//! specific `.code` (`ERR_INVALID_ARG_TYPE` / `ERR_OUT_OF_RANGE`); these helpers do
+//! the same.
 //!
 //! These helpers reuse the generic Node-error primitives in
 //! [`crate::fs::validate`] (`describe_received`, `throw_type_error_with_code`,

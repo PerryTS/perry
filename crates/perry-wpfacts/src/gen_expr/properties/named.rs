@@ -109,7 +109,17 @@ impl<'a> Gen<'a> {
                 if let Some(callee) = self.private_method_callee(mi, object) {
                     return callee;
                 }
-                let dst = self.private_getter_or_load(mi, object, o, a);
+                // R-EXPORTS-KEY: a read tied to one `require_x()` whose
+                // callback surely stored the key (`exports_key`).
+                let tied = self
+                    .exports_keys
+                    .get(mi as usize)
+                    .is_some_and(|x| x.tied(object, property));
+                let dst = if tied {
+                    self.exports_load(o, Key::Named(a))
+                } else {
+                    self.private_getter_or_load(mi, object, o, a)
+                };
                 // S8: on the global sentinel a name the main realm does not
                 // declare is [[Get]] on the global object (`loads::tok_load`);
                 // in a module a Worker may run, also what the Worker global's

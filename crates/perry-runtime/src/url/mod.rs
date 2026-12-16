@@ -66,12 +66,11 @@ pub use self::url_pattern::{
 /// `TypeError: Cannot convert a Symbol value to a string` (matching Node /
 /// V8). Returns a heap `*mut StringHeader` (never null for non-symbol inputs).
 ///
-/// Callers previously routed arguments through `js_get_string_pointer_unified`,
-/// which only extracts an existing string pointer and yields a null/garbage
-/// pointer for non-string values — so `new URL(123, base)` lost its argument
-/// and symbols silently produced the wrong result instead of throwing. This
-/// mirrors `text::text_encoder_string_ptr`, the analogous coercion used by
-/// `TextEncoder.encode`.
+/// Callers must not route arguments through `js_get_string_pointer_unified`, which only
+/// extracts an existing string pointer and yields a null/garbage pointer for non-string
+/// values: `new URL(123, base)` would lose its argument and symbols would silently produce
+/// the wrong result instead of throwing. This mirrors `text::text_encoder_string_ptr`, the
+/// analogous coercion used by `TextEncoder.encode`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_coerce_string(value: f64) -> *mut StringHeader {
     if unsafe { crate::symbol::js_is_symbol(value) != 0 } {

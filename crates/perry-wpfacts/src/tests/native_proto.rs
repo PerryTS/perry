@@ -95,9 +95,7 @@ fn interpreted_code_keeps_a_named_import_parent() {
     // Owner rule 2026-11-29: interpreted code writes no builtin prototype or
     // namespace member, a builtin module's export among them, so the parent
     // of a subclass of the named import stays the realm's `EventEmitter`
-    // and the subclass does not escape through it. (Was: interpreted code
-    // may replace the `events` export, `syncBuiltinESMExports`, so the
-    // subclass escaped through a top super.)
+    // and the subclass does not escape through it.
     let src = format!("{PRELUDE}c.absent?.(d); new Function(k)();\nconsole.log(d.y);");
     let pf = facts_with(&src, interp_cfg());
     assert!(pf.interp.is_some());

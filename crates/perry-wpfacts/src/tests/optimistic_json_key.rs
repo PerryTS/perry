@@ -3,7 +3,7 @@
 //! `PERRY_FACTS_OPTIMISTIC_JSON_KEY=1`, `Model::json_key_optimistic`). A
 //! computed key on a `JSON.parse` object or a program literal / Array is
 //! assumed to name no built-in member. Every fixture runs both ways: with
-//! the switch off (the named control) it is today's solve.
+//! the switch off (the named control) the solve runs without the rule.
 use super::*;
 
 fn run(src: &str, on: bool) -> ProgramFacts {

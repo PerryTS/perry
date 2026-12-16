@@ -19,10 +19,7 @@ use super::{local_wall_clock_to_utc, make_utc_ms, time_clip};
 ///     ECMA-262 §21.4.3.2 splits the default zone on whether a TIME is
 ///     present: a date-ONLY form with no offset is UTC, a date-TIME form
 ///     with no offset is LOCAL wall-clock time. An explicit designator wins
-///     in both. (#9449: this comment previously claimed date-time forms
-///     were "also treated as UTC (matching V8's ISO handling)" and the code
-///     did that — wrong against both node and the spec, and the reason the
-///     behaviour looked deliberate.)
+///     in both (#9449).
 ///   - "YYYY-MM-DD HH:MM:SS" (space separator, MySQL form).
 ///   - RFC-1123 / IETF: "Thu, 01 Jan 1970 00:00:00 GMT",
 ///     "01 Jan 1970 00:00:00 GMT" (with optional weekday and optional

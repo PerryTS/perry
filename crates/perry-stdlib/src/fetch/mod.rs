@@ -167,8 +167,7 @@ fn normalize_proxy(uri: &str, token: Option<&str>) -> Result<String, String> {
 }
 
 /// Install (or clear) the process-wide fetch proxy. Exported for native
-/// bindings; perry-ext-undici's `setGlobalDispatcher` glue was the caller
-/// until that binding was removed. A null `uri_ptr` clears the proxy
+/// bindings. A null `uri_ptr` clears the proxy
 /// (an undici `Agent` dispatcher = direct connections). Returns 1.0 on
 /// success, 0.0 when the proxy URI/token is invalid (the current proxy
 /// state is left unchanged in that case).
@@ -522,15 +521,9 @@ pub extern "C" fn js_fetch_response_count() -> i64 {
 }
 
 /// Build a NaN-boxed JSValue holding a real `Error` object for promise
-/// rejection. Pre-fix (#236) every fetch error site NaN-boxed a bare
-/// `*StringHeader` with `POINTER_TAG` (0x7FFD), which the uncaught-exception
-/// printer in `perry-runtime/src/exception.rs` then read as an
-/// the first `ObjectHeader` u32 (`class_id` since #8113) — `byte_len` of the message string is
-/// neither `OBJECT_TYPE_ERROR` (2) nor `OBJECT_TYPE_REGULAR` (1), so the
-/// printer fell through to the generic stringifier which printed
-/// `Uncaught exception: [object Object]`. Allocating a real
-/// `ErrorHeader` makes the printer take the dedicated Error arm and emit
-/// `Uncaught exception: Error: <message>` with a stack frame.
+/// rejection. A bare `*StringHeader` boxed with `POINTER_TAG` is not an error
+/// object: the uncaught-exception printer would render it as
+/// `[object Object]` instead of `Error: <message>` with a stack frame (#236).
 unsafe fn fetch_error_bits<S: AsRef<str>>(msg: S) -> u64 {
     let s = msg.as_ref();
     let msg_str = js_string_from_bytes(s.as_ptr(), s.len() as u32);
@@ -1418,8 +1411,7 @@ pub extern "C" fn js_request_get_body(handle: f64) -> f64 {
 /// `request.body` of the Request record `id` (both the typed getter and the
 /// dynamic property read). A read body is a `ReadableStream` that is closed,
 /// disturbed and locked, as Node leaves it after `text()` and friends, so
-/// `getReader()` on it throws and `bodyUsed` agrees with it; it used to be the
-/// emptied bytes as `""`.
+/// `getReader()` on it throws and `bodyUsed` agrees with it.
 pub(super) fn request_body_value(id: usize) -> f64 {
     enum Body {
         Bytes(Vec<u8>),

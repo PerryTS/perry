@@ -47,11 +47,16 @@ A scrollable container. Built empty, then filled via `scrollviewSetChild`:
 {{#include ../../examples/ui/layout/snippets.ts:scrollview}}
 ```
 
+`scrollviewSetOffset(scroll, x, y)` and `scrollviewScrollTo(scroll, x, y)`
+scroll to `y`, the offset `scrollviewGetOffset(scroll)` returns. `x` applies on
+iOS only: a `ScrollView` scrolls vertically everywhere else.
+
 ## LazyVStack
 
 A vertically scrolling list that lazily renders items. More efficient than
-`ScrollView` + `VStack` for thousands of rows — on macOS this is backed by
-`NSTableView` so only rows in the visible rect are realized.
+`ScrollView` + `VStack` for thousands of rows: on macOS (`NSTableView`), iOS,
+tvOS and visionOS (`UITableView`), Android (`ListView`) and the web only the
+rows in the visible rect are created.
 
 ```typescript
 {{#include ../../examples/ui/layout/snippets.ts:lazyvstack}}
@@ -59,9 +64,11 @@ A vertically scrolling list that lazily renders items. More efficient than
 
 When the underlying data changes, call `lazyvstackUpdate(handle, newCount)` to
 refresh. Override the default 44pt row height with `lazyvstackSetRowHeight`.
-On macOS, the widgets a row's render creates are released when the row leaves
-the visible rect, so the render closure must build the row afresh each time it
-is called (see [Binding lifetime](state.md#binding-lifetime)).
+On the native platforms above, the widgets a row's render creates are released
+when the row leaves the visible rect, so the render closure must build the row
+afresh each time it is called (see [Binding lifetime](state.md#binding-lifetime)).
+On the web a row is created the first time it can be seen and kept until the
+list reloads.
 
 ## NavStack
 

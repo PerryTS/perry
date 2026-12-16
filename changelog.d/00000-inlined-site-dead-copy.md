@@ -1,0 +1,1 @@
+Improved: an element read or store inside a function that is inlined at its call now gets its typed-array, quiet and method-site facts. The function's original body, which no call reaches after inlining, shares the site and used to refuse the facts with an empty receiver; a site copy that never runs no longer counts, and a site no copy of which runs stays refused.

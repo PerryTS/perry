@@ -1,19 +1,8 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 
-// This file used to exercise the `PERRY_UNBOXED_OBJECT_FIELDS` prototype's
-// `js_gc_init_unboxed_object_layout` installer. That prototype was deleted
-// (Phase 4b cleanup): its write path was bit-identical to the default
-// typed-shape path and its read side was never implemented. The coverage the
-// file carried for behavior that still exists moved onto the load-bearing
-// `js_gc_init_typed_shape_layout` installer: raw-numeric scan skipping, the
-// copying-minor descriptor transfer, and descriptor invalidation on every
-// shape-changing mutation (dynamic add, delete, defineProperty, accessors).
-// The prototype-only twins (zero-raw-field scan, pointer-write fallback,
-// `layout_transfer` on move) were dropped — `typed_shape.rs` and
-// `object_closure_slots.rs` already pin those paths for the default installer.
-// Charter step 5: the raw-numeric scan skipping and the copy transfer are now
-// the shape's `F64` lanes (the collector traces an object by its shape).
+// Raw-numeric scan skipping and the copying minor over the shape's `F64` lanes
+// (charter step 5: the collector traces an object by its shape).
 
 #[test]
 fn test_layout_scan_trace_counts_raw_numeric_object_fields() {

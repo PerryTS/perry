@@ -7,21 +7,18 @@
 //! MAIN thread drains — from `js_readline_process_pending`, reached through
 //! `js_run_stdlib_pump` once per event-loop turn.
 //!
-//! It used to push and go straight back into `read(2)` without calling
-//! `js_notify_main_thread()`. The main loop was therefore never told the input
-//! existed: it learned about a keystroke only when it happened to wake for some
-//! *other* reason. `js_wait_for_event` sizes that sleep from the timer
-//! deadlines, so the delivery latency was whatever the next timer was — and for
-//! a program sitting idle waiting for input, with no timer armed at all, the
-//! full `IDLE_CAP_MS` (1 s) safety cap.
+//! It must call `js_notify_main_thread()` after pushing, before it goes back into
+//! `read(2)`. Otherwise the main loop is never told the input exists: it learns about a
+//! keystroke only when it happens to wake for some *other* reason. `js_wait_for_event`
+//! sizes that sleep from the timer deadlines, so the delivery latency is whatever the
+//! next timer is — and for a program sitting idle waiting for input, with no timer armed
+//! at all, the full `IDLE_CAP_MS` (1 s) safety cap.
 //!
-//! Measured on the claude-code bundle before the fix: 695-963 ms from keypress
-//! to the `'data'` handler (Node: sub-millisecond). Every other cross-thread
-//! producer in the tree already follows the protocol the event pump documents
-//! ("producer: push_to_queue(); js_notify_main_thread()") — the child-process
-//! reactor, the pty reactor, dgram, signals, and perry-runtime's OWN stdin
-//! reader in `os_process_streams`. readline's reader was the one that skipped
-//! it.
+//! On the claude-code bundle that was 695-963 ms from keypress to the `'data'` handler
+//! (Node: sub-millisecond). Every other cross-thread producer in the tree follows the
+//! protocol the event pump documents ("producer: push_to_queue();
+//! js_notify_main_thread()") — the child-process reactor, the pty reactor, dgram,
+//! signals, and perry-runtime's OWN stdin reader in `os_process_streams`.
 //!
 //! The test measures from the parent: it writes one chunk after the child is
 //! known to be parked, and times how long the child takes to echo it back. It

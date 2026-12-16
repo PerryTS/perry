@@ -233,9 +233,8 @@ pub fn on_data(conn_id: i64, bytes: &[u8]) {
 /// Returns whether this layer still owned the connection. `false` means the
 /// close handshake already finished and the host has already shut its own side
 /// down — a second shutdown then answers `ENOTCONN`, which arrives as a
-/// `NET_ERROR` and used to be answered with `destroy_connection`, i.e. a reset.
-/// The reset raced the answering close frame still on the wire, so an external
-/// peer saw 1006 instead of the code it had just been echoed.
+/// `NET_ERROR`. Answering that with a reset would race the closing frame still
+/// on the wire, and the peer would see 1006 instead of the echoed code.
 pub fn on_eof(conn_id: i64) -> bool {
     let Some((ws_id, code)) = with_link(conn_id, |link| (link.ws_id, link.codec.eof())) else {
         return false;
@@ -547,10 +546,9 @@ mod tests {
     }
 
     /// #11309: a completed closing handshake ends the connection through the
-    /// transport the link was adopted with. It used to `forget` the link first
-    /// and then look the transport up, which found only the process default —
-    /// absent unless `perry-ext-http` is linked — so the socket was never shut
-    /// down and a standalone server + client program never exited.
+    /// transport the link was adopted with, so the transport is read before the
+    /// link is forgotten. The process default is absent unless `perry-ext-http`
+    /// is linked.
     #[test]
     fn a_completed_close_finishes_through_the_links_own_transport() {
         FINISHES.store(0, Ordering::SeqCst);
