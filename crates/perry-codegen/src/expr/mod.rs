@@ -3492,6 +3492,8 @@ pub(crate) mod suffix_cursor;
 
 #[cfg(test)]
 mod bigint_bitwise_tests;
+#[cfg(test)]
+mod bitwise_i32_merge_tests;
 pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;

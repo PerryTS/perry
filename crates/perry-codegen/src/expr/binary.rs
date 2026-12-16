@@ -288,6 +288,14 @@ fn witness_facts_leaves(ctx: &mut FnCtx<'_>, values: &[String], facts: &[bool]) 
 /// [`emit_is_int64_exact_number`] — so once any operand needs a guard, every
 /// operand is range-tested and the numeric arm's ToInt32 is a single
 /// `fptosi`. With no guard at all, `toint32_wrap` covers every Number.
+///
+/// When one operand needs no test it is a Number, so the helper cannot return
+/// a BigInt (a BigInt beside a Number is a TypeError): `&`, `|`, `^`, `<<`
+/// and `>>` are an int32 on both arms, and so is `>>>` by a constant count of
+/// 1..=31. Those arms merge as i32 and widen once after the merge, so an
+/// integer use of the result (`((x - 1) & MASK) * 2` as an index) is not cut
+/// off from the integer by a double phi. With two tested operands the helper
+/// may return a BigInt, and the merge stays a double.
 fn lower_guarded_numeric_arith(
     ctx: &mut FnCtx<'_>,
     op: BinaryOp,
@@ -306,6 +314,7 @@ fn lower_guarded_numeric_arith(
         .map(|(leaf, f)| !f && !crate::type_analysis::expr_produces_canonical_raw_f64(ctx, leaf))
         .collect();
     let range_guard = is_bitwise_op(op) && needs_test.contains(&true);
+    let one_is_number = needs_test.contains(&false);
 
     with_operands_rooted(ctx, &leaves, |ctx, values| {
         witness_facts_leaves(ctx, values, &facts)?;
@@ -326,41 +335,47 @@ fn lower_guarded_numeric_arith(
                 None => is_num,
             });
         }
+        let bitwise_i32 = |ctx: &mut FnCtx<'_>, l: &str, r: &str| {
+            // Under the range guard both operands are Numbers with
+            // |v| < 2^63, where truncating to i64 and keeping the low 32
+            // bits IS ToInt32 (#11384). Otherwise take the guarded
+            // hardware fast path with its exact cold arm (#10897).
+            let (li, ri) = if range_guard {
+                let blk = ctx.block();
+                (blk.toint32_fast(l), blk.toint32_fast(r))
+            } else {
+                (ctx.toint32_wrap(l), ctx.toint32_wrap(r))
+            };
+            let blk = ctx.block();
+            match op {
+                BinaryOp::BitAnd => blk.and(I32, &li, &ri),
+                BinaryOp::BitOr => blk.or(I32, &li, &ri),
+                BinaryOp::BitXor => blk.xor(I32, &li, &ri),
+                BinaryOp::Shl => {
+                    let shift = blk.and(I32, &ri, "31");
+                    blk.shl(I32, &li, &shift)
+                }
+                BinaryOp::Shr => {
+                    let shift = blk.and(I32, &ri, "31");
+                    blk.ashr(I32, &li, &shift)
+                }
+                _ => {
+                    let shift = blk.and(I32, &ri, "31");
+                    blk.lshr(I32, &li, &shift)
+                }
+            }
+        };
         let native = |ctx: &mut FnCtx<'_>, l: &str, r: &str| match op {
             BinaryOp::Sub => ctx.block().fsub(l, r),
             BinaryOp::Mul => ctx.block().fmul(l, r),
             BinaryOp::Div => ctx.block().fdiv(l, r),
+            BinaryOp::UShr => {
+                let v = bitwise_i32(ctx, l, r);
+                ctx.block().uitofp(I32, &v, DOUBLE)
+            }
             _ => {
-                // Under the range guard both operands are Numbers with
-                // |v| < 2^63, where truncating to i64 and keeping the low 32
-                // bits IS ToInt32 (#11384). Otherwise take the guarded
-                // hardware fast path with its exact cold arm (#10897).
-                let (li, ri) = if range_guard {
-                    let blk = ctx.block();
-                    (blk.toint32_fast(l), blk.toint32_fast(r))
-                } else {
-                    (ctx.toint32_wrap(l), ctx.toint32_wrap(r))
-                };
-                let blk = ctx.block();
-                let v = match op {
-                    BinaryOp::BitAnd => blk.and(I32, &li, &ri),
-                    BinaryOp::BitOr => blk.or(I32, &li, &ri),
-                    BinaryOp::BitXor => blk.xor(I32, &li, &ri),
-                    BinaryOp::Shl => {
-                        let shift = blk.and(I32, &ri, "31");
-                        blk.shl(I32, &li, &shift)
-                    }
-                    BinaryOp::Shr => {
-                        let shift = blk.and(I32, &ri, "31");
-                        blk.ashr(I32, &li, &shift)
-                    }
-                    _ => {
-                        let shift = blk.and(I32, &ri, "31");
-                        let v = blk.lshr(I32, &li, &shift);
-                        return blk.uitofp(I32, &v, DOUBLE);
-                    }
-                };
-                blk.sitofp(I32, &v, DOUBLE)
+                let v = bitwise_i32(ctx, l, r);
+                ctx.block().sitofp(I32, &v, DOUBLE)
             }
         };
         // Every leaf already vouched for: no diamond to emit.
@@ -384,9 +399,14 @@ fn lower_guarded_numeric_arith(
         };
         ctx.block().cond_br(&all_num, &fast_label, &slow_label);
 
+        let merge_i32 = one_is_number && int32_on_both_arms(op, &values[1]);
         ctx.current_block = fast_idx;
         let (l, r) = (values[0].clone(), values[1].clone());
-        let fast_val = native(ctx, &l, &r);
+        let fast_val = if merge_i32 {
+            bitwise_i32(ctx, &l, &r)
+        } else {
+            native(ctx, &l, &r)
+        };
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 
@@ -395,6 +415,22 @@ fn lower_guarded_numeric_arith(
         let slow_val =
             ctx.block()
                 .call(DOUBLE, fname, &[(DOUBLE, &values[0]), (DOUBLE, &values[1])]);
+        if merge_i32 {
+            // The helper returned an int32 as a plain double: exact.
+            let slow_int = ctx.block().fptosi(DOUBLE, &slow_val, I32);
+            let slow_int = match constant_result_bits(op, &values[1]) {
+                Some(bits) => ctx.block().and(I32, &slow_int, &bits.to_string()),
+                None => slow_int,
+            };
+            let slow_end = ctx.block().label.clone();
+            ctx.block().br(&merge_label);
+
+            ctx.current_block = merge_idx;
+            let merged = ctx
+                .block()
+                .phi(I32, &[(&fast_val, &fast_end), (&slow_int, &slow_end)]);
+            return Ok(ctx.block().sitofp(I32, &merged, DOUBLE));
+        }
         let slow_end = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 
@@ -403,6 +439,37 @@ fn lower_guarded_numeric_arith(
             .block()
             .phi(DOUBLE, &[(&fast_val, &fast_end), (&slow_val, &slow_end)]))
     })
+}
+
+/// Whether `l <op> r` is an int32 whenever it is a Number. `>>>` is a Uint32,
+/// which fits an int32 only when a constant count in 1..=31 clears the sign
+/// bit; `>>> 0` and an unknown count do not.
+fn int32_on_both_arms(op: BinaryOp, right: &str) -> bool {
+    match op {
+        BinaryOp::UShr => matches!(constant_int32(right), Some(1..=31)),
+        _ => is_bitwise_op(op),
+    }
+}
+
+/// The int32 an emitted operand is, when it is a literal.
+fn constant_int32(value: &str) -> Option<i32> {
+    let v = value.parse::<f64>().ok()?;
+    let int = v as i32;
+    (f64::from(int) == v).then_some(int)
+}
+
+/// The bits a constant right operand leaves in an int32 result: `C` for `x & C`,
+/// the low `32 - k` for `x >>> k`. Masking the helper's result with them
+/// changes no value; it states on the cold arm the range the inline arm has
+/// by construction, so the merged i32 keeps it.
+fn constant_result_bits(op: BinaryOp, right: &str) -> Option<i32> {
+    match op {
+        BinaryOp::BitAnd => constant_int32(right),
+        BinaryOp::UShr => constant_int32(right)
+            .filter(|k| (1..=31).contains(k))
+            .map(|k| (u32::MAX >> k) as i32),
+        _ => None,
+    }
 }
 
 /// `left <op> right` for a bitwise `op` whose left operand is already its
