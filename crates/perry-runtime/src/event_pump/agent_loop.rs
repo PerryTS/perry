@@ -1233,6 +1233,32 @@ fn staged_for_dispatch() -> bool {
     })
 }
 
+/// One nonblocking turn whose completions are staged, not dispatched.
+///
+/// libuv's `uv_tcp_connect` calls `connect(2)` before it returns, so by the
+/// poll phase of the same iteration a loopback handshake has completed and the
+/// connect callback runs there, ahead of the close phase. turnloop issues a
+/// submitted operation at its next turn; without this one it would issue the
+/// connect in the poll phase's own turn, immediately before the OS wait, and
+/// the connect would complete an iteration late. What the turn collects waits
+/// in STAGED for the poll phase, as if the poll's own turn had collected it.
+pub(super) fn issue_turn() {
+    if STATE.with(Cell::get) != LoopState::Owner {
+        return;
+    }
+    AGENT_LOOP.with(|slot| {
+        // Re-entry from a pass that holds the loop: that pass turns anyway.
+        let Ok(mut slot) = slot.try_borrow_mut() else {
+            return;
+        };
+        if let Some(agent) = slot.as_mut() {
+            if let Ok(info) = agent.driver.turn(Timeout::Now, &mut agent.completions) {
+                agent.record(&info);
+            }
+        }
+    });
+}
+
 /// One nonblocking turn plus its dispatch, *without* the `alive()` gate.
 ///
 /// [`fast_turn`] deliberately skips a loop with no outstanding work, which is
