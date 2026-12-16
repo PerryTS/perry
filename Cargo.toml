@@ -147,8 +147,8 @@ opt-level = 3         # Maximum optimization
 [profile.release.package.perry-runtime]
 opt-level = 3
 strip = false
-# Matches `prod`, which ships the runtime with 16 units.
-codegen-units = 16
+# One unit: every #[inline] function gets one copy in the runtime instead of one per unit.
+codegen-units = 1
 
 # UI crates must NOT strip — they export #[no_mangle] extern "C" symbols
 [profile.release.package.perry-ui-macos]
@@ -359,6 +359,8 @@ opt-level = 3
 [profile.dist.package.perry-runtime]
 opt-level = 3
 strip = false
+# `prod` inherits this block; keep equal to [profile.release.package.perry-runtime].
+codegen-units = 1
 [profile.dist.package.perry-ui-macos]
 strip = false
 codegen-units = 1
