@@ -2376,12 +2376,6 @@
       "why": "Integer key of the Back handler in the GC-rooted callback store (callback::register/replace/get); 0 means none. The closure itself lives in that rooted store, never in this atomic."
     },
     {
-      "file": "crates/perry-ui-ios/src/image_picker.rs",
-      "name": "PICK_SEQ",
-      "verdict": "not_a_gc_pointer",
-      "why": "Monotonic sequence number that discards stale image-picker deliveries; a counter, never a GC address."
-    },
-    {
       "file": "crates/perry-runtime/src/turnloop_net/transport.rs",
       "name": "PLANS",
       "verdict": "not_a_gc_pointer",
