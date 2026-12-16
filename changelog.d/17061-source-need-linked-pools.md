@@ -1,0 +1,1 @@
+- The retained-source report (`PERRY_SOURCE_NEED_REPORT`) counts only the source text the linker kept, and a problem in the report warns instead of failing the compile (#17061).
