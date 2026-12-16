@@ -13,6 +13,7 @@ mod attributed_text;
 mod audio;
 mod background;
 mod bloomview;
+mod bottom_nav;
 mod camera;
 mod canvas;
 mod chart;

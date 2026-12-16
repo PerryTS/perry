@@ -1409,10 +1409,8 @@ export function lazyvstackSetScrollEndCallback(view: Widget, onScrollEnd: () => 
  * `bottomNavSetSelected(bar, i)` for programmatic selection (does NOT
  * fire `onSelect`).
  *
- * Real on macOS (custom NSStackView + NSButton strip with SF Symbol
- * icons) + iOS (UITabBar). Stubs on Android / GTK4 / Windows / tvOS /
- * watchOS / visionOS — those platforms reach the bar through the
- * BottomNavigationView / GtkBox / Pivot equivalents in a follow-up.
+ * The first tab is selected until then. tvOS draws a bar of its own style, and
+ * watchOS has none.
  */
 export function BottomNavigation(onSelect: (index: number) => void): Widget;
 
@@ -1422,14 +1420,12 @@ export function bottomNavAddItem(bar: Widget, icon: string, label: string): void
 /** Set or clear the badge string on a tab. Empty string clears the badge. */
 export function bottomNavSetBadge(bar: Widget, index: number, badge: string): void;
 
-/** Programmatically select a tab. Does NOT fire `onSelect`. */
+/** Programmatically select a tab. Does NOT fire `onSelect`. An index without a tab changes nothing. */
 export function bottomNavSetSelected(bar: Widget, index: number): void;
 
 /**
- * Issue #706 — set the active tab's icon/label tint (RGBA 0.0-1.0).
- * On iOS this maps to `UITabBar.tintColor`. On macOS this overrides the
- * iOS-default-blue used in the custom NSStackView styling. Stubbed on
- * GTK4 / Windows / Android / tvOS / watchOS / visionOS.
+ * Set the color of the selected tab (RGBA 0.0-1.0). GTK4 applies it to the
+ * label only, and Windows draws its buttons in the colors of the system.
  */
 export function bottomNavSetTintColor(
   bar: Widget,
@@ -1440,8 +1436,7 @@ export function bottomNavSetTintColor(
 ): void;
 
 /**
- * Issue #706 — set the inactive tabs' icon/label tint (RGBA 0.0-1.0).
- * On iOS this maps to `UITabBar.unselectedItemTintColor`.
+ * Set the color of the other tabs (RGBA 0.0-1.0), as `bottomNavSetTintColor` does.
  */
 export function bottomNavSetUnselectedTintColor(
   bar: Widget,

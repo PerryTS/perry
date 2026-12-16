@@ -1,4 +1,3 @@
-use crate::ffi::js_string_from_bytes;
 use crate::*;
 
 /// Opt in to quitting when the final application window closes.
@@ -17,13 +16,7 @@ pub extern "C" fn perry_ui_app_set_icon(path_ptr: i64) {
 /// Returns a StringHeader pointer (empty string if none pending).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    let path = app::poll_open_file();
-    if path.is_empty() {
-        // Return empty string
-        unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
-    } else {
-        unsafe { js_string_from_bytes(path.as_ptr(), path.len() as u32) as i64 }
-    }
+    perry_ui::js::raw_string(&app::poll_open_file())
 }
 
 /// Register an external NSView (from a native library) as a Perry widget.

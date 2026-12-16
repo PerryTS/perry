@@ -37,7 +37,7 @@ pub use text::*;
 pub use widget::*;
 pub use windows::*;
 
-use crate::ffi::{js_get_string_pointer_unified, js_string_from_bytes};
+use crate::ffi::js_get_string_pointer_unified;
 use crate::input::menu;
 #[cfg(not(target_os = "tvos"))]
 use crate::system::clipboard;

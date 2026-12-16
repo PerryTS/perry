@@ -144,6 +144,11 @@ path = "tests/native_drag_drop.rs"
 harness = false
 
 [[test]]
+name = "native_bottom_nav"
+path = "tests/native_bottom_nav.rs"
+harness = false
+
+[[test]]
 name = "native_callbacks"
 path = "tests/native_callbacks.rs"
 harness = false
@@ -240,4 +245,9 @@ harness = false
 [[test]]
 name = "native_pump"
 path = "tests/native_pump.rs"
+harness = false
+
+[[test]]
+name = "native_text_input"
+path = "tests/native_text_input.rs"
 harness = false

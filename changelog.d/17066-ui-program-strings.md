@@ -1,0 +1,1 @@
+macOS: reading a `TextField` or the filter of a `Table` no longer keeps each text in memory until the program ends. Android: the URL of a deep link stays valid if the garbage collector runs before the callback.

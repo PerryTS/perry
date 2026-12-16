@@ -724,18 +724,8 @@ pub fn handle_command(control_id: u16, notify_code: u16, _lparam: LPARAM) {
             match kind {
                 Some(WidgetKind::Button) => button::handle_click(handle),
                 Some(WidgetKind::Toggle) => toggle::handle_click(handle),
-                _ => {
-                    // BottomNav items aren't a WidgetKind on their own —
-                    // their per-item BUTTON HWNDs share a control_id space
-                    // with regular buttons. bottom_nav::handle_click
-                    // consumes the event when the control_id maps to one
-                    // of its registered items.
-                    let _ = bottom_nav::handle_click(control_id);
-                }
+                _ => {}
             }
-        } else {
-            // Item buttons are not registered widgets (handle 0).
-            let _ = bottom_nav::handle_click(control_id);
         }
     }
     // CBN_SELCHANGE = 1

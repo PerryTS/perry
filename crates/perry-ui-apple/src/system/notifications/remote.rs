@@ -2,7 +2,7 @@
 //! while the app runs. The application delegate of each backend feeds them in.
 
 use std::cell::RefCell;
-use std::ffi::{c_void, CStr};
+use std::ffi::CStr;
 
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -11,16 +11,13 @@ use perry_ui::callback::Callback;
 use perry_ui::js;
 
 use super::request_authorization;
-use crate::ffi::js_string_from_bytes;
 
 #[cfg(target_os = "macos")]
 const APPLICATION_CLASS: &CStr = c"NSApplication";
 #[cfg(target_os = "ios")]
 const APPLICATION_CLASS: &CStr = c"UIApplication";
 
-unsafe extern "C" {
-    fn js_json_parse(text: *const c_void) -> u64;
-}
+unsafe extern "C" {}
 
 thread_local! {
     static ON_REMOTE_TOKEN_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
@@ -113,8 +110,8 @@ pub unsafe fn payload_to_js(user_info: *mut AnyObject) -> Option<f64> {
     if bytes.is_null() || length == 0 {
         return None;
     }
-    let text = js_string_from_bytes(bytes, length as u32);
-    Some(f64::from_bits(js_json_parse(text)))
+    let text = std::str::from_utf8(std::slice::from_raw_parts(bytes, length)).ok()?;
+    Some(js::json(text))
 }
 
 /// Call the `notificationOnReceive` callback with a payload.

@@ -10,10 +10,6 @@ use crate::jni_bridge;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-}
-
 pub fn start() -> i64 {
     if RUNNING.load(Ordering::Relaxed) {
         return 1;
@@ -228,7 +224,6 @@ pub fn get_device_model() -> i64 {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }
 
-        let bytes = model.as_bytes();
-        unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i32) }
+        perry_ui::js::raw_string(&model)
     })
 }

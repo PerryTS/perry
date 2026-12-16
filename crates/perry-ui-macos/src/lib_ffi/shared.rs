@@ -6,6 +6,7 @@ perry_ui::export_app!(crate::app);
 perry_ui::export_app_lifecycle!(crate::app);
 perry_ui::export_attributed_text!(crate::widgets);
 perry_ui::export_background!(crate::background);
+perry_ui::export_bottom_nav!(crate::widgets);
 perry_ui::export_clipboard!(crate::clipboard);
 perry_ui::export_command_palette!(crate::widgets::command_palette);
 perry_ui::export_containers!(crate::widgets);

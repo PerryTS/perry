@@ -1,58 +1,36 @@
-//! Issue #553 — `BottomNavigation` (5-tab bottom bar with icon + label + badge).
-//!
-//! macOS has no native bottom-nav primitive (NSTabView is top-aligned and
-//! styled differently), so this builds the bar manually as an NSStackView
-//! of NSButton tab items. Each item shows an SF Symbol on top of a small
-//! label; the currently selected item gets a tinted color and the others
-//! show in a muted gray. Optional badge is drawn as a red NSTextField
-//! pinned to the top-right of the icon.
-//!
-//! On iOS the equivalent widget uses UITabBar / UITabBarItem natively
-//! (see crates/perry-ui-apple/src/uikit/bottom_nav.rs).
+//! `BottomNavigation` on macOS, which has no such control: a stack view of borderless buttons,
+//! each one an SF Symbol over its label. UIKit has `UITabBar`.
 
 use crate::srgb;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2_app_kit::NSView;
+use objc2_app_kit::NSColor;
 use objc2_foundation::{MainThreadMarker, NSString};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
-use perry_ui_apple::widgets::text::ALIGN_CENTER;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
 use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui::bottom_nav::{Bars, Tab};
+use perry_ui::color::Color;
+use perry_ui_apple::callbacks::action::on_action;
+use perry_ui_apple::widgets::text::ALIGN_CENTER;
 
-struct ItemViews {
-    container: Retained<NSView>,
+#[derive(Clone)]
+struct Item {
     button: Retained<AnyObject>,
-    icon_view: Retained<AnyObject>,
-    label_view: Retained<AnyObject>,
-    badge_view: Option<Retained<AnyObject>>,
-}
-
-struct BottomNavState {
-    bar_view: Retained<NSView>,
-    items: Vec<ItemViews>,
-    on_select: HeldCallback,
-    selected_index: i64,
-    /// Issue #706 — explicit RGBA tint for the selected tab. None means
-    /// keep the iOS-system-blue default that `apply_styling` uses.
-    selected_tint: Option<(f64, f64, f64, f64)>,
-    /// Issue #706 — explicit RGBA tint for unselected tabs. None falls
-    /// back to NSColor.secondaryLabelColor.
-    unselected_tint: Option<(f64, f64, f64, f64)>,
+    icon: Retained<AnyObject>,
+    label: Retained<AnyObject>,
+    badge: Retained<AnyObject>,
 }
 
 thread_local! {
-    static BOTTOM_NAVS: RefCell<HashMap<i64, BottomNavState>> = RefCell::new(HashMap::new());
+    static BARS: Bars<Item> = const { Bars::new() };
 }
+
+perry_ui::bottom_nav!(BARS);
 
 const ITEM_WIDTH: f64 = 72.0;
 const BAR_HEIGHT: f64 = 56.0;
 const ICON_SIZE: f64 = 22.0;
 
-/// Create a BottomNavigation bar. Items are added with `add_item`.
 pub fn create(on_select: f64) -> i64 {
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
@@ -78,33 +56,33 @@ pub fn create(on_select: f64) -> i64 {
             msg_send![&*height_anchor, constraintEqualToConstant: BAR_HEIGHT];
         let _: () = msg_send![&*constraint, setActive: true];
 
-        let view: Retained<NSView> = Retained::cast_unchecked(stack.clone());
-        let handle = super::register_widget(view.clone());
-
-        BOTTOM_NAVS.with(|s| {
-            s.borrow_mut().insert(
-                handle,
-                BottomNavState {
-                    bar_view: view,
-                    items: Vec::new(),
-                    on_select: HeldCallback::new(on_select),
-                    selected_index: 0,
-                    selected_tint: None,
-                    unselected_tint: None,
-                },
-            );
-        });
+        let handle = super::register_widget(Retained::cast_unchecked(stack));
+        BARS.with(|bars| bars.insert(handle, on_select));
         handle
     }
 }
 
-/// Add a tab item (icon + label) to a BottomNavigation bar.
-pub fn add_item(bar_handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
-    let icon = unsafe { str_from_header(icon_ptr) };
-    let label = unsafe { str_from_header(label_ptr) };
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
+pub fn add_item(handle: i64, icon: *const u8, label: *const u8) {
+    let (icon, label) = unsafe { (str_from_header(icon), str_from_header(label)) };
+    let Some(bar) = super::get_widget(handle) else {
+        return;
+    };
+    BARS.with(|bars| {
+        bars.add(handle, |index| {
+            let item = unsafe { Item::new(&icon, &label) };
+            unsafe {
+                on_action(&item.button, move |_| {
+                    BARS.with(|bars| bars.tapped(handle, index));
+                });
+                let _: () = msg_send![&*bar, addArrangedSubview: &*item.button];
+            }
+            Some(item)
+        })
+    });
+}
 
-    unsafe {
+impl Item {
+    unsafe fn new(icon: &str, label: &str) -> Self {
         // Build the item container as a transparent NSButton with custom
         // subviews — gives us click handling for free + lets us draw the
         // icon/label/badge ourselves.
@@ -118,29 +96,13 @@ pub fn add_item(bar_handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
         let _: () = msg_send![&*button, setImagePosition: 0i64];
         let _: () = msg_send![&*button, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        let item_index = BOTTOM_NAVS.with(|s| {
-            s.borrow()
-                .get(&bar_handle)
-                .map(|st| st.items.len() as i64)
-                .unwrap_or(0)
-        });
-
-        on_action(&button, move |_| {
-            select_index(bar_handle, item_index);
-            let on_select =
-                BOTTOM_NAVS.with(|s| s.borrow().get(&bar_handle).map(|bar| bar.on_select.clone()));
-            if let Some(on_select) = on_select {
-                on_select.call("bottom navigation onSelect", Some(item_index as f64));
-            }
-        });
-
         // Icon: NSImageView with SF Symbol if available.
         let iv_cls = AnyClass::get(c"NSImageView").unwrap();
         let icon_view: Retained<AnyObject> = msg_send![iv_cls, new];
         let _: () = msg_send![&*icon_view, setTranslatesAutoresizingMaskIntoConstraints: false];
         if !icon.is_empty() {
             let img_cls = AnyClass::get(c"NSImage").unwrap();
-            let ns_icon = NSString::from_str(&icon);
+            let ns_icon = NSString::from_str(icon);
             let nil: *const AnyObject = std::ptr::null();
             let image: *mut AnyObject = msg_send![
                 img_cls,
@@ -154,7 +116,7 @@ pub fn add_item(bar_handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
 
         // Label: small NSTextField with .controlTextColor.
         let tf_cls = AnyClass::get(c"NSTextField").unwrap();
-        let ns_label = NSString::from_str(&label);
+        let ns_label = NSString::from_str(label);
         let label_view: Retained<AnyObject> = msg_send![tf_cls, labelWithString: &*ns_label];
         let _: () = msg_send![&*label_view, setTranslatesAutoresizingMaskIntoConstraints: false];
         let _: () = msg_send![&*label_view, setAlignment: ALIGN_CENTER];
@@ -198,165 +160,71 @@ pub fn add_item(bar_handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
             msg_send![&*constraints[7], constraintGreaterThanOrEqualToConstant: ITEM_WIDTH];
         let _: () = msg_send![&*width_constraint, setActive: true];
 
-        // Add to the stack.
-        if let Some(bar_view) = super::get_widget(bar_handle) {
-            let _: () = msg_send![&*bar_view, addArrangedSubview: &*button];
+        let badge: Retained<AnyObject> =
+            msg_send![tf_cls, labelWithString: &*NSString::from_str("")];
+        let _: () = msg_send![&*badge, setTranslatesAutoresizingMaskIntoConstraints: false];
+        let _: () = msg_send![&*badge, setAlignment: ALIGN_CENTER];
+        let _: () = msg_send![&*badge, setBordered: false];
+        let _: () = msg_send![&*badge, setDrawsBackground: true];
+
+        let red = srgb::ns_color(0.85, 0.20, 0.20, 1.0);
+        let white = NSColor::whiteColor();
+        let _: () = msg_send![&*badge, setBackgroundColor: &*red];
+        let _: () = msg_send![&*badge, setTextColor: &*white];
+        let font: Retained<AnyObject> = msg_send![font_cls, boldSystemFontOfSize: 9.0f64];
+        let _: () = msg_send![&*badge, setFont: &*font];
+
+        // NSTextField doesn't draw rounded corners by default; opt-in
+        // via the wantsLayer / cornerRadius pair.
+        let _: () = msg_send![&*badge, setWantsLayer: true];
+        let layer: Retained<AnyObject> = msg_send![&*badge, layer];
+        let _: () = msg_send![&*layer, setCornerRadius: 8.0f64];
+
+        let _: () = msg_send![&*button, addSubview: &*badge];
+
+        // Pin badge to top-right of the icon.
+        let badge_top: Retained<AnyObject> = msg_send![&*badge, topAnchor];
+        let badge_left: Retained<AnyObject> = msg_send![&*badge, leadingAnchor];
+        let badge_h: Retained<AnyObject> = msg_send![&*badge, heightAnchor];
+        let badge_w: Retained<AnyObject> = msg_send![&*badge, widthAnchor];
+        let icon_trail: Retained<AnyObject> = msg_send![&*icon_view, trailingAnchor];
+        let cs: [Retained<AnyObject>; 4] = [
+            msg_send![&*badge_top, constraintEqualToAnchor: &*icon_top, constant: -4.0f64],
+            msg_send![&*badge_left, constraintEqualToAnchor: &*icon_trail, constant: -4.0f64],
+            msg_send![&*badge_h, constraintEqualToConstant: 16.0f64],
+            msg_send![&*badge_w, constraintGreaterThanOrEqualToConstant: 16.0f64],
+        ];
+        for c in &cs {
+            let _: () = msg_send![&**c, setActive: true];
         }
+        let _: () = msg_send![&*badge, setHidden: true];
 
-        BOTTOM_NAVS.with(|s| {
-            if let Some(state) = s.borrow_mut().get_mut(&bar_handle) {
-                state.items.push(ItemViews {
-                    container: Retained::cast_unchecked(button.clone()),
-                    button,
-                    icon_view,
-                    label_view,
-                    badge_view: None,
-                });
-            }
-        });
-
-        // Apply selected styling — first item is selected by default.
-        apply_styling(bar_handle);
+        Self {
+            button,
+            icon: icon_view,
+            label: label_view,
+            badge,
+        }
     }
 }
 
-/// Set or clear the badge text on a tab item. Empty string clears the badge.
-pub fn set_badge(bar_handle: i64, index: i64, badge_ptr: *const u8) {
-    let badge_str = unsafe { str_from_header(badge_ptr) };
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    BOTTOM_NAVS.with(|s| {
-        let mut nav = s.borrow_mut();
-        let Some(state) = nav.get_mut(&bar_handle) else {
-            return;
-        };
-        let Some(item) = state.items.get_mut(index as usize) else {
-            return;
+impl Tab for Item {
+    fn style(&self, selected: bool, tint: Option<Color>) {
+        let color = match tint {
+            Some([r, g, b, a]) => srgb::ns_color(r, g, b, a),
+            None if selected => NSColor::systemBlueColor(),
+            None => NSColor::secondaryLabelColor(),
         };
         unsafe {
-            // Remove old badge, if any.
-            if let Some(old) = item.badge_view.take() {
-                let _: () = msg_send![&*old, removeFromSuperview];
-            }
-            if badge_str.is_empty() {
-                return;
-            }
-
-            let tf_cls = AnyClass::get(c"NSTextField").unwrap();
-            let ns_badge = NSString::from_str(&badge_str);
-            let badge: Retained<AnyObject> = msg_send![tf_cls, labelWithString: &*ns_badge];
-            let _: () = msg_send![&*badge, setTranslatesAutoresizingMaskIntoConstraints: false];
-            let _: () = msg_send![&*badge, setAlignment: ALIGN_CENTER];
-            let _: () = msg_send![&*badge, setBordered: false];
-            let _: () = msg_send![&*badge, setDrawsBackground: true];
-
-            let red = srgb::ns_color(0.85, 0.20, 0.20, 1.0);
-            let white = objc2_app_kit::NSColor::whiteColor();
-            let _: () = msg_send![&*badge, setBackgroundColor: &*red];
-            let _: () = msg_send![&*badge, setTextColor: &*white];
-            let font_cls = AnyClass::get(c"NSFont").unwrap();
-            let font: Retained<AnyObject> = msg_send![font_cls, boldSystemFontOfSize: 9.0f64];
-            let _: () = msg_send![&*badge, setFont: &*font];
-
-            // NSTextField doesn't draw rounded corners by default; opt-in
-            // via the wantsLayer / cornerRadius pair.
-            let _: () = msg_send![&*badge, setWantsLayer: true];
-            let layer: Retained<AnyObject> = msg_send![&*badge, layer];
-            let _: () = msg_send![&*layer, setCornerRadius: 8.0f64];
-
-            let _: () = msg_send![&*item.button, addSubview: &*badge];
-
-            // Pin badge to top-right of the icon.
-            let badge_top: Retained<AnyObject> = msg_send![&*badge, topAnchor];
-            let badge_left: Retained<AnyObject> = msg_send![&*badge, leadingAnchor];
-            let badge_h: Retained<AnyObject> = msg_send![&*badge, heightAnchor];
-            let badge_w: Retained<AnyObject> = msg_send![&*badge, widthAnchor];
-            let icon_top: Retained<AnyObject> = msg_send![&*item.icon_view, topAnchor];
-            let icon_trail: Retained<AnyObject> = msg_send![&*item.icon_view, trailingAnchor];
-            let cs: [Retained<AnyObject>; 4] = [
-                msg_send![&*badge_top, constraintEqualToAnchor: &*icon_top, constant: -4.0f64],
-                msg_send![&*badge_left, constraintEqualToAnchor: &*icon_trail, constant: -4.0f64],
-                msg_send![&*badge_h, constraintEqualToConstant: 16.0f64],
-                msg_send![&*badge_w, constraintGreaterThanOrEqualToConstant: 16.0f64],
-            ];
-            for c in &cs {
-                let _: () = msg_send![&**c, setActive: true];
-            }
-
-            item.badge_view = Some(badge);
+            let _: () = msg_send![&*self.icon, setContentTintColor: &*color];
+            let _: () = msg_send![&*self.label, setTextColor: &*color];
         }
-    });
-}
+    }
 
-/// Programmatically select a tab. Does NOT fire the on-select callback.
-pub fn set_selected(bar_handle: i64, index: i64) {
-    select_index(bar_handle, index);
-}
-
-fn select_index(bar_handle: i64, index: i64) {
-    BOTTOM_NAVS.with(|s| {
-        if let Some(state) = s.borrow_mut().get_mut(&bar_handle) {
-            if (index as usize) < state.items.len() {
-                state.selected_index = index;
-            }
-        }
-    });
-    apply_styling(bar_handle);
-}
-
-fn apply_styling(bar_handle: i64) {
-    BOTTOM_NAVS.with(|s| {
-        let nav = s.borrow();
-        let Some(state) = nav.get(&bar_handle) else {
-            return;
-        };
+    fn set_badge(&self, text: &str) {
         unsafe {
-            let (r, g, b, a) = state.selected_tint.unwrap_or((0.000, 0.478, 1.000, 1.0));
-            let selected = srgb::ns_color(r, g, b, a);
-            let muted = match state.unselected_tint {
-                Some((r, g, b, a)) => srgb::ns_color(r, g, b, a),
-                None => objc2_app_kit::NSColor::secondaryLabelColor(),
-            };
-            for (i, item) in state.items.iter().enumerate() {
-                let is_selected = i as i64 == state.selected_index;
-                let color: &objc2_app_kit::NSColor = if is_selected { &selected } else { &muted };
-                // Tint the icon symbol.
-                let _: () = msg_send![&*item.icon_view, setContentTintColor: color];
-                // Tint the label.
-                let _: () = msg_send![&*item.label_view, setTextColor: color];
-            }
+            let _: () = msg_send![&*self.badge, setStringValue: &*NSString::from_str(text)];
+            let _: () = msg_send![&*self.badge, setHidden: text.is_empty()];
         }
-    });
-}
-
-/// Issue #706 — set the explicit tint applied to the active tab's icon
-/// and label. RGBA values are in 0.0-1.0 range.
-pub fn set_tint_color(bar_handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    BOTTOM_NAVS.with(|s| {
-        if let Some(state) = s.borrow_mut().get_mut(&bar_handle) {
-            state.selected_tint = Some((r, g, b, a));
-        }
-    });
-    apply_styling(bar_handle);
-}
-
-/// Issue #706 — set the explicit tint applied to inactive tabs.
-pub fn set_unselected_tint_color(bar_handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    BOTTOM_NAVS.with(|s| {
-        if let Some(state) = s.borrow_mut().get_mut(&bar_handle) {
-            state.unselected_tint = Some((r, g, b, a));
-        }
-    });
-    apply_styling(bar_handle);
-}
-
-// references BottomNavState.bar_view so the field is not reported unread; nothing calls it
-#[allow(dead_code)]
-fn _touch(state: &BottomNavState) -> *const AnyObject {
-    Retained::as_ptr(&state.bar_view) as *const AnyObject
-}
-
-// references ItemViews.container so the field is not reported unread; nothing calls it
-#[allow(dead_code)]
-fn _touch_item(item: &ItemViews) -> *const AnyObject {
-    Retained::as_ptr(&item.container) as *const AnyObject
+    }
 }

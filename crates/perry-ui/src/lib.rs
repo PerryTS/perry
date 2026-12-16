@@ -1,5 +1,6 @@
 pub mod ad_banner;
 pub mod binding;
+pub mod bottom_nav;
 pub mod callback;
 pub mod canvas;
 pub mod capture;

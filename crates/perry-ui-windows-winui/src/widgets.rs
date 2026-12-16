@@ -22,8 +22,6 @@ unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_string_from_bytes(data: *const u8, len: u32) -> *mut u8;
 }
 
 #[derive(Clone, Default)]
@@ -260,16 +258,9 @@ fn invoke_node1(handle: i64, slot: CallbackSlot, value: f64) {
 }
 
 fn invoke_node_string(handle: i64, slot: CallbackSlot, value: &str) {
-    unsafe {
-        let string = js_string_from_bytes(value.as_ptr(), value.len() as u32);
-        let boxed = js_nanbox_string(string as i64);
-        // String allocation may collect. Resolve the callback only afterwards
-        // so even that collection's rewritten slot is observed.
-        let callback = node_callback(handle, slot);
-        if callback != 0 {
-            js_closure_call1(callback as *const u8, perry_ffi::JsThis::UNDEFINED, boxed);
-        }
-    }
+    let text = perry_ui::js::string(value);
+    // Allocating the text can move the callback, so it is read afterwards.
+    invoke_node1(handle, slot, text);
 }
 
 fn color(r: f64, g: f64, b: f64, a: f64) -> Color {
@@ -1212,11 +1203,8 @@ pub mod textfield {
 
     pub fn set_string_str(handle: i64, value: &str) {
         if !is_fluent() {
-            let bytes = value.as_bytes();
-            unsafe {
-                let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                perry_ui_windows::widgets::textfield::set_string_value(handle, ptr);
-            }
+            let text = perry_ui::js::raw_string(value) as *const u8;
+            perry_ui_windows::widgets::textfield::set_string_value(handle, text);
             return;
         }
         set_textfield_value(handle, value.to_owned());
@@ -1232,7 +1220,7 @@ pub mod textfield {
                 _ => None,
             })
             .unwrap_or_default();
-        unsafe { js_string_from_bytes(value.as_ptr(), value.len() as u32) as i64 }
+        perry_ui::js::raw_string(&value)
     }
 
     pub use perry_ui_windows::widgets::textfield::set_on_submit;

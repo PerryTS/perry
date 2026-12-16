@@ -1098,6 +1098,7 @@ pub(crate) fn event_emitter_method(
                 0,
                 fl,
                 CallSite {
+                    arg_list: c.arg_list,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
