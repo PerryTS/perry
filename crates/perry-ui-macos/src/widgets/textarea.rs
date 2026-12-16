@@ -2,10 +2,13 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSView;
-use objc2_foundation::{MainThreadMarker, NSString};
+use objc2_foundation::MainThreadMarker;
 use perry_ui_apple::callbacks::{action::on_notification, HeldCallback};
+use perry_ui_apple::widgets::text_input;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
+
+pub use perry_ui_apple::widgets::text_input::{get_string, set_string};
 
 /// Create a multi-line text area (NSScrollView + NSTextView) with onChange callback.
 /// Returns a widget handle for the outer NSScrollView.
@@ -75,55 +78,9 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let name = "NSTextDidChangeNotification";
         on_notification(&text_view, name, move |notification| {
             let view: Retained<AnyObject> = msg_send![notification, object];
-            let text: Retained<NSString> = msg_send![&*view, string];
-            let text = perry_ui::js::string(&text.to_string());
+            let text = perry_ui::js::string(&text_input::read(&view));
             callback.call("textarea callback", Some(text));
         });
         handle
     }
-}
-
-/// Set the text of a TextArea.
-pub fn set_string(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { str_from_header(text_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            // view is the NSScrollView, get the documentView (NSTextView)
-            let tv: *mut AnyObject = msg_send![&*view, documentView];
-            if !tv.is_null() {
-                let ns_string = NSString::from_str(&text);
-                let _: () = msg_send![tv, setString: &*ns_string];
-            }
-        }
-    }
-}
-
-/// The NSTextView of a TextArea, whose widget is the enclosing NSScrollView.
-pub(crate) fn text_view(view: &NSView) -> Option<Retained<NSView>> {
-    unsafe {
-        let scroll_cls = AnyClass::get(c"NSScrollView").unwrap();
-        let text_cls = AnyClass::get(c"NSTextView").unwrap();
-        let is_scroll: bool = msg_send![view, isKindOfClass: scroll_cls];
-        if !is_scroll {
-            return None;
-        }
-        let document: Option<Retained<NSView>> = msg_send![view, documentView];
-        document.filter(|doc| msg_send![&**doc, isKindOfClass: text_cls])
-    }
-}
-
-/// Get the text of a TextArea.
-pub fn get_string(handle: i64) -> *const u8 {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let tv: *mut AnyObject = msg_send![&*view, documentView];
-            if !tv.is_null() {
-                let text: Retained<AnyObject> = msg_send![tv, string];
-                let ns_str: &NSString = &*(Retained::as_ptr(&text) as *const NSString);
-                let s = ns_str.to_string();
-                return perry_ui::js::raw_string(&s) as *const u8;
-            }
-        }
-    }
-    perry_ui::js::raw_string("") as *const u8
 }

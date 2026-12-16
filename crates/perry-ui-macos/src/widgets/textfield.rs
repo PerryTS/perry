@@ -1,4 +1,3 @@
-use crate::srgb;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{define_class, msg_send, ClassType, Message};
@@ -8,8 +7,16 @@ use objc2_foundation::{
 };
 use perry_ui::geisterhand::{self, Event, Widget};
 use perry_ui_apple::callbacks::{action::on_notification, HeldCallback};
+use perry_ui_apple::widgets::text_input;
 use std::cell::RefCell;
 use std::collections::HashMap;
+
+use perry_ffi::copy_string_from_raw as str_from_header;
+
+pub use perry_ui_apple::widgets::text_input::{
+    get_string, set_font_size, set_str as set_text_str, set_string as set_string_value,
+    set_text_color,
+};
 
 thread_local! {
     /// A selection requested before the field editor exists is applied when editing begins.
@@ -54,11 +61,11 @@ pub(super) unsafe fn on_change(field: &NSView, handle: i64, label: &'static str,
 
 /// The text of the field that posted `notification`, for the program.
 fn text_of(notification: &AnyObject) -> f64 {
-    let text: Retained<NSString> = unsafe {
+    let text = unsafe {
         let field: Retained<AnyObject> = msg_send![notification, object];
-        msg_send![&*field, stringValue]
+        text_input::read(&field)
     };
-    perry_ui::js::string(&text.to_string())
+    perry_ui::js::string(&text)
 }
 
 define_class!(
@@ -130,9 +137,6 @@ pub(crate) fn text_field(string: &NSString, _mtm: MainThreadMarker) -> Retained<
         unsafe { msg_send![PerryTextField::class(), textFieldWithString: string] };
     field.into_super()
 }
-
-/// Extract a &str from a *const StringHeader pointer.
-use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Create an editable NSTextField with a placeholder string and onChange callback.
 /// `placeholder_ptr` is a StringHeader pointer, `callback` is a NaN-boxed closure.
@@ -263,27 +267,6 @@ pub fn selection_end(handle: i64) -> f64 {
     (range.location + range.length) as f64
 }
 
-/// Set the text of an editable text field from a StringHeader pointer.
-pub fn set_string_value(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { str_from_header(text_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns_string = NSString::from_str(&text);
-        unsafe {
-            let tf: &NSTextField = &*(Retained::as_ptr(&view) as *const NSTextField);
-            tf.setStringValue(&ns_string);
-        }
-    }
-}
-
-/// The text of a text field, as a pointer to a `StringHeader` that the caller boxes.
-pub fn get_string(handle: i64) -> *const u8 {
-    let text = super::get_widget(handle).map_or_else(String::new, |view| {
-        let field = unsafe { &*(Retained::as_ptr(&view) as *const NSTextField) };
-        field.stringValue().to_string()
-    });
-    perry_ui::js::raw_string(&text) as *const u8
-}
-
 /// Call `on_submit` with the text when the user presses Return.
 pub fn set_on_submit(handle: i64, on_submit: f64) {
     let Some(field) = super::get_widget(handle) else {
@@ -348,17 +331,6 @@ pub fn blur_all() {
     }
 }
 
-/// Set the text of a textfield from a Rust &str (used by state binding).
-pub fn set_text_str(handle: i64, text: &str) {
-    if let Some(view) = super::get_widget(handle) {
-        let ns_string = NSString::from_str(text);
-        unsafe {
-            let tf: &NSTextField = &*(Retained::as_ptr(&view) as *const NSTextField);
-            tf.setStringValue(&ns_string);
-        }
-    }
-}
-
 /// Set whether the text field is borderless (0 = bordered, 1 = borderless).
 /// When borderless, also disables the macOS blue focus ring.
 pub fn set_borderless(handle: i64, borderless: f64) {
@@ -392,20 +364,6 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     }
 }
 
-/// Set the font size of the text field.
-pub fn set_font_size(handle: i64, size: f64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let tf: &NSTextField = &*(Retained::as_ptr(&view) as *const NSTextField);
-            let font: Retained<objc2_app_kit::NSFont> = objc2::msg_send![
-                objc2::runtime::AnyClass::get(c"NSFont").unwrap(),
-                systemFontOfSize: size as objc2_core_foundation::CGFloat
-            ];
-            tf.setFont(Some(&font));
-        }
-    }
-}
-
 /// Set the next key view for tab navigation.
 /// When the user presses Tab in `handle`, focus moves to `next_handle`.
 pub fn set_next_key_view(handle: i64, next_handle: i64) {
@@ -414,17 +372,6 @@ pub fn set_next_key_view(handle: i64, next_handle: i64) {
             unsafe {
                 let _: () = msg_send![&*view, setNextKeyView: &*next_view];
             }
-        }
-    }
-}
-
-/// Set the text color of the text field.
-pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let tf: &NSTextField = &*(Retained::as_ptr(&view) as *const NSTextField);
-            let color = srgb::ns_color(r, g, b, a);
-            tf.setTextColor(Some(&color));
         }
     }
 }

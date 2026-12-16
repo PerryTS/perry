@@ -1,11 +1,13 @@
 use crate::callbacks::{action::on_notification, HeldCallback};
+use crate::widgets::text_input;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2_foundation::NSString;
 use objc2_ui_kit::UIView;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
+
+pub use crate::widgets::text_input::{get_string, set_string};
 
 /// Create a UITextView with placeholder text and onChange callback.
 /// Returns a widget handle.
@@ -35,8 +37,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let name = "UITextViewTextDidChangeNotification";
         on_notification(&text_view, name, move |notification| {
             let view: Retained<AnyObject> = msg_send![notification, object];
-            let text: Retained<NSString> = msg_send![&*view, text];
-            let text = perry_ui::js::string(&text.to_string());
+            let text = perry_ui::js::string(&text_input::read(&view));
             callback.call("textarea callback", Some(text));
         });
 
@@ -44,24 +45,4 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let handle = super::register_widget(view);
         handle
     }
-}
-
-/// Set the text content of a UITextView from a StringHeader pointer.
-pub fn set_string(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { str_from_header(text_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns_string = NSString::from_str(&text);
-        unsafe {
-            let _: () = msg_send![&*view, setText: &*ns_string];
-        }
-    }
-}
-
-/// Get the current text content of a UITextView, returns a StringHeader pointer.
-pub fn get_string(handle: i64) -> *const u8 {
-    let text = super::get_widget(handle).map_or_else(String::new, |view| {
-        let text: Retained<NSString> = unsafe { msg_send![&*view, text] };
-        text.to_string()
-    });
-    perry_ui::js::raw_string(&text) as *const u8
 }
