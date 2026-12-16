@@ -87,7 +87,7 @@ unsafe fn key_material(value: &str, kind: KeyKind, asym_type: u8) -> Vec<u8> {
         // ML-KEM / ML-DSA: the PEM's DER is the CryptoKey material.
         (7..=12, KeyKind::Private) => pq_private_key_from_pem(value)
             .filter(|(algorithm, _)| algorithm.asym_type() == asym_type)
-            .map(|(_, der)| der),
+            .map(|(_, mut der)| std::mem::take(&mut *der)),
         (7..=12, KeyKind::Public) => pq_public_key_from_pem(value)
             .filter(|(algorithm, _)| algorithm.asym_type() == asym_type)
             .map(|(_, der)| der),

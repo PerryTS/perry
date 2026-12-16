@@ -306,10 +306,10 @@ pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
         }
         "setPrivateKey" if !args.is_empty() => {
             let encoding = arg_string(args, 1);
-            let mut bytes = arg_bytes(args, 0);
+            let mut bytes = Zeroizing::new(arg_bytes(args, 0));
             if encoding.eq_ignore_ascii_case("hex") {
-                let s = String::from_utf8(bytes).unwrap_or_default();
-                bytes = perry_hex::decode(s).unwrap_or_default();
+                let s = secret_utf8(std::mem::take(&mut *bytes)).unwrap_or_default();
+                *bytes = perry_hex::decode(&*s).unwrap_or_default();
             }
             match P256SecretKey::from_slice(&bytes) {
                 Ok(key) => {

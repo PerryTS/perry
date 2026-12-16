@@ -865,7 +865,12 @@ mod tests {
             let bits = perry_runtime::JSValue::short_string_unchecked(text.as_bytes()).bits();
             unsafe {
                 assert_eq!(crypto_value_bytes(f64::from_bits(bits)), text.as_bytes());
-                assert_eq!(crypto_key_input_to_private_pem(bits).as_deref(), Some(text));
+                assert_eq!(
+                    crypto_key_input_to_private_pem(bits)
+                        .as_deref()
+                        .map(String::as_str),
+                    Some(text)
+                );
                 assert_eq!(
                     crypto_key_input_to_public_pem(bits),
                     None,

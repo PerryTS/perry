@@ -43,6 +43,7 @@ pub(super) use sha2::{Digest as Sha256Digest, Sha224, Sha256, Sha384, Sha512, Sh
 // SHAKE128/256 moved out of `sha3`'s root into the separate `shake` crate
 // as of sha3 0.12 (RustCrypto/hashes#869).
 pub(super) use shake::{ExtendableOutput, Shake128, Shake256, XofReader};
+pub(crate) use zeroize::Zeroizing;
 
 #[cfg(test)]
 pub(super) fn b2c_sabotage(fault: &str) -> bool {
@@ -84,6 +85,12 @@ pub(super) unsafe fn bytes_from_ptr(ptr: i64) -> Vec<u8> {
     let len = (*hdr).byte_len as usize;
     let data = (hdr as *const u8).add(std::mem::size_of::<StringHeader>());
     std::slice::from_raw_parts(data, len).to_vec()
+}
+
+/// [`bytes_from_ptr`] for an argument that carries key material: the native
+/// copy is cleared when it drops.
+pub(super) unsafe fn secret_bytes_from_ptr(ptr: i64) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(bytes_from_ptr(ptr))
 }
 
 /// Allocate a new Buffer, copy `bytes` into it, return the registered pointer.
@@ -1058,34 +1065,52 @@ pub(super) unsafe fn jwk_ec_public_to_pem(jwk_bits: u64) -> Option<String> {
     public.to_public_key_pem(Default::default()).ok()
 }
 
-pub(super) unsafe fn crypto_key_input_to_private_pem(value_bits: u64) -> Option<String> {
+/// Owned UTF-8 text of secret bytes; invalid UTF-8 is cleared before it drops.
+pub(super) fn secret_utf8(bytes: Vec<u8>) -> Option<Zeroizing<String>> {
+    String::from_utf8(bytes)
+        .map_err(|error| Zeroizing::new(error.into_bytes()))
+        .ok()
+        .map(Zeroizing::new)
+}
+
+/// The Curve25519 surrogate PEM of an Ed25519/X25519 key, or `pem` itself.
+fn private_pem_or_surrogate(pem: Zeroizing<String>) -> Zeroizing<String> {
+    match curve25519_surrogate_from_pem(&pem) {
+        Some((surrogate, _)) => Zeroizing::new(surrogate),
+        None => pem,
+    }
+}
+
+pub(super) unsafe fn crypto_key_input_to_private_pem(value_bits: u64) -> Option<Zeroizing<String>> {
     let format = object_field_string(value_bits, b"format");
     if let Some(key_bits) = object_field_bits(value_bits, b"key") {
         if matches!(format.as_deref(), Some(f) if f.eq_ignore_ascii_case("jwk")) {
-            return jwk_rsa_private_to_pem(key_bits).or_else(|| jwk_ec_private_to_pem(key_bits));
+            return jwk_rsa_private_to_pem(key_bits)
+                .or_else(|| jwk_ec_private_to_pem(key_bits))
+                .map(Zeroizing::new);
         }
         let format_is_pem = format
             .as_deref()
             .map_or(true, |f| f.eq_ignore_ascii_case("pem"));
         if format_is_pem {
             if let Some(passphrase) = object_field_bytes(value_bits, b"passphrase") {
-                let key_bytes = bytes_from_value_bits(key_bits)?;
-                let pem = String::from_utf8(key_bytes).ok()?;
+                let passphrase = Zeroizing::new(passphrase);
+                let pem = secret_utf8(bytes_from_value_bits(key_bits)?)?;
                 if pem.contains(ENCRYPTED_PRIVATE_KEY_LABEL) {
-                    let pem = decrypt_private_pem(&pem, &passphrase)?;
-                    return Some(
-                        curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate),
-                    );
+                    let pem = decrypt_private_pem(&pem, &passphrase).map(Zeroizing::new)?;
+                    return Some(private_pem_or_surrogate(pem));
                 }
             }
         }
         return crypto_key_input_to_private_pem(key_bits);
     }
     if matches!(format.as_deref(), Some(f) if f.eq_ignore_ascii_case("jwk")) {
-        return jwk_rsa_private_to_pem(value_bits).or_else(|| jwk_ec_private_to_pem(value_bits));
+        return jwk_rsa_private_to_pem(value_bits)
+            .or_else(|| jwk_ec_private_to_pem(value_bits))
+            .map(Zeroizing::new);
     }
-    let pem = String::from_utf8(bytes_from_value_bits(value_bits)?).ok()?;
-    Some(curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate))
+    let pem = secret_utf8(bytes_from_value_bits(value_bits)?)?;
+    Some(private_pem_or_surrogate(pem))
 }
 
 pub(super) unsafe fn crypto_key_input_to_public_pem(value_bits: u64) -> Option<String> {

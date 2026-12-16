@@ -299,7 +299,7 @@ unsafe fn new_hmac_state(alg_ptr: i64, key_ptr: i64) -> Option<HmacState> {
     let alg = std::str::from_utf8(&alg_bytes)
         .unwrap_or("")
         .to_ascii_lowercase();
-    let key = bytes_from_ptr(key_ptr);
+    let key = secret_bytes_from_ptr(key_ptr);
     let state = match alg.as_str() {
         "sha1" | "sha-1" => match hmac::Hmac::<Sha1>::new_from_slice(&key) {
             Ok(m) => HmacState::Sha1(m),

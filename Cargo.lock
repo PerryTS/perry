@@ -5774,6 +5774,7 @@ dependencies = [
  "x25519-dalek",
  "x448",
  "x509-cert",
+ "zeroize",
  "zstd",
 ]
 
