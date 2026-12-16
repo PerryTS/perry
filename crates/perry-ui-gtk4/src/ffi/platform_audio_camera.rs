@@ -12,23 +12,13 @@ use crate::audio;
 //   return: f64 (NaN-boxed string, plain f64, or TAG_UNDEFINED)
 // =============================================================================
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
 /// TAG_UNDEFINED — returned by void-returning wrappers.
 const TAG_UNDEFINED: f64 = unsafe { std::mem::transmute(0x7FFC_0000_0000_0001_u64) };
-
-fn nanbox_static_str(s: &'static [u8]) -> f64 {
-    let ptr = unsafe { js_string_from_bytes(s.as_ptr(), s.len() as i64) };
-    unsafe { js_nanbox_string(ptr as i64) }
-}
 
 /// perry_get_platform() → "linux"
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_perry_get_platform(_closure_ptr: i64) -> f64 {
-    nanbox_static_str(b"linux")
+    perry_ui::js::string("linux")
 }
 
 /// perry_get_screen_width() → 1920 (desktop default; layout mode computed once at startup)
@@ -52,7 +42,7 @@ pub extern "C" fn __wrapper_perry_get_scale_factor(_closure_ptr: i64) -> f64 {
 /// perry_get_orientation() → "landscape" (desktop is always landscape)
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_perry_get_orientation(_closure_ptr: i64) -> f64 {
-    nanbox_static_str(b"landscape")
+    perry_ui::js::string("landscape")
 }
 
 /// perry_has_hardware_keyboard() → true (desktop always has a keyboard)
@@ -77,7 +67,7 @@ pub extern "C" fn __wrapper_perry_on_orientation_change(_closure_ptr: i64, _call
 /// Returns an empty string pointer; the IDE's checkOpenFileRequests() polls this every 500ms.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
+    perry_ui::js::raw_string("")
 }
 
 #[unsafe(no_mangle)]
@@ -104,14 +94,14 @@ pub extern "C" fn perry_system_audio_unregister_callback() {
 /// Returns empty string; only reachable on iOS (__platform__ === 1), which is dead code on Linux.
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_get_documents_dir(_closure_ptr: i64) -> f64 {
-    nanbox_static_str(b"")
+    perry_ui::js::string("")
 }
 
 /// hone_get_app_files_dir() — Android app files dir stub.
 /// Returns empty string; only reachable on Android (__platform__ === 2), dead code on Linux.
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_get_app_files_dir(_closure_ptr: i64) -> f64 {
-    nanbox_static_str(b"")
+    perry_ui::js::string("")
 }
 
 // --- CameraView widget (GTK4 / GStreamer implementation, issue #191) ---

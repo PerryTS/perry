@@ -1112,10 +1112,7 @@ pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
 /// this crate). Returns an empty string so callers can branch on length.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
+    perry_ui::js::raw_string("")
 }
 
 /// Load an image asset for Canvas.drawImage. watchOS currently has no real
@@ -1123,15 +1120,10 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_load_image(_url_ptr: i64) -> i64 {
     unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut std::ffi::c_void;
-        fn js_nanbox_string(ptr: i64) -> f64;
         fn js_promise_rejected(reason: f64) -> *mut std::ffi::c_void;
     }
-    let message = b"Canvas image loading is not available on watchOS";
-    unsafe {
-        let str_ptr = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-        js_promise_rejected(js_nanbox_string(str_ptr as i64)) as i64
-    }
+    let message = perry_ui::js::string("Canvas image loading is not available on watchOS");
+    unsafe { js_promise_rejected(message) as i64 }
 }
 
 #[unsafe(no_mangle)]

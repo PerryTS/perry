@@ -1,6 +1,6 @@
 use crate::callbacks::action::{event, on_event};
 use crate::callbacks::HeldCallback;
-use crate::widgets::graphics;
+use crate::widgets::{graphics, text_input};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, sel};
@@ -10,6 +10,11 @@ use perry_ui::geisterhand::{self, Event, Widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
+pub use crate::widgets::text_input::{
+    get_string, set_font_size, set_str as set_text_str, set_string as set_string_value,
+    set_text_color,
+};
+
 /// Call `callback` with the text of `field` each time one of `events` happens.
 ///
 /// # Safety
@@ -17,8 +22,8 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 pub(super) unsafe fn on_text(field: &AnyObject, events: usize, label: &'static str, callback: f64) {
     let callback = HeldCallback::new(callback);
     let run = move |field: &AnyObject| {
-        let text: Retained<NSString> = unsafe { msg_send![field, text] };
-        callback.call(label, Some(perry_ui::js::string(&text.to_string())));
+        let text = unsafe { text_input::read(field) };
+        callback.call(label, Some(perry_ui::js::string(&text)));
     };
     unsafe { on_event(field, events, run) };
 }
@@ -64,36 +69,6 @@ pub fn focus(handle: i64) {
     }
 }
 
-/// Set the text of a UITextField from a StringHeader pointer.
-pub fn set_string_value(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { str_from_header(text_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns_string = NSString::from_str(&text);
-        unsafe {
-            let _: () = msg_send![&*view, setText: &*ns_string];
-        }
-    }
-}
-
-/// Set the text of a UITextField from a Rust string slice.
-pub fn set_text_str(handle: i64, text: &str) {
-    if let Some(view) = super::get_widget(handle) {
-        let ns_string = NSString::from_str(text);
-        unsafe {
-            let _: () = msg_send![&*view, setText: &*ns_string];
-        }
-    }
-}
-
-/// Get the current string value from a UITextField, returns a StringHeader pointer.
-pub fn get_string(handle: i64) -> *const u8 {
-    let text = super::get_widget(handle).map_or_else(String::new, |view| {
-        let text: Retained<NSString> = unsafe { msg_send![&*view, text] };
-        text.to_string()
-    });
-    perry_ui::js::raw_string(&text) as *const u8
-}
-
 /// Set whether the text field is borderless (0 = bordered, 1 = borderless).
 pub fn set_borderless(handle: i64, borderless: f64) {
     if let Some(view) = super::get_widget(handle) {
@@ -115,27 +90,6 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         unsafe {
             let color = graphics::color([r, g, b, a]);
             let _: () = msg_send![&*view, setBackgroundColor: &*color];
-        }
-    }
-}
-
-/// Set the font size of the text field.
-pub fn set_font_size(handle: i64, size: f64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"UIFont").unwrap();
-            let font: Retained<AnyObject> = msg_send![cls, systemFontOfSize: size as f64];
-            let _: () = msg_send![&*view, setFont: &*font];
-        }
-    }
-}
-
-/// Set the text color of the text field.
-pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let color = graphics::color([r, g, b, a]);
-            let _: () = msg_send![&*view, setTextColor: &*color];
         }
     }
 }

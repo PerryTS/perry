@@ -241,3 +241,8 @@ harness = false
 name = "native_rich_tooltip"
 path = "tests/native_rich_tooltip.rs"
 harness = false
+
+[[test]]
+name = "native_text_input"
+path = "tests/native_text_input.rs"
+harness = false

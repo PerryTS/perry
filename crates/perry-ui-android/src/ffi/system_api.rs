@@ -128,12 +128,7 @@ pub extern "C" fn perry_system_app_on_open_url(callback: f64) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
-    let s = deeplinks::launch_url();
-    let bytes = s.as_bytes();
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    }
-    unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) as i64 }
+    perry_ui::js::raw_string(&deeplinks::launch_url())
 }
 
 // ---- perry/background (issue #538) — WorkManager ----

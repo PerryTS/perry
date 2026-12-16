@@ -141,14 +141,6 @@ pub extern "C" fn perry_on_layout_change(_callback: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_perry_on_layout_change(_callback: f64) {}
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-}
-
-unsafe extern "C" {
-    fn js_nanbox_string(ptr: *const u8) -> f64;
-}
-
 fn get_app_files_dir_string() -> f64 {
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 16);
@@ -199,18 +191,12 @@ fn get_app_files_dir_string() -> f64 {
             let mut path = String::from_utf8_lossy(bytes).to_string();
             path.push_str("/workspace");
             crate::log_debug(&format!("get_app_files_dir: path={}", path));
-            let path_bytes = path.as_bytes();
-            let str_ptr =
-                unsafe { js_string_from_bytes(path_bytes.as_ptr(), path_bytes.len() as i64) };
-            // NaN-box the string pointer so Perry can use it as a string value
-            let nanboxed = unsafe { js_nanbox_string(str_ptr) };
-            Some(nanboxed)
+            Some(perry_ui::js::string(&path))
         })();
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }
-        // Return empty string NaN-boxed (not 0, which is integer 0)
-        result.unwrap_or_else(|| unsafe { js_nanbox_string(std::ptr::null()) })
+        result.unwrap_or_else(|| perry_ui::js::string(""))
     })
 }
 

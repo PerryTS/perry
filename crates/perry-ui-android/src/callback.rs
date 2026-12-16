@@ -15,8 +15,6 @@ unsafe extern "C" {
         arg3: f64,
     ) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
     fn js_promise_run_microtasks() -> i32;
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
@@ -261,12 +259,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithString(
 ) {
     crate::jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = text.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-        let nanboxed = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-            js_nanbox_string(str_ptr as i64)
-        };
-        invoke1(key as i64, nanboxed);
+        invoke1(key as i64, perry_ui::js::string(&rust_str));
         pump_microtasks();
     });
 }
@@ -331,15 +324,11 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDeepLinkCallback(
     crate::jni_bridge::with_unowned_env(&mut env, |env| {
         let url_str = url.try_to_string(env).unwrap_or_default();
         let source_str = source.try_to_string(env).unwrap_or_default();
-        let url_jsval = unsafe {
-            let p = js_string_from_bytes(url_str.as_ptr(), url_str.len() as i64);
-            js_nanbox_string(p as i64)
-        };
-        let source_jsval = unsafe {
-            let p = js_string_from_bytes(source_str.as_ptr(), source_str.len() as i64);
-            js_nanbox_string(p as i64)
-        };
-        invoke2(key as i64, url_jsval, source_jsval);
+        let [url, source] = perry_ui::js::pair(
+            || perry_ui::js::string(&url_str),
+            || perry_ui::js::string(&source_str),
+        );
+        invoke2(key as i64, url, source);
         pump_microtasks();
     });
 }
@@ -360,11 +349,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeNetworkCallback(
     crate::jni_bridge::with_unowned_env(&mut env, |env| {
         let connected_jsval = perry_ui::js::boolean(connected);
         let kind_str = kind.try_to_string(env).unwrap_or_default();
-        let bytes = kind_str.as_bytes();
-        let kind_jsval = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-            js_nanbox_string(str_ptr as i64)
-        };
+        let kind_jsval = perry_ui::js::string(&kind_str);
         invoke2(key as i64, connected_jsval, kind_jsval);
         pump_microtasks();
     });

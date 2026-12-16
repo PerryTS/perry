@@ -1201,18 +1201,6 @@
       "why": "A field-by-field audit of sheet.rs:SHEETS (RefCell<HashMap<i64, SheetState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/system.rs",
-      "name": "NOTIFICATION_REMOTE_TOKEN_KEY",
-      "verdict": "not_a_gc_pointer",
-      "why": "NOTIFICATION_REMOTE_TOKEN_KEY is a monotonic numeric id/counter used to address native or callback-registry state; it is never a NaN-boxed JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/system.rs",
-      "name": "NOTIFICATION_TAP_KEY",
-      "verdict": "not_a_gc_pointer",
-      "why": "NOTIFICATION_TAP_KEY is a monotonic numeric id/counter used to address native or callback-registry state; it is never a NaN-boxed JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-android/src/toolbar.rs",
       "name": "TOOLBARS",
       "verdict": "not_a_gc_pointer",

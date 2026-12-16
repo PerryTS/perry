@@ -71,14 +71,7 @@ fn refresh_image(handle: i64) {
         })
     });
     if let Some(url) = url_opt {
-        // Stuff the URL into a heap-allocated StringHeader so we
-        // can pass it through the existing `set_url` ptr-based
-        // signature. Length-prefixed UTF-8 matches the on-the-wire
-        // format the runtime uses.
-        let bytes = url.as_bytes();
-        let str_ptr =
-            perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-        super::image::set_url(handle, str_ptr as *const u8);
+        super::image::set_url(handle, perry_ui::js::raw_string(&url) as *const u8);
     }
 }
 
