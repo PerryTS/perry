@@ -32,7 +32,7 @@ pub extern "C" fn apply_style(handle: i64, prop_id: u32, a0: f64, a1: f64, a2: f
         OPACITY => widgets::set_opacity(handle, a0),
         PADDING_UNIFORM => widgets::set_edge_insets(handle, a0, a0, a0, a0),
         HIDDEN => widgets::set_hidden(handle, a0 != 0.0),
-        ENABLED => crate::perry_ui_widget_set_enabled(handle, if a0 != 0.0 { 1 } else { 0 }),
+        ENABLED => widgets::set_enabled(handle, a0 != 0.0),
         _ => {}
     }
 }
