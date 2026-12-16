@@ -514,7 +514,8 @@ pub(crate) unsafe fn element_shape_proof(arr: *const ArrayHeader) -> Option<Elem
     // it (the value matches, `note_element_store_*`) or clears the proof. So
     // `length == verified_len` can come back only through slots that were each
     // noted. The rule this rests on: every path that writes an element slot
-    // or raises `length` either notes the store or tests the bit and misses
+    // or raises `length` (an add, an OVERWRITE, a bulk kernel such as the strided
+    // fill) either notes the store or tests the bit and misses
     // to a store that does (the rep-keyed add tests 0x2800; the guarded store
     // and `layout_note_slot_aware` note an add over a hole; `length = n` and a
     // sparse index set that write no slot clear the proof). It also relies on
