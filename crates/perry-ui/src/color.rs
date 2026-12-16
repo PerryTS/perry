@@ -29,11 +29,9 @@ pub fn from_colorref(color: u32) -> Color {
 
 /// What shows when `color` is drawn on the opaque `under`.
 pub fn over(color: Color, under: Color) -> Color {
-    let alpha = color[3].clamp(0.0, 1.0);
-    std::array::from_fn(|i| match i {
-        3 => 1.0,
-        _ => color[i] * alpha + under[i] * (1.0 - alpha),
-    })
+    let [r, g, b, alpha] = color.map(|part| part.clamp(0.0, 1.0));
+    let mix = |part, under| part * alpha + under * (1.0 - alpha);
+    [mix(r, under[0]), mix(g, under[1]), mix(b, under[2]), 1.0]
 }
 
 /// A CSS colour.
@@ -74,5 +72,7 @@ mod tests {
         let white = [1.0; 4];
         assert_eq!(over([1.0, 0.0, 0.0, 0.5], white), [1.0, 0.5, 0.5, 1.0]);
         assert_eq!(over([1.0, 0.0, 0.0, 1.0], white), [1.0, 0.0, 0.0, 1.0]);
+        let black = [0.0, 0.0, 0.0, 1.0];
+        assert_eq!(over([2.0, -1.0, 0.0, 0.5], black), [0.5, 0.0, 0.0, 1.0]);
     }
 }
