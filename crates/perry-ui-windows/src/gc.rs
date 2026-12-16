@@ -13,15 +13,7 @@ pub fn ensure_gc_scanner_registered() {
 }
 
 fn scan_windows_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    crate::app::scan_windows_app_gc_roots(visitor);
     crate::drag_drop::scan_windows_drag_drop_gc_roots(visitor);
     crate::media_playback::scan_windows_media_playback_gc_roots(visitor);
-    crate::pointer::scan_windows_pointer_gc_roots(visitor);
-    crate::toolbar::scan_windows_toolbar_gc_roots(visitor);
-    crate::tray::scan_windows_tray_gc_roots(visitor);
-    crate::window::scan_windows_window_gc_roots(visitor);
     crate::widgets::lazyvstack::scan_windows_lazyvstack_gc_roots(visitor);
-    crate::widgets::scrollview::scan_windows_scrollview_gc_roots(visitor);
-    crate::widgets::table::scan_windows_table_gc_roots(visitor);
-    crate::widgets::webview::scan_windows_webview_gc_roots(visitor);
 }

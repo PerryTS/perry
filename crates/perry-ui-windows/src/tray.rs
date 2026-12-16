@@ -11,6 +11,7 @@
 //! callback, right-click → the attached menu.
 
 use crate::wide::to_wide;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, POINT};
@@ -23,11 +24,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
     TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_LBUTTONUP, WM_RBUTTONUP,
 };
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 /// Per-tray callback message. Multiple trays multiplex through the same
 /// message ID — we disambiguate by the `uID` we registered (legacy v0
@@ -50,8 +46,7 @@ struct TrayEntry {
     hicon: HICON,
     /// Attached menu handle (via `trayAttachMenu`).
     menu_handle: i64,
-    /// JS click callback as a raw closure pointer (NaN-unbox already applied).
-    callback_ptr: *const u8,
+    on_click: Option<Callback>,
     /// Has Shell_NotifyIcon(NIM_ADD) succeeded? Set false after NIM_DELETE so
     /// repeat destroys are no-ops.
     alive: bool,
@@ -62,14 +57,6 @@ thread_local! {
     /// Monotonic uID for `NOTIFYICONDATAW.uID`. Starts at 1 — `0` is fine on
     /// Windows but reserving it matches our handle convention.
     static NEXT_TRAY_UID: std::cell::Cell<u32> = std::cell::Cell::new(1);
-}
-
-pub(crate) fn scan_windows_tray_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TRAYS.with(|trays| {
-        for tray in trays.borrow_mut().iter_mut() {
-            visitor.visit_raw_const_ptr_slot(&mut tray.callback_ptr);
-        }
-    });
 }
 
 /// Load an icon from a file path. Empty path → fall back to `IDI_APPLICATION`.
@@ -159,7 +146,7 @@ pub fn create(icon_path_ptr: *const u8) -> i64 {
                 hwnd,
                 hicon,
                 menu_handle: 0,
-                callback_ptr: std::ptr::null(),
+                on_click: None,
                 alive: true,
             });
             trays.len() as i64
@@ -245,12 +232,12 @@ pub fn attach_menu(tray_handle: i64, menu_handle: i64) {
 }
 
 pub fn on_click(tray_handle: i64, callback: f64) {
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
+    let callback = Callback::new(callback);
     TRAYS.with(|t| {
         let mut trays = t.borrow_mut();
         let idx = (tray_handle - 1) as usize;
         if let Some(entry) = trays.get_mut(idx) {
-            entry.callback_ptr = callback_ptr;
+            entry.on_click = Some(callback);
         }
     });
 }
@@ -299,22 +286,19 @@ pub fn handle_callback_message(wparam: usize, lparam: isize) {
     let uid = wparam as u32;
     let mouse_event = (lparam & 0xFFFF) as u32;
 
-    let (callback_ptr, menu_handle, hwnd) = TRAYS.with(|t| {
-        let trays = t.borrow();
-        for entry in trays.iter() {
-            if entry.alive && entry.uid == uid {
-                return (entry.callback_ptr, entry.menu_handle, entry.hwnd);
-            }
-        }
-        (std::ptr::null(), 0i64, HWND(std::ptr::null_mut()))
+    // Outside the borrow: the callback may create or destroy a tray.
+    let found = TRAYS.with_borrow(|trays| {
+        let entry = trays.iter().find(|entry| entry.alive && entry.uid == uid)?;
+        Some((entry.on_click.clone(), entry.menu_handle, entry.hwnd))
     });
+    let Some((on_click, menu_handle, hwnd)) = found else {
+        return;
+    };
 
     match mouse_event {
         WM_LBUTTONUP => {
-            if !callback_ptr.is_null() {
-                unsafe {
-                    js_closure_call0(callback_ptr, perry_ffi::JsThis::UNDEFINED);
-                }
+            if let Some(on_click) = on_click {
+                on_click.run();
             }
         }
         WM_RBUTTONUP => {

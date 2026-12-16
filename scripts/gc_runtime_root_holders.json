@@ -1633,18 +1633,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-windows/src/window.rs",
-      "name": "HWND_TO_WINDOW",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/window.rs",
-      "name": "WINDOW_ROOTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Window-root registry maps numeric window handles to numeric root-widget handles; neither value is a JavaScript heap pointer."
-    },
-    {
       "file": "crates/perry-runtime/src/map.rs",
       "name": "COLD_LOOKUPS",
       "verdict": "test_only",
