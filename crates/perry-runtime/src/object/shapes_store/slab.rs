@@ -274,21 +274,25 @@ impl<const GB: u32> ShapeSlab<GB> {
     /// `first..first + rows.len()` written whole by the driver, and place
     /// each present one under its identity: [`Self::copy_static`] for every
     /// row in one stride pass. A vacant (zero) image row leaves its static
-    /// row as it is. The rows' placed count; `None` for a span past the
-    /// static prefix.
+    /// row as it is. The rows' placed count; `Err` for a span past the
+    /// static prefix, or for a present image row whose static row already
+    /// holds a record (a built-in's, written at table creation): one
+    /// present-bit test per visited row, so release carries the proof. The
+    /// rows before it stay copied; the caller aborts.
     ///
     /// # Safety
-    /// Every present row is a static row of its identity that is not yet
-    /// present, as the adopted band's rows are (verify mode checks them first,
-    /// [`Self::static_rows_refused`]).
+    /// Every present row is a static row of its identity, as the adopted
+    /// band's rows are (verify mode checks them first,
+    /// [`Self::static_rows_refused`]); that it is not yet present is checked here.
     pub(in super::super) unsafe fn copy_static_rows(
         &mut self,
         first: u32,
         rows: &[ShapeRecord],
-    ) -> Option<u32> {
-        let end = (first as usize).checked_add(rows.len())?;
+    ) -> Result<u32, &'static str> {
+        const PAST: &str = "the adopted band's image rows are past the static prefix";
+        let end = (first as usize).checked_add(rows.len()).ok_or(PAST)?;
         if end > self.static_rows as usize {
-            return None;
+            return Err(PAST);
         }
         let (mut placed, mut moved, mut resized) = (0u32, false, false);
         for (i, row) in rows.iter().enumerate() {
@@ -296,7 +300,11 @@ impl<const GB: u32> ShapeSlab<GB> {
                 continue;
             }
             let at = first as usize + i;
-            let ptr = self.region.prepare(at).ok()?;
+            let ptr = self.region.prepare(at).map_err(|_| PAST)?;
+            // A row already holding a record is a built-in's: never overwritten.
+            if (*ptr).present() {
+                return Err("an adopted band's image row lands on a present static row");
+            }
             *ptr = *row;
             moved |= self.region.published(at);
             let (band, index) = locate(row.shape_id.0);
@@ -315,7 +323,7 @@ impl<const GB: u32> ShapeSlab<GB> {
         } else if moved {
             self.publish_commit();
         }
-        Some(placed)
+        Ok(placed)
     }
 
     /// `PERRY_SEED_IMAGE_VERIFY`: [`Self::copy_static_rows`]'s premise for

@@ -166,10 +166,8 @@ pub(crate) unsafe fn birth_seed_records(
             }
         }
         placed = match table.slab_mut().copy_static_rows(rows.first, rows.rows) {
-            Some(placed) => placed,
-            None => {
-                ck::broken_seed_image("the adopted band's image rows are past the static prefix")
-            }
+            Ok(placed) => placed,
+            Err(what) => ck::broken_seed_image(what),
         };
         for (word, image) in born.iter_mut().zip(rows.seeds) {
             *word |= image;
