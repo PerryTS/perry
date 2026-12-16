@@ -87,6 +87,12 @@ pub fn offer(widget: i64, offer: Offer, provider: f64) -> bool {
     })
 }
 
+/// Forget a widget that goes away, whose number the system can give to a new one.
+pub fn release(widget: i64) {
+    DROPS.with_borrow_mut(|drops| drops.remove(&widget));
+    OFFERS.with_borrow_mut(|offers| offers.remove(&widget));
+}
+
 pub fn is_source(widget: i64) -> bool {
     OFFERS.with_borrow(|offers| offers.contains_key(&widget))
 }
@@ -114,6 +120,10 @@ mod tests {
         assert!(offer(1, Offer::Text, 0.0));
         assert!(!offer(1, Offer::Url, 0.0));
         assert!(is_source(1));
+
+        release(1);
+        assert!(!is_source(1));
+        assert!(accept(1, 0.0));
     }
 
     #[test]

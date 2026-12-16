@@ -157,6 +157,7 @@ fn release_widget(handle: i64) {
     });
     scrollview::release(handle);
     perry_ui::widget::release(handle);
+    perry_ui::drag_drop::release(Retained::as_ptr(&view) as i64);
     let _ = Retained::autorelease_ptr(view);
 }
 
