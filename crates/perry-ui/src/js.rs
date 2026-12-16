@@ -12,7 +12,7 @@ unsafe extern "C" {
     fn js_jsvalue_to_string(value: f64) -> *const u8;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call0(closure: *const u8, this: JsThis) -> f64;
-    fn js_closure_call1(closure: *const u8, this: JsThis, arg: f64) -> f64;
+    fn js_closure_call_array(closure: i64, this: JsThis, args: *const f64, count: i64) -> f64;
     fn js_object_set_field_by_name(object: *mut c_void, key: *const c_void, value: f64);
 }
 
@@ -92,15 +92,35 @@ pub fn call_for_string(callback: f64) -> Option<String> {
 
 /// Call `callback` with the value `argument` builds, when there is a callback.
 pub fn call(callback: f64, argument: impl FnOnce() -> f64) {
+    call_with(callback, || [argument()]);
+}
+
+/// Call `callback` with the values `arguments` builds. `None` without a callback. Only the last
+/// argument can be one that is allocated.
+pub fn call_with<const N: usize>(
+    callback: f64,
+    arguments: impl FnOnce() -> [f64; N],
+) -> Option<f64> {
     let roots = TransientRootScope::enter();
     let callback = roots.root_nanbox(callback);
-    let argument = argument();
+    let arguments = arguments();
     unsafe {
-        let closure = js_nanbox_get_pointer(callback.get()) as *const u8;
-        if !closure.is_null() {
-            js_closure_call1(closure, JsThis::UNDEFINED, argument);
-        }
+        let closure = js_nanbox_get_pointer(callback.get());
+        (closure != 0).then(|| {
+            js_closure_call_array(closure, JsThis::UNDEFINED, arguments.as_ptr(), N as i64)
+        })
     }
+}
+
+/// Whether a callback that can refuse something accepts it: it returned a truthy value or
+/// nothing, or there is none.
+pub fn accepts(answer: Option<f64>) -> bool {
+    answer.is_none_or(|answer| answer.to_bits() == JsValue::UNDEFINED.bits() || truthy(answer))
+}
+
+/// The address of a buffer that the program reads while a callback runs.
+pub fn address<T>(buffer: &[T]) -> f64 {
+    number(JsValue::from_object_ptr(buffer.as_ptr().cast_mut()))
 }
 
 /// Call `callback` without arguments, when there is a callback.
@@ -141,6 +161,19 @@ mod tests {
         let array = strings(&items);
         assert_eq!(read_strings(unsafe { js_nanbox_get_pointer(array) }), items);
         assert_eq!(read_strings(0), [""; 0]);
+    }
+
+    #[test]
+    fn only_a_falsy_answer_refuses() {
+        for (answer, accepted) in [
+            (None, true),
+            (Some(number(JsValue::UNDEFINED)), true),
+            (Some(boolean(true)), true),
+            (Some(boolean(false)), false),
+            (Some(number(JsValue::NULL)), false),
+        ] {
+            assert_eq!(accepts(answer), accepted);
+        }
     }
 
     #[test]

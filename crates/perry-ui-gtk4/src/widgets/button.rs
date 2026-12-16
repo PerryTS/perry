@@ -1,27 +1,7 @@
 use gtk4::prelude::*;
 use gtk4::Button;
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-thread_local! {
-    /// Map from button ID to closure pointer (f64 NaN-boxed)
-    static BUTTON_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static NEXT_BUTTON_ID: RefCell<usize> = RefCell::new(1);
-}
-
-pub(crate) fn scan_gtk4_button_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    BUTTON_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 /// Extract a &str from a *const StringHeader pointer.
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -32,26 +12,8 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
     let label = unsafe { str_from_header(label_ptr) };
     let button = Button::with_label(&label);
 
-    let callback_id = NEXT_BUTTON_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id;
-        *id += 1;
-        current
-    });
-
-    BUTTON_CALLBACKS.with(|cbs| {
-        cbs.borrow_mut().insert(callback_id, on_press);
-    });
-
-    button.connect_clicked(move |_btn| {
-        let closure_f64 = BUTTON_CALLBACKS.with(|cbs| cbs.borrow().get(&callback_id).copied());
-        if let Some(closure_f64) = closure_f64 {
-            let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-            unsafe {
-                js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-    });
+    let pressed = Callback::new(on_press);
+    button.connect_clicked(move |_| pressed.run());
 
     let handle = super::register_widget(button.upcast());
     geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);

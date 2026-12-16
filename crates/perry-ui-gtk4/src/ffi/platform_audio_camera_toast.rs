@@ -61,24 +61,9 @@ pub extern "C" fn __wrapper_perry_has_hardware_keyboard(_closure_ptr: i64) -> f6
     1.0
 }
 
-thread_local! {
-    static RESIZE_CALLBACK: std::cell::RefCell<Option<f64>> = std::cell::RefCell::new(None);
-}
-
-pub(crate) fn scan_gtk4_platform_ffi_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    RESIZE_CALLBACK.with(|callback| {
-        if let Some(callback) = callback.borrow_mut().as_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-/// perry_on_resize(callback) — store callback; called with (width, height) on resize.
+/// perry_on_resize(callback) — not implemented: it never calls it.
 #[unsafe(no_mangle)]
-pub extern "C" fn __wrapper_perry_on_resize(_closure_ptr: i64, callback: f64) -> f64 {
-    RESIZE_CALLBACK.with(|rc| {
-        *rc.borrow_mut() = Some(callback);
-    });
+pub extern "C" fn __wrapper_perry_on_resize(_closure_ptr: i64, _callback: f64) -> f64 {
     TAG_UNDEFINED
 }
 

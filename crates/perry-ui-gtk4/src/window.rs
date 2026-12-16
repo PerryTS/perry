@@ -1,4 +1,5 @@
 use gtk4::prelude::*;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -87,19 +88,13 @@ pub extern "C" fn set_size(window_handle: i64, width: f64, height: f64) {
 
 /// Register a callback for focus loss.
 pub extern "C" fn on_focus_lost(window_handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    }
+    let callback = Callback::new(callback);
     WINDOWS.with(|w| {
         if let Some(window) = w.borrow().get(&window_handle) {
             let win = window.clone();
-            win.connect_notify(Some("is-active"), move |window, _| {
+            win.connect_is_active_notify(move |window| {
                 if !window.is_active() {
-                    let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-                    unsafe {
-                        js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                    }
+                    callback.run();
                 }
             });
         }

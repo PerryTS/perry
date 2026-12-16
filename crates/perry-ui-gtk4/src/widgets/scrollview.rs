@@ -1,29 +1,17 @@
 use gtk4::prelude::*;
 use gtk4::ScrolledWindow;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 struct ScrollEndState {
-    closure: f64,
+    callback: Callback,
     threshold_px: f64,
     armed: bool,
 }
 
 thread_local! {
     static SCROLL_END_STATES: RefCell<HashMap<i64, ScrollEndState>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_gtk4_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    SCROLL_END_STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.closure);
-        }
-    });
 }
 
 /// Create a GtkScrolledWindow with vertical scrollbar. Returns widget handle.
@@ -86,7 +74,7 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
         s.borrow_mut().insert(
             scroll_handle,
             ScrollEndState {
-                closure: callback,
+                callback: Callback::new(callback),
                 threshold_px: if threshold_px > 0.0 {
                     threshold_px
                 } else {
@@ -100,27 +88,15 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
     scrolled.vadjustment().connect_value_changed(move |adj| {
         let visible_bottom = adj.value() + adj.page_size();
         let upper = adj.upper();
-        let (closure, in_zone, should_fire) = SCROLL_END_STATES.with(|s| {
-            let mut states = s.borrow_mut();
-            let Some(state) = states.get_mut(&h) else {
-                return (0.0, false, false);
-            };
+        let reached = SCROLL_END_STATES.with_borrow_mut(|states| {
+            let state = states.get_mut(&h)?;
             let in_zone = visible_bottom >= upper - state.threshold_px;
-            let mut fire = false;
-            if in_zone && state.armed {
-                state.armed = false;
-                fire = true;
-            } else if !in_zone && !state.armed {
-                state.armed = true;
-            }
-            (state.closure, in_zone, fire)
+            let reached = in_zone && state.armed;
+            state.armed = !in_zone;
+            reached.then(|| state.callback.clone())
         });
-        let _ = in_zone;
-        if should_fire && closure != 0.0 {
-            unsafe {
-                let ptr = js_nanbox_get_pointer(closure) as *const u8;
-                js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-            }
+        if let Some(callback) = reached {
+            callback.run();
         }
     });
 }
