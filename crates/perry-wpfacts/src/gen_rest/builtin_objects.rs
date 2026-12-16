@@ -458,7 +458,15 @@ impl<'a> Gen<'a> {
                     }
                     self.m.add_tok(ctx, t);
                 }
-                let ret = self.call_value(rv, ThisArg::Node(holder), vec![s, vals, ctx], vec![]);
+                // InternalizeJSONProperty on the tree's object values
+                // (`json_reviver_walk`): each walked object is a holder too.
+                let revived = self.tmp("json-revived");
+                let walked = crate::builtins::json_reviver_walk(&mut self.m, vals, revived);
+                let this = self.tmp("json-holder");
+                self.m.edge(holder, this);
+                self.m.edge(walked, this);
+                let ret = self.call_value(rv, ThisArg::Node(this), vec![s, vals, ctx], vec![]);
+                self.m.edge(ret, revived);
                 // Stored under its key (`json_reviver_calls`).
                 self.json_reviver_calls(v, ret, born);
                 // The reviver's results replace values in the parsed tree.
