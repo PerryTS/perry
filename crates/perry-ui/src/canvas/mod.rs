@@ -9,8 +9,9 @@ pub mod path;
 mod recording;
 mod state;
 
+pub use crate::color::Color;
 pub use chart::Chart;
-pub use command::{centered_start, Area, Color, DrawCommand};
+pub use command::{centered_start, Area, DrawCommand};
 pub use recording::Recording;
 pub use state::DrawState;
 

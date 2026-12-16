@@ -3,6 +3,7 @@ pub mod binding;
 pub mod callback;
 pub mod canvas;
 pub mod capture;
+pub mod color;
 pub mod command_palette;
 pub mod dialog;
 pub mod drag_drop;

@@ -1,9 +1,7 @@
 //! What a canvas can be told to draw.
 
 use super::font::CanvasFont;
-
-/// Red, green, blue and alpha in sRGB, from 0 to 1.
-pub type Color = [f64; 4];
+use super::Color;
 
 /// Coordinates grow right and down from the top left corner.
 #[derive(Clone, Debug, PartialEq)]

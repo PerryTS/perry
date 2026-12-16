@@ -222,10 +222,7 @@ pub fn set_borderless(handle: i64, borderless: f64) {
 
 /// Set the background color of the text field.
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = (((a * 255.0) as u32) << 24
-        | ((r * 255.0) as u32) << 16
-        | ((g * 255.0) as u32) << 8
-        | ((b * 255.0) as u32)) as i32;
+    let argb = super::argb([r, g, b, a]);
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
@@ -278,10 +275,7 @@ pub fn set_font_size(handle: i64, size: f64) {
 
 /// Set the text color of the text field (placeholder: the same, faded).
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = (((a * 255.0) as u32) << 24
-        | ((r * 255.0) as u32) << 16
-        | ((g * 255.0) as u32) << 8
-        | ((b * 255.0) as u32)) as i32;
+    let argb = super::argb([r, g, b, a]);
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);

@@ -5,6 +5,7 @@ use objc2_foundation::NSString;
 use objc2_ui_kit::{UILabel, UIView};
 
 use super::register_widget;
+use crate::widgets::graphics;
 pub use crate::widgets::text::{
     set_decoration, set_font_family, set_font_size, set_font_weight, set_number_of_lines,
     set_text_alignment, set_truncation_mode, set_wraps,
@@ -91,13 +92,7 @@ pub fn set_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
                 return;
             }
         }
-        let color: Retained<objc2::runtime::AnyObject> = msg_send![
-            AnyClass::get(c"UIColor").unwrap(),
-            colorWithRed: r as objc2_core_foundation::CGFloat,
-            green: g as objc2_core_foundation::CGFloat,
-            blue: b as objc2_core_foundation::CGFloat,
-            alpha: a as objc2_core_foundation::CGFloat
-        ];
+        let color = graphics::color([r, g, b, a]);
         let _: () = msg_send![&*view, setTextColor: &*color];
 
         // iOS 26 partial-alpha workaround (issue #1107).

@@ -2,8 +2,9 @@
 
 use crate::callbacks::action::on_gesture;
 use crate::uikit::get_widget;
+use crate::widgets::graphics;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
@@ -85,9 +86,7 @@ fn present(widget: i64) -> Option<Card> {
     let frame = CGRect::new(CGPoint::new(x, y), CGSize::new(width, height));
     let card = UIView::initWithFrame(UIView::alloc(mtm), frame);
     unsafe {
-        let color = AnyClass::get(c"UIColor")?;
-        let background: Retained<AnyObject> =
-            msg_send![color, colorWithRed: 0.10f64, green: 0.10f64, blue: 0.10f64, alpha: 0.92f64];
+        let background = graphics::color([0.10, 0.10, 0.10, 0.92]);
         let _: () = msg_send![&*card, setBackgroundColor: &*background];
         let layer: Retained<AnyObject> = msg_send![&*card, layer];
         let _: () = msg_send![&*layer, setCornerRadius: 8.0f64];

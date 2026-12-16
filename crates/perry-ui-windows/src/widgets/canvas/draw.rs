@@ -66,8 +66,7 @@ pub(super) unsafe fn draw(hdc: HDC, commands: &[DrawCommand], client: RECT) {
 const WHITE: Color = [1.0; 4];
 
 pub(super) fn colorref(color: Color) -> COLORREF {
-    let [r, g, b, _] = color.map(|part| (part * 255.0) as u8 as u32);
-    COLORREF(r | (g << 8) | (b << 16))
+    COLORREF(perry_ui::color::colorref(color))
 }
 
 fn point((x, y): Point) -> POINT {

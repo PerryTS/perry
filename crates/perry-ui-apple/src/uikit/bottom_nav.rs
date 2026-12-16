@@ -2,7 +2,7 @@
 //! the labels.
 
 use crate::callbacks::{call_later, HeldCallback};
-use crate::widgets::keep_alive;
+use crate::widgets::{graphics, keep_alive};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
@@ -95,13 +95,7 @@ pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         return;
     };
     unsafe {
-        let color: Retained<AnyObject> = msg_send![
-            objc2::runtime::AnyClass::get(c"UIColor").unwrap(),
-            colorWithRed: r as objc2_core_foundation::CGFloat,
-            green: g as objc2_core_foundation::CGFloat,
-            blue: b as objc2_core_foundation::CGFloat,
-            alpha: a as objc2_core_foundation::CGFloat
-        ];
+        let color = graphics::color([r, g, b, a]);
         let _: () = msg_send![&*bar, setTintColor: &*color];
     }
 }
@@ -114,13 +108,7 @@ pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         return;
     };
     unsafe {
-        let color: Retained<AnyObject> = msg_send![
-            objc2::runtime::AnyClass::get(c"UIColor").unwrap(),
-            colorWithRed: r as objc2_core_foundation::CGFloat,
-            green: g as objc2_core_foundation::CGFloat,
-            blue: b as objc2_core_foundation::CGFloat,
-            alpha: a as objc2_core_foundation::CGFloat
-        ];
+        let color = graphics::color([r, g, b, a]);
         let _: () = msg_send![&*bar, setUnselectedItemTintColor: &*color];
     }
 }

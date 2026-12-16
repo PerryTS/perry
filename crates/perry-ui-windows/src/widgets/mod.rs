@@ -43,6 +43,7 @@ pub mod webview;
 pub mod zstack;
 
 use crate::wide::{to_wide, window_text};
+use perry_ui::color;
 use perry_ui::geisterhand::{self, Event, Widget};
 use perry_ui::ControlSize;
 use std::cell::RefCell;
@@ -175,14 +176,6 @@ pub fn get_hwnd_safe(handle: i64) -> Option<HWND> {
         }
     }
     None
-}
-
-/// Convert RGB floats (0.0-1.0) to Win32 COLORREF (0x00BBGGRR)
-fn rgb_to_colorref(r: f64, g: f64, b: f64) -> u32 {
-    let r = (r * 255.0).round().min(255.0).max(0.0) as u32;
-    let g = (g * 255.0).round().min(255.0).max(0.0) as u32;
-    let b = (b * 255.0).round().min(255.0).max(0.0) as u32;
-    r | (g << 8) | (b << 16)
 }
 
 /// Get the background brush for a widget (if set).
@@ -1341,11 +1334,8 @@ unsafe fn paint_shadow_for_child(
                 continue;
             }
 
-            let pa = (alpha * 255.0).round().clamp(0.0, 255.0) as u32;
-            let pr = (r * alpha * 255.0).round().clamp(0.0, 255.0) as u32;
-            let pg = (g * alpha * 255.0).round().clamp(0.0, 255.0) as u32;
-            let pb = (b * alpha * 255.0).round().clamp(0.0, 255.0) as u32;
-            pixels[(py * bmp_w + px) as usize] = (pa << 24) | (pr << 16) | (pg << 8) | pb;
+            pixels[(py * bmp_w + px) as usize] =
+                color::argb([r * alpha, g * alpha, b * alpha, alpha]);
         }
     }
 
@@ -1579,9 +1569,7 @@ unsafe extern "system" fn border_subclass_proc(
             let (r, g, b, _a) = color.unwrap_or((0.0, 0.0, 0.0, 1.0));
             let w = width.unwrap_or(1.0).round().max(0.0) as i32;
             if w > 0 {
-                let cr = ((r * 255.0) as u32)
-                    | (((g * 255.0) as u32) << 8)
-                    | (((b * 255.0) as u32) << 16);
+                let cr = color::colorref([r, g, b, 1.0]);
                 let mut rect = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rect);
                 if rect.right > 0 && rect.bottom > 0 {
@@ -1670,25 +1658,15 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
 /// Set the background color of a widget.
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     // Alpha-blend semi-transparent colors against ancestor bg (or white)
-    let (fr, fg, fb) = if a < 0.999 {
-        let ancestor = get_hwnd_safe(handle).and_then(|h| find_ancestor_hwnd_bg_color(h));
-        let (ar, ag, ab) = match ancestor {
-            Some(c) => (
-                (c & 0xFF) as f64 / 255.0,
-                ((c >> 8) & 0xFF) as f64 / 255.0,
-                ((c >> 16) & 0xFF) as f64 / 255.0,
-            ),
-            None => (1.0, 1.0, 1.0),
-        };
-        (
-            r * a + ar * (1.0 - a),
-            g * a + ag * (1.0 - a),
-            b * a + ab * (1.0 - a),
-        )
+    let shown = if a < 0.999 {
+        let under = get_hwnd_safe(handle)
+            .and_then(|h| find_ancestor_hwnd_bg_color(h))
+            .map_or([1.0; 4], color::from_colorref);
+        color::over([r, g, b, a], under)
     } else {
-        (r, g, b)
+        [r, g, b, a]
     };
-    let color = rgb_to_colorref(fr, fg, fb);
+    let color = color::colorref(shown);
     let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
     BG_COLORS.with(|c| c.borrow_mut().insert(handle, color));
     BG_BRUSHES.with(|b| b.borrow_mut().insert(handle, brush));
@@ -1827,8 +1805,8 @@ pub fn set_background_gradient(
     _a2: f64,
     _direction: f64,
 ) {
-    let c1 = rgb_to_colorref(r1, g1, b1);
-    let c2 = rgb_to_colorref(r2, g2, b2);
+    let c1 = color::colorref([r1, g1, b1, 1.0]);
+    let c2 = color::colorref([r2, g2, b2, 1.0]);
     // Below 0.5 the gradient runs top to bottom, otherwise left to right.
     let vertical = _direction < 0.5;
 

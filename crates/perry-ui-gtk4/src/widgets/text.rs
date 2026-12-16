@@ -1,6 +1,7 @@
 use gtk4::pango;
 use gtk4::prelude::*;
 use gtk4::Label;
+use perry_ui::color::Color;
 
 use super::register_widget;
 
@@ -32,16 +33,18 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
     set_text_str(handle, &text);
 }
 
+/// The attribute that gives text a colour. Pango keeps its alpha in another attribute.
+pub(super) fn foreground(color: Color) -> pango::AttrColor {
+    let [r, g, b, _] = color.map(|part| (part.clamp(0.0, 1.0) * 65535.0) as u16);
+    pango::AttrColor::new_foreground(r, g, b)
+}
+
 /// Set the text color of a Text widget using Pango markup attributes.
 pub fn set_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
     if let Some(widget) = super::get_widget(handle) {
         if let Some(label) = widget.downcast_ref::<Label>() {
-            let attrs = pango::AttrList::new();
-            let r16 = (r * 65535.0) as u16;
-            let g16 = (g * 65535.0) as u16;
-            let b16 = (b * 65535.0) as u16;
-            let attr = pango::AttrColor::new_foreground(r16, g16, b16);
-            attrs.insert(attr);
+            let attrs = label.attributes().unwrap_or_default();
+            attrs.change(foreground([r, g, b, 1.0]));
             label.set_attributes(Some(&attrs));
         }
     }

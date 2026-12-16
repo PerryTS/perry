@@ -73,14 +73,9 @@ pub fn set_size(handle: i64, width: f64, height: f64) {
 }
 
 /// Set the tint color of an image (applies CSS color filter).
-pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
+pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(widget) = super::get_widget(handle) {
-        let css = format!(
-            "image {{ color: rgb({},{},{}); }}",
-            (r * 255.0) as u8,
-            (g * 255.0) as u8,
-            (b * 255.0) as u8
-        );
+        let css = format!("image {{ color: {}; }}", perry_ui::color::css([r, g, b, a]));
         crate::widgets::apply_css(&widget, &css);
     }
 }

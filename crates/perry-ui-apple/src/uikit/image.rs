@@ -1,3 +1,4 @@
+use crate::widgets::graphics;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -109,11 +110,8 @@ pub fn set_size(handle: i64, width: f64, height: f64) {
 pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            let color_cls = objc2::runtime::AnyClass::get(c"UIColor").unwrap();
-            let color: *mut objc2::runtime::AnyObject = msg_send![
-                color_cls, colorWithRed: r as f64, green: g as f64, blue: b as f64, alpha: a as f64
-            ];
-            let _: () = msg_send![&*view, setTintColor: color];
+            let color = graphics::color([r, g, b, a]);
+            let _: () = msg_send![&*view, setTintColor: &*color];
         }
     }
 }

@@ -27,15 +27,8 @@ pub(crate) use perry_ffi::copy_string_from_raw as str_from_header;
 const STM_SETIMAGE: u32 = 0x0172;
 
 /// Per-widget tint color (limited use on Win32 — stored for potential custom draw)
-struct ImageTint {
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-}
-
 thread_local! {
-    static IMAGE_TINTS: RefCell<HashMap<i64, ImageTint>> = RefCell::new(HashMap::new());
+    static IMAGE_TINTS: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
     /// Store resolved file paths keyed by widget handle
     static IMAGE_PATHS: RefCell<HashMap<i64, String>> = RefCell::new(HashMap::new());
     /// Map from HWND (as isize) -> resolved file path for WM_PAINT lookup
@@ -379,11 +372,7 @@ unsafe extern "system" fn symbol_wnd_proc(
             if let Some(glyph) = glyph {
                 let handle = super::find_handle_by_hwnd(hwnd);
                 let color = IMAGE_TINTS
-                    .with(|t| {
-                        t.borrow()
-                            .get(&handle)
-                            .map(|t| t.r as u32 | (t.g as u32) << 8 | (t.b as u32) << 16)
-                    })
+                    .with(|t| t.borrow().get(&handle).copied())
                     .map(COLORREF)
                     .unwrap_or_else(crate::theme::text_color);
                 let size = ((rect.right - rect.left).min(rect.bottom - rect.top) as f64 * 0.85)
@@ -764,17 +753,11 @@ pub fn set_size(handle: i64, width: f64, height: f64) {
 
 /// Set the tint color for an Image widget.
 /// On Win32, tinting is limited — we store the color for potential custom-draw use.
-pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
     IMAGE_TINTS.with(|tints| {
-        tints.borrow_mut().insert(
-            handle,
-            ImageTint {
-                r: (r * 255.0) as u8,
-                g: (g * 255.0) as u8,
-                b: (b * 255.0) as u8,
-                a: (a * 255.0) as u8,
-            },
-        );
+        tints
+            .borrow_mut()
+            .insert(handle, perry_ui::color::colorref([r, g, b, 1.0]));
     });
 
     // Force repaint (custom-draw could use the tint if implemented)

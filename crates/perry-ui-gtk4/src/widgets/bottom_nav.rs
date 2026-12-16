@@ -3,7 +3,7 @@
 //! badge label drawn as a small overlay on the icon. Issue #553.
 
 use gtk4::prelude::*;
-use perry_ui::callback::Callback;
+use perry_ui::{callback::Callback, color::Color};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -25,9 +25,9 @@ struct BottomNavState {
     /// Issue #706 — explicit RGBA tint for the selected tab. None
     /// keeps the existing `suggested-action` + `accent` CSS classes
     /// (which inherit from the active GTK theme).
-    selected_tint: Option<(u16, u16, u16)>,
+    selected_tint: Option<Color>,
     /// Issue #706 — explicit RGBA tint for inactive tabs.
-    unselected_tint: Option<(u16, u16, u16)>,
+    unselected_tint: Option<Color>,
 }
 
 thread_local! {
@@ -174,9 +174,9 @@ fn apply_styling(handle: i64) {
             // text color" path that works across themes). Selected
             // styling falls back to the existing CSS classes when no
             // explicit tint is requested.
-            if let Some((r16, g16, b16)) = tint {
+            if let Some(tint) = tint {
                 let attrs = pango::AttrList::new();
-                attrs.insert(pango::AttrColor::new_foreground(r16, g16, b16));
+                attrs.insert(super::text::foreground(tint));
                 item.label.set_attributes(Some(&attrs));
             } else {
                 item.label.set_attributes(None);
@@ -198,26 +198,21 @@ fn apply_styling(handle: i64) {
 }
 
 /// Issue #706 — override the active tab's tint (RGBA 0.0-1.0).
-pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
+pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     STATES.with(|s| {
         if let Some(state) = s.borrow_mut().get_mut(&handle) {
-            state.selected_tint = Some(rgb_to_pango(r, g, b));
+            state.selected_tint = Some([r, g, b, a]);
         }
     });
     apply_styling(handle);
 }
 
 /// Issue #706 — override the inactive tabs' tint (RGBA 0.0-1.0).
-pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
+pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     STATES.with(|s| {
         if let Some(state) = s.borrow_mut().get_mut(&handle) {
-            state.unselected_tint = Some(rgb_to_pango(r, g, b));
+            state.unselected_tint = Some([r, g, b, a]);
         }
     });
     apply_styling(handle);
-}
-
-fn rgb_to_pango(r: f64, g: f64, b: f64) -> (u16, u16, u16) {
-    let to16 = |v: f64| (v.clamp(0.0, 1.0) * 65535.0) as u16;
-    (to16(r), to16(g), to16(b))
 }
