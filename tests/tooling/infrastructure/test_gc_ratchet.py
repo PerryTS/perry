@@ -24,6 +24,7 @@ from pathlib import Path
 
 from benchmarks.gc_ratchet.gc_ratchet import (
     code_tree_hash,
+    compile_probe,
     ALL_METRICS,
     DEFAULT_ARTIFACT,
     DETERMINISTIC_METRICS,
@@ -1580,6 +1581,42 @@ class ProbeRunEnvDeliveryTests(unittest.TestCase):
         self.assertEqual(row["heap_used_precise_bytes"], 6_000_000)
         self.assertEqual(row["false_root_excess_bytes"], 0)
 
+
+
+class TraceCompileEnvTests(unittest.TestCase):
+    """The traced executable must be compiled able to print what it is run for.
+
+    `[gc-…]` lines come from the diagnostic collector body, which a binary
+    installs from its first collection only when PERRY_GC_DIAG is set while
+    compiling. Setting it only at run time makes every GC counter read zero
+    (#11638).
+    """
+
+    def _compile_env(self, *, instruments):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            perry = root / "stub-perry"
+            perry.write_text(
+                _STUB_PERRY_RECORDING_COMPILE_ENV.format(python=sys.executable), encoding="utf-8"
+            )
+            perry.chmod(perry.stat().st_mode | stat.S_IEXEC)
+            source = root / "01_stub.ts"
+            source.write_text("", encoding="utf-8")
+            with mock.patch.dict(os.environ):
+                os.environ.pop("PERRY_GC_DIAG", None)
+                os.environ.pop("PERRY_GC_INSTRUMENTS", None)
+                compile_probe(perry, source, root, instruments=instruments)
+            return json.loads((root / "compile-env.json").read_text(encoding="utf-8"))
+
+    def test_the_traced_compile_requests_the_gc_diagnostics(self):
+        seen = self._compile_env(instruments=True)
+        self.assertEqual(seen.get("PERRY_GC_INSTRUMENTS"), "1")
+        self.assertEqual(seen.get("PERRY_GC_DIAG"), "1")
+
+    def test_the_timed_compile_does_not(self):
+        seen = self._compile_env(instruments=False)
+        self.assertNotIn("PERRY_GC_INSTRUMENTS", seen)
+        self.assertNotIn("PERRY_GC_DIAG", seen)
 
 class ProbeRunEnvGateTests(unittest.TestCase):
     """A run under a different arm is not a comparison."""
