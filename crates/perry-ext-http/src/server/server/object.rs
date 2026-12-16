@@ -40,11 +40,19 @@ pub(super) fn child(owner: f64) -> f64 {
 }
 
 pub(crate) fn state(addr: i64) -> Option<*mut HttpServer> {
+    state_and_child(addr).map(|(server, _)| server)
+}
+
+/// Both results belong to the same callback-free window. Reproject after
+/// allocation or JS: the child can move and a constructor can replace state.
+pub(super) fn state_and_child(addr: i64) -> Option<(*mut HttpServer, f64)> {
     if (addr as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
         return None;
     }
-    let child = unsafe { js_node_http_server_state_get(value(addr)) };
-    unsafe { payload::get_attached::<HttpServer>(child, &VTABLE).map(|p| p as *mut HttpServer) }
+    let child = child(value(addr));
+    unsafe {
+        payload::get_attached::<HttpServer>(child, &VTABLE).map(|p| (p as *mut HttpServer, child))
+    }
 }
 
 /// The program's message class of `owner`, `None` for the realm's own: its
@@ -221,4 +229,49 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64) {
         2,
     );
     unsafe { js_server_install_async_dispose(proto.get(), true) };
+}
+
+#[test]
+fn recycled_pending_pairs_preserve_fifo_and_parked_words_across_reinitialization() {
+    use super::{exchanges, with_base_server};
+    perry_ffi::initialize_runtime_fixture();
+    // SAFETY: The current agent's runtime fixture owns the native HTTP hooks.
+    unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
+    let roots = TransientRootScope::enter();
+    let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
+    let owner = roots.root_nanbox(new_server(undefined, undefined));
+    let handle = || object_handle(owner.get());
+    let queue = |id: f64| {
+        super::queue_server_pending(super::HttpPendingRequest {
+            exchange_slot: None,
+            server_handle: handle(),
+            request: id,
+            response: -id,
+            route: None,
+            skip_default_response: false,
+            h2_stream_handle: 0,
+            h2_stream_headers: Vec::new(),
+            is_check_continue: false,
+        });
+    };
+    let pop = |id: f64| {
+        let next = super::take_server_pending(handle()).expect("queued request");
+        assert_eq!(next.server_handle, handle());
+        assert_eq!((next.request, next.response), (id, -id));
+    };
+    let parked = exchanges::save(owner, 10.0, 20.0);
+    queue(1.0);
+    queue(2.0);
+    pop(1.0);
+    init(owner.get(), undefined, undefined);
+    queue(3.0);
+    assert_eq!(
+        with_base_server(handle(), |s| s.next_exchange_slot),
+        Some(3)
+    );
+    pop(2.0);
+    pop(3.0);
+    assert!(super::take_server_pending(handle()).is_none());
+    assert_eq!(exchanges::take(owner.get(), parked), (10.0, 20.0));
+    exchanges::finish(owner.get());
 }

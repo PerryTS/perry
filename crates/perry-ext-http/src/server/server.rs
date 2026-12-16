@@ -293,6 +293,14 @@ impl HttpPendingRequest {
     pub(crate) fn response_handle(&self) -> i64 {
         object_handle(self.response)
     }
+
+    fn in_slot(mut self, slot: usize) -> Self {
+        self.exchange_slot = Some(slot);
+        self.request = f64::from_bits(TAG_UNDEFINED);
+        self.response = f64::from_bits(TAG_UNDEFINED);
+        self.server_handle = 0;
+        self
+    }
 }
 
 /// The address (or legacy id) a boxed object word names.
@@ -302,25 +310,38 @@ pub(crate) fn object_handle(value: f64) -> i64 {
 
 /// Queue a decoded exchange on its server for the pump. A server that is
 /// already gone has no pump to answer it.
-pub(crate) fn queue_server_pending(mut request: HttpPendingRequest) {
-    if object::state(request.server_handle).is_some() {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let owner = scope.root_nanbox(object::value(request.server_handle));
-        request.exchange_slot = Some(exchanges::save(owner, request.request, request.response));
-        request.request = f64::from_bits(TAG_UNDEFINED);
-        request.response = f64::from_bits(TAG_UNDEFINED);
-        request.server_handle = 0;
-        with_base_server_mut(object_handle(owner.get()), |s| s.pending.push_back(request));
-    } else {
+pub(crate) fn queue_server_pending(request: HttpPendingRequest) {
+    let Some((server, child)) = object::state_and_child(request.server_handle) else {
         with_base_server_mut(request.server_handle, |s| s.pending.push_back(request));
+        return;
+    };
+    let owner = object::value(request.server_handle);
+    // SAFETY: Reusing a pair cannot collect or enter JS. Growth ends this
+    // borrow and reprojects the server from its rooted owner below.
+    let server = unsafe { &mut *server };
+    if let Some(slot) = exchanges::try_reuse(server, child, request.request, request.response) {
+        exchanges::schedule(owner);
+        server.pending.push_back(request.in_slot(slot));
+        return;
     }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let slot = exchanges::save(owner, request.request, request.response);
+    with_base_server_mut(object_handle(owner.get()), |s| {
+        s.pending.push_back(request.in_slot(slot))
+    });
 }
 
 pub(crate) fn take_server_pending(server_handle: i64) -> Option<HttpPendingRequest> {
-    let mut request = with_base_server_mut(server_handle, |s| s.pending.pop_front())??;
+    let Some((server, child)) = object::state_and_child(server_handle) else {
+        return with_base_server_mut(server_handle, |s| s.pending.pop_front())?;
+    };
+    // SAFETY: Pop, clear both traced words and recycle the slot before
+    // dispatch can allocate or re-enter the server.
+    let server = unsafe { &mut *server };
+    let mut request = server.pending.pop_front()?;
     if let Some(slot) = request.exchange_slot.take() {
-        let owner = object::value(server_handle);
-        (request.request, request.response) = exchanges::take(owner, slot);
+        (request.request, request.response) = exchanges::take_from(server, child, slot);
         request.server_handle = server_handle;
     }
     Some(request)
@@ -1435,10 +1456,7 @@ pub(crate) fn try_recv_pending_nonblocking(server_handle: i64) -> Option<HttpPen
 /// A heap request's body reaches its stream once the `'request'` listeners
 /// have run, as node's parser pushes it after `parserOnIncoming` returns.
 pub(crate) fn deliver_heap_body(req: f64) {
-    let handle = object_handle(req);
-    if crate::server::request_payload::is_request(handle) {
-        crate::server::request_payload::deliver_body(handle);
-    }
+    crate::server::request_payload::deliver_body(object_handle(req));
 }
 
 /// Dispatch one pending request — fire `'request'` listeners, then

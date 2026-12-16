@@ -340,20 +340,28 @@ fn truthy(v: f64) -> bool {
 /// (`parserOnBody` then `parserOnMessageComplete`): `push(body)` when there
 /// is one, `complete = true`, `push(null)`.
 pub(crate) fn deliver_body(handle: i64) {
-    let roots = TransientRootScope::enter();
-    let owner = roots.root_nanbox(value(handle));
-    // Once per request (`data_emitted` latches the delivery).
-    let latched = latch(handle, DELIVERED);
-    if latched == Some(false) {
+    if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
         return;
     }
-    let body = match latched.map_or_else(|| unsafe { state(handle) }, |_| None) {
-        None if latched.is_some() => Vec::new(),
-        Some(im) if !im.data_emitted => {
+    let roots = TransientRootScope::enter();
+    let owner = roots.root_nanbox(value(handle));
+    let body = match latch(handle, DELIVERED) {
+        Some(false) => return,
+        Some(true) => Vec::new(),
+        None => {
+            // SAFETY: the vtable admits only a live IncomingMessage. End the
+            // borrow before allocating the body buffer or invoking push.
+            let Some(im) =
+                (unsafe { payload::get_attached::<IncomingMessage>(value(handle), &VTABLE) })
+            else {
+                return;
+            };
+            if im.data_emitted {
+                return;
+            }
             im.data_emitted = true;
             std::mem::take(&mut im.body_bytes)
         }
-        _ => return,
     };
     if !body.is_empty() {
         let buf = perry_ffi::alloc_buffer(&body);
