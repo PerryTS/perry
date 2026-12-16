@@ -693,6 +693,8 @@ extern "C" fn http_getter_thunk(
                 return bool_value(crate::value::js_is_truthy(field(b"_header")) != 0)
             }
             b"closed" => return field(b"_closed"),
+            b"headersDistinct" => return distinct_view(field(b"rawHeaders")),
+            b"trailersDistinct" => return distinct_view(field(b"rawTrailers")),
             b"writableObjectMode" => return bool_value(false),
             b"errored" => return f64::from_bits(crate::value::TAG_NULL),
             b"writableNeedDrain" => {
@@ -784,6 +786,42 @@ extern "C" fn im_signal_get(closure: *const ClosureHeader, this: crate::closure:
         return message_signal(receiver);
     }
     http_getter_thunk(closure, this)
+}
+
+/// node's `headersDistinct` / `trailersDistinct`: every value of the flat
+/// `[name, value, ...]` list, under its lowercase name.
+fn distinct_view(raw: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let raw = scope.root_nanbox_f64(raw);
+    let view = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc_null_proto_ordinary(0)));
+    let mut n = 0.0;
+    loop {
+        let name = crate::value::js_dyn_index_get(raw.get_nanbox_f64(), n);
+        if !JSValue::from_bits(name.to_bits()).is_any_string() {
+            return view.get_nanbox_f64();
+        }
+        let name = crate::value::js_get_string_pointer_unified(name) as *const _;
+        let name = crate::string::js_string_to_lower_case(name);
+        let name = scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(name).bits()));
+        let values = crate::value::js_dyn_index_get(view.get_nanbox_f64(), name.get_nanbox_f64());
+        let values = if JSValue::from_bits(values.to_bits()).is_pointer() {
+            values
+        } else {
+            f64::from_bits(JSValue::array_ptr(crate::array::js_array_alloc(1)).bits())
+        };
+        let values = scope.root_nanbox_f64(values);
+        let value = crate::value::js_dyn_index_get(raw.get_nanbox_f64(), n + 1.0);
+        let pushed = crate::array::js_array_push_f64(
+            (values.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut _,
+            value,
+        );
+        crate::value::js_dyn_index_set(
+            view.get_nanbox_f64(),
+            name.get_nanbox_f64(),
+            f64::from_bits(JSValue::array_ptr(pushed).bits()),
+        );
+        n += 2.0;
+    }
 }
 
 /// Which of node's lazily built IncomingMessage header views.
