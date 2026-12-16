@@ -411,16 +411,20 @@ pub(crate) fn dump_unread(receiver: f64) {
         // `destroyed` is Readable's getter.
         let (consuming, state) =
             unsafe { (slot(obj, s::CONSUMING), slot(obj, readable_slot::STATE)) };
-        if truthy(consuming) || stream_destroyed(r()) {
+        let [destroyed, resume_scheduled, ended] = read_slots(
+            r(),
+            [Slot::Destroyed, Slot::ReadableResumeScheduled, Slot::Ended],
+        );
+        if truthy(consuming) || truthy(destroyed) {
             return;
         }
         if state_view::is_view_of(state, r()) {
-            if has_truthy_hidden(r(), Slot::ReadableResumeScheduled) {
+            if truthy(resume_scheduled) {
                 return;
             }
             // SAFETY: Only private record reads and the view check separate
             // us from the pristine proof. Resume itself can run hooks.
-            if stream_hidden_ended(r()) && unsafe { prepare_unlistened_dump(obj) } {
+            if truthy(ended) && unsafe { prepare_unlistened_dump(obj) } {
                 resume_readable_stream(r());
             } else {
                 dump(r());
@@ -456,6 +460,93 @@ pub(crate) fn dump_unread(receiver: f64) {
 pub unsafe extern "C" fn js_node_http_incoming_message_dump_unread(this: f64) {
     if crate::object::field_get_set::runtime_read_site::object_receiver(this).is_some() {
         dump_unread(this);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::node_http_prototypes as http;
+
+    fn empty_request() -> f64 {
+        let undef = f64::from_bits(TAG_UNDEFINED);
+        let request = unsafe { http::js_node_http_incoming_message_create(undef) };
+        unsafe { http::js_node_http_incoming_message_init(request, undef) };
+        assert!(pristine(request).is_some());
+        js_node_stream_method_push(raw_ptr_from_value(request) as i64, f64::from_bits(TAG_NULL));
+        request
+    }
+
+    #[test]
+    fn dumping_an_empty_request_queues_end_drain_and_resume_without_a_pending_array() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let request = empty_request();
+        assert!(!has_truthy_hidden(request, Slot::EndScheduled));
+        dump_unread(request);
+        assert_eq!(get(request, b"_dumped").to_bits(), TAG_TRUE);
+        assert!(readable_is_flowing(request));
+        assert!(has_truthy_hidden(request, Slot::EndScheduled));
+        assert!(has_truthy_hidden(request, Slot::DrainScheduled));
+        assert!(has_truthy_hidden(request, Slot::ReadableResumeScheduled));
+        assert!(!has_truthy_hidden(request, Slot::EndEmitted));
+        assert!(read_slot(request, Slot::ReadablePending).is_none());
+    }
+
+    fn with_inherited_getter(name: &str, getter: *mut ClosureHeader) -> f64 {
+        let proto = crate::object::js_object_alloc(0, 0);
+        crate::object::descriptor_state::set_builtin_accessor_descriptor(
+            proto as usize,
+            name.to_owned(),
+            crate::object::AccessorDescriptor {
+                get: crate::value::js_nanbox_pointer(getter as i64).to_bits(),
+                set: 0,
+            },
+            crate::object::PropertyAttrs::new(false, false, true),
+        );
+        crate::object::js_object_create(box_pointer(proto.cast()))
+    }
+
+    #[test]
+    fn dumping_observes_an_inherited_remove_listener_getter_on_an_empty_event_map() {
+        extern "C" fn observe(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+            set(this.as_f64(), b"observed", flag(true));
+            f64::from_bits(TAG_UNDEFINED)
+        }
+
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let request = empty_request();
+        let getter = js_closure_alloc(crate::fn_info!(observe, 0), 0);
+        let events = with_inherited_getter("removeListener", getter);
+        set(events, b"data", f64::from_bits(TAG_UNDEFINED));
+        set(request, b"_events", events);
+        assert!(pristine(request).is_some());
+        dump_unread(request);
+        assert_eq!(get(events, b"observed").to_bits(), TAG_TRUE);
+        assert!(has_truthy_hidden(request, Slot::ReadableResumeScheduled));
+    }
+
+    #[test]
+    fn a_buffer_getter_can_pause_the_request_before_drain_is_queued() {
+        extern "C" fn pause(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+            let request = get(this.as_f64(), b"request");
+            js_node_stream_method_pause(raw_ptr_from_value(request) as i64);
+            box_pointer(crate::array::js_array_alloc(0).cast())
+        }
+
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let request = empty_request();
+        let getter = js_closure_alloc(crate::fn_info!(pause, 0), 0);
+        let state = with_inherited_getter("buffer", getter);
+        set(state, b"request", request);
+        set(request, b"_readableState", state);
+        dump_unread(request);
+        assert!(readable_is_paused(request));
+        assert!(!has_truthy_hidden(request, Slot::DrainScheduled));
+        assert!(has_truthy_hidden(request, Slot::EndScheduled));
+        assert!(has_truthy_hidden(request, Slot::ReadableResumeScheduled));
     }
 }
 

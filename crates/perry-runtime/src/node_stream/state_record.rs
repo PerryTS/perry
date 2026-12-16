@@ -322,6 +322,20 @@ pub(crate) fn read_slot(stream: f64, slot: Slot) -> Option<f64> {
     record_word(stream, slot as usize)
 }
 
+/// Snapshot private words under one record check. An ordinary state Get
+/// can reenter JS, so callers take a new snapshot after any such access.
+#[inline]
+pub(super) fn read_slots<const N: usize>(stream: f64, slots: [Slot; N]) -> [f64; N] {
+    let Some(record) = record_of(stream) else {
+        return [f64::from_bits(TAG_UNDEFINED); N];
+    };
+    // SAFETY: every Slot is inside the checked record; no call can move it.
+    unsafe {
+        let words = crate::array::array_elements_ptr(record);
+        slots.map(|slot| f64::from_bits(*words.add(slot as usize)))
+    }
+}
+
 #[inline]
 fn record_word(stream: f64, index: usize) -> Option<f64> {
     let record = record_of(stream)?;
