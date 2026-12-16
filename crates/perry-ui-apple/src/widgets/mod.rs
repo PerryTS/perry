@@ -54,13 +54,13 @@ fn frame(width: f64, height: f64) -> objc2_core_foundation::CGRect {
     )
 }
 
-/// Keep `delegate`, which `view` holds weakly, until the view goes away.
+/// Keep `delegate`, which `view` holds weakly, until the view goes away or gets another one of
+/// the same class.
 pub fn keep_alive(view: &NativeView, delegate: &objc2_foundation::NSObject) {
-    static DELEGATE: u8 = 0;
     unsafe {
         objc2::ffi::objc_setAssociatedObject(
             (view as *const NativeView as *mut NativeView).cast(),
-            (&raw const DELEGATE).cast(),
+            std::ptr::from_ref(delegate.class()).cast(),
             (delegate as *const objc2_foundation::NSObject as *mut objc2_foundation::NSObject)
                 .cast(),
             objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,

@@ -516,7 +516,9 @@ trust.
 
 `widgetSetRichTooltip(widget, content, hoverDelayMs)` — like
 `widgetSetTooltip` but the tooltip content is itself a Perry widget.
-macOS uses `NSPanel` + `NSTrackingArea`; other platforms stub. For
+macOS, Windows and Linux show it under the widget after `hoverDelayMs`
+(500 when 0 or less). iOS and visionOS show it over a press of that duration,
+and Android over a long press. tvOS, watchOS and the web do nothing. For
 plain-text tooltips with VoiceOver / a11y support, prefer the simpler
 `widgetSetTooltip`.
 

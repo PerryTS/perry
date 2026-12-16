@@ -1297,12 +1297,6 @@
       "why": "Native styling cache contains widget handles and geometry, opacity, shadow, border, or RGBA f64 scalars only; it accepts no arbitrary JavaScript value."
     },
     {
-      "file": "crates/perry-ui-gtk4/src/widgets/rich_tooltip.rs",
-      "name": "BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
-    },
-    {
       "file": "crates/perry-ui-gtk4/src/widgets/textfield.rs",
       "name": "REGISTERED_ENTRIES",
       "verdict": "not_a_gc_pointer",
@@ -1351,12 +1345,6 @@
       "why": "Picker selection cache stores only numeric widget handles and selected row indices."
     },
     {
-      "file": "crates/perry-ui-apple/src/uikit/rich_tooltip.rs",
-      "name": "BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/scrollview.rs",
       "name": "SCROLL_MUTATION_GATE",
       "verdict": "not_a_gc_pointer",
@@ -1385,12 +1373,6 @@
       "name": "NAV_STACKS",
       "verdict": "not_a_gc_pointer",
       "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/rich_tooltip.rs",
-      "name": "BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/text.rs",
@@ -1529,12 +1511,6 @@
       "name": "PDFS",
       "verdict": "not_a_gc_pointer",
       "why": "PDF state contains a Rust path, numeric page indices/counts, and a zoom scalar; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/rich_tooltip.rs",
-      "name": "TOOLTIPS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/scrollview.rs",

@@ -157,7 +157,6 @@
     "crates/perry-ui-apple/src/uikit/mod.rs": 2,
     "crates/perry-ui-apple/src/uikit/navstack.rs": 1,
     "crates/perry-ui-apple/src/uikit/picker.rs": 2,
-    "crates/perry-ui-apple/src/uikit/rich_tooltip.rs": 1,
     "crates/perry-ui-apple/src/uikit/scrollview.rs": 1,
     "crates/perry-ui-apple/src/uikit/toast.rs": 3,
     "crates/perry-ui-apple/src/uikit/tree_view.rs": 1,
@@ -190,7 +189,6 @@
     "crates/perry-ui-gtk4/src/widgets/navstack.rs": 1,
     "crates/perry-ui-gtk4/src/widgets/picker.rs": 2,
     "crates/perry-ui-gtk4/src/widgets/rich_text.rs": 1,
-    "crates/perry-ui-gtk4/src/widgets/rich_tooltip.rs": 1,
     "crates/perry-ui-gtk4/src/widgets/textfield.rs": 1,
     "crates/perry-ui-gtk4/src/widgets/toast.rs": 3,
     "crates/perry-ui-gtk4/src/widgets/toggle.rs": 1,
@@ -215,7 +213,6 @@
     "crates/perry-ui-macos/src/widgets/keyboard.rs": 1,
     "crates/perry-ui-macos/src/widgets/mod.rs": 5,
     "crates/perry-ui-macos/src/widgets/navstack.rs": 1,
-    "crates/perry-ui-macos/src/widgets/rich_tooltip.rs": 1,
     "crates/perry-ui-macos/src/widgets/sheet.rs": 1,
     "crates/perry-ui-macos/src/widgets/table.rs": 1,
     "crates/perry-ui-macos/src/widgets/text.rs": 1,
@@ -256,7 +253,7 @@
     "crates/perry-ui-windows/src/widgets/navstack.rs": 1,
     "crates/perry-ui-windows/src/widgets/pdf_view.rs": 1,
     "crates/perry-ui-windows/src/widgets/qrcode.rs": 2,
-    "crates/perry-ui-windows/src/widgets/rich_tooltip.rs": 2,
+    "crates/perry-ui-windows/src/widgets/rich_tooltip.rs": 1,
     "crates/perry-ui-windows/src/widgets/scrollview.rs": 1,
     "crates/perry-ui-windows/src/widgets/slider.rs": 1,
     "crates/perry-ui-windows/src/widgets/table.rs": 2,
@@ -277,6 +274,7 @@
     "crates/perry-ui/src/reactive/mod.rs": 2,
     "crates/perry-ui/src/reactive/owner.rs": 1,
     "crates/perry-ui/src/scroll_view.rs": 1,
+    "crates/perry-ui/src/tooltip.rs": 1,
     "crates/perry-ui/src/window.rs": 1
   }
 }
