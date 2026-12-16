@@ -965,11 +965,12 @@ fn born_constfn_seed_record(
             1
         );
         assert_eq!(born[0], 1);
-        assert_eq!(
-            shapes::born_constfn_record_differs(&row, word, &infos, entry.facts ^ 1),
-            Some("ConstFn link-time facts key")
-        );
-        shapes::born_constfn_record_differs(&row, word, &infos, entry.facts)
+        let key = if sabotage == Some(shapes::SeedRecordSabotage::WrongFactsKey) {
+            entry.facts ^ 1
+        } else {
+            entry.facts
+        };
+        shapes::born_constfn_record_differs(&row, word, &infos, key)
     };
     let differs = match sabotage {
         Some(which) => shapes::with_seed_record_sabotage(which, birth),
@@ -1015,6 +1016,12 @@ fn born_constfn_seed_records_are_the_computed_records() {
         interned,
         "the static ConstFn publication answers the born word"
     );
+}
+
+#[test]
+fn a_constfn_image_with_the_wrong_link_time_key_differs() {
+    let (differs, _) = born_constfn_seed_record(Some(shapes::SeedRecordSabotage::WrongFactsKey));
+    assert_eq!(differs, Some("ConstFn link-time facts key"));
 }
 
 /// Twin: a ConstFn record born outside the exact-facts index is not found
@@ -1602,7 +1609,7 @@ fn born_unbanded_row(sabotage: Option<shapes::SeedRecordSabotage>) -> (u32, bool
         let mut born = [0u64];
         let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false, None);
         let before = shapes::shapes_store::written_calls();
-        let unbanded = shapes::birth_unbanded_row(&row, &entry);
+        let unbanded = shapes::birth_unbanded_row(&row, &entry, false);
         let derived = shapes::shapes_store::written_calls() - before;
         (banded + born[0] as u32, unbanded, derived, shapes::born_seed_record_differs(&row, &entry, word))
     };

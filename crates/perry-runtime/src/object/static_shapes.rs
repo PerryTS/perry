@@ -843,7 +843,7 @@ fn install_image_seeds(
                 // whole seed install runs with collection suppressed.
                 if born
                     && entry.flags & unbanded == unbanded
-                    && unsafe { shapes::birth_unbanded_row(seed, entry) }
+                    && unsafe { shapes::birth_unbanded_row(seed, entry, band_adopted) }
                 {
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {

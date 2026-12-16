@@ -11,6 +11,7 @@ use core::sync::atomic::AtomicU32;
 /// Bit zero denotes an inline rollback edge. On pointers bit one denotes
 /// primary-only image storage, including the three slices.
 pub const IMAGE_EXTRAS: u64 = 2;
+pub const LP64_BODY_BYTES: usize = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,6 +88,7 @@ pub const fn constfn_tail_words(last_slot: u32) -> usize {
 const _: () = {
     use core::mem::{offset_of, size_of};
     type X = PerryShapeExtrasV1<Option<Box<u8>>>;
+    assert!(size_of::<ConstFnSlotInfo>() == LP64_BODY_BYTES);
     assert!(size_of::<ConstFnSlotInfo>() == size_of::<crate::ConstFnStaticEntry>());
     assert!(offset_of!(ConstFnSlotInfo, info) == offset_of!(crate::ConstFnStaticEntry, info));
     assert!(size_of::<X>() == 96);

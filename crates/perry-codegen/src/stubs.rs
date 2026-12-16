@@ -450,6 +450,14 @@ fn row_colour_of(name: &[u8], row_colours: RowColours) -> Option<(u32, u32)> {
         .then_some(colour)
 }
 
+fn seed_live(shape: &crate::BirthShape) -> u32 {
+    if shape.constfn.is_empty() {
+        shape.live
+    } else {
+        shape.live.max(shape.key_count)
+    }
+}
+
 /// SEEDLINK S3: an imaged seed's row facts, by the runtime's own rules
 /// (`perry_abi::facts`): its exact-facts key (its list is born as node
 /// `ordinal + 1`; generation 0, no hole, `Ordinary`, the default prototype,
@@ -466,7 +474,7 @@ fn seed_record_row(
     let mut h = facts::facts_fold_scalars(
         facts::list_identity(ordinal + 1, 0),
         shape.key_count,
-        shape.live,
+        seed_live(shape),
         0,
         perry_abi::ShapeObjectKind::Ordinary.code(),
         0,
@@ -505,7 +513,15 @@ fn seed_record_row(
             0
         };
         let (read, write) = facts::colour_position(
-            bit, slot, s as u32, shape.live, lane, constfn, true, true, true,
+            bit,
+            slot,
+            s as u32,
+            seed_live(shape),
+            lane,
+            constfn,
+            true,
+            true,
+            true,
         );
         if read {
             colour[(bit / 64) as usize] |= 1u64 << (bit % 64);
@@ -1045,7 +1061,7 @@ fn emit_static_band(
         let items: Vec<String> = desc_rows
             .iter()
             .map(|row| match &row.image {
-                Some(record) => image_row_ll("null", record),
+                Some(record) => image_row_ll("null", record, "0"),
                 None => format!("{IMAGE_ROW_TY} zeroinitializer"),
             })
             .collect();
@@ -1078,24 +1094,25 @@ fn emit_static_band(
     ));
 }
 
-/// R-ROW-IMAGE: the banded plain seeds' records as whole rows of the
-/// runtime's record layout (`perry_abi::shape_record`), by static row:
-/// `(row, keys cell, record)` per seed, and one bit per seed of the table.
-pub(crate) struct ImageRows {
-    rows: Vec<(u32, String, perry_abi::shape_record::PerryShapeRecordV1)>,
+pub(crate) struct ImageRows<'a> {
+    rows: &'a [ImageRowSeed],
     seeds: Vec<u64>,
 }
 
-/// R-ROW-IMAGE: one banded plain seed's `(seed index, row, keys cell,
-/// record)`.
-type ImageRowSeed = (usize, u32, String, ImageRecord);
+struct ImageRowSeed {
+    seed: usize,
+    row: u32,
+    keys: String,
+    record: ImageRecord,
+    extras: Option<String>,
+}
 use perry_abi::shape_record::PerryShapeRecordV1 as ImageRecord;
 
 /// The record row type: `perry_abi::shape_record::PerryShapeRecordV1` on a
 /// 64-bit target (`keys` the list cell's address).
 const IMAGE_ROW_TY: &str = "{ ptr, i64, i64, i32, i32, i32, i32, i32, i32, i64, i64, i64, i32, i32, i64, [2 x i64], [2 x i64], i32, i32 }";
 
-fn image_row_ll(keys: &str, r: &perry_abi::shape_record::PerryShapeRecordV1) -> String {
+fn image_row_ll(keys: &str, r: &ImageRecord, extras: &str) -> String {
     format!(
         "{IMAGE_ROW_TY} {{ ptr {keys}, i64 {}, i64 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i64 {}, i64 {}, i64 {}, i32 {}, i32 {}, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}], i32 {}, i32 {} }}",
         r.semantic_generation as i64,
@@ -1107,7 +1124,7 @@ fn image_row_ll(keys: &str, r: &perry_abi::shape_record::PerryShapeRecordV1) -> 
         r.position_bound as i32,
         r.special_constfn_mask as i32,
         r.rep as i64,
-        r.extras as i64,
+        extras,
         r.proto_cell as i64,
         r.keys_node_and_element_kind as i32,
         r.family_and_enum as i32,
@@ -1128,11 +1145,15 @@ fn image_rows_header(llmod: &mut LlModule, image_rows: Option<&ImageRows>) -> St
     let Some(image) = image_rows.filter(|image| !image.rows.is_empty()) else {
         return "i32 0, i32 0, ptr null, ptr null".to_owned();
     };
-    let first = image.rows.iter().map(|(row, ..)| *row).min().unwrap_or(0);
-    let last = image.rows.iter().map(|(row, ..)| *row).max().unwrap_or(0);
+    let first = image.rows.iter().map(|r| r.row).min().unwrap_or(0);
+    let last = image.rows.iter().map(|r| r.row).max().unwrap_or(0);
     let mut items = vec![None; (last - first + 1) as usize];
-    for (row, keys, record) in &image.rows {
-        items[(row - first) as usize] = Some(image_row_ll(keys, record));
+    for r in image.rows {
+        items[(r.row - first) as usize] = Some(image_row_ll(
+            &r.keys,
+            &r.record,
+            r.extras.as_deref().unwrap_or("0"),
+        ));
     }
     let items: Vec<String> = items
         .into_iter()
@@ -1214,16 +1235,8 @@ pub fn static_shape_seed_ll_with_plan(
     // seed that publishes it (`None`: a prefix no seed publishes).
     let mut band_rows: Vec<(u32, u32, u64, String)> = Vec::new();
     let mut band_published: Vec<Option<(bool, String)>> = Vec::new();
-    // Per imaged seed `(node ordinal, facts key, word)`; a node's family and
-    // a facts bucket hold at most three band words (`IdList` inline), so a
-    // seed past that stays computed (not imaged).
-    let mut band_records: Vec<(u32, u64, u32)> = Vec::new();
-    // R-ROW-IMAGE: per banded plain seed `(seed index, row, keys cell,
-    // record)`, the records the adopting primary copies whole.
-    let mut image_rows: Vec<ImageRowSeed> = Vec::new();
-    let mut band_on_node: std::collections::HashMap<u32, u32> = Default::default();
-    let mut band_in_bucket: std::collections::HashMap<u64, u32> = Default::default();
-    let mut entries: Vec<String> = Vec::new();
+    let mut image_rows = Vec::new();
+    let mut entries = Vec::new();
     // The table is defined before the key lists it names: on ELF each list is
     // tied to it (`realm_image::ArrayCell::owner`).
     let mark = llmod.global_mark();
@@ -1254,9 +1267,9 @@ pub fn static_shape_seed_ll_with_plan(
             "@perry_static_seed_keys_{i} = private unnamed_addr constant [{} x i8] c\"{bytes}\"",
             shape.keys.len()
         ));
+        let mut mask = 0u32;
         let body_entries = (!shape.constfn.is_empty()).then(|| {
             let mut prior = None;
-            let mut mask = 0u32;
             let entries = shape
                 .constfn
                 .iter()
@@ -1270,6 +1283,10 @@ pub fn static_shape_seed_ll_with_plan(
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b"_.$".contains(&b)),
                         "invalid ConstFn body info symbol"
+                    );
+                    assert!(
+                        body.slot < shape.live.max(shape.key_count),
+                        "ConstFn body past live slots"
                     );
                     prior = Some(body.slot);
                     if body.slot < 32 {
@@ -1383,42 +1400,37 @@ pub fn static_shape_seed_ll_with_plan(
                             .get_or_insert_with(|| (plain, cell.clone()));
                     }
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
-                    if plain && seed_record_imageable(shape) && !shape.constfn.is_empty() {
-                        seed_record = Some(seed_record_row(shape, parent, &names, row_colours));
-                    } else if plain && seed_record_imageable(shape) {
+                    if plain && seed_record_imageable(shape) {
                         let row = seed_record_row(shape, parent, &names, row_colours);
-                        let on_node = band_on_node.entry(parent).or_default();
-                        let in_bucket = band_in_bucket.entry(row.0).or_default();
-                        if *on_node < 3 && *in_bucket < 3 {
-                            *on_node += 1;
-                            *in_bucket += 1;
-                            // `seed_record_imageable`: a literal seed, which has its word.
-                            let word = word.expect("an imageable record is a literal seed's");
-                            band_records.push((parent, row.0, word));
-                            image_rows.push((
-                                rows.len(),
-                                perry_abi::WordSplit::<{ perry_abi::LAYOUT_GEN_BITS }>::row(
-                                    perry_abi::LayoutWord(word),
-                                )
+                        let word =
+                            perry_abi::LayoutWord(word.expect("a literal seed has its word"));
+                        let mut record = perry_abi::shape_record::plain_seed_row(
+                            0,
+                            shape.key_count,
+                            seed_live(shape),
+                            shape.rep,
+                            parent + 1,
+                            perry_abi::ShapeId(*id),
+                            word,
+                            row.1,
+                            row.2,
+                        );
+                        record.special_constfn_mask = mask;
+                        let extras = (!shape.constfn.is_empty()).then(|| {
+                            assert!(shape.key_count >= 32 || shape.rep >> (2 * shape.key_count) == 0,
+                                    "ConstFn representation past key count");
+                            let offset = shape.constfn.len() * perry_abi::shape_record::LP64_BODY_BYTES
+                                + perry_abi::shape_record::IMAGE_EXTRAS as usize;
+                            format!("ptrtoint (ptr getelementptr (i8, ptr @perry_static_seed_constfn_{i}, i64 {offset}) to i64)")
+                        });
+                        image_rows.push(ImageRowSeed {
+                            seed: rows.len(),
+                            row: perry_abi::WordSplit::<{ perry_abi::LAYOUT_GEN_BITS }>::row(word)
                                 .0,
-                                cell.clone(),
-                                perry_abi::shape_record::plain_seed_row(
-                                    0,
-                                    shape.key_count,
-                                    shape.live,
-                                    shape.rep,
-                                    parent + 1,
-                                    perry_abi::ShapeId(*id),
-                                    perry_abi::LayoutWord(word),
-                                    row.1,
-                                    row.2,
-                                ),
-                            ));
-                        } else {
-                            // S4.4 (R-RECORD-IMAGE): past the band's capacity
-                            // the record is still the row's; birth indexes it.
-                            seed_flags |= perry_abi::SEED_RECORD_UNBANDED;
-                        }
+                            keys: cell.clone(),
+                            record,
+                            extras,
+                        });
                         seed_record = Some(row);
                     } else if !plain
                         && seed_record_imageable(shape)
@@ -1482,15 +1494,13 @@ pub fn static_shape_seed_ll_with_plan(
         } else {
             "ptr null".to_owned()
         };
-        entries.push(format!(
-            "{SEED_ENTRY_TY} {{ i32 {}, i32 {flags}, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}] }}",
-            node as i32,
-            facts as i64,
-            colour[0] as i64,
-            colour[1] as i64,
-            store[0] as i64,
-            store[1] as i64
-        ));
+        entries.push(perry_abi::PerrySeedImageEntryV2 {
+            node,
+            flags,
+            facts,
+            colour_mask: colour,
+            colour_store_mask: store,
+        });
         rows.push(format!(
             "{SEED_TY} {{ i64 {}, ptr {request}, ptr @perry_static_seed_keys_{i}, {}, {constfn}, i32 {}, i32 {}, i32 {}, i32 {} }}",
             shape.rep as i64,
@@ -1566,6 +1576,29 @@ pub fn static_shape_seed_ll_with_plan(
         } else {
             ["null".to_owned(), "null".to_owned()]
         };
+        // Preserve the proving path's family append and bucket prepend order.
+        image_rows.sort_by_key(|r| r.extras.is_some());
+        let mut band_on_node = std::collections::HashMap::<u32, u32>::new();
+        let mut band_in_bucket = std::collections::HashMap::<u64, u32>::new();
+        let mut band_records = Vec::new();
+        image_rows.retain(|r| {
+            let entry = &mut entries[r.seed];
+            let family = band_on_node.entry(entry.node).or_default();
+            let bucket = band_in_bucket.entry(entry.facts).or_default();
+            if *family == 3 || *bucket == 3 {
+                entry.flags |= perry_abi::SEED_RECORD_UNBANDED;
+                return false;
+            }
+            *family += 1;
+            *bucket += 1;
+            band_records.push((entry.node, entry.facts, r.record.layout_word.0));
+            true
+        });
+        let entries:Vec<_> = entries.iter().map(|e| format!(
+            "{SEED_ENTRY_TY} {{ i32 {}, i32 {}, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}] }}",
+            e.node as i32, e.flags, e.facts as i64, e.colour_mask[0] as i64,
+            e.colour_mask[1] as i64, e.colour_store_mask[0] as i64, e.colour_store_mask[1] as i64
+        )).collect();
         let (n, m) = (entries.len(), nodes.len());
         llmod.add_raw_global(format!(
             "@perry_seed_image_entries = private unnamed_addr constant [{n} x {SEED_ENTRY_TY}] [{}], align 8",
@@ -1729,25 +1762,23 @@ pub fn static_shape_seed_ll_with_plan(
 /// R-ROW-IMAGE: the image rows of a 64-bit target's band (the record
 /// layout's `keys` is a pointer word there); `None` when two seeds claim one
 /// row (the runtime then stamps each record, as before).
-fn image_rows_of(rows: &[ImageRowSeed], seeds: usize, triple: &str) -> Option<ImageRows> {
+fn image_rows_of<'a>(
+    rows: &'a [ImageRowSeed],
+    seeds: usize,
+    triple: &str,
+) -> Option<ImageRows<'a>> {
     if crate::target_layout::target_is_ilp32(triple) {
         return None;
     }
     let mut mask = vec![0u64; seeds.div_ceil(64)];
     let mut taken = std::collections::HashSet::new();
-    for (seed, row, ..) in rows {
-        if !taken.insert(*row) {
+    for r in rows {
+        if !taken.insert(r.row) {
             return None;
         }
-        mask[seed / 64] |= 1 << (seed % 64);
+        mask[r.seed / 64] |= 1 << (r.seed % 64);
     }
-    Some(ImageRows {
-        rows: rows
-            .iter()
-            .map(|(_, row, cell, record)| (*row, cell.clone(), *record))
-            .collect(),
-        seeds: mask,
-    })
+    Some(ImageRows { rows, seeds: mask })
 }
 
 /// Compile [`static_shape_seed_ll`] to an object for the link.
@@ -2797,10 +2828,21 @@ mod tests {
         let seeds = [(0x1000_0044, shape)];
         let plan = crate::ProgramLayoutOrdinals::assign(
             crate::layout_ordinals::native_inputs(),
-            seeds.iter().map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
-        ).unwrap();
+            seeds
+                .iter()
+                .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
+        )
+        .unwrap();
         let ll = static_shape_seed_ll_with_plan(
-            &seeds, &plan, true, None, true, None, &[], Some(true), None,
+            &seeds,
+            &plan,
+            true,
+            None,
+            true,
+            None,
+            &[],
+            Some(true),
+            None,
         );
         assert!(
             ll.contains("@perry_static_seed_constfn_0 = private global"),
@@ -2814,6 +2856,14 @@ mod tests {
         );
         assert!(ll.contains("@perry_closure_m__method$info = external constant { ptr, i16, i16, i32, i32, i32, ptr, i64, ptr, i32, i16, i16, i64, i16 }"), "{ll}");
         assert!(ll.contains("{ i64 3, ptr @perry_layout_request_268435524, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_6d6574686f6400, i64 8), ptr @perry_static_seed_constfn_0, i32 7, i32 1, i32 1, i32 1 }"), "{ll}");
+        let rows = ll
+            .lines()
+            .find(|line| line.starts_with("@perry_static_band_rows = "))
+            .unwrap();
+        assert!(
+            rows.contains("getelementptr (i8, ptr @perry_static_seed_constfn_0, i64 18)"),
+            "{rows}"
+        );
         let object = compile_ll_to_object(&ll, None).expect("body-aware seed LLVM compiles");
         assert!(object.len() > 64);
     }
@@ -2903,7 +2953,14 @@ mod tests {
             brands: Vec::new(),
             attrs: Vec::new(),
         };
+        let mut method = seed(b"u\0v\0", 2, 2);
+        method.rep = 3;
+        method.constfn.push(crate::ConstFnBirth {
+            slot: 0,
+            symbol: "m$info".into(),
+        });
         let seeds = [
+            (0x1000_0041, method),
             (0x1000_0042, seed(b"u\0v\0", 2, 2)),
             (0x1000_0043, seed(b"u\0v\0", 2, 3)),
             (0x1000_0044, seed(b"u\0v\0", 2, 4)),
@@ -2952,7 +3009,7 @@ mod tests {
         };
         assert_eq!(
             flags,
-            [P | R, P | R, P | R, P | R | U, R | U | I, 0, 0],
+            [P | R | U, P | R, P | R, P | R, P | R | U, R | U | I, 0, 0],
             "{entries}"
         );
     }
