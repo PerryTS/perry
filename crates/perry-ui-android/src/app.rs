@@ -150,14 +150,6 @@ fn attach_root_to_activity() {
 
 unsafe extern "C" {
     fn js_set_event_loop_host_driven(v: i32);
-    fn js_callback_timer_tick() -> i32;
-    fn js_interval_timer_tick() -> i32;
-    fn js_promise_run_microtasks() -> i32;
-    fn js_frame_pump_default() -> i32;
-    // perry-runtime's embedder GC stepper: spends up to `budget_us`
-    // advancing an ACTIVE budgeted collection in bounded work units; a
-    // cheap status probe when no cycle is active (out=null is allowed).
-    fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
 }
 
 /// Start the timer pump that drives setInterval/setTimeout/Promise callbacks.
@@ -216,42 +208,9 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
             );
         }
     }
-    unsafe {
-        // One non-blocking turn of the native event loop: fetch / net / http
-        // complete on turnloop NET completions that only a loop turn
-        // collects. CLI programs turn it in `js_wait_for_event`; this pump
-        // owns the UI thread instead, so without this no network I/O ever
-        // finishes and `await fetch(...)` hangs (same fix as iOS / macOS).
-        {
-            unsafe extern "C" {
-                fn js_loop_settle_once();
-            }
-            js_loop_settle_once();
-        }
-        js_stdlib_process_pending();
-        crate::ws::js_ws_process_pending();
-        // Turn this thread's turnloop: fetch / node:http progress only on a turn.
-        {
-            unsafe extern "C" {
-                fn js_loop_turn_nonblocking();
-            }
-            js_loop_turn_nonblocking();
-        }
-        js_callback_timer_tick();
-        js_interval_timer_tick();
-        // Issue #1865: perry/ui `onFrame` display-link callbacks. Real
-        // Choreographer.postFrameCallback wiring is a follow-up; for now
-        // the same 8ms pump drives one-shot frame callbacks.
-        js_frame_pump_default();
-        js_promise_run_microtasks();
-        // #6183 (2026-07-09 GC audit): spend a bounded idle budget on any
-        // active budgeted GC cycle at the pump boundary — the JS stack is
-        // fully unwound here, so this is a precise-root safepoint. A 2 ms
-        // slice per 8 ms tick drains collection debt incrementally instead of
-        // letting an alloc-point collection land unbounded on this (UI)
-        // thread mid-interaction.
-        js_gc_step_us(2_000, std::ptr::null_mut());
-    }
+    unsafe { js_stdlib_process_pending() };
+    crate::ws::js_ws_process_pending();
+    perry_ui::pump::turn(perry_ui::pump::frames);
     // Render each canvas that received draw calls during this tick once —
     // all canvas calls between two pump ticks form one frame.
     crate::widgets::canvas::flush_dirty();
@@ -259,7 +218,6 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
     // PLAYERS thread_local stays consistent with where create_player
     // stored entries. Internally throttled to ~10 Hz.
     crate::media_playback::pump_tick();
-    perry_ui::geisterhand::pump();
 }
 
 /// Run the app event loop.

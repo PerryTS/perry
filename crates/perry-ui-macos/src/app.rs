@@ -17,9 +17,13 @@ use std::cell::RefCell;
 use crate::widgets;
 use perry_ui::frame::WindowState;
 use perry_ui::main_window::ActivationPolicy;
+use perry_ui::pump;
 use perry_ui::slots::Slots;
 pub use perry_ui_apple::callbacks::action::set_timer;
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui_apple::callbacks::{
+    action::{every, on_action},
+    HeldCallback,
+};
 
 thread_local! {
     pub(crate) static APPS: RefCell<Slots<AppEntry>> = const { RefCell::new(Slots::new()) };
@@ -451,23 +455,9 @@ pub fn app_run(_app_handle: i64) {
     #[allow(deprecated)]
     app.activateIgnoringOtherApps(true);
 
-    // Set up a recurring timer pump to drive setTimeout/setInterval callbacks.
-    // Without this, TypeScript timer-based loops (event polling, animation) never fire.
-    // ~8ms interval (120Hz) ensures responsive callback delivery.
-    unsafe {
-        let target = PerryPumpTarget::new();
-        let sel = Sel::register(c"pump:");
-        let _: Retained<AnyObject> = msg_send![
-            objc2::class!(NSTimer),
-            scheduledTimerWithTimeInterval: 0.008f64,
-            target: &*target,
-            selector: sel,
-            userInfo: std::ptr::null::<AnyObject>(),
-            repeats: true
-        ];
-        // Keep the target alive for the duration of the app
-        std::mem::forget(target);
-    }
+    every(pump::INTERVAL.as_secs_f64(), || {
+        pump::turn(crate::display_link::pump);
+    });
 
     perry_ui::geisterhand::install(Some(perry_ui::geisterhand::Reader {
         scroll_to: crate::widgets::scrollview::scroll_to,
@@ -716,84 +706,6 @@ fn flush_pending_shortcuts_inner(mtm: MainThreadMarker) {
             install_keyboard_shortcut(&shortcut.key, shortcut.modifiers, shortcut.callback, mtm);
         }
     });
-}
-
-unsafe extern "C" {
-    fn js_promise_run_microtasks() -> i32;
-    fn js_callback_timer_tick() -> i32;
-    fn js_interval_timer_tick() -> i32;
-}
-
-// ============================================
-// Timer Pump — drives setTimeout/setInterval callbacks
-// ============================================
-
-// Separate target class for the run loop pump timer.
-// Calls timer tick functions from perry-runtime (always linked) and optionally
-// runs the stdlib pump (registered at init if perry-stdlib is linked).
-pub struct PerryPumpTargetIvars;
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryPumpTarget"]
-    #[ivars = PerryPumpTargetIvars]
-    pub struct PerryPumpTarget;
-
-    impl PerryPumpTarget {
-        #[unsafe(method(pump:))]
-        fn pump(&self, _sender: &AnyObject) {
-            crate::catch_callback_panic("pump", std::panic::AssertUnwindSafe(|| {
-                unsafe extern "C" {
-                    fn js_run_stdlib_pump();
-                    fn js_loop_turn_nonblocking();
-                    // perry-runtime's embedder GC stepper: spends up to
-                    // `budget_us` advancing an ACTIVE budgeted collection
-                    // in bounded work units; a cheap status probe when no
-                    // cycle is active (out=null is allowed).
-                    fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
-                }
-                unsafe {
-                    js_callback_timer_tick();
-                    js_interval_timer_tick();
-                    // Resumes the `onFrame` display link, or ticks frames
-                    // itself while there is none.
-                    crate::display_link::pump();
-                    js_promise_run_microtasks();
-                    // Turn this agent's turnloop once (non-blocking). Since the
-                    // tokio removal, fetch / node:net / node:http complete on
-                    // NET_* completions that only a loop turn collects. A CLI
-                    // program turns it in `js_wait_for_event`; a UI app never
-                    // calls that, so without this no network I/O ever finishes
-                    // and `await fetch(...)` hangs forever.
-                    {
-                        unsafe extern "C" { fn js_loop_settle_once(); }
-                        js_loop_settle_once();
-                    }
-                    // Process deferred promise resolutions from perry-stdlib tokio workers.
-                    // No-op if perry-stdlib is not linked (function pointer not registered).
-                    js_run_stdlib_pump();
-                    // Turn this thread's turnloop: fetch / node:http progress only on a turn.
-                    js_loop_turn_nonblocking();
-                    // #6183 (2026-07-09 GC audit): spend a bounded idle
-                    // budget on any active budgeted GC cycle at the pump
-                    // boundary — the JS stack is fully unwound here, so
-                    // this is a precise-root safepoint. 2 ms of the ~8 ms
-                    // tick drains collection debt in slices instead of
-                    // letting an alloc-point collection land unbounded on
-                    // this (main/UI) thread mid-gesture.
-                    js_gc_step_us(2_000, std::ptr::null_mut());
-                    perry_ui::geisterhand::pump();
-                }
-            }));
-        }
-    }
-);
-
-impl PerryPumpTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryPumpTargetIvars);
-        unsafe { msg_send![super(this), init] }
-    }
 }
 
 // ============================================

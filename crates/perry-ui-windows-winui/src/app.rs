@@ -12,11 +12,7 @@ use windows_reactor::{App, Backdrop, DispatcherTimer, InnerConstraints};
 use crate::winui::backend::{self, RenderBackend};
 
 unsafe extern "C" {
-    fn js_callback_timer_tick() -> i32;
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_frame_pump_default() -> i32;
-    fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
-    fn js_interval_timer_tick() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
 
@@ -301,11 +297,8 @@ pub(crate) fn start_runtime_pump() {
 
     ACTIVE_TIMERS.with(|active| {
         let mut active = active.borrow_mut();
-        if let Ok(timer) = DispatcherTimer::new(Duration::from_millis(16), || unsafe {
-            js_callback_timer_tick();
-            js_interval_timer_tick();
-            js_frame_pump_default();
-            js_gc_step_us(750, std::ptr::null_mut());
+        if let Ok(timer) = DispatcherTimer::new(Duration::from_millis(16), || {
+            perry_ui::pump::turn(perry_ui::pump::frames)
         }) {
             active.push(timer);
         }
