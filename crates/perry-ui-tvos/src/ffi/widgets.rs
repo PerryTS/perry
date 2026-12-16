@@ -170,28 +170,6 @@ pub extern "C" fn perry_ui_wheel_picker_get_selected(handle: i64) -> i64 {
     widgets::picker::get_selected(handle)
 }
 
-/// RadioGroup shares Picker's API; the radio buttons exist on the web target only, so
-/// this backend shows a picker, which never calls `on_change`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_create(on_change: f64) -> i64 {
-    perry_ui_picker_create(on_change)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_add_item(handle: i64, title_ptr: i64) {
-    perry_ui_picker_add_item(handle, title_ptr);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_set_selected(handle: i64, index: i64) {
-    perry_ui_picker_set_selected(handle, index);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_get_selected(handle: i64) -> i64 {
-    perry_ui_picker_get_selected(handle)
-}
-
 /// A Link is its text: the focus engine never reaches a label, so nothing can activate it.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, _href_ptr: i64) -> i64 {
@@ -318,3 +296,5 @@ pub extern "C" fn perry_ui_camera_set_on_tap(_handle: i64, _callback: f64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}
+
+perry_ui::export_radio_group!();

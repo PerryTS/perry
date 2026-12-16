@@ -1,10 +1,6 @@
 use crate::ffi::js_string_from_bytes;
 use crate::*;
 
-// =============================================================================
-// Multi-Window
-// =============================================================================
-
 /// Create a new window. Returns window handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_window_create(title_ptr: i64, width: f64, height: f64) -> i64 {
@@ -47,10 +43,6 @@ pub extern "C" fn perry_ui_window_on_focus_lost(window_handle: i64, callback: f6
     app::window_on_focus_lost(window_handle, callback);
 }
 
-// =============================================================================
-// LazyVStack (Virtualized List)
-// =============================================================================
-
 /// Create a LazyVStack with row count and render closure. Returns handle.
 /// count arrives as f64 from codegen — cast to i64 internally.
 #[unsafe(no_mangle)]
@@ -69,10 +61,6 @@ pub extern "C" fn perry_ui_lazyvstack_update(handle: i64, count: i64) {
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
     widgets::lazyvstack::set_row_height(handle, height);
 }
-
-// =============================================================================
-// Table (NSTableView)
-// =============================================================================
 
 /// Create a Table with row_count rows, col_count columns, and a render closure.
 /// row_count and col_count arrive as f64 (JS numbers) — cast to i64 internally.
@@ -163,10 +151,6 @@ pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64, _index: 
     widgets::splitview::add_child(parent, child);
 }
 
-// =============================================================================
-// VBox stub — an iOS-only layout container; macOS uses NSStackView.
-// =============================================================================
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vbox_create() -> i64 {
     0
@@ -250,15 +234,6 @@ pub extern "C" fn perry_ui_scrollview_end_refreshing(_handle: i64) {}
 // --- Issue #553: ScrollView + LazyVStack onScrollEnd, LazyVStack pull-to-refresh ---
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(
-    handle: i64,
-    callback: f64,
-    threshold_px: f64,
-) {
-    widgets::scrollview::set_scroll_end_callback(handle, callback, threshold_px);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(handle: i64, callback: f64) {
     widgets::lazyvstack::set_refresh_control(handle, callback);
 }
@@ -275,63 +250,6 @@ pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
     threshold_items: i64,
 ) {
     widgets::lazyvstack::set_scroll_end_callback(handle, callback, threshold_items);
-}
-
-// --- Issue #553: BottomNavigation (5-tab bottom bar with icon + label + badge) ---
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_create(on_select: f64) -> i64 {
-    widgets::bottom_nav::create(on_select)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_add_item(handle: i64, icon_ptr: i64, label_ptr: i64) {
-    widgets::bottom_nav::add_item(handle, icon_ptr as *const u8, label_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_badge(handle: i64, index: i64, badge_ptr: i64) {
-    widgets::bottom_nav::set_badge(handle, index, badge_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_selected(handle: i64, index: i64) {
-    widgets::bottom_nav::set_selected(handle, index);
-}
-
-/// Issue #706 — set the tint color of the active tab (RGBA 0.0-1.0).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::bottom_nav::set_tint_color(handle, r, g, b, a);
-}
-
-/// Issue #706 — set the tint color of inactive tabs (RGBA 0.0-1.0).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::bottom_nav::set_unselected_tint_color(handle, r, g, b, a);
-}
-
-// --- Issue #553: ImageGallery (swipeable carousel) ---
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_image_gallery_create(on_index_change: f64) -> i64 {
-    widgets::image_gallery::create(on_index_change)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_image_gallery_add_image(handle: i64, url_ptr: i64, alt_ptr: i64) {
-    widgets::image_gallery::add_image(handle, url_ptr as *const u8, alt_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_image_gallery_set_index(handle: i64, index: i64) {
-    widgets::image_gallery::set_index(handle, index);
 }
 
 // --- Camera stubs (issue #191) ---
@@ -369,44 +287,3 @@ pub extern "C" fn perry_ui_camera_set_on_tap(_handle: i64, _callback: f64) {}
 /// `showToast` compiles to the runtime's `perry_arkts_show_toast`, not to this.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}
-
-// =============================================================================
-// AttributedText (Issue #710)
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
-    widgets::attributed_text::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_append(
-    handle: i64,
-    text_ptr: i64,
-    bold: i64,
-    italic: i64,
-    underline: i64,
-    font_size: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::attributed_text::append(
-        handle,
-        text_ptr as *const u8,
-        bold,
-        italic,
-        underline,
-        font_size,
-        r,
-        g,
-        b,
-        a,
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_clear(handle: i64) {
-    widgets::attributed_text::clear(handle);
-}

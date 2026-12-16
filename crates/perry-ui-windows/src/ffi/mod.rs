@@ -3,7 +3,6 @@
 // perry_ui_<...>` symbol below is what the linker resolves.
 
 pub mod app_window;
-pub mod canvas;
 pub mod clipboard_dialog;
 pub mod cmd_chart_cal;
 pub mod events_anim_nav;
@@ -29,6 +28,7 @@ pub mod menu_tray;
 pub mod nav_gallery_webview_attrtext;
 pub mod rich_pdf_map;
 pub mod screen_audio;
+pub mod shared;
 pub mod splitview_app_textarea;
 pub mod styling;
 pub mod system;

@@ -1,21 +1,6 @@
-// FFI: Image, Sheet (modal), Toolbar.
+//! Images from a URL, sheets and toolbars.
+
 use crate::{sheet, toolbar, widgets};
-
-// =============================================================================
-// Image
-// =============================================================================
-
-/// Create an image from a file path.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_image_create_file(path_ptr: i64) -> i64 {
-    widgets::image::create_file(path_ptr as *const u8)
-}
-
-/// Create an image from a named icon/symbol.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_image_create_symbol(name_ptr: i64) -> i64 {
-    widgets::image::create_symbol(name_ptr as *const u8)
-}
 
 /// #635 stub: remote URL images aren't fetched on GTK4 yet —
 /// register an empty image widget so layout still works.
@@ -23,22 +8,6 @@ pub extern "C" fn perry_ui_image_create_symbol(name_ptr: i64) -> i64 {
 pub extern "C" fn perry_ui_image_create_url(_url_ptr: i64, _alt_ptr: i64) -> i64 {
     widgets::image::create_symbol(0 as *const u8)
 }
-
-/// Set the size of an image.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_image_set_size(handle: i64, width: f64, height: f64) {
-    widgets::image::set_size(handle, width, height);
-}
-
-/// Set the tint color of an image.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_image_set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::image::set_tint(handle, r, g, b, a);
-}
-
-// =============================================================================
-// Sheet
-// =============================================================================
 
 /// Create a sheet (modal window). #1033: signature aligned with the
 /// perry-dispatch row `[Widget, F64, F64]`.
@@ -58,10 +27,6 @@ pub extern "C" fn perry_ui_sheet_present(sheet_handle: i64) {
 pub extern "C" fn perry_ui_sheet_dismiss(sheet_handle: i64) {
     sheet::dismiss(sheet_handle);
 }
-
-// =============================================================================
-// Toolbar
-// =============================================================================
 
 /// Create a toolbar.
 #[unsafe(no_mangle)]
@@ -89,11 +54,4 @@ pub extern "C" fn perry_ui_toolbar_add_item(
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64) {
     toolbar::attach(toolbar_handle);
-}
-
-/// Load an image asset for Canvas.drawImage. Native backends expose the FFI
-/// symbol now; platform decoding/drawing support can fill this handle in.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_load_image(url_ptr: i64) -> i64 {
-    widgets::canvas::load_image(url_ptr as *const u8)
 }

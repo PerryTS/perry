@@ -1,9 +1,6 @@
-// FFI: Layout (width/hugging/insets/match-parent) + TextField extras + app icon.
-use crate::widgets;
+//! Sizes, insets and stacks.
 
-// =============================================================================
-// Layout — width and hugging (GTK4 equivalents of NSLayoutConstraint)
-// =============================================================================
+use crate::widgets;
 
 /// Set a fixed width constraint on a widget.
 #[unsafe(no_mangle)]
@@ -38,32 +35,6 @@ pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handle: i64) {
     // GTK4 handles tab navigation automatically via the widget tree
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_borderless(handle: i64, borderless: f64) {
-    widgets::textfield::set_borderless(handle, borderless);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_background_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::textfield::set_background_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_font_size(handle: i64, size: f64) {
-    widgets::textfield::set_font_size(handle, size);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::textfield::set_text_color(handle, r, g, b, a);
 }
 
 /// Make a widget expand to fill its parent's width.

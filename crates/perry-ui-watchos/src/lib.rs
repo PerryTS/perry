@@ -85,17 +85,6 @@ pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, _href_ptr: i64) -> i64 {
     perry_ui_text_create(text_ptr)
 }
-/// The router follows the browser's location and history, which exist on the web target
-/// only: here navigation does nothing, no change is ever reported, and the path is "".
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_navigate(_path_ptr: i64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_on_change(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_router_current_path() -> i64 {
-    perry_ffi::alloc_string("").as_raw() as i64
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::VStack);
@@ -209,13 +198,6 @@ pub extern "C" fn perry_ui_section_create(title_ptr: i64) -> i64 {
     tree::register_node(node)
 }
 
-/// The collapsible `<details>` exists on the web target only; here a Disclosure is a
-/// Section, always expanded.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_disclosure_create(title_ptr: i64) -> i64 {
-    perry_ui_section_create(title_ptr)
-}
-
 // =============================================================================
 // TextArea
 // =============================================================================
@@ -322,25 +304,6 @@ pub extern "C" fn perry_ui_wheel_picker_set_selected(handle: i64, index: i64) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_wheel_picker_get_selected(handle: i64) -> i64 {
-    perry_ui_picker_get_selected(handle)
-}
-
-/// RadioGroup shares Picker's API and index callback; the radio buttons exist on the
-/// web target only, so this backend shows a picker.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_create(on_change: f64) -> i64 {
-    perry_ui_picker_create(on_change)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_add_item(handle: i64, title_ptr: i64) {
-    perry_ui_picker_add_item(handle, title_ptr);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_set_selected(handle: i64, index: i64) {
-    perry_ui_picker_set_selected(handle, index);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_radio_group_get_selected(handle: i64) -> i64 {
     perry_ui_picker_get_selected(handle)
 }
 
@@ -1828,3 +1791,6 @@ pub extern "C" fn perry_ui_widget_set_accessibility_hidden(_handle: i64, _arg: i
 pub extern "C" fn perry_ui_widget_set_accessibility_identifier(_handle: i64, _arg: i64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_accessibility_announce(_text: i64) {}
+
+perry_ui::export_radio_group!();
+perry_ui::export_web_only!();

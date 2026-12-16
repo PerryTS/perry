@@ -171,42 +171,6 @@ pub extern "C" fn perry_ui_webview_clear_cookies(handle: i64) {
     widgets::webview::clear_cookies(handle)
 }
 
-// AttributedText (Issue #710) — GTK4 GtkLabel + Pango AttrList.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
-    widgets::attributed_text::create()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_append(
-    h: i64,
-    t: i64,
-    bold: i64,
-    italic: i64,
-    underline: i64,
-    font_size: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::attributed_text::append(
-        h,
-        t as *const u8,
-        bold,
-        italic,
-        underline,
-        font_size,
-        r,
-        g,
-        b,
-        a,
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
-    widgets::attributed_text::clear(h);
-}
-
 // ---- In-app screen capture (issue #918) ----
 /// Capture the active window as a PNG and return a base64-encoded string.
 /// Returns an empty string if no window is available or capture fails.

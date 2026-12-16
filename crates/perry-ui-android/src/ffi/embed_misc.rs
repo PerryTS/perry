@@ -1,24 +1,12 @@
-//! Folder dialog, embed native view, missing-stubs (frame-split, screen
-//! metrics, audio capture/recording, camera), screenshot fallback,
-//! layout-change stubs, app-files-dir helpers, textfield stubs and the
-//! `perry/media` AVPlayer-backed thunks. Originally `lib.rs` lines
-//! 2065-2547.
+//! Embedded native views, device queries, audio, camera and media.
 
 use crate::{audio, camera, file_dialog, jni_bridge, media_playback, widgets};
-
-// =============================================================================
-// Folder Dialog (parity with iOS)
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
     // On Android, use the same file dialog (SAF) for folder picking
     file_dialog::open_dialog(callback);
 }
-
-// =============================================================================
-// Embed Native View (parity with iOS embed_nsview)
-// =============================================================================
 
 /// Register an external Android View (from a native library) as a Perry widget.
 /// The pointer must be a JNI GlobalRef to an Android View object.
@@ -48,10 +36,6 @@ pub extern "C" fn perry_ui_embed_nsview(view_ptr: i64) -> i64 {
         handle
     })
 }
-
-// =============================================================================
-// Missing stubs — platform functions not yet implemented on Android
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_frame_split_create(_left_width: f64) -> i64 {
@@ -356,10 +340,6 @@ pub extern "C" fn __wrapper_hone_get_documents_dir() -> f64 {
     get_app_files_dir_string()
 }
 
-// =============================================================================
-// Stubs for UI functions not yet implemented on Android
-// =============================================================================
-
 /// perry_ui_poll_open_file() — macOS "Open With" not applicable on Android
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
@@ -381,32 +361,6 @@ pub extern "C" fn perry_ui_textfield_set_on_focus(_handle: f64, _callback: f64) 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handle: i64) {
     // Android handles tab/next navigation automatically
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_borderless(handle: i64, borderless: f64) {
-    widgets::textfield::set_borderless(handle, borderless);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_background_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::textfield::set_background_color(handle, r, g, b, a);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_font_size(handle: i64, size: f64) {
-    widgets::textfield::set_font_size(handle, size);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::textfield::set_text_color(handle, r, g, b, a);
 }
 
 /// perry_ui_widget_add_overlay(parent, child) — add overlay view

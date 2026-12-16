@@ -1,13 +1,6 @@
-//! Context menus, file/folder dialogs, tray-icon stubs, window sizing,
-//! app lifecycle, state bindings (new), text styling (new) and widget
-//! creation (new). Originally `lib.rs` lines 565-790 (Phase A.5 through
-//! the "Widget Creation (new)" section).
+//! Menus, file dialogs, window sizing and the app lifecycle.
 
 use crate::{app, file_dialog, menu, widgets};
-
-// =============================================================================
-// Phase A.5: Context Menus, File Dialog & Window Sizing
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_menu_create() -> i64 {
@@ -62,10 +55,6 @@ pub extern "C" fn perry_ui_menubar_add_menu(_bar_handle: i64, _title_ptr: i64, _
 pub extern "C" fn perry_ui_menubar_attach(_bar_handle: i64) {
     // No-op on Android
 }
-
-// =============================================================================
-// Tray icon (issue #490) — no-op on Android (no system tray concept).
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_tray_create(_icon_path_ptr: i64) -> i64 {
@@ -125,18 +114,9 @@ pub extern "C" fn perry_ui_app_set_max_size(app_handle: i64, w: f64, h: f64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_string(handle: i64, text_ptr: i64) {
-    widgets::textfield::set_string_value(handle, text_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
     widgets::add_child_at(parent_handle, child_handle, index as i64);
 }
-
-// =============================================================================
-// App Lifecycle (new)
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_on_activate(callback: f64) {
@@ -152,10 +132,6 @@ pub extern "C" fn perry_ui_app_on_terminate(callback: f64) {
 pub extern "C" fn perry_ui_app_set_timer(_app_handle: i64, interval_ms: f64, callback: f64) {
     app::set_timer(interval_ms, callback);
 }
-
-// =============================================================================
-// Text Styling (new)
-// =============================================================================
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_font_family(handle: i64, family_ptr: i64) {
