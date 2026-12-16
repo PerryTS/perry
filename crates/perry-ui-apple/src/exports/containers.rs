@@ -149,6 +149,5 @@ perry_ui::export_scrolling!(crate::uikit);
 perry_ui::export_web_only!();
 perry_ui::export_layout!(crate::uikit);
 
-perry_ui::export_bloomview!(crate::uikit::bloomview);
 perry_ui::export_splitview!(crate::uikit::splitview);
 perry_ui::export_stack!(crate::uikit);

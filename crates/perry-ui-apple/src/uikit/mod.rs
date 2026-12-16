@@ -5,11 +5,8 @@
 //! exports a stub for it.
 
 pub mod accessibility;
-#[cfg(not(target_os = "tvos"))]
-pub mod adbanner;
 pub mod alert;
 pub mod attributed_text;
-pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
 #[cfg(not(target_os = "tvos"))]
@@ -163,9 +160,8 @@ pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
     let Some(view) = accessibility::target(handle) else {
         return;
     };
-    let label = objc2_foundation::NSString::from_str(&text);
+    crate::widgets::accessibility::set_label(&view, &text);
     unsafe {
-        let _: () = objc2::msg_send![&*view, setAccessibilityLabel: &*label];
         let image_view = objc2::runtime::AnyClass::get(c"UIImageView").unwrap();
         if objc2::msg_send![&*view, isKindOfClass: image_view] {
             let _: () = objc2::msg_send![&*view, setIsAccessibilityElement: true];

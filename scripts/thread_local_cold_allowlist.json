@@ -155,7 +155,6 @@
     "crates/perry-ui-apple/src/uikit/camera.rs": 7,
     "crates/perry-ui-apple/src/uikit/mod.rs": 1,
     "crates/perry-ui-apple/src/uikit/navstack.rs": 1,
-    "crates/perry-ui-apple/src/uikit/picker.rs": 2,
     "crates/perry-ui-apple/src/uikit/scrollview.rs": 1,
     "crates/perry-ui-apple/src/uikit/tree_view.rs": 1,
     "crates/perry-ui-apple/src/uikit/visionos/picker.rs": 2,
