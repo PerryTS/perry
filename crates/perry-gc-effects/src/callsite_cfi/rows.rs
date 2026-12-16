@@ -1,16 +1,17 @@
 //! Sample the original table at each call's last byte. The return address
 //! itself can be outside the FDE (a final call to a diverging function).
+use super::Target;
 use gimli::{
     BaseAddresses, CallFrameInstruction as Op, CfaRule, EhFrame, EndianSlice,
     FrameDescriptionEntry, LittleEndian, Register, RegisterRule, UnwindContext, UnwindTableRow,
 };
-use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind};
 
 type Reader<'a> = EndianSlice<'a, LittleEndian>;
 type Fde<'a> = FrameDescriptionEntry<Reader<'a>>;
 
-#[derive(PartialEq)]
-struct State {
+#[derive(Debug, PartialEq)]
+pub(super) struct State {
     base: u64,
     offset: u64,
     saved: Vec<(u8, u64)>,
@@ -18,7 +19,11 @@ struct State {
 }
 
 impl State {
-    fn initial(fde: &Fde<'_>, eh: &EhFrame<Reader<'_>>, bases: &BaseAddresses) -> Option<Self> {
+    pub(super) fn initial(
+        fde: &Fde<'_>,
+        eh: &EhFrame<Reader<'_>>,
+        bases: &BaseAddresses,
+    ) -> Option<Self> {
         let cie = fde.cie();
         if cie.code_alignment_factor() != 1
             || cie.data_alignment_factor() != -8
@@ -130,41 +135,59 @@ fn advance(out: &mut Vec<u8>, n: u32) {
     }
 }
 
-pub(super) enum Program {
-    Leaf,
-    Calls(Vec<u8>),
-}
-
-/// Only LLVM's ordinary synchronous frames qualify. An unfamiliar rule or
-/// undecodable instruction leaves the entire original FDE in force.
-pub(super) fn program(
+/// The first byte of each call in `code` and its last byte. `None`: an
+/// undecodable instruction, or a relocation that contradicts the decoding.
+/// `relocs` are the relocations in `code`, ascending; the compiler put each
+/// on an operand, so one that the decoder does not find there means the
+/// linear sweep lost step with the code and may have missed a call.
+pub(super) fn calls(
     code: &[u8],
-    fde: &Fde<'_>,
-    eh: &EhFrame<Reader<'_>>,
-    bases: &BaseAddresses,
-    ctx: &mut UnwindContext<usize>,
-) -> Option<Program> {
-    let mut prev = State::initial(fde, eh, bases)?;
+    relocs: impl Iterator<Item = (u64, Target)>,
+    unexplained: &mut usize,
+) -> Option<Vec<(u64, u64)>> {
     let mut decoder = Decoder::new(64, code, DecoderOptions::NONE);
+    let mut relocs = relocs.filter(|r| r.1 != Target::Nothing).peekable();
     let mut calls = Vec::new();
     while decoder.can_decode() {
         let ins = decoder.decode();
         if ins.is_invalid() {
             return None;
         }
+        while let Some((at, target)) = relocs.next_if(|r| r.0 < ins.next_ip()) {
+            let at = (at - ins.ip()) as usize;
+            let fields = decoder.get_constant_offsets(&ins);
+            let immediate = fields.has_immediate() && at == fields.immediate_offset();
+            let displacement = fields.has_displacement() && at == fields.displacement_offset();
+            let branch = immediate && ins.op0_kind() == OpKind::NearBranch64;
+            if !match target {
+                Target::Branch => branch,
+                Target::Code => branch || displacement && ins.is_ip_rel_memory_operand(),
+                _ => immediate || displacement,
+            } {
+                *unexplained += 1;
+                return None;
+            }
+        }
         if ins.mnemonic() == Mnemonic::Call {
             calls.push((ins.ip(), ins.next_ip() - 1));
         }
     }
-    if calls.is_empty() {
-        return fde.lsda().is_none().then_some(Program::Leaf);
-    }
+    Some(calls)
+}
+
+/// The rules at the last byte of each call, as `(calls, rules)` runs. `None`:
+/// a rule outside LLVM's ordinary synchronous frames.
+pub(super) fn sample<'a>(
+    fde: &Fde<'a>,
+    eh: &EhFrame<Reader<'a>>,
+    bases: &BaseAddresses,
+    ctx: &mut UnwindContext<usize>,
+    calls: &[(u64, u64)],
+) -> Option<Vec<(usize, State)>> {
     let mut table = fde.rows(eh, bases, ctx).ok()?;
-    let mut out = vec![];
-    let mut pc = 0;
-    let mut first = true;
-    let mut calls = calls.into_iter().peekable();
-    while let Some(&(start, last)) = calls.peek() {
+    let mut runs: Vec<(usize, State)> = vec![];
+    let mut calls = calls.iter().peekable();
+    while let Some(&&(_, last)) = calls.peek() {
         let row = table.next_row().ok()??;
         let ip = fde.initial_address().checked_add(last)?;
         if ip >= row.end_address() {
@@ -174,21 +197,46 @@ pub(super) fn program(
             return None;
         }
         let state = State::from_row(row)?;
-        if state != prev {
-            if !first {
-                // Cover the whole call, including a linker relaxation
-                // that moves the return address back by a byte.
-                advance(&mut out, (start - pc).try_into().ok()?);
-                pc = start;
-            }
-            state.emit(&prev, &mut out);
-            prev = state;
+        let end = row.end_address() - fde.initial_address();
+        let mut n = 0;
+        while calls.next_if(|&&(_, last)| last < end).is_some() {
+            n += 1;
         }
-        first = false;
-        while calls
-            .next_if(|&(_, c)| c < row.end_address() - fde.initial_address())
-            .is_some()
-        {}
+        match runs.last_mut() {
+            Some((count, same)) if *same == state => *count += n,
+            _ => runs.push((n, state)),
+        }
     }
-    Some(Program::Calls(out))
+    Some(runs)
+}
+
+// Sabotage for the tests: lose the last change of rules.
+#[cfg(test)]
+thread_local! {
+    pub(super) static LOSE_LAST_CHANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The instructions that give `runs` at `calls`, from the CIE's rules.
+pub(super) fn program(
+    initial: State,
+    runs: &[(usize, State)],
+    calls: &[(u64, u64)],
+) -> Option<Vec<u8>> {
+    #[cfg(test)]
+    let runs = &runs[..runs.len() - usize::from(LOSE_LAST_CHANGE.get())];
+    let mut out = vec![];
+    let (mut prev, mut pc, mut at) = (&initial, 0, 0);
+    for (count, state) in runs {
+        if at > 0 {
+            // Cover the whole call, including a linker relaxation that moves
+            // the return address back by a byte.
+            let start = calls[at].0;
+            advance(&mut out, (start - pc).try_into().ok()?);
+            pc = start;
+        }
+        state.emit(prev, &mut out);
+        prev = state;
+        at += count;
+    }
+    Some(out)
 }
