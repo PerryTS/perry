@@ -167,9 +167,26 @@ fn events_of(m: &mut Model, target: NodeId) -> (NodeId, NodeId) {
 /// A fresh map the runtime stores as `target._events` (`reset_events`:
 /// `new_events_object`, node's `{ __proto__: null }`) at `call`, with
 /// `target._eventsCount = 0`, both when `when` holds a value. Returns the
-/// map's node.
-fn fresh_events(m: &mut Model, call: CallId, target: NodeId, when: NodeId, test: u8) -> NodeId {
-    let t = site_tmpl(m, call, "nullrecord");
+/// map's node. One abstract map stands for every one made for emitter
+/// `origin`: they hold the same listeners under the same keys, and a map per
+/// call makes each later step on the emitter visit one map per step before
+/// it. A `target` beside `origin` takes `origin`'s map too (a superset).
+fn fresh_events(
+    m: &mut Model,
+    call: CallId,
+    origin: Tok,
+    target: NodeId,
+    when: NodeId,
+    test: u8,
+) -> NodeId {
+    let t = match m.fresh_events.get(&origin) {
+        Some(&t) => t,
+        None => {
+            let t = site_tmpl(m, call, "nullrecord");
+            m.fresh_events.insert(origin, t);
+            t
+        }
+    };
     let fresh = m.node_l("ee-fresh-events");
     m.add_tok(fresh, t);
     let made = m.node_l("ee-events-made");
@@ -331,7 +348,7 @@ pub(super) fn program_events_add(
         guard::BOXED_BOOL,
         guard::BOXED_OTHER,
     ] {
-        let made = fresh_events(m, call, owner, prims, test);
+        let made = fresh_events(m, call, origin, owner, prims, test);
         m.edge(made, events);
     }
     // `events.newListener !== undefined`: `target.emit("newListener", type, listener)`.
@@ -709,6 +726,7 @@ pub(super) fn program_events_count(m: &mut Model, origin: Tok, call: CallId) {
 /// runs none.
 pub(super) fn program_events_remove(
     m: &mut Model,
+    origin: Tok,
     target: NodeId,
     call: CallId,
     key: Key,
@@ -760,7 +778,7 @@ pub(super) fn program_events_remove(
             region,
         },
     );
-    fresh_events(m, call, target, func, guard::TRUTHY);
+    fresh_events(m, call, origin, target, func, guard::TRUTHY);
     let gone = m.node_l("ee-remove-from");
     m.cons(
         func,
@@ -899,6 +917,7 @@ pub(super) fn once_wrapper(m: &mut Model, origin: Tok, call: CallId) -> NodeId {
         None => {
             let i = m.once_wraps.len() as u32;
             let parts = OnceWrap {
+                origin,
                 target: m.node_l("once-target"),
                 ty: m.node_l("once-type"),
                 listener: m.node_l("once-listener"),
@@ -958,6 +977,7 @@ pub(super) fn once_wrapper(m: &mut Model, origin: Tok, call: CallId) -> NodeId {
 /// what the removal throws.
 fn once_removal(m: &mut Model, i: u32) -> NodeId {
     let OnceWrap {
+        origin,
         target,
         ty,
         key,
@@ -994,7 +1014,7 @@ fn once_removal(m: &mut Model, i: u32) -> NodeId {
     m.add_tok(wn, w);
     let rl = named(m, "removeListener");
     step_mcall(m, call, 1, target, rl, vec![ty, wn], Vec::new());
-    program_events_remove(m, target, call, key, ty, wn);
+    program_events_remove(m, origin, target, call, key, ty, wn);
     m.calls[call as usize].region
 }
 

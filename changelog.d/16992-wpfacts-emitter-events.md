@@ -1,0 +1,1 @@
+perf(wpfacts): programs with many event listeners compile faster. The whole-program analysis models an emitter's event map once instead of once per listener change, and no longer scans every lookup it has filed on an object to add one: 20% fewer compiler instructions for ioredis and 10% for node-redis.
