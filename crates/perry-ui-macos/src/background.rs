@@ -29,6 +29,7 @@ use objc2::runtime::AnyObject;
 use objc2_foundation::NSString;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use perry_ui_apple::queue::{later_on_main, Carried};
 use perry_ui_apple::system::background_tasks;
@@ -38,10 +39,11 @@ const QOS_BACKGROUND: i64 = 9;
 const QOS_UTILITY: i64 = 17;
 
 thread_local! {
-    /// identifier → retained NSBackgroundActivityScheduler. Kept here so
+    /// identifier → the number of the schedule and its retained
+    /// NSBackgroundActivityScheduler. Kept here so
     /// cancel can call `invalidate()` and so the scheduler outlives this
     /// function call (Foundation drops a non-retained scheduler immediately).
-    static SCHEDULERS: RefCell<HashMap<String, Retained<AnyObject>>> =
+    static SCHEDULERS: RefCell<HashMap<String, (u64, Retained<AnyObject>)>> =
         RefCell::new(HashMap::new());
 }
 
@@ -111,6 +113,8 @@ pub fn schedule(
         let _: () = msg_send![&*scheduler, setRequiresNetworkConnectivity: req_net];
         let _: () = msg_send![&*scheduler, setQualityOfService: qos];
 
+        static SCHEDULED: AtomicU64 = AtomicU64::new(0);
+        let number = SCHEDULED.fetch_add(1, Ordering::Relaxed);
         let id_owned = id.clone();
         // The system calls this on a background queue, and the handlers belong to the main thread.
         let block = block2::RcBlock::new(move |completion: *mut block2::Block<dyn Fn(i64)>| {
@@ -118,7 +122,15 @@ pub fn schedule(
             let completion = Carried::new(block2::RcBlock::copy(completion));
             later_on_main(move || {
                 let completion = completion.open();
-                background_tasks::run(&id);
+                // The program can cancel or replace a schedule while this waits for the main thread.
+                let current = SCHEDULERS.with_borrow(|schedulers| {
+                    schedulers
+                        .get(&id)
+                        .is_some_and(|(current, _)| *current == number)
+                });
+                if current {
+                    background_tasks::run(&id);
+                }
                 if let Some(completion) = completion {
                     completion.call((NSBG_RESULT_FINISHED,));
                 }
@@ -127,8 +139,8 @@ pub fn schedule(
         let _: () = msg_send![&*scheduler, scheduleWithBlock: &*block];
 
         // Replace any existing scheduler for this id (invalidate the old one).
-        let prev = SCHEDULERS.with(|s| s.borrow_mut().insert(id, scheduler));
-        if let Some(old) = prev {
+        let prev = SCHEDULERS.with(|s| s.borrow_mut().insert(id, (number, scheduler)));
+        if let Some((_, old)) = prev {
             let _: () = msg_send![&*old, invalidate];
         }
     }
@@ -140,7 +152,7 @@ pub fn cancel(identifier_ptr: *const u8) {
         return;
     }
     let scheduler = SCHEDULERS.with(|s| s.borrow_mut().remove(&id));
-    if let Some(s) = scheduler {
+    if let Some((_, s)) = scheduler {
         unsafe {
             let _: () = msg_send![&*s, invalidate];
         }
