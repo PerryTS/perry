@@ -1,9 +1,13 @@
-//! Stable natural merge sort of an index permutation. Only integer indices
-//! move while a comparator runs; the caller keeps the source values rooted.
+//! Stable natural merge sort of pointer-free words: an index permutation for
+//! Arrays (the caller keeps the source values rooted), the raw numbers or
+//! 64-bit lanes themselves for TypedArrays.
 //! Unlike slice::sort_by, inconsistent comparators cannot cause a panic or
 //! lose elements. The caller also owns scratch so JS throws cannot leak Vecs.
 
 const MIN_RUN: usize = 32;
+/// Merge steps between two checks for the end of a run or for one run winning
+/// every step.
+const BLOCK: usize = 8;
 
 #[derive(Clone, Copy, Default)]
 struct Run {
@@ -11,13 +15,32 @@ struct Run {
     len: usize,
 }
 
-/// Sort an identity permutation with caller-provided, equally-sized scratch.
-/// `le(a, b)` compares source values at indices a and b, treating equality as
-/// true. Indices never escape the input range, even for inconsistent `le`.
-pub(super) fn sort_indices(
-    order: &mut [u32],
-    scratch: &mut [u32],
-    mut le: impl FnMut(u32, u32) -> bool,
+/// A word the merge may keep in a register or a private buffer while user code
+/// runs. The collector neither scans nor rewrites those places, so implement
+/// this only for types that never hold a GC pointer or a boxed JS value.
+pub(super) trait SortWord: Copy + Default {
+    /// Typed-array kind whose pointer-free cell stores this word.
+    const KIND: u8;
+}
+impl SortWord for u32 {
+    const KIND: u8 = crate::typedarray_hook_slots::KIND_UINT32;
+}
+impl SortWord for u64 {
+    const KIND: u8 = crate::typedarray_hook_slots::KIND_BIGUINT64;
+}
+/// Plain numbers read from a typed array, never a NaN-boxed reference.
+impl SortWord for f64 {
+    const KIND: u8 = crate::typedarray_hook_slots::KIND_FLOAT64;
+}
+
+/// Sort `order` with caller-provided, equally-sized scratch. `le(a, b)`
+/// compares the two words (or the source values they index), treating equality
+/// as true. The result is a permutation of the input even for inconsistent
+/// `le`, and no index or assertion below depends on what `le` answers.
+pub(super) fn sort_words<T: SortWord>(
+    order: &mut [T],
+    scratch: &mut [T],
+    mut le: impl FnMut(T, T) -> bool,
 ) {
     let len = order.len();
     assert!(len <= u32::MAX as usize && scratch.len() >= len);
@@ -47,23 +70,21 @@ pub(super) fn sort_indices(
         }
         let run_end = end.max(start.saturating_add(MIN_RUN).min(len));
         // Extend short runs with binary insertion. An index can stay in a
-        // register across a callback; a copied heap value could not.
+        // register across a callback, as can a number; a heap value could not.
         for i in end..run_end {
             // i < run_end <= len; binary search keeps start <= lo <= hi <= i.
             let key = unsafe { *order.get_unchecked(i) };
             let (mut lo, mut hi) = (start, i);
             while lo < hi {
                 let mid = lo + (hi - lo) / 2;
-                if le(unsafe { *order.get_unchecked(mid) }, key) {
-                    lo = mid + 1;
-                } else {
-                    hi = mid;
-                }
+                let after = le(unsafe { *order.get_unchecked(mid) }, key);
+                lo = std::hint::select_unpredictable(after, mid + 1, lo);
+                hi = std::hint::select_unpredictable(after, hi, mid);
             }
             // The shifted range ends at i + 1 <= len and can overlap.
             unsafe {
                 let order_ptr = order.as_mut_ptr();
-                // GC_STORE_AUDIT(POINTER_FREE): sort_indices accepts order/scratch as &mut[u32]. All five copies move only bounded integer source indices. Comparator reads actual values via callers retained roots; no GC pointers/JSValues enter these buffers.
+                // GC_STORE_AUDIT(POINTER_FREE): SortWord admits only u32 source indices, raw u64 lanes and plain f64 numbers. All five copies stay inside order/scratch; no GC pointers/JSValues enter these buffers.
                 std::ptr::copy(order_ptr.add(lo), order_ptr.add(lo + 1), i - lo);
                 *order_ptr.add(lo) = key;
             }
@@ -101,13 +122,13 @@ pub(super) fn sort_indices(
     }
 }
 
-fn merge_at(
-    order: &mut [u32],
-    scratch: &mut [u32],
+fn merge_at<T: SortWord>(
+    order: &mut [T],
+    scratch: &mut [T],
     runs: &mut [Run],
     pending: &mut usize,
     i: usize,
-    le: &mut impl FnMut(u32, u32) -> bool,
+    le: &mut impl FnMut(T, T) -> bool,
 ) {
     let start = runs[i].start;
     let mid = start + runs[i].len;
@@ -127,92 +148,83 @@ fn merge_at(
     // The pending runs are adjacent nonempty partitions of the entry
     // buffers. Their integer cursors cannot be mutated by the comparator.
     unsafe {
-        // GC_STORE_AUDIT(POINTER_FREE): sort_indices accepts order/scratch as &mut[u32]. All five copies move only bounded integer source indices. Comparator reads actual values via callers retained roots; no GC pointers/JSValues enter these buffers.
+        // GC_STORE_AUDIT(POINTER_FREE): SortWord admits only u32 source indices, raw u64 lanes and plain f64 numbers. All five copies stay inside order/scratch; no GC pointers/JSValues enter these buffers.
         std::ptr::copy_nonoverlapping(
             order.as_ptr().add(start),
             scratch.as_mut_ptr().add(start),
             mid - start,
         );
     }
-    let (mut left, mut right, mut dest) = (start, mid, start);
-    let (mut left_wins, mut right_wins) = (0, 0);
-    // Adjacent runs partition [start, end), with end <= order.len() and
-    // mid <= scratch.len(). Each iteration has left < mid and right < end;
-    // dest = start + (left - start) + (right - mid) < right. The comparator
-    // receives only copied integer indices and cannot change these cursors or
-    // the privately borrowed permutation buffers.
-    while left < mid && right < end {
-        // Left wins ties, preserving the order of equivalent source values.
-        if le(unsafe { *scratch.get_unchecked(left) }, unsafe {
-            *order.get_unchecked(right)
-        }) {
-            unsafe { *order.get_unchecked_mut(dest) = *scratch.get_unchecked(left) };
-            left += 1;
-            left_wins += 1;
-            right_wins = 0;
-        } else {
-            unsafe { *order.get_unchecked_mut(dest) = *order.get_unchecked(right) };
-            right += 1;
-            right_wins += 1;
-            left_wins = 0;
-        }
-        dest += 1;
-        // When one run repeatedly wins, find its next block with exponential
-        // then binary search. This helps clustered and duplicate-heavy data
-        // without imposing a binary search on each random-data comparison.
-        if left_wins >= 7 && left < mid && right < end {
-            let remaining =
-                unsafe { std::slice::from_raw_parts(scratch.as_ptr().add(left), mid - left) };
-            let take = gallop_prefix(remaining, |item| {
-                le(item, unsafe { *order.get_unchecked(right) })
-            });
-            // gallop_prefix returns at most remaining.len(); thus
-            // dest + take <= right and both copied ranges are in bounds.
-            unsafe {
-                // GC_STORE_AUDIT(POINTER_FREE): sort_indices accepts order/scratch as &mut[u32]. All five copies move only bounded integer source indices. Comparator reads actual values via callers retained roots; no GC pointers/JSValues enter these buffers.
-                std::ptr::copy_nonoverlapping(
-                    scratch.as_ptr().add(left),
-                    order.as_mut_ptr().add(dest),
-                    take,
-                );
-            }
-            left += take;
-            dest += take;
-            left_wins = 0;
-        } else if right_wins >= 7 && left < mid && right < end {
-            // Strictly less on the right: ties must stay behind the left run.
-            let remaining =
-                unsafe { std::slice::from_raw_parts(order.as_ptr().add(right), end - right) };
-            let take = gallop_prefix(remaining, |item| {
-                !le(unsafe { *scratch.get_unchecked(left) }, item)
-            });
-            // The right source and destination can overlap; copy preserves
-            // memmove semantics. take <= end - right and dest < right.
-            unsafe {
-                let order_ptr = order.as_mut_ptr();
-                // GC_STORE_AUDIT(POINTER_FREE): sort_indices accepts order/scratch as &mut[u32]. All five copies move only bounded integer source indices. Comparator reads actual values via callers retained roots; no GC pointers/JSValues enter these buffers.
-                std::ptr::copy(order_ptr.add(right), order_ptr.add(dest), take);
-            }
-            right += take;
-            dest += take;
-            right_wins = 0;
-        }
-    }
-    // If left == mid this copies zero words. Otherwise right == end and
-    // dest + (mid - left) == end. Both ranges stay within the entry buffers;
-    // separate mutable slice arguments establish that the buffers do not
-    // overlap. The integer scratch allocation never moves during JS calls.
+    // left walks the snapshot of [start, mid), right walks [mid, end), and
+    // dest = start + (left words taken) + (right words taken), so dest is
+    // below right by exactly the number of left words not yet taken. Every
+    // step takes one word from one side and the loop stops when a side is
+    // empty, so the result is a permutation whatever `le` answers. The
+    // comparator receives copies and cannot reach the cursors or the
+    // privately borrowed buffers.
     unsafe {
-        // GC_STORE_AUDIT(POINTER_FREE): sort_indices accepts order/scratch as &mut[u32]. All five copies move only bounded integer source indices. Comparator reads actual values via callers retained roots; no GC pointers/JSValues enter these buffers.
-        std::ptr::copy_nonoverlapping(
-            scratch.as_ptr().add(left),
-            order.as_mut_ptr().add(dest),
-            mid - left,
-        );
+        let mut left = scratch.as_ptr().add(start);
+        let left_end = scratch.as_ptr().add(mid);
+        let mut right = order.as_ptr().add(mid);
+        let right_end = order.as_ptr().add(end);
+        let mut dest = order.as_mut_ptr().add(start);
+        while left != left_end && right != right_end {
+            let left_rest = left_end.offset_from_unsigned(left);
+            let right_rest = right_end.offset_from_unsigned(right);
+            // Neither side can run out within a block, so a step needs no end
+            // check. It has no branch on the answer either: on random data
+            // that branch would be mispredicted every other time.
+            let block = left_rest.min(right_rest).min(BLOCK);
+            // Minus the number of left words not yet taken.
+            let mut below_end = left_rest.wrapping_neg();
+            for _ in 0..block {
+                let l = left_end.wrapping_add(below_end);
+                // The left run wins ties, which preserves the order of
+                // equivalent source values.
+                let left_wins = le(*l, *right);
+                let next = std::hint::select_unpredictable(left_wins, l, right);
+                *right.wrapping_add(below_end).cast_mut() = *next;
+                below_end = below_end.wrapping_add(usize::from(left_wins));
+                right = right.add(usize::from(!left_wins));
+            }
+            let taken = left_rest - below_end.wrapping_neg();
+            left = left.add(taken);
+            dest = dest.add(block);
+            // When one run wins a whole block, find its next words with
+            // exponential then binary search. This helps clustered and
+            // duplicate-heavy data without imposing a binary search on each
+            // random-data comparison.
+            if block < BLOCK || left == left_end || right == right_end {
+                continue;
+            }
+            if taken == BLOCK {
+                let rest = std::slice::from_raw_parts(left, left_end.offset_from_unsigned(left));
+                let take = gallop_prefix(rest, |item| le(item, *right));
+                // take <= rest.len(), so dest + take <= right.
+                // GC_STORE_AUDIT(POINTER_FREE): SortWord admits only u32 source indices, raw u64 lanes and plain f64 numbers. All five copies stay inside order/scratch; no GC pointers/JSValues enter these buffers.
+                std::ptr::copy_nonoverlapping(left, dest, take);
+                left = left.add(take);
+                dest = dest.add(take);
+            } else if taken == 0 {
+                let rest = std::slice::from_raw_parts(right, right_end.offset_from_unsigned(right));
+                // Strictly less on the right: ties stay behind the left run.
+                let take = gallop_prefix(rest, |item| !le(*left, item));
+                // Source and destination can overlap; copy is a memmove.
+                // GC_STORE_AUDIT(POINTER_FREE): SortWord admits only u32 source indices, raw u64 lanes and plain f64 numbers. All five copies stay inside order/scratch; no GC pointers/JSValues enter these buffers.
+                std::ptr::copy(right, dest, take);
+                right = right.add(take);
+                dest = dest.add(take);
+            }
+        }
+        // Either the left run is empty, and this copies nothing, or the right
+        // run is and the remaining left words end exactly at `end`. The two
+        // buffers are separate mutable slices, so they do not overlap.
+        // GC_STORE_AUDIT(POINTER_FREE): SortWord admits only u32 source indices, raw u64 lanes and plain f64 numbers. All five copies stay inside order/scratch; no GC pointers/JSValues enter these buffers.
+        std::ptr::copy_nonoverlapping(left, dest, left_end.offset_from_unsigned(left));
     }
 }
 
-fn gallop_prefix(values: &[u32], mut belongs: impl FnMut(u32) -> bool) -> usize {
+fn gallop_prefix<T: Copy>(values: &[T], mut belongs: impl FnMut(T) -> bool) -> usize {
     let (mut lo, mut probe) = (0, 0usize);
     while probe < values.len() && belongs(values[probe]) {
         lo = probe + 1;
@@ -233,14 +245,14 @@ fn gallop_prefix(values: &[u32], mut belongs: impl FnMut(u32) -> bool) -> usize 
 
 #[cfg(test)]
 mod tests {
-    use super::sort_indices;
+    use super::sort_words;
 
     fn check(values: &[i32]) -> usize {
         let mut actual: Vec<u32> = (0..values.len() as u32).collect();
         let mut expected = actual.clone();
         expected.sort_by_key(|&i| values[i as usize]);
         let mut calls = 0;
-        sort_indices(&mut actual, &mut vec![0; values.len()], |a, b| {
+        sort_words(&mut actual, &mut vec![0; values.len()], |a, b| {
             calls += 1;
             values[a as usize] <= values[b as usize]
         });
@@ -298,7 +310,7 @@ mod tests {
             for mode in 0..4 {
                 let mut order: Vec<u32> = (0..n).collect();
                 let mut calls = 0usize;
-                sort_indices(&mut order, &mut vec![0; n as usize], |a, b| {
+                sort_words(&mut order, &mut vec![0; n as usize], |a, b| {
                     calls += 1;
                     assert!(calls < n as usize * 100);
                     match mode {
@@ -311,6 +323,26 @@ mod tests {
                 order.sort_unstable();
                 assert_eq!(order, (0..n).collect::<Vec<_>>());
             }
+        }
+    }
+
+    #[test]
+    fn number_words_sort_in_place_like_the_std_stable_sort() {
+        let mut state = 41u32;
+        for n in [2usize, 33, 64, 65, 2000] {
+            let values: Vec<f64> = (0..n)
+                .map(|_| {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    f64::from((state >> 16) % 500) * if state & 1 == 0 { -0.5 } else { 0.5 }
+                })
+                .collect();
+            let mut actual = values.clone();
+            sort_words(&mut actual, &mut vec![0.0; n], |a, b| a <= b);
+            let mut expected = values;
+            expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            // Bits, so that the relative order of -0 and +0 counts.
+            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&actual), bits(&expected), "length {n}");
         }
     }
 
@@ -350,7 +382,7 @@ mod tests {
                     *word = i as u32;
                 }
                 let mut calls = 0;
-                sort_indices(&mut order[17..17 + n], &mut scratch[17..17 + n], |a, b| {
+                sort_words(&mut order[17..17 + n], &mut scratch[17..17 + n], |a, b| {
                     calls += 1;
                     match mode {
                         0 => a >= b,

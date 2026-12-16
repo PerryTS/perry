@@ -5,14 +5,18 @@
 //! networks, 3-8 KB each) for its own element type AND its own closure type.
 //!
 //! Cold callers share a stable sort of u32 positions and apply the resulting
-//! permutation. Callers with an owned buffer and a JS comparator can instead
-//! share the sort for their element type without allocating an index buffer.
+//! permutation. Callers with an owned buffer can instead share the sort for
+//! their element type without allocating an index buffer.
 //! Keep built-in numeric comparisons direct.
+//!
+//! Every comparison here must be a total order: the standard library panics
+//! when it notices one that is not. A comparison that runs user code goes
+//! through `array::sort_numbers` or `array::sort_lanes` instead.
 
 use std::cmp::Ordering;
 
 /// Erase the comparator at the sort boundary so each element type needs
-/// only one copy of driftsort, even when callers use different JS adapters.
+/// only one copy of driftsort, even when callers compare differently.
 #[inline(never)]
 pub(crate) fn sort_by_dyn<T>(values: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
     values.sort_by(cmp);

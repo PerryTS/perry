@@ -866,7 +866,6 @@ macro_rules! rooted_callback {
     };
 }
 
-rooted_callback!(RootedCallback2, DirectCall2, arg0, arg1);
 rooted_callback!(RootedCallback3, DirectCall3, arg0, arg1, arg2);
 rooted_callback!(RootedCallback4, DirectCall4, arg0, arg1, arg2, arg3);
 
@@ -1266,25 +1265,33 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             // comparator runs. The receiver root covers in-place `sort`.
             let out = (method == "toSorted")
                 .then(|| RootedUint8Buffer::new(&scope, uint8_copy_to_new(addr) as usize));
-            let out_addr = out.as_ref().map_or(addr, |root| root.live().0);
-            let mut values: Vec<u8> = (0..len).map(|i| uint8_get(out_addr, i)).collect();
+            // Read and written through the roots: the sort's buffers and the
+            // comparator can trigger a GC.
+            let at = || {
+                out.as_ref()
+                    .map_or_else(|| recv.live().0, |root| root.live().0)
+            };
             if cmp.is_null() {
+                let mut values: Vec<u8> = (0..len).map(|i| uint8_get(at(), i)).collect();
                 values.sort_unstable();
+                for (i, value) in values.into_iter().enumerate() {
+                    uint8_set(at(), i, value);
+                }
             } else {
-                let cmp = RootedCallback2::new(&scope, cmp);
-                crate::cold_sort::sort_by_dyn(&mut values, &mut |a, b| {
-                    let r = cmp.call(*a as f64, *b as f64);
-                    if r < 0.0 {
-                        std::cmp::Ordering::Less
-                    } else if r > 0.0 {
-                        std::cmp::Ordering::Greater
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                });
-            }
-            for (i, value) in values.into_iter().enumerate() {
-                uint8_set(out_addr, i, value);
+                crate::array::sort_numbers(
+                    cmp,
+                    len,
+                    &mut |values| {
+                        for (i, value) in values.iter_mut().enumerate() {
+                            *value = f64::from(uint8_get(at(), i));
+                        }
+                    },
+                    &mut |sorted| {
+                        for (i, &value) in sorted.iter().enumerate() {
+                            uint8_set(at(), i, value as u8);
+                        }
+                    },
+                );
             }
             if method == "sort" {
                 receiver

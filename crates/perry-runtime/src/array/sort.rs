@@ -45,11 +45,10 @@ impl ComparatorCall {
         let r = self
             .direct
             .call(comparator, crate::closure::plain_call_receiver(), a, b);
-        if r <= 0.0 {
-            return true;
-        }
-        if r > 0.0 {
-            return false;
+        // One predictable branch for every number; the answer itself is data.
+        let less_equal = r <= 0.0;
+        if less_equal | (r > 0.0) {
+            return less_equal;
         }
         // Unary plus implements abstract ToNumber, including rejection of
         // BigInt returned directly or by an object's coercion hook. Number()
@@ -128,22 +127,17 @@ impl<'s> RootedArrayElems<'s> {
 /// without the family claim.
 pub(crate) struct ScratchWorkspace(());
 
-/// Sort indices into the rooted source instead of moving GC values during
-/// comparisons. The source is private to this sort, so callbacks can move its
-/// objects but cannot mutate its slots. No copied heap value survives a call.
-unsafe fn with_sorted_indices<R>(
-    data: &RootedArrayElems<'_>,
+/// Two private `n`-word buffers, the first to sort and the second as scratch
+/// (both zeroed). `f` may run user code while it uses them.
+unsafe fn with_sort_workspace<T: indices::SortWord, R>(
     n: usize,
-    c: &ComparatorCall,
-    cmp_handle: &crate::gc::RuntimeHandle<'_>,
-    apply: impl FnOnce(&mut [u32]) -> R,
+    f: impl FnOnce(&mut [T], &mut [T]) -> R,
 ) -> R {
-    const STACK_INDICES: usize = 64;
-    if n <= STACK_INDICES {
-        let mut order = [0u32; STACK_INDICES];
-        let mut scratch = [0u32; STACK_INDICES];
-        sort_permutation(data, &mut order[..n], &mut scratch[..n], c, cmp_handle);
-        return apply(&mut order[..n]);
+    const STACK_WORDS: usize = 64;
+    if n <= STACK_WORDS {
+        let mut words = [T::default(); STACK_WORDS];
+        let mut scratch = [T::default(); STACK_WORDS];
+        return f(&mut words[..n], &mut scratch[..n]);
     }
 
     // JS throws bypass Rust destructors. GC-owned workspaces are reclaimed
@@ -154,28 +148,92 @@ unsafe fn with_sorted_indices<R>(
     let scope = crate::gc::RuntimeHandleScope::new();
     #[cfg(perry_gc_instruments)]
     let scratch_cells = crate::wpfacts_check::family::Scratch::enter();
-    let order_handle = scope.root_raw_mut_ptr(crate::buffer::store::store_alloc_scratch(
+    let words_handle = scope.root_raw_mut_ptr(crate::buffer::store::store_alloc_scratch(
         ScratchWorkspace(()),
-        crate::typedarray_hook_slots::KIND_UINT32,
+        T::KIND,
         n as u32,
     ));
     let scratch_handle = scope.root_raw_mut_ptr(crate::buffer::store::store_alloc_scratch(
         ScratchWorkspace(()),
-        crate::typedarray_hook_slots::KIND_UINT32,
+        T::KIND,
         n as u32,
     ));
     #[cfg(perry_gc_instruments)]
     drop(scratch_cells);
-    let order = std::slice::from_raw_parts_mut(
-        order_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut u32,
+    let words = std::slice::from_raw_parts_mut(
+        words_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut T,
         n,
     );
     let scratch = std::slice::from_raw_parts_mut(
-        scratch_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut u32,
+        scratch_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut T,
         n,
     );
-    sort_permutation(data, order, scratch, c, cmp_handle);
-    apply(order)
+    f(words, scratch)
+}
+
+/// Sort `n` plain numbers with a JS comparator. `fill` writes the input and
+/// `apply` consumes the sorted numbers; neither runs user code. The buffers
+/// are allocated before `fill`, so a caller reads its array through a root.
+///
+/// Only numbers are held across the callback. The comparator itself can move,
+/// so its address is re-read from a root before every call.
+#[inline(never)]
+pub(crate) unsafe fn sort_numbers(
+    comparator: *const ClosureHeader,
+    n: usize,
+    fill: &mut dyn FnMut(&mut [f64]),
+    apply: &mut dyn FnMut(&[f64]),
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cmp_handle = scope.root_raw_const_ptr(comparator);
+    let c = ComparatorCall::new(comparator);
+    with_sort_workspace(n, |values: &mut [f64], scratch| {
+        fill(values);
+        crate::gc::with_stack_roots(
+            [cmp_handle.get_raw_const_ptr::<ClosureHeader>() as *mut u8],
+            |roots| {
+                indices::sort_words(
+                    values,
+                    scratch,
+                    #[inline(always)]
+                    |a, b| roots.with_const_ptr(0, |cmp| c.less_equal_at(cmp, a, b)),
+                );
+            },
+        );
+        apply(values);
+    })
+}
+
+/// [`sort_numbers`] for raw 64-bit lanes and a caller-supplied `a <= b`. The
+/// words are not scanned by the collector: never pass boxed values.
+#[inline(never)]
+pub(crate) unsafe fn sort_lanes(
+    n: usize,
+    fill: &mut dyn FnMut(&mut [u64]),
+    le: &mut dyn FnMut(u64, u64) -> bool,
+    apply: &mut dyn FnMut(&[u64]),
+) {
+    with_sort_workspace(n, |lanes: &mut [u64], scratch| {
+        fill(lanes);
+        indices::sort_words(lanes, scratch, le);
+        apply(lanes);
+    })
+}
+
+/// Sort indices into the rooted source instead of moving GC values during
+/// comparisons. The source is private to this sort, so callbacks can move its
+/// objects but cannot mutate its slots. No copied heap value survives a call.
+unsafe fn with_sorted_indices<R>(
+    data: &RootedArrayElems<'_>,
+    n: usize,
+    c: &ComparatorCall,
+    cmp_handle: &crate::gc::RuntimeHandle<'_>,
+    apply: impl FnOnce(&mut [u32]) -> R,
+) -> R {
+    with_sort_workspace(n, |order, scratch| {
+        sort_permutation(data, order, scratch, c, cmp_handle);
+        apply(order)
+    })
 }
 
 unsafe fn sort_permutation(
@@ -194,7 +252,7 @@ unsafe fn sort_permutation(
             cmp_handle.get_raw_const_ptr::<ClosureHeader>() as *mut u8,
         ],
         |roots| {
-            indices::sort_indices(
+            indices::sort_words(
                 order,
                 scratch,
                 #[inline(always)]
