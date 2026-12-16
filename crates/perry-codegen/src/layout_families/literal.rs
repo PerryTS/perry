@@ -325,6 +325,54 @@ mod tests {
         );
     }
 
+    /// A laid out literal's added key is stored into the slot its one layout
+    /// reserves: no second descriptor of the family, no new layout word.
+    #[test]
+    fn a_late_key_store_keeps_the_one_layout() {
+        let source = r#"
+            function make(value: any): any {
+                const item: any = { name: "a", event: "press" };
+                item.mouse = value;
+                return item;
+            }
+            function read(item: any): any { return item.event + item.mouse; }
+            console.log(read(make(1)), read(make("x")));
+        "#;
+        let ast = perry_parser::parse_typescript(source, "late-store.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "late-store", "late-store.ts").unwrap();
+        let layouts = compute([("late-store.ts", &hir)], true, &BTreeMap::new());
+        let family = layouts
+            .literal_families
+            .iter()
+            .map(|id| &layouts.families[id])
+            .find(|family| family.keys.iter().any(|(key, _)| key == "mouse"))
+            .expect("the late key must be laid out");
+        let slot = family.keys.iter().find(|(k, _)| k == "mouse").unwrap().1;
+        let opts = crate::CompileOptions {
+            emit_ir_only: true,
+            program_layouts: std::sync::Arc::new(layouts),
+            ..Default::default()
+        };
+        let ir = String::from_utf8(crate::compile_module(&hir, opts).unwrap()).unwrap();
+        assert!(
+            !ir.contains("@perry_layout_fam_"),
+            "the program layouts are the family's only descriptor"
+        );
+        let make = ir
+            .split("\ndefine ")
+            .find(|body| body.lines().next().is_some_and(|l| l.contains("make(")))
+            .expect("make must be emitted");
+        let make = make.split("\n}").next().unwrap();
+        assert!(
+            make.contains("family_set.gc_bookkeeping"),
+            "the add must be an inline slot store (slot {slot}):\n{make}"
+        );
+        assert!(
+            !make.contains("js_put_value_set") && !make.contains("i64 4"),
+            "the add must neither call nor touch the layout word:\n{make}"
+        );
+    }
+
     #[test]
     fn unknown_shared_name_stores_do_not_admit_literal_families() {
         let source = r#"
