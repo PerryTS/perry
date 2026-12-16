@@ -275,26 +275,73 @@ pub(crate) unsafe fn clear_owner_extent(addr: usize) {
 }
 
 pub(crate) unsafe fn length(addr: usize) -> usize {
-    let cell = &*(addr as *const BufferHeader);
     if !is_view(addr) {
-        return cell.length as usize;
+        // Detach clears the owner's extent.
+        return raw_length(addr) as usize;
     }
+    view_length(addr).unwrap_or_default()
+}
+
+#[cold]
+pub(crate) fn invalid_view() -> ! {
+    crate::byte_cell_support::throw_type_error(
+        b"Cannot perform operation on a detached or out-of-bounds ArrayBuffer",
+    )
+}
+
+/// ValidateTypedArray distinguishes an invalid view from a live empty one.
+pub(crate) unsafe fn validated_length(addr: usize) -> usize {
+    checked_length(addr).unwrap_or_else(|_| invalid_view())
+}
+
+/// Subarray constructs a view at the original byte offset. A fixed-length
+/// view that no longer fits can still produce a valid empty subarray there.
+pub(super) unsafe fn subarray_length(addr: usize) -> usize {
+    match checked_length(addr) {
+        Ok(len) => len,
+        Err(InvalidExtent::Detached) => invalid_view(),
+        Err(InvalidExtent::Offset) => {
+            crate::byte_cell_support::throw_range_error(b"Invalid typed array offset")
+        }
+        Err(InvalidExtent::Length) => 0,
+    }
+}
+
+enum InvalidExtent {
+    Detached,
+    Offset,
+    Length,
+}
+
+#[inline]
+unsafe fn checked_length(addr: usize) -> Result<usize, InvalidExtent> {
+    if is_view(addr) {
+        return view_length(addr);
+    }
+    if (*header(addr))._reserved & crate::codegen_abi::BYTES_DETACHED != 0 {
+        return Err(InvalidExtent::Detached);
+    }
+    Ok(raw_length(addr) as usize)
+}
+
+#[inline]
+unsafe fn view_length(addr: usize) -> Result<usize, InvalidExtent> {
+    let cell = &*(addr as *const BufferHeader);
     let owning = owner(addr);
     if (*header(owning))._reserved & crate::codegen_abi::BYTES_DETACHED != 0 {
-        return 0;
+        return Err(InvalidExtent::Detached);
     }
     let available = owner_byte_length(owning);
-    let offset = cell.capacity as usize;
-    if offset > available {
-        return 0;
-    }
+    let remaining = available
+        .checked_sub(cell.capacity as usize)
+        .ok_or(InvalidExtent::Offset)?;
     let size = element_size(addr);
     if (*header(addr))._reserved & crate::codegen_abi::BYTES_LENGTH_TRACKING != 0 {
-        (available - offset) / size
-    } else if cell.length as usize * size <= available - offset {
-        cell.length as usize
+        Ok(remaining / size)
+    } else if cell.length as usize * size <= remaining {
+        Ok(cell.length as usize)
     } else {
-        0
+        Err(InvalidExtent::Length)
     }
 }
 

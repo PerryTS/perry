@@ -22,7 +22,7 @@ pub fn typed_array_to_array(ta: *const TypedArrayHeader) -> *mut crate::array::A
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_raw_const_ptr(ta);
     unsafe {
-        let len = crate::typedarray::element_length(ta);
+        let len = crate::buffer::store::validated_length(ta as usize) as u32;
         let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(len));
         let value = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
         for i in 0..len as usize {
@@ -42,14 +42,13 @@ pub extern "C" fn js_typed_array_to_reversed(ta: *const TypedArrayHeader) -> *mu
     if ta.is_null() {
         return typed_array_alloc(KIND_FLOAT64, 0);
     }
-    let kind = lookup_typed_array_kind(ta as usize).unwrap_or(KIND_FLOAT64);
     let copied = crate::buffer::bytes::copy_typed_range(
         crate::value::js_nanbox_pointer(ta as i64),
         0,
         usize::MAX,
         true,
     )
-    .unwrap_or_else(|_| crate::value::js_nanbox_pointer(typed_array_alloc(kind, 0) as i64));
+    .unwrap_or_else(|_| crate::buffer::store::invalid_view());
     crate::value::JSValue::from_bits(copied.to_bits())
         .as_pointer::<TypedArrayHeader>()
         .cast_mut()
@@ -72,7 +71,7 @@ fn typed_array_default_number_cmp(a: &f64, b: &f64) -> std::cmp::Ordering {
 /// lanes (signed/unsigned) — `load_at` boxes each element as a fresh BigInt
 /// pointer, and sorting those bit patterns scrambled the array.
 unsafe fn typed_array_sort_default_in_place(ta: *mut TypedArrayHeader) {
-    let len = crate::typedarray::element_length(ta) as usize;
+    let len = crate::buffer::store::validated_length(ta as usize);
     if len <= 1 {
         return;
     }
@@ -187,7 +186,7 @@ pub extern "C" fn js_typed_array_sort_with_comparator(
         return ta_clean;
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta_clean) as usize;
+        let len = crate::buffer::store::validated_length(ta_clean as usize);
         if len <= 1 {
             return ta_clean;
         }
@@ -253,14 +252,13 @@ pub extern "C" fn js_typed_array_to_sorted_default(
     if ta.is_null() {
         return typed_array_alloc(KIND_FLOAT64, 0);
     }
-    let kind = lookup_typed_array_kind(ta as usize).unwrap_or(KIND_FLOAT64);
     let copied = crate::buffer::bytes::copy_typed_range(
         crate::value::js_nanbox_pointer(ta as i64),
         0,
         usize::MAX,
         false,
     )
-    .unwrap_or_else(|_| crate::value::js_nanbox_pointer(typed_array_alloc(kind, 0) as i64));
+    .unwrap_or_else(|_| crate::buffer::store::invalid_view());
     let out = crate::value::JSValue::from_bits(copied.to_bits())
         .as_pointer::<TypedArrayHeader>()
         .cast_mut();
@@ -288,7 +286,7 @@ pub extern "C" fn js_typed_array_to_sorted_with_comparator(
     }
     unsafe {
         let kind = crate::typedarray::element_kind(ta);
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
             // Copy the raw lanes out FIRST (owned buffer), sort with lazy
             // per-compare boxing (no unrooted BigInt boxes parked across
@@ -352,6 +350,7 @@ pub extern "C" fn js_typed_array_with(
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_raw_const_ptr(ta);
     let value = scope.root_nanbox_f64(value);
+    let len = unsafe { crate::buffer::store::validated_length(ta as usize) };
     // 23.2.3.36 step 6: ToIntegerOrInfinity( index ) before the value's
     // coercion (an object operand runs its `valueOf`); both stay rooted.
     let (index, ta) = source.across_const::<TypedArrayHeader, _>(|| {
@@ -367,7 +366,7 @@ pub extern "C" fn js_typed_array_with(
         // BEFORE the range check: an out-of-range index still calls `valueOf`.
         let replacement =
             scope.root_nanbox_f64(bigint::coerce_for_kind(kind, value.get_nanbox_f64()));
-        let len = source.with_const_ptr(|ta| crate::typedarray::element_length(ta)) as usize;
+        let current = source.with_const_ptr(|ta| crate::typedarray::element_length(ta)) as usize;
         // ECMA ToIntegerOrInfinity: NaN -> 0, reject non-finite / out-of-range
         // with RangeError("Invalid typed array index") (Node parity, #2792).
         let rel = if index.is_nan() { 0.0 } else { index };
@@ -375,7 +374,7 @@ pub extern "C" fn js_typed_array_with(
             throw_range_error(b"Invalid typed array index");
         }
         let resolved = if rel < 0.0 { rel + len as f64 } else { rel };
-        if resolved < 0.0 || resolved >= len as f64 {
+        if resolved < 0.0 || resolved >= current as f64 {
             throw_range_error(b"Invalid typed array index");
         }
         let idx = resolved as i64;
@@ -436,7 +435,7 @@ pub(crate) fn typed_array_find_last_this(
     let this_arg = scope.root_nanbox_f64(this_arg);
     let candidate = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
         // fixed closure (see closure/dispatch/direct.rs), and this loop calls
         // exactly one.
@@ -499,7 +498,7 @@ pub(crate) fn typed_array_find_last_index_this(
     let this_arg = scope.root_nanbox_f64(this_arg);
     let candidate = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
         // fixed closure (see closure/dispatch/direct.rs), and this loop calls
         // exactly one.

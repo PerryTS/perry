@@ -321,11 +321,6 @@ static KEEP_JS_TYPED_ARRAY_INDEX_GET_DYNAMIC: extern "C" fn(*const TypedArrayHea
 /// `ta.at(i)` with negative-index support.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_at(ta: *const TypedArrayHeader, index: f64) -> f64 {
-    // 23.2.3.1 step 4: ToIntegerOrInfinity( index ) (an object operand runs its
-    // `valueOf`) with the receiver rooted; one tag test for a plain number.
-    let (index, ta) =
-        crate::array::index_operand_across(ta as *const crate::array::ArrayHeader, index);
-    let ta = ta as *const TypedArrayHeader;
     let ta = clean_ta_ptr(ta);
     if ta.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -336,12 +331,20 @@ pub extern "C" fn js_typed_array_at(ta: *const TypedArrayHeader, index: f64) -> 
                 crate::native_arena::native_view_from_typed_array(ta),
             );
         }
-        let len = crate::typedarray::element_length(ta) as i64;
+        let len = crate::buffer::store::validated_length(ta as usize) as i64;
+        // Only a coercion that can run JS can invalidate the original bound.
+        let (index, current) = if crate::value::JSValue::from_bits(index.to_bits()).is_number() {
+            (index, len)
+        } else {
+            let (index, _) =
+                crate::array::index_operand_across(ta as *const crate::array::ArrayHeader, index);
+            (index, crate::typedarray::element_length(ta) as i64)
+        };
         let mut idx = index as i64;
         if idx < 0 {
             idx += len;
         }
-        if idx < 0 || idx >= len {
+        if idx < 0 || idx >= len.min(current) {
             return f64::from_bits(crate::value::TAG_UNDEFINED);
         }
         load_at(ta, idx as usize)
@@ -513,7 +516,7 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
             bigint::throw_bigint_number_mix();
         }
         let src = addr as *const crate::buffer::BufferHeader;
-        let len = crate::typedarray::element_length(src) as usize;
+        let len = crate::buffer::store::validated_length(src as usize);
         let mut out = Vec::with_capacity(len);
         for i in 0..len {
             out.push(crate::buffer::js_buffer_get(src, i as i32) as f64);
@@ -726,21 +729,24 @@ pub extern "C" fn js_typed_array_set_from(
     };
     unsafe {
         let kind = crate::typedarray::element_kind(ta);
+        if offset < 0.0 {
+            throw_range_error(b"offset is out of bounds");
+        }
+        let target_len = crate::buffer::store::validated_length(ta as usize) as f64;
         let source = match classify_set_source(source_root.get_nanbox_f64(), kind) {
             Some(s) => s,
             None => throw_type_error(b"Cannot convert undefined or null to object"),
         };
-        let target_len = crate::typedarray::element_length(ta) as f64;
         let src_len = match &source {
             SetSource::Buffered(v) => v.len(),
             SetSource::CodeUnits(v) => v.len(),
-            SetSource::TypedArray(src) => crate::typedarray::element_length(*src) as usize,
+            SetSource::TypedArray(src) => crate::buffer::store::validated_length(*src as usize),
             SetSource::Array(_, n) | SetSource::ArrayLike(_, n) => *n,
             SetSource::Empty => 0,
         };
         // Range validation precedes any element write (RangeError). ±Inf offsets
         // are handled naturally by the f64 comparison.
-        if offset < 0.0 || offset + src_len as f64 > target_len {
+        if offset + src_len as f64 > target_len {
             throw_range_error(b"offset is out of bounds");
         }
         let base = offset as usize;
@@ -817,7 +823,7 @@ pub extern "C" fn js_typed_array_copy_within(
         return ta;
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as i64;
+        let len = crate::buffer::store::validated_length(ta as usize) as i64;
         let rel = |v: f64| -> i64 {
             let n = jsvalue_to_f64(v);
             if n.is_nan() {
@@ -846,7 +852,8 @@ pub extern "C" fn js_typed_array_copy_within(
         if count <= 0 {
             return ta;
         }
-        let count = count as usize;
+        let current = crate::buffer::store::validated_length(ta as usize) as i64;
+        let count = count.min(current - from).min(current - to).max(0) as usize;
         let from = from as usize;
         let to = to as usize;
         // Buffer the source block first (overlap-safe).
