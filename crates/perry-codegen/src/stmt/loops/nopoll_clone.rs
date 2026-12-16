@@ -507,7 +507,7 @@ fn raw_labels(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn successors(block: &crate::block::LlBlock) -> Vec<String> {
+pub(super) fn successors(block: &crate::block::LlBlock) -> Vec<String> {
     match block.insts().last() {
         Some(LlInst::Br { label, .. }) => vec![label.clone()],
         Some(LlInst::CondBr { t, f, .. }) => vec![t.clone(), f.clone()],
