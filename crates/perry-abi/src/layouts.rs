@@ -841,6 +841,13 @@ pub struct PerryStaticBandV1 {
     /// `facts` (behind the seeds' words, as the runtime would re-enter them);
     /// 0 when it left them to the runtime.
     pub builtins: u32,
+    /// R-KEYED-BUILTINS: the band node ids of the function family records'
+    /// key lists `[length, name]` and `[length, name, prototype]` (attributed
+    /// nodes past the descriptor rows' nodes), when `facts` buckets the
+    /// family records under their KEYED facts on those nodes
+    /// ([`crate::builtin_records::builtin_keyed_facts`]); `[0, 0]` when it
+    /// buckets them keyless and the runtime re-keys them.
+    pub family_nodes: [u32; 2],
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
@@ -993,6 +1000,7 @@ impl PerryStaticBandV1 {
         desc_rows: core::ptr::null(),
         complete: 0,
         builtins: 0,
+        family_nodes: [0, 0],
     };
 
     /// # Safety

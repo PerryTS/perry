@@ -1165,6 +1165,7 @@ fn band_for(
         desc_rows: std::ptr::null(),
         complete: 0,
         builtins: 0,
+        family_nodes: [0, 0],
     }))
 }
 

@@ -620,6 +620,8 @@ pub extern "C" fn js_shape_run_static_seed() {
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
     let walk_skipped;
+    // R-KEYED-BUILTINS: the band this agent adopted, if any.
+    let adopted_band;
     {
         // SEEDLINK S3 order (GC review): trace and evacuation decode an
         // object's slots from its record, so no collection runs in this agent
@@ -641,6 +643,7 @@ pub extern "C" fn js_shape_run_static_seed() {
         // (birth copies them from the image), so they go in before any other
         // list.
         let adopted = install_image_seeds(program, band);
+        adopted_band = band.filter(|_| adopted);
         #[cfg(debug_assertions)]
         STATIC_RECORDS_BORN.with(|born| born.set(true));
         // R-STATIC-BAND S3 (R-DESC-ROW): the adopted band's descriptor rows
@@ -657,7 +660,9 @@ pub extern "C" fn js_shape_run_static_seed() {
     }
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
-    crate::state::state().shapes.key_function_families();
+    crate::state::state()
+        .shapes
+        .key_function_families(adopted_band);
     run_startup_walk(program, walk_skipped);
     crate::object::layout_probe::report_row_colours_verified();
 }
