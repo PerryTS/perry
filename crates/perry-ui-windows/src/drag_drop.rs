@@ -461,12 +461,12 @@ mod imp {
     // Drop target registration.
     // -----------------------------------------------------------------------
 
-    pub(super) fn register_drop_target(hwnd: HWND, widget: i64) {
+    pub(super) fn register_drop_target(hwnd: HWND, widget: i64) -> bool {
         ensure_ole_initialized();
         let target: IDropTarget = PerryDropTarget { widget }.into();
         unsafe {
             // It keeps its own reference to the target.
-            let _ = RegisterDragDrop(hwnd, &target);
+            RegisterDragDrop(hwnd, &target).is_ok()
         }
     }
 }
@@ -475,8 +475,9 @@ perry_ui::export_drag_drop!(crate::drag_drop);
 
 pub fn on_drop(widget: i64, callback: f64) {
     if let Some(hwnd) = crate::widgets::get_hwnd(widget) {
-        if drag_drop::accept(widget, callback) {
-            imp::register_drop_target(hwnd, widget);
+        if drag_drop::accept(widget, callback) && !imp::register_drop_target(hwnd, widget) {
+            // Another call can try again.
+            drag_drop::refuse(widget);
         }
     }
 }

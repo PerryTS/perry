@@ -19,6 +19,7 @@
 //! NOTE: compile-checked for `aarch64-apple-ios` but not behaviorally verified
 //! (drag gestures require a device/simulator session).
 
+use crate::callbacks::action::when_gone;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, define_class, msg_send, AnyThread};
@@ -132,7 +133,7 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
         unsafe { finish(&a_text) };
     });
     let _: *mut AnyObject =
-        msg_send![session, loadObjectsOfClass: class!(NSString), completionHandler: &*block_text];
+        msg_send![session, loadObjectsOfClass: class!(NSString), completion: &*block_text];
 
     // urls (classified into file paths vs web urls)
     let a_url = accum.clone();
@@ -163,7 +164,7 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
         unsafe { finish(&a_url) };
     });
     let _: *mut AnyObject =
-        msg_send![session, loadObjectsOfClass: class!(NSURL), completionHandler: &*block_url];
+        msg_send![session, loadObjectsOfClass: class!(NSURL), completion: &*block_url];
 }
 
 // --- drag delegate -----------------------------------------------------------
@@ -245,11 +246,17 @@ fn view_ptr(handle: i64) -> Option<*mut AnyObject> {
 
 perry_ui::export_drag_drop!(crate::input::drag_drop);
 
+/// The registry knows a view by its address, which a later view can get.
+fn release_with(view: *mut AnyObject) {
+    when_gone(unsafe { &*view }, move || drag_drop::release(view as i64));
+}
+
 pub fn on_drop(widget: i64, callback: f64) {
     let Some(view) = view_ptr(widget) else { return };
     if !drag_drop::accept(view as i64, callback) {
         return;
     }
+    release_with(view);
     let delegate = DROP_DELEGATE
         .with_borrow_mut(|delegate| delegate.get_or_insert_with(PerryDropDelegate::new).clone());
     unsafe {
@@ -266,6 +273,7 @@ pub fn offer(widget: i64, offer: Offer, provider: f64) {
     if !drag_drop::offer(view as i64, offer, provider) {
         return;
     }
+    release_with(view);
     let delegate = DRAG_DELEGATE
         .with_borrow_mut(|delegate| delegate.get_or_insert_with(PerryDragDelegate::new).clone());
     unsafe {

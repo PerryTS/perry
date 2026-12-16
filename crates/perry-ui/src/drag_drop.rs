@@ -89,8 +89,14 @@ pub fn offer(widget: i64, offer: Offer, provider: f64) -> bool {
 
 /// Forget a widget that goes away, whose number the system can give to a new one.
 pub fn release(widget: i64) {
-    DROPS.with_borrow_mut(|drops| drops.remove(&widget));
-    OFFERS.with_borrow_mut(|offers| offers.remove(&widget));
+    refuse(widget);
+    let _ = OFFERS.try_with(|offers| offers.borrow_mut().remove(&widget));
+}
+
+/// Forget what gets the drops of a widget, so that the next `accept` starts again.
+pub fn refuse(widget: i64) {
+    // A view can go away with its thread, after this table.
+    let _ = DROPS.try_with(|drops| drops.borrow_mut().remove(&widget));
 }
 
 pub fn is_source(widget: i64) -> bool {

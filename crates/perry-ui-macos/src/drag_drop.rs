@@ -29,6 +29,7 @@ use objc2_app_kit::NSView;
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSString};
 use perry_ui::drag_drop::{self, Dragged, Dropped, Offer};
+use perry_ui_apple::callbacks::action::when_gone;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -292,9 +293,16 @@ fn view_ptr(handle: i64) -> Option<*mut AnyObject> {
     Some(Retained::as_ptr(&view) as *mut AnyObject)
 }
 
+/// The registry knows a view by its address, which a later view can get.
+fn release_with(view: *mut AnyObject) {
+    when_gone(unsafe { &*view }, move || drag_drop::release(view as i64));
+}
+
 pub fn on_drop(widget: i64, callback: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
-    drag_drop::accept(ptr as i64, callback);
+    if drag_drop::accept(ptr as i64, callback) {
+        release_with(ptr);
+    }
     unsafe {
         ensure_swizzled(ptr);
         let view: &NSView = &*(ptr as *const NSView);
@@ -309,6 +317,8 @@ pub fn on_drop(widget: i64, callback: f64) {
 
 pub fn offer(widget: i64, offer: Offer, provider: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
-    drag_drop::offer(ptr as i64, offer, provider);
+    if drag_drop::offer(ptr as i64, offer, provider) {
+        release_with(ptr);
+    }
     unsafe { ensure_swizzled(ptr) };
 }
