@@ -8,10 +8,12 @@ pub mod attributed_text;
 pub mod canvas;
 #[cfg(not(target_os = "tvos"))]
 pub mod chart;
+pub mod click;
 #[cfg(not(target_os = "tvos"))]
 pub mod date;
 mod exports;
 mod font;
+pub mod gradient;
 pub mod graphics;
 pub mod host_view;
 pub mod layer;
@@ -27,6 +29,7 @@ pub mod rich_text;
 pub mod size;
 pub mod text;
 pub mod toast;
+pub mod view;
 #[cfg(not(target_os = "tvos"))]
 pub mod webview;
 

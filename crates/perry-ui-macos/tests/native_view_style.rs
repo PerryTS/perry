@@ -6,8 +6,8 @@ fn main() {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{NSApplication, NSTextField};
-    use objc2_core_foundation::CGSize;
-    use objc2_foundation::{MainThreadMarker, NSRange, NSString};
+    use objc2_core_foundation::{CGPoint, CGSize};
+    use objc2_foundation::{MainThreadMarker, NSArray, NSRange, NSString};
     use perry_runtime as _; // links the runtime symbols
     use perry_ui_macos::widgets::{self, attributed_text};
 
@@ -84,6 +84,42 @@ fn main() {
         assert_eq!((width, radius, opacity), (3.0, 5.0, 0.5));
         assert_eq!(offset, CGSize::new(1.0, 2.0));
     }
+
+    // A stack is not flipped and a label is, so the top is at the other end of the unit square.
+    for (widget, top) in [(widgets::vstack::create(0.0), 1.0), (label, 0.0)] {
+        widgets::set_background_gradient(widget, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+        widgets::set_background_gradient(widget, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0);
+        let view = widgets::get_widget(widget).unwrap();
+        unsafe {
+            let layer: Retained<AnyObject> = msg_send![&*view, layer];
+            let sublayers: Retained<NSArray<AnyObject>> = msg_send![&*layer, sublayers];
+            let gradients = sublayers
+                .iter()
+                .filter(|layer| msg_send![&**layer, isKindOfClass: objc2::class!(CAGradientLayer)]);
+            let gradients: Vec<_> = gradients.collect();
+            assert_eq!(gradients.len(), 1, "a gradient replaces the one before");
+            let start: CGPoint = msg_send![&*gradients[0], startPoint];
+            let end: CGPoint = msg_send![&*gradients[0], endPoint];
+            assert_eq!((start.y, end.y), (top, 1.0 - top), "it starts at the top");
+        }
+    }
+
+    let toggle = widgets::toggle::create(string("on"), 0.0);
+    let row = widgets::get_widget(toggle).unwrap();
+    let is_on = |view: &AnyObject| -> bool { unsafe { msg_send![view, isEnabled] } };
+    let switch = row.subviews().lastObject().unwrap();
+    widgets::set_enabled(toggle, false);
+    assert!(!is_on(&switch), "the state goes on the switch");
+    widgets::set_enabled(toggle, true);
+    assert!(is_on(&switch));
+    let area = widgets::textarea::create(string(""), 0.0);
+    widgets::set_enabled(area, false);
+    let scroll = widgets::get_widget(area).unwrap();
+    let text: Retained<AnyObject> = unsafe { msg_send![&*scroll, documentView] };
+    let editable: bool = unsafe { msg_send![&*text, isEditable] };
+    assert!(!editable, "a text area that is not enabled takes no text");
+    widgets::set_enabled(widgets::vstack::create(0.0), false);
+
     println!("native_view_style: PASS");
 }
 
