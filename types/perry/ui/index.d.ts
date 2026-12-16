@@ -1184,14 +1184,10 @@ export function pdfViewGetCurrentPage(widget: Widget): number;
 export function pdfViewSetScale(widget: Widget, scale: number): void;
 
 // ---------------------------------------------------------------------------
-// Rich text editor (issue #478, v1) — NSTextView with NSAttributedString
-// storage. Plain-text + HTML round-trip cover persistence; bold/italic/
-// underline cover inline formatting via NSResponder actions. Markdown
-// round-trip, block formatting (headings/lists/blockquotes/code blocks),
-// configurable toolbar, paste handling are #478 follow-ups.
-// macOS: native NSTextView. iOS / tvOS / visionOS / watchOS / Android /
-// Windows / GTK4 stub the FFI today.
-// `setHtml` returns 1 on success, 0 on failure (e.g. malformed HTML).
+// Rich text editor (issue #478). Plain text and HTML cover persistence; bold, italic and
+// underline act on the selection. On Windows and GTK4 the HTML carries only the text and its
+// lines, not the styles.
+// `setHtml` returns 1 on success and 0 on failure.
 // ---------------------------------------------------------------------------
 
 export function RichTextEditor(

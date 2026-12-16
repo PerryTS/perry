@@ -490,10 +490,9 @@ if (pdfViewLoadFile(pdf, "/tmp/report.pdf")) {
 
 ### RichTextEditor (issue #478)
 
-`NSTextView` with `NSAttributedString` storage on macOS. Plain-text and
-HTML round-trip cover persistence; `richTextToggleBold` /
-`ToggleItalic` / `ToggleUnderline` cover inline formatting via
-`NSResponder` actions.
+Plain text and HTML cover persistence; `richTextToggleBold` /
+`ToggleItalic` / `ToggleUnderline` format the selection. On Windows and Linux
+the HTML carries only the text and its lines, not the styles.
 
 ```typescript,no-test
 import {

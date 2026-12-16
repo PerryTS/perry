@@ -22,6 +22,7 @@ pub mod menu;
 pub mod navigation;
 pub mod pointer;
 pub mod reactive;
+pub mod rich_text;
 pub mod screenshot;
 pub mod scroll_view;
 pub mod slots;
