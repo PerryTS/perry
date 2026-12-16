@@ -2,17 +2,41 @@
 //! linking, while code and LSDA addresses are still relocations. Section
 //! contents shrink in their original slots so archive member offsets, the
 //! symbol index and unrelated sections never move.
+//!
+//! A dropped FDE the walk needs is a root the collector never visits, so a
+//! record changes only on evidence: every relocation in the function sits on
+//! an operand the decoder found, and the new record, read back, gives the
+//! original rules at every call. Otherwise the original record stays.
 mod rows;
 
 use gimli::{BaseAddresses, CieOrFde, EhFrame, Format, UnwindContext, UnwindSection};
 use object::{
     elf, pod, read::elf::ElfFile64, LittleEndian as Le, Object, ObjectSection, ObjectSymbol,
-    SymbolIndex,
+    SectionKind, SymbolIndex, SymbolKind,
 };
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
 type File<'a> = ElfFile64<'a, Le>;
 type Rela = elf::Rela64<Le>;
+
+/// Functions that kept their original record, by the evidence that failed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// A relocation is not on an operand of a decoded instruction, or a
+    /// reference to code is not on a branch or an address computation.
+    pub relocation: usize,
+    /// The new record read back differently from the original.
+    pub readback: usize,
+}
+
+/// Whether objects for `target` may be compacted: only where the collector
+/// aborts on a frame without an FDE (`gc/roots/stack_maps_frame_walk.rs`,
+/// x86-64 glibc Linux). Elsewhere the system unwinder ends the walk there
+/// without a word.
+pub fn applies_to(target: &str) -> bool {
+    target.starts_with("x86_64-") && target.ends_with("-linux-gnu")
+}
 
 struct Patch {
     start: usize,
@@ -42,7 +66,56 @@ impl Patch {
     }
 }
 
-fn function<'a>(file: &File<'a>, pc: &Rela, len: u64) -> Option<&'a [u8]> {
+/// The relocations of every section in ascending order (gas writes some out
+/// of order), by section index. `None`: not one RELA table, so nothing can be
+/// said about its code.
+type Relocations<'a> = HashMap<usize, Option<Cow<'a, [Rela]>>>;
+
+fn relocations<'a>(file: &File<'a>) -> Relocations<'a> {
+    let mut out = Relocations::new();
+    for section in file.sections() {
+        let hdr = section.elf_section_header();
+        let kind = hdr.sh_type.get(Le);
+        if !matches!(kind, elf::SHT_RELA | elf::SHT_REL | elf::SHT_CREL) {
+            continue;
+        }
+        let table = || {
+            let raw = section.data().ok()?;
+            let (relocs, rest) =
+                pod::slice_from_bytes::<Rela>(raw, raw.len() / size_of::<Rela>()).ok()?;
+            if kind != elf::SHT_RELA
+                || hdr.sh_entsize.get(Le) as usize != size_of::<Rela>()
+                || !rest.is_empty()
+            {
+                return None;
+            }
+            let mut relocs = Cow::Borrowed(relocs);
+            if !relocs.is_sorted_by_key(|r| r.r_offset.get(Le)) {
+                relocs.to_mut().sort_by_key(|r| r.r_offset.get(Le));
+            }
+            Some(relocs)
+        };
+        out.entry(hdr.sh_info.get(Le) as usize)
+            .and_modify(|seen| *seen = None)
+            .or_insert_with(table);
+    }
+    out
+}
+
+/// The code an FDE describes and the relocations inside it.
+struct Function<'a, 'r> {
+    code: &'a [u8],
+    start: u64,
+    relocs: &'r [Rela],
+}
+
+fn function<'a, 'r>(
+    file: &File<'a>,
+    relocs: &'r Relocations<'a>,
+    pc: &Rela,
+    len: u64,
+    kept: &mut Kept,
+) -> Option<Function<'a, 'r>> {
     if pc.r_type(Le, false) != elf::R_X86_64_PC32 {
         return None;
     }
@@ -50,14 +123,65 @@ fn function<'a>(file: &File<'a>, pc: &Rela, len: u64) -> Option<&'a [u8]> {
         .symbol_by_index(SymbolIndex(pc.r_sym(Le, false) as usize))
         .ok()?;
     let section = file.section_by_index(symbol.section_index()?).ok()?;
-    if section.kind() != object::SectionKind::Text {
+    if section.kind() != SectionKind::Text {
         return None;
     }
     let start = symbol.address().checked_add_signed(pc.r_addend.get(Le))?;
-    section.data_range(start, len).ok()?
+    let relocs = match relocs.get(&section.index().0) {
+        Some(Some(table)) => table,
+        Some(None) => {
+            kept.relocation += 1;
+            return None;
+        }
+        None => &[][..],
+    };
+    let from = relocs.partition_point(|r| r.r_offset.get(Le) < start);
+    let to = relocs.partition_point(|r| r.r_offset.get(Le) < start + len);
+    Some(Function {
+        code: section.data_range(start, len).ok()??,
+        start,
+        relocs: &relocs[from..to],
+    })
 }
 
-fn rewrite(file: &File<'_>) -> Option<[Patch; 2]> {
+/// What a relocation in code says about the instruction it patches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    /// Nothing is patched.
+    Nothing,
+    /// Through the PLT: the operand of a call or jump.
+    Branch,
+    /// PC-relative to code: a call, a jump or the function's address.
+    Code,
+    /// Any operand.
+    Any,
+}
+
+fn target(file: &File<'_>, r: &Rela) -> Target {
+    match r.r_type(Le, false) {
+        elf::R_X86_64_NONE => Target::Nothing,
+        elf::R_X86_64_PLT32 => Target::Branch,
+        elf::R_X86_64_PC32 => {
+            let code = file
+                .symbol_by_index(SymbolIndex(r.r_sym(Le, false) as usize))
+                .is_ok_and(|symbol| {
+                    symbol.kind() == SymbolKind::Text
+                        || symbol
+                            .section_index()
+                            .and_then(|i| file.section_by_index(i).ok())
+                            .is_some_and(|s| s.kind() == SectionKind::Text)
+                });
+            if code {
+                Target::Code
+            } else {
+                Target::Any
+            }
+        }
+        _ => Target::Any,
+    }
+}
+
+fn rewrite(file: &File<'_>, kept: &mut Kept) -> Option<[Patch; 2]> {
     let frame = file.section_by_name(".eh_frame")?;
     let rela = file.section_by_name(".rela.eh_frame")?;
     let hdr = rela.elf_section_header();
@@ -82,6 +206,7 @@ fn rewrite(file: &File<'_>) -> Option<[Patch; 2]> {
     let bases = BaseAddresses::default().set_eh_frame(0);
     let mut entries = eh.entries(&bases);
     let mut ctx = UnwindContext::new();
+    let code_relocs = relocations(file);
     let mut cies = BTreeMap::new();
     let mut out = Vec::with_capacity(bytes.len());
     let mut moved = Vec::with_capacity(relocs.len());
@@ -116,8 +241,7 @@ fn rewrite(file: &File<'_>) -> Option<[Patch; 2]> {
                 // Relocations in the instruction stream would need separate
                 // translation. LLVM emits only the PC and optional LSDA.
                 let header = 17 + usize::from(*record.get(16)?);
-                let mut program = None;
-                if fde.cie().fde_address_encoding()
+                let calls = if fde.cie().fde_address_encoding()
                     == Some(gimli::DW_EH_PE_pcrel | gimli::DW_EH_PE_sdata4)
                     && record[16] < 128
                     && header <= record.len()
@@ -126,23 +250,57 @@ fn rewrite(file: &File<'_>) -> Option<[Patch; 2]> {
                     && here
                         .iter()
                         .all(|r| r.r_offset.get(Le) < (start + header) as u64)
-                    && let Some(code) = function(file, pc, fde.len())
+                    && let Some(body) = function(file, &code_relocs, pc, fde.len(), kept)
                 {
-                    program = rows::program(code, &fde, &eh, &bases, &mut ctx);
-                }
-                match program {
-                    Some(rows::Program::Leaf) => continue,
-                    Some(rows::Program::Calls(ops)) if header + ops.len() <= record.len() => {
+                    let patched = body
+                        .relocs
+                        .iter()
+                        .map(|r| (r.r_offset.get(Le) - body.start, target(file, r)));
+                    rows::calls(body.code, patched, &mut kept.relocation)
+                } else {
+                    None
+                };
+                let delta = u32::try_from(dst + 4 - cie).ok()?.to_le_bytes();
+                let mut done = false;
+                if let Some(calls) = calls
+                    && let Some(initial) = rows::State::initial(&fde, &eh, &bases)
+                {
+                    if calls.is_empty() {
+                        if fde.lsda().is_none() {
+                            continue;
+                        }
+                    } else if let Some(runs) = rows::sample(&fde, &eh, &bases, &mut ctx, &calls)
+                        && let Some(ops) = rows::program(initial, &runs, &calls)
+                        && header + ops.len() <= record.len()
+                    {
                         out.extend(&record[..header]);
                         out.extend(ops);
                         out.resize(out.len().next_multiple_of(4), gimli::DW_CFA_nop.0);
                         let len = (out.len() - dst - 4) as u32;
                         out[dst..dst + 4].copy_from_slice(&len.to_le_bytes());
+                        out[dst + 4..dst + 8].copy_from_slice(&delta);
+                        // Read the bytes just written as an unwinder would.
+                        let mut new = EhFrame::new(&out, gimli::LittleEndian);
+                        new.set_address_size(8);
+                        done = new
+                            .fde_from_offset(&bases, dst.into(), EhFrame::cie_from_offset)
+                            .is_ok_and(|f| {
+                                f.entry_len() == len as usize
+                                    && f.len() == fde.len()
+                                    && f.lsda().is_some() == fde.lsda().is_some()
+                                    && rows::sample(&f, &new, &bases, &mut ctx, &calls)
+                                        .is_some_and(|read| read == runs)
+                            });
+                        if !done {
+                            kept.readback += 1;
+                            out.truncate(dst);
+                        }
                     }
-                    _ => out.extend(record),
                 }
-                let delta = u32::try_from(dst + 4 - cie).ok()?;
-                out[dst + 4..dst + 8].copy_from_slice(&delta.to_le_bytes());
+                if !done {
+                    out.extend(record);
+                    out[dst + 4..dst + 8].copy_from_slice(&delta);
+                }
             }
         }
         for mut r in here.iter().copied() {
@@ -166,6 +324,11 @@ fn rewrite(file: &File<'_>) -> Option<[Patch; 2]> {
 
 /// Return whether this object changed. Unsupported formats stay byte-identical.
 pub fn compact_object(obj: &mut [u8]) -> bool {
+    compact_counted(obj, &mut Kept::default())
+}
+
+/// [`compact_object`], counting the functions whose evidence failed.
+pub fn compact_counted(obj: &mut [u8], kept: &mut Kept) -> bool {
     let Ok(file) = File::parse(&*obj) else {
         return false;
     };
@@ -174,7 +337,7 @@ pub fn compact_object(obj: &mut [u8]) -> bool {
     {
         return false;
     }
-    let Some(patches) = rewrite(&file) else {
+    let Some(patches) = rewrite(&file, kept) else {
         return false;
     };
     for patch in patches {
@@ -189,6 +352,18 @@ pub fn compact_object(obj: &mut [u8]) -> bool {
 pub fn compact_archives(dir: &std::path::Path) -> anyhow::Result<()> {
     use object::read::archive::ArchiveFile;
     use std::{fs, io::Write};
+    // `<target-dir>/<triple>/<profile>` for a cross build, else the host's.
+    let triple = dir.parent().and_then(|d| d.file_name()?.to_str());
+    if !match triple.filter(|t| t.starts_with("x86_64-")) {
+        Some(triple) => applies_to(triple),
+        None => cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        )),
+    } {
+        return Ok(());
+    }
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -209,11 +384,12 @@ pub fn compact_archives(dir: &std::path::Path) -> anyhow::Result<()> {
             .map(|m| m.map(|m| m.file_range()))
             .collect::<Result<Vec<_>, _>>()?;
         let mut changed = 0;
+        let mut kept = Kept::default();
         for (off, len) in ranges {
             let member = bytes
                 .get_mut(off as usize..(off + len) as usize)
                 .ok_or_else(|| anyhow::anyhow!("invalid member range in {name}"))?;
-            if compact_object(member) {
+            if compact_counted(member, &mut kept) {
                 changed += 1;
             }
         }
@@ -223,7 +399,11 @@ pub fn compact_archives(dir: &std::path::Path) -> anyhow::Result<()> {
             tmp.as_file()
                 .set_permissions(entry.metadata()?.permissions())?;
             tmp.persist(entry.path())?;
-            eprintln!("[callsite-cfi] {name}: {changed} objects");
+            eprintln!(
+                "[callsite-cfi] {name}: {changed} objects; original FDE kept for {} functions \
+                 with an unexplained relocation, {} that read back differently",
+                kept.relocation, kept.readback
+            );
         }
     }
     Ok(())
