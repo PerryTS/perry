@@ -541,6 +541,30 @@ impl Model {
         })
     }
 
+    /// Node `n` holds no value at all: no token, no primitive kind, and no
+    /// marker left out of it (`dropped`, which keeps its marker or ⊤). The
+    /// code that reads it never runs in the solved program: a copy of a
+    /// site with such a receiver (a summary instance never called, the
+    /// original body of a function the transform inlined at every call)
+    /// constrains nothing about the site's other copies. A site is a dead
+    /// site only when every copy holds nothing (`dead_copies_dropped`).
+    #[inline]
+    pub(crate) fn holds_nothing(&self, n: NodeId) -> bool {
+        let node = &self.nodes[n as usize];
+        node.pts.is_empty() && node.prim == 0 && !node.dropped()
+    }
+
+    /// The receiver copies of one site (every HIR copy sharing its source
+    /// offset, every summary instance's copy) that may run: those holding
+    /// something. When none does, the site is dead and every copy is kept,
+    /// so the per-copy test still refuses it (`receiver:empty`).
+    pub(crate) fn dead_copies_dropped(&self, copies: Vec<NodeId>) -> Vec<NodeId> {
+        if copies.iter().all(|&n| self.holds_nothing(n)) {
+            return copies;
+        }
+        copies.into_iter().filter(|&n| !self.holds_nothing(n)).collect()
+    }
+
     /// A parameter marker or an argument marker (DECISIONS 44).
     #[inline]
     pub(crate) fn is_marker(&self, t: Tok) -> bool {

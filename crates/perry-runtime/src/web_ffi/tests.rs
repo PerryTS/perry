@@ -178,20 +178,66 @@ fn a_throw_reports_an_error_by_class_and_any_other_value_as_itself() {
     perry_web_ffi_release(thrown);
 }
 
-/// The page's imports, which only a wasm link has.
+/// A page whose object 1 is a promise and which records what it is told to release.
 pub mod page {
-    use crate::web_ffi::Settled;
+    use crate::web_ffi::{hold, Settled};
+    use std::cell::RefCell;
 
-    pub unsafe fn perry_page_string(_: u64) -> u64 {
-        unreachable!()
+    crate::perry_thread_local! {
+        pub static RELEASED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
-    pub unsafe fn perry_page_json(_: u64, _: *const u8, _: usize) -> i32 {
-        unreachable!()
+
+    pub unsafe fn perry_page_string(page: u32) -> u64 {
+        super::boxed(&format!("the page object number {page}")).to_bits()
     }
-    pub unsafe fn perry_page_await(_: u64, _: u32) -> i32 {
-        unreachable!()
+    pub unsafe fn perry_page_json(page: u32) -> i32 {
+        if page == 1 {
+            return -1;
+        }
+        hold(format!(r#"{{"page":{page}}}"#).as_bytes()) as u32 as i32
+    }
+    pub unsafe fn perry_page_thenable(page: u32) -> i32 {
+        (page == 1) as i32
+    }
+    pub unsafe fn perry_page_await(_: u32, _: u32) {}
+    pub unsafe fn perry_page_release(page: u32) {
+        RELEASED.with(|released| released.borrow_mut().push(page));
     }
     pub unsafe fn perry_page_settled(_: *mut Settled) -> i32 {
-        unreachable!()
+        0
     }
+}
+
+#[test]
+fn a_page_object_is_released_once_the_program_drops_it() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let scope = RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let kept = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    for _ in 2..MIN_SWEEP {
+        perry_web_ffi_page_new();
+    }
+    gc::js_gc_collect();
+
+    // The next object makes the table due for a sweep.
+    let last = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let mut released = page::RELEASED.with(|released| released.borrow().clone());
+    released.sort_unstable();
+    assert_eq!(released, (3..=MIN_SWEEP as u32).collect::<Vec<_>>());
+    assert_eq!(perry_web_ffi_page_object(3), value::TAG_UNDEFINED);
+    assert_eq!(perry_web_ffi_page_object(2), kept.get_nanbox_u64());
+    assert_eq!(
+        perry_web_ffi_page_id(last.get_nanbox_u64()),
+        MIN_SWEEP as u32 + 1
+    );
+    assert_eq!(perry_web_ffi_page_id(boxed("text").to_bits()), 0);
+
+    let json = |bits: u64| unsafe { perry_web_ffi_text(bits) };
+    assert_eq!(held(json(kept.get_nanbox_u64())), r#"{"page":2}"#);
+    assert_eq!(json(promise.get_nanbox_u64()), 0);
+    let text = value::js_jsvalue_to_string(kept.get_nanbox_f64());
+    assert_eq!(string::string_as_str(text), "the page object number 2");
 }

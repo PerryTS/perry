@@ -7,9 +7,14 @@
 //! [`MARK`] then `<id>,<length>`, and the host makes a JavaScript function of it that
 //! calls [`perry_web_ffi_call`]. The id roots the closure until the host releases it.
 //! A program string that starts with [`MARK`] gains one more, which the host removes.
+//!
+//! An object of the page is an ordinary object here ([`PAGE_OBJECT`]) whose payload is
+//! the id the host keeps it under. Its prototype asks the page for its text, its JSON
+//! and its `then`. [`sweep`] tells the host which ids the collector has freed.
 
 use crate::closure::{ClosureHeader, JsThis};
 use crate::gc::{self, RuntimeHandleScope};
+use crate::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 use crate::promise::{js_promise_new, js_promise_reject, js_promise_resolve, Promise};
 use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, SHORT_STRING_MAX_LEN};
 use std::cell::{Cell, RefCell};
@@ -36,12 +41,26 @@ struct Functions {
     frames: Vec<Vec<f64>>,
 }
 
+#[derive(Default)]
+struct Pages {
+    /// The `WeakRef` of each page object the program was given, by id.
+    live: HashMap<u32, f64>,
+    last_id: u32,
+    /// The size of `live` that runs the next [`sweep`].
+    sweep_at: usize,
+}
+
+/// What one page object is taken to cost the page, so holding many drives a collection.
+const PAGE_OBJECT_BYTES: usize = 1024;
+const MIN_SWEEP: usize = 64;
+
 crate::perry_thread_local! {
     static TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The program's promise for each page promise it awaits, by the id the host knows.
     static AWAITED: RefCell<Vec<(u32, f64)>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
     static FUNCTIONS: RefCell<Functions> = RefCell::default();
+    static PAGES: RefCell<Pages> = RefCell::default();
     static STATUS: Cell<i32> = const { Cell::new(0) };
 }
 
@@ -49,9 +68,11 @@ crate::perry_thread_local! {
 #[cfg(not(test))]
 #[link(wasm_import_module = "ffi_page")]
 unsafe extern "C" {
-    fn perry_page_string(value: u64) -> u64;
-    fn perry_page_json(value: u64, indent: *const u8, indent_len: usize) -> i32;
-    fn perry_page_await(value: u64, id: u32) -> i32;
+    fn perry_page_string(page: u32) -> u64;
+    fn perry_page_json(page: u32) -> i32;
+    fn perry_page_thenable(page: u32) -> i32;
+    fn perry_page_await(page: u32, id: u32);
+    fn perry_page_release(page: u32);
     fn perry_page_settled(out: *mut Settled) -> i32;
 }
 
@@ -65,44 +86,162 @@ struct Settled {
 
 const FULFILLED: i32 = -2;
 
-/// Lets the runtime ask the page about its objects. The host calls it before `_start`;
-/// only a program with `declare function` imports links it.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_web_ffi_install() {
-    crate::value::js_set_handle_to_string(page_string);
-    crate::json::page_handle::install(page_json);
-    crate::promise::js_register_foreign_promise_adapter(adopt);
+static PAGE_OBJECT: NativePayloadFamily = NativePayloadFamily {
+    class_id: crate::native_class_ids::PAGE_OBJECT,
+    links_owner: false,
+    name: "PageObject",
+    constructor_export: None,
+    constructor_length: 0,
+    install_prototype: install_page_object,
+};
+
+fn install_page_object(proto: &mut PayloadPrototype) {
+    use crate::codegen_abi::FN_BUILTIN;
+    proto.method(
+        "toString",
+        crate::fn_info!(page_to_string, 0; with_declared(0), with_flags(FN_BUILTIN)),
+        0,
+    );
+    proto.method(
+        "toJSON",
+        crate::fn_info!(page_to_json, 0; with_declared(0), with_flags(FN_BUILTIN)),
+        0,
+    );
+    proto.getter(
+        "then",
+        crate::fn_info!(page_then, 0; with_declared(0), with_flags(FN_BUILTIN)),
+    );
 }
 
-extern "C" fn page_string(value: f64) -> *mut crate::StringHeader {
-    let string = unsafe { perry_page_string(value.to_bits()) };
-    JSValue::from_bits(string).as_string_ptr().cast_mut()
+/// The id the host keeps the page object `value` under.
+fn page_id(value: f64) -> Option<u32> {
+    let id = unsafe { native_payload::payload_mut::<u32>(value, &PAGE_OBJECT) };
+    id.ok().map(|id| *id)
 }
 
-fn page_json(value: f64, indent: &str) -> Option<String> {
-    let length = unsafe { perry_page_json(value.to_bits(), indent.as_ptr(), indent.len()) };
-    (length >= 0).then(|| TEXT.with(|text| String::from_utf8_lossy(&text.borrow()).into_owned()))
+/// [`page_id`] of a receiver.
+fn this_page(this: JsThis) -> u32 {
+    page_id(this.as_f64()).unwrap_or_else(|| {
+        let message = b"the receiver is not an object of the page";
+        let message = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+        crate::exception::throw_core(crate::error::CoreError::type_error(message))
+    })
 }
 
-/// A promise that settles with the page's, or `value` itself when it has no `then`.
-extern "C" fn adopt(value: f64) -> f64 {
-    let id = NEXT_ID.with(Cell::get);
-    if unsafe { perry_page_await(value.to_bits(), id) } == 0 {
-        return value;
+extern "C" fn page_to_string(_: *const ClosureHeader, this: JsThis) -> f64 {
+    f64::from_bits(unsafe { perry_page_string(this_page(this)) })
+}
+
+/// The program's copy of the page's JSON, or `undefined` for a value that has none.
+extern "C" fn page_to_json(_: *const ClosureHeader, this: JsThis) -> f64 {
+    if unsafe { perry_page_json(this_page(this)) } < 0 {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    NEXT_ID.with(|next| next.set(id.wrapping_add(1)));
+    let text = f64::from_bits(perry_web_ffi_string());
+    let text = js_nanbox_get_pointer(text) as *const crate::StringHeader;
+    f64::from_bits(unsafe { crate::json::js_json_parse(text) }.bits())
+}
+
+/// A getter, so `await` takes a page object that is no promise as the value it is.
+extern "C" fn page_then(_: *const ClosureHeader, this: JsThis) -> f64 {
+    if unsafe { perry_page_thenable(this_page(this)) } == 0 {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    let info = crate::fn_info!(page_settle_into, 2);
+    js_nanbox_pointer(crate::closure::js_closure_alloc(info, 0) as i64)
+}
+
+extern "C" fn page_settle_into(
+    _: *const ClosureHeader,
+    this: JsThis,
+    on_fulfilled: f64,
+    on_rejected: f64,
+) -> f64 {
+    let page = this_page(this);
+    let scope = RuntimeHandleScope::new();
+    let handlers = [on_fulfilled, on_rejected].map(|handler| scope.root_nanbox_f64(handler));
+    let promise = scope.root_nanbox_f64(js_nanbox_pointer(js_promise_new() as i64));
+    let id = NEXT_ID.with(|next| next.replace(next.get().wrapping_add(1)));
+    unsafe { perry_page_await(page, id) };
     register();
     crate::stdlib_pump::js_register_aux_pump(settle);
     crate::stdlib_pump::js_register_aux_has_active(has_awaited);
-    let promise = js_nanbox_pointer(js_promise_new() as i64);
-    AWAITED.with(|awaited| awaited.borrow_mut().push((id, promise)));
-    promise
+    AWAITED.with(|awaited| awaited.borrow_mut().push((id, promise.get_nanbox_f64())));
+    let [on_fulfilled, on_rejected] = handlers.map(|handler| {
+        let handler = handler.get_nanbox_f64();
+        if crate::web_state::is_callback(handler) {
+            js_nanbox_get_pointer(handler) as *const ClosureHeader
+        } else {
+            std::ptr::null()
+        }
+    });
+    let promise = js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
+    js_nanbox_pointer(crate::promise::js_promise_then(promise, on_fulfilled, on_rejected) as i64)
+}
+
+/// The id of the page object `bits` names, 0 for any other object.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_page_id(bits: u64) -> u32 {
+    page_id(f64::from_bits(bits)).unwrap_or(0)
+}
+
+/// The program's object for the page object `id`, or `undefined` once it was collected.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_page_object(id: u32) -> u64 {
+    let weak = PAGES.with(|pages| pages.borrow().live.get(&id).copied());
+    weak.map_or(crate::value::TAG_UNDEFINED, |weak| {
+        crate::weakref::js_weakref_deref(weak).to_bits()
+    })
+}
+
+/// Makes the program's object for a page object the host stores under the id that
+/// [`perry_web_ffi_page_id`] then gives.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_page_new() -> u64 {
+    register();
+    sweep();
+    let id = PAGES.with(|pages| {
+        let mut pages = pages.borrow_mut();
+        pages.last_id += 1;
+        pages.last_id
+    });
+    let scope = RuntimeHandleScope::new();
+    let object = native_payload::alloc(&PAGE_OBJECT, id, PAGE_OBJECT_BYTES, &[]);
+    let object = scope.root_nanbox_f64(object);
+    let weak = crate::weakref::js_weakref_new(object.get_nanbox_f64());
+    let weak = js_nanbox_pointer(weak as i64);
+    PAGES.with(|pages| pages.borrow_mut().live.insert(id, weak));
+    object.get_nanbox_u64()
+}
+
+/// Releases the page objects whose `WeakRef` the collector has cleared. Running only
+/// when the table has doubled keeps the cost of each new object constant.
+fn sweep() {
+    PAGES.with(|pages| {
+        let pages = &mut *pages.borrow_mut();
+        if pages.live.len() < pages.sweep_at.max(MIN_SWEEP) {
+            return;
+        }
+        pages.live.retain(|&id, weak| {
+            let alive = !crate::weakref::weakref_is_cleared(*weak);
+            if !alive {
+                unsafe { perry_page_release(id) };
+            }
+            alive
+        });
+        pages.sweep_at = pages.live.len() * 2;
+    });
 }
 
 fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
     AWAITED.with(|awaited| {
         for (_, promise) in awaited.borrow_mut().iter_mut() {
             visitor.visit_nanbox_f64_slot(promise);
+        }
+    });
+    PAGES.with(|pages| {
+        for weak in pages.borrow_mut().live.values_mut() {
+            visitor.visit_nanbox_f64_slot(weak);
         }
     });
     FUNCTIONS.with(|functions| {
@@ -359,7 +498,7 @@ fn call(id: i32) -> (i32, u64) {
         Err(thrown) if crate::error::is_error_like(thrown) => return (2, hold(&describe(thrown))),
         Err(thrown) => (1, thrown),
     };
-    if !JSValue::from_bits(value.to_bits()).is_pointer() {
+    if !JSValue::from_bits(value.to_bits()).is_pointer() || page_id(value).is_some() {
         return (status, value.to_bits());
     }
     match json(value) {

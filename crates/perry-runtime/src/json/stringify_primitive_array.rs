@@ -107,10 +107,7 @@ unsafe fn is_primitive(bits: u64) -> bool {
     let tag = bits & crate::value::TAG_MASK;
     // BigInt can run a user-installed toJSON. A word without a tag is a
     // Number (a subnormal when its top bits are clear), never an address.
-    tag != POINTER_TAG
-        && tag != crate::value::HANDLE_TAG
-        && tag != BIGINT_TAG
-        && !page_handle::is_page(bits)
+    tag != POINTER_TAG && tag != crate::value::HANDLE_TAG && tag != BIGINT_TAG
 }
 
 #[cfg(test)]

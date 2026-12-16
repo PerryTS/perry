@@ -184,6 +184,22 @@ pub extern "C" fn js_nanbox_string(ptr: i64) -> f64 {
     f64::from_bits(jsval.bits())
 }
 
+/// The string value of a freshly produced `StringHeader*`, in its one
+/// representation: content of at most `SHORT_STRING_MAX_LEN` bytes, all
+/// ASCII, is the inline (SSO) value; everything else is the heap pointer
+/// boxed with `STRING_TAG`. Null and the forged low payloads are boxed
+/// unchanged, as `nanbox_string_inline` in codegen does.
+///
+/// Generated code calls this on the result of a string producer (a string
+/// method, `String.fromCharCode`, a join, a concatenation) so that equal short
+/// ASCII strings are equal bits. It reads the header and never allocates.
+/// Only for values: a header boxed to be rooted or written to in place keeps
+/// [`JSValue::string_ptr`].
+#[unsafe(no_mangle)]
+pub extern "C" fn js_string_value_of(ptr: i64) -> f64 {
+    f64::from_bits(JSValue::string_value(ptr as *mut crate::string::StringHeader).bits())
+}
+
 /// NaN-box a `StringHeader*` so a heap string key can live in a
 /// [`crate::gc::RuntimeHandleScope`] slot as an ordinary `Nanbox` root — marked
 /// AND rewritten — instead of a `RawTagged` one that would have to be read back
