@@ -43,7 +43,7 @@ pub fn load_file(handle: i64, path_ptr: *const u8) -> bool {
         let Some(url_cls) = AnyClass::get(c"NSURL") else {
             return false;
         };
-        let ns_path = NSString::from_str(&path);
+        let ns_path = NSString::from_str(&crate::assets::resolve(&path));
         let url: *mut AnyObject = msg_send![url_cls, fileURLWithPath: &*ns_path];
         if url.is_null() {
             return false;

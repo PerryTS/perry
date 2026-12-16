@@ -57,8 +57,9 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
         picture.set_tooltip_text(Some(&alt));
     }
     // Remote URLs are not loaded on GTK4 (that would need libsoup3).
-    if std::path::Path::new(&url).exists() {
-        picture.set_filename(Some(url));
+    let path = perry_ui::assets::resolve(&url);
+    if path.exists() {
+        picture.set_filename(Some(path));
     }
     pages.append(&picture);
 }

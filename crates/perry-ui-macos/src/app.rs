@@ -307,7 +307,7 @@ pub fn app_run(_app_handle: i64) {
     PENDING_ICON_PATH.with(|p| {
         if let Some(path) = p.borrow().as_ref() {
             unsafe {
-                let ns_path = NSString::from_str(path);
+                let ns_path = NSString::from_str(&perry_ui_apple::assets::resolve(path));
                 let image: Option<Retained<NSImage>> = msg_send![
                     NSImage::alloc(), initWithContentsOfFile: &*ns_path
                 ];
