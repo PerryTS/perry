@@ -347,21 +347,6 @@ pub(crate) fn build_and_run_link(
                 && matches!(target, None | Some("linux")),
             verbose,
         )?;
-        super::wrapper_hooks::add_link_args(
-            &mut cmd,
-            !(is_linux || is_android || is_harmonyos),
-            is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos,
-            is_watchos || is_visionos,
-            well_known_libs,
-        );
-        if let Some(object) = super::wrapper_hooks::absent_hook_object(
-            !(is_linux || is_android || is_harmonyos),
-            target,
-            well_known_libs,
-            &ctx.cache_dir,
-        )? {
-            cmd.arg(object);
-        }
         // PERRY_LINK_MAP=<path> — emit a linker map (which archive each symbol
         // resolves from) for diagnosing dup-symbol / shadowing bugs. Honor it on
         // every non-Windows linker, not just native macOS. GNU ld (ELF) spells
@@ -437,20 +422,6 @@ pub(crate) fn build_and_run_link(
             || is_watchos
             || is_tvos
             || is_windows);
-    // Install hooks of the linked wrappers, named from the SOURCE archives:
-    // `prepare_well_known` below rewrites them into cache files whose names
-    // no longer map to a hook (#Windows: no /INCLUDE was emitted, the weak
-    // stdlib defaults won, and the first call through a routed wrapper
-    // aborted with "wrapper archive is not linked").
-    let wrapper_install_hooks: Vec<&'static str> = source_well_known_libs
-        .iter()
-        .filter_map(|wk| {
-            wk.file_stem()
-                .and_then(|stem| stem.to_str())
-                .map(|stem| stem.trim_start_matches("lib"))
-                .and_then(perry_codegen::ext_registry::wrapper_install_hook)
-        })
-        .collect();
     let prepare_well_known = || {
         let cacheable = std::sync::atomic::AtomicBool::new(true);
         let failed = || cacheable.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -587,17 +558,6 @@ pub(crate) fn build_and_run_link(
                 if wrappers_precede_stdlib {
                     for wk in &well_known_libs {
                         cmd.arg(wk);
-                    }
-                }
-                // The stdlib's `external-*` adapters name wrapper symbols that
-                // carry weak defaults on MSVC (perry-stdlib
-                // `common::wrapper_imports`), and a weak reference does not
-                // pull an archive member. Force each linked wrapper's own
-                // object in through its install hook, so its definitions
-                // always replace the defaults whatever else references it.
-                if is_windows {
-                    for hook in &wrapper_install_hooks {
-                        cmd.arg(format!("/INCLUDE:{hook}"));
                     }
                 }
                 // Tier-3 (tvOS/watchOS) std-duplication dedup; no-op elsewhere.
