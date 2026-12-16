@@ -45,6 +45,7 @@ pub mod zstack;
 
 use crate::wide::{to_wide, window_text};
 use perry_ui::geisterhand::{self, Event, Widget};
+use perry_ui::ControlSize;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -924,13 +925,12 @@ pub fn set_enabled(handle: i64, enabled: bool) {
 pub fn set_tooltip(_handle: i64, _text: &str) {}
 
 /// Set the control size of a widget (maps to font size).
-pub fn set_control_size(handle: i64, size: i64) {
+pub fn set_control_size(handle: i64, size: ControlSize) {
     let font_height = match size {
-        0 => 10, // mini
-        1 => 12, // small
-        2 => 14, // regular
-        3 => 18, // large
-        _ => 14,
+        ControlSize::Mini => 10,
+        ControlSize::Small => 12,
+        ControlSize::Regular => 14,
+        ControlSize::Large => 18,
     };
     if let Some(hwnd) = get_hwnd(handle) {
         unsafe {

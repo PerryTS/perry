@@ -206,7 +206,17 @@ runs top to bottom, otherwise left to right.
 {{#include ../../examples/ui/styling/snippets.ts:control-size}}
 ```
 
-> **macOS**: Maps to `NSControl.ControlSize`. Other platforms may interpret differently.
+| Value | Size |
+|---|---|
+| `0` | mini |
+| `1` | small |
+| `2` | regular |
+| `3` | large |
+
+The numbers mean the same on every platform, and any other integer is regular. macOS
+uses the native control sizes, Android scales the view, and Linux, Windows and the web
+change the font size. On iOS, tvOS, visionOS, watchOS and the Fluent controls of
+`--target windows-winui` it has no effect.
 
 ### Tooltips
 
