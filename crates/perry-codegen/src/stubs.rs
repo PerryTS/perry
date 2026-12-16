@@ -416,11 +416,7 @@ const SEED_NODE_TY: &str = "{ i32, i32, i64, ptr }";
 
 /// SEEDLINK S3: is `shape`'s record born from its image row? A plain
 /// literal: default prototype, no private key, brand or attribute, at least
-/// one key (the caller checked the keys are plain). R-STATIC-BAND S2: a
-/// ConstFn seed is born from its row too; its facts key folds its bodies'
-/// metadata identities (registration order), so the runtime folds it and
-/// indexes the record itself (the row's facts key is 0, the band holds no
-/// bucket or family word of it).
+/// one key (the caller checked the keys are plain).
 fn seed_record_imageable(shape: &crate::BirthShape) -> bool {
     shape.key_count != 0
         && matches!(shape.proto, crate::BirthProto::Literal)
@@ -465,20 +461,27 @@ fn seed_record_row(
     row_colours: RowColours,
 ) -> (u64, [u64; 2], [u64; 2]) {
     use perry_abi::facts;
-    let facts_key = facts::integrity_facts_key(
-        facts::facts_finish(facts::facts_fold_scalars(
-            facts::list_identity(ordinal + 1, 0),
-            shape.key_count,
-            shape.live,
-            0,
-            perry_abi::ShapeObjectKind::Ordinary.code(),
-            0,
-            facts::PROTO_ID_DEFAULT,
-            0,
-            shape.rep,
-        )),
+    let mut h = facts::facts_fold_scalars(
+        facts::list_identity(ordinal + 1, 0),
+        shape.key_count,
+        shape.live,
         0,
+        perry_abi::ShapeObjectKind::Ordinary.code(),
+        0,
+        facts::PROTO_ID_DEFAULT,
+        0,
+        shape.rep,
     );
+    if !shape.constfn.is_empty() {
+        h = facts::facts_fold_constfn(
+            h,
+            shape
+                .constfn
+                .iter()
+                .map(|body| (body.slot, u64::from(facts::info_shape_key(&body.symbol)))),
+        );
+    }
+    let facts_key = facts::integrity_facts_key(facts::facts_finish(h), 0);
     let mut colour = [0u64; 2];
     let mut store = [0u64; 2];
     for (s, name) in names.iter().enumerate().take(256) {
@@ -1385,9 +1388,7 @@ pub fn static_shape_seed_ll_with_plan(
                     }
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
                     if plain && seed_record_imageable(shape) && !shape.constfn.is_empty() {
-                        let (_, colour, store) =
-                            seed_record_row(shape, parent, &names, row_colours);
-                        seed_record = Some((0, colour, store));
+                        seed_record = Some(seed_record_row(shape, parent, &names, row_colours));
                     } else if plain && seed_record_imageable(shape) {
                         let row = seed_record_row(shape, parent, &names, row_colours);
                         let on_node = band_on_node.entry(parent).or_default();
