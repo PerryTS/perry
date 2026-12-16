@@ -1637,3 +1637,130 @@ fn sabotaged_unbanded_birth_without_the_facts_index_differs() {
     assert!(unbanded);
     assert_eq!(differs, Some("exact-facts index"), "the twin must go red");
 }
+
+/// A ConstFn seed's image storage as the driver lays it out: the bodies, then
+/// the writable extension. Never freed, as the program image.
+#[repr(C)]
+struct ConstFnStorage {
+    entries: [crate::codegen_abi::ConstFnStaticEntry; 1],
+    header: perry_abi::shape_record::PerryShapeExtrasV1<usize>,
+}
+
+fn constfn_storage() -> &'static mut ConstFnStorage {
+    use perry_abi::shape_record::{ConstFnSlotInfo, PerryShapeExtrasV1};
+    let info = crate::fn_info!(constfn_fixture_body, 0;
+        with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE));
+    Box::leak(Box::new(ConstFnStorage {
+        entries: [crate::codegen_abi::ConstFnStaticEntry { slot: 1, info }],
+        header: PerryShapeExtrasV1 {
+            constfn_infos: Box::<[ConstFnSlotInfo]>::from([ConstFnSlotInfo {
+                slot: 1,
+                info: info as usize as u64,
+            }])
+            .into(),
+            brands: Box::<[u64]>::default().into(),
+            tail_to_any: Box::<[std::sync::atomic::AtomicU32]>::default().into(),
+            to_nopointer: 0.into(),
+            to_any: 0.into(),
+            rollback_parent: 0.into(),
+            created_birth_shape: 0.into(),
+            field_define_target: 0,
+            integrity_targets: [0; 3],
+            integrity_flags: 0,
+            steps: 0,
+        },
+    }))
+}
+
+/// The primary's adoption of two ConstFn seeds on `storage`, then `after`
+/// with the two seed rows and their words.
+fn adopted_constfn_seeds(
+    storage: [*mut ConstFnStorage; 2],
+    after: impl FnOnce(&[PerryStaticSeedV1; 2], [LayoutWord; 2]),
+) {
+    use crate::codegen_abi::{PerrySeedImageEntryV2, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED};
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let nodes = value_done_nodes(list, k);
+    ck::reset_for_test();
+    let mut seeds = [
+        Seed::new(0x3b1, b"value\0done\0"),
+        Seed::new(0x3b2, b"value\0done\0"),
+    ];
+    let words = [seeds[0].word(), seeds[1].word()];
+    let mut storage = storage.into_iter();
+    let rows = seeds.each_mut().map(|seed| {
+        let mut row = seed.row(Some(k), list);
+        row.rep = 0b11 << 2;
+        row.constfn = storage.next().unwrap().cast();
+        row.constfn_count = 1;
+        row
+    });
+    // The band indexes an adopted row; birth reads no facts key here.
+    let entries = [(); 2].map(|()| PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
+        facts: 0,
+        colour_mask: [0; 2],
+        colour_store_mask: [0; 2],
+    });
+    crate::object::layout_probe::with_driver_colouring_for_test(Some(false), || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&nodes));
+        ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        let mut born = [0u64];
+        assert_eq!(
+            shapes::birth_seed_records(&rows, &entries, &mut born, true, None),
+            2
+        );
+        after(&rows, words);
+    });
+}
+
+/// `perry_image_restart_v1` and the next run's seeds: both first-run records
+/// are still present, so the seeds answer from them. Each keeps its own image
+/// header and learned bit, and no header gets a second record.
+#[test]
+fn a_restart_reseeds_on_the_kept_image_records() {
+    let storage = [constfn_storage(), constfn_storage()].map(|s| &raw mut *s);
+    adopted_constfn_seeds(storage, |rows, words| {
+        let to_any = || {
+            storage.map(|s| unsafe { &(*s).header.to_any }.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        let owners = shapes::verify_extras_owners();
+        assert!(owners.1 >= 2, "both records are image-owned: {owners:?}");
+        // The second record learns through its header; the first does not.
+        assert!(shapes::shape_record_for_word(words[1])
+            .unwrap()
+            .deprecate_special_to_any(1));
+        assert_eq!(to_any(), [0, 2]);
+        crate::image_restart::perry_image_restart_v1();
+        for row in rows {
+            static_shapes::install_image_seed(row);
+        }
+        assert_eq!(shapes::verify_extras_owners(), owners);
+        assert_eq!(to_any(), [0, 2], "the restart and the seeds keep the bits");
+        // The live records still read and write these headers: the second
+        // knows its bit, the first learns it now.
+        let learns = words.map(|word| {
+            shapes::shape_record_for_word(word)
+                .unwrap()
+                .deprecate_special_to_any(1)
+        });
+        assert_eq!((learns, to_any()), ([true, false], [2, 2]));
+    });
+}
+
+/// Twin: two seeds whose rows name one header (a copied record that keeps the
+/// tagged word) are refused at adoption.
+#[test]
+#[should_panic(expected = "two live shape records hold one extension")]
+fn sabotaged_adoption_of_one_header_by_two_records_is_refused() {
+    let one = &raw mut *constfn_storage();
+    adopted_constfn_seeds([one; 2], |_, _| {
+        shapes::verify_extras_owners();
+    });
+}

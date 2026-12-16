@@ -125,7 +125,7 @@ pub(crate) use shapes_prototype::{
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
 pub(crate) use shapes_seed_records::{
-    birth_seed_records, birth_unbanded_row, copied_records_verified, BandRows,
+    birth_seed_records, birth_unbanded_row, copied_records_verified, verify_extras_owners, BandRows,
 };
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{

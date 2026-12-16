@@ -395,6 +395,24 @@ static COPIED_VERIFIED: std::cell::Cell<u32> = std::cell::Cell::new(0);
 #[thread_local]
 static COPIED_CONSTFN_VERIFIED: std::cell::Cell<u32> = std::cell::Cell::new(0);
 
+/// `PERRY_SEED_IMAGE_VERIFY`, and debug builds at adoption: no two live
+/// records of this agent hold one extension (`ShapeSlab::extras_owners`).
+/// The records with an extension and those of them in the image.
+pub(crate) fn verify_extras_owners() -> (u32, u32) {
+    match crate::state::state().shapes.slab().extras_owners() {
+        Ok(owners) => owners,
+        Err([a, b]) => {
+            eprintln!(
+                "Perry internal error: two live shape records hold one extension (words {:#x}, {:#x})",
+                a.0, b.0
+            );
+            crate::object::canonical_keys::broken_seed_image(
+                "two live shape records hold one extension",
+            )
+        }
+    }
+}
+
 /// `PERRY_SEED_IMAGE_VERIFY`: (plain, ConstFn) records copied from the
 /// adopted band's rows and checked against their mint.
 pub(crate) fn copied_records_verified() -> (u32, u32) {
