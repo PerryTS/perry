@@ -7,131 +7,61 @@
 //! is left as a follow-up (each page would need its own inner zoomable
 //! UIScrollView with delegate-driven viewForZooming).
 
+use crate::widgets::keep_alive;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{NSObject, NSString};
 use objc2_ui_kit::UIView;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-struct GalleryState {
-    image_views: Vec<*mut AnyObject>,
-    on_index_change: f64,
-    current_index: i64,
-    page_width: f64,
-    page_height: f64,
-}
-
-thread_local! {
-    static STATES: RefCell<HashMap<i64, GalleryState>> = RefCell::new(HashMap::new());
-    static DELEGATE_TO_HANDLE: RefCell<HashMap<usize, i64>> = RefCell::new(HashMap::new());
-}
-
-pub fn scan_image_gallery_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_index_change);
-        }
-    });
-}
-
-pub struct PerryGalleryDelegateIvars {
-    key: std::cell::Cell<usize>,
-}
+use perry_ui::gallery;
+use std::cell::Cell;
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[name = "PerryGalleryDelegate"]
-    #[ivars = PerryGalleryDelegateIvars]
-    pub struct PerryGalleryDelegate;
+    #[ivars = Cell<i64>]
+    struct PerryGalleryDelegate;
 
     impl PerryGalleryDelegate {
         #[unsafe(method(scrollViewDidEndDecelerating:))]
         fn did_end_decelerating(&self, scroll: &AnyObject) {
-            let key = self.ivars().key.get();
-            let handle = DELEGATE_TO_HANDLE.with(|m| m.borrow().get(&key).copied().unwrap_or(0));
-            if handle == 0 { return; }
-            unsafe {
-                let offset: CGPoint = msg_send![scroll, contentOffset];
-                let page_width = STATES.with(|s| {
-                    s.borrow().get(&handle).map(|st| st.page_width).unwrap_or(320.0)
-                });
-                let new_index = (offset.x / page_width).round() as i64;
-                let mut closure = 0.0f64;
-                STATES.with(|s| {
-                    if let Some(state) = s.borrow_mut().get_mut(&handle) {
-                        if new_index != state.current_index {
-                            state.current_index = new_index;
-                            closure = state.on_index_change;
-                        }
-                    }
-                });
-                if closure != 0.0 {
-                    let ptr = js_nanbox_get_pointer(closure) as *const u8;
-                    js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, new_index as f64);
-                }
-            }
+            let offset: CGPoint = unsafe { msg_send![scroll, contentOffset] };
+            gallery::turn(self.ivars().get(), (offset.x / PAGE_WIDTH).round() as i64);
         }
     }
 );
 
-impl PerryGalleryDelegate {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryGalleryDelegateIvars {
-            key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
 const PAGE_WIDTH: f64 = 320.0;
 const PAGE_HEIGHT: f64 = 320.0;
 
+fn page_frame(index: i64) -> CGRect {
+    CGRect::new(
+        CGPoint::new(index as f64 * PAGE_WIDTH, 0.0),
+        CGSize::new(PAGE_WIDTH, PAGE_HEIGHT),
+    )
+}
+
 pub fn create(on_index_change: f64) -> i64 {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
-        let cls = objc2::runtime::AnyClass::get(c"UIScrollView").unwrap();
-        let scroll: *mut AnyObject = msg_send![cls, alloc];
-        let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(PAGE_WIDTH, PAGE_HEIGHT));
-        let scroll: *mut AnyObject = msg_send![scroll, initWithFrame: frame];
-        let _: () = msg_send![scroll, setPagingEnabled: true];
-        let _: () = msg_send![scroll, setShowsHorizontalScrollIndicator: false];
-        let _: () = msg_send![scroll, setShowsVerticalScrollIndicator: false];
-        let _: () = msg_send![scroll, setBounces: true];
+        let scroll: Retained<UIView> =
+            msg_send![msg_send![class!(UIScrollView), alloc], initWithFrame: page_frame(0)];
+        let _: () = msg_send![&*scroll, setPagingEnabled: true];
+        let _: () = msg_send![&*scroll, setShowsHorizontalScrollIndicator: false];
+        let _: () = msg_send![&*scroll, setShowsVerticalScrollIndicator: false];
+        let _: () = msg_send![&*scroll, setBounces: true];
 
-        let delegate = PerryGalleryDelegate::new();
-        let key = Retained::as_ptr(&delegate) as usize;
-        delegate.ivars().key.set(key);
-        let _: () = msg_send![scroll, setDelegate: &*delegate];
-        std::mem::forget(delegate);
+        let delegate: Retained<PerryGalleryDelegate> = msg_send![
+            super(PerryGalleryDelegate::alloc().set_ivars(Cell::new(0))),
+            init
+        ];
+        let _: () = msg_send![&*scroll, setDelegate: &*delegate];
+        keep_alive(&scroll, &delegate);
 
-        let view: Retained<UIView> = Retained::retain(scroll as *mut UIView).unwrap();
-        let handle = super::register_widget(view);
-
-        DELEGATE_TO_HANDLE.with(|m| {
-            m.borrow_mut().insert(key, handle);
-        });
-        STATES.with(|s| {
-            s.borrow_mut().insert(
-                handle,
-                GalleryState {
-                    image_views: Vec::new(),
-                    on_index_change,
-                    current_index: 0,
-                    page_width: PAGE_WIDTH,
-                    page_height: PAGE_HEIGHT,
-                },
-            );
-        });
+        let handle = super::register_widget(scroll);
+        delegate.ivars().set(handle);
+        gallery::open(handle, on_index_change);
         handle
     }
 }
@@ -139,81 +69,45 @@ pub fn create(on_index_change: f64) -> i64 {
 pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
     let url = unsafe { str_from_header(url_ptr) };
     let alt = unsafe { str_from_header(alt_ptr) };
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-
-    let (page_width, page_height, count) = STATES.with(|s| {
-        s.borrow()
-            .get(&handle)
-            .map(|st| (st.page_width, st.page_height, st.image_views.len() as i64))
-            .unwrap_or((PAGE_WIDTH, PAGE_HEIGHT, 0))
-    });
-
+    let Some(scroll) = super::get_widget(handle) else {
+        return;
+    };
+    let Some(index) = gallery::add(handle) else {
+        return;
+    };
     unsafe {
-        let cls = objc2::runtime::AnyClass::get(c"UIImageView").unwrap();
-        let iv: *mut AnyObject = msg_send![cls, alloc];
-        let frame = CGRect::new(
-            CGPoint::new(count as f64 * page_width, 0.0),
-            CGSize::new(page_width, page_height),
-        );
-        let iv: *mut AnyObject = msg_send![iv, initWithFrame: frame];
+        let view: Retained<AnyObject> =
+            msg_send![msg_send![class!(UIImageView), alloc], initWithFrame: page_frame(index)];
         // UIViewContentModeScaleAspectFit = 1
-        let _: () = msg_send![iv, setContentMode: 1i64];
+        let _: () = msg_send![&*view, setContentMode: 1i64];
         if !alt.is_empty() {
-            let ns_alt = NSString::from_str(&alt);
-            let _: () = msg_send![iv, setAccessibilityLabel: &*ns_alt];
+            let _: () = msg_send![&*view, setAccessibilityLabel: &*NSString::from_str(&alt)];
         }
+        let _: () = msg_send![&*scroll, addSubview: &*view];
+        let content = CGSize::new((index + 1) as f64 * PAGE_WIDTH, PAGE_HEIGHT);
+        let _: () = msg_send![&*scroll, setContentSize: content];
 
-        if !url.is_empty() {
-            if url.starts_with("http://") || url.starts_with("https://") {
-                // A page can fill the screen of an iPad, so it keeps every pixel.
-                if let Some(view) = Retained::retain(iv) {
-                    super::remote_image::load(&url, view, f64::INFINITY);
-                }
-            } else {
-                let img_cls = objc2::runtime::AnyClass::get(c"UIImage").unwrap();
-                let ns_path = NSString::from_str(&url);
-                let image: *mut AnyObject = msg_send![img_cls, imageWithContentsOfFile: &*ns_path];
-                if !image.is_null() {
-                    let _: () = msg_send![iv, setImage: image];
-                }
+        if url.starts_with("http://") || url.starts_with("https://") {
+            // A page can fill the screen of an iPad, so it keeps every pixel.
+            super::remote_image::load(&url, view, f64::INFINITY);
+        } else if !url.is_empty() {
+            let path = NSString::from_str(&url);
+            let image: Option<Retained<AnyObject>> =
+                msg_send![class!(UIImage), imageWithContentsOfFile: &*path];
+            if let Some(image) = image {
+                let _: () = msg_send![&*view, setImage: &*image];
             }
         }
-
-        STATES.with(|s| {
-            if let Some(state) = s.borrow_mut().get_mut(&handle) {
-                state.image_views.push(iv);
-                if let Some(scroll) = super::get_widget(handle) {
-                    let _: () = msg_send![&*scroll, addSubview: iv];
-                    // Resize content area.
-                    let total =
-                        CGSize::new(state.image_views.len() as f64 * page_width, page_height);
-                    let _: () = msg_send![&*scroll, setContentSize: total];
-                }
-            }
-        });
     }
 }
 
+/// Jump to a page, with an animation.
 pub fn set_index(handle: i64, index: i64) {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    let (page_width, valid) = STATES.with(|s| {
-        s.borrow()
-            .get(&handle)
-            .map(|st| (st.page_width, (index as usize) < st.image_views.len()))
-            .unwrap_or((PAGE_WIDTH, false))
-    });
-    if !valid {
+    let Some(scroll) = super::get_widget(handle) else {
         return;
-    }
-    if let Some(scroll) = super::get_widget(handle) {
-        unsafe {
-            let target = CGPoint::new(index as f64 * page_width, 0.0);
-            let _: () = msg_send![&*scroll, setContentOffset: target, animated: true];
-        }
-        STATES.with(|s| {
-            if let Some(state) = s.borrow_mut().get_mut(&handle) {
-                state.current_index = index;
-            }
-        });
+    };
+    if gallery::turn(handle, index) {
+        let page = page_frame(index).origin;
+        let _: () = unsafe { msg_send![&*scroll, setContentOffset: page, animated: true] };
     }
 }

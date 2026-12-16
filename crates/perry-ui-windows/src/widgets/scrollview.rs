@@ -1,7 +1,7 @@
 //! ScrollView widget — custom scrollable container (WS_VSCROLL + manual scroll logic)
 
 use crate::wide::to_wide;
-use perry_ui::callback::Callback;
+use perry_ui::scroll_view;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -24,56 +24,24 @@ struct ScrollState {
 
 thread_local! {
     static SCROLL_STATES: RefCell<HashMap<i64, ScrollState>> = RefCell::new(HashMap::new());
-    /// Issue #553 — registered scroll-end callbacks keyed by scroll handle.
-    static SCROLL_END_STATES: RefCell<HashMap<i64, ScrollEndEntry>> = RefCell::new(HashMap::new());
-}
-
-struct ScrollEndEntry {
-    on_end: Callback,
-    threshold_px: i32,
-    armed: bool,
 }
 
 fn check_scroll_end(handle: i64) {
-    let reached = SCROLL_END_STATES.with(|s| {
-        let mut states = s.borrow_mut();
-        let entry = states.get_mut(&handle)?;
-        let (offset, content_height, viewport_height) = SCROLL_STATES.with(|ss| {
-            let states = ss.borrow();
-            states
-                .get(&handle)
-                .map(|st| (st.scroll_offset, st.content_height, st.viewport_height))
-                .unwrap_or((0, 0, 0))
-        });
-        let visible_bottom = offset + viewport_height;
-        let in_zone = visible_bottom >= content_height - entry.threshold_px;
-        let reached = in_zone && entry.armed;
-        entry.armed = !in_zone;
-        reached.then(|| entry.on_end.clone())
+    let below = SCROLL_STATES.with_borrow(|states| {
+        let state = states.get(&handle)?;
+        Some(state.content_height - state.scroll_offset - state.viewport_height)
     });
-    if let Some(on_end) = reached {
-        on_end.run();
+    let Some(below) = below else {
+        return;
+    };
+    if let Some(callback) = scroll_view::scrolled(handle, below.into()) {
+        callback.run();
     }
 }
 
-/// Issue #553 — register a scroll-end callback. The check fires from
-/// inside the existing WM_VSCROLL / WM_MOUSEWHEEL handlers via
-/// `check_scroll_end(handle)` after the scroll offset is updated.
+/// Call `callback` near the end of the content. `check_scroll_end` follows every scroll.
 pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: f64) {
-    SCROLL_END_STATES.with(|s| {
-        s.borrow_mut().insert(
-            scroll_handle,
-            ScrollEndEntry {
-                on_end: Callback::new(callback),
-                threshold_px: if threshold_px > 0.0 {
-                    threshold_px as i32
-                } else {
-                    200
-                },
-                armed: true,
-            },
-        );
-    });
+    scroll_view::on_end(scroll_handle, callback, threshold_px);
 }
 
 fn ensure_class_registered() {

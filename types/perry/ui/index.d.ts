@@ -1384,9 +1384,7 @@ export function scrollViewEndRefreshing(scrollView: Widget): void;
  * after the user scrolls back up past the threshold so the callback
  * can fire repeatedly across pagination loads.
  *
- * Real on macOS (NSScrollView clip-view bounds observer) and on iOS, tvOS and
- * visionOS (UIScrollViewDelegate.scrollViewDidScroll). No-op on platforms where
- * `setRefreshControl` is also no-op.
+ * A second call replaces the callback. No-op on watchOS.
  */
 export function scrollviewSetScrollEndCallback(scrollView: Widget, onScrollEnd: () => void, thresholdPx: number): void;
 export function scrollViewSetScrollEndCallback(scrollView: Widget, onScrollEnd: () => void, thresholdPx: number): void;
@@ -1478,8 +1476,8 @@ export function bottomNavSetUnselectedTintColor(
  * fetched on a background queue and applied on the main thread. Local
  * paths load synchronously.
  *
- * Real on macOS (horizontal-paging NSScrollView), iOS and visionOS (paging
- * UIScrollView). Stubs on other platforms.
+ * Real on macOS, iOS, visionOS, Android and Linux. The last two load local files
+ * only, and Android does not report a swipe. Stubs on other platforms.
  */
 export function ImageGallery(onIndexChange: (index: number) => void): Widget;
 

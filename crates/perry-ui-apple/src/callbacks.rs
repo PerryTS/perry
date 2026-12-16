@@ -15,6 +15,12 @@ use crate::queue::{later_on_main, Carried};
 #[derive(Clone)]
 pub struct HeldCallback(Callback);
 
+impl From<Callback> for HeldCallback {
+    fn from(callback: Callback) -> Self {
+        Self(callback)
+    }
+}
+
 impl HeldCallback {
     pub fn new(callback: f64) -> Self {
         Self(Callback::new(callback))
