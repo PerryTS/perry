@@ -270,6 +270,79 @@ impl<const GB: u32> ShapeSlab<GB> {
         Ok(())
     }
 
+    /// R-ROW-IMAGE: copy an adopted band's image rows, the static rows
+    /// `first..first + rows.len()` written whole by the driver, and place
+    /// each present one under its identity: [`Self::copy_static`] for every
+    /// row in one stride pass. A vacant (zero) image row leaves its static
+    /// row as it is. The rows' placed count; `None` for a span past the
+    /// static prefix.
+    ///
+    /// # Safety
+    /// Every present row is a static row of its identity that is not yet
+    /// present, as the adopted band's rows are (verify mode checks them first,
+    /// [`Self::static_rows_refused`]).
+    pub(in super::super) unsafe fn copy_static_rows(
+        &mut self,
+        first: u32,
+        rows: &[ShapeRecord],
+    ) -> Option<u32> {
+        let end = (first as usize).checked_add(rows.len())?;
+        if end > self.static_rows as usize {
+            return None;
+        }
+        let (mut placed, mut moved, mut resized) = (0u32, false, false);
+        for (i, row) in rows.iter().enumerate() {
+            if !row.present() {
+                continue;
+            }
+            let at = first as usize + i;
+            let ptr = self.region.prepare(at).ok()?;
+            *ptr = *row;
+            moved |= self.region.published(at);
+            let (band, index) = locate(row.shape_id.0);
+            let (page, chunk, slot) = Self::split(index);
+            let dir = self.dir_mut(band as u8);
+            if page >= dir.len() {
+                dir.resize_with(page + 1, Slot::empty);
+                resized = true;
+            }
+            *dir[page].owned_or_alloc()[chunk].owned_or_alloc()[slot].get_mut() = ptr;
+            placed += 1;
+        }
+        self.len += placed as usize;
+        if resized {
+            self.publish_dir();
+        } else if moved {
+            self.publish_commit();
+        }
+        Some(placed)
+    }
+
+    /// `PERRY_SEED_IMAGE_VERIFY`: [`Self::copy_static_rows`]'s premise for
+    /// the image rows at `first`: a vacant row is all zero, and every present
+    /// row lies at its word's row and passes [`Self::static_copy_refused`].
+    pub(in super::super) fn static_rows_refused(
+        &self,
+        first: u32,
+        rows: &[ShapeRecord],
+    ) -> Option<&'static str> {
+        for (i, row) in rows.iter().enumerate() {
+            if !row.present() {
+                if *row != ShapeRecord::EMPTY {
+                    return Some("a vacant image row is not zero");
+                }
+                continue;
+            }
+            if Self::row_of(row.layout_word) as usize != first as usize + i {
+                return Some("an image row is not at its word's row");
+            }
+            if let Some(what) = self.static_copy_refused(row.shape_id, row.layout_word, row) {
+                return Some(what);
+            }
+        }
+        None
+    }
+
     /// `PERRY_SEED_IMAGE_VERIFY`: [`Self::birth_static`]'s checks for a row
     /// [`Self::copy_static`] is about to copy. `None`: the copy may proceed.
     pub(in super::super) fn static_copy_refused(

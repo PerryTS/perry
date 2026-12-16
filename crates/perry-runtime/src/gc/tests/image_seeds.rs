@@ -629,7 +629,7 @@ fn born_seed_record(
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
         assert_eq!(
-            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false, None),
             1
         );
         assert_eq!(born[0], 1);
@@ -695,7 +695,7 @@ fn copied_seed_record(
         assert_eq!(published.node(), 2);
         let mut born = [0u64];
         let before = shapes::shapes_store::written_calls();
-        let copied = shapes::birth_seed_records(&[row], &[entry], &mut born, true);
+        let copied = shapes::birth_seed_records(&[row], &[entry], &mut born, true, None);
         let derived = shapes::shapes_store::written_calls() - before;
         (
             copied,
@@ -950,7 +950,7 @@ fn born_constfn_seed_record(
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
         assert_eq!(
-            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false, None),
             1
         );
         assert_eq!(born[0], 1);
@@ -1166,6 +1166,10 @@ fn band_for(
         complete: 0,
         builtins: 0,
         family_nodes: [0, 0],
+        row_first: 0,
+        row_count: 0,
+        rows: std::ptr::null(),
+        row_seeds: std::ptr::null(),
     }))
 }
 
@@ -1530,7 +1534,7 @@ fn born_unbanded_row(sabotage: Option<shapes::SeedRecordSabotage>) -> (u32, bool
         let _no_gc = GcSuppressScope::new();
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
-        let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false);
+        let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false, None);
         let before = shapes::shapes_store::written_calls();
         let unbanded = shapes::birth_unbanded_row(&row, &entry);
         let derived = shapes::shapes_store::written_calls() - before;

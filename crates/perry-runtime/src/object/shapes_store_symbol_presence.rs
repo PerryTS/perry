@@ -366,7 +366,7 @@ impl ShapeRecord {
         ((self.keys_node_and_element_kind & RECORD_ENUM_MASK) >> RECORD_ENUM_SHIFT) << 8
     }
 }
-const RECORD_KEYS_NODE_SHIFT: u32 = 8;
+const RECORD_KEYS_NODE_SHIFT: u32 = perry_abi::shape_record::RECORD_KEYS_NODE_SHIFT;
 const _: () = assert!(
     crate::object::canonical_keys::NODE_ID_LIMIT as u64
         == (1u64 << (32 - RECORD_KEYS_NODE_SHIFT)) - 1
