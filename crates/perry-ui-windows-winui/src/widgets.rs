@@ -14,9 +14,8 @@ use crate::winui::backend::{self, RenderBackend};
 
 pub use perry_ui_windows::widgets::{
     ad_banner, attributed_text, bloomview, bottom_nav, calendar, canvas, chart, combobox,
-    command_palette, date_picker, image, image_gallery, map_view, navstack, pdf_view, picker,
-    qrcode, rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview,
-    WidgetKind,
+    command_palette, date_picker, image, image_gallery, map_view, pdf_view, picker, qrcode,
+    rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview, WidgetKind,
 };
 
 unsafe extern "C" {

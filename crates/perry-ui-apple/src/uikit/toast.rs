@@ -9,6 +9,7 @@ use objc2_ui_kit::{UIColor, UIFont, UILabel, UIView};
 use perry_ui::toast::{self, FADE};
 
 use crate::queue::on_main;
+use crate::widgets::text::ALIGN_CENTER;
 use crate::widgets::toast::{center, run};
 
 const SIZE: CGSize = CGSize::new(300.0, 52.0);
@@ -39,7 +40,7 @@ fn present(message: &str) -> bool {
         let _: () = msg_send![&*label, setText: &*NSString::from_str(message)];
         let white: Retained<UIColor> = msg_send![class!(UIColor), whiteColor];
         let _: () = msg_send![&*label, setTextColor: &*white];
-        let _: () = msg_send![&*label, setTextAlignment: 1isize]; // NSTextAlignmentCenter
+        let _: () = msg_send![&*label, setTextAlignment: ALIGN_CENTER];
         let _: () = msg_send![&*label, setNumberOfLines: 2isize];
         let font: Retained<UIFont> = msg_send![class!(UIFont), systemFontOfSize: 14.0f64];
         let _: () = msg_send![&*label, setFont: &*font];

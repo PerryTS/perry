@@ -46,8 +46,8 @@ fn main() {
 
     widgets::text::set_text_alignment(handle, 2);
     let paragraph = attribute(field, "NSParagraphStyle").expect("line height keeps a paragraph");
-    let alignment: i64 = unsafe { msg_send![&*paragraph, alignment] };
-    assert_eq!(alignment, 2);
+    let alignment: objc2_app_kit::NSTextAlignment = unsafe { msg_send![&*paragraph, alignment] };
+    assert_eq!(alignment, objc2_app_kit::NSTextAlignment::Center);
 
     perry_ui_text_set_letter_spacing(handle, 0.0);
     perry_ui_text_set_line_height(handle, 1.0);

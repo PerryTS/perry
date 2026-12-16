@@ -5,7 +5,7 @@ fn main() {
     use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSApplication, NSControl, NSTextField};
+    use objc2_app_kit::{NSApplication, NSControl, NSTextAlignment, NSTextField};
     use objc2_foundation::{MainThreadMarker, NSRange, NSString};
     use perry_runtime as _; // links the runtime symbols
     use perry_ui_macos::widgets::{self, text};
@@ -106,23 +106,29 @@ fn main() {
     assert!(!cuts_last());
     assert_eq!(height(), all);
 
-    for (alignment, native) in [(1, 1), (2, 2), (3, 3), (4, 4), (0, 0), (9, 0)] {
+    for (alignment, native) in [
+        (1, NSTextAlignment::Right),
+        (2, NSTextAlignment::Center),
+        (3, NSTextAlignment::Justified),
+        (4, NSTextAlignment::Natural),
+        (0, NSTextAlignment::Left),
+        (9, NSTextAlignment::Left),
+    ] {
         text::set_text_alignment(handle, alignment);
-        let now: isize = unsafe { msg_send![label, alignment] };
-        assert_eq!(now, native);
+        assert_eq!(label.alignment(), native);
     }
 
     text::set_decoration(handle, 1);
     text::set_text_alignment(handle, 2);
     text::set_truncation_mode(handle, 2);
     let paragraph = attribute("NSParagraphStyle").expect("decorated text has a paragraph style");
-    let (alignment, mode): (isize, usize) = unsafe {
+    let (alignment, mode): (NSTextAlignment, usize) = unsafe {
         (
             msg_send![&*paragraph, alignment],
             msg_send![&*paragraph, lineBreakMode],
         )
     };
-    assert_eq!((alignment, mode), (2, MIDDLE));
+    assert_eq!((alignment, mode), (NSTextAlignment::Center, MIDDLE));
 
     let button = widgets::button::create(string("Go"), 0.0);
     text::set_font_size(button, 17.0);

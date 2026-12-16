@@ -23,6 +23,11 @@ const TRUNCATE_HEAD: LineBreakMode = 3;
 const TRUNCATE_TAIL: LineBreakMode = 4;
 const TRUNCATE_MIDDLE: LineBreakMode = 5;
 
+/// `NSTextAlignment`. Only AppKit on Intel has the two the other way round.
+pub const ALIGN_CENTER: isize = if INTEL_MAC { 2 } else { 1 };
+const ALIGN_RIGHT: isize = if INTEL_MAC { 1 } else { 2 };
+const INTEL_MAC: bool = cfg!(all(target_os = "macos", target_arch = "x86_64"));
+
 const REGULAR: f64 = 0.0;
 const SINGLE_LINE: isize = 1;
 
@@ -147,28 +152,22 @@ unsafe fn set_line_break(label: &NativeLabel, mode: LineBreakMode) {
     let _: () = msg_send![label, setLineBreakMode: mode];
 }
 
-/// 0 is left, 1 right, 2 center, 3 justified and 4 natural: the values of AppKit.
+/// 0 is left, 1 right, 2 center, 3 justified and 4 natural.
 pub fn set_text_alignment(handle: i64, alignment: i64) {
     let Some(label) = label(handle) else {
         return;
     };
     let alignment = match alignment {
-        1..=4 => alignment as isize,
+        1 => ALIGN_RIGHT,
+        2 => ALIGN_CENTER,
+        3 | 4 => alignment as isize,
         _ => 0,
     };
     unsafe {
         #[cfg(target_os = "macos")]
         let _: () = msg_send![&*label, setAlignment: alignment];
         #[cfg(not(target_os = "macos"))]
-        {
-            // UIKit has right and center the other way round.
-            let alignment = match alignment {
-                1 => 2,
-                2 => 1,
-                other => other,
-            };
-            let _: () = msg_send![&*label, setTextAlignment: alignment];
-        }
+        let _: () = msg_send![&*label, setTextAlignment: alignment];
     }
 }
 

@@ -23,7 +23,6 @@ pub mod image;
 #[cfg(not(target_os = "tvos"))]
 pub mod image_gallery;
 pub mod lazyvstack;
-pub mod navstack;
 pub mod padding;
 #[cfg_attr(target_os = "visionos", path = "visionos/picker.rs")]
 pub mod picker;
@@ -182,37 +181,26 @@ pub fn set_hidden(handle: i64, hidden: bool) {
     }
 }
 
-/// Remove all arranged subviews from a container (UIStackView).
+/// Remove the children of a stack or of a `ZStack`, which is a plain view.
 pub fn clear_children(handle: i64) {
-    if let Some(parent) = get_widget(handle) {
-        let is_stack = if let Some(cls) = AnyClass::get(c"UIStackView") {
-            parent.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            let stack: &UIStackView =
-                unsafe { &*(Retained::as_ptr(&parent) as *const UIStackView) };
-
-            let subviews = stack.arrangedSubviews();
-            let count = subviews.len();
-            let mut views: Vec<Retained<UIView>> = Vec::with_capacity(count);
-            for i in 0..count {
-                let sv: *const UIView = unsafe { objc2::msg_send![&subviews, objectAtIndex: i] };
-                if !sv.is_null() {
-                    if let Some(retained) = unsafe { Retained::retain(sv as *mut UIView) } {
-                        views.push(retained);
-                    }
-                }
-            }
-
-            for sv in views.iter().rev() {
-                unsafe {
-                    let _: () = objc2::msg_send![stack, removeArrangedSubview: &**sv];
-                    sv.removeFromSuperview();
-                }
-            }
+    let Some(parent) = get_widget(handle) else {
+        return;
+    };
+    let stack = parent.downcast_ref::<UIStackView>();
+    let children = match stack {
+        Some(stack) => stack.arrangedSubviews(),
+        None if parent.class() == objc2::class!(UIView) => parent.subviews(),
+        None => return,
+    };
+    for view in children.iter() {
+        // The background of a gradient is not a child.
+        if view.isKindOfClass(gradient_bg_class()) {
+            continue;
         }
+        if let Some(stack) = stack {
+            stack.removeArrangedSubview(&view);
+        }
+        view.removeFromSuperview();
     }
 }
 

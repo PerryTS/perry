@@ -29,7 +29,6 @@ pub fn layout_widget(handle: i64, width: i32, height: i32) {
         WidgetKind::HStack => layout_stack(handle, width, height, false),
         WidgetKind::ScrollView => layout_scrollview(handle, width, height),
         WidgetKind::ZStack => layout_zstack(handle, width, height),
-        WidgetKind::NavStack => layout_navstack(handle, width, height),
         _ => {}
     }
 }
@@ -335,30 +334,6 @@ fn layout_zstack(handle: i64, width: i32, height: i32) {
     }
 }
 
-/// Layout a NavStack — only the top page fills the container.
-fn layout_navstack(handle: i64, width: i32, height: i32) {
-    let info = match widgets::get_widget_info(handle) {
-        Some(i) => i,
-        None => return,
-    };
-
-    for &child in &info.children {
-        if let Some(ci) = widgets::get_widget_info(child) {
-            if ci.hidden {
-                continue;
-            }
-            if let Some(child_hwnd) = widgets::get_hwnd_safe(child) {
-                unsafe {
-                    let _ = MoveWindow(child_hwnd, 0, 0, width, height, true);
-                }
-                widgets::apply_corner_radius(child);
-                widgets::apply_shadow(child);
-                layout_widget(child, width, height);
-            }
-        }
-    }
-}
-
 /// Scale a logical (96-DPI) pixel constant by the current DPI factor.
 ///
 /// The intrinsic control sizes below are authored at 96 DPI. Fonts, the
@@ -485,8 +460,8 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
         WidgetKind::Form | WidgetKind::Section => {
             measure_stack_intrinsic(handle, &WidgetKind::VStack, vertical, cross_size)
         }
-        WidgetKind::ZStack | WidgetKind::NavStack => {
-            // ZStack/NavStack takes all available space
+        WidgetKind::ZStack => {
+            // ZStack takes all available space
             if vertical {
                 dpi(200)
             } else {

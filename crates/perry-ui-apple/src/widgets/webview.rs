@@ -6,30 +6,11 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSObject, NSString};
 use perry_ffi::copy_string_from_raw;
-use perry_ui::callback::Callback;
-use perry_ui::js;
-use std::cell::RefCell;
-use std::collections::HashMap;
+use perry_ui::{js, webview};
 
 use super::{get_widget, NativeView};
 use crate::callbacks::HeldCallback;
 use crate::crash_log::catch_callback_panic;
-
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-
-#[derive(Default)]
-struct WebViewState {
-    on_should_navigate: Option<Callback>,
-    on_loaded: Option<Callback>,
-    on_error: Option<Callback>,
-    /// Empty allows every host.
-    allowed_domains: Vec<String>,
-}
-
-thread_local! {
-    /// Keyed by the address of the web view, whose delegate removes the entry.
-    static WEBVIEW_STATES: RefCell<HashMap<usize, WebViewState>> = RefCell::new(HashMap::new());
-}
 
 /// The text of a nullable `NSString`.
 unsafe fn text(string: *const NSString) -> String {
@@ -48,38 +29,8 @@ unsafe fn url_of(owner: *const AnyObject) -> String {
     text(msg_send![url, absoluteString])
 }
 
-/// Whether the page may go to `url`: the allowlist decides first, then the
-/// callback, where returning `undefined` allows.
-fn navigation_allowed(webview: usize, url: &str) -> bool {
-    let (callback, domains) = WEBVIEW_STATES.with(|states| {
-        states
-            .borrow()
-            .get(&webview)
-            .map(|state| {
-                (
-                    state.on_should_navigate.clone(),
-                    state.allowed_domains.clone(),
-                )
-            })
-            .unwrap_or_default()
-    });
-    if !perry_ui::webview_navigation::navigation_allowed(url, &domains) {
-        return false;
-    }
-    callback
-        .and_then(|callback| callback.call_with(|| [js::string(url)]))
-        .is_none_or(|answer| answer.to_bits() == TAG_UNDEFINED || js::truthy(answer))
-}
-
 pub struct PerryWebViewDelegateIvars {
-    webview: usize,
-}
-
-/// The web view owns its delegate, so this runs when the web view goes away.
-impl Drop for PerryWebViewDelegateIvars {
-    fn drop(&mut self) {
-        let _ = WEBVIEW_STATES.try_with(|states| states.borrow_mut().remove(&self.webview));
-    }
+    widget: i64,
 }
 
 define_class!(
@@ -109,7 +60,10 @@ define_class!(
                         let request: *const AnyObject = msg_send![action, request];
                         url_of(request)
                     };
-                    if !navigation_allowed(self.ivars().webview, &url) {
+                    // The rules of a page go away with its widget, but something else may
+                    // still hold the view.
+                    let widget = self.ivars().widget;
+                    if get_widget(widget).is_none() || !webview::allows(widget, &url) {
                         policy.set(POLICY_CANCEL);
                     }
                 }),
@@ -120,14 +74,11 @@ define_class!(
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
-        fn did_finish(&self, webview: *mut AnyObject, _navigation: *mut AnyObject) {
-            let Some(on_loaded) = self.callback(|state| &state.on_loaded) else {
-                return;
-            };
+        fn did_finish(&self, view: *mut AnyObject, _navigation: *mut AnyObject) {
             catch_callback_panic(
                 "webview onLoaded",
                 std::panic::AssertUnwindSafe(|| {
-                    on_loaded.call(|| js::string(&unsafe { url_of(webview) }));
+                    webview::loaded(self.ivars().widget, &unsafe { url_of(view) });
                 }),
             );
         }
@@ -157,19 +108,12 @@ define_class!(
 );
 
 impl PerryWebViewDelegate {
-    fn new(webview: usize) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryWebViewDelegateIvars { webview });
+    fn new(widget: i64) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(PerryWebViewDelegateIvars { widget });
         unsafe { msg_send![super(this), init] }
     }
 
-    fn callback(&self, which: impl Fn(&WebViewState) -> &Option<Callback>) -> Option<Callback> {
-        WEBVIEW_STATES.with_borrow(|states| which(states.get(&self.ivars().webview)?).clone())
-    }
-
     fn dispatch_error(&self, error: *mut AnyObject) {
-        let Some(on_error) = self.callback(|state| &state.on_error) else {
-            return;
-        };
         catch_callback_panic(
             "webview onError",
             std::panic::AssertUnwindSafe(|| unsafe {
@@ -179,7 +123,7 @@ impl PerryWebViewDelegate {
                     let code: isize = msg_send![error, code];
                     (code, text(msg_send![error, localizedDescription]))
                 };
-                on_error.call_with(|| [code as f64, js::string(&message)]);
+                webview::failed(self.ivars().widget, code as f64, &message);
             }),
         );
     }
@@ -203,23 +147,18 @@ pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral: f64) -> i6
             msg_send![allocated, initWithFrame: frame, configuration: &*configuration];
         let view = Retained::from_raw(view).expect("WKWebView initializes");
 
-        let key = key(&view);
-        WEBVIEW_STATES.with(|states| states.borrow_mut().insert(key, WebViewState::default()));
-        let delegate = PerryWebViewDelegate::new(key);
+        let widget = super::register_widget(view.clone());
+        let delegate = PerryWebViewDelegate::new(widget);
         let _: () = msg_send![&*view, setNavigationDelegate: &*delegate];
         super::keep_alive(&view, &delegate);
 
         load(&view, &url);
-        super::register_widget(view)
+        widget
     }
 }
 
 fn webkit_class(name: &std::ffi::CStr) -> &'static AnyClass {
     AnyClass::get(name).expect("the program links WebKit")
-}
-
-fn key(view: &Retained<NativeView>) -> usize {
-    Retained::as_ptr(view) as usize
 }
 
 unsafe fn data_store(ephemeral: bool) -> Retained<AnyObject> {
@@ -330,12 +269,6 @@ pub fn set_user_agent(handle: i64, user_agent_ptr: *const u8) {
     }
 }
 
-/// Replace the hosts the page may visit with a JS array of strings.
-pub fn set_allowed_domains(handle: i64, domains: i64) {
-    let domains = js::read_strings(domains);
-    update(handle, |state| state.allowed_domains = domains);
-}
-
 /// Change the data store of the configuration. See [`create`]: pages the view has
 /// already loaded keep theirs.
 pub fn set_ephemeral(handle: i64, ephemeral: i64) {
@@ -346,33 +279,4 @@ pub fn set_ephemeral(handle: i64, ephemeral: i64) {
                 msg_send![&*configuration, setWebsiteDataStore: &*data_store(ephemeral != 0)];
         }
     }
-}
-
-fn update(handle: i64, change: impl FnOnce(&mut WebViewState)) {
-    let Some(view) = get_widget(handle) else {
-        return;
-    };
-    WEBVIEW_STATES.with(|states| {
-        if let Some(state) = states.borrow_mut().get_mut(&key(&view)) {
-            change(state);
-        }
-    });
-}
-
-pub fn set_on_should_navigate(handle: i64, closure: f64) {
-    update(handle, |state| {
-        state.on_should_navigate = Some(Callback::new(closure))
-    });
-}
-
-pub fn set_on_loaded(handle: i64, closure: f64) {
-    update(handle, |state| {
-        state.on_loaded = Some(Callback::new(closure))
-    });
-}
-
-pub fn set_on_error(handle: i64, closure: f64) {
-    update(handle, |state| {
-        state.on_error = Some(Callback::new(closure))
-    });
 }
