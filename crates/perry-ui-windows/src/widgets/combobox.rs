@@ -7,40 +7,21 @@
 //! the picker already handles. Both paths land in the central WM_COMMAND
 //! dispatcher; we add a Combobox arm there.
 
-use crate::wide::to_wide;
-use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::wide::{to_wide, window_text};
+use perry_ui::js;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 const CB_ADDSTRING: u32 = 0x0143;
 const CB_GETCURSEL: u32 = 0x0147;
 const CB_GETLBTEXT: u32 = 0x0148;
-
-thread_local! {
-    static CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_windows_combobox_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
+const CB_GETLBTEXTLEN: u32 = 0x0149;
 
 pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
     let initial = unsafe { str_from_header(initial_ptr) };
@@ -82,9 +63,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
         };
 
         let handle = register_widget(hwnd, WidgetKind::Combobox, control_id);
-        CALLBACKS.with(|m| {
-            m.borrow_mut().insert(handle, on_change);
-        });
+        action::set(handle, on_change);
         handle
     }
 }
@@ -111,48 +90,21 @@ pub fn set_value(handle: i64, value_ptr: *const u8) {
         return;
     };
     let wide = to_wide(&value);
-    unsafe {
+    action::quietly(|| unsafe {
         SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())).ok();
-    }
+    });
 }
 
 pub fn get_value(handle: i64) -> f64 {
-    let undefined = f64::from_bits(0x7FFC_0000_0000_0001);
-    let Some(hwnd) = super::get_hwnd(handle) else {
-        return undefined;
-    };
-    unsafe {
-        // Buffer for the edit-text portion. 1024 covers anything a
-        // user would reasonably type; truncate cleanly otherwise.
-        let mut buf = [0u16; 1024];
-        let len = GetWindowTextW(hwnd, &mut buf) as usize;
-        let s = String::from_utf16_lossy(&buf[..len]);
-        let bytes = s.as_bytes();
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    js::optional_string(super::get_hwnd(handle).map(window_text).as_deref())
 }
 
 /// Called by the WM_COMMAND router when CBN_EDITCHANGE (5) or
 /// CBN_SELCHANGE (1) fires on a Combobox handle. Reads the current
 /// edit-text value and fires onChange with it (NaN-boxed STRING).
 pub fn handle_change(handle: i64) {
-    let on = CALLBACKS.with(|m| m.borrow().get(&handle).copied().unwrap_or(0.0));
-    if on == 0.0 {
-        return;
-    }
-    let Some(hwnd) = super::get_hwnd(handle) else {
-        return;
-    };
-    unsafe {
-        let mut buf = [0u16; 1024];
-        let len = GetWindowTextW(hwnd, &mut buf) as usize;
-        let s = String::from_utf16_lossy(&buf[..len]);
-        let bytes = s.as_bytes();
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        let arg = js_nanbox_string(header as i64);
-        let closure_ptr = js_nanbox_get_pointer(on) as *const u8;
-        js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        action::call(handle, || js::string(&window_text(hwnd)));
     }
 }
 
@@ -168,19 +120,14 @@ pub fn handle_dropdown_pick(handle: i64) {
         if idx < 0 {
             return;
         }
-        let mut buf = [0u16; 1024];
-        SendMessageW(
-            hwnd,
-            CB_GETLBTEXT,
-            Some(WPARAM(idx as usize)),
-            Some(LPARAM(buf.as_mut_ptr() as isize)),
-        );
-        // Find null terminator + write back into edit field.
-        let nul = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        if !buf.is_empty() {
-            SetWindowTextW(hwnd, windows::core::PCWSTR(buf.as_ptr())).ok();
-        }
-        let _ = nul;
+        let row = Some(WPARAM(idx as usize));
+        let len = SendMessageW(hwnd, CB_GETLBTEXTLEN, row, Some(LPARAM(0))).0;
+        let mut text = vec![0u16; len.max(0) as usize + 1];
+        let target = Some(LPARAM(text.as_mut_ptr() as isize));
+        SendMessageW(hwnd, CB_GETLBTEXT, row, target);
+        action::quietly(|| {
+            SetWindowTextW(hwnd, windows::core::PCWSTR(text.as_ptr())).ok();
+        });
     }
     handle_change(handle);
 }

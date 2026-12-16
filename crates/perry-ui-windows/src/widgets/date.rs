@@ -2,17 +2,14 @@
 //! their date with the same messages.
 
 use crate::wide::to_wide;
-use perry_ui::callback::Callback;
 use perry_ui::js;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_DATE_CLASSES, INITCOMMONCONTROLSEX};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 /// A month of days.
 pub mod calendar {
@@ -45,10 +42,6 @@ const GET_DATE: u32 = 0x1001;
 const SET_DATE: u32 = 0x1002;
 /// The control sends the Unicode variant.
 pub const DTN_DATETIMECHANGE: i32 = -759;
-
-thread_local! {
-    static CALLBACKS: RefCell<HashMap<i64, Callback>> = RefCell::new(HashMap::new());
-}
 
 /// `SYSTEMTIME`
 #[repr(C)]
@@ -119,8 +112,7 @@ fn create(
     let year = if year > 0 { year } else { 2026 };
     let month = if (1..=12).contains(&month) { month } else { 1 };
     show(hwnd, year, month, 1);
-    let on_change = Callback::new(on_change);
-    CALLBACKS.with_borrow_mut(|callbacks| callbacks.insert(handle, on_change));
+    action::set(handle, on_change);
     handle
 }
 
@@ -137,9 +129,7 @@ pub fn get_selected_date(handle: i64) -> f64 {
 
 /// The window that gets `WM_NOTIFY` calls it for `MCN_SELCHANGE` and `DTN_DATETIMECHANGE`.
 pub fn handle_selection_change(handle: i64) {
-    let on_change = CALLBACKS.with_borrow(|callbacks| callbacks.get(&handle).cloned());
-    if let (Some(on_change), Some(hwnd)) = (on_change, super::get_hwnd(handle)) {
-        let date = iso(hwnd);
-        on_change.call(|| js::string(&date));
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        action::call(handle, || js::string(&iso(hwnd)));
     }
 }

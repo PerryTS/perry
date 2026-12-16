@@ -14,6 +14,7 @@ pub mod state;
 pub mod tree;
 pub mod widgets;
 
+use perry_ui::callback::Callback;
 use std::ffi::CString;
 use tree::{NodeData, NodeKind};
 
@@ -75,7 +76,7 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr:
 pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Button);
     node.text = cstring_from_header(label_ptr as *const u8);
-    node.action_closure = Some(on_press);
+    node.on_press = Some(Callback::new(on_press));
     tree::register_node(node)
 }
 
@@ -117,7 +118,7 @@ pub extern "C" fn perry_ui_divider_create() -> i64 {
 pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Toggle);
     node.text = cstring_from_header(label_ptr as *const u8);
-    node.on_change_closure = Some(on_change);
+    node.on_change = Some(Callback::new(on_change));
     tree::register_node(node)
 }
 
@@ -127,7 +128,7 @@ pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, on_change: f64) -> 
     node.slider_min = min;
     node.slider_max = max;
     node.slider_value = min;
-    node.on_change_closure = Some(on_change);
+    node.on_change = Some(Callback::new(on_change));
     tree::register_node(node)
 }
 
@@ -172,7 +173,7 @@ pub extern "C" fn perry_ui_picker_create(on_change: f64) -> i64 {
     // signature mis-binds `on_change` on the Windows x64 ABI (issue #5491).
     // No label is wired from TS, so the picker has no leading text.
     let mut node = NodeData::new(NodeKind::Picker);
-    node.on_change_closure = Some(on_change);
+    node.on_change = Some(Callback::new(on_change));
     tree::register_node(node)
 }
 

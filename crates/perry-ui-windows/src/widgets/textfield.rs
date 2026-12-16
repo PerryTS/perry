@@ -1,7 +1,8 @@
 //! TextField widget — Win32 EDIT control (ES_AUTOHSCROLL)
 
-use crate::wide::to_wide;
+use crate::wide::{to_wide, window_text};
 use perry_ui::geisterhand::{self, Event, Widget};
+use perry_ui::js;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -14,20 +15,11 @@ use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 thread_local! {
-    static TEXTFIELD_CALLBACKS: RefCell<HashMap<i64, *const u8>> = RefCell::new(HashMap::new());
-    // Guard against re-entrant EN_CHANGE notifications during set_string_value
-    static SUPPRESS_CHANGE: RefCell<bool> = RefCell::new(false);
     /// Background color (COLORREF) and brush per textfield handle
     static TEXTFIELD_BG: RefCell<HashMap<i64, (u32, HBRUSH)>> = RefCell::new(HashMap::new());
     /// Foreground COLORREF per textfield handle.
@@ -43,7 +35,6 @@ thread_local! {
 /// Create a TextField. Returns widget handle.
 pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
     let placeholder = unsafe { str_from_header(placeholder_ptr) };
-    let callback_ptr = unsafe { js_nanbox_get_pointer(on_change) } as *const u8;
     let control_id = alloc_control_id();
 
     let class_name = to_wide("EDIT");
@@ -95,9 +86,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
                 Some(LPARAM(0)),
             );
         }
-        TEXTFIELD_CALLBACKS.with(|cb| {
-            cb.borrow_mut().insert(handle, callback_ptr);
-        });
+        action::set(handle, on_change);
         geisterhand::register(
             handle,
             Widget::TextField,
@@ -116,36 +105,10 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
     }
 }
 
-/// Handle EN_CHANGE notification — read text and call the on_change callback.
+/// Handle EN_CHANGE: call `onChange` with the text.
 pub fn handle_change(handle: i64) {
-    let suppressed = SUPPRESS_CHANGE.with(|s| *s.borrow());
-    if suppressed {
-        return;
-    }
-
     if let Some(hwnd) = super::get_hwnd(handle) {
-        let text = unsafe {
-            let len = GetWindowTextLengthW(hwnd);
-            if len == 0 {
-                String::new()
-            } else {
-                let mut buf = vec![0u16; (len + 1) as usize];
-                GetWindowTextW(hwnd, &mut buf);
-                String::from_utf16_lossy(&buf[..len as usize])
-            }
-        };
-
-        let ptr = TEXTFIELD_CALLBACKS.with(|cb| {
-            let callbacks = cb.borrow();
-            callbacks.get(&handle).copied()
-        });
-        if let Some(ptr) = ptr {
-            let bytes = text.as_bytes();
-            let str_ptr =
-                perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-            let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-            unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, nanboxed) };
-        }
+        action::call(handle, || js::string(&window_text(hwnd)));
     }
 }
 
@@ -300,23 +263,7 @@ pub fn set_on_submit(handle: i64, callback: f64) {
 
 /// Get the current text from a TextField. Returns a perry string pointer (i64).
 pub fn get_string(handle: i64) -> i64 {
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            let text = unsafe {
-                let len = GetWindowTextLengthW(hwnd);
-                if len == 0 {
-                    return perry_runtime::string::js_string_from_bytes(b"".as_ptr(), 0) as i64;
-                }
-                let mut buf = vec![0u16; (len + 1) as usize];
-                GetWindowTextW(hwnd, &mut buf);
-                String::from_utf16_lossy(&buf[..len as usize])
-            };
-            let bytes = text.as_bytes();
-            return perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
-                as i64;
-        }
-    }
-    0
+    js::raw_string(&super::get_hwnd(handle).map(window_text).unwrap_or_default())
 }
 
 /// Set the text value of a TextField programmatically.
@@ -328,11 +275,9 @@ pub fn set_string_value(handle: i64, text_ptr: *const u8) {
 /// Set the text value from backend-neutral state binding code.
 pub fn set_string_str(handle: i64, text: &str) {
     if let Some(hwnd) = super::get_hwnd(handle) {
-        SUPPRESS_CHANGE.with(|s| *s.borrow_mut() = true);
         let wide = to_wide(text);
-        unsafe {
+        action::quietly(|| unsafe {
             let _ = SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr()));
-        }
-        SUPPRESS_CHANGE.with(|s| *s.borrow_mut() = false);
+        });
     }
 }

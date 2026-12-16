@@ -1,7 +1,7 @@
 //! Command palette: a popup window that holds a search field and a list box with the rows of
 //! `perry_ui::command_palette`.
 
-use crate::wide::to_wide;
+use crate::wide::{to_wide, window_text};
 use perry_ui::command_palette;
 use std::cell::RefCell;
 use windows::core::PCWSTR;
@@ -199,10 +199,7 @@ unsafe extern "system" fn palette_wnd_proc(
             if control_id == 1 && notify == 0x0300 {
                 POPUP.with(|p| {
                     if let Some((_, edit, _)) = *p.borrow() {
-                        let mut buf = [0u16; 256];
-                        let len = GetWindowTextW(edit, &mut buf);
-                        let s = String::from_utf16_lossy(&buf[..len as usize]);
-                        command_palette::set_query(&s);
+                        command_palette::set_query(&window_text(edit));
                     }
                 });
                 refresh();

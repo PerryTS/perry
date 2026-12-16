@@ -2,31 +2,20 @@
 
 use crate::wide::to_wide;
 use perry_ui::geisterhand::{self, Event, Widget};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use perry_ui::js;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-thread_local! {
-    static TOGGLE_CALLBACKS: RefCell<HashMap<i64, *const u8>> = RefCell::new(HashMap::new());
-}
 
 /// Create a Toggle (checkbox). Returns widget handle.
 pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
     let label = unsafe { str_from_header(label_ptr) };
-    let callback_ptr = unsafe { js_nanbox_get_pointer(on_change) } as *const u8;
     let control_id = alloc_control_id();
 
     let wide = to_wide(&label);
@@ -50,9 +39,7 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
         .unwrap();
 
         let handle = register_widget(hwnd, WidgetKind::Toggle, control_id);
-        TOGGLE_CALLBACKS.with(|cb| {
-            cb.borrow_mut().insert(handle, callback_ptr);
-        });
+        action::set(handle, on_change);
         geisterhand::register(handle, Widget::Toggle, Event::Change, on_change, label_ptr);
         handle
     }
@@ -65,15 +52,7 @@ pub fn handle_click(handle: i64) {
             SendMessageW(hwnd, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0))).0
                 == BST_CHECKED.0 as isize
         };
-        let value = if checked { 1.0 } else { 0.0 };
-
-        let ptr = TOGGLE_CALLBACKS.with(|cb| {
-            let callbacks = cb.borrow();
-            callbacks.get(&handle).copied()
-        });
-        if let Some(ptr) = ptr {
-            unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, value) };
-        }
+        action::call(handle, || js::boolean(checked));
     }
 }
 

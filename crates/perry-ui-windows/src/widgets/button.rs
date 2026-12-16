@@ -1,6 +1,6 @@
 //! Button widget — Win32 BUTTON control (BS_PUSHBUTTON)
 
-use crate::wide::to_wide;
+use crate::wide::{to_wide, window_text};
 use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,12 +13,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -41,8 +36,6 @@ impl ButtonContent {
 }
 
 thread_local! {
-    // Map from widget handle -> callback pointer
-    static BUTTON_CALLBACKS: RefCell<HashMap<i64, *const u8>> = RefCell::new(HashMap::new());
     // Separate title/icon state lets image-position changes preserve both.
     static BUTTON_CONTENT: RefCell<HashMap<i64, ButtonContent>> = RefCell::new(HashMap::new());
     // Map from widget handle -> text COLORREF
@@ -54,18 +47,9 @@ thread_local! {
     static BTN_HWND_TO_HANDLE: RefCell<HashMap<isize, i64>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_windows_button_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    BUTTON_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_raw_const_ptr_slot(callback);
-        }
-    });
-}
-
 /// Create a Button. Returns widget handle.
 pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
     let label = unsafe { str_from_header(label_ptr) };
-    let callback_ptr = unsafe { js_nanbox_get_pointer(on_press) } as *const u8;
     let control_id = alloc_control_id();
 
     let wide = to_wide(&label);
@@ -103,9 +87,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
             );
         }
         BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
-        BUTTON_CALLBACKS.with(|cb| {
-            cb.borrow_mut().insert(handle, callback_ptr);
-        });
+        action::set(handle, on_press);
         BUTTON_CONTENT.with(|content| {
             content
                 .borrow_mut()
@@ -118,15 +100,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
 /// Handle button click (BN_CLICKED).
 pub fn handle_click(handle: i64) {
-    // Extract the callback pointer first, then drop the borrow before calling it.
-    // The closure may create new buttons (borrowing BUTTON_CALLBACKS mutably).
-    let ptr = BUTTON_CALLBACKS.with(|cb| {
-        let callbacks = cb.borrow();
-        callbacks.get(&handle).copied()
-    });
-    if let Some(ptr) = ptr {
-        unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
-    }
+    action::run(handle);
 }
 
 /// Set whether a Button has a visible border.
@@ -334,8 +308,7 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
 /// (the STATIC alignment bits Text uses would change the BUTTON's type).
 /// Returns false when `handle` is not a button.
 pub fn set_alignment(handle: i64, alignment: i64) -> bool {
-    let is_button = BUTTON_CONTENT.with(|c| c.borrow().contains_key(&handle))
-        || BUTTON_CALLBACKS.with(|c| c.borrow().contains_key(&handle));
+    let is_button = BUTTON_CONTENT.with(|c| c.borrow().contains_key(&handle));
     if !is_button {
         return false;
     }
@@ -466,11 +439,8 @@ pub fn handle_draw_item(lparam: LPARAM) -> bool {
                 draw_centered_text(hdc, rect, &composed_button_text(&content));
             }
         } else {
-            let text_len = GetWindowTextLengthW(dis.hwndItem);
-            if text_len > 0 {
-                let mut buf = vec![0u16; (text_len + 1) as usize];
-                GetWindowTextW(dis.hwndItem, &mut buf);
-                let text = String::from_utf16_lossy(&buf[..text_len as usize]);
+            let text = window_text(dis.hwndItem);
+            if !text.is_empty() {
                 draw_centered_text(hdc, rect, &text);
             }
         }
