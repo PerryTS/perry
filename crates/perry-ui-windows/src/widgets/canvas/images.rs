@@ -13,7 +13,9 @@ thread_local! {
 }
 
 pub fn load(path: String) -> i64 {
-    let path = perry_ui::assets::resolve(&path);
+    let path = perry_ui::assets::resolve(&path)
+        .to_string_lossy()
+        .into_owned();
     let loaded = IMAGES.with(|images| images.borrow_mut().load(path.clone(), decode));
     promise(&path, loaded)
 }

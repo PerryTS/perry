@@ -179,7 +179,7 @@ Two distinct constructors:
 On macOS, iOS, tvOS, visionOS, Linux and Windows, a relative path is looked up in the resources of
 the app bundle (Apple platforms), then beside the executable, and then in the working directory.
 The same rule holds for the other files that a program names by path: the images of a canvas, of an
-`ImageGallery` and of the tray, and the app icon.
+`ImageGallery` and of the tray, and, on macOS and Linux, the app icon.
 
 Use `widgetSetWidth(img, N)` / `widgetSetHeight(img, N)` to size the image.
 

@@ -67,7 +67,7 @@ fn load_tray_icon(path: &str) -> HICON {
         let cy = GetSystemMetrics(SM_CYSMICON);
 
         if !path.is_empty() {
-            let wide = to_wide(&perry_ui::assets::resolve(path));
+            let wide = to_wide(&perry_ui::assets::resolve(path).to_string_lossy());
             // LoadImageW with LR_LOADFROMFILE handles both .ico and .png on
             // modern Windows (Vista+ icon format support is broad enough that
             // a 32x32 PNG works in practice — same trick Electron uses).

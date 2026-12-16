@@ -13,7 +13,7 @@ pub extern "C" fn perry_ui_app_set_icon(path_ptr: i64) {
         return;
     }
 
-    let resolved = std::path::PathBuf::from(perry_ui::assets::resolve(&path));
+    let resolved = perry_ui::assets::resolve(&path);
     if !resolved.exists() {
         return;
     }

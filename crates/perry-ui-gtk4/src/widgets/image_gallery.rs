@@ -58,7 +58,7 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
     }
     // Remote URLs are not loaded on GTK4 (that would need libsoup3).
     let path = perry_ui::assets::resolve(&url);
-    if std::path::Path::new(&path).exists() {
+    if path.exists() {
         picture.set_filename(Some(path));
     }
     pages.append(&picture);

@@ -14,4 +14,6 @@ pub fn resolve(path: &str) -> String {
     };
     let resources = resources.map(|dir| dir.to_string());
     perry_ui::assets::resolve_in(resources.as_deref().map(Path::new), path)
+        .to_string_lossy()
+        .into_owned()
 }
