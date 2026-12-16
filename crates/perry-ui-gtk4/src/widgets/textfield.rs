@@ -1,6 +1,6 @@
 use super::input::{quietly, OnChange};
 use gtk4::prelude::*;
-use gtk4::{Entry, EventControllerFocus};
+use gtk4::{Editable, Entry, EventControllerFocus};
 use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 use perry_ui::js;
@@ -45,10 +45,10 @@ pub fn focus(handle: i64) {
     }
 }
 
-/// Get the current text of an editable text field, returning a NaN-boxed string.
+/// Get the current text of a text field or a secure field, returning a NaN-boxed string.
 pub fn get_string(handle: i64) -> i64 {
     if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<Entry>() {
+        if let Some(entry) = widget.dynamic_cast_ref::<Editable>() {
             return js::raw_string(&entry.text());
         }
     }
@@ -75,11 +75,11 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     let _ = (handle, r, g, b, a);
 }
 
-/// Set the text of an editable text field from a StringHeader pointer.
+/// Set the text of a text field or a secure field from a StringHeader pointer.
 pub fn set_string_value(handle: i64, text_ptr: *const u8) {
     let text = unsafe { str_from_header(text_ptr) };
     if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<Entry>() {
+        if let Some(entry) = widget.dynamic_cast_ref::<Editable>() {
             quietly(|| entry.set_text(&text));
         }
     }
