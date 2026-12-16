@@ -1843,9 +1843,9 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
                             .then_some(index)
                     })
                     .collect();
-                sparse_indices.sort_unstable_by(|a, b| b.cmp(a));
+                sparse_indices.sort_unstable();
                 sparse_indices.dedup();
-                for i in sparse_indices {
+                for i in sparse_indices.into_iter().rev() {
                     if js_array_delete(arr, i) == 0 {
                         (*arr).length = i + 1;
                         refresh_array_numeric_layout(arr);

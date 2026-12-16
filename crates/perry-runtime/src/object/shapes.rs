@@ -7496,7 +7496,7 @@ pub(crate) fn snap_image_shape_state() -> SnapShapeState {
         // SAFETY: a present record of this agent's slab.
         records.push((id.0, unsafe { &*p }.snap_image_state()));
     });
-    records.sort_by_key(|r| r.0);
+    crate::cold_sort::sort_by_key(&mut records, |r| r.0);
     SnapShapeState {
         records,
         next: std::array::from_fn(|i| SHAPE_ID_NEXT[i].load(Relaxed)),
@@ -7789,10 +7789,10 @@ fn snap_image_mint_order(keys: &[(u32, u32)]) -> Vec<usize> {
             lazy[snap_image_mint_family(id)].push(i);
         }
     }
-    dynamic.sort_by_key(|&i| keys[i].1);
-    statics.sort_by_key(|&i| keys[i].0);
+    crate::cold_sort::sort_by_key(&mut dynamic, |&i| keys[i].1);
+    crate::cold_sort::sort_by_key(&mut statics, |&i| keys[i].0);
     for l in lazy.iter_mut() {
-        l.sort_by_key(|&i| keys[i].0);
+        crate::cold_sort::sort_by_key(l, |&i| keys[i].0);
     }
     let mut cursor = [0usize; 8];
     let mut out = Vec::with_capacity(keys.len());

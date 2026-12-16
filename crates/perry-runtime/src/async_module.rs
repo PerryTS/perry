@@ -331,7 +331,9 @@ extern "C" fn fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f64) -> 
         complete(m);
         let mut available = Vec::new();
         gather(m, &mut available);
-        available.sort_by_key(|a| (**a).async_order);
+        crate::cold_sort::sort_by_dyn(&mut available, &mut |a, b| {
+            (**a).async_order.cmp(&(**b).async_order)
+        });
         for a in available {
             if (*a).status == FAILED {
                 continue;
