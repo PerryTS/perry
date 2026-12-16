@@ -672,3 +672,60 @@ fn an_image_row_at_a_present_static_row_is_refused() {
         Ok(0)
     );
 }
+
+#[test]
+fn image_constfn_extras_survive_restart_retirement_and_reseeding() {
+    let infos = [ConstFnSlotInfo {
+        slot: 40,
+        info: crate::builtins::fn_metadata_owner::test_registered_infos(1)[0],
+    }];
+    let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17);
+    let word = LayoutWord::new(LayoutRow(1), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
+    let mut image = ShapeRecord::plain_seed_list_templates()[1]
+        .with_plain_row(0x1000, 41, 41, 0, 1, id, word, [0; 2], [0; 2]);
+    let fresh = image.with_special_facts(0, &infos, &[]);
+    // A non-heap header with exactly the image lifetime. A Box free here
+    // would be invalid even on the first retirement.
+    let mut header =
+        unsafe { *Box::from_raw(new_extras(&infos, &[]) as usize as *mut ShapeExtras) };
+    image.extras = (&raw mut header) as usize as u64 | IMAGE_EXTRAS;
+    for round in 0..3 {
+        let mut slab = ShapeSlab::new();
+        assert_eq!(unsafe { slab.copy_static_rows(1, &[image]) }, Ok(1));
+        let p = slab.record_ptr(id).unwrap();
+        let r = unsafe { &mut *p };
+        assert!(fresh.same_but_extension(r));
+        assert_eq!(r.lift(p).constfn_infos(), infos);
+        r.deprecate_special_to_any(40);
+        r.note_rollback_parent(word);
+        r.key_add_edges_mut();
+        crate::image_restart::perry_image_restart_v1();
+        assert_eq!(r.tail_deprecation(0), 1 << 8);
+        if round == 0 {
+            slab.clear();
+        }
+        drop(slab);
+        assert!(fresh.same_but_extension(&image));
+    }
+    unsafe { fresh.release_extras() };
+}
+
+#[test]
+fn a_constfn_image_with_the_wrong_tail_word_count_differs() {
+    let infos = [ConstFnSlotInfo {
+        slot: 40,
+        info: crate::builtins::fn_metadata_owner::test_registered_infos(1)[0],
+    }];
+    let fresh = ShapeRecord::new(0, 41, 41, 0, ShapeObjectKind::Ordinary, 0).with_special_facts(
+        0,
+        &infos,
+        &[],
+    );
+    let mut header =
+        unsafe { *Box::from_raw(new_extras(&infos, &[]) as usize as *mut ShapeExtras) };
+    header.tail_to_any = Vec::new().into_boxed_slice().into();
+    let mut bad = fresh;
+    bad.extras = (&raw mut header) as usize as u64 | IMAGE_EXTRAS;
+    assert!(!fresh.same_but_extension(&bad));
+    unsafe { fresh.release_extras() };
+}
