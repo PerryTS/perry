@@ -35,7 +35,9 @@ objc2-foundation = { version = "0.3", features = [
     "NSRunLoop",
     "NSURL",
     "NSArray",
+    "NSEnumerator",
     "NSError",
+    "NSSet",
 ] }
 objc2-core-foundation = { version = "0.3", features = [
     "CFCGTypes",

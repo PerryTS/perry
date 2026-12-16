@@ -100,13 +100,9 @@ fn present_overlay(widget_handle: i64) {
     };
 
     unsafe {
-        // Find the key window — UIApplication.sharedApplication.keyWindow
-        // is deprecated on iOS 13+ but works for the simple case; iterate
-        // connectedScenes for the modern path.
-        let key_window = find_key_window();
-        if key_window.is_null() {
+        let Some(key_window) = super::window::key_window() else {
             return;
-        }
+        };
 
         // Compute trigger's frame in window coordinates.
         let host_obj: &AnyObject = &*host;
@@ -137,7 +133,7 @@ fn present_overlay(widget_handle: i64) {
 
         // Anchor below the trigger; flip above if it overflows the
         // window. The full-screen overlay receives tap-outside dismiss.
-        let window_bounds: CGRect = msg_send![key_window, bounds];
+        let window_bounds: CGRect = key_window.bounds();
 
         let mut panel_x = host_in_window.origin.x;
         let mut panel_y = host_in_window.origin.y + host_in_window.size.height + 4.0;
@@ -217,7 +213,7 @@ fn present_overlay(widget_handle: i64) {
         let _: () = msg_send![&*card, addSubview: content_obj];
 
         let _: () = msg_send![&*backdrop, addSubview: &*card];
-        let _: () = msg_send![key_window, addSubview: &*backdrop];
+        let _: () = msg_send![&*key_window, addSubview: &*backdrop];
 
         // Tap-outside-to-dismiss: a UITapGestureRecognizer on the
         // backdrop that ignores taps falling on the card.
@@ -246,71 +242,4 @@ fn dismiss_overlay(widget_handle: i64) {
             let _: () = msg_send![&*overlay, removeFromSuperview];
         }
     }
-}
-
-/// Locate the key UIWindow. Tries the iOS 13+ scene-based path first
-/// (UIApplication.sharedApplication.connectedScenes → keyWindow), then
-/// falls back to the deprecated UIApplication.keyWindow.
-unsafe fn find_key_window() -> *mut AnyObject {
-    let app_cls = AnyClass::get(c"UIApplication").unwrap();
-    let app: *mut AnyObject = msg_send![app_cls, sharedApplication];
-    if app.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    // Scene-based lookup: pick the first UIWindowScene in foreground
-    // active, then its keyWindow.
-    let scenes: *mut AnyObject = msg_send![app, connectedScenes];
-    if !scenes.is_null() {
-        let enumerator: *mut AnyObject = msg_send![scenes, objectEnumerator];
-        if !enumerator.is_null() {
-            loop {
-                let scene: *mut AnyObject = msg_send![enumerator, nextObject];
-                if scene.is_null() {
-                    break;
-                }
-                let activation_state: i64 = msg_send![scene, activationState];
-                // UISceneActivationStateForegroundActive = 0
-                if activation_state != 0 {
-                    continue;
-                }
-                let scene_cls = AnyClass::get(c"UIWindowScene");
-                if let Some(cls) = scene_cls {
-                    let is_window_scene: bool = msg_send![scene, isKindOfClass: cls];
-                    if !is_window_scene {
-                        continue;
-                    }
-                }
-                let windows: *mut AnyObject = msg_send![scene, windows];
-                if windows.is_null() {
-                    continue;
-                }
-                let count: i64 = msg_send![windows, count];
-                for i in 0..count {
-                    let window: *mut AnyObject = msg_send![windows, objectAtIndex: i as u64];
-                    if window.is_null() {
-                        continue;
-                    }
-                    let is_key: bool = msg_send![window, isKeyWindow];
-                    if is_key {
-                        return window;
-                    }
-                }
-                // No keyWindow in this scene? Fall back to its first.
-                if count > 0 {
-                    return msg_send![windows, objectAtIndex: 0u64];
-                }
-            }
-        }
-    }
-
-    // Deprecated fallback — works on pre-iOS-13 contexts.
-    let windows: *mut AnyObject = msg_send![app, windows];
-    if !windows.is_null() {
-        let count: i64 = msg_send![windows, count];
-        if count > 0 {
-            return msg_send![windows, objectAtIndex: 0u64];
-        }
-    }
-    std::ptr::null_mut()
 }

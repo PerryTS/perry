@@ -2,80 +2,10 @@
 
 use crate::callbacks::{call_later, HeldCallback};
 use crate::queue::{later_on_main, Carried};
+use crate::uikit::window::topmost_view_controller;
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
-
-/// Locate the topmost view controller for presenting modals. Walks up from
-/// the keyWindow's rootViewController past any already-presented modals so
-/// we can stack alerts.
-pub unsafe fn topmost_view_controller() -> *mut AnyObject {
-    let app_cls = match AnyClass::get(c"UIApplication") {
-        Some(c) => c,
-        None => return std::ptr::null_mut(),
-    };
-    let app: *mut AnyObject = msg_send![app_cls, sharedApplication];
-    if app.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    // Scene-based lookup (iOS 13+).
-    let mut root_vc: *mut AnyObject = std::ptr::null_mut();
-    let scenes: *mut AnyObject = msg_send![app, connectedScenes];
-    if !scenes.is_null() {
-        let enumerator: *mut AnyObject = msg_send![scenes, objectEnumerator];
-        if !enumerator.is_null() {
-            loop {
-                let scene: *mut AnyObject = msg_send![enumerator, nextObject];
-                if scene.is_null() {
-                    break;
-                }
-                if let Some(ws_cls) = AnyClass::get(c"UIWindowScene") {
-                    let is_ws: bool = msg_send![scene, isKindOfClass: ws_cls];
-                    if !is_ws {
-                        continue;
-                    }
-                }
-                let windows: *mut AnyObject = msg_send![scene, windows];
-                if windows.is_null() {
-                    continue;
-                }
-                let count: i64 = msg_send![windows, count];
-                for i in 0..count {
-                    let w: *mut AnyObject = msg_send![windows, objectAtIndex: i as u64];
-                    if w.is_null() {
-                        continue;
-                    }
-                    let is_key: bool = msg_send![w, isKeyWindow];
-                    if is_key {
-                        root_vc = msg_send![w, rootViewController];
-                        break;
-                    }
-                }
-                if !root_vc.is_null() {
-                    break;
-                }
-            }
-        }
-    }
-
-    if root_vc.is_null() {
-        // Deprecated fallback for very old contexts.
-        let key_window: *mut AnyObject = msg_send![app, keyWindow];
-        if !key_window.is_null() {
-            root_vc = msg_send![key_window, rootViewController];
-        }
-    }
-
-    while !root_vc.is_null() {
-        let presented: *mut AnyObject = msg_send![root_vc, presentedViewController];
-        if presented.is_null() {
-            break;
-        }
-        root_vc = presented;
-    }
-    root_vc
-}
 
 /// UIKit shows it in a later turn of the main queue, from whatever thread the program runs on.
 pub fn alert(title: &str, message: &str, buttons: &[String], callback: f64) {
@@ -146,14 +76,13 @@ unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback:
         }
     }
 
-    let host_vc = topmost_view_controller();
-    if host_vc.is_null() {
+    let Some(host_vc) = topmost_view_controller() else {
         return;
-    }
+    };
     // UIAlertController is autoreleased (Apple convention: factory methods
     // other than alloc/new/copy/mutableCopy return +0). presentViewController
     // synchronously retains the controller for its presented-VC tracking, so
     // we don't need to retain it ourselves.
     let nil: *mut AnyObject = std::ptr::null_mut();
-    let _: () = msg_send![host_vc, presentViewController: alert, animated: true, completion: nil];
+    let _: () = msg_send![&*host_vc, presentViewController: alert, animated: true, completion: nil];
 }

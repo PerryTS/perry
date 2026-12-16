@@ -101,10 +101,9 @@ unsafe fn present_picker(limit: i64) -> bool {
     ) else {
         return false;
     };
-    let vc = crate::widgets::alert::topmost_view_controller();
-    if vc.is_null() {
+    let Some(vc) = crate::widgets::window::topmost_view_controller() else {
         return false;
-    }
+    };
     let config: *mut AnyObject = msg_send![config_cls, alloc];
     let config: *mut AnyObject = msg_send![config, init];
     if config.is_null() {
@@ -124,7 +123,7 @@ unsafe fn present_picker(limit: i64) -> bool {
     let delegate = PerryPhotoPickerDelegate::new();
     let _: () = msg_send![picker, setDelegate: &*delegate];
     PICK_DELEGATE.with(|d| *d.borrow_mut() = Some(delegate));
-    let _: () = msg_send![vc, presentViewController: picker, animated: true, completion: std::ptr::null_mut::<AnyObject>()];
+    let _: () = msg_send![&*vc, presentViewController: picker, animated: true, completion: std::ptr::null_mut::<AnyObject>()];
     objc2::ffi::objc_release(picker.cast());
     true
 }
