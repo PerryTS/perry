@@ -20,6 +20,7 @@ mod clipboard;
 mod command_palette;
 mod containers;
 mod device_idiom;
+mod drag_drop;
 mod file_dialogs;
 mod geolocation;
 mod image_gallery;

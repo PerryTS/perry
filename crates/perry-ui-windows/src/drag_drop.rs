@@ -1,88 +1,16 @@
-//! Win32 drag & drop for `perry/ui` (issue #4773).
+//! Drag and drop on Windows, with OLE.
 //!
-//! **Compile-unverified here:** this file is written on macOS where the
-//! `x86_64-pc-windows-msvc` target cannot be `cargo check`ed in the sandbox
-//! (the `windows` crate's Win32 bindings only compile for a Windows target).
-//! The COM/Win32 code is modelled on the crate's existing OLE usage
-//! (`dialog.rs`, `file_dialog.rs`) and subclass usage (`pointer.rs`,
-//! `widgets/mod.rs`); it still needs an on-device build + smoke test.
-//!
-//! Widget-level drag/drop setters that attach behavior to an existing widget
-//! handle (1-based index into the `widgets` registry → HWND via
-//! `crate::widgets::get_hwnd`).
-//!
-//! ## Drop destination — `perry_ui_widget_on_drop`
-//! Registers an [`IDropTarget`] COM object on the widget's HWND via
-//! `RegisterDragDrop`. On `Drop`, the carried [`IDataObject`] is queried for
-//! `CF_UNICODETEXT` → `text`, `CF_HDROP` (via `DragQueryFileW`) → `files`,
-//! and the `CFSTR_INETURLW` ("UniformResourceLocatorW") format → `urls`. A
-//! `{ text?, files?, urls? }` JS object is built and the callback invoked.
-//! `DragEnter`/`DragOver` advertise `DROPEFFECT_COPY`.
-//!
-//! ## Drag source — `perry_ui_widget_set_drag_*`
-//! Each setter records a provider closure in a thread-local side table keyed
-//! by HWND, then subclasses the widget's HWND (same pattern as `pointer.rs`)
-//! so we can intercept `WM_LBUTTONDOWN`. On left-button-down for a widget
-//! that has at least one provider, we call the providers (0-arg, returning a
-//! string), build an in-process [`IDataObject`] holding the requested clipboard
-//! formats, and call `DoDragDrop` with an [`IDropSource`] advertising
-//! `DROPEFFECT_COPY`. When no provider is registered the message is forwarded
-//! to `DefSubclassProc`, so interactive controls keep working.
-//!
-//! ## Window-proc glue
-//! Drag *source* support needs to see mouse-down on the widget, which this
-//! module installs itself via `SetWindowSubclass` (no extra wiring in the
-//! crate's main WndProc). Drop *destination* support is entirely
-//! `RegisterDragDrop`-driven and needs no WndProc changes. `OleInitialize` is
-//! called once on first use (idempotent; tolerates a prior `CoInitializeEx`
-//! apartment as `RPC_E_CHANGED_MODE`/`S_FALSE`).
+//! - A drop: an [`IDropTarget`] on the window of the widget reads `CF_UNICODETEXT` as text,
+//!   `CF_HDROP` as files and `UniformResourceLocatorW` as a URL.
+//! - A drag: a subclass of that window takes `WM_LBUTTONDOWN` when the widget offers something, and
+//!   runs `DoDragDrop` with an [`IDataObject`] in the same formats. Other widgets keep the message.
 
 use crate::wide::to_wide;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use perry_ui::drag_drop::{self, Dropped, Offer};
 use std::sync::Once;
-
-// ---------------------------------------------------------------------------
-// Side tables (keyed by HWND-as-usize so the same widget's registrations
-// coalesce regardless of how many times the FFI is called).
-// ---------------------------------------------------------------------------
-
-thread_local! {
-    /// Drop callback (NaN-boxed closure) per droppable HWND.
-    static DROP_CB: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    /// Drag-source providers (NaN-boxed closures) per source HWND.
-    static DRAG_TEXT: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static DRAG_FILE: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static DRAG_URL: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    /// HWNDs already registered as drop targets (so we don't double-register).
-    static DROP_REGISTERED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
-    /// HWNDs whose drag-source subclass proc is installed.
-    static DRAG_SUBCLASSED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
-}
-
-pub(crate) fn scan_windows_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for callbacks in [&DROP_CB, &DRAG_TEXT, &DRAG_FILE, &DRAG_URL] {
-        callbacks.with(|callbacks| {
-            for callback in callbacks.borrow_mut().values_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-}
-
-fn has_any_drag_source(key: usize) -> bool {
-    DRAG_TEXT.with(|m| m.borrow().contains_key(&key))
-        || DRAG_FILE.with(|m| m.borrow().contains_key(&key))
-        || DRAG_URL.with(|m| m.borrow().contains_key(&key))
-}
-
-// ===========================================================================
-// Windows implementation.
-// ===========================================================================
 
 mod imp {
     use super::*;
-    use perry_ui::drag_drop::Dropped;
     use windows::core::{implement, BOOL, PCWSTR};
     use windows::Win32::Foundation::{
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
@@ -282,9 +210,7 @@ mod imp {
 
     #[implement(IDropTarget)]
     struct PerryDropTarget {
-        /// HWND key into `DROP_CB` (so the callback can be looked up at Drop
-        /// time, after any re-registration).
-        hwnd_key: usize,
+        widget: i64,
     }
 
     #[allow(non_snake_case)]
@@ -334,29 +260,19 @@ mod imp {
                     *pdweffect = DROPEFFECT_COPY;
                 }
             }
-            let cb = DROP_CB.with(|m| m.borrow().get(&self.hwnd_key).copied());
-            let Some(cb) = cb else {
-                return Ok(());
-            };
             let Some(data) = pdataobj.as_ref() else {
                 return Ok(());
             };
-            unsafe {
-                dispatch_drop(data, cb);
-            }
+            let dropped = unsafe {
+                Dropped {
+                    text: read_text(data),
+                    files: read_files(data),
+                    urls: read_url(data).into_iter().collect(),
+                }
+            };
+            drag_drop::deliver(self.widget, &dropped);
             Ok(())
         }
-    }
-
-    /// Read text / file / url representations off `data` and invoke `cb` with a
-    /// `{ text?, files?, urls? }` object.
-    unsafe fn dispatch_drop(data: &IDataObject, cb: f64) {
-        Dropped {
-            text: read_text(data),
-            files: read_files(data),
-            urls: read_url(data).into_iter().collect(),
-        }
-        .deliver(cb);
     }
 
     fn make_formatetc(cf: u16) -> FORMATETC {
@@ -443,17 +359,9 @@ mod imp {
     // -----------------------------------------------------------------------
 
     pub(super) fn install_drag_subclass(hwnd: HWND) {
-        let key = hwnd.0 as usize;
-        let already = DRAG_SUBCLASSED.with(|s| s.borrow().contains(&key));
-        if already {
-            return;
-        }
         unsafe {
             let _ = SetWindowSubclass(hwnd, Some(drag_subclass_proc), DRAG_SUBCLASS_ID, 0);
         }
-        DRAG_SUBCLASSED.with(|s| {
-            s.borrow_mut().insert(key);
-        });
     }
 
     unsafe extern "system" fn drag_subclass_proc(
@@ -465,9 +373,9 @@ mod imp {
         _refdata: usize,
     ) -> LRESULT {
         if msg == WM_LBUTTONDOWN {
-            let key = hwnd.0 as usize;
-            if has_any_drag_source(key) {
-                start_drag(key);
+            let widget = crate::widgets::find_handle_by_hwnd(hwnd);
+            if drag_drop::is_source(widget) {
+                start_drag(widget);
                 // Drag handled the gesture; don't forward the button-down (the
                 // OLE drag loop owns the mouse until release).
                 return LRESULT(0);
@@ -476,44 +384,26 @@ mod imp {
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 
-    /// Build the data object from whatever providers are registered for `key`
-    /// and run the OLE drag loop.
-    fn start_drag(key: usize) {
+    /// Run the OLE drag loop with what the program offers.
+    fn start_drag(widget: i64) {
+        let Some(dragged) = drag_drop::dragged(widget) else {
+            return;
+        };
         ensure_ole_initialized();
 
-        let mut formats: Vec<StoredFormat> = Vec::new();
-
-        // text → CF_UNICODETEXT (UTF-16, NUL-terminated bytes)
-        if let Some(cb) = DRAG_TEXT.with(|m| m.borrow().get(&key).copied()) {
-            if let Some(s) = perry_ui::js::call_for_string(cb) {
-                formats.push(StoredFormat {
-                    cf: CF_UNICODETEXT.0 as u16,
-                    bytes: wide_bytes(&s),
-                });
-            }
-        }
-        // file → CF_HDROP (DROPFILES header + double-NUL-terminated wide paths)
-        if let Some(cb) = DRAG_FILE.with(|m| m.borrow().get(&key).copied()) {
-            if let Some(path) = perry_ui::js::call_for_string(cb) {
-                formats.push(StoredFormat {
-                    cf: CF_HDROP.0 as u16,
-                    bytes: build_hdrop(&[path]),
-                });
-            }
-        }
-        // url → UniformResourceLocatorW (UTF-16, NUL-terminated)
-        if let Some(cb) = DRAG_URL.with(|m| m.borrow().get(&key).copied()) {
-            if let Some(s) = perry_ui::js::call_for_string(cb) {
-                formats.push(StoredFormat {
-                    cf: url_clipboard_format(),
-                    bytes: wide_bytes(&s),
-                });
-            }
-        }
-
-        if formats.is_empty() {
-            return;
-        }
+        let text = dragged.text.map(|text| StoredFormat {
+            cf: CF_UNICODETEXT.0 as u16,
+            bytes: wide_bytes(&text),
+        });
+        let file = dragged.file.map(|path| StoredFormat {
+            cf: CF_HDROP.0 as u16,
+            bytes: build_hdrop(&[path]),
+        });
+        let url = dragged.url.map(|url| StoredFormat {
+            cf: url_clipboard_format(),
+            bytes: wide_bytes(&url),
+        });
+        let formats = [text, file, url].into_iter().flatten().collect();
 
         let data: IDataObject = PerryDataObject { formats }.into();
         let source: IDropSource = PerryDropSource.into();
@@ -571,80 +461,30 @@ mod imp {
     // Drop target registration.
     // -----------------------------------------------------------------------
 
-    pub(super) fn register_drop_target(hwnd: HWND) {
+    pub(super) fn register_drop_target(hwnd: HWND, widget: i64) {
         ensure_ole_initialized();
-        let key = hwnd.0 as usize;
-        let already = DROP_REGISTERED.with(|s| s.borrow().contains(&key));
-        if already {
-            return;
-        }
-        let target: IDropTarget = PerryDropTarget { hwnd_key: key }.into();
+        let target: IDropTarget = PerryDropTarget { widget }.into();
         unsafe {
-            // RegisterDragDrop holds a reference to the target for the HWND's
-            // lifetime; leak our local strong ref so it stays alive.
-            if RegisterDragDrop(hwnd, &target).is_ok() {
-                std::mem::forget(target);
-                DROP_REGISTERED.with(|s| {
-                    s.borrow_mut().insert(key);
-                });
-            }
+            // It keeps its own reference to the target.
+            let _ = RegisterDragDrop(hwnd, &target);
         }
     }
 }
 
-// ===========================================================================
-// FFI surface — identical symbols on every platform.
-// ===========================================================================
+perry_ui::export_drag_drop!(crate::drag_drop);
 
-/// Register `widget` as a drop destination. `callback` (a NaN-boxed closure)
-/// is invoked with a `{ text?, files?, urls? }` object describing the payload
-/// when text, files, or URLs are dropped onto the widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
-    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-        return;
-    };
-    DROP_CB.with(|m| {
-        m.borrow_mut().insert(hwnd.0 as usize, callback);
-    });
-    imp::register_drop_target(hwnd);
+pub fn on_drop(widget: i64, callback: f64) {
+    if let Some(hwnd) = crate::widgets::get_hwnd(widget) {
+        if drag_drop::accept(widget, callback) {
+            imp::register_drop_target(hwnd, widget);
+        }
+    }
 }
 
-/// Register `widget` as a drag source offering plain text. `provider` (a
-/// NaN-boxed closure) returns the text payload when a drag begins.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
-    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-        return;
-    };
-    DRAG_TEXT.with(|m| {
-        m.borrow_mut().insert(hwnd.0 as usize, provider);
-    });
-    imp::install_drag_subclass(hwnd);
-}
-
-/// Register `widget` as a drag source offering a file. `provider` returns the
-/// absolute path of the file to carry.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
-    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-        return;
-    };
-    DRAG_FILE.with(|m| {
-        m.borrow_mut().insert(hwnd.0 as usize, provider);
-    });
-    imp::install_drag_subclass(hwnd);
-}
-
-/// Register `widget` as a drag source offering a web URL. `provider` returns
-/// the URL string to carry.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
-    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-        return;
-    };
-    DRAG_URL.with(|m| {
-        m.borrow_mut().insert(hwnd.0 as usize, provider);
-    });
-    imp::install_drag_subclass(hwnd);
+pub fn offer(widget: i64, offer: Offer, provider: f64) {
+    if let Some(hwnd) = crate::widgets::get_hwnd(widget) {
+        if drag_drop::offer(widget, offer, provider) {
+            imp::install_drag_subclass(hwnd);
+        }
+    }
 }

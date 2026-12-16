@@ -4,8 +4,8 @@
 //! handle. Unlike AppKit, UIKit lets any `UIView` host drag/drop via
 //! `addInteraction:` — no subclassing/swizzling. We create a shared
 //! `UIDragInteraction` / `UIDropInteraction` delegate (one singleton each), add the
-//! matching interaction to the target view, and key per-view state in
-//! thread-local side tables by the view pointer.
+//! matching interaction to the target view, and find its callbacks in
+//! `perry_ui::drag_drop` by the address of the view.
 //!
 //! Drop destination: the drop delegate advertises a copy operation and, on
 //! `performDrop`, loads `NSString` (→ `text`) and `NSURL` (file URLs → `files`,
@@ -23,41 +23,23 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, define_class, msg_send, AnyThread};
 use objc2_foundation::{NSArray, NSString};
-use perry_ui::drag_drop::Dropped;
+use perry_ui::callback::Callback;
+use perry_ui::drag_drop::{self, Dropped, Offer};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 // UIDropOperationCopy = 2.
 const UI_DROP_OPERATION_COPY: isize = 2;
 
-thread_local! {
-    static DROP_CB: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static DRAG_TEXT: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static DRAG_FILE: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static DRAG_URL: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for callbacks in [&DROP_CB, &DRAG_TEXT, &DRAG_FILE, &DRAG_URL] {
-        callbacks.with(|callbacks| {
-            for callback in callbacks.borrow_mut().values_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-}
-
-/// The `interaction.view` pointer is the key into the side tables.
-unsafe fn interaction_view_key(interaction: *mut AnyObject) -> usize {
+/// The address of the view of an interaction finds its callbacks.
+unsafe fn interaction_view_key(interaction: *mut AnyObject) -> i64 {
     let view: *mut AnyObject = msg_send![interaction, view];
-    view as usize
+    view as i64
 }
 
 // --- drop delegate -----------------------------------------------------------
 
-/// Zero-sized ivars — the delegate carries no per-instance state (all state
-/// lives in the thread-local side tables, keyed by view pointer).
+/// None: the callbacks are in `perry_ui::drag_drop`.
 pub struct DragDropIvars;
 
 define_class!(
@@ -70,7 +52,7 @@ define_class!(
         #[unsafe(method(dropInteraction:canHandleSession:))]
         fn can_handle(&self, interaction: *mut AnyObject, _session: *mut AnyObject) -> bool {
             let key = unsafe { interaction_view_key(interaction) };
-            DROP_CB.with(|m| m.borrow().contains_key(&key))
+            drag_drop::accepted(key).is_some()
         }
 
         #[unsafe(method(dropInteraction:sessionDidUpdate:))]
@@ -107,7 +89,7 @@ impl PerryDropDelegate {
 
 unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject) {
     let key = interaction_view_key(interaction);
-    let Some(cb) = DROP_CB.with(|m| m.borrow().get(&key).copied()) else {
+    let Some(callback) = drag_drop::accepted(key) else {
         return;
     };
 
@@ -116,12 +98,12 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
     struct Accum {
         dropped: Dropped,
         pending: u8,
-        cb: f64,
+        callback: Callback,
     }
     let accum = Rc::new(RefCell::new(Accum {
         dropped: Dropped::default(),
         pending: 2,
-        cb,
+        callback,
     }));
 
     unsafe fn finish(accum: &Rc<RefCell<Accum>>) {
@@ -130,9 +112,9 @@ unsafe fn perform_drop_impl(interaction: *mut AnyObject, session: *mut AnyObject
         if a.pending != 0 {
             return;
         }
-        let (dropped, cb) = (std::mem::take(&mut a.dropped), a.cb);
+        let (dropped, callback) = (std::mem::take(&mut a.dropped), a.callback.clone());
         drop(a);
-        dropped.deliver(cb);
+        callback.call(|| dropped.to_js());
     }
 
     // text
@@ -233,25 +215,16 @@ unsafe fn drag_items_impl(interaction: *mut AnyObject) -> Retained<NSArray> {
         }
     };
 
-    if let Some(cb) = DRAG_TEXT.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(s) = perry_ui::js::call_for_string(cb) {
-            let ns = NSString::from_str(&s);
-            add_item(Retained::as_ptr(&ns) as *mut AnyObject);
-        }
+    let dragged = drag_drop::dragged(key).unwrap_or_default();
+    if let Some(text) = dragged.text {
+        let text = NSString::from_str(&text);
+        add_item(Retained::as_ptr(&text) as *mut AnyObject);
     }
-    if let Some(cb) = DRAG_FILE.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(path) = perry_ui::js::call_for_string(cb) {
-            let url: *mut AnyObject =
-                msg_send![class!(NSURL), fileURLWithPath: &*NSString::from_str(&path)];
-            add_item(url);
-        }
+    if let Some(path) = dragged.file {
+        add_item(msg_send![class!(NSURL), fileURLWithPath: &*NSString::from_str(&path)]);
     }
-    if let Some(cb) = DRAG_URL.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(s) = perry_ui::js::call_for_string(cb) {
-            let url: *mut AnyObject =
-                msg_send![class!(NSURL), URLWithString: &*NSString::from_str(&s)];
-            add_item(url);
-        }
+    if let Some(url) = dragged.url {
+        add_item(msg_send![class!(NSURL), URLWithString: &*NSString::from_str(&url)]);
     }
 
     let refs: Vec<&AnyObject> = items.iter().map(|r| &**r).collect();
@@ -263,11 +236,6 @@ unsafe fn drag_items_impl(interaction: *mut AnyObject) -> Retained<NSArray> {
 thread_local! {
     static DROP_DELEGATE: RefCell<Option<Retained<PerryDropDelegate>>> = RefCell::new(None);
     static DRAG_DELEGATE: RefCell<Option<Retained<PerryDragDelegate>>> = RefCell::new(None);
-    /// Views that already have a drop / drag interaction installed.
-    static DROP_INSTALLED: RefCell<std::collections::HashSet<usize>> =
-        RefCell::new(std::collections::HashSet::new());
-    static DRAG_INSTALLED: RefCell<std::collections::HashSet<usize>> =
-        RefCell::new(std::collections::HashSet::new());
 }
 
 fn view_ptr(handle: i64) -> Option<*mut AnyObject> {
@@ -275,76 +243,37 @@ fn view_ptr(handle: i64) -> Option<*mut AnyObject> {
     Some(Retained::as_ptr(&view) as *mut AnyObject)
 }
 
-unsafe fn ensure_drop_interaction(view: *mut AnyObject) {
-    if DROP_INSTALLED.with(|s| s.borrow().contains(&(view as usize))) {
+perry_ui::export_drag_drop!(crate::input::drag_drop);
+
+pub fn on_drop(widget: i64, callback: f64) {
+    let Some(view) = view_ptr(widget) else { return };
+    if !drag_drop::accept(view as i64, callback) {
         return;
     }
-    let delegate = DROP_DELEGATE.with(|d| {
-        d.borrow_mut()
-            .get_or_insert_with(PerryDropDelegate::new)
-            .clone()
-    });
-    let interaction: *mut AnyObject = msg_send![class!(UIDropInteraction), alloc];
-    let interaction: *mut AnyObject = msg_send![interaction, initWithDelegate: &*delegate];
-    let _: () = msg_send![view, addInteraction: interaction];
-    DROP_INSTALLED.with(|s| {
-        s.borrow_mut().insert(view as usize);
-    });
+    let delegate = DROP_DELEGATE
+        .with_borrow_mut(|delegate| delegate.get_or_insert_with(PerryDropDelegate::new).clone());
+    unsafe {
+        let interaction: Retained<AnyObject> =
+            msg_send![msg_send![class!(UIDropInteraction), alloc], initWithDelegate: &*delegate];
+        let _: () = msg_send![view, addInteraction: &*interaction];
+        // Labels and images ignore touches by default.
+        let _: () = msg_send![view, setUserInteractionEnabled: true];
+    }
 }
 
-unsafe fn ensure_drag_interaction(view: *mut AnyObject) {
-    if DRAG_INSTALLED.with(|s| s.borrow().contains(&(view as usize))) {
+pub fn offer(widget: i64, offer: Offer, provider: f64) {
+    let Some(view) = view_ptr(widget) else { return };
+    if !drag_drop::offer(view as i64, offer, provider) {
         return;
     }
-    let delegate = DRAG_DELEGATE.with(|d| {
-        d.borrow_mut()
-            .get_or_insert_with(PerryDragDelegate::new)
-            .clone()
-    });
-    let interaction: *mut AnyObject = msg_send![class!(UIDragInteraction), alloc];
-    let interaction: *mut AnyObject = msg_send![interaction, initWithDelegate: &*delegate];
-    let _: () = msg_send![view, addInteraction: interaction];
-    // Drag interactions require user interaction enabled on the view.
-    let _: () = msg_send![view, setUserInteractionEnabled: true];
-    DRAG_INSTALLED.with(|s| {
-        s.borrow_mut().insert(view as usize);
-    });
-}
-
-// --- FFI ---------------------------------------------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
-    let Some(ptr) = view_ptr(widget) else { return };
-    DROP_CB.with(|m| {
-        m.borrow_mut().insert(ptr as usize, callback);
-    });
-    unsafe { ensure_drop_interaction(ptr) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
-    let Some(ptr) = view_ptr(widget) else { return };
-    DRAG_TEXT.with(|m| {
-        m.borrow_mut().insert(ptr as usize, provider);
-    });
-    unsafe { ensure_drag_interaction(ptr) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
-    let Some(ptr) = view_ptr(widget) else { return };
-    DRAG_FILE.with(|m| {
-        m.borrow_mut().insert(ptr as usize, provider);
-    });
-    unsafe { ensure_drag_interaction(ptr) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
-    let Some(ptr) = view_ptr(widget) else { return };
-    DRAG_URL.with(|m| {
-        m.borrow_mut().insert(ptr as usize, provider);
-    });
-    unsafe { ensure_drag_interaction(ptr) };
+    let delegate = DRAG_DELEGATE
+        .with_borrow_mut(|delegate| delegate.get_or_insert_with(PerryDragDelegate::new).clone());
+    unsafe {
+        let interaction: Retained<AnyObject> =
+            msg_send![msg_send![class!(UIDragInteraction), alloc], initWithDelegate: &*delegate];
+        let _: () = msg_send![view, addInteraction: &*interaction];
+        let _: () = msg_send![view, setUserInteractionEnabled: true];
+        // On an iPhone it is off by default.
+        let _: () = msg_send![&*interaction, setEnabled: true];
+    }
 }

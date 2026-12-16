@@ -16,8 +16,6 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::media::scan_gc_roots(visitor);
     #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
     {
-        #[cfg(not(target_os = "tvos"))]
-        crate::input::scan_gc_roots(visitor);
         crate::uikit::scan_gc_roots(visitor);
     }
 }
