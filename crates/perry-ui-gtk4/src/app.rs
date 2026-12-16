@@ -175,14 +175,7 @@ pub fn app_run(_app_handle: i64) {
         }
         // Install the menu bar model on the app BEFORE creating windows,
         // so that show_menubar(true) takes effect when the window is first presented.
-        let has_menubar = crate::menu::PENDING_MENUBAR.with(|p| p.borrow().is_some());
-        if has_menubar {
-            crate::menu::PENDING_MENUBAR.with(|p| {
-                if let Some(bar_handle) = *p.borrow() {
-                    crate::menu::install_menubar_on_app(app, bar_handle);
-                }
-            });
-        }
+        crate::menu::install_menubar();
 
         APPS.with(|a| {
             let apps = a.borrow();
@@ -286,7 +279,7 @@ pub fn app_run(_app_handle: i64) {
                 crate::keyboard::install_on_window(&window);
 
                 // Enable the menu bar on this window before presenting it
-                if has_menubar {
+                if app.menubar().is_some() {
                     window.set_show_menubar(true);
                 }
 

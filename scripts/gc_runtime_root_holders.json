@@ -1189,18 +1189,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/menu.rs",
-      "name": "CONTEXT_MENUS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Context-menu bindings map native widget handles to numeric menu handles only; callbacks are rooted separately."
-    },
-    {
-      "file": "crates/perry-ui-android/src/menu.rs",
-      "name": "MENUS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Android menu entries retain Rust titles and numeric keys into the scanned global CALLBACKS registry; they do not retain callback bits."
-    },
-    {
       "file": "crates/perry-ui-android/src/pointer.rs",
       "name": "KEYS",
       "verdict": "not_a_gc_pointer",
@@ -1297,12 +1285,6 @@
       "why": "MPRIS channel endpoint transports the private native Command enum (playback operations and scalar handles); no JavaScript value crosses it."
     },
     {
-      "file": "crates/perry-ui-gtk4/src/menu.rs",
-      "name": "MENUBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
-    },
-    {
       "file": "crates/perry-ui-gtk4/src/widgets/chart.rs",
       "name": "CHARTS",
       "verdict": "not_a_gc_pointer",
@@ -1337,12 +1319,6 @@
       "name": "REGISTERED_BLOCKS",
       "verdict": "not_a_gc_pointer",
       "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/input/menu.rs",
-      "name": "MENUBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
     },
     {
       "file": "crates/perry-ui-apple/src/system/network.rs",
@@ -1517,12 +1493,6 @@
       "name": "Q",
       "verdict": "not_a_gc_pointer",
       "why": "The queued f64 is a numeric media-player handle paired with a WinRT transport-button enum, not a NaN-boxed JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/menu.rs",
-      "name": "CONTEXT_MENU_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Context-menu bindings map native widget handles to numeric menu handles only; callbacks are rooted separately."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/bottom_nav.rs",

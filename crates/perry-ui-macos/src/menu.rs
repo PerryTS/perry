@@ -3,6 +3,7 @@ use objc2::runtime::Sel;
 use objc2::{msg_send, MainThreadOnly};
 use objc2_app_kit::{NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::menu::Shortcut;
 use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 use std::cell::RefCell;
 
@@ -64,18 +65,16 @@ fn append_item(menu_handle: i64, title_ptr: *const u8, callback: f64, shortcut: 
     };
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     let title = NSString::from_str(&unsafe { str_from_header(title_ptr) });
-    let (key, modifiers) = parse_shortcut(shortcut);
+    let (key, modifiers) = key_equivalent(shortcut);
     let clicked = HeldCallback::new(callback);
     unsafe {
         let item = NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),
             &title,
             None,
-            &NSString::from_str(&key),
+            &key,
         );
-        if !key.is_empty() {
-            item.setKeyEquivalentModifierMask(modifiers);
-        }
+        item.setKeyEquivalentModifierMask(modifiers);
         on_action(&item, move |_| clicked.call("menu item", None));
         menu.addItem(&item);
     }
@@ -184,12 +183,11 @@ pub fn add_standard_action(
     let title = unsafe { str_from_header(title_ptr) };
     let selector_name = unsafe { str_from_header(selector_ptr) };
     let shortcut_str = unsafe { str_from_header(shortcut_ptr) };
-    let (key, flags) = parse_shortcut(&shortcut_str);
+    let (key, flags) = key_equivalent(&shortcut_str);
 
     if let Some(menu) = get_menu(menu_handle) {
         let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
         let ns_title = NSString::from_str(&title);
-        let ns_key = NSString::from_str(&key);
         // Create a CString for the selector name
         let sel_cstr = std::ffi::CString::new(selector_name).expect("invalid selector");
         unsafe {
@@ -197,7 +195,7 @@ pub fn add_standard_action(
                 NSMenuItem::alloc(mtm),
                 &ns_title,
                 Some(Sel::register(&sel_cstr)),
-                &ns_key,
+                &key,
             );
             item.setKeyEquivalentModifierMask(flags);
             // target = nil → macOS sends action to first responder
@@ -218,50 +216,17 @@ pub fn set_context_menu(widget_handle: i64, menu_handle: i64) {
     }
 }
 
-/// Parse a shortcut string like "Cmd+Shift+N" into (key, NSEventModifierFlags).
-/// If only a key is given (e.g. "n"), defaults to Cmd modifier.
-/// Uppercase single char (e.g. "S") means Cmd+Shift.
-fn parse_shortcut(s: &str) -> (String, NSEventModifierFlags) {
-    let mut flags = NSEventModifierFlags::empty();
-    let parts: Vec<&str> = s.split('+').collect();
-    let mut key = String::new();
-    let mut has_explicit_modifier = false;
-
-    for part in &parts {
-        let trimmed = part.trim();
-        match trimmed.to_lowercase().as_str() {
-            "cmd" | "command" => {
-                flags |= NSEventModifierFlags::Command;
-                has_explicit_modifier = true;
-            }
-            "shift" => {
-                flags |= NSEventModifierFlags::Shift;
-                has_explicit_modifier = true;
-            }
-            "option" | "alt" => {
-                flags |= NSEventModifierFlags::Option;
-                has_explicit_modifier = true;
-            }
-            "ctrl" | "control" => {
-                flags |= NSEventModifierFlags::Control;
-                has_explicit_modifier = true;
-            }
-            _ => key = trimmed.to_string(),
-        }
-    }
-
-    // If just a key with no explicit modifiers, default to Cmd
-    // Uppercase single char (e.g. "S") means Cmd+Shift
-    if !has_explicit_modifier && !key.is_empty() {
-        flags |= NSEventModifierFlags::Command;
-        if key.len() == 1 {
-            let ch = key.chars().next().unwrap();
-            if ch.is_ascii_uppercase() {
-                flags |= NSEventModifierFlags::Shift;
-                key = ch.to_lowercase().to_string();
-            }
-        }
-    }
-
-    (key.to_lowercase(), flags)
+/// The key and the modifiers of a shortcut, both empty when there is none.
+fn key_equivalent(shortcut: &str) -> (Retained<NSString>, NSEventModifierFlags) {
+    let shortcut = Shortcut::parse(shortcut).unwrap_or_default();
+    let flags = [
+        (shortcut.command, NSEventModifierFlags::Command),
+        (shortcut.shift, NSEventModifierFlags::Shift),
+        (shortcut.option, NSEventModifierFlags::Option),
+        (shortcut.control, NSEventModifierFlags::Control),
+    ];
+    let held = flags
+        .into_iter()
+        .filter_map(|(held, flag)| held.then_some(flag));
+    (NSString::from_str(&shortcut.key), held.collect())
 }

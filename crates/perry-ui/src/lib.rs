@@ -16,6 +16,7 @@ pub mod keys;
 pub mod link;
 pub mod locale;
 pub mod media;
+pub mod menu;
 pub mod reactive;
 pub mod screenshot;
 pub mod slots;
