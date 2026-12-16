@@ -2355,14 +2355,11 @@ mod facts_fold_tests;
 /// Dynamic rows per chunk: one 4 KiB page of 128-byte records.
 pub(crate) const DYNAMIC_CHUNK_ROWS: u32 = 4096 / 128;
 /// First dynamic row of the process: one fixed value, independent of any
-/// image's static row count S (an image needs S <= this), so a dynamic
-/// LayoutWord names one shape in the whole process whatever image an agent
-/// runs. ILP32/Wasm Regions hold only 1 << 16 rows.
-pub(crate) const DYNAMIC_BASE_ROWS: u32 = if cfg!(target_pointer_width = "64") {
-    1 << 20
-} else {
-    1 << 14
-};
+/// image's static row count S (an image needs S <= this, which the compiler
+/// checks against the same definition), so a dynamic LayoutWord names one
+/// shape in the whole process whatever image an agent runs.
+pub(crate) const DYNAMIC_BASE_ROWS: u32 =
+    crate::codegen_abi::static_layout_rows_limit(cfg!(not(target_pointer_width = "64")));
 
 /// The process-wide chunk space. Allocator state, not a cache: `next` hands
 /// out never-used chunks (one atomic per 32 rows); `free` records the chunks

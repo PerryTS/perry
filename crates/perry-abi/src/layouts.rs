@@ -19,6 +19,19 @@ pub const LAYOUT_KIND_MASK: u32 = 0x0c00_0000;
 /// The whole row field: generation bits above row bits.
 pub const LAYOUT_ROW_MASK: u32 = 0x03ff_ffff;
 pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
+/// The most static rows one layout image may have, reservation included, on a
+/// target with 32-bit (`ilp32`) or 64-bit pointers. It is also the first
+/// dynamic row of the process there: static rows lie below it whatever image
+/// an agent runs. A 32-bit Region holds only `1 << 16` rows, static and
+/// dynamic together. The compiler refuses a larger image for its target; the
+/// runtime asserts the same bound when an agent starts.
+pub const fn static_layout_rows_limit(ilp32: bool) -> u32 {
+    if ilp32 {
+        1 << 14
+    } else {
+        1 << 20
+    }
+}
 /// A word's row bits are its physical row minus this, modulo the row limit
 /// (see [`FUNCTION_LAYOUT_WORD`]).
 pub const LAYOUT_ROW_BIAS: u32 = 10;

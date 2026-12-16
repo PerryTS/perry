@@ -329,10 +329,12 @@ fn ensure_layout_plan(hir: &HirModule, opts: &mut CompileOptions) -> Result<()> 
             .iter()
             .map(|(s, id)| crate::layout_ordinals::identity_input(s, *id)),
     );
-    opts.program_layout_ordinals = std::sync::Arc::new(
+    let plan =
         crate::ProgramLayoutOrdinals::assign(crate::layout_ordinals::native_inputs(), inputs)
-            .map_err(|e| anyhow::anyhow!(e))?,
-    );
+            .map_err(|e| anyhow::anyhow!(e))?;
+    plan.check_static_rows(opts.target.as_deref())
+        .map_err(|e| anyhow::anyhow!(e))?;
+    opts.program_layout_ordinals = std::sync::Arc::new(plan);
     Ok(())
 }
 
