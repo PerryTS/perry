@@ -4,14 +4,9 @@ use gtk4::prelude::*;
 use gtk4::{EventControllerMotion, GestureClick};
 use perry_ui::callback::Callback;
 use perry_ui::js;
+use perry_ui::pointer::{Device, Pointer};
 
 use crate::widgets::get_widget;
-
-unsafe extern "C" {
-    fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
-}
-
-const MOUSE: u32 = 0;
 
 /// The buttons of the web count from 0, and the one that goes back is their fourth.
 fn web_button(gdk_button: u32) -> u32 {
@@ -58,6 +53,17 @@ fn on_presses(handle: i64, presses: i32, callback: f64) {
     widget.add_controller(gesture);
 }
 
+fn mouse_at(x: f64, y: f64, button: u32) -> f64 {
+    let device = Device::Mouse;
+    let pointer = Pointer {
+        x,
+        y,
+        button,
+        device,
+    };
+    pointer.to_js()
+}
+
 /// A gesture for every button.
 fn any_button() -> GestureClick {
     let gesture = GestureClick::new();
@@ -67,7 +73,7 @@ fn any_button() -> GestureClick {
 
 fn call_at(callback: &Callback, gesture: &GestureClick, x: f64, y: f64) {
     let button = web_button(gesture.current_button());
-    callback.call(|| unsafe { js_pointer_event_new(x, y, button, MOUSE) });
+    callback.call(|| mouse_at(x, y, button));
 }
 
 pub fn set_on_mouse_down(handle: i64, callback: f64) {
@@ -94,7 +100,7 @@ pub fn set_on_mouse_move(handle: i64, callback: f64) {
         let callback = Callback::new(callback);
         let motion = EventControllerMotion::new();
         motion.connect_motion(move |_, x, y| {
-            callback.call(|| unsafe { js_pointer_event_new(x, y, 0, MOUSE) });
+            callback.call(|| mouse_at(x, y, 0));
         });
         widget.add_controller(motion);
     }
