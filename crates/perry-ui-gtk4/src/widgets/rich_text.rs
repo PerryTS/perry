@@ -10,15 +10,11 @@
 //! Pango-Markup ↔ HTML conversion; tracked as a #478 follow-up.
 
 use gtk4::prelude::*;
+use perry_ui::js;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
+use super::input::{quietly, OnChange};
 
 struct RichTextEntry {
     text_view: gtk4::TextView,
@@ -68,22 +64,8 @@ pub fn create(width: f64, height: f64, on_change: f64) -> i64 {
     scroll.set_min_content_height(height.max(40.0) as i32);
     scroll.set_child(Some(&text_view));
 
-    if on_change != 0.0 {
-        let on = on_change;
-        let buf_for_signal = buffer.clone();
-        buffer.connect_changed(move |_| {
-            let start = buf_for_signal.start_iter();
-            let end = buf_for_signal.end_iter();
-            let text = buf_for_signal.text(&start, &end, false).to_string();
-            let bytes = text.as_bytes();
-            unsafe {
-                let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                let arg = js_nanbox_string(header as i64);
-                let closure_ptr = js_nanbox_get_pointer(on) as *const u8;
-                js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-            }
-        });
-    }
+    let on_change = OnChange::new(on_change);
+    buffer.connect_changed(move |buffer| on_change.call(|| js::string(&buffer_text(buffer))));
 
     let handle = super::register_widget(scroll.upcast());
     EDITORS.with(|m| {
@@ -105,25 +87,24 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
     let s = unsafe { str_from_header(text_ptr) };
     EDITORS.with(|m| {
         if let Some(entry) = m.borrow().get(&handle) {
-            entry.buffer.set_text(&s);
+            quietly(|| entry.buffer.set_text(&s));
         }
     });
 }
 
+fn buffer_text(buffer: &gtk4::TextBuffer) -> String {
+    let (start, end) = buffer.bounds();
+    buffer.text(&start, &end, false).to_string()
+}
+
+fn editor_text(handle: i64) -> String {
+    EDITORS
+        .with_borrow(|editors| Some(buffer_text(&editors.get(&handle)?.buffer)))
+        .unwrap_or_default()
+}
+
 pub fn get_string(handle: i64) -> f64 {
-    let text = EDITORS.with(|m| {
-        m.borrow().get(&handle).map(|e| {
-            let start = e.buffer.start_iter();
-            let end = e.buffer.end_iter();
-            e.buffer.text(&start, &end, false).to_string()
-        })
-    });
-    let text = text.unwrap_or_default();
-    let bytes = text.as_bytes();
-    unsafe {
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    js::string(&editor_text(handle))
 }
 
 /// `set_html` v1 — strips tags via a coarse regex-free pass and stores
@@ -137,7 +118,7 @@ pub fn set_html(handle: i64, html_ptr: *const u8) -> i64 {
     let plain = strip_html_tags(&html);
     EDITORS.with(|m| {
         if let Some(entry) = m.borrow().get(&handle) {
-            entry.buffer.set_text(&plain);
+            quietly(|| entry.buffer.set_text(&plain));
         }
     });
     if plain.is_empty() {
@@ -165,24 +146,12 @@ fn strip_html_tags(input: &str) -> String {
 /// minimal HTML escaping. Pango-Markup ↔ HTML conversion is a
 /// follow-up.
 pub fn get_html(handle: i64) -> f64 {
-    let plain = EDITORS.with(|m| {
-        m.borrow().get(&handle).map(|e| {
-            let start = e.buffer.start_iter();
-            let end = e.buffer.end_iter();
-            e.buffer.text(&start, &end, false).to_string()
-        })
-    });
-    let plain = plain.unwrap_or_default();
+    let plain = editor_text(handle);
     let escaped = plain
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let html = format!("<p>{}</p>", escaped);
-    let bytes = html.as_bytes();
-    unsafe {
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    js::string(&format!("<p>{escaped}</p>"))
 }
 
 fn apply_or_remove_tag(handle: i64, tag_kind: TagKind) {

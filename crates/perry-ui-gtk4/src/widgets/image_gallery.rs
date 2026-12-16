@@ -3,13 +3,9 @@
 //! a free swipe scrolls without snapping.
 
 use gtk4::prelude::*;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -19,20 +15,12 @@ struct GalleryState {
     scrolled: gtk4::ScrolledWindow,
     inner: gtk4::Box,
     pages: Vec<gtk4::Picture>,
-    on_index_change: f64,
+    on_index_change: Callback,
     current_index: i64,
 }
 
 thread_local! {
     static STATES: RefCell<HashMap<i64, GalleryState>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_gtk4_image_gallery_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_index_change);
-        }
-    });
 }
 
 pub fn create(on_index_change: f64) -> i64 {
@@ -52,25 +40,19 @@ pub fn create(on_index_change: f64) -> i64 {
         let hadj = scrolled.hadjustment();
         hadj.connect_value_changed(move |adj| {
             let value = adj.value();
-            STATES.with(|s| {
-                let mut states = s.borrow_mut();
-                let Some(state) = states.get_mut(&h_handle) else {
-                    return;
-                };
-                let new_index = ((value + PAGE_PX as f64 / 2.0) / PAGE_PX as f64).floor() as i64;
-                let count = state.pages.len() as i64;
-                let new_index = new_index.max(0).min(count.saturating_sub(1));
-                if new_index != state.current_index {
-                    state.current_index = new_index;
-                    let cb = state.on_index_change;
-                    if cb != 0.0 {
-                        unsafe {
-                            let ptr = js_nanbox_get_pointer(cb) as *const u8;
-                            js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, new_index as f64);
-                        }
-                    }
-                }
+            let changed = STATES.with_borrow_mut(|states| {
+                let state = states.get_mut(&h_handle)?;
+                let index = ((value + PAGE_PX as f64 / 2.0) / PAGE_PX as f64).floor() as i64;
+                let index = index.min(state.pages.len() as i64 - 1).max(0);
+                (index != state.current_index).then(|| {
+                    state.current_index = index;
+                    (state.on_index_change.clone(), index)
+                })
             });
+            // It can add an image, which borrows the states.
+            if let Some((on_index_change, index)) = changed {
+                on_index_change.call(|| index as f64);
+            }
         });
     }
 
@@ -81,7 +63,7 @@ pub fn create(on_index_change: f64) -> i64 {
                 scrolled,
                 inner,
                 pages: Vec::new(),
-                on_index_change,
+                on_index_change: Callback::new(on_index_change),
                 current_index: 0,
             },
         );

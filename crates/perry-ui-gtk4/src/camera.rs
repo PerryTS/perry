@@ -2,6 +2,7 @@ use gstreamer_app::prelude::*;
 use gtk4::gdk;
 use gtk4::gdk_pixbuf;
 use gtk4::prelude::*;
+use perry_ui::{callback::Callback, js};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,18 +12,6 @@ use std::sync::Mutex;
 thread_local! {
     static CAMERA_VIEWS: Mutex<HashMap<i64, CameraViewData>> = Mutex::new(HashMap::new());
     static GST_INITIALIZED: RefCell<bool> = RefCell::new(false);
-}
-
-unsafe extern "C" {
-    fn js_closure_call3(
-        closure: *const u8,
-        this: perry_ffi::JsThis,
-        arg1: f64,
-        arg2: f64,
-        arg3: f64,
-    ) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
 }
 
 fn ensure_gst_init() -> Result<(), String> {
@@ -43,7 +32,7 @@ struct CameraViewData {
     is_frozen: AtomicBool,
     last_frame: RefCell<Option<(Vec<u8>, usize, usize)>>,
     receiver: Option<mpsc::Receiver<FrameData>>,
-    frame_callback: Mutex<Option<f64>>,
+    frame_callback: Option<Callback>,
     frame_count: std::sync::atomic::AtomicU64,
 }
 
@@ -53,20 +42,6 @@ struct FrameData {
     height: i32,
     format: String,
     stride: i32,
-}
-
-pub(crate) fn scan_gtk4_camera_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    CAMERA_VIEWS.with(|views| {
-        if let Ok(mut views) = views.lock() {
-            for view in views.values_mut() {
-                if let Ok(mut callback) = view.frame_callback.lock() {
-                    if let Some(callback) = callback.as_mut() {
-                        visitor.visit_nanbox_f64_slot(callback);
-                    }
-                }
-            }
-        }
-    });
 }
 
 pub fn create() -> i64 {
@@ -84,7 +59,7 @@ pub fn create() -> i64 {
         is_frozen: AtomicBool::new(false),
         last_frame: RefCell::new(None),
         receiver: None,
-        frame_callback: Mutex::new(None),
+        frame_callback: None,
         frame_count: std::sync::atomic::AtomicU64::new(0),
     };
 
@@ -133,7 +108,7 @@ fn schedule_frame_processing(handle: i64) {
             // idle handler (below), which runs at a lower priority than this
             // 16ms timeout — so a borrowed pointer into `last_frame` could dangle
             // if the next tick overwrites `last_frame` before the idle fires.
-            let mut pending_callback: Option<(f64, Vec<u8>, usize, usize)> = None;
+            let mut pending_callback: Option<(Callback, Vec<u8>, usize, usize)> = None;
             let is_running = CAMERA_VIEWS.with(|c| {
                 let mut views = c.lock().unwrap();
                 let Some(view) = views.get_mut(&handle) else {
@@ -239,11 +214,11 @@ fn schedule_frame_processing(handle: i64) {
                     // Collect callback info while holding the lock, but don't call
                     // it here. Capture an *owned* copy of the frame so the buffer
                     // outlives this tick and is valid for the whole deferred call.
-                    if let Some(callback) = *view.frame_callback.lock().unwrap() {
+                    if let Some(callback) = &view.frame_callback {
                         let last_frame = view.last_frame.borrow();
                         if let Some((data, w, h)) = last_frame.as_ref() {
                             if *w > 0 && *h > 0 && !data.is_empty() {
-                                pending_callback = Some((callback, data.clone(), *w, *h));
+                                pending_callback = Some((callback.clone(), data.clone(), *w, *h));
                             }
                         }
                     }
@@ -257,16 +232,8 @@ fn schedule_frame_processing(handle: i64) {
             // `frame_bytes` is moved into the closure and kept alive for the whole
             // synchronous call — same buffer-lifetime contract as the audio path.
             if let Some((callback, frame_bytes, w, h)) = pending_callback {
-                gtk4::glib::idle_add_once(move || unsafe {
-                    let closure_ptr = js_nanbox_get_pointer(callback) as *const u8;
-                    js_closure_call3(
-                        closure_ptr,
-                        perry_ffi::JsThis::UNDEFINED,
-                        js_nanbox_pointer(frame_bytes.as_ptr() as i64),
-                        w as f64,
-                        h as f64,
-                    );
-                    // `frame_bytes` dropped here, after the JS call returns.
+                gtk4::glib::idle_add_local_once(move || {
+                    callback.call_with(|| [js::address(&frame_bytes), w as f64, h as f64]);
                 });
             }
 
@@ -594,7 +561,7 @@ pub fn register_frame_callback(handle: i64, callback: f64) {
     CAMERA_VIEWS.with(|c| {
         let mut views = c.lock().unwrap();
         if let Some(view) = views.get_mut(&handle) {
-            *view.frame_callback.lock().unwrap() = Some(callback);
+            view.frame_callback = Some(Callback::new(callback));
         }
     });
 }
@@ -603,7 +570,7 @@ pub fn unregister_frame_callback(handle: i64) {
     CAMERA_VIEWS.with(|c| {
         let mut views = c.lock().unwrap();
         if let Some(view) = views.get_mut(&handle) {
-            *view.frame_callback.lock().unwrap() = None;
+            view.frame_callback = None;
         }
     });
 }

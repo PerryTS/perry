@@ -44,6 +44,11 @@ impl Callback {
         js::call(self.value(), argument);
     }
 
+    /// Call it with the values `arguments` builds, as `js::call_with` does.
+    pub fn call_with<const N: usize>(&self, arguments: impl FnOnce() -> [f64; N]) -> Option<f64> {
+        js::call_with(self.value(), arguments)
+    }
+
     /// Call it without arguments, when the program gave a callback.
     pub fn run(&self) {
         js::run(self.value());

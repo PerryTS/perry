@@ -3,13 +3,9 @@
 //! badge label drawn as a small overlay on the icon. Issue #553.
 
 use gtk4::prelude::*;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -24,7 +20,7 @@ struct ItemViews {
 struct BottomNavState {
     bar: gtk4::Box,
     items: Vec<ItemViews>,
-    on_select: f64,
+    on_select: Callback,
     selected: i64,
     /// Issue #706 — explicit RGBA tint for the selected tab. None
     /// keeps the existing `suggested-action` + `accent` CSS classes
@@ -36,14 +32,6 @@ struct BottomNavState {
 
 thread_local! {
     static STATES: RefCell<HashMap<i64, BottomNavState>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_gtk4_bottom_nav_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_select);
-        }
-    });
 }
 
 pub fn create(on_select: f64) -> i64 {
@@ -58,7 +46,7 @@ pub fn create(on_select: f64) -> i64 {
             BottomNavState {
                 bar,
                 items: Vec::new(),
-                on_select,
+                on_select: Callback::new(on_select),
                 selected: 0,
                 selected_tint: None,
                 unselected_tint: None,
@@ -105,17 +93,10 @@ pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
         let bar_handle = handle;
         button.connect_clicked(move |_btn| {
             select_index(bar_handle, item_index);
-            let on_select = STATES.with(|s| {
-                s.borrow()
-                    .get(&bar_handle)
-                    .map(|st| st.on_select)
-                    .unwrap_or(0.0)
-            });
-            if on_select != 0.0 {
-                unsafe {
-                    let ptr = js_nanbox_get_pointer(on_select) as *const u8;
-                    js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, item_index as f64);
-                }
+            let on_select =
+                STATES.with_borrow(|states| Some(states.get(&bar_handle)?.on_select.clone()));
+            if let Some(on_select) = on_select {
+                on_select.call(|| item_index as f64);
             }
         });
     }

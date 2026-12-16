@@ -2,19 +2,18 @@
 //!
 //! Uses raw C FFI to libpulse-simple. Link with: -lpulse-simple -lpulse
 
+use perry_ui::{callback::Callback, js};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-static AUDIO_CALLBACK: Mutex<Option<f64>> = Mutex::new(None);
+/// Whether `CALLBACK` has one, for the capture thread.
+static HAS_CALLBACK: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn scan_gtk4_audio_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    if let Ok(mut callback) = AUDIO_CALLBACK.lock() {
-        if let Some(callback) = callback.as_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    }
+thread_local! {
+    /// On the main thread, which is the one that runs it.
+    static CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
 }
 
 #[repr(C)]
@@ -53,13 +52,6 @@ unsafe extern "C" {
     ) -> i32;
 
     fn pa_simple_free(s: PaSimple);
-}
-
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64);
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
 }
 
 pub fn start() -> i64 {
@@ -162,15 +154,17 @@ pub fn get_device_model() -> i64 {
             "Linux".to_string()
         }
     };
-    unsafe { js_string_from_bytes(model.as_ptr(), model.len() as i32) }
+    js::raw_string(&model)
 }
 
 pub fn register_audio_callback(callback: f64) {
-    *AUDIO_CALLBACK.lock().unwrap() = Some(callback);
+    CALLBACK.set(Some(Callback::new(callback)));
+    HAS_CALLBACK.store(true, Ordering::Release);
 }
 
 pub fn unregister_audio_callback() {
-    *AUDIO_CALLBACK.lock().unwrap() = None;
+    HAS_CALLBACK.store(false, Ordering::Release);
+    CALLBACK.set(None);
 }
 
 /// Buffers posted to the main thread whose callback has not run yet. Capture
@@ -188,7 +182,7 @@ const MAX_PENDING_CALLBACKS: usize = 8;
 /// copied, since `samples_ptr` is reused by the next read; the pointer the
 /// callback receives is valid for the duration of the call.
 pub fn invoke_audio_callback(samples_ptr: *const f32, num_samples: usize) {
-    if AUDIO_CALLBACK.lock().unwrap().is_none() {
+    if !HAS_CALLBACK.load(Ordering::Acquire) {
         return;
     }
     if PENDING_CALLBACKS.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING_CALLBACKS {
@@ -198,18 +192,8 @@ pub fn invoke_audio_callback(samples_ptr: *const f32, num_samples: usize) {
     let samples = unsafe { std::slice::from_raw_parts(samples_ptr, num_samples) }.to_vec();
     gtk4::glib::idle_add_once(move || {
         PENDING_CALLBACKS.fetch_sub(1, Ordering::AcqRel);
-        let Some(callback) = *AUDIO_CALLBACK.lock().unwrap() else {
-            return;
-        };
-        let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-        let samples_val = unsafe { js_nanbox_pointer(samples.as_ptr() as i64) };
-        unsafe {
-            js_closure_call2(
-                callback_ptr,
-                perry_ffi::JsThis::UNDEFINED,
-                samples_val,
-                samples.len() as f64,
-            );
+        if let Some(callback) = CALLBACK.with_borrow(|callback| callback.clone()) {
+            callback.call_with(|| [js::address(&samples), samples.len() as f64]);
         }
     });
 }

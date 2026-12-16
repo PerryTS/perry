@@ -4,8 +4,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, EventControllerKey};
 
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Once;
 
 use crate::widgets;
@@ -27,37 +27,26 @@ thread_local! {
     static PENDING_ACTIVATION_POLICY: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Buffered keyboard shortcuts registered before the app is running.
     static PENDING_SHORTCUTS: RefCell<Vec<PendingShortcut>> = RefCell::new(Vec::new());
-    /// Callback map for keyboard shortcuts.
-    static SHORTCUT_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    /// Counter for generating unique callback keys.
-    static NEXT_CALLBACK_KEY: RefCell<usize> = RefCell::new(1);
     /// Reference to the GTK Application (public for sheet/toolbar/window/system access).
     pub(crate) static GTK_APP: RefCell<Option<Application>> = RefCell::new(None);
     /// Reference to the main ApplicationWindow (public for screenshot capture).
     pub(crate) static APP_WINDOW: RefCell<Option<ApplicationWindow>> = RefCell::new(None);
     /// Timer callbacks queued before the app activates (interval_ms, callback f64).
     /// After activation, set_timer schedules directly via install_timer().
-    static TIMER_CALLBACKS: RefCell<Vec<(f64, f64)>> = RefCell::new(Vec::new());
-    /// Callbacks owned by installed GLib timers, keyed so the GC can rewrite them.
-    static ACTIVE_TIMER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static NEXT_TIMER_CALLBACK_KEY: RefCell<usize> = const { RefCell::new(1) };
+    static TIMER_CALLBACKS: RefCell<Vec<(f64, Callback)>> = RefCell::new(Vec::new());
     /// True once connect_activate has fired — set_timer can then call glib::timeout_add_local
     /// directly instead of buffering.
     static APP_ACTIVATED: RefCell<bool> = RefCell::new(false);
     /// App lifecycle callbacks
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
-    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
+    static ON_TERMINATE_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
 }
 
 struct PendingShortcut {
-    key_ptr: *const u8,
+    key: String,
     modifiers: f64,
-    callback: f64,
+    callback: Callback,
 }
-
-// SAFETY: PendingShortcut contains a raw pointer that is only dereferenced on the main thread
-// where it was created. We need Send to store it in a thread_local RefCell.
-unsafe impl Send for PendingShortcut {}
 
 struct AppEntry {
     title: String,
@@ -77,8 +66,6 @@ struct AppEntry {
 }
 
 unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_callback_timer_tick() -> i32;
@@ -311,7 +298,7 @@ pub fn app_run(_app_handle: i64) {
         // then install any timers that were queued before activate fired.
         APP_ACTIVATED.with(|a| *a.borrow_mut() = true);
         TIMER_CALLBACKS.with(|tc| {
-            let queued: Vec<(f64, f64)> = tc.borrow_mut().drain(..).collect();
+            let queued: Vec<_> = tc.borrow_mut().drain(..).collect();
             for (interval_ms, callback) in queued {
                 install_timer(interval_ms, callback);
             }
@@ -348,14 +335,7 @@ pub fn app_run(_app_handle: i64) {
         });
 
         // Call on_activate callback
-        ON_ACTIVATE_CALLBACK.with(|cb| {
-            if let Some(callback) = *cb.borrow() {
-                let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
+        run(&ON_ACTIVATE_CALLBACK);
 
         // If PERRY_UI_TEST_MODE is set, schedule an automatic exit so doc-example
         // programs can be verified in CI without a human.
@@ -382,14 +362,7 @@ pub fn app_run(_app_handle: i64) {
 
     // Install shutdown handler for on_terminate
     app.connect_shutdown(move |_app| {
-        ON_TERMINATE_CALLBACK.with(|cb| {
-            if let Some(callback) = *cb.borrow() {
-                let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
+        run(&ON_TERMINATE_CALLBACK);
     });
 
     perry_ui::geisterhand::install(None);
@@ -575,8 +548,6 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
         let matched = PENDING_SHORTCUTS.with(|ps| {
             let shortcuts = ps.borrow();
             for shortcut in shortcuts.iter() {
-                let shortcut_key = unsafe { str_from_header(shortcut.key_ptr) };
-
                 // Convert Perry modifier bits to GDK modifier state
                 let mod_bits = shortcut.modifiers as u64;
                 // Perry: 1=Cmd, 2=Shift, 4=Option, 8=Control
@@ -596,7 +567,7 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
                 }
 
                 // Check key match (case-insensitive single char)
-                let key_matches = key_name.eq_ignore_ascii_case(&shortcut_key);
+                let key_matches = key_name.eq_ignore_ascii_case(&shortcut.key);
 
                 // Check modifier match (mask out irrelevant bits)
                 let relevant = gdk::ModifierType::CONTROL_MASK
@@ -605,17 +576,14 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
                 let mod_matches = (modifier & relevant) == (expected & relevant);
 
                 if key_matches && mod_matches {
-                    return Some(shortcut.callback);
+                    return Some(shortcut.callback.clone());
                 }
             }
             None
         });
 
         if let Some(callback) = matched {
-            let closure_ptr = unsafe { js_nanbox_get_pointer(callback) };
-            unsafe {
-                js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-            }
+            callback.run();
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed
@@ -628,15 +596,14 @@ fn install_shortcuts_on_window(window: &ApplicationWindow) {
 /// Add a keyboard shortcut.
 /// `key_ptr` is a StringHeader pointer to the key character (e.g., "s" for Cmd+S).
 /// `modifiers` is a bitfield: 1=Cmd, 2=Shift, 4=Option, 8=Control.
-/// `callback` is a NaN-boxed closure pointer.
 ///
 /// On Linux, Cmd (modifier 1) is transparently remapped to Ctrl.
 pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) {
     PENDING_SHORTCUTS.with(|ps| {
         ps.borrow_mut().push(PendingShortcut {
-            key_ptr,
+            key: unsafe { str_from_header(key_ptr) },
             modifiers,
-            callback,
+            callback: Callback::new(callback),
         });
     });
 }
@@ -644,62 +611,23 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
 /// Install a recurring glib timeout that drains the stdlib pump + microtasks, invokes
 /// the JS callback, and (with `geisterhand`) ticks the geisterhand pump. Must run on
 /// the GTK main thread after the GLib MainContext is active.
-fn install_timer(interval_ms: f64, callback: f64) {
+fn install_timer(interval_ms: f64, callback: Callback) {
     let ms = interval_ms as u64;
-    let callback_key = NEXT_TIMER_CALLBACK_KEY.with(|next| {
-        let mut next = next.borrow_mut();
-        let key = *next;
-        *next = next.wrapping_add(1).max(1);
-        key
-    });
-    ACTIVE_TIMER_CALLBACKS.with(|callbacks| {
-        callbacks.borrow_mut().insert(callback_key, callback);
-    });
     glib::timeout_add_local(std::time::Duration::from_millis(ms), move || {
         unsafe {
             js_run_stdlib_pump();
             js_promise_run_microtasks();
         }
-        let callback =
-            ACTIVE_TIMER_CALLBACKS.with(|callbacks| callbacks.borrow().get(&callback_key).copied());
-        if let Some(callback) = callback {
-            let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-            unsafe {
-                js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-            }
-        }
+        callback.run();
         perry_ui::geisterhand::pump();
         glib::ControlFlow::Continue
     });
 }
 
-pub(crate) fn scan_gtk4_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PENDING_SHORTCUTS.with(|shortcuts| {
-        for shortcut in shortcuts.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_f64_slot(&mut shortcut.callback);
-        }
-    });
-    SHORTCUT_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    TIMER_CALLBACKS.with(|timers| {
-        for (_, callback) in timers.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    ACTIVE_TIMER_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    for slot in [&ON_ACTIVATE_CALLBACK, &ON_TERMINATE_CALLBACK] {
-        slot.with(|slot| {
-            if let Some(callback) = slot.borrow_mut().as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
+/// Call it outside the borrow, because it can set another one.
+fn run(slot: &'static std::thread::LocalKey<RefCell<Option<Callback>>>) {
+    if let Some(callback) = slot.with_borrow(|callback| callback.clone()) {
+        callback.run();
     }
 }
 
@@ -707,6 +635,7 @@ pub(crate) fn scan_gtk4_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>)
 /// Queues the timer until `connect_activate` fires; after that, schedules immediately
 /// so callers from button handlers or other timer callbacks (#429) actually run.
 pub fn set_timer(interval_ms: f64, callback: f64) {
+    let callback = Callback::new(callback);
     let activated = APP_ACTIVATED.with(|a| *a.borrow());
     if activated {
         install_timer(interval_ms, callback);
@@ -720,14 +649,14 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
 /// Register an on_activate callback (called when the app becomes active).
 pub fn on_activate(callback: f64) {
     ON_ACTIVATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
+        *cb.borrow_mut() = Some(Callback::new(callback));
     });
 }
 
 /// Register an on_terminate callback (called when the app is shutting down).
 pub fn on_terminate(callback: f64) {
     ON_TERMINATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
+        *cb.borrow_mut() = Some(Callback::new(callback));
     });
 }
 
