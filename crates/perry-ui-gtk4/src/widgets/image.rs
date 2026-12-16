@@ -19,16 +19,13 @@ pub fn create_file(path_ptr: *const u8) -> i64 {
     crate::app::ensure_gtk_init();
     let raw = unsafe { str_from_header(path_ptr) };
     let path = raw.split('\0').next().unwrap_or(&raw);
-    // Resolve path relative to executable directory (handles bundled assets)
-    let resolved = crate::ffi::layout::resolve_asset_path(path);
+    let resolved = perry_ui::assets::resolve(path);
     let picture = gtk4::Picture::for_filename(&resolved);
     picture.set_can_shrink(true);
     let handle = super::register_widget(picture.clone().upcast());
     IMAGE_WIDGETS.with(|w| {
-        w.borrow_mut().insert(
-            handle,
-            ImageKind::File(picture, Some(resolved.to_string_lossy().to_string())),
-        )
+        w.borrow_mut()
+            .insert(handle, ImageKind::File(picture, Some(resolved)))
     });
     handle
 }

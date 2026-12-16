@@ -92,7 +92,7 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
             // A page can fill the screen of an iPad, so it keeps every pixel.
             super::remote_image::load(&url, view, f64::INFINITY);
         } else if !url.is_empty() {
-            let path = NSString::from_str(&url);
+            let path = NSString::from_str(&crate::assets::resolve(&url));
             let image: Option<Retained<AnyObject>> =
                 msg_send![class!(UIImage), imageWithContentsOfFile: &*path];
             if let Some(image) = image {

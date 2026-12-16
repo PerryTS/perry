@@ -13,7 +13,7 @@ thread_local! {
 }
 
 pub fn load(path: String) -> i64 {
-    let path = crate::widgets::image::resolve_asset_path(&path);
+    let path = perry_ui::assets::resolve(&path);
     let loaded = IMAGES.with(|images| images.borrow_mut().load(path.clone(), decode));
     promise(&path, loaded)
 }

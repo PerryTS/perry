@@ -260,7 +260,7 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
                 Some(c) => c,
                 None => return 0,
             };
-            let ns_path = objc2_foundation::NSString::from_str(&filename);
+            let ns_path = objc2_foundation::NSString::from_str(&crate::assets::resolve(&filename));
             url = msg_send![url_cls, fileURLWithPath: &*ns_path];
         }
         if url.is_null() {

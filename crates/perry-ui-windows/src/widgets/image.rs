@@ -208,29 +208,12 @@ fn ensure_image_class_registered() {
     });
 }
 
-/// Resolve a relative asset path against the executable's directory first,
-/// falling back to the path as-is (relative to cwd). Matches macOS/GTK behavior.
-pub(super) fn resolve_asset_path(path: &str) -> String {
-    if std::path::Path::new(path).is_absolute() {
-        return path.to_string();
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let candidate = exe_dir.join(path);
-            if candidate.exists() {
-                return candidate.to_string_lossy().to_string();
-            }
-        }
-    }
-    path.to_string()
-}
-
 /// Create an Image from a file path. Returns widget handle.
 pub fn create_file(path_ptr: *const u8) -> i64 {
     let path = unsafe { str_from_header(path_ptr) };
     let control_id = alloc_control_id();
 
-    let resolved = resolve_asset_path(&path);
+    let resolved = perry_ui::assets::resolve(&path);
     ensure_image_class_registered();
 
     let class_name = to_wide("PerryImage");
@@ -536,7 +519,13 @@ fn fetch_url_async(hwnd: HWND, url: String) {
 
     std::thread::spawn(move || {
         let target = target;
-        let bytes = match fetch_url_blocking(&url) {
+        let remote = url.starts_with("https://") || url.starts_with("http://");
+        let loaded = if remote {
+            fetch_url_blocking(&url)
+        } else {
+            std::fs::read(perry_ui::assets::resolve(&url)).ok()
+        };
+        let bytes = match loaded {
             Some(b) if !b.is_empty() => b,
             _ => return,
         };

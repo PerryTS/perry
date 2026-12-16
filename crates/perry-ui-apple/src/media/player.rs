@@ -351,7 +351,7 @@ unsafe fn load_artwork(path_or_url: &str) -> Option<Retained<AnyObject>> {
     } else {
         let path = path_or_url.strip_prefix("file://").unwrap_or(path_or_url);
         let image: *mut AnyObject = msg_send![image_cls, alloc];
-        msg_send![image, initWithContentsOfFile: &*nsstring(path)]
+        msg_send![image, initWithContentsOfFile: &*nsstring(&crate::assets::resolve(path))]
     };
     Retained::from_raw(image)
 }
