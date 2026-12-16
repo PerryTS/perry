@@ -28,6 +28,7 @@ pub mod padding;
 #[cfg_attr(target_os = "visionos", path = "visionos/picker.rs")]
 pub mod picker;
 pub mod progressview;
+mod remote_image;
 #[cfg(not(target_os = "tvos"))]
 pub mod rich_tooltip;
 pub mod screenshot;

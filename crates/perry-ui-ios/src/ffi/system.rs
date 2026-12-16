@@ -53,24 +53,6 @@ fn parse_haptic(name: &str) -> Haptic {
     }
 }
 
-// The dispatch_async context pointer carries the effect as a small
-// integer so no allocation crosses the thread hop.
-fn haptic_encode(h: Haptic) -> usize {
-    match h {
-        Haptic::Notification(t) => t as usize,
-        Haptic::Impact(s) => 0x10 + s as usize,
-        Haptic::Selection => 0x20,
-    }
-}
-
-fn haptic_decode(code: usize) -> Haptic {
-    match code {
-        0x10..=0x12 => Haptic::Impact((code - 0x10) as i64),
-        0x20 => Haptic::Selection,
-        t => Haptic::Notification(t as i64),
-    }
-}
-
 unsafe fn haptic_fire(h: Haptic) {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
@@ -104,40 +86,14 @@ unsafe fn haptic_fire(h: Haptic) {
     }
 }
 
-unsafe extern "C" fn haptic_trampoline(ctx: *mut std::ffi::c_void) {
-    haptic_fire(haptic_decode(ctx as usize));
-}
-
 /// Play a haptic feedback effect (perry/system hapticPlay).
 ///
-/// UIFeedbackGenerator is main-thread-only; Perry's iOS FFI normally
-/// runs on the main thread already, so the direct path is the norm and
-/// the dispatch hop is a background-thread safety net (fire-and-forget
-/// is fine for a haptic).
+/// UIFeedbackGenerator belongs to the main thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
-    unsafe extern "C" {
-        fn pthread_main_np() -> core::ffi::c_int;
-        static _dispatch_main_q: std::ffi::c_void;
-        fn dispatch_async_f(
-            queue: *const std::ffi::c_void,
-            context: *mut std::ffi::c_void,
-            work: unsafe extern "C" fn(*mut std::ffi::c_void),
-        );
-    }
     use perry_ffi::copy_string_from_raw as str_from_header;
     let haptic = parse_haptic(&unsafe { str_from_header(type_ptr as *const u8) });
-    unsafe {
-        if pthread_main_np() != 0 {
-            haptic_fire(haptic);
-        } else {
-            dispatch_async_f(
-                &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                haptic_encode(haptic) as *mut std::ffi::c_void,
-                haptic_trampoline,
-            );
-        }
-    }
+    perry_ui_apple::queue::on_main(move || unsafe { haptic_fire(haptic) });
 }
 
 // ---- Geolocation + image picker (issue #552) ----

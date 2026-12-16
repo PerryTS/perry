@@ -3,6 +3,7 @@
 pub mod app_group;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod background;
+pub mod background_tasks;
 #[cfg(any(target_os = "ios", target_os = "visionos"))]
 pub mod clipboard;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -26,8 +27,6 @@ pub mod preferences;
 pub mod websocket;
 
 pub(crate) fn scan_gc_roots(_visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
-    background::scan_background_gc_roots(_visitor);
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         deep_links::scan_gc_roots(_visitor);

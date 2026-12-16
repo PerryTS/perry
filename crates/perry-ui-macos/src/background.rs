@@ -30,63 +30,29 @@ use objc2_foundation::NSString;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_value_is_promise(value: f64) -> i32;
-}
-
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
+use perry_ui_apple::queue::{later_on_main, Carried};
+use perry_ui_apple::system::background_tasks;
 
 const NSBG_RESULT_FINISHED: i64 = 1;
 const QOS_BACKGROUND: i64 = 9;
 const QOS_UTILITY: i64 = 17;
 
 thread_local! {
-    /// identifier → NaN-boxed handler closure.
-    static HANDLERS: RefCell<HashMap<String, f64>> = RefCell::new(HashMap::new());
     /// identifier → retained NSBackgroundActivityScheduler. Kept here so
     /// cancel can call `invalidate()` and so the scheduler outlives this
     /// function call (Foundation drops a non-retained scheduler immediately).
     static SCHEDULERS: RefCell<HashMap<String, Retained<AnyObject>>> =
         RefCell::new(HashMap::new());
-    /// Keep-alive table for the scheduleWithBlock: closures we hand over.
-    static REGISTERED_BLOCKS: RefCell<Vec<block2::RcBlock<dyn Fn(*mut AnyObject)>>> =
-        const { RefCell::new(Vec::new()) };
-}
-
-pub(crate) fn scan_macos_background_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    HANDLERS.with(|handlers| {
-        for handler in handlers.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(handler);
-        }
-    });
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-unsafe fn invoke_handler(handler: f64) {
-    if handler.to_bits() == TAG_UNDEFINED {
-        return;
-    }
-    js_run_stdlib_pump();
-    js_promise_run_microtasks();
-    let ptr = js_nanbox_get_pointer(handler) as *const u8;
-    let result = js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-    js_promise_run_microtasks();
-    let _ = js_value_is_promise(result);
-}
 
 pub fn register_task(identifier_ptr: *const u8, handler: f64) {
     let id = unsafe { str_from_header(identifier_ptr) };
     if id.is_empty() {
         return;
     }
-    HANDLERS.with(|h| {
-        h.borrow_mut().insert(id, handler);
-    });
+    background_tasks::register(id, handler);
 }
 
 pub fn schedule(
@@ -146,20 +112,19 @@ pub fn schedule(
         let _: () = msg_send![&*scheduler, setQualityOfService: qos];
 
         let id_owned = id.clone();
-        let block = block2::RcBlock::new(move |completion: *mut AnyObject| {
-            let handler = HANDLERS.with(|h| h.borrow().get(&id_owned).copied());
-            if let Some(h) = handler {
-                invoke_handler(h);
-            }
-            // Signal the OS that we're done. completion is a block
-            // taking NSBackgroundActivityResult (i64): 1 = finished.
-            if !completion.is_null() {
-                let block_ptr: *const block2::Block<dyn Fn(i64)> = completion as *const _;
-                (*block_ptr).call((NSBG_RESULT_FINISHED,));
-            }
+        // The system calls this on a background queue, and the handlers belong to the main thread.
+        let block = block2::RcBlock::new(move |completion: *mut block2::Block<dyn Fn(i64)>| {
+            let id = id_owned.clone();
+            let completion = Carried::new(block2::RcBlock::copy(completion));
+            later_on_main(move || {
+                let completion = completion.open();
+                background_tasks::run(&id);
+                if let Some(completion) = completion {
+                    completion.call((NSBG_RESULT_FINISHED,));
+                }
+            });
         });
         let _: () = msg_send![&*scheduler, scheduleWithBlock: &*block];
-        REGISTERED_BLOCKS.with(|t| t.borrow_mut().push(block));
 
         // Replace any existing scheduler for this id (invalidate the old one).
         let prev = SCHEDULERS.with(|s| s.borrow_mut().insert(id, scheduler));

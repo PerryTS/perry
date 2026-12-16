@@ -8,36 +8,12 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 
-unsafe extern "C" {
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
 /// Share a URL (`is_url`) or plain text.
 pub fn share(item: String, is_url: bool) {
     if item.is_empty() {
         return;
     }
-    let pkg = Box::new((item, is_url));
-    unsafe {
-        dispatch_async_f(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            Box::into_raw(pkg) as *mut std::ffi::c_void,
-            share_trampoline,
-        );
-    }
-}
-
-unsafe extern "C" fn share_trampoline(ctx: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let pkg = Box::from_raw(ctx as *mut (String, bool));
-        let (item, is_url) = *pkg;
-        present(&item, is_url);
-    });
+    perry_ui_apple::queue::later_on_main(move || unsafe { present(&item, is_url) });
 }
 
 unsafe fn present(item: &str, is_url: bool) {

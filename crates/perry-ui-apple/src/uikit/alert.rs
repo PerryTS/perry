@@ -1,18 +1,10 @@
 //! Alerts.
 
 use crate::callbacks::{call_later, HeldCallback};
+use crate::queue::{later_on_main, Carried};
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
-
-unsafe extern "C" {
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
 
 /// Locate the topmost view controller for presenting modals. Walks up from
 /// the keyWindow's rootViewController past any already-presented modals so
@@ -87,27 +79,9 @@ pub unsafe fn topmost_view_controller() -> *mut AnyObject {
 
 /// UIKit shows it in a later turn of the main queue, from whatever thread the program runs on.
 pub fn alert(title: &str, message: &str, buttons: &[String], callback: f64) {
-    let pkg = Box::new((
-        title.to_string(),
-        message.to_string(),
-        buttons.to_vec(),
-        HeldCallback::new(callback),
-    ));
-    unsafe {
-        dispatch_async_f(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            Box::into_raw(pkg) as *mut std::ffi::c_void,
-            present_alert_trampoline,
-        );
-    }
-}
-
-unsafe extern "C" fn present_alert_trampoline(ctx: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let pkg = Box::from_raw(ctx as *mut (String, String, Vec<String>, HeldCallback));
-        let (title, message, labels, callback) = *pkg;
-        present_alert(&title, &message, &labels, &callback);
-    });
+    let (title, message, buttons) = (title.to_string(), message.to_string(), buttons.to_vec());
+    let callback = unsafe { Carried::new(HeldCallback::new(callback)) };
+    later_on_main(move || unsafe { present_alert(&title, &message, &buttons, &callback.open()) });
 }
 
 unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback: &HeldCallback) {
