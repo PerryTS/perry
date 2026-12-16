@@ -69,6 +69,7 @@ describe("menus, windows, dialogs, lifecycle and router", () => {
 
             await button("Run").click();
             await printed("tool run\n");
+            assert.equal(await exact("Twice").count(), 0);
         });
 
         test("window", async t => {

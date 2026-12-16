@@ -8,20 +8,20 @@ macro_rules! export_toolbar {
             $($module)::+::create()
         }
 
+        /// A toolbar has one item for each identifier: a later one with the same is ignored.
         #[unsafe(no_mangle)]
-        pub extern "C" fn perry_ui_toolbar_add_item(toolbar_handle: i64, label_ptr: i64, icon_ptr: i64, callback: f64) {
-            $($module)::+::add_item(
-                toolbar_handle,
-                label_ptr as *const u8,
-                icon_ptr as *const u8,
-                callback,
-            );
+        pub extern "C" fn perry_ui_toolbar_add_item(toolbar_handle: i64, identifier_ptr: i64, label_ptr: i64, callback: f64) {
+            let identifier = unsafe { perry_ffi::copy_string_from_raw(identifier_ptr as *const u8) };
+            if $crate::toolbar::claim(toolbar_handle, identifier) {
+                $($module)::+::add_item(toolbar_handle, label_ptr as *const u8, callback);
+            }
         }
 
-        /// The system decides the window, so the one passed is not used.
+        /// A handle that is not of a window means the window of the app.
         #[unsafe(no_mangle)]
-        pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64, _window_handle: i64) {
-            $($module)::+::attach(toolbar_handle);
+        pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64, window_handle: i64) {
+            let window = $crate::window::index(window_handle).map(|_| window_handle);
+            $($module)::+::attach(toolbar_handle, window);
         }
     };
 }

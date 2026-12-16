@@ -1,5 +1,5 @@
 use jni::JValue;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::jni_bridge;
 use crate::widgets;
@@ -12,6 +12,7 @@ unsafe extern "C" {
 thread_local! {
     static PENDING_CONFIG: RefCell<Option<AppConfig>> = RefCell::new(None);
     static PENDING_BODY: RefCell<Option<i64>> = RefCell::new(None);
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct AppConfig {
@@ -61,6 +62,7 @@ static APP_INITIALIZED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 
 /// Set the root widget (body) of the app.
 pub fn app_set_body(_app_handle: i64, root_handle: i64) {
+    let root_handle = crate::toolbar::body(None, root_handle);
     unsafe {
         __android_log_print(
             3,
@@ -76,6 +78,17 @@ pub fn app_set_body(_app_handle: i64, root_handle: i64) {
     PENDING_BODY.with(|b| {
         *b.borrow_mut() = Some(root_handle);
     });
+}
+
+/// Set the body again, after the toolbar changed. The activity shows it at once if it runs.
+pub(crate) fn reset_body() {
+    let Some(root) = PENDING_BODY.with_borrow(|body| *body) else {
+        return;
+    };
+    app_set_body(0, root);
+    if RUNNING.get() {
+        attach_root_to_activity();
+    }
 }
 
 /// Called from widgetClearChildren to track which handle is the root.
@@ -248,6 +261,7 @@ pub fn app_run(_app_handle: i64) {
 
     // Attach the root widget to the Activity
     attach_root_to_activity();
+    RUNNING.set(true);
 
     // Start the timer pump for setInterval/setTimeout/Promise callbacks.
     // Timer state is now global (Mutex), so the UI thread pump can see

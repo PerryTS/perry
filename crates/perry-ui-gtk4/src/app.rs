@@ -158,6 +158,8 @@ pub fn app_run(_app_handle: i64) {
                     }
                 });
 
+                crate::toolbar::attach_waiting(&window);
+
                 // Set min/max size hints via GDK geometry
                 if let Some((min_w, min_h)) = entry.min_size {
                     window.set_size_request(min_w as i32, min_h as i32);

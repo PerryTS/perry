@@ -2,6 +2,7 @@
 
 use crate::jni_bridge;
 use crate::jni_bridge::GlobalRef;
+use jni::objects::JObject;
 use jni::JValue;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -50,12 +51,36 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 }
 
 pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
-    WINDOWS.with(|w| {
-        let mut windows = w.borrow_mut();
-        if let Some(state) = windows.get_mut(&window_handle) {
-            state.body_handle = Some(widget_handle);
-        }
+    let widget_handle = crate::toolbar::body(Some(window_handle), widget_handle);
+    let open = WINDOWS.with_borrow_mut(|windows| {
+        let state = windows.get_mut(&window_handle)?;
+        state.body_handle = Some(widget_handle);
+        state.dialog_ref.clone()
     });
+    if let Some(dialog) = open {
+        jni_bridge::with_env(|env| set_content(env, dialog.as_obj(), widget_handle));
+    }
+}
+
+/// Set the body of a window again, after its toolbar changed.
+pub(crate) fn reset_body(window_handle: i64) {
+    let body = WINDOWS.with_borrow(|windows| windows.get(&window_handle)?.body_handle);
+    if let Some(body) = body {
+        set_body(window_handle, body);
+    }
+}
+
+fn set_content(env: &mut jni::Env, dialog: &JObject, body_handle: i64) {
+    let Some(view) = crate::widgets::get_widget(body_handle) else {
+        return;
+    };
+    crate::widgets::leave_parent(body_handle);
+    let _ = env.call_method(
+        dialog,
+        jni::jni_str!("setContentView"),
+        jni::jni_sig!("(Landroid/view/View;)V"),
+        &[JValue::Object(view.as_obj())],
+    );
 }
 
 pub extern "C" fn show(window_handle: i64) {
@@ -68,7 +93,7 @@ pub extern "C" fn show(window_handle: i64) {
     });
 
     if let Some(body_handle) = body {
-        if let Some(view_ref) = crate::widgets::get_widget(body_handle) {
+        if crate::widgets::get_widget(body_handle).is_some() {
             jni_bridge::with_env(|env| {
                 let _ = jni_bridge::push_local_frame(env, 32);
 
@@ -94,12 +119,7 @@ pub extern "C" fn show(window_handle: i64) {
                 }
 
                 // Set content
-                let _ = env.call_method(
-                    &dialog,
-                    jni::jni_str!("setContentView"),
-                    jni::jni_sig!("(Landroid/view/View;)V"),
-                    &[JValue::Object(view_ref.as_obj())],
-                );
+                set_content(env, &dialog, body_handle);
 
                 let _ = env.call_method(&dialog, jni::jni_str!("show"), jni::jni_sig!("()V"), &[]);
 

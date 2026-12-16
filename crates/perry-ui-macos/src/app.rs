@@ -105,6 +105,7 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
         // appearance. AppKit follows the system by default and honors an
         // app-bundle `NSRequiresAquaSystemAppearance` override (#11092).
 
+        crate::widgets::toolbar::attach_waiting(&window);
         APPS.with_borrow_mut(|apps| {
             apps.insert(AppEntry {
                 window,

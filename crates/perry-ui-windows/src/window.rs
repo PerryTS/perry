@@ -245,6 +245,7 @@ unsafe fn layout(hwnd: HWND, widget: i64, child: HWND) {
 /// Set the body (root widget) of a window.
 pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     use windows::Win32::UI::WindowsAndMessaging::*;
+    let widget_handle = crate::toolbar::body(Some(window_handle), widget_handle);
     WINDOW_ROOTS.with(|m| m.borrow_mut().insert(window_handle, widget_handle));
     let (Some(hwnd), Some(child)) = (
         hwnd_of(window_handle),
@@ -257,6 +258,14 @@ pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
         let style = GetWindowLongW(child, GWL_STYLE) as u32;
         SetWindowLongW(child, GWL_STYLE, (style | WS_CHILD.0) as i32);
         layout(hwnd, widget_handle, child);
+    }
+}
+
+/// Set the body of a window again, after its toolbar changed.
+pub(crate) fn reset_body(window_handle: i64) {
+    let root = WINDOW_ROOTS.with_borrow(|roots| roots.get(&window_handle).copied());
+    if let Some(root) = root {
+        set_body(window_handle, root);
     }
 }
 

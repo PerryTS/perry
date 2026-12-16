@@ -923,6 +923,35 @@ pub fn set_height(handle: i64, height: f64) {
     layout_intent(handle, 1, px as f32);
 }
 
+/// Take a view out of the view that has it, so another can.
+pub fn leave_parent(handle: i64) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    jni_bridge::with_env(|env| {
+        let _ = jni_bridge::push_local_frame(env, 8);
+        let parent = env
+            .call_method(
+                view.as_obj(),
+                jni::jni_str!("getParent"),
+                jni::jni_sig!("()Landroid/view/ViewParent;"),
+                &[],
+            )
+            .and_then(|parent| parent.l());
+        if let Some(parent) = parent.ok().filter(|parent| !parent.is_null()) {
+            let _ = env.call_method(
+                &parent,
+                jni::jni_str!("removeView"),
+                jni::jni_sig!("(Landroid/view/View;)V"),
+                &[JValue::Object(view.as_obj())],
+            );
+        }
+        unsafe {
+            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
+        }
+    })
+}
+
 /// Remove a single child view from a parent ViewGroup.
 pub fn remove_child(parent_handle: i64, child_handle: i64) {
     if let (Some(parent_ref), Some(child_ref)) =

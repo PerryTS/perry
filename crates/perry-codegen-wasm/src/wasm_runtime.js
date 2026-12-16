@@ -5326,9 +5326,11 @@ function perry_ui_toolbar_create() {
   bar.style.cssText = "display:flex;gap:8px;padding:4px 8px;background:#f5f5f5;border-bottom:1px solid #ddd";
   return uiAlloc(bar);
 }
-function perry_ui_toolbar_add_item(toolbarH, label, icon, callback) {
-  const bar = uiGet(toolbarH); if (!bar) return;
-  const btn = document.createElement("button"); btn.textContent = label || icon || "";
+function perry_ui_toolbar_add_item(toolbarH, identifier, label, callback) {
+  const bar = uiGet(toolbarH);
+  if (!bar || [...bar.children].some((item) => item.dataset.identifier === identifier)) return;
+  const btn = document.createElement("button"); btn.textContent = label;
+  btn.dataset.identifier = identifier;
   btn.style.cssText = "border:none;background:transparent;padding:4px 8px;cursor:pointer";
   btn.addEventListener("click", () => callWasmClosure(callback));
   bar.appendChild(btn);
