@@ -16,7 +16,8 @@ pub trait Engine {
     /// From 0 to 1.
     fn set_volume(&self, volume: f64);
 
-    /// Change the speed, now and for the next `play`. It does not start a paused player.
+    /// Change the speed, now and for the next `play`. It does not start a paused player, and
+    /// `rate` is above 0.
     fn set_rate(&self, rate: f64);
 
     /// In seconds.
@@ -57,6 +58,8 @@ pub(super) struct Player<N> {
     pub(super) duration: f64,
     /// Tells a player that is ready from one the program paused.
     has_started: bool,
+    /// The last order was to play, so a player that stands still at its end got there.
+    plays: bool,
     /// The system said so, and the program has not moved the player since.
     ended: bool,
     /// The next `play` starts again, because the last poll found the player at its end.
@@ -72,6 +75,7 @@ impl<N: Engine> Player<N> {
             state: MediaState::Loading,
             duration: 0.0,
             has_started: false,
+            plays: false,
             ended: false,
             replays: false,
             on_state_change: None,
@@ -80,16 +84,33 @@ impl<N: Engine> Player<N> {
     }
 
     fn play(&mut self) {
-        if self.replays {
+        if self.has_ended() {
             self.seek(0.0);
         }
         self.native.play();
         self.has_started = true;
+        self.plays = true;
+    }
+
+    /// Now, because the system can say so between two polls.
+    fn has_ended(&mut self) -> bool {
+        self.ended |= self.native.take_ended();
+        self.ended || self.replays
     }
 
     fn pause(&mut self) {
         if self.has_started {
             self.native.pause();
+            self.plays &= self.replays;
+        }
+    }
+
+    /// Asks the system, which can have moved on since the last poll.
+    fn toggle(&mut self) {
+        if self.native.activity() == Activity::Playing && !self.has_ended() {
+            self.pause();
+        } else {
+            self.play();
         }
     }
 
@@ -97,6 +118,7 @@ impl<N: Engine> Player<N> {
         self.pause();
         self.seek(0.0);
         self.has_started = false;
+        self.plays = false;
     }
 
     fn seek(&mut self, seconds: f64) {
@@ -112,9 +134,13 @@ impl<N: Engine> Player<N> {
         }
         self.ended |= self.native.take_ended();
         let position = self.native.position();
+        let activity = self.native.activity();
         // The notification of the system does not always arrive.
-        let at_end = self.has_started && self.duration > 0.25 && position >= self.duration - 0.25;
-        let state = match self.native.activity() {
+        let at_end = self.plays
+            && activity == Activity::Still
+            && self.duration > 0.25
+            && position >= self.duration - 0.25;
+        let state = match activity {
             Activity::Failed => MediaState::Error,
             _ if self.ended || at_end => MediaState::Ended,
             Activity::Loading => MediaState::Loading,
@@ -143,10 +169,7 @@ impl<N: Engine> Players<N> {
     }
 
     pub fn toggle(&self, handle: f64) {
-        match self.state(handle) {
-            MediaState::Playing => self.pause(handle),
-            _ => self.play(handle),
-        }
+        self.with_mut(handle, Player::toggle);
     }
 
     /// Pause at the start.
@@ -162,8 +185,11 @@ impl<N: Engine> Players<N> {
         self.with(handle, |native| native.set_volume(volume.clamp(0.0, 1.0)));
     }
 
+    /// The systems disagree on what a speed of 0 or less does, so it does nothing.
     pub fn set_rate(&self, handle: f64, rate: f64) {
-        self.with(handle, |native| native.set_rate(rate));
+        if rate > 0.0 && rate.is_finite() {
+            self.with(handle, |native| native.set_rate(rate));
+        }
     }
 
     pub fn position(&self, handle: f64) -> f64 {

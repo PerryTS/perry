@@ -121,7 +121,7 @@
     "crates/perry-ui-android/src/app.rs": 4,
     "crates/perry-ui-android/src/drag_drop.rs": 1,
     "crates/perry-ui-android/src/jni_bridge.rs": 1,
-    "crates/perry-ui-android/src/media_playback.rs": 2,
+    "crates/perry-ui-android/src/media_playback.rs": 3,
     "crates/perry-ui-android/src/menu.rs": 1,
     "crates/perry-ui-android/src/pointer.rs": 1,
     "crates/perry-ui-android/src/sheet.rs": 2,

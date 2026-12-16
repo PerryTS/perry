@@ -194,9 +194,17 @@ fn the_end_is_the_last_quarter_second_of_a_started_player() {
     PLAYERS.with(|p| p.play(handle));
     assert_eq!(state_after_a_poll(handle), MediaState::Playing);
     native.0.duration.set(10.25);
+    assert_eq!(
+        state_after_a_poll(handle),
+        MediaState::Playing,
+        "it goes on"
+    );
+    native.0.activity.set(Activity::Still);
     assert_eq!(state_after_a_poll(handle), MediaState::Ended);
+    PLAYERS.with(|p| p.pause(handle));
+    assert_eq!(state_after_a_poll(handle), MediaState::Ended, "it stays");
     native.0.position.set(9.9);
-    assert_eq!(state_after_a_poll(handle), MediaState::Playing);
+    assert_eq!(state_after_a_poll(handle), MediaState::Paused);
     let (handle, _) = player(10.0, 10.0);
     let state = state_after_a_poll(handle);
     assert_eq!(state, MediaState::Ready, "it never started");
@@ -226,6 +234,45 @@ fn a_player_plays_again_after_its_end() {
         "the program chose where"
     );
     assert_eq!(state_after_a_poll(handle), MediaState::Playing);
+}
+
+#[test]
+fn a_pause_close_to_the_end_resumes_there() {
+    let (handle, native) = player(9.9, 10.0);
+    PLAYERS.with(|p| p.play(handle));
+    poll();
+    PLAYERS.with(|p| p.pause(handle));
+    assert_eq!(state_after_a_poll(handle), MediaState::Paused);
+    PLAYERS.with(|p| p.play(handle));
+    assert_eq!(native.take_orders(), "play pause play ");
+}
+
+#[test]
+fn an_order_between_two_polls_sees_the_player_as_it_is() {
+    let (handle, native) = player(0.0, 0.0);
+    PLAYERS.with(|p| {
+        p.play(handle);
+        p.toggle(handle);
+        assert_eq!(native.take_orders(), "play pause ");
+        p.play(handle);
+        native.0.ended.set(true);
+        p.play(handle);
+        assert_eq!(native.take_orders(), "play seek 0 play ");
+        native.0.ended.set(true);
+        p.toggle(handle);
+        assert_eq!(native.take_orders(), "seek 0 play ");
+    });
+}
+
+#[test]
+fn a_speed_is_above_zero() {
+    let (handle, native) = player(0.0, 0.0);
+    PLAYERS.with(|p| {
+        for rate in [0.0, -1.0, f64::NAN, f64::INFINITY, 1.5] {
+            p.set_rate(handle, rate);
+        }
+    });
+    assert_eq!(native.take_orders(), "rate 1.5 ");
 }
 
 #[test]

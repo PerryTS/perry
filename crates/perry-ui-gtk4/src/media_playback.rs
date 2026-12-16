@@ -25,9 +25,13 @@ use std::rc::Rc;
 
 struct NativePlayer {
     pipeline: gstreamer::Element,
-    /// A seek sets the speed too, so each one needs it.
+    /// A seek sets the speed too, so each one needs it. The last one the pipeline took.
     rate: Cell<f64>,
+    /// One the pipeline has not been asked for, because it seeks only once it has data.
+    next_rate: Cell<Option<f64>>,
     signals: Rc<Signals>,
+    /// The signals stop when it drops.
+    _watch: Option<gstreamer::bus::BusWatchGuard>,
 }
 
 /// What the bus of the pipeline said.
@@ -106,12 +110,14 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
     }
 
     let signals = Rc::default();
-    install_bus_listener(&pipeline, Rc::clone(&signals));
+    let watch = install_bus_listener(&pipeline, Rc::clone(&signals));
 
     let native = NativePlayer {
         pipeline,
         rate: Cell::new(1.0),
+        next_rate: Cell::new(None),
         signals,
+        _watch: watch,
     };
 
     let handle = PLAYERS.with(|p| p.insert(native));
@@ -121,15 +127,29 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
 }
 
 impl NativePlayer {
-    fn seek_at_rate(&self, position: gstreamer::ClockTime) {
-        let _ = self.pipeline.seek(
-            self.rate.get(),
+    /// Whether the pipeline took it.
+    fn seek_at_rate(&self, position: gstreamer::ClockTime, rate: f64) -> bool {
+        let sought = self.pipeline.seek(
+            rate,
             gstreamer::SeekFlags::FLUSH | gstreamer::SeekFlags::KEY_UNIT,
             gstreamer::SeekType::Set,
             position,
             gstreamer::SeekType::None,
             gstreamer::ClockTime::NONE,
         );
+        sought.is_ok()
+    }
+
+    /// From where it is, so the sound does not jump.
+    fn apply_next_rate(&self) {
+        let Some(position) = self.pipeline.query_position::<gstreamer::ClockTime>() else {
+            return;
+        };
+        if let Some(rate) = self.next_rate.take() {
+            if self.seek_at_rate(position, rate) {
+                self.rate.set(rate);
+            }
+        }
     }
 }
 
@@ -147,7 +167,18 @@ impl Engine for NativePlayer {
     }
 
     fn seek(&self, seconds: f64) {
-        self.seek_at_rate(gstreamer::ClockTime::from_nseconds((seconds * 1e9) as u64));
+        let position = gstreamer::ClockTime::from_nseconds((seconds * 1e9) as u64);
+        let sought = self.seek_at_rate(position, self.rate.get());
+        // A live stream does not seek: it starts again when the pipeline does.
+        if !sought && seconds == 0.0 && self.position() > 0.0 {
+            let (_, current, pending) = self.pipeline.state(gstreamer::ClockTime::ZERO);
+            let target = match pending {
+                gstreamer::State::VoidPending => current,
+                pending => pending,
+            };
+            let _ = self.pipeline.set_state(gstreamer::State::Ready);
+            let _ = self.pipeline.set_state(target);
+        }
     }
 
     /// `volume` of playbin goes from 0 to 10.
@@ -156,10 +187,8 @@ impl Engine for NativePlayer {
     }
 
     fn set_rate(&self, rate: f64) {
-        self.rate.set(rate);
-        // From where it is, so the sound does not jump.
-        let position = self.pipeline.query_position::<gstreamer::ClockTime>();
-        self.seek_at_rate(position.unwrap_or(gstreamer::ClockTime::ZERO));
+        self.next_rate.set(Some(rate));
+        self.apply_next_rate();
     }
 
     fn position(&self) -> f64 {
@@ -175,6 +204,7 @@ impl Engine for NativePlayer {
         if self.signals.failed.get() {
             return Activity::Failed;
         }
+        self.apply_next_rate();
         // Any longer wait would stop the window while the player loads.
         let (_, current, _) = self.pipeline.state(gstreamer::ClockTime::ZERO);
         match current {
@@ -218,13 +248,13 @@ pub fn destroy(handle: f64) {
 // Bus listener (EOS / error / state changes)
 // ---------------------------------------------------------------------------
 
-fn install_bus_listener(pipeline: &gstreamer::Element, signals: Rc<Signals>) {
-    let bus = match pipeline.bus() {
-        Some(b) => b,
-        None => return,
-    };
+fn install_bus_listener(
+    pipeline: &gstreamer::Element,
+    signals: Rc<Signals>,
+) -> Option<gstreamer::bus::BusWatchGuard> {
+    let bus = pipeline.bus()?;
     // `add_watch_local` calls the closure on the GLib main thread. The poll reads the signals.
-    let _ = bus.add_watch_local(move |_bus, msg| {
+    let watch = bus.add_watch_local(move |_bus, msg| {
         use gstreamer::MessageView;
         match msg.view() {
             MessageView::Eos(_) => signals.ended.set(true),
@@ -233,6 +263,7 @@ fn install_bus_listener(pipeline: &gstreamer::Element, signals: Rc<Signals>) {
         }
         gstreamer::glib::ControlFlow::Continue
     });
+    watch.ok()
 }
 
 // ---------------------------------------------------------------------------

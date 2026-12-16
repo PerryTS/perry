@@ -45,6 +45,8 @@ thread_local! {
     /// every 8ms from the UI thread; we only need ~10 Hz state/time
     /// updates so we run the actual poll every 12 ticks (~96 ms).
     static PUMP_COUNTER: RefCell<u32> = const { RefCell::new(0) };
+    /// The one of the last `setNowPlaying`: the session shows the state of no other.
+    static NOW_PLAYING: Cell<i64> = const { Cell::new(0) };
 }
 
 perry_ui::media_player!(PLAYERS);
@@ -109,10 +111,11 @@ impl NativePlayer {
     }
 
     fn order(&self, order: Order) {
-        if let Some(player) = self.player() {
-            self.carry_out(player, order);
-        } else if self.prepared.get().is_none() {
+        // Asked once: the worker can end at any time, and the next poll carries out what waits.
+        if self.prepared.get().is_none() {
             self.early.borrow_mut().push(order);
+        } else if let Some(player) = self.player() {
+            self.carry_out(player, order);
         }
     }
 
@@ -281,7 +284,12 @@ pub fn set_now_playing(
         None => return,
     };
     // A session starts without a state, and the last change may be long past.
-    PLAYERS.with(|players| players.with(handle, |native| native.session_is_stale.set(true)));
+    PLAYERS.with(|players| {
+        players.with(handle, |native| {
+            native.session_is_stale.set(true);
+            NOW_PLAYING.set(handle as i64);
+        })
+    });
 
     with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 16);
@@ -387,6 +395,9 @@ pub fn set_now_playing(
 }
 pub fn destroy(handle: f64) {
     if let Some(native) = PLAYERS.with(|players| players.remove(handle)) {
+        if NOW_PLAYING.get() == handle as i64 {
+            push_playback_state(MediaState::Idle, 0.0);
+        }
         if let Some(Some(player)) = native.prepared.get() {
             jni_bridge::in_frame(2, |env| {
                 env.call_method(
@@ -418,7 +429,11 @@ pub fn pump_tick() {
     });
     if should_run {
         PLAYERS.with(|players| {
-            players.poll(|_, native, sample| {
+            let now_playing = NOW_PLAYING.get();
+            players.poll(|handle, native, sample| {
+                if handle != now_playing {
+                    return;
+                }
                 if native.session_is_stale.take() || sample.changed {
                     push_playback_state(sample.state, sample.position);
                 }

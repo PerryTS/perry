@@ -42,7 +42,7 @@ if (player === 0) {
 | `stop(handle)` | void | Resets position to 0 |
 | `seek(handle, seconds)` | void | |
 | `setVolume(handle, volume)` | void | 0.0–1.0, clamped |
-| `setRate(handle, rate)` | void | 1.0 = normal; Apple supports 0.5–2.0. It does not start a paused player |
+| `setRate(handle, rate)` | void | 1.0 = normal; Apple supports 0.5–2.0. It does not start a paused player, and a rate of 0 or less does nothing |
 | `getCurrentTime(handle)` | seconds | |
 | `getDuration(handle)` | seconds | `0` if live / loading |
 | `getState(handle)` | `MediaState` | See states below |
@@ -73,8 +73,8 @@ event has been historically flaky on the web / Chromecast — the same
 belt-and-braces is cheap to apply on every backend so a `perry/media`
 consumer can rely on `ended` firing once per track.
 
-The fallback engages only after `play()` has been called and `duration`
-is known (live streams report `+inf`, which sanitises to `0` and disables
+The fallback engages only when a player stops by itself after `play()`
+and `duration` is known (live streams report `+inf`, which sanitises to `0` and disables
 the fallback). Window: 0.25s before duration. Each polling tick compares the
 position again, and `seek`, `stop` and a new `play` clear the native signal,
 so a player that moves away from its end leaves `ended`. Android has no
