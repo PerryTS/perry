@@ -4,9 +4,10 @@
 //! that reads or writes it runs, instead of re-deriving them from the cell
 //! header at every access.
 //!
-//! **Which bindings.** A binding `id` read at a proven element site of one
-//! kind, where `id` is a parameter (not boxed, not rest, not mapped by a
-//! sloppy `arguments` object, never written in the body) or a module global
+//! **Which bindings.** A binding `id` read only at proven owner element
+//! sites of one kind (no site of it may receive a view: R-TA-VIEW
+//! `ta_view_elements`), where `id` is a parameter (not boxed, not rest, not
+//! mapped by a sloppy `arguments` object, never written in the body) or a module global
 //! (no transfer, never written in the body). A sloppy `arguments[i] = x`
 //! writes the parameter it maps, so a mapped parameter counts as written.
 //!
@@ -43,16 +44,27 @@
 //!   iteration does not repay it.
 //!
 //! **Refresh.** While a region is open, on the returning edge of every call
-//! that may collect or write (`LlBlock::refresh_ta_holds_after_call`, the one
-//! call choke point every emitted call passes through, with the callee filter
-//! of the byte-cell proof's dirtying): the binding is reloaded from its
+//! that may collect or write (`LlBlock::refresh_ta_holds_after_call`, reached
+//! from the direct-call, void-call and indirect-call emitters, with the callee
+//! filter `block::ta_hold_call_skips`): the binding is reloaded from its
 //! GC-updated home (parameter root slot or module global) and both slots are
 //! recomputed inline (plain loads, no call). Most such calls are slow exits
 //! of fast paths, so the refresh is cold code. (An out-of-line shared helper
 //! pair measured smaller, +66 KB instead of +143 KB of oxipng text, but 0.8%
-//! slower.) Nothing else changes a held pair: an owner is never resized, detaching or
-//! externalizing it is a runtime call, a collection moves it only at a call
-//! (the back-edge poll is one), and the binding is written only by a call
+//! slower.)
+//!
+//! **Proof.** Once the function is lowered, `prove_regions` walks the emitted
+//! IR of each region (from its entry marker, and every block made while it
+//! was open):
+//! every call or invoke in it that is not an intrinsic, inline asm or on the
+//! skip list must be followed by the stores of both slots of every served
+//! hold before the next call. A call that misses them (a raw call line, a new
+//! emitter) is a compile error, in every build: no second lowering without
+//! holds, which no test would exercise.
+//!
+//! Nothing else changes a held pair: an owner is never resized, detaching or
+//! externalizing it is a runtime call, a collection runs only at a call
+//! (the back-edge poll is one) and does not move a byte cell (old arena), and the binding is written only by a call
 //! (another function) or by the body (refused above).
 //!
 //! **Total.** The entry and the refresh run where the binding may hold
@@ -63,8 +75,11 @@
 //! equals what the site's header path would load.
 //!
 //! `PERRY_TA_HOLD=0` holds nothing (A/B arm). `PERRY_TA_HOLD_SABOTAGE=norefresh`
-//! (negative control) drops the refresh after calls: the GC reducer
-//! (`tests/parity/language/typed-array/ta-hold-gc.ts`) must then fail.
+//! (negative control) drops the refresh after calls (and the region proof):
+//! `tests/parity/language/typed-array/ta-hold-rebind.ts`, whose held global
+//! is replaced by a valueOf running inside a call of the loop, must then
+//! differ from node. A collection alone never makes a held pair stale: byte
+//! cells are old-arena cells and never move (`ta-hold-gc.ts` is a stress case).
 use std::collections::BTreeMap;
 
 use perry_hir::{Expr, Stmt};
@@ -206,8 +221,13 @@ pub(crate) fn install(
         crate::collectors::for_each_expr_in_stmts(body, &mut |e| {
             if let Some((id, offset)) = site(e) {
                 if let Some(kind) = super::typed_element::site_kind(c, offset) {
+                    // A site that may receive a view (R-TA-VIEW) is not an
+                    // owner-only site: the binding is not held (the owner
+                    // compute would give a view length 0 and send every
+                    // access to the slow exit).
+                    let view = c.wpfacts.ta_view_elements.contains(&offset);
                     let entry = kinds.entry(id).or_insert(Some(kind));
-                    if *entry != Some(kind) {
+                    if *entry != Some(kind) || view {
                         *entry = None;
                     }
                 }
@@ -549,6 +569,21 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
         ctx.block().emit_raw("; ta.hold.entry");
         emit_compute(ctx.block(), hold);
     }
+    // The region starts here; `prove_regions` finds it by this marker.
+    let marker = format!("; ta.hold.region {}", ctx.ta_hold_regions.len());
+    ctx.block().emit_raw(marker.clone());
+    let region = Region {
+        entry: ctx.block().label.clone(),
+        marker,
+        first_block: ctx.func.num_blocks(),
+        blocks: Vec::new(),
+        holds: serving.clone(),
+    };
+    ctx.ta_hold_regions.push(region);
+    #[cfg(test)]
+    if INJECT_RAW_CALL.with(|c| c.get()) {
+        ctx.block().emit_raw("  call void @js_gc_collect()");
+    }
     let counter = ctx.func.reg_counter();
     for hold in serving {
         counter.push_ta_hold(hold);
@@ -557,11 +592,206 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     true
 }
 
+/// Close one loop of a live region; closing the outermost one records the
+/// blocks the region emitted (`prove_regions` checks them).
 pub(crate) fn exit_loop(ctx: &mut FnCtx<'_>) {
     let counter = ctx.func.reg_counter();
     counter.set_ta_hold_depth(counter.ta_hold_depth().saturating_sub(1));
-    if counter.ta_hold_depth() == 0 {
-        counter.clear_ta_holds();
+    if counter.ta_hold_depth() > 0 {
+        return;
+    }
+    counter.clear_ta_holds();
+    let end = ctx.func.num_blocks();
+    let Some(index) = ctx.ta_hold_regions.len().checked_sub(1) else {
+        return;
+    };
+    // The region ends here: what is lowered next into the current block (the
+    // loop's exit) is after the loop, where nothing is held.
+    ctx.block()
+        .emit_raw(format!("; ta.hold.region.end {index}"));
+    let labels: Vec<String> = ctx.func.blocks()[ctx.ta_hold_regions[index].first_block..end]
+        .iter()
+        .map(|b| b.label.clone())
+        .collect();
+    ctx.ta_hold_regions[index].blocks = labels;
+}
+
+/// One live region: its entry block (from `marker` on), every block made
+/// while it was open, and the holds it serves.
+#[derive(Clone, Debug)]
+pub(crate) struct Region {
+    entry: String,
+    /// `; ta.hold.region <n>`: the region starts after it in `entry`.
+    marker: String,
+    first_block: usize,
+    blocks: Vec<String>,
+    holds: Vec<TaHold>,
+}
+
+/// Run the region proof (`prove_region`) on every live region of the
+/// function, once its lowering is finished (after the stack guard moved).
+pub(crate) fn prove_regions(ctx: &mut FnCtx<'_>) -> anyhow::Result<()> {
+    let regions = std::mem::take(&mut ctx.ta_hold_regions);
+    if regions.is_empty() || sabotaged_norefresh() {
+        // The negative control drops every refresh on purpose.
+        return Ok(());
+    }
+    for region in &regions {
+        prove_region(ctx.func.blocks(), ctx.func.reg_counter(), region).map_err(|why| {
+            anyhow::anyhow!(
+                "R-TA-HOLD region proof failed in {}: {why} (a call that does not pass \
+                 LlBlock's call emitters inside a live typed-array hold region)",
+                ctx.func.name
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test hook: put a raw collecting call line into the region right after
+    /// its entry computation (the proof must refuse the function).
+    pub(crate) static INJECT_RAW_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// SOUNDNESS of a held pair, proved on the emitted IR (as the nopoll copy's
+/// call-free proof is): in every block of the region, every call or invoke
+/// (structured or a raw line, direct or indirect) that is not an `llvm.*`
+/// intrinsic, not inline asm and not on the refresh filter's skip list
+/// (`block::ta_hold_call_skips`) is followed, in the same block and before
+/// the next such call, by a store to the length slot and to the base slot of
+/// every hold the region serves: the refresh on its returning edge. An
+/// `invoke` has its returning edge in another block and the region has no
+/// handler (module docs), so any invoke fails the proof.
+pub(crate) fn prove_region(
+    blocks: &[crate::block::LlBlock],
+    counter: &crate::block::RegCounter,
+    region: &Region,
+) -> Result<(), String> {
+    let required: Vec<&str> = region
+        .holds
+        .iter()
+        .flat_map(|h| [h.len_slot.as_str(), h.data_slot.as_str()])
+        .collect();
+    let by_label = |label: &str| blocks.iter().position(|b| b.label == label);
+    let entry = by_label(&region.entry)
+        .ok_or_else(|| format!("region entry block {} is gone", region.entry))?;
+    let first = blocks[entry]
+        .insts()
+        .iter()
+        .position(|i| matches!(i, crate::inst::LlInst::Raw(t) if t.trim() == region.marker))
+        .ok_or_else(|| format!("region marker `{}` is gone", region.marker))?;
+    // `; ta.hold.region.end <n>` closes the region in the block the loop
+    // left the lowering in; what follows it there is after the loop.
+    let end_marker = region.marker.replacen("region", "region.end", 1);
+    let mut range = vec![(entry, first + 1)];
+    for label in &region.blocks {
+        // A block a later pass removed (an emptied poll arm) holds no call.
+        if let Some(b) = by_label(label) {
+            range.push((b, 0));
+        }
+    }
+    for (b, from) in range {
+        let block = &blocks[b];
+        let to = block
+            .insts()
+            .iter()
+            .skip(from)
+            .position(|i| matches!(i, crate::inst::LlInst::Raw(t) if t.trim() == end_marker))
+            .map_or(block.insts().len(), |at| from + at);
+        // Slots still owed a store since the last call, and that call.
+        let mut owed: Vec<&str> = Vec::new();
+        let mut owing_call = String::new();
+        for inst in &block.insts()[from..to] {
+            match inst {
+                crate::inst::LlInst::Store { ptr, .. } => {
+                    owed.retain(|slot| slot != ptr);
+                    continue;
+                }
+                // A call that does not return has no returning edge (the
+                // stack guard's overflow arm, a throw helper).
+                crate::inst::LlInst::Unreachable => {
+                    owed.clear();
+                    continue;
+                }
+                _ => {}
+            }
+            let mut text = String::new();
+            inst.render_into(&mut text);
+            for line in text.lines() {
+                let t = line.trim_start();
+                if t.starts_with(';') {
+                    continue;
+                }
+                match call_in_line(t) {
+                    LineCall::None => {}
+                    LineCall::Invoke => {
+                        return Err(format!("invoke in block {}: `{}`", block.label, t));
+                    }
+                    LineCall::Direct(callee)
+                        if crate::block::ta_hold_call_skips(counter, callee) => {}
+                    LineCall::Direct(_) | LineCall::Indirect => {
+                        if !owed.is_empty() {
+                            return Err(format!(
+                                "block {}: `{owing_call}` is not followed by the refresh of {:?} before `{t}`",
+                                block.label, owed
+                            ));
+                        }
+                        owed = required.clone();
+                        owing_call = t.to_string();
+                    }
+                }
+            }
+        }
+        // A block cut by the end marker falls out of the loop there.
+        if !owed.is_empty() && to == block.insts().len() {
+            return Err(format!(
+                "block {}: `{owing_call}` is not followed by the refresh of {:?}",
+                block.label, owed
+            ));
+        }
+    }
+    Ok(())
+}
+
+enum LineCall<'a> {
+    None,
+    Invoke,
+    Direct(&'a str),
+    Indirect,
+}
+
+/// The call one rendered IR line makes. Inline asm and `llvm.*` intrinsics
+/// make none. A callee that cannot be read as `@name(` is indirect.
+fn call_in_line(t: &str) -> LineCall<'_> {
+    let word_at = |pos: usize| pos == 0 || t.as_bytes()[pos - 1] == b' ';
+    let invoke = t.match_indices("invoke ").any(|(p, _)| word_at(p));
+    let call = t
+        .match_indices("call ")
+        .find(|(p, _)| word_at(*p))
+        .map(|(p, _)| p);
+    if !invoke && call.is_none() {
+        return LineCall::None;
+    }
+    let rest = &t[call.unwrap_or(0)..];
+    if rest.contains(" asm ") {
+        return LineCall::None;
+    }
+    let callee = rest.match_indices('@').find_map(|(at, _)| {
+        let name = &rest[at + 1..];
+        let end = name.find(|c: char| c == '(' || c == ' ' || c == ',')?;
+        (name.as_bytes()[end] == b'(').then(|| &name[..end])
+    });
+    if callee.is_some_and(|c| c.starts_with("llvm.")) {
+        return LineCall::None;
+    }
+    if invoke {
+        return LineCall::Invoke;
+    }
+    match callee {
+        Some(c) => LineCall::Direct(c),
+        None => LineCall::Indirect,
     }
 }
 

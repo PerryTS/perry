@@ -1450,6 +1450,8 @@ pub(crate) struct FnCtx<'a> {
     pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
     /// R-TA-HOLD: binding -> (kind, length slot, base slot).
     pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
+    /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
+    pub ta_hold_regions: Vec<crate::expr::ta_hold::Region>,
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
     /// path, so that lowering does not take the rule again and recurse.
     pub ta_int_cmp_off: bool,

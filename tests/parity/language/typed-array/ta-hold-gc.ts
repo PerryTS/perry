@@ -1,9 +1,9 @@
-// R-TA-HOLD GC reducer: a hot while loop holds a young proven Uint8Array
-// parameter and a proven module-global Int32Array; every k-th iteration an
-// allocating arm (array and string births) runs collections that move the
-// young cell. The held length and base are recomputed after every call;
-// without that refresh (PERRY_TA_HOLD_SABOTAGE=norefresh) the loop reads and
-// writes the cell's old copy and the checksum differs.
+// R-TA-HOLD GC stress: a hot while loop holds a proven Uint8Array parameter
+// and a proven module-global Int32Array; every k-th iteration an allocating
+// arm (array and string births) runs collections. Byte cells are old-arena
+// cells and never move (perry-runtime buffer/store/layout.rs), so this case
+// checks that holds survive collections and the refresh, not that the refresh
+// is needed: the negative control is ta-hold-rebind.ts.
 let G: Int32Array = new Int32Array(64);
 function churn(a: Uint8Array, n: number, k: number): number {
   const keep: any[][] = [];
