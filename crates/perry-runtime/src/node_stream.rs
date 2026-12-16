@@ -700,7 +700,11 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         // `readable` learns of it with or without data still buffered; its
         // `read()` then finds the end.
         queue_readable_event(stream);
-        if JSValue::from_bits(readable_flowing_value(stream).to_bits()).is_null()
+        // A paused, unread request also waits for read(0). Scheduling the
+        // generic end job here would suppress the HTTP tick at response finish.
+        let flow = readable_flowing_value(stream);
+        if (flow.to_bits() == TAG_NULL
+            || (flow.to_bits() == TAG_FALSE && http_incoming::is_incoming_message(stream)))
             && !has_truthy_hidden(stream, hidden_disturbed_key())
         {
             return f64::from_bits(TAG_FALSE);

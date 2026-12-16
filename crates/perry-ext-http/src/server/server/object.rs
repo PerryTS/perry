@@ -39,6 +39,24 @@ pub(super) fn child(owner: f64) -> f64 {
     unsafe { js_node_http_server_state_get(owner) }
 }
 
+const FINISH_LISTENER: &str = "responseFinish";
+
+/// Keep the listener on the traced server child, never on a response it can retain.
+pub(in crate::server) fn response_finish_listener(owner: f64) -> f64 {
+    net::record_get(child(owner), FINISH_LISTENER)
+}
+
+fn install_finish_listener(child: &perry_ffi::TransientRootedNanbox) {
+    unsafe extern "C" {
+        fn js_object_literal_define(object: f64, key: f64, value: f64) -> f64;
+    }
+    let scope = TransientRootScope::enter();
+    let key = scope.root_nanbox(constructor::key(FINISH_LISTENER));
+    let listener = super::super::response_payload::shared_res_on_finish_listener();
+    // Define an own field: an inherited setter must not see the private child.
+    unsafe { js_object_literal_define(child.get(), key.get(), listener) };
+}
+
 pub(crate) fn state(addr: i64) -> Option<*mut HttpServer> {
     state_and_child(addr).map(|(server, _)| server)
 }
@@ -127,6 +145,11 @@ fn init(owner: f64, first: f64, second: f64) {
                 )
             } {
                 unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };
+            }
+            if JsValue::from_bits(net::record_get(child.get(), FINISH_LISTENER).to_bits())
+                .is_undefined()
+            {
+                install_finish_listener(&child);
             }
             if !net::init_http_server(owner.value()) {
                 unsafe { js_throw_type_error_immutable_write(1, b"_handle".as_ptr(), 7) };

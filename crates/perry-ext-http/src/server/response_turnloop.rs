@@ -197,8 +197,8 @@ pub(crate) fn exchange_response(
         taken_over_response(server_handle, req, response)
     });
     let handle = (response.get().to_bits() & PTR_MASK) as i64;
-    if crate::server::response_payload::is_response(handle) {
-        crate::server::response_payload::listen_res_on_finish(handle);
+    if !typed && crate::server::response_payload::is_response(handle) {
+        crate::server::response_payload::listen_res_on_finish(handle, None);
     }
     response.get()
 }
@@ -227,6 +227,11 @@ fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<Respon
         None => birth_on_route(socket.get(), route, req.get()),
     });
     unsafe { js_node_http_response_copy_request_limit(owner.get(), response.get()) };
+    let response_handle = crate::server::server::object_handle(response.get());
+    if crate::server::response_payload::is_response(response_handle) {
+        let listener = object::response_finish_listener(owner.get());
+        crate::server::response_payload::listen_res_on_finish(response_handle, Some(listener));
+    }
     response.get()
 }
 

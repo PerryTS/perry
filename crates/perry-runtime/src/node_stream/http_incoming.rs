@@ -33,6 +33,21 @@ pub(crate) fn pristine(receiver: f64) -> Option<*mut ObjectHeader> {
     }
 }
 
+/// Own methods can move a request off its initial layout before calling read(0).
+pub(super) fn is_incoming_message(receiver: f64) -> bool {
+    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)
+    else {
+        return false;
+    };
+    // SAFETY: `object_receiver` proves this is a live object header.
+    unsafe {
+        crate::object::shapes::runtime_base_of_word((*obj).parent_class_id) == im::WORD
+            || crate::node_stream::instance_birth::instance_layout(obj).is_some_and(|layout| {
+                (*layout).layout_id == crate::object::runtime_layouts::INCOMING_MESSAGE::WORD
+            })
+    }
+}
+
 /// The word in `slot` of a [`pristine`] request (`undefined` for the hole).
 ///
 /// # Safety
@@ -93,14 +108,30 @@ fn call(this: f64, name: &'static [u8], args: &[f64]) -> f64 {
     }
 }
 
+/// Listener removal can replace any of these properties or methods.
+fn drain_or_resume(this: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let r = || this.get_nanbox_f64();
+    if !truthy(get(r(), b"complete")) || truthy(get(r(), b"destroyed")) {
+        call(r(), b"resume", &[]);
+        return;
+    }
+    let length = JSValue::from_bits(get(r(), b"readableLength").to_bits());
+    if length.is_number() && length.as_number() == 0.0 {
+        call(r(), b"read", &[0.0]);
+    } else {
+        call(r(), b"resume", &[]);
+    }
+}
+
 /// A numeric handle receiver (an HTTP/2 compat request): the handle's own
 /// dispatch by the captured name.
 fn handle_receiver(this: crate::closure::JsThis) -> bool {
     JSValue::from_bits(this.as_f64().to_bits()).is_handle()
 }
 
-/// node's `_dump()`: `if (!this._dumped) { this._dumped = true;
-/// this.removeAllListeners('data'); this.resume(); }`.
+/// An unread request only needs to flow if it still has bytes to drain.
 pub(crate) fn dump(receiver: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(receiver);
@@ -129,12 +160,7 @@ pub(crate) fn dump(receiver: f64) {
             &[data.get_nanbox_f64()],
         );
     }
-    // A `'removeListener'` listener may have written the chain: decide again.
-    if pristine(this.get_nanbox_f64()).is_some() {
-        resume_readable_stream(this.get_nanbox_f64());
-    } else {
-        call(this.get_nanbox_f64(), b"resume", &[]);
-    }
+    drain_or_resume(this.get_nanbox_f64());
 }
 
 extern "C" fn im_dump(
@@ -381,7 +407,7 @@ fn abort(receiver: f64) {
     call(this.get_nanbox_f64(), b"emit", &[event.get_nanbox_f64()]);
 }
 
-/// Apply the part of `_dump` before `resume` when no lookup can call JS.
+/// Apply the listener-removal part of `_dump` when no lookup can call JS.
 ///
 /// # Safety
 /// `obj` is a live, pristine IncomingMessage.
@@ -423,9 +449,21 @@ pub(crate) fn dump_unread(receiver: f64) {
                 return;
             }
             // SAFETY: Only private record reads and the view check separate
-            // us from the pristine proof. Resume itself can run hooks.
+            // us from the pristine proof. Scheduling itself can run hooks.
             if truthy(ended) && unsafe { prepare_unlistened_dump(obj) } {
-                resume_readable_stream(r());
+                // The built-in read(0) at empty EOF only schedules end. Do not
+                // put the request into flowing mode or emit a spurious resume.
+                let complete = unsafe { slot(obj, s::COMPLETE) };
+                let length = object_ptr_from_value(state).and_then(|view| {
+                    state_view::read_birth_data(view, StateData::ReadableBuffered)
+                });
+                if truthy(complete) && length == Some(0.0) {
+                    schedule_readable_end_next_tick(r());
+                } else if length.is_some() {
+                    resume_readable_stream(r());
+                } else {
+                    drain_or_resume(r());
+                }
             } else {
                 dump(r());
             }
@@ -491,6 +529,38 @@ mod tests {
         assert!(has_truthy_hidden(request, Slot::ReadableResumeScheduled));
         assert!(!has_truthy_hidden(request, Slot::EndEmitted));
         assert!(read_slot(request, Slot::ReadablePending).is_none());
+    }
+
+    #[test]
+    fn dumping_a_complete_empty_request_calls_read_zero_instead_of_resume() {
+        extern "C" fn read_zero(
+            _: *const ClosureHeader,
+            this: crate::closure::JsThis,
+            size: f64,
+        ) -> f64 {
+            set(this.as_f64(), b"readSize", size);
+            set(this.as_f64(), b"readCalled", flag(true));
+            f64::from_bits(TAG_UNDEFINED)
+        }
+        extern "C" fn resume(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+            set(this.as_f64(), b"resumeCalled", flag(true));
+            f64::from_bits(TAG_UNDEFINED)
+        }
+
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let request = empty_request();
+        set(request, b"complete", flag(true));
+        let read = js_closure_alloc(crate::fn_info!(read_zero, 1), 0);
+        let resume = js_closure_alloc(crate::fn_info!(resume, 0), 0);
+        set(request, b"read", box_pointer(read.cast()));
+        set(request, b"resume", box_pointer(resume.cast()));
+
+        dump(request);
+
+        assert_eq!(get(request, b"readCalled").to_bits(), TAG_TRUE);
+        assert_eq!(get(request, b"readSize").to_bits(), 0.0f64.to_bits());
+        assert_eq!(get(request, b"resumeCalled").to_bits(), TAG_UNDEFINED);
     }
 
     fn with_inherited_getter(name: &str, getter: *mut ClosureHeader) -> f64 {

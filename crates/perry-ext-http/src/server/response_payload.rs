@@ -409,29 +409,54 @@ pub(crate) fn emit_close(handle: i64) {
 pub(crate) fn emit_finish(handle: i64) {
     emit(handle, "finish");
 }
-/// node's `resOnFinish`, which the server registers as each response's first
-/// `'finish'` listener: an unread request body is dumped.
-extern "C" fn res_on_finish(
-    closure: *const perry_ffi::RawClosureHeader,
-    _this: perry_ffi::JsThis,
-) -> f64 {
-    let owner = unsafe { perry_ffi::closure_capture_f64(closure.cast(), 0) };
-    if let Some(req) = field((owner.to_bits() & PTR_MASK) as i64, b"req") {
-        let req = (req.to_bits() & PTR_MASK) as i64;
-        if super::request_payload::is_request(req) {
-            super::request_payload::dump_unread(req);
+fn dump_response_request(owner: f64) -> f64 {
+    if JsValue::from_bits(owner.to_bits()).is_pointer() {
+        let handle = (owner.to_bits() & PTR_MASK) as i64;
+        if let Some(req) = field(handle, b"req") {
+            let request = (req.to_bits() & PTR_MASK) as i64;
+            if JsValue::from_bits(req.to_bits()).is_pointer()
+                && super::request_payload::is_request(request)
+            {
+                super::request_payload::dump_unread(request);
+            }
         }
     }
     f64::from_bits(TAG_UNDEFINED)
 }
+
+extern "C" fn res_on_finish(
+    closure: *const perry_ffi::RawClosureHeader,
+    _this: perry_ffi::JsThis,
+) -> f64 {
+    dump_response_request(unsafe { perry_ffi::closure_capture_f64(closure, 0) })
+}
+
+extern "C" fn shared_finish(
+    _closure: *const perry_ffi::RawClosureHeader,
+    this: perry_ffi::JsThis,
+) -> f64 {
+    dump_response_request(this.as_f64())
+}
+
+pub(super) fn shared_res_on_finish_listener() -> f64 {
+    let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(shared_finish, 0), 0);
+    f64::from_bits(JsValue::from_object_ptr(listener).bits())
+}
+
 /// `res.on('finish', resOnFinish)`, as node's server does before the program
 /// sees the response.
-pub(crate) fn listen_res_on_finish(handle: i64) {
+pub(crate) fn listen_res_on_finish(handle: i64, listener: Option<f64>) {
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
-    let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(res_on_finish, 0), 1);
-    unsafe { perry_ffi::set_closure_capture_f64(listener, 0, owner.get()) };
-    let listener = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(listener).bits()));
+    let listener = roots.root_nanbox(match listener {
+        Some(listener) => listener,
+        None => {
+            let listener =
+                perry_ffi::alloc_closure(perry_ffi::js_function_info!(res_on_finish, 0), 1);
+            unsafe { perry_ffi::set_closure_capture_f64(listener, 0, owner.get()) };
+            f64::from_bits(JsValue::from_object_ptr(listener).bits())
+        }
+    });
     unsafe extern "C" {
         fn js_node_http_response_first_finish_listener(response: f64, listener: f64) -> bool;
     }
