@@ -76,6 +76,7 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
         rebind,
         c.args.len().saturating_sub(1),
         !c.spread.is_empty(),
+        c.arg_list,
     );
     let b = match m.bound_index.get(&key) {
         Some(&b) => b,
@@ -86,7 +87,7 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
                 .map(|_| m.node_l("bind-arg"))
                 .collect();
             let b = m.bound.len() as u32;
-            m.bound.push((target, bthis, bargs));
+            m.bound.push((target, bthis, bargs, c.arg_list));
             m.bound_root.push(root);
             if let Some(source) = m.diagnostic_source_call(call) {
                 m.diagnostic
@@ -99,7 +100,7 @@ pub(in crate::builtins) fn bound_into_result(m: &mut Model, t: Tok, call: CallId
             b
         }
     };
-    let (target, bthis, bargs) = m.bound[b as usize].clone();
+    let (target, bthis, bargs, _) = m.bound[b as usize].clone();
     m.add_tok(target, t);
     match c.arg(0) {
         Some(&n) => m.edge(n, bthis),
@@ -473,6 +474,7 @@ pub(in crate::builtins) fn function_method(
                     None => ThisArg::Undef,
                 };
                 CallSite {
+                    arg_list: c.arg_list,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -514,6 +516,7 @@ pub(in crate::builtins) fn function_method(
                     })
                     .collect();
                 CallSite {
+                    arg_list: crate::model::ArgList::Projected,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: true,
                     spread_pos: None,
@@ -557,6 +560,7 @@ pub(in crate::builtins) fn function_method(
                     }
                 };
                 CallSite {
+                    arg_list: crate::model::ArgList::Projected,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -673,6 +677,7 @@ pub(in crate::builtins) fn function_method(
             let call2 = m.solver_call(
                 call,
                 CallSite {
+                    arg_list: crate::model::ArgList::Complete,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,

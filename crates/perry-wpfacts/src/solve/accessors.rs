@@ -437,6 +437,7 @@ impl Model {
                     let region = self.node_l("acc-call-raise");
                     let call = self.calls.len() as CallId;
                     self.calls.push(CallSite {
+                        arg_list: crate::model::ArgList::Complete,
                         ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
@@ -483,6 +484,7 @@ impl Model {
         };
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,

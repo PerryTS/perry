@@ -1117,6 +1117,7 @@ impl Model {
         }
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1183,6 +1184,7 @@ impl Model {
         self.add_prim(args_n, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1572,6 +1574,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1630,6 +1633,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1647,7 +1651,7 @@ impl Model {
                 self.sink_node(ret, reason);
             }
             TokKind::Bound(b) => {
-                let (target, bthis, bargs) = self.bound[b as usize].clone();
+                let (target, bthis, bargs, _) = self.bound[b as usize].clone();
                 let spread = self.bound_list_spread.get(&b).copied();
                 for n in [target, bthis].into_iter().chain(bargs).chain(spread) {
                     self.sink_node(n, reason);

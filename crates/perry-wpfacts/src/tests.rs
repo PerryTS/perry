@@ -198,6 +198,7 @@ mod for_in_outer_local;
 mod for_in_runs_per_key;
 mod for_of_array_arm;
 mod for_of_next_argument;
+mod model_call_args;
 mod for_of_yield;
 mod forin_array_keys;
 mod forin_key_string;

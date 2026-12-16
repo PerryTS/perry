@@ -550,7 +550,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
         // is converted (ToNumber).
         Some("toSorted") => {
             if let Some(&cb) = c.arg(0) {
-                let r = cb_call(m, call, cb, ThisArg::Undef, vec![elems, elems]);
+                let r = cb_call(
+                    m,
+                    call,
+                    cb,
+                    ThisArg::Undef,
+                    vec![elems, elems],
+                    ArgList::Complete,
+                );
                 let why = m.reason("sort comparator result");
                 m.cons(
                     r,
@@ -575,7 +582,7 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 return;
             };
             let this = this_arg(m, 1);
-            let r = cb_call(m, call, cb, this, vec![elems, num, recv]);
+            let r = cb_call(m, call, cb, this, vec![elems, num, recv], ArgList::Complete);
             match name {
                 Some("flatMap") => {
                     let out = site_tmpl(m, call, "Array");
@@ -615,7 +622,14 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
             if !c.spread.is_empty() {
                 m.edge(elems, acc);
             }
-            let r = cb_call(m, call, cb, ThisArg::Undef, vec![acc, elems, num, recv]);
+            let r = cb_call(
+                m,
+                call,
+                cb,
+                ThisArg::Undef,
+                vec![acc, elems, num, recv],
+                ArgList::Complete,
+            );
             m.edge(r, acc);
             m.edge(acc, c.ret);
         }
@@ -656,8 +670,15 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
                 },
             );
             let params = m.calls[nested as usize].args.clone();
-            for (&x, p) in c.args.iter().zip(params) {
-                m.edge(x, p);
+            // The runtime supplies both slots even when omitted. A spread
+            // may supply either slot or end before it.
+            for (i, p) in params.into_iter().enumerate() {
+                if let Some(&x) = c.arg(i) {
+                    m.edge(x, p);
+                }
+                if c.arg(i).is_none() || !c.spread.is_empty() {
+                    m.add_prim(p, prim::UNDEF);
+                }
             }
             ret_prim(m, call, prim::STR);
         }

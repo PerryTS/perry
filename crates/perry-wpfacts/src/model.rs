@@ -896,8 +896,33 @@ pub enum ArgumentPosition {
     Last,
 }
 
+/// What the maker knows about the arguments of this invocation. Independent
+/// of the receiver, throw region and the root used to share made calls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ArgList {
+    /// All actual positions in order. Only this form proves an end.
+    Complete,
+    /// Spread operands or a positional projection, e.g. Function.apply.
+    Projected,
+    /// A model describes some operands without specifying the whole list.
+    Unstated,
+}
+
+impl ArgList {
+    /// Bound arguments precede the invocation arguments. Either part may
+    /// leave the tail open, even when there is no explicit spread node.
+    pub(crate) fn prepend(self, prefix: Self) -> Self {
+        match (prefix, self) {
+            (Self::Complete, list) | (list, Self::Complete) => list,
+            (Self::Unstated, _) | (_, Self::Unstated) => Self::Unstated,
+            _ => Self::Projected,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CallSite {
+    pub arg_list: ArgList,
     pub ordered_spreads: Vec<SpreadOperand>,
     pub this: ThisArg,
     pub args: Vec<NodeId>,
@@ -2360,7 +2385,7 @@ pub struct Model {
     pub calls: Vec<CallSite>,
     pub stores: Vec<StoreSite>,
     /// (target fns node, bound this, bound args)
-    pub bound: Vec<(NodeId, NodeId, Vec<NodeId>)>,
+    pub bound: Vec<(NodeId, NodeId, Vec<NodeId>, ArgList)>,
     /// Per bound value, its root target: the one function value that is no
     /// bound function at the end of its target links (`bound_into_result`
     /// keys a bound value by it). BoundFunctionCreate (ECMA-262 10.4.1.3
@@ -3506,7 +3531,7 @@ pub struct Model {
     pub interp_free: bool,
     /// The bound value per (birth site, root target, whether the target is
     /// itself a bound value).
-    pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool), u32>,
+    pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool, ArgList), u32>,
     /// PROXY2: the Proxy objects, one per birth context of a `new Proxy`.
     pub proxies: Vec<crate::solve::proxy::ProxyRec>,
     pub proxy_index: FxHashMap<CallId, u32>,
@@ -3574,14 +3599,15 @@ pub struct Model {
     /// solver-made call a maker passes its own id as site
     /// (`Model::solver_call_raw`, FRESHSITE R1).
     pub made_sites: FxHashMap<(CallId, &'static std::panic::Location<'static>), CallId>,
-    /// (root, maker, aux, aux2, args, spreads) → the one call that maker
+    /// (root, maker, aux, aux2, args, spreads, list, under chain) → the one call that maker
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
-    pub solver_keyed: FxHashMap<(CallId, u8, u32, u32, u32, u32), (CallId, Option<NodeId>)>,
+    pub solver_keyed:
+        FxHashMap<(CallId, u8, u32, u32, u32, u32, ArgList, bool), (CallId, Option<NodeId>)>,
     /// One call of each declared accessor on a receiver under a property key.
     pub recv_calls: FxHashMap<(Tok, Atom, &'static str), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
-    /// count, `this` undefined) → the one call natives make there while
+    /// count, list, under chain, `this` undefined, target) → the one call natives make there while
     /// they run under that root (`Model::chain_call`).
     /// The value: (the call, its own target node, which every run's
     /// callee node flows into and the callee constraint sits on).
@@ -3592,6 +3618,8 @@ pub struct Model {
             u32,
             u32,
             u32,
+            ArgList,
+            bool,
             bool,
             NodeId,
         ),

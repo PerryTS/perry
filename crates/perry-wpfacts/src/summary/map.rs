@@ -799,6 +799,7 @@ pub fn map_cons(
 
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
+        arg_list: c.arg_list,
         ordered_spreads: c
             .ordered_spreads
             .iter()

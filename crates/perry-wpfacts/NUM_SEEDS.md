@@ -121,6 +121,7 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/constructors.rs:286` | seed | typed-array elements: NUM\|BIGINT, not NUM-only |
 | `builtins/string_methods.rs:144` | seed | String.raw segment index: modeled internal integer |
 | `builtins/string_methods.rs:223` | seed | replacer argument: STR\|NUM\|UNDEF, not NUM-only |
+| `builtins/string_methods.rs:283` | seed | string replacer offset, UTF-16 position as f64 in perry-runtime string/literal_replace.rs |
 | `builtins/string_methods.rs:251` | seed | match capture index: modeled internal integer |
 | `builtins/string_methods.rs:404` | seed | charCodeAt/indexOf/lastIndexOf: perry-runtime string/char_ops.rs js_string_char_code_at, string/slice_ops.rs js_string_index_of/js_string_last_index_of (i32/u16 `as f64`; NaN for charCodeAt out of range = canonical NaN) |
 | `builtins/string_methods.rs:405` | seed | codePointAt: NUM\|UNDEF; string/char_ops.rs js_string_code_point_at |
