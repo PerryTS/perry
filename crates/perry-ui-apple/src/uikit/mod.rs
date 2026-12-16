@@ -946,12 +946,5 @@ fn set_on_taps(handle: i64, count: usize, label: &'static str, callback: f64) {
 
 /// Visit the callbacks held by live widgets.
 pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    bottom_nav::scan_bottom_nav_gc_roots(visitor);
     lazyvstack::scan_lazyvstack_gc_roots(visitor);
-    tabbar::scan_tabbar_gc_roots(visitor);
-    textarea::scan_textarea_gc_roots(visitor);
-    #[cfg(not(target_os = "tvos"))]
-    {
-        wheel_picker::scan_wheel_picker_gc_roots(visitor);
-    }
 }

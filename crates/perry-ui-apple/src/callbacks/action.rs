@@ -96,7 +96,6 @@ pub unsafe fn on_gesture(recognizer: &AnyObject, run: impl Fn(&AnyObject) + 'sta
 }
 
 /// Call `run` with the notification each time `sender` posts `name`.
-#[cfg(target_os = "macos")]
 pub fn on_notification(sender: &AnyObject, name: &str, run: impl Fn(&AnyObject) + 'static) {
     let action = Action::new(run);
     action.belong_to(sender);
