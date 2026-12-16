@@ -120,9 +120,9 @@ JOBS: dict[str, tuple[str, ...]] = {
 TIERS = ("pr", "sweep", "full")
 
 # The gap suite: shard count per tier, in `fast` mode (parity.py against one
-# prebuilt release compiler + runtime archives; ~1.5 s/test). Only ext-routed
-# tests (http/net/ws/zlib/events) take the per-test auto-optimize path. The
-# full tier's auto-optimize coverage of these cases is the `parity` job.
+# prebuilt release compiler + runtime archives; ~1.5 s/test). The auto-optimize
+# coverage of these cases is the full tier's `parity` job and, for the cases a
+# PR changes or owns, `parity-scoped`.
 GAP_SUITE = {
     # Fast PR shard 1 in run36981459549 exhausted its 110-minute bound.
     # Twelve modulo slices halve each former six-way slice; the worker and
