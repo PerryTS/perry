@@ -32,6 +32,11 @@ fn window_entry(windows: &[WindowEntry], window_handle: i64) -> Option<&WindowEn
     windows.get(perry_ui::window::index(window_handle)?)
 }
 
+/// `None` when `window_handle` is not a window.
+pub(crate) fn get(window_handle: i64) -> Option<Retained<NSWindow>> {
+    WINDOWS.with_borrow(|windows| Some(window_entry(windows, window_handle)?.window.clone()))
+}
+
 /// The window server's number of the first window, if a program opened one.
 pub(crate) fn first_window_number() -> Option<isize> {
     WINDOWS.with(|w| w.borrow().first().map(|entry| entry.window.windowNumber()))

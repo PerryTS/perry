@@ -120,7 +120,7 @@ pub fn register_widget(view: GlobalRef) -> i64 {
 
 /// Retire `handle` and drop its global ref; the Java view lives on while the
 /// view tree or a running callback still holds it.
-fn release_widget(handle: i64) {
+pub(crate) fn release_widget(handle: i64) {
     let released = WIDGETS.lock().unwrap().remove(handle);
     if released.is_some() {
         toggle::forget(handle);
@@ -184,7 +184,7 @@ pub fn clear_children(handle: i64) {
             }
 
             // A root rebuild after the initial build releases every widget
-            // registered after the root. During the initial build siblings of
+            // registered after the root, but not the toolbar above it. During the initial build siblings of
             // a cleared container are still being created.
             if crate::app::is_initialized() {
                 let root = crate::app::get_root_handle();
@@ -195,6 +195,7 @@ pub fn clear_children(handle: i64) {
                         .iter()
                         .filter(|(_, (seq, _))| *seq > root_seq)
                         .map(|(h, _)| h)
+                        .filter(|h| !perry_ui::toolbar::holds(*h))
                         .collect();
                     drop(widgets);
                     for h in after_root {
@@ -921,6 +922,35 @@ pub fn set_width(handle: i64, width: f64) {
 pub fn set_height(handle: i64, height: f64) {
     let px = jni_bridge::with_env(|env| dp_to_px(env, height as f32));
     layout_intent(handle, 1, px as f32);
+}
+
+/// Take a view out of the view that has it, so another can.
+pub fn leave_parent(handle: i64) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    jni_bridge::with_env(|env| {
+        let _ = jni_bridge::push_local_frame(env, 8);
+        let parent = env
+            .call_method(
+                view.as_obj(),
+                jni::jni_str!("getParent"),
+                jni::jni_sig!("()Landroid/view/ViewParent;"),
+                &[],
+            )
+            .and_then(|parent| parent.l());
+        if let Some(parent) = parent.ok().filter(|parent| !parent.is_null()) {
+            let _ = env.call_method(
+                &parent,
+                jni::jni_str!("removeView"),
+                jni::jni_sig!("(Landroid/view/View;)V"),
+                &[JValue::Object(view.as_obj())],
+            );
+        }
+        unsafe {
+            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
+        }
+    })
 }
 
 /// Remove a single child view from a parent ViewGroup.

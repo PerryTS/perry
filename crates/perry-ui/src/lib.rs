@@ -38,6 +38,7 @@ pub mod storage;
 pub mod styling_matrix;
 pub mod test_mode;
 pub mod toast;
+pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
 pub mod unsupported;

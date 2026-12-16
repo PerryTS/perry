@@ -74,6 +74,8 @@ objc2-app-kit = { version = "0.3", features = [
     "NSPopUpButton",
     "NSImage",
     "NSImageView",
+    "NSToolbar",
+    "NSToolbarItem",
     # System tray icon (issue #490)
     "NSStatusBar",
     "NSStatusItem",
@@ -245,6 +247,11 @@ harness = false
 [[test]]
 name = "native_pump"
 path = "tests/native_pump.rs"
+harness = false
+
+[[test]]
+name = "native_toolbar"
+path = "tests/native_toolbar.rs"
 harness = false
 
 [[test]]

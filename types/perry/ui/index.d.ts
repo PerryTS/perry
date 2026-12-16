@@ -1807,8 +1807,13 @@ export function frameSplitAddChild(frameSplit: Widget, child: Widget): void;
 // ---------------------------------------------------------------------------
 
 export function toolbarCreate(): Widget;
+/**
+ * Add a button at the end of a toolbar. A toolbar has one item for each `identifier`: a later
+ * one with the same is ignored.
+ */
 export function toolbarAddItem(toolbar: Widget, identifier: string, label: string, callback: () => void): void;
-export function toolbarAttach(toolbar: Widget, window: Widget): void;
+/** Show a toolbar in a window, in place of the one it had. `0` is the window of the `App`. */
+export function toolbarAttach(toolbar: Widget, window: Window | 0): void;
 
 // ---------------------------------------------------------------------------
 // Clipboard

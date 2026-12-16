@@ -1,5 +1,5 @@
 use jni::JValue;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::jni_bridge;
 use crate::widgets;
@@ -12,6 +12,7 @@ unsafe extern "C" {
 thread_local! {
     static PENDING_CONFIG: RefCell<Option<AppConfig>> = RefCell::new(None);
     static PENDING_BODY: RefCell<Option<i64>> = RefCell::new(None);
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct AppConfig {
@@ -73,9 +74,16 @@ pub fn app_set_body(_app_handle: i64, root_handle: i64) {
         GLOBAL_BODY.store(root_handle, std::sync::atomic::Ordering::Relaxed);
     }
     APP_INITIALIZED.store(true, std::sync::atomic::Ordering::Relaxed);
-    PENDING_BODY.with(|b| {
-        *b.borrow_mut() = Some(root_handle);
-    });
+    crate::toolbar::set_body(None, root_handle);
+}
+
+/// Show a widget as the whole content of the activity, at once if it runs.
+pub(crate) fn show_body(widget: i64) {
+    PENDING_BODY.set(Some(widget));
+    if RUNNING.get() {
+        widgets::leave_parent(widget);
+        attach_root_to_activity();
+    }
 }
 
 /// Called from widgetClearChildren to track which handle is the root.
@@ -248,6 +256,7 @@ pub fn app_run(_app_handle: i64) {
 
     // Attach the root widget to the Activity
     attach_root_to_activity();
+    RUNNING.set(true);
 
     // Start the timer pump for setInterval/setTimeout/Promise callbacks.
     // Timer state is now global (Mutex), so the UI thread pump can see
