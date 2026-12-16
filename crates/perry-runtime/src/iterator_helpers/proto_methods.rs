@@ -286,7 +286,7 @@ pub(crate) fn install_prototype_methods(
     crate::object::global_this::install_proto_method(
         helper_proto,
         "return",
-        crate::fn_info!(helper_return_thunk, 0; with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm("%IteratorHelperPrototype%.return")] export crate::iterator_helpers::proto_methods::helper_return_thunk, 0; with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
 }
