@@ -1439,11 +1439,42 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
     // A Duplex with its own sink (`write` option, `fromWeb`) or a pair peer
     // ends its readable side when that side pushes EOF, as node does.
     if pair_peer.is_none() && !has_truthy_hidden(stream, Slot::WritableCustomSink) {
+        let newly_ended = !has_truthy_hidden(stream, hidden_ended_key());
         mark_stream_ended(stream);
         refresh_readable_aborted_flag(stream);
+        if newly_ended {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let rooted = scope.root_nanbox_f64(stream);
+            let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
+            emit_transform_eof_readable(stream);
+            finish_stream_after_eof(
+                rooted.get_nanbox_f64(),
+                pair_peer.is_none(),
+                callback.map(|cb| cb.get_nanbox_f64()),
+            );
+            return;
+        }
     }
+    finish_stream_after_eof(stream, pair_peer.is_none(), callback);
+}
+
+/// node's `onEofChunk` for the `push(null)` a Transform's `final` makes: its
+/// readable side is never `sync` outside `_read`, so `'readable'` fires
+/// before `end()` returns (`emitReadable_`), ahead of any `'readable'`
+/// already queued for a chunk.
+fn emit_transform_eof_readable(stream: f64) {
+    if is_transform_stream(stream)
+        && !read_more::read_is_sync(stream)
+        && !stream_destroyed(stream)
+        && stream_listener_count_for_event(stream, literal_string_value(b"readable")) > 0
+    {
+        let _ = emit_stream_event(stream, literal_string_value(b"readable"), &[]);
+    }
+}
+
+fn finish_stream_after_eof(stream: f64, unpaired: bool, callback: Option<f64>) {
     mark_writable_ended(stream);
-    if pair_peer.is_none()
+    if unpaired
         && get_hidden_value(stream, hidden_readable_flag_key()).is_none()
         && !has_truthy_hidden(stream, hidden_end_emitted_key())
     {
