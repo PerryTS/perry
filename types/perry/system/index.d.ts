@@ -311,14 +311,14 @@ export function audioStart(): number;
 /** Stop audio capture. */
 export function audioStop(): void;
 
-/** Get the current audio input level (0-1). */
+/** Get the current A-weighted sound level in dB (0-140). */
 export function audioGetLevel(): number;
 
 /** Get the peak audio input level (0-1). */
 export function audioGetPeak(): number;
 
-/** Get waveform data with the given number of samples. */
-export function audioGetWaveform(sampleCount: number): number;
+/** Get the last `sampleCount` sound levels (up to 256), oldest first. */
+export function audioGetWaveform(sampleCount: number): number[];
 
 /** Set the output filename for audio recording. */
 export function audioSetOutputFilename(filename: string): void;
