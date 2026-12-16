@@ -23,6 +23,7 @@ use crate::{js_string_from_bytes, JSValue, StringHeader};
 use std::cell::RefCell;
 
 mod construction_array;
+pub(crate) mod ffi_tape;
 mod parse_api;
 mod parse_empty;
 mod parse_error;
