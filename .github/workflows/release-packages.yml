@@ -969,6 +969,22 @@ jobs:
           sudo apt-get update || echo "::warning::apt-get update reported errors; the install below is the real gate"
           sudo apt-get install -y musl-tools
 
+      - name: Remap Rust source paths in host libraries
+        if: matrix.musl_image == ''
+        shell: bash
+        run: |
+          source scripts/release_rustflags.sh
+          if [[ "$RUNNER_OS" == Windows && "$RUNNER_ARCH" == X64 ]]; then
+            (
+              release_flags aarch64-linux-android
+              echo "PERRY_ANDROID_RUSTFLAGS=$RUSTFLAGS"
+              echo "PERRY_ANDROID_CFLAGS=$CFLAGS"
+            ) >> "$GITHUB_ENV"
+          fi
+          release_flags "${{ matrix.target }}"
+          echo "RUSTFLAGS=$RUSTFLAGS" >> "$GITHUB_ENV"
+          echo "CFLAGS=$CFLAGS" >> "$GITHUB_ENV"
+
       - name: Build perry
         # Build only the CLI crate; the runtime libraries are built in
         # the next step. (Perry is V8-free — the former perry-jsruntime
@@ -1330,6 +1346,8 @@ jobs:
           # surface).
           ANDROID_API_LEVEL: "24"
         run: |
+          $env:RUSTFLAGS = $env:PERRY_ANDROID_RUSTFLAGS
+          $env:CFLAGS = $env:PERRY_ANDROID_CFLAGS
           if (-not $env:ANDROID_NDK_HOME) {
             $env:ANDROID_NDK_HOME = $env:ANDROID_NDK_LATEST_HOME
           }
@@ -2154,6 +2172,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source scripts/release_rustflags.sh
+          release_flags "${{ matrix.target }}"
           if [ "$RUNNER_OS" = "Windows" ]; then
             # The vendored OpenSSL's Configure needs Locale::Maketext::Simple,
             # which Git Bash's msys perl lacks, and Git's perl comes first on
