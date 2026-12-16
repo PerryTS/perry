@@ -43,12 +43,19 @@ pub(crate) fn attach_state(handle: i64, state: ResponseState) -> bool {
 }
 /// A response born on its layout with `state` as its private state and no
 /// native payload: its object is its only state. 0 when the prototype was
-/// written, so the birth left the layout.
-pub(crate) unsafe fn alloc_lean(state: &[u64], req: f64) -> i64 {
+/// written, so the birth left the layout. `socket` is stored after the array's
+/// allocation, which may move it.
+pub(crate) unsafe fn alloc_lean(state: &[u64], socket: f64, req: f64) -> i64 {
     unsafe {
         let scope = TransientRootScope::enter();
         let req = scope.root_nanbox(req);
+        let socket = scope.root_nanbox(socket);
         let state = js_array_from_jsvalue(state.as_ptr(), state.len() as u32);
+        perry_ffi::js_array_set(
+            state,
+            Key::Socket as u32,
+            JsValue::from_bits(socket.get().to_bits()),
+        );
         let state = scope.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(state.cast::<u8>()).bits(),
         ));

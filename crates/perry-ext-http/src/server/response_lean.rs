@@ -64,9 +64,8 @@ fn state_slot(state: f64, key: Key) -> JsValue {
 
 pub(crate) fn birth(socket: f64, seq: u64, req: f64) -> i64 {
     let mut state = [TAG_UNDEFINED; Key::Seq as usize + 1];
-    state[Key::Socket as usize] = socket.to_bits();
     state[Key::Seq as usize] = JsValue::from_number(seq as f64).bits();
-    unsafe { heap::alloc_lean(&state, req) }
+    unsafe { heap::alloc_lean(&state, socket, req) }
 }
 
 /// Whether the response's connection is gone; `None` when it has a native state.
