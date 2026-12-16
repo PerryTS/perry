@@ -40,17 +40,37 @@ thread_local! {
 /// reader (image_wnd_proc on the UI thread) reads on each WM_PAINT.
 /// Keyed by HWND (as isize) for the same reason `HWND_TO_PATH` is —
 /// WM_PAINT only sees the HWND, not the widget handle.
-static HWND_URL_BYTES: Mutex<Option<HashMap<isize, Vec<u8>>>> = Mutex::new(None);
+static HWND_URL_BYTES: Mutex<Option<HashMap<isize, Fetched>>> = Mutex::new(None);
+
+#[derive(Default)]
+struct Fetched {
+    /// Counts what the window was told to show. Only the fetch of the last one may store its bytes.
+    request: u64,
+    bytes: Option<Vec<u8>>,
+}
 
 fn url_bytes_get(hwnd_key: isize) -> Option<Vec<u8>> {
     let guard = HWND_URL_BYTES.lock().ok()?;
-    guard.as_ref()?.get(&hwnd_key).cloned()
+    guard.as_ref()?.get(&hwnd_key)?.bytes.clone()
 }
 
-fn url_bytes_set(hwnd_key: isize, bytes: Vec<u8>) {
-    if let Ok(mut guard) = HWND_URL_BYTES.lock() {
-        let map = guard.get_or_insert_with(HashMap::new);
-        map.insert(hwnd_key, bytes);
+/// Forget the bytes of the window, and those of the fetches that did not end yet.
+fn new_request(hwnd_key: isize) -> u64 {
+    let mut guard = HWND_URL_BYTES.lock().unwrap();
+    let fetched = guard
+        .get_or_insert_with(HashMap::new)
+        .entry(hwnd_key)
+        .or_default();
+    fetched.request += 1;
+    fetched.bytes = None;
+    fetched.request
+}
+
+fn url_bytes_set(hwnd_key: isize, request: u64, bytes: Vec<u8>) {
+    let mut guard = HWND_URL_BYTES.lock().unwrap();
+    let fetched = guard.as_mut().and_then(|map| map.get_mut(&hwnd_key));
+    if let Some(fetched) = fetched.filter(|fetched| fetched.request == request) {
+        fetched.bytes = Some(bytes);
     }
 }
 
@@ -208,29 +228,14 @@ fn ensure_image_class_registered() {
     });
 }
 
-/// Resolve a relative asset path against the executable's directory first,
-/// falling back to the path as-is (relative to cwd). Matches macOS/GTK behavior.
-pub(super) fn resolve_asset_path(path: &str) -> String {
-    if std::path::Path::new(path).is_absolute() {
-        return path.to_string();
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let candidate = exe_dir.join(path);
-            if candidate.exists() {
-                return candidate.to_string_lossy().to_string();
-            }
-        }
-    }
-    path.to_string()
-}
-
 /// Create an Image from a file path. Returns widget handle.
 pub fn create_file(path_ptr: *const u8) -> i64 {
     let path = unsafe { str_from_header(path_ptr) };
     let control_id = alloc_control_id();
 
-    let resolved = resolve_asset_path(&path);
+    let resolved = perry_ui::assets::resolve(&path)
+        .to_string_lossy()
+        .into_owned();
     ensure_image_class_registered();
 
     let class_name = to_wide("PerryImage");
@@ -492,24 +497,25 @@ pub fn create_url(url_ptr: *const u8, alt_ptr: *const u8) -> i64 {
     }
 }
 
-/// Replace the URL of an existing Image widget — re-fetches and
-/// repaints. No-op when the widget isn't a PerryImage HWND.
-pub fn set_url(handle: i64, url_ptr: *const u8) {
-    let url = unsafe { str_from_header(url_ptr) }.to_string();
-    if let Some(hwnd) = super::get_hwnd(handle) {
-        // Clear the old bytes so the WM_PAINT path falls back to the
-        // file-path arm (or to nothing) until the new fetch resolves.
-        if let Ok(mut guard) = HWND_URL_BYTES.lock() {
-            if let Some(map) = guard.as_mut() {
-                map.remove(&(hwnd.0 as isize));
-            }
+/// Show another page of a gallery: an HTTP address, which arrives later, or a local file.
+pub(super) fn set_source(handle: i64, source: &str) {
+    let Some(hwnd) = super::get_hwnd(handle) else {
+        return;
+    };
+    let key = hwnd.0 as isize;
+    HWND_TO_PATH.with_borrow_mut(|paths| paths.remove(&key));
+    if source.starts_with("http://") || source.starts_with("https://") {
+        fetch_url_async(hwnd, source.to_string());
+    } else {
+        new_request(key);
+        if !source.is_empty() {
+            let path = perry_ui::assets::resolve(source);
+            let path = path.to_string_lossy().into_owned();
+            HWND_TO_PATH.with_borrow_mut(|paths| paths.insert(key, path));
         }
-        unsafe {
-            let _ = InvalidateRect(Some(hwnd), None, true);
-        }
-        if !url.is_empty() {
-            fetch_url_async(hwnd, url);
-        }
+    }
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, true);
     }
 }
 
@@ -534,13 +540,14 @@ fn fetch_url_async(hwnd: HWND, url: String) {
     unsafe impl Send for SendableHwnd {}
     let target = SendableHwnd(hwnd);
 
+    let request = new_request(hwnd.0 as isize);
     std::thread::spawn(move || {
         let target = target;
         let bytes = match fetch_url_blocking(&url) {
             Some(b) if !b.is_empty() => b,
             _ => return,
         };
-        url_bytes_set(target.0 .0 as isize, bytes);
+        url_bytes_set(target.0 .0 as isize, request, bytes);
         unsafe {
             let _ = PostMessageW(Some(target.0), WM_USER_IMAGE_LOADED, WPARAM(0), LPARAM(0));
         }

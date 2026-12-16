@@ -181,7 +181,7 @@ fn clicked(tray: i64) {
 /// KSNI / SNI wants ARGB32 in network byte order: bytes laid out as
 /// `[A, R, G, B, A, R, G, B, …]` — most-significant byte first.
 fn load_icon_argb32(path: &str) -> Option<ksni::Icon> {
-    let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_file(path).ok()?;
+    let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_file(perry_ui::assets::resolve(path)).ok()?;
     let width = pixbuf.width();
     let height = pixbuf.height();
     if width <= 0 || height <= 0 {

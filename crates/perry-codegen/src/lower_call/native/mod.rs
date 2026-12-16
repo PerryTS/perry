@@ -124,6 +124,20 @@ fn native_language_call(
     })
 }
 
+/// The pointer to a string option of `App` or `WebView`, null when the option is absent. A short
+/// string has no address of its own, so this may allocate: call it right before the pointer is used.
+fn string_option(
+    ctx: &mut FnCtx<'_>,
+    options: &crate::rooting::RootedGroup<'_>,
+    option: Option<usize>,
+) -> Result<String> {
+    let Some(option) = option else {
+        return Ok("0".to_string());
+    };
+    let value = options.reread(ctx, option)?;
+    Ok(crate::expr::unbox_str_handle(ctx.block(), &value))
+}
+
 pub(crate) fn lower_native_method_call(
     ctx: &mut FnCtx<'_>,
     module: &str,

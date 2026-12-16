@@ -29,6 +29,11 @@ fn get_tray(handle: i64) -> Option<Retained<NSStatusItem>> {
     })
 }
 
+fn load_icon(path: &str) -> Option<Retained<NSImage>> {
+    let path = NSString::from_str(&perry_ui_apple::assets::resolve(path));
+    unsafe { msg_send![NSImage::alloc(), initWithContentsOfFile: &*path] }
+}
+
 /// Create a tray icon. `icon_path_ptr` is a UTF-8 path to a PNG / icns;
 /// pass empty string to leave the button label-only (a "●" placeholder).
 pub fn create(icon_path_ptr: *const u8) -> i64 {
@@ -40,10 +45,7 @@ pub fn create(icon_path_ptr: *const u8) -> i64 {
 
         if let Some(button) = item.button(mtm) {
             if !path.is_empty() {
-                let ns_path = NSString::from_str(&path);
-                let image: Option<Retained<NSImage>> = msg_send![
-                    NSImage::alloc(), initWithContentsOfFile: &*ns_path
-                ];
+                let image = load_icon(&path);
                 if let Some(image) = image {
                     // Status-bar icons should respect light/dark mode unless the
                     // user supplies a multi-color asset — set template by default.
@@ -76,10 +78,7 @@ pub fn set_icon(handle: i64, icon_path_ptr: *const u8) {
     if let Some(item) = get_tray(handle) {
         unsafe {
             if let Some(button) = item.button(mtm) {
-                let ns_path = NSString::from_str(&path);
-                let image: Option<Retained<NSImage>> = msg_send![
-                    NSImage::alloc(), initWithContentsOfFile: &*ns_path
-                ];
+                let image = load_icon(&path);
                 if let Some(image) = image {
                     image.setTemplate(true);
                     button.setImage(Some(&image));
