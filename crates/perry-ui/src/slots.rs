@@ -97,6 +97,10 @@ impl<T> Slots<T> {
             .filter_map(|(index, e)| e.value.as_ref().map(|v| (handle(index, e.generation), v)))
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.entries.iter_mut().filter_map(|e| e.value.as_mut())
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len() - self.free.len()
     }

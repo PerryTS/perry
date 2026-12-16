@@ -6,6 +6,7 @@ pub mod frame;
 pub mod key_dispatch;
 pub mod keys;
 pub mod link;
+pub mod media;
 pub mod reactive;
 pub mod slots;
 pub mod sound_level;
