@@ -10,5 +10,5 @@ pub(crate) fn ensure_gc_scanner_registered() {
 }
 
 fn scan_gtk4_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    crate::media_playback::scan_gtk4_media_playback_gc_roots(visitor);
+    crate::media_playback::scan_gc_roots(visitor);
 }

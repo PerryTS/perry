@@ -1,29 +1,13 @@
-//! Android streaming media playback (`perry/media`) — `android.media.MediaPlayer`
-//! via JNI.
+//! Android streaming media playback (`perry/media`): `android.media.MediaPlayer` via JNI.
 //!
-//! Each handle wraps a MediaPlayer GlobalRef. We use the synchronous
-//! `prepare()` call from a worker thread so the main UI thread doesn't
-//! block on network buffering, and we don't need to register a Java-side
-//! `OnPreparedListener` (which would need either a Java helper class or
-//! `java.lang.reflect.Proxy.newProxyInstance` — both add complexity).
-//!
-//! State derivation mirrors the macOS `AVPlayer` impl:
-//! - `Loading` until the worker thread sets `prepared = true`
-//! - `Ready` once prepared, before `play()` is ever called
-//! - `Playing` / `Paused` from `isPlaying()` after `start()` was called
-//! - `Ended` when `currentPosition >= duration - 0.25s` (belt-and-braces
-//!   per acroyear's #351 comment — same robustness as Apple)
-//! - `Error` on any JNI exception caught during a control call
-//!
-//! A 10 Hz polling thread fires the JS state-change + time-update
-//! callbacks, matching the cross-platform contract.
+//! `prepare()` waits for the network, so a worker thread runs it. It is the synchronous call
+//! because an `OnPreparedListener` would need a Java helper class.
 
 use crate::jni_bridge::GlobalRef;
 use jni::objects::JObject;
 use jni::JValue;
-use perry_ui::media::{MediaState, Player, Players};
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use perry_ui::media::{Activity, Engine, MediaState, Players};
+use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::jni_bridge;
@@ -36,13 +20,23 @@ use crate::jni_bridge;
 static MEDIA_SESSION: OnceLock<Mutex<Option<GlobalRef>>> = OnceLock::new();
 
 struct NativePlayer {
-    /// Java MediaPlayer object — `Arc<Mutex<>>` because the prepare worker
-    /// thread reads it after the main thread stored it.
-    player: Arc<Mutex<Option<GlobalRef>>>,
-    /// Set by the prepare worker thread once `prepare()` returns.
-    prepared: Arc<AtomicBool>,
-    /// Set by an attempted control call that threw a JNI exception.
-    error: Arc<AtomicBool>,
+    /// Empty until the worker ends, and then `None` if the source could not be prepared.
+    prepared: Arc<OnceLock<Option<GlobalRef>>>,
+    /// The orders given before that, because a `MediaPlayer` takes none until it is prepared.
+    early: RefCell<Vec<Order>>,
+    /// What the program asked for. `setPlaybackParams` starts a paused player, so the speed waits
+    /// for `start`.
+    rate: Cell<Option<f64>>,
+    /// The session has a position or a state that no longer holds.
+    session_is_stale: Cell<bool>,
+}
+
+enum Order {
+    Play,
+    Pause,
+    Seek(f64),
+    Volume(f64),
+    Rate(f64),
 }
 
 thread_local! {
@@ -53,346 +47,221 @@ thread_local! {
     static PUMP_COUNTER: RefCell<u32> = const { RefCell::new(0) };
 }
 
-pub(crate) fn scan_android_media_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PLAYERS.with(|p| p.scan_gc_roots(visitor));
-}
-
-// ---------------------------------------------------------------------------
-// String helpers
-// ---------------------------------------------------------------------------
+perry_ui::media_player!(PLAYERS);
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-// ---------------------------------------------------------------------------
-// Public FFI
-// ---------------------------------------------------------------------------
 
 pub fn create_player(url_ptr: *const u8) -> i64 {
     let url = unsafe { str_from_header(url_ptr) };
     if url.is_empty() {
         return 0;
     }
-
-    let player_arc: Arc<Mutex<Option<GlobalRef>>> = Arc::new(Mutex::new(None));
-    let prepared = Arc::new(AtomicBool::new(false));
-    let error = Arc::new(AtomicBool::new(false));
-
-    // Spawn a worker thread that constructs the MediaPlayer, sets the
-    // data source, and calls the synchronous `prepare()` (blocks on
-    // network buffering for HTTP URLs). When done, stores a GlobalRef
-    // back into the shared slot so the main thread can issue control
-    // calls.
-    let url_owned = url.to_string();
-    let player_arc_w = Arc::clone(&player_arc);
-    let prepared_w = Arc::clone(&prepared);
-    let error_w = Arc::clone(&error);
+    let prepared = Arc::new(OnceLock::new());
+    let result = Arc::clone(&prepared);
+    let url = url.to_string();
     std::thread::spawn(move || {
-        if jni_bridge::try_with_env(|env| {
-            let _ = jni_bridge::push_local_frame(env, 8);
-
-            // new MediaPlayer()
-            let mp = match env.new_object(
-                jni::jni_str!("android/media/MediaPlayer"),
-                jni::jni_sig!("()V"),
-                &[],
-            ) {
-                Ok(o) => o,
-                Err(_) => {
-                    error_w.store(true, Ordering::Relaxed);
-                    unsafe {
-                        let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-                    }
-                    return;
-                }
-            };
-
-            // setDataSource(String url)
-            let url_jstr = match env.new_string(&url_owned) {
-                Ok(s) => s,
-                Err(_) => {
-                    error_w.store(true, Ordering::Relaxed);
-                    unsafe {
-                        let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-                    }
-                    return;
-                }
-            };
-            if env
-                .call_method(
-                    &mp,
-                    jni::jni_str!("setDataSource"),
-                    jni::jni_sig!("(Ljava/lang/String;)V"),
-                    &[JValue::Object(&url_jstr.into())],
-                )
-                .is_err()
-            {
-                let _ = env.exception_clear();
-                error_w.store(true, Ordering::Relaxed);
-                unsafe {
-                    let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-                }
-                return;
-            }
-
-            // setAudioStreamType(STREAM_MUSIC=3) — deprecated since API 26 but
-            // still works; the modern AudioAttributes setter is more verbose
-            // and the deprecated path is a single call.
-            let _ = env.call_method(
-                &mp,
-                jni::jni_str!("setAudioStreamType"),
-                jni::jni_sig!("(I)V"),
-                &[JValue::Int(3)],
-            );
-            let _ = env.exception_clear();
-
-            // prepare() — synchronous. Blocks until the source is ready.
-            if env
-                .call_method(&mp, jni::jni_str!("prepare"), jni::jni_sig!("()V"), &[])
-                .is_err()
-            {
-                let _ = env.exception_clear();
-                error_w.store(true, Ordering::Relaxed);
-                unsafe {
-                    let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-                }
-                return;
-            }
-
-            let global = match jni_bridge::new_global_ref(env, &mp) {
-                Ok(g) => g,
-                Err(_) => {
-                    error_w.store(true, Ordering::Relaxed);
-                    unsafe {
-                        let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-                    }
-                    return;
-                }
-            };
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-            }
-
-            if let Ok(mut slot) = player_arc_w.lock() {
-                *slot = Some(global);
-            }
-            prepared_w.store(true, Ordering::Relaxed);
+        let _ = result.set(prepare(&url));
+    });
+    PLAYERS.with(|players| {
+        players.insert(NativePlayer {
+            prepared,
+            early: RefCell::default(),
+            rate: Cell::new(None),
+            session_is_stale: Cell::new(false),
         })
-        .is_err()
-        {
-            error_w.store(true, Ordering::Relaxed);
+    })
+}
+
+fn prepare(url: &str) -> Option<GlobalRef> {
+    jni_bridge::in_frame(8, |env| {
+        let player = env.new_object(
+            jni::jni_str!("android/media/MediaPlayer"),
+            jni::jni_sig!("()V"),
+            &[],
+        )?;
+        let url = env.new_string(url)?;
+        env.call_method(
+            &player,
+            jni::jni_str!("setDataSource"),
+            jni::jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&url.into())],
+        )?;
+        const STREAM_MUSIC: i32 = 3;
+        env.call_method(
+            &player,
+            jni::jni_str!("setAudioStreamType"),
+            jni::jni_sig!("(I)V"),
+            &[JValue::Int(STREAM_MUSIC)],
+        )?;
+        env.call_method(&player, jni::jni_str!("prepare"), jni::jni_sig!("()V"), &[])?;
+        jni_bridge::new_global_ref(env, &player)
+    })
+}
+
+impl NativePlayer {
+    /// The player once it is prepared, with the early orders carried out.
+    fn player(&self) -> Option<&GlobalRef> {
+        let player = self.prepared.get()?.as_ref()?;
+        for order in self.early.take() {
+            self.carry_out(player, order);
         }
-    });
-
-    let native = NativePlayer {
-        player: player_arc,
-        prepared,
-        error,
-    };
-
-    let handle = PLAYERS.with(|p| p.insert(native));
-
-    // No standalone poll thread — Java callbacks need the JVM main UI
-    // thread for JNI access, and PLAYERS is `thread_local` to that thread.
-    // `pump_tick()` is called from `app.rs::nativePumpTick` every 8ms
-    // (~125 Hz), throttled internally to 10 Hz.
-    handle
-}
-
-pub fn play(handle: f64) {
-    let acted = PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            let Some(global) = lock_player(&entry.native.player) else {
-                return false;
-            };
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("start"),
-                    jni::jni_sig!("()V"),
-                    &[],
-                );
-                let _ = env.exception_clear();
-            });
-            entry.has_started = true;
-            true
-        })
-    });
-    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
-        push_playback_state(MediaState::Playing, get_current_time(handle));
+        Some(player)
     }
-}
 
-pub fn pause(handle: f64) {
-    let acted = PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            let Some(global) = lock_player(&entry.native.player) else {
-                return false;
-            };
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("pause"),
-                    jni::jni_sig!("()V"),
-                    &[],
-                );
-                let _ = env.exception_clear();
-            });
-            true
-        })
-    });
-    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
-        push_playback_state(MediaState::Paused, get_current_time(handle));
+    fn order(&self, order: Order) {
+        if let Some(player) = self.player() {
+            self.carry_out(player, order);
+        } else if self.prepared.get().is_none() {
+            self.early.borrow_mut().push(order);
+        }
     }
-}
 
-pub fn stop(handle: f64) {
-    let acted = PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            let Some(global) = lock_player(&entry.native.player) else {
-                return false;
-            };
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("pause"),
-                    jni::jni_sig!("()V"),
-                    &[],
-                );
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("seekTo"),
-                    jni::jni_sig!("(I)V"),
-                    &[JValue::Int(0)],
-                );
-                let _ = env.exception_clear();
-            });
-            entry.has_started = false;
-            true
-        })
-    });
-    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
-        push_playback_state(MediaState::Idle, 0.0);
-    }
-}
-
-pub fn seek(handle: f64, seconds: f64) {
-    let acted = PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            let Some(global) = lock_player(&entry.native.player) else {
-                return false;
-            };
-            let ms = (seconds * 1000.0).max(0.0) as i32;
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("seekTo"),
-                    jni::jni_sig!("(I)V"),
-                    &[JValue::Int(ms)],
-                );
-                let _ = env.exception_clear();
-            });
-            true
-        })
-    });
-    if acted == Some(true) && MEDIA_SESSION.get().is_some() {
-        let state = PLAYERS
-            .with(|p| p.with(handle, |e| e.state))
-            .unwrap_or(MediaState::Idle);
-        push_playback_state(state, seconds);
-    }
-}
-
-pub fn set_volume(handle: f64, volume: f64) {
-    PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            if let Some(global) = lock_player(&entry.native.player) {
-                let v = volume.clamp(0.0, 1.0) as f32;
-                with_env(|env| {
-                    let _ = env.call_method(
-                        global.as_obj(),
+    fn carry_out(&self, player: &GlobalRef, order: Order) {
+        jni_bridge::in_frame(8, |env| {
+            let player = player.as_obj();
+            match order {
+                Order::Play => {
+                    env.call_method(player, jni::jni_str!("start"), jni::jni_sig!("()V"), &[])?;
+                    if let Some(rate) = self.rate.get() {
+                        apply_rate(env, player, rate)?;
+                    }
+                }
+                Order::Pause => {
+                    env.call_method(player, jni::jni_str!("pause"), jni::jni_sig!("()V"), &[])?;
+                }
+                Order::Seek(seconds) => {
+                    env.call_method(
+                        player,
+                        jni::jni_str!("seekTo"),
+                        jni::jni_sig!("(I)V"),
+                        &[JValue::Int((seconds * 1000.0) as i32)],
+                    )?;
+                }
+                Order::Volume(volume) => {
+                    let volume = JValue::Float(volume as f32);
+                    env.call_method(
+                        player,
                         jni::jni_str!("setVolume"),
                         jni::jni_sig!("(FF)V"),
-                        &[JValue::Float(v), JValue::Float(v)],
-                    );
-                    let _ = env.exception_clear();
-                });
-            }
-        })
-    });
-}
-
-pub fn set_rate(handle: f64, rate: f64) {
-    // MediaPlayer.setPlaybackParams requires API 23+. Errors are
-    // swallowed — best-effort because some codecs don't support
-    // arbitrary rate changes.
-    PLAYERS.with(|p| {
-        p.with_mut(handle, |entry| {
-            if let Some(global) = lock_player(&entry.native.player) {
-                with_env(|env| {
-                    let pp_cls = match env.find_class(jni::jni_str!("android/media/PlaybackParams"))
-                    {
-                        Ok(c) => c,
-                        Err(_) => {
-                            let _ = env.exception_clear();
-                            return;
-                        }
-                    };
-                    let pp = match env.new_object(pp_cls, jni::jni_sig!("()V"), &[]) {
-                        Ok(o) => o,
-                        Err(_) => {
-                            let _ = env.exception_clear();
-                            return;
-                        }
-                    };
-                    if env
-                        .call_method(
-                            &pp,
-                            jni::jni_str!("setSpeed"),
-                            jni::jni_sig!("(F)Landroid/media/PlaybackParams;"),
-                            &[JValue::Float(rate as f32)],
-                        )
-                        .is_err()
-                    {
-                        let _ = env.exception_clear();
-                        return;
+                        &[volume, volume],
+                    )?;
+                }
+                Order::Rate(rate) => {
+                    self.rate.set(Some(rate));
+                    if is_playing_now(env, player)? {
+                        apply_rate(env, player, rate)?;
                     }
-                    let _ = env.call_method(
-                        global.as_obj(),
-                        jni::jni_str!("setPlaybackParams"),
-                        jni::jni_sig!("(Landroid/media/PlaybackParams;)V"),
-                        &[JValue::Object(&pp)],
-                    );
-                    let _ = env.exception_clear();
-                });
+                }
             }
-        })
-    });
+            Ok(())
+        });
+    }
 }
 
-pub fn get_current_time(handle: f64) -> f64 {
-    PLAYERS
-        .with(|p| p.with(handle, |entry| current_time_seconds(&entry.native)))
-        .unwrap_or(0.0)
+fn is_playing_now(env: &mut jni::Env, player: &JObject) -> jni::errors::Result<bool> {
+    env.call_method(
+        player,
+        jni::jni_str!("isPlaying"),
+        jni::jni_sig!("()Z"),
+        &[],
+    )?
+    .z()
 }
 
-pub fn get_duration(handle: f64) -> f64 {
-    PLAYERS.with(|p| p.duration(handle))
+/// Some codecs refuse a speed, and then the player keeps the one it has.
+fn apply_rate(env: &mut jni::Env, player: &JObject, rate: f64) -> jni::errors::Result<()> {
+    let params = env.new_object(
+        jni::jni_str!("android/media/PlaybackParams"),
+        jni::jni_sig!("()V"),
+        &[],
+    )?;
+    env.call_method(
+        &params,
+        jni::jni_str!("setSpeed"),
+        jni::jni_sig!("(F)Landroid/media/PlaybackParams;"),
+        &[JValue::Float(rate as f32)],
+    )?;
+    env.call_method(
+        player,
+        jni::jni_str!("setPlaybackParams"),
+        jni::jni_sig!("(Landroid/media/PlaybackParams;)V"),
+        &[JValue::Object(&params)],
+    )?;
+    Ok(())
 }
 
-pub fn get_state(handle: f64) -> i64 {
-    PLAYERS.with(|p| p.state_string(handle))
+/// `None` and a negative number, which a live stream gives as its duration, are 0.
+fn seconds(milliseconds: Option<i32>) -> f64 {
+    f64::from(milliseconds.unwrap_or(0).max(0)) / 1000.0
 }
 
-pub fn is_playing(handle: f64) -> f64 {
-    PLAYERS.with(|p| p.is_playing(handle))
-}
+impl Engine for NativePlayer {
+    fn play(&self) {
+        self.order(Order::Play);
+    }
 
-pub fn on_state_change(handle: f64, closure: f64) {
-    PLAYERS.with(|p| p.on_state_change(handle, closure));
-}
+    fn pause(&self) {
+        self.order(Order::Pause);
+    }
 
-pub fn on_time_update(handle: f64, closure: f64) {
-    PLAYERS.with(|p| p.on_time_update(handle, closure));
+    fn seek(&self, seconds: f64) {
+        self.order(Order::Seek(seconds));
+        self.session_is_stale.set(true);
+    }
+
+    fn set_volume(&self, volume: f64) {
+        self.order(Order::Volume(volume));
+    }
+
+    fn set_rate(&self, rate: f64) {
+        self.order(Order::Rate(rate));
+    }
+
+    fn position(&self) -> f64 {
+        seconds(self.player().and_then(|player| {
+            jni_bridge::in_frame(2, |env| {
+                env.call_method(
+                    player.as_obj(),
+                    jni::jni_str!("getCurrentPosition"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()
+            })
+        }))
+    }
+
+    fn duration(&self) -> f64 {
+        seconds(self.player().and_then(|player| {
+            jni_bridge::in_frame(2, |env| {
+                env.call_method(
+                    player.as_obj(),
+                    jni::jni_str!("getDuration"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()
+            })
+        }))
+    }
+
+    fn activity(&self) -> Activity {
+        match (self.prepared.get(), self.player()) {
+            (None, _) => Activity::Loading,
+            (Some(_), None) => Activity::Failed,
+            (Some(_), Some(player)) => {
+                match jni_bridge::in_frame(2, |env| is_playing_now(env, player.as_obj())) {
+                    Some(true) => Activity::Playing,
+                    _ => Activity::Still,
+                }
+            }
+        }
+    }
+
+    /// There is no listener for the end: the position tells it.
+    fn take_ended(&self) -> bool {
+        false
+    }
 }
 
 pub fn set_now_playing(
@@ -402,12 +271,6 @@ pub fn set_now_playing(
     album_ptr: *const u8,
     artwork_ptr: *const u8,
 ) {
-    // The handle is currently advisory — MediaSessionCompat is a
-    // process-wide singleton, so the most recent setNowPlaying wins.
-    // Mirrors the Apple semantics; multi-player apps that need an
-    // explicit active player should manage that themselves.
-    let _ = handle;
-
     let title = unsafe { str_from_header(title_ptr) }.to_string();
     let artist = unsafe { str_from_header(artist_ptr) }.to_string();
     let album = unsafe { str_from_header(album_ptr) }.to_string();
@@ -417,6 +280,8 @@ pub fn set_now_playing(
         Some(s) => s,
         None => return,
     };
+    // A session starts without a state, and the last change may be long past.
+    PLAYERS.with(|players| players.with(handle, |native| native.session_is_stale.set(true)));
 
     with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 16);
@@ -520,29 +385,20 @@ pub fn set_now_playing(
         }
     });
 }
-
 pub fn destroy(handle: f64) {
-    if let Some(entry) = PLAYERS.with(|p| p.remove(handle)) {
-        if let Some(global) = lock_player(&entry.player) {
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
+    if let Some(native) = PLAYERS.with(|players| players.remove(handle)) {
+        if let Some(Some(player)) = native.prepared.get() {
+            jni_bridge::in_frame(2, |env| {
+                env.call_method(
+                    player.as_obj(),
                     jni::jni_str!("release"),
                     jni::jni_sig!("()V"),
                     &[],
-                );
-                let _ = env.exception_clear();
+                )
+                .map(|_| ())
             });
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Internals
-// ---------------------------------------------------------------------------
-
-fn lock_player(p: &Arc<Mutex<Option<GlobalRef>>>) -> Option<GlobalRef> {
-    p.lock().ok()?.clone()
 }
 
 fn with_env<F: FnOnce(&mut jni::Env)>(f: F) {
@@ -550,12 +406,6 @@ fn with_env<F: FnOnce(&mut jni::Env)>(f: F) {
         f(env);
     })
 }
-
-// ---------------------------------------------------------------------------
-// Pump tick — driven from `app.rs::nativePumpTick` (UI thread, 125 Hz).
-// Throttled internally to ~10 Hz so `onTimeUpdate` doesn't flood the JS
-// callback queue.
-// ---------------------------------------------------------------------------
 
 /// Called from `Java_com_perry_app_PerryBridge_nativePumpTick`. Cheap
 /// when there are no players; when there are, runs a state + time-update
@@ -567,94 +417,14 @@ pub fn pump_tick() {
         *v % 12 == 0
     });
     if should_run {
-        poll_tick();
-    }
-}
-
-fn poll_tick() {
-    PLAYERS.with(|p| {
-        p.poll(|_, entry| {
-            // Milliseconds, or -1 for a live stream.
-            if entry.native.prepared.load(Ordering::Relaxed) && entry.duration_seconds == 0.0 {
-                if let Some(global) = lock_player(&entry.native.player) {
-                    jni_bridge::with_env(|env| {
-                        if let Ok(v) = env.call_method(
-                            global.as_obj(),
-                            jni::jni_str!("getDuration"),
-                            jni::jni_sig!("()I"),
-                            &[],
-                        ) {
-                            let ms = v.i().unwrap_or(0);
-                            if ms > 0 {
-                                entry.duration_seconds = ms as f64 / 1000.0;
-                            }
-                        }
-                        let _ = env.exception_clear();
-                    })
+        PLAYERS.with(|players| {
+            players.poll(|_, native, sample| {
+                if native.session_is_stale.take() || sample.changed {
+                    push_playback_state(sample.state, sample.position);
                 }
-            }
-            let state = derive_state(entry);
-            let current = current_time_seconds(&entry.native);
-            if state != entry.state && MEDIA_SESSION.get().is_some() {
-                push_playback_state(state, current);
-            }
-            (state, current)
-        });
-    });
-}
-
-fn current_time_seconds(native: &NativePlayer) -> f64 {
-    if let Some(global) = lock_player(&native.player) {
-        return jni_bridge::with_env(|env| {
-            if let Ok(v) = env.call_method(
-                global.as_obj(),
-                jni::jni_str!("getCurrentPosition"),
-                jni::jni_sig!("()I"),
-                &[],
-            ) {
-                let _ = env.exception_clear();
-                return v.i().unwrap_or(0) as f64 / 1000.0;
-            }
-            let _ = env.exception_clear();
-            0.0
+            });
         });
     }
-    0.0
-}
-
-fn derive_state(entry: &Player<NativePlayer>) -> MediaState {
-    if entry.native.error.load(Ordering::Relaxed) {
-        return MediaState::Error;
-    }
-    if !entry.native.prepared.load(Ordering::Relaxed) {
-        return MediaState::Loading;
-    }
-    if entry.at_end(current_time_seconds(&entry.native)) {
-        return MediaState::Ended;
-    }
-    if !entry.has_started {
-        return MediaState::Ready;
-    }
-    if let Some(global) = lock_player(&entry.native.player) {
-        return jni_bridge::with_env(|env| {
-            if let Ok(v) = env.call_method(
-                global.as_obj(),
-                jni::jni_str!("isPlaying"),
-                jni::jni_sig!("()Z"),
-                &[],
-            ) {
-                let _ = env.exception_clear();
-                return if v.z().unwrap_or(false) {
-                    MediaState::Playing
-                } else {
-                    MediaState::Paused
-                };
-            }
-            let _ = env.exception_clear();
-            MediaState::Paused
-        });
-    }
-    MediaState::Paused
 }
 
 // ---------------------------------------------------------------------------

@@ -11,7 +11,6 @@
 pub mod app;
 #[cfg(not(target_os = "watchos"))]
 pub mod assets;
-#[cfg(not(target_os = "watchos"))]
 pub mod callbacks;
 pub mod crash_log;
 #[cfg(not(target_os = "macos"))]

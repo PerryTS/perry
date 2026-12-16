@@ -1,11 +1,79 @@
 use super::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
 use perry_ffi::{alloc_closure, js_function_info, ClosureHeader};
 
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 
 thread_local! {
-    static PLAYERS: Players<f64> = const { Players::new() };
+    static PLAYERS: Players<Fake> = const { Players::new() };
     static CALLS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A system player that a test moves, and that records its orders.
+#[derive(Clone)]
+struct Fake(Rc<FakeState>);
+
+struct FakeState {
+    position: Cell<f64>,
+    duration: Cell<f64>,
+    activity: Cell<Activity>,
+    ended: Cell<bool>,
+    orders: RefCell<String>,
+}
+
+impl Fake {
+    fn new(position: f64, duration: f64) -> Self {
+        Self(Rc::new(FakeState {
+            position: Cell::new(position),
+            duration: Cell::new(duration),
+            activity: Cell::new(Activity::Still),
+            ended: Cell::new(false),
+            orders: RefCell::default(),
+        }))
+    }
+
+    fn order(&self, order: &str) {
+        self.0.orders.borrow_mut().push_str(order);
+    }
+
+    fn take_orders(&self) -> String {
+        self.0.orders.take()
+    }
+}
+
+impl Engine for Fake {
+    fn play(&self) {
+        self.order("play ");
+        self.0.activity.set(Activity::Playing);
+    }
+    fn pause(&self) {
+        self.order("pause ");
+        self.0.activity.set(Activity::Still);
+    }
+    fn seek(&self, seconds: f64) {
+        self.order(&format!("seek {seconds} "));
+        self.0.position.set(seconds);
+    }
+    fn set_volume(&self, volume: f64) {
+        self.order(&format!("volume {volume} "));
+    }
+    fn set_rate(&self, rate: f64) {
+        self.order(&format!("rate {rate} "));
+    }
+    fn position(&self) -> f64 {
+        self.0.position.get()
+    }
+    fn duration(&self) -> f64 {
+        self.0.duration.get()
+    }
+    fn activity(&self) -> Activity {
+        self.0.activity.get()
+    }
+    fn take_ended(&self) -> bool {
+        self.0.ended.take()
+    }
 }
 
 unsafe extern "C" {
@@ -24,10 +92,8 @@ fn take_log() -> Vec<String> {
     CALLS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
-/// One tick that finds every player in `state` at the position its native
-/// value holds.
-fn poll(state: MediaState) {
-    PLAYERS.with(|p| p.poll(|_, player| (state, player.native)));
+fn poll() {
+    PLAYERS.with(|p| p.poll(|_, _, _| {}));
 }
 
 /// Calls back into the registry, as a program's own callback does, and
@@ -35,7 +101,7 @@ fn poll(state: MediaState) {
 unsafe extern "C" fn state_changed(_: *const ClosureHeader, _: JsThis, _: f64) -> f64 {
     PLAYERS.with(|p| {
         log(format!("state {:?}", p.state(1.0)));
-        p.with_mut(1.0, |player| player.has_started = true);
+        p.set_volume(1.0, 2.0);
     });
     unsafe { js_gc_collect() };
     0.0
@@ -65,9 +131,10 @@ impl perry_ffi::StandaloneRootScanner for TestRoots {
 #[test]
 fn callbacks_may_use_the_registry_and_collect() {
     perry_ffi::gc_register_standalone_mutable_root_scanner::<TestRoots>();
+    let native = Fake::new(3.0, 9.0);
     PLAYERS.with(|p| {
-        assert_eq!(p.insert(3.0), 1);
-        p.with_mut(1.0, |player| player.duration_seconds = 9.0);
+        assert_eq!(p.insert(native.clone()), 1);
+        p.play(1.0);
         p.on_state_change(
             1.0,
             boxed(alloc_closure(js_function_info!(state_changed, 1), 0)),
@@ -77,46 +144,102 @@ fn callbacks_may_use_the_registry_and_collect() {
             boxed(alloc_closure(js_function_info!(time_updated, 2), 0)),
         );
     });
-    poll(MediaState::Playing);
+    poll();
     assert_eq!(take_log(), ["state Playing", "time 3/9"]);
-    poll(MediaState::Playing);
+    poll();
     assert_eq!(take_log(), ["time 3/9"]);
-    poll(MediaState::Paused);
+    PLAYERS.with(|p| p.pause(1.0));
+    poll();
     assert_eq!(take_log(), ["state Paused"]);
-    PLAYERS.with(|p| assert_eq!(p.with(1.0, |player| player.has_started), Some(true)));
+    assert_eq!(native.take_orders(), "play volume 1 pause volume 1 ");
 }
 
 #[test]
 fn a_player_destroyed_by_its_state_callback_gets_no_time_update() {
     PLAYERS.with(|p| {
-        p.insert(0.0);
+        p.insert(Fake::new(0.0, 0.0));
+        p.play(1.0);
         p.on_state_change(1.0, boxed(alloc_closure(js_function_info!(destroys, 1), 0)));
         p.on_time_update(
             1.0,
             boxed(alloc_closure(js_function_info!(time_updated, 2), 0)),
         );
     });
-    poll(MediaState::Playing);
+    poll();
     assert_eq!(take_log(), ["destroy"]);
     PLAYERS.with(|p| {
         assert_eq!(p.state(1.0), MediaState::Idle);
         assert_eq!(p.first_handle(), None);
-        let next = p.insert(0.0) as f64;
+        let next = p.insert(Fake::new(0.0, 0.0)) as f64;
         assert_ne!(next, 1.0, "the old handle must not reach the next player");
         assert_eq!(p.first_handle(), Some(next));
     });
 }
 
+/// What a program sees after a tick.
+fn state_after_a_poll(handle: f64) -> MediaState {
+    poll();
+    PLAYERS.with(|p| p.state(handle))
+}
+
+fn player(position: f64, duration: f64) -> (f64, Fake) {
+    let native = Fake::new(position, duration);
+    let handle = PLAYERS.with(|p| p.insert(native.clone()));
+    (handle as f64, native)
+}
+
 #[test]
 fn the_end_is_the_last_quarter_second_of_a_started_player() {
+    let (handle, native) = player(10.0, 0.0);
+    PLAYERS.with(|p| p.play(handle));
+    assert_eq!(state_after_a_poll(handle), MediaState::Playing);
+    native.0.duration.set(10.25);
+    assert_eq!(state_after_a_poll(handle), MediaState::Ended);
+    native.0.position.set(9.9);
+    assert_eq!(state_after_a_poll(handle), MediaState::Playing);
+    let (handle, _) = player(10.0, 10.0);
+    let state = state_after_a_poll(handle);
+    assert_eq!(state, MediaState::Ready, "it never started");
+}
+
+#[test]
+fn a_player_plays_again_after_its_end() {
+    let (handle, native) = player(0.0, 0.0);
+    PLAYERS.with(|p| p.play(handle));
+    native.0.ended.set(true);
+    assert_eq!(state_after_a_poll(handle), MediaState::Ended);
+    assert_eq!(state_after_a_poll(handle), MediaState::Ended, "it stays");
+    native.take_orders();
+    PLAYERS.with(|p| p.play(handle));
+    assert_eq!(native.take_orders(), "seek 0 play ");
+    assert_eq!(state_after_a_poll(handle), MediaState::Playing);
+
+    native.0.ended.set(true);
+    poll();
     PLAYERS.with(|p| {
-        let handle = p.insert(0.0) as f64;
-        let at_end = |at| p.with(handle, |player| player.at_end(at)).unwrap();
-        assert!(!at_end(10.0), "unknown duration");
-        p.with_mut(handle, |player| player.duration_seconds = 10.0);
-        assert!(!at_end(10.0), "never started");
-        p.with_mut(handle, |player| player.has_started = true);
-        assert!(!at_end(9.7));
-        assert!(at_end(9.75));
+        p.seek(handle, 4.0);
+        p.play(handle);
     });
+    assert_eq!(
+        native.take_orders(),
+        "seek 4 play ",
+        "the program chose where"
+    );
+    assert_eq!(state_after_a_poll(handle), MediaState::Playing);
+}
+
+#[test]
+fn a_stopped_player_is_ready_at_the_start() {
+    let (handle, native) = player(5.0, 9.0);
+    PLAYERS.with(|p| {
+        p.pause(handle);
+        assert_eq!(native.take_orders(), "", "there is nothing to pause");
+        p.toggle(handle);
+        p.stop(handle);
+        p.seek(handle, -1.0);
+    });
+    assert_eq!(native.take_orders(), "play pause seek 0 seek 0 ");
+    assert_eq!(state_after_a_poll(handle), MediaState::Ready);
+    native.0.activity.set(Activity::Failed);
+    assert_eq!(state_after_a_poll(handle), MediaState::Error);
 }
