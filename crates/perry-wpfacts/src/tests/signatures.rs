@@ -197,6 +197,83 @@ fn t1_parameters_carry_their_interval() {
     );
 }
 
+/// `x * 0.5` is `-0` for `-0`, and `Object.is` shows it: no interval.
+#[test]
+fn t1_an_f64_slot_that_shows_a_negative_zero_has_no_interval() {
+    for arg in ["i * -1", "-0", "0 * -1"] {
+        let src = format!(
+            r#"
+function half(x: number): number {{ return x * 0.5; }}
+for (let i = 0; i < 3; i++) console.log(Object.is(half({arg}), -0));
+"#
+        );
+        let s = sig(&src, "half").expect("a signature");
+        assert_eq!(s.params, vec![F64], "{arg}: {s:?}");
+        assert_eq!(s.ranges[0], None, "{arg}: {s:?}");
+    }
+}
+
+/// `h(i * -1)` (`-0` at `i == 0`) whose int use asks for I32, then `body`.
+fn negative_zero_slot(body: &str, cfg: Option<&str>) -> Signature {
+    let src = format!(
+        r#"
+function h(x: number): number {{ if ((x | 0) === 7) return 1; {body} }}
+let out = "";
+for (let i = 0; i < 3; i++) out += Object.is(h(i * -1), -0) + " ";
+console.log(out);
+"#
+    );
+    match cfg {
+        None => sig(&src, "h"),
+        Some(s) => {
+            let module = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+            let hir = foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
+            let pf = crate::compute(
+                &[("t.ts".to_string(), &hir)],
+                &crate::FactsConfig {
+                    max_work: Some(50_000_000),
+                    sabotage: Some(s.into()),
+                    ..Default::default()
+                },
+            );
+            let id = id_of(&src, "h");
+            pf.bindings
+                .iter()
+                .flat_map(|b| b.signatures.iter())
+                .find(|(f, _)| *f == id)
+                .map(|(_, s)| s.clone())
+        }
+    }
+    .expect("a signature")
+}
+
+/// NEGZERO1 negative controls: every use of `x` absorbs the sign of its
+/// zero (or hands it to a result no use observes, or to an integer typed
+/// array), so `x` stays I32 with an interval by the tolerance.
+#[test]
+fn t1_a_slot_whose_zero_sign_no_use_observes_keeps_i32() {
+    for body in [
+        "return x | 0;",
+        "return x >>> 0;",
+        "return [1, 2, 3][-x] ?? 0;",
+        "return x < -1 ? 1 : 0;",
+        "return Math.abs(x);",
+        "return x * 0.5 < 1 ? 1 : 0;",
+        "const t = new Int32Array(1); t[0] = x; return t[0];",
+    ] {
+        let s = negative_zero_slot(body, None);
+        assert_eq!(s.params, vec![I32], "{body}: {s:?}");
+        assert!(s.ranges[0].is_some_and(|(lo, hi)| lo < 0 && hi == 0), "{body}: {s:?}");
+    }
+    // Observed: `x * 0.5` is returned, `Object.is` reads it.
+    let s = negative_zero_slot("return x * 0.5;", None);
+    assert_eq!(s.ranges[0], None, "{s:?}");
+    // The negative control `zerosign-top` (the rule before NEGZERO1): the
+    // ⊤ product absorbs the demand, and the slot keeps a wrong interval.
+    let s = negative_zero_slot("return x * 0.5;", Some("zerosign-top"));
+    assert!(s.ranges[0].is_some(), "{s:?}");
+}
+
 #[test]
 fn t4a_an_overflowing_sum_returns_f64() {
     let src = r#"

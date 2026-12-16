@@ -2129,6 +2129,11 @@ pub struct Model {
     /// operands are no sign-observing uses, a wrong classification the
     /// sign witness must catch.
     pub zero_sign_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign-top`): an integer
+    /// rule whose result is ⊤ absorbs its operand's zero-sign demand (the
+    /// rule before NEGZERO1), a wrong classification the sign witness must
+    /// catch.
+    pub zero_sign_top_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=exactrule`): with the exact
     /// rule results, a sum is the hull of its operands instead of their
     /// sum, a claim too narrow that the witnesses must catch.

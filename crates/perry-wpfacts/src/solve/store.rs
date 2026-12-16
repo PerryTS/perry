@@ -562,6 +562,26 @@ impl Model {
             if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what: "stringrecord", .. }))
     }
 
+    /// `t`'s elements are integers or BigInts whatever is stored: a Buffer
+    /// (a Uint8Array), or a program `new K(n)` of an integer or BigInt
+    /// kind (`Model::ta_elem`).
+    fn typed_array_int_kind(&self, t: Tok) -> bool {
+        match self.toks[t as usize] {
+            TokKind::Obj(tm, _) => match self.tmpls[tm as usize].kind {
+                TmplKind::BObj { what: "Buffer", .. } => true,
+                _ => self.ta_elem.get(&tm).is_some_and(|&k| {
+                    !matches!(
+                        k,
+                        perry_hir::TYPED_ARRAY_KIND_FLOAT32
+                            | perry_hir::TYPED_ARRAY_KIND_FLOAT64
+                            | perry_hir::TYPED_ARRAY_KIND_FLOAT16
+                    )
+                }),
+            },
+            _ => false,
+        }
+    }
+
     fn typed_array_element_store(&mut self, t: Tok, src: NodeId, site: SiteId) {
         let f = match self.is_elem_array(t) {
             true => self.field_any(t),
@@ -569,6 +589,15 @@ impl Model {
         };
         let p = self.typed_array_elem_prim(t);
         self.add_prim(f, p);
+        // The sign of a zero the store writes (`crate::zero_sign`): an
+        // integer kind stores ToIntN / ToUintN(v) (23.2.5.1.2
+        // NumericToRawBytes; Uint8Clamped rounds), where `-0` and `0` are
+        // the same; a Float16/32/64 element keeps `-0`. The element's reads
+        // take the kind's Numbers, no edge from the store, so a kind that
+        // keeps the sign, or an unknown one, observes the stored value.
+        if !self.typed_array_int_kind(t) {
+            self.zs_observe(&[src]);
+        }
         if self.ta_store_done.insert((src, site)) {
             builtins::string_methods::to_prim(
                 self,

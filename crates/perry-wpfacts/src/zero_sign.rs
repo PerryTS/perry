@@ -13,7 +13,7 @@
 //!   sign of a zero and at every use nothing classifies, and it crosses every
 //!   edge that delivers a value unchanged (copies, filters, guards, argument
 //!   bindings, a run's result) and every integer rule whose result may itself
-//!   be `-0`.
+//!   be `-0`: an interval with the bit, or ⊤.
 //! - **Seeds**: a use the generator did not classify (`Node::zs_use`, see
 //!   `gen/zero_sign.rs`: a division, `**`, `+x`, a template literal, `throw`,
 //!   a native's operand); an argument of a call whose callee is a native, an
@@ -68,10 +68,14 @@ enum Use {
 fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
     match *c {
         Cons::Range { op, dst, right, .. } => match op {
-            // The result carries the operand's value; it differs for `-0`
-            // only where the result may be `-0` itself.
             // A loop test's bound: the clip passes the left operand's values.
             RangeOp::Clip(_) | RangeOp::Gate if right => Use::Absorb,
+            // The result carries the operand's value; it differs for `-0`
+            // only where the result may be `-0` itself. Only an integer
+            // interval without the bit proves that it is not: the tolerant
+            // rules (`range::eval_with`) set the bit from the operands'.
+            // A ⊤ result is any Number, `-0` included (`x * 0.5`,
+            // `x + 0.5`, a widened sum): its own uses decide.
             RangeOp::Add
             | RangeOp::Sub
             | RangeOp::Mul
@@ -81,7 +85,8 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
             | RangeOp::Gate
             | RangeOp::Integral
             | RangeOp::ToNumber => {
-                if m.nodes[dst as usize].range.nz {
+                let r = m.nodes[dst as usize].range;
+                if r.nz || (r.is_top() && !m.zero_sign_top_sabotage) {
                     Use::To(dst)
                 } else {
                     Use::Absorb

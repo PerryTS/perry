@@ -737,6 +737,7 @@ fn generate<'a>(
     g.m.zero_sign =
         !cfg.no_zero_sign && !cfg.no_int_ranges && !cfg.unit && demand::at_rest_demand();
     g.m.zero_sign_sabotage = cfg.sabotage.as_deref() == Some("zerosign");
+    g.m.zero_sign_top_sabotage = cfg.sabotage.as_deref() == Some("zerosign-top");
     g.leaving_writes = !cfg.no_leaving_writes;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
     g.int_ranges = !cfg.no_int_ranges;
