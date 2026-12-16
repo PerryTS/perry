@@ -1,5 +1,6 @@
 //! Slider widget — Win32 TRACKBAR_CLASS (msctls_trackbar32)
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -17,11 +18,6 @@ use super::{alloc_control_id, register_widget, WidgetKind};
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 struct SliderInfo {

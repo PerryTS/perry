@@ -31,8 +31,6 @@ unsafe extern "C" {
 }
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
 thread_local! {
     /// identifier → NaN-boxed handler closure. Populated from `register_task`,
@@ -59,17 +57,6 @@ pub(crate) fn scan_background_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-fn boolean_truthy(v: f64) -> bool {
-    let bits = v.to_bits();
-    if bits == TAG_TRUE {
-        return true;
-    }
-    if bits == TAG_FALSE || bits == TAG_UNDEFINED {
-        return false;
-    }
-    v != 0.0 && !v.is_nan()
-}
 
 unsafe fn invoke_handler(handler: f64, task: *mut AnyObject) {
     if handler.to_bits() == TAG_UNDEFINED {
@@ -121,8 +108,8 @@ pub fn schedule(
         return;
     }
     let kind = unsafe { str_from_header(kind_ptr) };
-    let req_net = boolean_truthy(requires_network);
-    let req_charge = boolean_truthy(requires_charging);
+    let req_net = perry_ui::js::truthy(requires_network);
+    let req_charge = perry_ui::js::truthy(requires_charging);
 
     unsafe {
         let scheduler_cls = match AnyClass::get(c"BGTaskScheduler") {

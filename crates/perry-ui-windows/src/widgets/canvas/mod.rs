@@ -16,10 +16,6 @@ thread_local! {
     static RECORDINGS: RefCell<HashMap<i64, Recording>> = RefCell::default();
 }
 
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 /// Create a Canvas of a fixed size.
 pub fn create(width: f64, height: f64) -> i64 {
     let hwnd = window::create(width as i32, height as i32);

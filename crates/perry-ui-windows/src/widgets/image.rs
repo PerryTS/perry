@@ -9,6 +9,7 @@
 //! `GdipLoadImageFromStream`, so PNG / JPEG / GIF / WebP all flow
 //! through the same render path as file-loaded images.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -25,11 +26,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::{alloc_control_id, register_widget, WidgetKind};
 
 pub(crate) use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 // STM_SETIMAGE message
 #[cfg(target_os = "windows")]

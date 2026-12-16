@@ -55,34 +55,16 @@
 //! `image_picker.rs` bridges, but the new `PerryBridge` Java methods above must
 //! be implemented before drag/drop does anything at runtime.
 
-use crate::app::str_from_header;
 use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
+use perry_ui::drag_drop::Dropped;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::c_void;
 
 unsafe extern "C" {
-    fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
-    fn js_object_set_field_by_name(obj: *mut c_void, key: *const c_void, value: f64);
-    fn js_string_from_bytes(data: *const u8, len: u32) -> *mut c_void;
-    fn js_array_alloc(capacity: u32) -> *mut c_void;
-    fn js_array_push_f64(arr: *mut c_void, value: f64) -> *mut c_void;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    // Converts an arbitrary JS value to a runtime `StringHeader` (typed here as
-    // `*const u8` so it feeds `str_from_header`, the same way `clipboard.rs`
-    // treats runtime string pointers). Defined in
-    // `perry-runtime/src/value/to_string.rs`.
-    fn js_jsvalue_to_string(value: f64) -> *const u8;
     fn js_promise_run_microtasks() -> i32;
 }
-
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
 thread_local! {
     /// Per-widget drag-source provider keys `(textKey, fileKey, urlKey)`. A key
@@ -91,18 +73,6 @@ thread_local! {
     /// `OnLongClickListener` and only fills in the missing slot — the same
     /// approach `pointer.rs` uses for its `(down, move, up)` key triple.
     static DRAG_KEYS: RefCell<HashMap<i64, (i64, i64, i64)>> = RefCell::new(HashMap::new());
-}
-
-/// Allocate a NaN-boxed Perry string key for a JS object field name.
-fn js_key(name: &[u8]) -> *const c_void {
-    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as u32) as *const c_void }
-}
-
-/// Allocate a NaN-boxed Perry string from a Rust string.
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
 }
 
 /// Drain the promise microtask queue so any `.then`/`await` continuations
@@ -239,42 +209,14 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDropCallback(
     let Some(closure_f64) = callback::get(key as i64) else {
         return;
     };
-    let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-    if closure_ptr.is_null() {
-        return;
-    }
-
     jni_bridge::with_unowned_env(&mut env, |env| {
-        // Read the optional `text` representation.
-        let text_str = if text.is_null() {
-            None
-        } else {
-            text.try_to_string(env).ok()
-        };
-
-        let files_vec = read_string_array(env, &files);
-        let urls_vec = read_string_array(env, &urls);
-
-        unsafe {
-            // Up to three fields: text, files, urls.
-            let obj = js_object_alloc(0, 3);
-            if obj.is_null() {
-                return;
-            }
-            if let Some(t) = text_str {
-                js_object_set_field_by_name(obj, js_key(b"text"), nanbox_str(&t));
-            }
-            if !files_vec.is_empty() {
-                let arr = build_string_array(&files_vec);
-                js_object_set_field_by_name(obj, js_key(b"files"), js_nanbox_pointer(arr as i64));
-            }
-            if !urls_vec.is_empty() {
-                let arr = build_string_array(&urls_vec);
-                js_object_set_field_by_name(obj, js_key(b"urls"), js_nanbox_pointer(arr as i64));
-            }
-            let payload = js_nanbox_pointer(obj as i64);
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, payload);
+        let text = (!text.is_null()).then(|| text.try_to_string(env).ok());
+        Dropped {
+            text: text.flatten(),
+            files: read_string_array(env, &files),
+            urls: read_string_array(env, &urls),
         }
+        .deliver(closure_f64);
         pump_microtasks();
     });
 }
@@ -296,27 +238,9 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDragProvider<'local
     jni_bridge::with_unowned_env(&mut env, |env| env.new_string(payload).unwrap_or_default())
 }
 
-/// Invoke the provider closure registered under `key` and convert its return
-/// value to a Rust string. `None` if the closure is gone, is the sentinel `0`,
-/// or returned `undefined`/`null`.
+/// What the provider registered under `key` returns. `None` without one.
 fn drag_provider_payload(key: i64) -> Option<String> {
-    let closure_f64 = callback::get(key)?;
-    let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-    if closure_ptr.is_null() {
-        return None;
-    }
-    unsafe {
-        let ret = js_closure_call0(closure_ptr, perry_ffi::JsThis::UNDEFINED);
-        if ret.to_bits() == TAG_UNDEFINED {
-            return None;
-        }
-        let sh = js_jsvalue_to_string(ret);
-        if sh.is_null() {
-            None
-        } else {
-            Some(str_from_header(sh).to_string())
-        }
-    }
+    perry_ui::js::call_for_string(callback::get(key)?)
 }
 
 // --- helpers -----------------------------------------------------------------
@@ -344,13 +268,4 @@ fn read_string_array(env: &mut jni::Env, arr: &jni::objects::JObjectArray) -> Ve
         }
     }
     out
-}
-
-/// Build a NaN-boxed Perry array of NaN-boxed Perry strings.
-unsafe fn build_string_array(items: &[String]) -> *mut c_void {
-    let mut arr = js_array_alloc(items.len() as u32);
-    for s in items {
-        arr = js_array_push_f64(arr, nanbox_str(s));
-    }
-    arr
 }

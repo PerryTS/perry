@@ -5,6 +5,7 @@ unsafe extern "C" {
 }
 
 #[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 #[cfg(target_os = "windows")]
 use windows::Win32::System::DataExchange::*;
@@ -69,7 +70,7 @@ pub fn write(text_ptr: *const u8) {
 
     #[cfg(target_os = "windows")]
     {
-        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide: Vec<u16> = to_wide(&text);
         let byte_count = wide.len() * 2;
 
         unsafe {

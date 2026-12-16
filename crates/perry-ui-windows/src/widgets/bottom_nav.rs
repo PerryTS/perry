@@ -11,6 +11,7 @@
 //! controls don't have a native badge view, and a custom owner-drawn
 //! pass to render a colored circle would land in a follow-up.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -73,11 +74,6 @@ pub(crate) fn scan_windows_bottom_nav_gc_roots(visitor: &mut perry_ffi::GcRootVi
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 pub fn create(on_select: f64) -> i64 {
     let control_id = alloc_control_id();

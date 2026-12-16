@@ -8,6 +8,7 @@
 //! charts, `Rectangle` (or `FillRect`) for bar fills, `Pie` for the
 //! built-in pie wedge primitive.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Once;
@@ -56,11 +57,6 @@ const PALETTE_RGB: &[(u8, u8, u8)] = &[
 ];
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF {

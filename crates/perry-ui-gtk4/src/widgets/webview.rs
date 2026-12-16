@@ -11,7 +11,6 @@ unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
     fn js_is_truthy(value: f64) -> i32;
 }
 
@@ -38,12 +37,6 @@ pub(crate) fn scan_gtk4_webview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let p = perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    unsafe { js_nanbox_string(p as i64) }
-}
 
 pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral_hint: f64) -> i64 {
     crate::app::ensure_gtk_init();
@@ -133,7 +126,7 @@ fn install_signal_handlers(handle: i64, webview: &webkit6::WebView) {
         }
 
         if on_should != 0.0 {
-            let url_nb = nanbox_str(&url);
+            let url_nb = perry_ui::js::string(&url);
             let closure_ptr = unsafe { js_nanbox_get_pointer(on_should) } as *const u8;
             if !closure_ptr.is_null() {
                 let result =
@@ -164,7 +157,7 @@ fn install_signal_handlers(handle: i64, webview: &webkit6::WebView) {
             return;
         }
         let url = wv.uri().map(|u| u.to_string()).unwrap_or_default();
-        let url_nb = nanbox_str(&url);
+        let url_nb = perry_ui::js::string(&url);
         let closure_ptr = unsafe { js_nanbox_get_pointer(on_loaded) } as *const u8;
         if !closure_ptr.is_null() {
             unsafe {
@@ -182,7 +175,7 @@ fn install_signal_handlers(handle: i64, webview: &webkit6::WebView) {
         }
         let code = 0.0;
         let msg = error.message().to_string();
-        let msg_nb = nanbox_str(&msg);
+        let msg_nb = perry_ui::js::string(&msg);
         let closure_ptr = unsafe { js_nanbox_get_pointer(on_error) } as *const u8;
         if !closure_ptr.is_null() {
             unsafe {
@@ -255,7 +248,7 @@ pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
             Ok(value) => value.to_string(),
             Err(_) => String::new(),
         };
-        let nb = nanbox_str(&s);
+        let nb = perry_ui::js::string(&s);
         let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
         if !closure_ptr.is_null() {
             unsafe {
@@ -289,26 +282,12 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
     });
 }
 
-pub fn set_allowed_domains(handle: i64, domains_arr_handle: i64) {
-    unsafe extern "C" {
-        fn js_array_get_length(arr: i64) -> i64;
-        fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
-        fn js_get_string_pointer_unified(value: f64) -> *const u8;
-    }
-    let mut domains = Vec::new();
-    unsafe {
-        let len = js_array_get_length(domains_arr_handle);
-        for i in 0..len {
-            let elem = js_array_get_element_f64(domains_arr_handle, i);
-            let str_ptr = js_get_string_pointer_unified(elem);
-            if !str_ptr.is_null() {
-                domains.push(unsafe { str_from_header(str_ptr) }.to_string());
-            }
-        }
-    }
-    WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.allowed_domains = domains;
+/// Replace the hosts the page may visit with a JS array of strings.
+pub fn set_allowed_domains(handle: i64, domains: i64) {
+    let domains = perry_ui::js::read_strings(domains);
+    WEBVIEW_STATES.with(|states| {
+        if let Some(state) = states.borrow_mut().get_mut(&handle) {
+            state.allowed_domains = domains;
         }
     });
 }

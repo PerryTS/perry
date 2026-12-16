@@ -1,7 +1,7 @@
 //! Text at its alphabetic baseline.
 
 use super::draw::colorref;
-use super::to_wide;
+use crate::wide::to_wide;
 use perry_ui::canvas::font::CanvasFont;
 use perry_ui::canvas::path::Point;
 use perry_ui::canvas::Color;

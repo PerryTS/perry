@@ -9,6 +9,7 @@
 //! `getHtml` wraps the plain text in `<p>...</p>` with HTML escaping.
 //! Tracked as a #478 follow-up.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -30,11 +31,6 @@ unsafe extern "C" {
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 const EM_SETCHARFORMAT: u32 = 0x0444;

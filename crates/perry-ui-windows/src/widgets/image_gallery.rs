@@ -48,11 +48,6 @@ pub(crate) fn scan_windows_image_gallery_gc_roots(visitor: &mut perry_ffi::GcRoo
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 pub fn create(on_index_change: f64) -> i64 {
     #[cfg(target_os = "windows")]
     {

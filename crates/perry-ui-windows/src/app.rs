@@ -1,5 +1,6 @@
 //! App lifecycle — window creation, message pump, keyboard shortcuts (Win32)
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]
@@ -436,11 +437,6 @@ pub fn get_main_hwnd() -> Option<HWND> {
 #[cfg(not(target_os = "windows"))]
 pub fn get_main_hwnd() -> Option<isize> {
     None
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Create an app window. Returns app handle (1-based).

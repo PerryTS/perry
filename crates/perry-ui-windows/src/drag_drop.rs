@@ -38,77 +38,12 @@
 //! apartment as `RPC_E_CHANGED_MODE`/`S_FALSE`).
 
 #[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use std::cell::RefCell;
 #[cfg(target_os = "windows")]
 use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "windows")]
 use std::sync::Once;
-
-// The runtime FFI and JS-marshalling helpers below are only referenced by the
-// Windows drag/drop implementation; gate them so non-Windows hosts don't warn
-// about unused items.
-#[cfg(target_os = "windows")]
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_string_from_bytes(data: *const u8, len: u32) -> *mut perry_runtime::string::StringHeader;
-    fn js_object_alloc(class_id: u32, field_count: u32)
-        -> *mut perry_runtime::object::ObjectHeader;
-    fn js_object_set_field_by_name(
-        obj: *mut perry_runtime::object::ObjectHeader,
-        key: *const perry_runtime::string::StringHeader,
-        value: f64,
-    );
-    fn js_array_alloc(capacity: u32) -> *mut perry_runtime::array::ArrayHeader;
-    fn js_array_push_f64(
-        arr: *mut perry_runtime::array::ArrayHeader,
-        value: f64,
-    ) -> *mut perry_runtime::array::ArrayHeader;
-    fn js_jsvalue_to_string(value: f64) -> *mut perry_runtime::string::StringHeader;
-}
-
-// ---------------------------------------------------------------------------
-// JS-side marshalling helpers (mirror macOS drag_drop.rs).
-// ---------------------------------------------------------------------------
-
-/// Read a Rust `String` from a runtime `StringHeader` pointer (same layout as
-/// `clipboard.rs` / `dialog.rs`).
-#[cfg(target_os = "windows")]
-use perry_ffi::copy_string_from_raw as str_from_header;
-
-/// NaN-box a Rust `&str` as a JS string value.
-#[cfg(target_os = "windows")]
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
-
-/// Build a property-key `StringHeader` for `js_object_set_field_by_name`.
-#[cfg(target_os = "windows")]
-fn js_key(name: &[u8]) -> *const perry_runtime::string::StringHeader {
-    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as u32) }
-}
-
-/// Call a provider closure (0-arg) and coerce its return value to a Rust
-/// `String`. Returns `None` if the closure pointer is null.
-#[cfg(target_os = "windows")]
-unsafe fn call_provider(cb: f64) -> Option<String> {
-    let p = js_nanbox_get_pointer(cb);
-    if p == 0 {
-        return None;
-    }
-    let ret = js_closure_call0(p as *const u8, perry_ffi::JsThis::UNDEFINED);
-    let sh = js_jsvalue_to_string(ret);
-    if sh.is_null() {
-        None
-    } else {
-        Some(unsafe { str_from_header(sh) })
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Side tables (keyed by HWND-as-usize so the same widget's registrations
@@ -153,6 +88,7 @@ fn has_any_drag_source(key: usize) -> bool {
 #[cfg(target_os = "windows")]
 mod imp {
     use super::*;
+    use perry_ui::drag_drop::Dropped;
     use windows::core::{implement, BOOL, PCWSTR};
     use windows::Win32::Foundation::{
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
@@ -186,10 +122,6 @@ mod imp {
         OLE_INIT.call_once(|| unsafe {
             let _ = OleInitialize(None);
         });
-    }
-
-    fn to_wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     /// The Windows shell URL clipboard format ("UniformResourceLocatorW").
@@ -425,38 +357,12 @@ mod imp {
     /// Read text / file / url representations off `data` and invoke `cb` with a
     /// `{ text?, files?, urls? }` object.
     unsafe fn dispatch_drop(data: &IDataObject, cb: f64) {
-        let obj = js_object_alloc(0, 3);
-        if obj.is_null() {
-            return;
+        Dropped {
+            text: read_text(data),
+            files: read_files(data),
+            urls: read_url(data).into_iter().collect(),
         }
-
-        // text — CF_UNICODETEXT
-        if let Some(text) = read_text(data) {
-            js_object_set_field_by_name(obj, js_key(b"text"), nanbox_str(&text));
-        }
-
-        // files — CF_HDROP via DragQueryFileW
-        let files = read_files(data);
-        if !files.is_empty() {
-            let mut arr = js_array_alloc(files.len() as u32);
-            for f in &files {
-                arr = js_array_push_f64(arr, nanbox_str(f));
-            }
-            js_object_set_field_by_name(obj, js_key(b"files"), js_nanbox_pointer(arr as i64));
-        }
-
-        // urls — UniformResourceLocatorW
-        if let Some(url) = read_url(data) {
-            let mut arr = js_array_alloc(1);
-            arr = js_array_push_f64(arr, nanbox_str(&url));
-            js_object_set_field_by_name(obj, js_key(b"urls"), js_nanbox_pointer(arr as i64));
-        }
-
-        let payload = js_nanbox_pointer(obj as i64);
-        let cb_ptr = js_nanbox_get_pointer(cb);
-        if cb_ptr != 0 {
-            js_closure_call1(cb_ptr as *const u8, perry_ffi::JsThis::UNDEFINED, payload);
-        }
+        .deliver(cb);
     }
 
     fn make_formatetc(cf: u16) -> FORMATETC {
@@ -585,7 +491,7 @@ mod imp {
 
         // text → CF_UNICODETEXT (UTF-16, NUL-terminated bytes)
         if let Some(cb) = DRAG_TEXT.with(|m| m.borrow().get(&key).copied()) {
-            if let Some(s) = unsafe { call_provider(cb) } {
+            if let Some(s) = perry_ui::js::call_for_string(cb) {
                 formats.push(StoredFormat {
                     cf: CF_UNICODETEXT.0 as u16,
                     bytes: wide_bytes(&s),
@@ -594,7 +500,7 @@ mod imp {
         }
         // file → CF_HDROP (DROPFILES header + double-NUL-terminated wide paths)
         if let Some(cb) = DRAG_FILE.with(|m| m.borrow().get(&key).copied()) {
-            if let Some(path) = unsafe { call_provider(cb) } {
+            if let Some(path) = perry_ui::js::call_for_string(cb) {
                 formats.push(StoredFormat {
                     cf: CF_HDROP.0 as u16,
                     bytes: build_hdrop(&[path]),
@@ -603,7 +509,7 @@ mod imp {
         }
         // url → UniformResourceLocatorW (UTF-16, NUL-terminated)
         if let Some(cb) = DRAG_URL.with(|m| m.borrow().get(&key).copied()) {
-            if let Some(s) = unsafe { call_provider(cb) } {
+            if let Some(s) = perry_ui::js::call_for_string(cb) {
                 formats.push(StoredFormat {
                     cf: url_clipboard_format(),
                     bytes: wide_bytes(&s),
@@ -625,7 +531,7 @@ mod imp {
 
     /// UTF-16 NUL-terminated bytes for a string (little-endian, native).
     fn wide_bytes(s: &str) -> Vec<u8> {
-        let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+        let wide: Vec<u16> = to_wide(&s);
         let mut bytes = Vec::with_capacity(wide.len() * 2);
         for w in wide {
             bytes.extend_from_slice(&w.to_ne_bytes());

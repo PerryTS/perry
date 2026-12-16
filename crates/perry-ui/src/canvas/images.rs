@@ -4,9 +4,6 @@ use super::Area;
 use std::ffi::c_void;
 
 unsafe extern "C" {
-    fn js_object_get_field_by_name_f64(obj: *mut c_void, key: *const c_void) -> f64;
-    fn js_string_from_bytes(data: *const u8, len: u32) -> *mut c_void;
-    fn js_nanbox_string(ptr: i64) -> f64;
     fn js_promise_rejected(reason: f64) -> *mut c_void;
 }
 
@@ -106,15 +103,11 @@ pub fn promise(path: &str, loaded: Option<Loaded>) -> i64 {
         Some((handle, width, height)) => {
             perry_ffi::runtime_layouts::image_result(handle, width, height)
         }
-        None => unsafe {
-            let message = js_string(&format!("Failed to load image: {path}"));
-            js_promise_rejected(js_nanbox_string(message as i64)) as i64
-        },
+        None => {
+            let reason = crate::js::string(&format!("Failed to load image: {path}"));
+            unsafe { js_promise_rejected(reason) as i64 }
+        }
     }
-}
-
-unsafe fn js_string(text: &str) -> *mut c_void {
-    js_string_from_bytes(text.as_ptr(), text.len() as u32)
 }
 
 /// The handle behind the object `promise` resolved to, or `image` itself when it is a handle.
@@ -122,13 +115,8 @@ pub fn handle_from_arg(image: i64) -> i64 {
     if image <= 0 {
         return image;
     }
-    // Allocating the key can move the object.
-    let roots = perry_ffi::TransientRootScope::enter();
-    let object = roots.root_addr(image);
-    let value = unsafe {
-        let key = js_string("__perryImageHandle");
-        js_object_get_field_by_name_f64(object.get() as *mut c_void, key)
-    };
+    let object = perry_ffi::JsValue::from_object_ptr(image as *mut c_void);
+    let value = perry_ffi::object_field_by_name(object, "__perryImageHandle").to_number();
     if value.is_finite() && value > 0.0 {
         value as i64
     } else {

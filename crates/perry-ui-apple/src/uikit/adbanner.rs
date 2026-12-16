@@ -22,23 +22,11 @@ use objc2_ui_kit::UIView;
 /// Extract a &str from a `*const StringHeader` pointer.
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-/// Banner dimensions in points per size key (matches Google Mobile Ads'
-/// standard `GADAdSize` constants).
-fn banner_size(size_key: &str) -> (f64, f64) {
-    match size_key {
-        "large-banner" => (320.0, 100.0),
-        "medium-rectangle" => (300.0, 250.0),
-        "full-banner" => (468.0, 60.0),
-        "leaderboard" => (728.0, 90.0),
-        _ => (320.0, 50.0),
-    }
-}
-
 /// Create the banner placeholder view sized per `size_ptr`.
 pub fn create(unit_id_ptr: *const u8, size_ptr: *const u8) -> i64 {
     let _unit_id = unsafe { str_from_header(unit_id_ptr) };
     let size_key = unsafe { str_from_header(size_ptr) };
-    let (w, h) = banner_size(&size_key);
+    let (w, h) = perry_ui::ad_banner::size(&size_key);
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
 
     unsafe {

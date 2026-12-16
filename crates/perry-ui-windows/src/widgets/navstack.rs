@@ -1,5 +1,6 @@
 //! NavStack widget — container with push/pop page navigation via show/hide children
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -15,11 +16,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::{register_widget_with_layout, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[cfg(target_os = "windows")]
 static NAVSTACK_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();

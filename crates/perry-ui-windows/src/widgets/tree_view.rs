@@ -6,6 +6,7 @@
 //! its perry-side handle so `TVN_SELCHANGED` can resolve back to the
 //! `id` string without keeping a parallel map.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -45,11 +46,6 @@ pub(crate) fn scan_windows_tree_view_gc_roots(visitor: &mut perry_ffi::GcRootVis
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 // TreeView constants (from CommCtrl.h).
 #[cfg(target_os = "windows")]

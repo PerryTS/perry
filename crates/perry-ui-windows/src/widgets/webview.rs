@@ -26,6 +26,7 @@
 //! is created on init and best-effort deleted via `clear_cookies`. Persistent
 //! mode shares the default Edge profile location.
 
+use crate::wide::to_wide;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -52,18 +53,10 @@ unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
     fn js_is_truthy(value: f64) -> i32;
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let p = perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    unsafe { js_nanbox_string(p as i64) }
-}
 
 #[cfg(target_os = "windows")]
 fn pcwstr_to_string(ptr: PWSTR) -> String {
@@ -78,11 +71,6 @@ fn pcwstr_to_string(ptr: PWSTR) -> String {
         let slice = std::slice::from_raw_parts(ptr.0, len);
         String::from_utf16_lossy(slice)
     }
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Initialize COM as a single-threaded apartment for the current (UI) thread.
@@ -454,7 +442,7 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
         }
 
         if on_should != 0.0 {
-            let url_nb = nanbox_str(&url);
+            let url_nb = perry_ui::js::string(&url);
             let closure_ptr = unsafe { js_nanbox_get_pointer(on_should) } as *const u8;
             let result_cell = Cell::new(f64::from_bits(0x7FFC_0000_0000_0001));
             if !closure_ptr.is_null() {
@@ -515,7 +503,7 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
                     .unwrap_or(0.0)
             });
             if on_loaded != 0.0 {
-                let url_nb = nanbox_str(&url);
+                let url_nb = perry_ui::js::string(&url);
                 let closure_ptr = unsafe { js_nanbox_get_pointer(on_loaded) } as *const u8;
                 if !closure_ptr.is_null() {
                     catch_panic(
@@ -536,7 +524,7 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
             let on_error = WEBVIEW_STATES
                 .with(|s| s.borrow().get(&handle).map(|st| st.on_error).unwrap_or(0.0));
             if on_error != 0.0 {
-                let msg_nb = nanbox_str(&format!("WebView2 error status {}", status));
+                let msg_nb = perry_ui::js::string(&format!("WebView2 error status {}", status));
                 let closure_ptr = unsafe { js_nanbox_get_pointer(on_error) } as *const u8;
                 if !closure_ptr.is_null() {
                     catch_panic(
@@ -761,7 +749,7 @@ pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
                         raw
                     }
                 };
-                let nb = nanbox_str(&s);
+                let nb = perry_ui::js::string(&s);
                 let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
                 if !closure_ptr.is_null() {
                     catch_panic(
@@ -839,35 +827,14 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
     }
 }
 
-pub fn set_allowed_domains(handle: i64, domains_arr_handle: i64) {
-    unsafe extern "C" {
-        fn js_array_get_length(arr: i64) -> i64;
-        fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
-        fn js_get_string_pointer_unified(value: f64) -> *const u8;
-    }
-    let mut domains = Vec::new();
-    unsafe {
-        let len = js_array_get_length(domains_arr_handle);
-        for i in 0..len {
-            let elem = js_array_get_element_f64(domains_arr_handle, i);
-            let str_ptr = js_get_string_pointer_unified(elem);
-            if !str_ptr.is_null() {
-                domains.push(unsafe { str_from_header(str_ptr) }.to_string());
-            }
+/// Replace the hosts the page may visit with a JS array of strings.
+pub fn set_allowed_domains(handle: i64, domains: i64) {
+    let domains = perry_ui::js::read_strings(domains);
+    WEBVIEW_STATES.with(|states| {
+        if let Some(state) = states.borrow_mut().get_mut(&handle) {
+            state.allowed_domains = domains;
         }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow_mut().get_mut(&handle) {
-                st.allowed_domains = domains;
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, domains);
-    }
+    });
 }
 
 pub fn set_ephemeral(_handle: i64, _ephemeral: i64) {

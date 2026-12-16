@@ -6,7 +6,6 @@
 //! "unknown"`. Until the monitor delivers its first path, right after `start`,
 //! the status is `(false, "unknown")`.
 
-use crate::ffi::js_string_from_bytes;
 use block2::RcBlock;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,7 +17,6 @@ unsafe extern "C" {
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
 }
 
 unsafe extern "C" {
@@ -80,12 +78,6 @@ pub(crate) fn scan_network_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) 
 }
 static NEXT_LISTENER_ID: AtomicI64 = AtomicI64::new(1);
 
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
-
 fn bool_to_jsvalue(b: bool) -> f64 {
     f64::from_bits(if b { TAG_TRUE } else { TAG_FALSE })
 }
@@ -98,7 +90,7 @@ unsafe fn invoke_callback(closure_f64: f64, status: Status) {
         return;
     }
     let connected = bool_to_jsvalue(status.connected);
-    let kind = nanbox_str(status.kind);
+    let kind = perry_ui::js::string(status.kind);
     js_closure_call2(ptr, perry_ffi::JsThis::UNDEFINED, connected, kind);
 }
 

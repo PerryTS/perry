@@ -39,8 +39,6 @@ unsafe extern "C" {
 }
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
 const NSBG_RESULT_FINISHED: i64 = 1;
 const QOS_BACKGROUND: i64 = 9;
@@ -68,17 +66,6 @@ pub(crate) fn scan_macos_background_gc_roots(visitor: &mut perry_ffi::GcRootVisi
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-fn boolean_truthy(v: f64) -> bool {
-    let bits = v.to_bits();
-    if bits == TAG_TRUE {
-        return true;
-    }
-    if bits == TAG_FALSE || bits == TAG_UNDEFINED {
-        return false;
-    }
-    v != 0.0 && !v.is_nan()
-}
 
 unsafe fn invoke_handler(handler: f64) {
     if handler.to_bits() == TAG_UNDEFINED {
@@ -114,7 +101,7 @@ pub fn schedule(
         return;
     }
     let kind = unsafe { str_from_header(kind_ptr) };
-    let req_net = boolean_truthy(requires_network);
+    let req_net = perry_ui::js::truthy(requires_network);
 
     // Compute interval (seconds) from earliestStartMs.
     let now_ms = std::time::SystemTime::now()

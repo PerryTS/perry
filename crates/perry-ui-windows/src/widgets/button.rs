@@ -1,5 +1,6 @@
 //! Button widget — Win32 BUTTON control (BS_PUSHBUTTON)
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -23,11 +24,6 @@ unsafe extern "C" {
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[derive(Clone)]
 struct ButtonContent {

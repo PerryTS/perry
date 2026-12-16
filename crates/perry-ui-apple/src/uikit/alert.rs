@@ -6,9 +6,6 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
 
 unsafe extern "C" {
-    fn js_array_get_length(arr: i64) -> i64;
-    fn js_array_get_element(arr: i64, index: i64) -> f64;
-    fn js_get_string_pointer_unified(val: f64) -> i64;
     static _dispatch_main_q: std::ffi::c_void;
     fn dispatch_async_f(
         queue: *const std::ffi::c_void,
@@ -98,18 +95,7 @@ pub fn show(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback
     let message = unsafe { str_from_header(message_ptr) }.to_string();
 
     // Collect labels up-front so the dispatch closure owns them.
-    let mut labels: Vec<String> = Vec::new();
-    if arr_ptr != 0 {
-        let len = unsafe { js_array_get_length(arr_ptr) };
-        for i in 0..len {
-            let elem = unsafe { js_array_get_element(arr_ptr, i) };
-            let str_ptr = unsafe { js_get_string_pointer_unified(elem) } as *const u8;
-            labels.push(unsafe { str_from_header(str_ptr) }.to_string());
-        }
-    }
-    if labels.is_empty() {
-        labels.push("OK".to_string());
-    }
+    let labels = perry_ui::dialog::button_labels(arr_ptr);
 
     // Dispatch presentation onto the main queue. The runtime call site
     // may not already be on the main thread, and UIAlertController must

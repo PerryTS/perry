@@ -14,6 +14,7 @@
 //! dispatch row in `perry-dispatch/src/ui_table/part_a.rs`).
 
 #[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 #[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -24,33 +25,13 @@ use super::{alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-/// Banner dimensions in logical pixels for each size key the d.ts exposes.
-/// Values match Google Mobile Ads' standard `AdSize` constants (and the
-/// macOS placeholder) so the reserved slot lines up with the real
-/// iOS/Android banner.
-fn banner_size(size_key: &str) -> (f64, f64) {
-    match size_key {
-        "large-banner" => (320.0, 100.0),
-        "medium-rectangle" => (300.0, 250.0),
-        "full-banner" => (468.0, 60.0),
-        "leaderboard" => (728.0, 90.0),
-        // "banner" / "adaptive" / empty / unknown → standard 320×50.
-        _ => (320.0, 50.0),
-    }
-}
-
 /// Create the banner placeholder sized per `size_ptr`. Returns the widget
 /// handle. The slot dimensions are pinned via fixed width/height so the
 /// stack layout reserves them exactly (matching the macOS NSView frame).
 pub fn create(unit_id_ptr: *const u8, size_ptr: *const u8) -> i64 {
     let _unit_id = unsafe { str_from_header(unit_id_ptr) };
     let size_key = unsafe { str_from_header(size_ptr) };
-    let (w, h) = banner_size(&size_key);
+    let (w, h) = perry_ui::ad_banner::size(&size_key);
     let scale = crate::app::get_dpi_scale();
     let w = (w * scale).round() as i32;
     let h = (h * scale).round() as i32;

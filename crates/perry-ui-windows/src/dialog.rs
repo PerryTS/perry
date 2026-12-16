@@ -5,17 +5,10 @@ unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_array_get_length(arr: i64) -> i64;
-    fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
-    fn js_get_string_pointer_unified(value: f64) -> *const u8;
 }
 
+use crate::wide::to_wide;
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 /// Open a save file dialog. Calls callback with selected path or undefined.
 pub fn save_file_dialog(callback: f64, default_name_ptr: *const u8, _allowed_types_ptr: *const u8) {
@@ -105,7 +98,9 @@ pub fn alert_simple(title_ptr: *const u8, message_ptr: *const u8) {
 pub fn alert(title_ptr: *const u8, message_ptr: *const u8, buttons_ptr: *const u8, callback: f64) {
     let title = unsafe { str_from_header(title_ptr) };
     let message = unsafe { str_from_header(message_ptr) };
-    let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
+    // The message box runs the event loop, and with it the program.
+    let roots = perry_ffi::TransientRootScope::enter();
+    let callback = roots.root_nanbox(callback);
 
     #[cfg(target_os = "windows")]
     {
@@ -116,7 +111,7 @@ pub fn alert(title_ptr: *const u8, message_ptr: *const u8, buttons_ptr: *const u
         let message_wide = to_wide(&message);
 
         // Parse button labels
-        let button_labels = parse_button_labels(buttons_ptr);
+        let button_labels = perry_ui::dialog::button_labels(buttons_ptr as i64);
         let button_count = button_labels.len();
 
         // For simple cases, use MessageBoxW
@@ -137,43 +132,12 @@ pub fn alert(title_ptr: *const u8, message_ptr: *const u8, buttons_ptr: *const u
 
             let index = match result {
                 IDOK => 0.0,
-                IDCANCEL => {
-                    if button_count >= 2 {
-                        1.0
-                    } else {
-                        0.0
-                    }
-                }
+                IDCANCEL => button_count.saturating_sub(1).min(2) as f64,
                 IDYES => 0.0,
                 IDNO => 1.0,
                 _ => 0.0,
             };
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, index);
+            perry_ui::js::call(callback.get(), || index);
         }
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (title, message, buttons_ptr);
-        unsafe {
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, 0.0);
-        }
-    }
-}
-
-fn parse_button_labels(ptr: *const u8) -> Vec<String> {
-    if ptr.is_null() {
-        return vec!["OK".to_string()];
-    }
-    let arr = ptr as i64;
-    let len = unsafe { js_array_get_length(arr) };
-    let mut labels = Vec::new();
-    for i in 0..len {
-        let elem = unsafe { js_array_get_element_f64(arr, i) };
-        let str_ptr = unsafe { js_get_string_pointer_unified(elem) };
-        if !str_ptr.is_null() {
-            labels.push(unsafe { str_from_header(str_ptr) }.to_string());
-        }
-    }
-    labels
 }

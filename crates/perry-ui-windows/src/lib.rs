@@ -159,6 +159,7 @@ pub mod system;
 pub mod theme;
 pub mod toolbar;
 pub mod tray;
+mod wide;
 pub mod widgets;
 pub mod window;
 

@@ -10,6 +10,7 @@
 //! message into `handle_callback_message`, which dispatches left-click → JS
 //! callback, right-click → `TrackPopupMenu` on the attached menu's `HMENU`.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 
 #[cfg(target_os = "windows")]
@@ -82,11 +83,6 @@ pub(crate) fn scan_windows_tray_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<
             visitor.visit_raw_const_ptr_slot(&mut tray.callback_ptr);
         }
     });
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Load an icon from a file path. Empty path → fall back to `IDI_APPLICATION`.

@@ -41,6 +41,7 @@ pub mod vstack;
 pub mod webview;
 pub mod zstack;
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -212,9 +213,6 @@ pub fn get_bg_color(handle: i64) -> Option<u32> {
 /// Get (or lazily create) the hidden parking window for orphan child widgets.
 #[cfg(target_os = "windows")]
 pub fn get_parking_hwnd() -> HWND {
-    fn to_wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
     // `App({ body: Widget() })` constructs the body before app_create runs.
     // Select DPI awareness before this first hidden HWND locks the process
     // into DPI-unaware virtualization (#5884).
@@ -1111,11 +1109,6 @@ pub fn handle_scroll(_wparam: usize, _lparam: isize) {}
 // Property setters (new in parity update)
 // =============================================================================
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 /// Set the enabled/disabled state of a widget.
 pub fn set_enabled(handle: i64, enabled: bool) {
     #[cfg(target_os = "windows")]
@@ -1978,10 +1971,7 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 pub fn set_hwnd_bg_color(hwnd: HWND, color: u32) {
     unsafe {
         // Store color+1 so we can distinguish "not set" (0) from black (0x000000).
-        let prop_name: Vec<u16> = "PerryBgColor"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let prop_name: Vec<u16> = to_wide("PerryBgColor");
         SetPropW(
             hwnd,
             windows::core::PCWSTR(prop_name.as_ptr()),
@@ -1994,10 +1984,7 @@ pub fn set_hwnd_bg_color(hwnd: HWND, color: u32) {
 #[cfg(target_os = "windows")]
 pub fn get_hwnd_bg_color(hwnd: HWND) -> Option<u32> {
     unsafe {
-        let prop_name: Vec<u16> = "PerryBgColor"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let prop_name: Vec<u16> = to_wide("PerryBgColor");
         let val = GetPropW(hwnd, windows::core::PCWSTR(prop_name.as_ptr()));
         if val.is_invalid() || val.0.is_null() {
             None
@@ -2127,14 +2114,8 @@ pub fn set_background_gradient(
             // Also store gradient colors as HWND properties so paint handlers can
             // detect gradient presence without the Mutex if needed
             unsafe {
-                let prop_c1: Vec<u16> = "PerryGradC1"
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
-                let prop_c2: Vec<u16> = "PerryGradC2"
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
+                let prop_c1: Vec<u16> = to_wide("PerryGradC1");
+                let prop_c2: Vec<u16> = to_wide("PerryGradC2");
                 SetPropW(
                     hwnd,
                     windows::core::PCWSTR(prop_c1.as_ptr()),
