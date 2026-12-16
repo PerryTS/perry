@@ -259,15 +259,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
     // PLAYERS thread_local stays consistent with where create_player
     // stored entries. Internally throttled to ~10 Hz.
     crate::media_playback::pump_tick();
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_pump();
-        }
-        unsafe {
-            perry_geisterhand_pump();
-        }
-    }
+    perry_ui::geisterhand::pump();
 }
 
 /// Run the app event loop.
@@ -307,28 +299,7 @@ pub fn app_run(_app_handle: i64) {
     // timers registered by the perry-native thread.
     start_timer_pump();
 
-    // Register UI function pointers for geisterhand dispatch
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
-            fn perry_geisterhand_register_screenshot_capture(
-                f: extern "C" fn(*mut usize) -> *mut u8,
-            );
-            fn perry_geisterhand_register_textfield_set_string(f: extern "C" fn(i64, i64));
-            fn perry_geisterhand_register_apply_style(
-                f: extern "C" fn(i64, u32, f64, f64, f64, f64),
-            );
-        }
-        unsafe {
-            perry_geisterhand_register_state_set(crate::state::perry_ui_state_set);
-            perry_geisterhand_register_screenshot_capture(
-                crate::screenshot::perry_ui_screenshot_capture,
-            );
-            perry_geisterhand_register_textfield_set_string(crate::perry_ui_textfield_set_string);
-            perry_geisterhand_register_apply_style(crate::geisterhand_style::apply_style);
-        }
-    }
+    perry_ui::geisterhand::install(None);
 
     // On Android we must NOT block — the Activity lifecycle IS the event loop.
 }

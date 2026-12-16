@@ -4,6 +4,7 @@ use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::{NSButton, NSFont, NSFontManager, NSView};
 use objc2_foundation::{MainThreadMarker, NSObject, NSRange, NSString};
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -99,13 +100,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
         let view: Retained<NSView> = Retained::cast_unchecked(button);
         let handle = super::register_widget(view);
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);
-        }
+        geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);
         handle
     }
 }

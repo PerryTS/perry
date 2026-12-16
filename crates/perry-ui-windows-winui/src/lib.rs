@@ -26,9 +26,6 @@ pub use perry_ui_windows::{
     toolbar, tray, unsupported, window,
 };
 
-#[cfg(feature = "geisterhand")]
-pub use perry_ui_windows::geisterhand_style;
-
 // Compile the proven ABI wrappers against this crate's `app`, `state`, and
 // `widgets` modules. `perry-ui-windows` disables its own `ffi-exports` feature
 // in this dependency graph, so these are the archive's only unmangled exports.

@@ -82,11 +82,7 @@ define_class!(
                     // No JS frame is on the stack here, so this is a precise-root
                     // safepoint: 2 ms a tick pays the collector's debt in slices.
                     js_gc_step_us(2_000, std::ptr::null_mut());
-                    #[cfg(feature = "geisterhand")]
-                    {
-                        unsafe extern "C" { fn perry_geisterhand_pump(); }
-                        perry_geisterhand_pump();
-                    }
+                    perry_ui::geisterhand::pump();
                 }
                 #[cfg(target_os = "ios")]
                 super::root_health::check();

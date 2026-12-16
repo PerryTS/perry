@@ -24,6 +24,10 @@ pub fn truthy(value: f64) -> bool {
     unsafe { js_is_truthy(value) != 0 }
 }
 
+pub fn boolean(value: bool) -> f64 {
+    number(JsValue::from_bool(value))
+}
+
 pub fn string(text: &str) -> f64 {
     number(JsValue::from_string_ptr(alloc_string(text).as_raw()))
 }

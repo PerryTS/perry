@@ -131,21 +131,7 @@ pub fn add_item(menu_handle: i64, title_ptr: *const u8, callback: f64) {
         cb.borrow_mut().push((id, callback_ptr));
     });
 
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
-            );
-        }
-        unsafe {
-            perry_geisterhand_register(menu_handle, 5, 0, callback, title_ptr);
-        }
-    }
+    perry_ui::geisterhand::register_menu_item(menu_handle, callback, title_ptr, "");
 }
 
 /// Add an item to a menu with title, callback, and keyboard shortcut.
@@ -194,21 +180,7 @@ pub fn add_item_with_shortcut(
         cb.borrow_mut().push((id, callback_ptr));
     });
 
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
-            );
-        }
-        unsafe {
-            perry_geisterhand_register(menu_handle, 5, 0, callback, title_ptr);
-        }
-    }
+    perry_ui::geisterhand::register_menu_item(menu_handle, callback, title_ptr, &shortcut);
 }
 
 /// Add a separator to a menu.

@@ -338,9 +338,7 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
     }
 }
 
-/// Set both x and y scroll offsets. Used by geisterhand for programmatic scrolling.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scroll_set_offset(scroll_handle: i64, x: f64, y: f64) {
+pub fn scroll_to(scroll_handle: i64, x: f64, y: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
             let sv: &NSScrollView = &*(Retained::as_ptr(&scroll_view) as *const NSScrollView);

@@ -43,8 +43,6 @@ unsafe extern "C" {
 }
 
 const POINTER_TYPE_MOUSE: u32 = 0;
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 const SUBCLASS_ID: usize = 0xAFA_1868;
 
 thread_local! {
@@ -300,11 +298,10 @@ fn fire_hover(handle: i64, is_hovering: bool) {
         if closure_ptr == 0 {
             return;
         }
-        let bits = if is_hovering { TAG_TRUE } else { TAG_FALSE };
         js_closure_call1(
             closure_ptr as *const u8,
             perry_ffi::JsThis::UNDEFINED,
-            f64::from_bits(bits),
+            perry_ui::js::boolean(is_hovering),
         );
     }
 }

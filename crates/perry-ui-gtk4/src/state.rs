@@ -16,7 +16,7 @@ static OPS: NativeOps = NativeOps {
     set_textfield_text: |h, text| {
         if let Some(widget) = widgets::get_widget(h) {
             if let Some(entry) = widget.downcast_ref::<gtk4::Entry>() {
-                entry.set_text(text);
+                widgets::input::quietly(|| entry.set_text(text));
             }
         }
     },

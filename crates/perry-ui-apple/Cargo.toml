@@ -13,7 +13,7 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-geisterhand = []
+geisterhand = ["perry-ui/geisterhand"]
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 perry-ffi.workspace = true

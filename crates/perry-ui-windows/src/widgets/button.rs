@@ -1,6 +1,7 @@
 //! Button widget — Win32 BUTTON control (BS_PUSHBUTTON)
 
 use crate::wide::to_wide;
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -117,15 +118,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
                     .borrow_mut()
                     .insert(handle, ButtonContent::new(&label));
             });
-            #[cfg(feature = "geisterhand")]
-            {
-                unsafe extern "C" {
-                    fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-                }
-                unsafe {
-                    perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);
-                }
-            }
+            geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);
             handle
         }
     }
@@ -142,15 +135,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
                 .borrow_mut()
                 .insert(handle, ButtonContent::new(label));
         });
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);
-            }
-        }
+        geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);
         handle
     }
 }

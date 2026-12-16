@@ -23,12 +23,6 @@ fn scan_gtk4_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     crate::widgets::button::scan_gtk4_button_gc_roots(visitor);
     crate::widgets::image_gallery::scan_gtk4_image_gallery_gc_roots(visitor);
     crate::widgets::lazyvstack::scan_gtk4_lazyvstack_gc_roots(visitor);
-    crate::widgets::picker::scan_gtk4_picker_gc_roots(visitor);
     crate::widgets::scrollview::scan_gtk4_scrollview_gc_roots(visitor);
-    crate::widgets::securefield::scan_gtk4_securefield_gc_roots(visitor);
-    crate::widgets::slider::scan_gtk4_slider_gc_roots(visitor);
-    crate::widgets::textarea::scan_gtk4_textarea_gc_roots(visitor);
-    crate::widgets::textfield::scan_gtk4_textfield_gc_roots(visitor);
-    crate::widgets::toggle::scan_gtk4_toggle_gc_roots(visitor);
     crate::widgets::webview::scan_gtk4_webview_gc_roots(visitor);
 }

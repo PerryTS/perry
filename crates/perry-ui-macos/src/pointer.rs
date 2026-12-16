@@ -38,8 +38,6 @@ const POINTER_TYPE_MOUSE: u32 = 0;
 
 /// Boolean NaN-box payloads — perry-runtime/value/tags.rs holds these
 /// crate-internal, so we mirror the bit patterns here for hover dispatch.
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
 // ---------------------------------------------------------------------------
 // NSEventType values we care about. From Apple's NSEvent.h.
@@ -339,11 +337,10 @@ unsafe fn dispatch_hover_transitions(event_window: *mut AnyObject, win_loc: CGPo
         if closure_ptr == 0 {
             continue;
         }
-        let bool_bits = if inside { TAG_TRUE } else { TAG_FALSE };
         js_closure_call1(
             closure_ptr as *const u8,
             perry_ffi::JsThis::UNDEFINED,
-            f64::from_bits(bool_bits),
+            perry_ui::js::boolean(inside),
         );
     }
 }

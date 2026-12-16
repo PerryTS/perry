@@ -736,44 +736,11 @@ pub fn app_run(app_handle: i64) {
             });
         }
 
-        // Register UI function pointers for geisterhand dispatch
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
-                fn perry_geisterhand_register_screenshot_capture(
-                    f: extern "C" fn(*mut usize) -> *mut u8,
-                );
-                fn perry_geisterhand_register_textfield_set_string(f: extern "C" fn(i64, i64));
-                fn perry_geisterhand_register_scroll_set(f: extern "C" fn(i64, f64, f64));
-                fn perry_geisterhand_register_read_value(
-                    f: extern "C" fn(i64, *mut usize) -> *mut u8,
-                );
-                fn perry_geisterhand_register_query_tree(f: extern "C" fn(*mut usize) -> *mut u8);
-                fn perry_geisterhand_register_apply_style(
-                    f: extern "C" fn(i64, u32, f64, f64, f64, f64),
-                );
-            }
-            extern "C" fn textfield_set_string(handle: i64, text_ptr: i64) {
-                crate::widgets::textfield::set_string_value(handle, text_ptr as *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register_state_set(crate::state::perry_ui_state_set);
-                perry_geisterhand_register_screenshot_capture(
-                    crate::screenshot::perry_ui_screenshot_capture,
-                );
-                perry_geisterhand_register_textfield_set_string(textfield_set_string);
-                // Assertion-side hooks (query/read/scroll) — macOS has had
-                // these since the geisterhand harness landed; without them
-                // Windows UI state was write-only from a test's viewpoint.
-                perry_geisterhand_register_scroll_set(
-                    crate::widgets::scrollview::perry_ui_scroll_set_offset,
-                );
-                perry_geisterhand_register_read_value(crate::widgets::perry_ui_read_widget_value);
-                perry_geisterhand_register_query_tree(crate::widgets::perry_ui_query_widget_tree);
-                perry_geisterhand_register_apply_style(crate::geisterhand_style::apply_style);
-            }
-        }
+        perry_ui::geisterhand::install(Some(perry_ui::geisterhand::Reader {
+            scroll_to: |handle, _x, y| crate::widgets::scrollview::set_offset(handle, y),
+            value: crate::widgets::read_value,
+            frames: crate::widgets::frames,
+        }));
 
         let main_hwnd = APPS.with(|apps| {
             let apps = apps.borrow();
@@ -856,13 +823,7 @@ pub fn app_run(app_handle: i64) {
                     // perry/media (#351) — UI-thread state poll for active
                     // MediaPlayer instances. Internally throttled to ~10 Hz.
                     crate::media_playback::pump_tick();
-                    #[cfg(feature = "geisterhand")]
-                    {
-                        unsafe extern "C" {
-                            fn perry_geisterhand_pump();
-                        }
-                        perry_geisterhand_pump();
-                    }
+                    perry_ui::geisterhand::pump();
                 }
             }
 

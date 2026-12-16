@@ -5,6 +5,7 @@ use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{UIScrollView, UIView};
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -81,22 +82,18 @@ pub fn create() -> i64 {
         let view: Retained<UIView> = Retained::cast_unchecked(scroll);
         let handle = super::register_widget(view);
         install_scroll_delegate(handle);
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 8, 0, 0.0, std::ptr::null());
-            }
-        }
+        geisterhand::register(
+            handle,
+            Widget::ScrollView,
+            Event::Click,
+            0.0,
+            std::ptr::null(),
+        );
         handle
     }
 }
 
-/// Set both x and y scroll offsets. Used by geisterhand for programmatic scrolling.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scroll_set_offset(scroll_handle: i64, x: f64, y: f64) {
+pub fn scroll_to(scroll_handle: i64, x: f64, y: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
             use objc2_core_foundation::CGPoint;

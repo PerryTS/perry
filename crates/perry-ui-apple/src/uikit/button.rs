@@ -4,6 +4,7 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSObject, NSString};
 use objc2_ui_kit::{UIButton, UIView};
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -130,15 +131,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
         let view: Retained<UIView> = Retained::cast_unchecked(button);
         let handle = super::register_widget(view);
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);
-            }
-        }
+        geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);
         handle
     }
 }
@@ -418,14 +411,12 @@ pub fn set_on_tap(handle: i64, callback: f64) {
         // and any other VStack/HStack/Text that uses widgetSetOnClick.
         // Widget-type 9 = "clickable region", callback_kind 0 = CB_ON_CLICK
         // so POST /click/<handle> dispatches this callback.
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 9, 0, callback, std::ptr::null());
-            }
-        }
+        geisterhand::register(
+            handle,
+            Widget::Button,
+            Event::Click,
+            callback,
+            std::ptr::null(),
+        );
     }
 }

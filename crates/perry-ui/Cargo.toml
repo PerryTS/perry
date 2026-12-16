@@ -10,6 +10,10 @@ workspace = true
 [lib]
 crate-type = ["rlib"]
 
+[features]
+# The backend links against the Geisterhand registry of the runtime.
+geisterhand = []
+
 [dependencies]
 libc.workspace = true
 perry-base64.workspace = true

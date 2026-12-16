@@ -1,6 +1,7 @@
 //! TextField widget — Win32 EDIT control (ES_AUTOHSCROLL)
 
 use crate::wide::to_wide;
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -109,16 +110,19 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
             TEXTFIELD_CALLBACKS.with(|cb| {
                 cb.borrow_mut().insert(handle, callback_ptr);
             });
+            geisterhand::register(
+                handle,
+                Widget::TextField,
+                Event::Change,
+                on_change,
+                placeholder_ptr,
+            );
             #[cfg(feature = "geisterhand")]
             {
                 unsafe extern "C" {
-                    fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
                     fn perry_geisterhand_store_hwnd(handle: i64, hwnd: usize);
                 }
-                unsafe {
-                    perry_geisterhand_register(handle, 1, 1, on_change, placeholder_ptr);
-                    perry_geisterhand_store_hwnd(handle, hwnd.0 as usize);
-                }
+                unsafe { perry_geisterhand_store_hwnd(handle, hwnd.0 as usize) };
             }
             handle
         }
@@ -131,15 +135,13 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         TEXTFIELD_CALLBACKS.with(|cb| {
             cb.borrow_mut().insert(handle, callback_ptr);
         });
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 1, 1, on_change, placeholder_ptr);
-            }
-        }
+        geisterhand::register(
+            handle,
+            Widget::TextField,
+            Event::Change,
+            on_change,
+            placeholder_ptr,
+        );
         handle
     }
 }
@@ -360,9 +362,14 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 }
 
 /// Not implemented: only Geisterhand can run it.
-pub fn set_on_submit(_handle: i64, _callback: f64) {
-    #[cfg(feature = "geisterhand")]
-    super::register_for_tests(_handle, 1, 2, _callback);
+pub fn set_on_submit(handle: i64, callback: f64) {
+    geisterhand::register(
+        handle,
+        Widget::TextField,
+        Event::Submit,
+        callback,
+        std::ptr::null(),
+    );
 }
 
 /// Get the current text from a TextField. Returns a perry string pointer (i64).
