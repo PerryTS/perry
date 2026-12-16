@@ -1079,6 +1079,37 @@ impl Model {
             .collect()
     }
 
+    /// The property node of the host array of strings namespace `ns`
+    /// declares under `key` (a `strings` row: `node:tls` `rootCertificates`
+    /// = ref("node:tls.rootCertificates"), `elements = string`): it holds
+    /// the one array the runtime makes, its elements strings. One per
+    /// declaration, shared by every namespace object referencing it
+    /// (`node:tls`, its `default`). `None`: no such row.
+    pub(crate) fn namespace_string_array(&mut self, ns: BuiltinNs, key: &str) -> Option<NodeId> {
+        let display = self.declarations.namespace(ns, self).and_then(|s| {
+            self.declarations
+                .shape(s)
+                .properties
+                .iter()
+                .find(|p| p.key == key)
+                .and_then(|p| p.strings)
+        })?;
+        if let Some(&(_, n, _)) = self.ns_string_arrays.iter().find(|a| a.0 == display) {
+            return Some(n);
+        }
+        let t = self.host_string_array(display);
+        let n = self.node_l(display);
+        self.add_tok(n, t);
+        self.ns_string_arrays.push((display, n, t));
+        // Made after the namespace escaped: unknown code holding it may
+        // have written the array already (`Model::escape`, the Builtin arm).
+        let nt = self.tok(TokKind::Builtin(ns));
+        if let Some(&reason) = self.escaped.get(&nt) {
+            self.escape(t, reason);
+        }
+        Some(n)
+    }
+
     pub(super) fn host_string_array(&mut self, display: &str) -> Tok {
         self.host_strings(display, "arraybox")
     }

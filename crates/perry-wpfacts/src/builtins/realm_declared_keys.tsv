@@ -13504,7 +13504,10 @@ proto	Object.prototype	toString
 proto	Object.prototype	valueOf
 record	node:process	env	process.env
 record	process	env	process.env
+strings	node:module	globalPaths	node:module.globalPaths
 strings	node:process	argv	process.argv
 strings	node:process	execArgv	process.execArgv
+strings	node:tls	rootCertificates	node:tls.rootCertificates
+strings	node:tls.default	rootCertificates	node:tls.rootCertificates
 strings	process	argv	process.argv
 strings	process	execArgv	process.execArgv

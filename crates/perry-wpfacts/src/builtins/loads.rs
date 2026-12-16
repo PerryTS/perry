@@ -2169,6 +2169,20 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
                 super::effects::getter_load(m, e, t, a, dst);
             }
+            // A key the realm declares as a host array of strings held by
+            // reference (`tls.rootCertificates`): the one array the runtime
+            // made, or what the program stored there.
+            Some(n)
+                if !m.unit_mode
+                    && m.namespace_string_array(BuiltinNs::Module(module), n).is_some() =>
+            {
+                let Key::Named(a) = key else { unreachable!() };
+                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    return opaque_member(m, dst);
+                }
+                let arr = m.namespace_string_array(BuiltinNs::Module(module), n).expect("guarded");
+                m.edge(arr, dst);
+            }
             _ if hostval_load(m, t, module, key, name.as_deref(), dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: as `require` above, for the module's namespace

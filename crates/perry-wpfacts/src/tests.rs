@@ -1777,6 +1777,7 @@ mod ek;
 mod ek_rest;
 mod field_read_calls;
 mod gen_next;
+mod async_step_done;
 mod gen_proto_lock;
 mod gen_proto_members;
 mod generator_results;

@@ -3949,6 +3949,11 @@ pub struct Model {
     /// an "arraybox" / "stringrecord", or what the program stores there) and
     /// that object.
     pub process_arrays: Vec<(Atom, NodeId, Tok)>,
+    /// The host arrays of strings a node module namespace declares by
+    /// reference (`strings` rows: `tls.rootCertificates`,
+    /// `module.globalPaths`): per declaration, its property node and the
+    /// one array the runtime makes (`Model::namespace_string_array`).
+    pub ns_string_arrays: Vec<(&'static str, NodeId, Tok)>,
     /// Fields of the global object under program-owned keys.
     pub global_fields: Vec<(Atom, NodeId)>,
     /// GLOBS1: the computed reads of the global object under a known key
