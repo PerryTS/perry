@@ -100,7 +100,8 @@ fn present_overlay(widget_handle: i64) {
     };
 
     unsafe {
-        let Some(key_window) = super::window::key_window() else {
+        // It is not the key window for a moment after a modal goes.
+        let Some(key_window) = host.window() else {
             return;
         };
 

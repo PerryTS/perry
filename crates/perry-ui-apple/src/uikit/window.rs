@@ -1,18 +1,26 @@
 //! The key window and what it presents.
 
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{msg_send, MainThreadMarker};
 use objc2_ui_kit::{
     UIApplication, UISceneActivationState, UIViewController, UIWindow, UIWindowScene,
 };
 
-/// The window that gets the keyboard, first of all from a scene that is in front.
+/// The window that gets the keyboard. On visionOS, where an app can have several scenes, each
+/// can have one: the window of the scene in use goes first, then one of a scene on the screen.
 pub fn key_window() -> Option<Retained<UIWindow>> {
     let app = UIApplication::sharedApplication(MainThreadMarker::new()?);
     let behind = |window: &Retained<UIWindow>| {
-        window.windowScene().map_or(true, |scene| {
+        let background = window.windowScene().map_or(true, |scene| {
             scene.activationState() != UISceneActivationState::ForegroundActive
-        })
+        });
+        // UIUserInterfaceActiveAppearanceActive = 1
+        let appearance: isize = unsafe {
+            let traits: Retained<AnyObject> = msg_send![&**window, traitCollection];
+            msg_send![&*traits, activeAppearance]
+        };
+        (background, appearance != 1)
     };
     app.connectedScenes()
         .iter()
