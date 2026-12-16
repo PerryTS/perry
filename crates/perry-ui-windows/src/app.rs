@@ -10,6 +10,7 @@ use perry_ui::frame::WindowState;
 use perry_ui::main_window::ActivationPolicy;
 use perry_ui::pump;
 use perry_ui::slots::Slots;
+use perry_ui::test_mode;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -538,11 +539,9 @@ pub fn app_run(app_handle: i64) {
         }
     }
 
-    // PERRY_UI_TEST_MODE: schedule a one-shot exit timer so CI can verify
-    // that the app launched without a human keeping it open.
-    if perry_ui::test_mode::is_test_mode() {
+    if let Some(delay) = test_mode::exit_delay() {
         if let Some(hwnd) = app_hwnd(app_handle) {
-            let delay = perry_ui::test_mode::exit_delay_ms();
+            let delay = delay.as_millis() as u32;
             unsafe { SetTimer(Some(hwnd), TEST_EXIT_TIMER_ID, delay, None) };
         }
     }
@@ -824,25 +823,12 @@ pub fn handle_timer(hwnd: HWND, timer_id: usize) {
         return;
     }
 
-    // PERRY_UI_TEST_MODE exit: capture screenshot (if configured), then exit.
     if timer_id == TEST_EXIT_TIMER_ID {
         unsafe {
             let _ = KillTimer(Some(hwnd), TEST_EXIT_TIMER_ID);
         }
-        if let Some(path) = perry_ui::test_mode::screenshot_path() {
-            let mut len: usize = 0;
-            let ptr = crate::screenshot::perry_ui_screenshot_capture(&mut len as *mut usize);
-            if !ptr.is_null() && len > 0 {
-                perry_ui::test_mode::write_screenshot_bytes(&path, ptr, len);
-                unsafe {
-                    libc::free(ptr as *mut libc::c_void);
-                }
-            }
-        }
-        use std::io::Write;
-        let _ = std::io::stdout().flush();
-        let _ = std::io::stderr().flush();
-        std::process::exit(0);
+        test_mode::save_screenshot(crate::screenshot::perry_ui_screenshot_capture);
+        test_mode::exit();
     }
 
     // Recurring timers (setInterval via Win32 SetTimer / perry_ui_app_set_timer)

@@ -2,6 +2,7 @@
 
 use crate::callbacks::action::every;
 use perry_ui::pump::{frames, turn, INTERVAL};
+use perry_ui::test_mode;
 
 pub(super) fn start() {
     every(INTERVAL.as_secs_f64(), || {
@@ -14,4 +15,10 @@ pub(super) fn start() {
         #[cfg(target_os = "ios")]
         super::root_health::check();
     });
+    if let Some(delay) = test_mode::exit_delay() {
+        every(delay.as_secs_f64(), || {
+            test_mode::save_screenshot(crate::uikit::screenshot::perry_ui_screenshot_capture);
+            test_mode::exit();
+        });
+    }
 }

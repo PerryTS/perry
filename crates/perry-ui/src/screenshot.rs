@@ -5,27 +5,31 @@ use perry_base64::{engine::general_purpose::STANDARD, Engine as _};
 /// A backend's `perry_ui_screenshot_capture`: a PNG from `malloc` and its length, or null.
 pub type Capture = extern "C" fn(*mut usize) -> *mut u8;
 
-/// The PNG in base64, as a string of the program. Empty when there is no picture.
-pub fn base64(capture: Capture) -> i64 {
+pub(crate) fn png(capture: Capture) -> Option<Vec<u8>> {
     let mut len = 0;
     let png = capture(&mut len);
     if png.is_null() {
-        return crate::js::raw_string("");
+        return None;
     }
-    let encoded = STANDARD.encode(unsafe { std::slice::from_raw_parts(png, len) });
+    let copy = unsafe { std::slice::from_raw_parts(png, len) }.to_vec();
     unsafe { libc::free(png.cast()) };
-    crate::js::raw_string(&encoded)
+    Some(copy)
+}
+
+/// The PNG in base64, as a string of the program. Empty when there is no picture.
+pub fn base64(capture: Capture) -> i64 {
+    crate::js::raw_string(&STANDARD.encode(png(capture).unwrap_or_default()))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    extern "C" fn no_window(_: *mut usize) -> *mut u8 {
+    pub(crate) extern "C" fn no_window(_: *mut usize) -> *mut u8 {
         std::ptr::null_mut()
     }
 
-    extern "C" fn picture(len: *mut usize) -> *mut u8 {
+    pub(crate) extern "C" fn picture(len: *mut usize) -> *mut u8 {
         unsafe {
             *len = 3;
             let png = libc::malloc(3).cast::<u8>();
