@@ -1141,6 +1141,7 @@ impl<'a> Gen<'a> {
                 iterout: FxHashMap::default(),
                 stepyield: FxHashMap::default(),
             });
+            self.register_shared_captures(mi);
             for f in self.functions_of(mi as usize) {
                 let kind = Some(perry_hir::fn_proto::FnProtoKind::of_function(
                     self.modules[mi as usize].1,

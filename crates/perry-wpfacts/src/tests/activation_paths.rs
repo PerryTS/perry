@@ -471,3 +471,28 @@ console.log(live(), box.f());
         "hit inactive through a live closure's store"
     );
 }
+
+#[test]
+fn a_specialized_creator_feeds_the_shared_executor_without_running_the_generic() {
+    let src = r#"
+function hit() { console.log("called"); }
+function wrap<T>(p: Promise<T>): Promise<T> {
+  return new Promise<T>(resolve => {
+    p.then(value => { hit(); resolve(value); });
+  });
+}
+wrap<boolean>(Promise.resolve(true));
+"#;
+    let module = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+    perry_hir::monomorphize_module(&mut hir);
+    let pf = crate::compute(&[("t.ts".into(), &hir)], &FactsConfig::default());
+    assert!(pf.body_reach.complete);
+    let active = |name: &str| {
+        let f = hir.functions.iter().find(|f| f.name == name).expect(name);
+        pf.body_reach.bodies.iter().any(|(_, id, _)| *id == f.id)
+    };
+    assert!(active("wrap$bool"));
+    assert!(!active("wrap"));
+    assert!(active("hit"));
+}
