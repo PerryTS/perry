@@ -218,7 +218,6 @@
     "crates/perry-ui-gtk4/src/widgets/scrollview.rs": 1,
     "crates/perry-ui-gtk4/src/widgets/securefield.rs": 2,
     "crates/perry-ui-gtk4/src/widgets/slider.rs": 2,
-    "crates/perry-ui-gtk4/src/widgets/text_registry.rs": 1,
     "crates/perry-ui-gtk4/src/widgets/textarea.rs": 2,
     "crates/perry-ui-gtk4/src/widgets/textfield.rs": 3,
     "crates/perry-ui-gtk4/src/widgets/toast.rs": 3,

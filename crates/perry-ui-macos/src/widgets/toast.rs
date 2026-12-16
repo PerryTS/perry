@@ -5,17 +5,6 @@
 //! corners and translucent dark background. Multiple toasts queued in
 //! quick succession render back-to-back rather than overwriting each other.
 //!
-//! ## Wiring
-//!
-//! `app::register_cross_platform_text_handlers` calls
-//! `js_register_show_toast_handler` from the perry-runtime crate at app
-//! startup, passing `show_toast_handler` here as the registered fn
-//! pointer. When user TS code later calls `showToast("Saved!")`, the
-//! codegen emits a call to `perry_arkts_show_toast` (the cross-platform
-//! symbol defined in perry-runtime/src/ui_text_registry.rs); the runtime
-//! decodes the NaN-boxed string and forwards to this handler on the main
-//! thread.
-//!
 //! The handler enqueues into a per-process `TOAST_QUEUE` and, when no
 //! toast is currently animating, kicks off the next one. NSTimer drives
 //! the fade-in / hold / fade-out / cleanup steps — same scheduling

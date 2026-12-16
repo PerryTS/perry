@@ -618,11 +618,7 @@ pub fn app_set_body(app_handle: i64, root_handle: i64) {
 
 /// Run the app event loop (blocks until window closes).
 pub fn app_run(app_handle: i64) {
-    // Phase 2 v3.3: register cross-platform showToast / setText handlers so
-    // `perry_arkts_show_toast` and `perry_arkts_set_text` (defined in
-    // perry-runtime/src/ui_text_registry.rs) forward to our Win32
-    // borderless-popup toast presenter and SetWindowTextW text updater.
-    register_cross_platform_text_handlers();
+    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
 
     // Install pending keyboard shortcuts
     PENDING_SHORTCUTS.with(|pending| {
@@ -1853,48 +1849,4 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
 pub fn get_app_icon(_path_ptr: *const u8) -> i64 {
     // TODO: Full implementation with SHGetFileInfo + HICON -> bitmap conversion
     0
-}
-
-// ============================================================================
-// Phase 2 v3.3: cross-platform showToast / setText wiring.
-// ============================================================================
-
-unsafe extern "C" {
-    /// Defined in `perry-runtime/src/ui_text_registry.rs`. Stores the passed
-    /// handler in an AtomicPtr consulted by `perry_arkts_show_toast` on each
-    /// call. No-op when `ohos-napi` feature is active.
-    fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
-    fn js_register_set_text_handler(
-        f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),
-    );
-    fn js_register_text_id_handler(
-        f: extern "C" fn(widget_handle: i64, id_ptr: *const u8, id_len: usize),
-    );
-    /// Issue #535 Layer 2 — `js_state_set` calls this for every NavStack
-    /// route bound to the changed state's synth id. Defined in
-    /// `perry-runtime/src/ui_text_registry.rs`'s `NAVSTACK_REGISTRY` block.
-    fn js_register_widget_hidden_handler(f: extern "C" fn(widget_handle: i64, hidden: i32));
-    /// ForEach re-render handler (#610 / state binding Layer 2). Defined
-    /// in `perry-runtime/src/ui_text_registry.rs::FOREACH_REGISTRY`.
-    fn js_register_foreach_render_handler(
-        f: extern "C" fn(container_handle: i64, render_closure: f64, count: f64),
-    );
-    fn js_register_foreach_keyed_handler(
-        f: extern "C" fn(container_handle: i64, key_closure: f64, render_closure: f64, items: f64),
-    );
-}
-
-extern "C" fn navstack_set_widget_hidden(widget_handle: i64, hidden: i32) {
-    crate::widgets::set_hidden(widget_handle, hidden != 0);
-}
-
-fn register_cross_platform_text_handlers() {
-    unsafe {
-        js_register_show_toast_handler(crate::widgets::toast::show_toast_handler);
-        js_register_set_text_handler(crate::widgets::text_registry::set_text_handler);
-        js_register_text_id_handler(crate::widgets::text_registry::register_text_id_handler);
-        js_register_widget_hidden_handler(navstack_set_widget_hidden);
-        js_register_foreach_render_handler(crate::widgets::foreach_registry::render_handler);
-        js_register_foreach_keyed_handler(crate::widgets::foreach_registry::keyed_handler);
-    }
 }

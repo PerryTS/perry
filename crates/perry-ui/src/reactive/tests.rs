@@ -1062,3 +1062,20 @@ fn an_unbound_state_is_reached_through_the_runtime() {
     );
     assert_eq!(call("value", &[6.0]), 7.0);
 }
+
+#[test]
+fn set_text_reaches_the_text_with_that_id() {
+    setup(&PLAIN);
+    let id = || string_ptr("text_ids_total") as *const u8;
+    let value = || string_ptr("5") as *const u8;
+    unsafe {
+        set_text_by_id(id(), value());
+        assert!(take_log().is_empty(), "no text has the id yet");
+        name_text(901, id());
+        name_text(902, std::ptr::null());
+        set_text_by_id(id(), value());
+        set_text_by_id(id(), std::ptr::null());
+        set_text_by_id(std::ptr::null(), value());
+    }
+    assert_eq!(take_log(), ["text 901 5", "text 901 "]);
+}

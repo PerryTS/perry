@@ -6,16 +6,6 @@
 //! fades 255→0 over 250ms before the window is destroyed. Multiple toasts
 //! queued in quick succession render back-to-back — PRESENTING gate prevents
 //! "b" from overwriting "a".
-//!
-//! ## Wiring
-//!
-//! `app::register_cross_platform_text_handlers` calls
-//! `js_register_show_toast_handler` (defined in
-//! `perry-runtime/src/ui_text_registry.rs`) at `app_run` startup, passing
-//! `show_toast_handler` here as the registered fn pointer. When user TS code
-//! later calls `showToast("Saved!")`, the codegen emits a call to
-//! `perry_arkts_show_toast`; the runtime decodes the NaN-boxed string and
-//! forwards to this handler on the main thread.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

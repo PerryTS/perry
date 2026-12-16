@@ -13,6 +13,32 @@ macro_rules! export_state_bindings {
             $crate::reactive::register_ops(&$ops);
         }
 
+        /// An app calls this before its run loop starts.
+        pub fn install_runtime_hooks(show_toast: $crate::reactive::ShowToast) {
+            $crate::reactive::install_runtime_hooks(&$ops, show_toast);
+        }
+
+        /// `Text(content, id)`.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, id_ptr: i64) -> i64 {
+            unsafe extern "C" {
+                fn perry_ui_text_create(text_ptr: i64) -> i64;
+            }
+            unsafe {
+                let handle = perry_ui_text_create(text_ptr);
+                $crate::reactive::name_text(handle, id_ptr as *const u8);
+                handle
+            }
+        }
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_set_text(id_ptr: i64, value_ptr: i64) {
+            ready();
+            unsafe {
+                $crate::reactive::set_text_by_id(id_ptr as *const u8, value_ptr as *const u8);
+            }
+        }
+
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
             ready();
