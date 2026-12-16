@@ -94,6 +94,11 @@ const FORWARDED_I32: &str = "32768";
 /// The raw-f64 element-kind bits in the Array's `_reserved` half-word
 /// (`GC_ARRAY_RAW_F64_LAYOUT | GC_ARRAY_RAW_F64_HOLES`).
 const ARRAY_F64_KIND_BITS_I16: &str = "4224"; // 0x1080
+/// The header bits a layout note clears (`GC_LAYOUT_ALL_POINTERS | GC_ARRAY_ELEMENT_SHAPE`,
+/// 0x2000 | 0x0800): an element add must find both clear, else the guarded store notes.
+const ARRAY_NOTE_BITS_I16: &str = "10240"; // 0x2800
+/// Kind bits and note bits in one mask (0x1080 | 0x2800), the Boxed arm's one test.
+const ARRAY_KIND_AND_NOTE_BITS_I16: &str = "14464"; // 0x3880
 /// The top 16 bits of the singleton specials (`TAG_UNDEFINED` .. `TAG_HOLE`).
 const SPECIAL_TAG16_I64: &str = "32764"; // 0x7FFC
 
@@ -303,13 +308,18 @@ pub(super) fn emit(
         }
     };
     let slot = ctx.block().inttoptr(I64, &addr);
+    let mut reserved_word: Option<String> = None;
     if boxed {
         // Element kind Any: an F64-kind Array takes no NaN-boxed word
-        // without its kind transition, which the exact store makes.
+        // without its kind transition, which the exact store makes. The same
+        // load tests the note bits: a store into an Array that claims
+        // all-pointer elements or a proven element shape takes the guarded
+        // store, which notes the new element (an add must not skip the note).
         let blk = ctx.block();
         let reserved = super::index_set_guarded::emit_array_reserved(blk, &handle);
-        let f64_bits = blk.and(I16, &reserved, ARRAY_F64_KIND_BITS_I16);
-        let any_kind = blk.icmp_eq(I16, &f64_bits, "0");
+        let clear = blk.and(I16, &reserved, ARRAY_KIND_AND_NOTE_BITS_I16);
+        let any_kind = blk.icmp_eq(I16, &clear, "0");
+        reserved_word = Some(reserved);
         step(ctx, &any_kind, "arep.set.anykind");
     } else if !plain_value {
         let blk = ctx.block();
@@ -336,6 +346,7 @@ pub(super) fn emit(
             val_double,
             &slot,
             floor_key,
+            reserved_word.as_deref(),
             &cold_label,
             &merge_label,
         );
@@ -384,7 +395,9 @@ pub(super) fn emit(
 /// the rep's Arrays are never non-extensible and own no descriptor (module
 /// docs). An append sets `length = idx + 1` (ArraySetLength); with
 /// `floor_key` the key is below `floor <= length`, so a fill. The element
-/// frontier rises as the runtime's `ek_note_slot` raises it. Any other add
+/// frontier rises as the runtime's `ek_note_slot` raises it. The add notes no
+/// layout, so it requires `_reserved & 0x2800 == 0` (all-pointer claim and
+/// element-shape proof both absent). Any other add
 /// (past the length, an index on the default chain) takes `cold_label`.
 #[allow(clippy::too_many_arguments)]
 fn emit_add(
@@ -394,9 +407,23 @@ fn emit_add(
     val_double: &str,
     slot: &str,
     floor_key: bool,
+    reserved: Option<&str>,
     cold_label: &str,
     merge_label: &str,
 ) {
+    // The add creates an element the layout note would record: an Array that
+    // claims all-pointer elements (0x2000) or a proven element shape (0x0800)
+    // takes the guarded store. The Boxed arm tested both with its kind test.
+    if reserved.is_none() {
+        let blk = ctx.block();
+        let reserved = super::index_set_guarded::emit_array_reserved(blk, handle);
+        let note = blk.and(I16, &reserved, ARRAY_NOTE_BITS_I16);
+        let unclaimed = blk.icmp_eq(I16, &note, "0");
+        let ok = ctx.new_block("arep.set.add.unnoted");
+        let ok_l = ctx.block_label(ok);
+        ctx.block().cond_br(&unclaimed, &ok_l, cold_label);
+        ctx.current_block = ok;
+    }
     let clean = super::array_proto_guard::emit_default_chain_index_clean(ctx.block());
     let length = if floor_key {
         None
