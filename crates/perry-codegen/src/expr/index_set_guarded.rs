@@ -738,7 +738,16 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             let shape_bits = blk.and(I16, &reserved, "2048"); // GC_ARRAY_ELEMENT_SHAPE
             let has_element_shape = blk.icmp_ne(I16, &shape_bits, "0");
             let pointer_over_pointer_noted = blk.and(I1, &new_is_pointer, &has_element_shape);
+            // An ADD (the old word is a hole) creates an element the note
+            // must record, whatever its classification: an Array that claims
+            // all-pointer elements (0x2000) or a proven element shape (0x0800)
+            // must hear about a scalar or foreign object landing in it.
+            let claim_bits = blk.and(I16, &reserved, "10240"); // 0x2800
+            let has_claim = blk.icmp_ne(I16, &claim_bits, "0");
+            let old_hole = blk.icmp_eq(I64, &old_bits, crate::nanbox::TAG_HOLE_I64);
+            let add_noted = blk.and(I1, &old_hole, &has_claim);
             let note_needed = blk.or(I1, &classification_changed, &pointer_over_pointer_noted);
+            let note_needed = blk.or(I1, &note_needed, &add_noted);
             (
                 arr_handle,
                 element_addr,

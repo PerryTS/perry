@@ -508,6 +508,33 @@ pub(crate) unsafe fn element_shape_proof(arr: *const ArrayHeader) -> Option<Elem
         clear_element_shape(arr);
         return None;
     }
+    // The rule that makes `verified_len == length` a proof: under the bit,
+    // every path that writes an element slot or raises `length` (a push, an
+    // index store, a hole fill, `length = n`) either notes the store
+    // (`note_element_store_*`) or tests the bit and misses to a store that
+    // does. A path that only LOWERS `length` (pop, `length = n`, splice) needs
+    // nothing: the record keeps its old `verified_len`, so the compare above
+    // fails until a noted store brings the two back together. Debug and test
+    // builds re-check the rule here by scanning the whole prefix; release
+    // builds trust it.
+    #[cfg(debug_assertions)]
+    {
+        let length = (*arr).length as usize;
+        assert!(
+            length <= (*arr).capacity as usize,
+            "element-shape proof over a length past the capacity"
+        );
+        let elements = array_elements_ptr(arr);
+        for i in 0..length {
+            let bits = *elements.add(i);
+            assert!(
+                element_matches_record(bits, record),
+                "element-shape proof is stale: slot {i} of {length} holds {bits:#018x}, \
+                 not an object of class {}",
+                record.class_id
+            );
+        }
+    }
     Some(ElementShapeProof {
         class_id: record.class_id,
         ordinary_shape_id: record.ordinary_shape_id,
