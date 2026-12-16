@@ -15,6 +15,7 @@ pub mod tree;
 pub mod widgets;
 
 use perry_ui::callback::Callback;
+use perry_ui::navigation;
 use std::ffi::CString;
 use tree::{NodeData, NodeKind};
 
@@ -180,8 +181,13 @@ pub extern "C" fn perry_ui_picker_create(on_change: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_navstack_create() -> i64 {
     // Matches the 0-arg dispatch in perry-dispatch::PERRY_UI_TABLE.
-    let node = NodeData::new(NodeKind::NavigationStack);
-    tree::register_node(node)
+    let node = |kind| tree::register_node(NodeData::new(kind));
+    let ops = navigation::Ops {
+        add_child: tree::add_child,
+        remove_child: tree::remove_child,
+        set_hidden: tree::set_hidden,
+    };
+    navigation::create(node(NodeKind::NavigationStack), node(NodeKind::ZStack), ops)
 }
 
 #[unsafe(no_mangle)]
@@ -223,12 +229,12 @@ pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
-    tree::add_child(parent_handle, child_handle);
+    tree::add_child(navigation::host(parent_handle), child_handle);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
-    tree::with_node_mut(parent_handle, |parent| {
+    tree::with_node_mut(navigation::host(parent_handle), |parent| {
         let idx = (index as usize).min(parent.children.len());
         parent.children.insert(idx, child_handle);
     });
@@ -236,12 +242,14 @@ pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-    tree::remove_child(parent_handle, child_handle);
+    if !navigation::remove(parent_handle, child_handle) {
+        tree::remove_child(navigation::host(parent_handle), child_handle);
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-    tree::clear_children(handle);
+    tree::clear_children(navigation::clear(handle));
 }
 
 #[unsafe(no_mangle)]
@@ -250,7 +258,7 @@ pub extern "C" fn perry_ui_widget_reorder_child(
     from_index: f64,
     to_index: f64,
 ) {
-    tree::with_node_mut(parent_handle, |parent| {
+    tree::with_node_mut(navigation::host(parent_handle), |parent| {
         let from = from_index as usize;
         let to = to_index as usize;
         if from < parent.children.len() && to < parent.children.len() {
@@ -315,17 +323,13 @@ pub extern "C" fn perry_ui_progressview_set_value(handle: i64, value: f64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_navstack_push(handle: i64, _title_ptr: i64, body_handle: i64) {
-    tree::add_child(handle, body_handle);
+pub extern "C" fn perry_ui_navstack_push(handle: i64, body_handle: i64, _title_ptr: i64) {
+    navigation::push(handle, body_handle);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_navstack_pop(handle: i64) {
-    tree::with_node_mut(handle, |node| {
-        if node.children.len() > 1 {
-            node.children.pop();
-        }
-    });
+    navigation::pop(handle);
 }
 
 // =============================================================================

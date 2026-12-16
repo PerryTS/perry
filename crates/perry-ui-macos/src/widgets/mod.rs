@@ -18,7 +18,6 @@ pub mod lazyvstack;
 mod max_width;
 pub use max_width::set_max_width;
 pub mod accessibility;
-pub mod navstack;
 pub(crate) mod padding;
 pub mod picker;
 pub mod progressview;
@@ -319,38 +318,25 @@ fn find_handle_for_view(view: &NSView) -> Option<i64> {
     })
 }
 
-/// Remove all arranged subviews from a container (NSStackView).
+/// Remove the children of a stack or of a `ZStack`.
 /// The children stay whole, with their sizes and their own children, to be added again.
 pub fn clear_children(handle: i64) {
-    if let Some(parent) = get_widget(handle) {
-        let is_stack = if let Some(cls) = AnyClass::get(c"NSStackView") {
-            parent.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            let stack: &NSStackView =
-                unsafe { &*(Retained::as_ptr(&parent) as *const NSStackView) };
-
-            let subviews = stack.arrangedSubviews();
-            let count = subviews.len();
-            let mut views: Vec<Retained<NSView>> = Vec::with_capacity(count);
-            for i in 0..count {
-                let sv: *const NSView = unsafe { objc2::msg_send![&subviews, objectAtIndex: i] };
-                if !sv.is_null() {
-                    if let Some(retained) = unsafe { Retained::retain(sv as *mut NSView) } {
-                        views.push(retained);
-                    }
-                }
-            }
-
-            for sv in views.iter().rev() {
-                stack.removeArrangedSubview(sv);
-                sv.removeFromSuperview();
-                if let Some(child) = find_handle_for_view(sv) {
-                    PARENT_MAP.with(|parents| parents.borrow_mut().remove(&child));
-                }
-            }
+    let Some(parent) = get_widget(handle) else {
+        return;
+    };
+    let stack = parent.downcast_ref::<NSStackView>();
+    let children = match stack {
+        Some(stack) => stack.arrangedSubviews(),
+        None if zstack::is_zstack(handle) => parent.subviews(),
+        None => return,
+    };
+    for view in children.iter() {
+        if let Some(stack) = stack {
+            stack.removeArrangedSubview(&view);
+        }
+        view.removeFromSuperview();
+        if let Some(child) = find_handle_for_view(&view) {
+            PARENT_MAP.with(|parents| parents.borrow_mut().remove(&child));
         }
     }
 }

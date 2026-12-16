@@ -1237,12 +1237,6 @@
       "why": "A field-by-field audit of widgets/image_gallery.rs:STATES (RefCell<HashMap<i64, GalleryState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/navstack.rs",
-      "name": "NAV_STATES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
-    },
-    {
       "file": "crates/perry-ui-android/src/widgets/scrollview.rs",
       "name": "REFRESH_LAYOUTS",
       "verdict": "not_a_gc_pointer",
@@ -1333,12 +1327,6 @@
       "why": "The table owns OS-provided notification completion blocks with integer arguments, not JavaScript closures."
     },
     {
-      "file": "crates/perry-ui-apple/src/uikit/navstack.rs",
-      "name": "NAV_STACKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/picker.rs",
       "name": "PICKER_SELECTED",
       "verdict": "not_a_gc_pointer",
@@ -1367,12 +1355,6 @@
       "name": "PARENT_MAP",
       "verdict": "not_a_gc_pointer",
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/navstack.rs",
-      "name": "NAV_STACKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/text.rs",
@@ -1493,12 +1475,6 @@
       "name": "WIDGETS",
       "verdict": "not_a_gc_pointer",
       "why": "Widget registry contains native HWND objects, layout/style scalars, and numeric child handles. JavaScript callbacks are kept in scanned tables."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/navstack.rs",
-      "name": "NAV_STACKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/pdf_view.rs",
