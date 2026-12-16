@@ -829,7 +829,7 @@ fn compile_target(
         cache_target_dir,
         cache_enabled && cteval.is_none(),
     );
-    let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
+    let mut source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
@@ -964,6 +964,9 @@ fn compile_target(
         &slice_shape_ids,
         &compile_module_job,
     );
+    if let Some(report) = &mut source_need {
+        report.capture(&ctx, &codegen_modules, &compile_results);
+    }
     let artifacts::Artifacts {
         failed_modules,
         object_cache_paths_reused,

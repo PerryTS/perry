@@ -141,7 +141,7 @@ impl Frame<'_> {
                 self.rect(env, area, &paint)?;
             }
             DrawCommand::ClearRect(area) => self.clear(env, area)?,
-            DrawCommand::FillText { text, x, y } => {
+            DrawCommand::FillText { text, x, y, .. } => {
                 let paint = new_paint(env, state.fill)?;
 
                 call!(env, &paint, "setTextSize", "(F)V", float(state.font.size));

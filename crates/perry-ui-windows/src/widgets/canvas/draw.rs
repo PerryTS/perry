@@ -46,9 +46,12 @@ pub(super) unsafe fn draw(hdc: HDC, commands: &[DrawCommand], client: RECT) {
             }
             DrawCommand::Clear => fill_rect(hdc, &client, WHITE),
             DrawCommand::ClearRect(area) => fill_rect(hdc, &rect(area), WHITE),
-            DrawCommand::FillText { text, x, y } => {
-                text::draw(hdc, text, &state.font, state.fill, (*x, *y))
-            }
+            DrawCommand::FillText {
+                text,
+                x,
+                y,
+                centered,
+            } => text::draw(hdc, text, &state.font, state.fill, (*x, *y), *centered),
             DrawCommand::DrawImage {
                 image,
                 source,

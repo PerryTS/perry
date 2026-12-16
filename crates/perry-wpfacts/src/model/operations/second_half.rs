@@ -1094,20 +1094,31 @@ impl Model {
                 .find(|p| p.key == key)
                 .and_then(|p| p.strings)
         })?;
+        Some(self.declared_string_array(display))
+    }
+
+    pub(crate) fn holds_string_array(&self, t: Tok, display: &str) -> bool {
+        self.native_shape(t)
+            .is_some_and(|shape| shape.properties.iter().any(|p| p.strings == Some(display)))
+    }
+
+    pub(crate) fn declared_string_array(&mut self, display: &'static str) -> NodeId {
         if let Some(&(_, n, _)) = self.ns_string_arrays.iter().find(|a| a.0 == display) {
-            return Some(n);
+            return n;
         }
         let t = self.host_string_array(display);
         let n = self.node_l(display);
         self.add_tok(n, t);
         self.ns_string_arrays.push((display, n, t));
-        // Made after the namespace escaped: unknown code holding it may
-        // have written the array already (`Model::escape`, the Builtin arm).
-        let nt = self.tok(TokKind::Builtin(ns));
-        if let Some(&reason) = self.escaped.get(&nt) {
+        // A different alias may already have handed this array to unknown code.
+        if let Some(reason) = self
+            .escaped
+            .iter()
+            .find_map(|(&owner, &reason)| self.holds_string_array(owner, display).then_some(reason))
+        {
             self.escape(t, reason);
         }
-        Some(n)
+        n
     }
 
     pub(super) fn host_string_array(&mut self, display: &str) -> Tok {

@@ -2,15 +2,11 @@
 //! `RichEdit50W`). Bold / italic / underline applied to the current
 //! selection via `EM_SETCHARFORMAT` + `CHARFORMAT2W`.
 //!
-//! HTML round-trip is a v1 placeholder: RichEdit's native serialised
-//! format is RTF (via `EM_STREAMIN` / `EM_STREAMOUT`), not HTML, so a
-//! proper round-trip would need an RTF↔HTML converter. For v1
-//! `setHtml` strips tags and inserts the result as plain text;
-//! `getHtml` wraps the plain text in `<p>...</p>` with HTML escaping.
-//! Tracked as a #478 follow-up.
+//! RichEdit reads and writes RTF but no HTML, so only the text goes through it
+//! (`perry_ui::rich_text`).
 
 use crate::wide::{to_wide, window_text};
-use perry_ui::js;
+use perry_ui::{js, rich_text};
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::*;
@@ -118,58 +114,28 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
     set_text(handle, &unsafe { str_from_header(text_ptr) });
 }
 
-fn set_text(handle: i64, text: &str) {
-    if let Some(hwnd) = super::get_hwnd(handle) {
-        let wide = to_wide(text);
+/// Whether the editor took the text.
+fn set_text(handle: i64, text: &str) -> bool {
+    let wide = to_wide(text);
+    super::get_hwnd(handle).is_some_and(|hwnd| {
         action::quietly(|| unsafe {
-            SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())).ok();
-        });
-    }
+            SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())).is_ok()
+        })
+    })
 }
 
 pub fn get_string(handle: i64) -> f64 {
     js::optional_string(super::get_hwnd(handle).map(window_text).as_deref())
 }
 
-/// `set_html` v1 — strips tags and inserts as plain text. RichEdit's
-/// native serialised format is RTF; HTML round-trip would need an
-/// RTF↔HTML converter (tracked as a #478 follow-up).
+/// Returns 1, or 0 when there is no such editor.
 pub fn set_html(handle: i64, html_ptr: *const u8) -> i64 {
     let html = unsafe { str_from_header(html_ptr) };
-    if html.is_empty() {
-        return 0;
-    }
-    let plain = strip_html_tags(&html);
-    set_text(handle, &plain);
-    if plain.is_empty() {
-        0
-    } else {
-        1
-    }
-}
-
-fn strip_html_tags(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut in_tag = false;
-    for ch in input.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    out
+    i64::from(set_text(handle, &rich_text::text_of(&html)))
 }
 
 pub fn get_html(handle: i64) -> f64 {
-    let html = super::get_hwnd(handle).map(|hwnd| {
-        let escaped = window_text(hwnd)
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        format!("<p>{escaped}</p>")
-    });
+    let html = super::get_hwnd(handle).map(|hwnd| rich_text::html_of(&window_text(hwnd)));
     js::optional_string(html.as_deref())
 }
 
