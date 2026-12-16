@@ -371,6 +371,7 @@ mod protocol_keys;
 mod protocol_touch_births;
 mod proxy_array_traps;
 mod proxy_get_key_instance;
+mod proxy_has_before_get;
 mod proxy_late_site;
 mod proxy_new_value;
 mod proxy_receiver;
