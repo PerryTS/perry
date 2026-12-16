@@ -173,13 +173,21 @@ pub fn create() -> i64 {
     }
 }
 
+/// The first child of a split view. A background gradient is also a subview, below it.
+fn left_panel(parent: &UIView) -> Option<Retained<UIView>> {
+    use objc2_foundation::NSObjectProtocol;
+    let background = super::gradient_bg_class();
+    parent
+        .subviews()
+        .iter()
+        .find(|view| !view.isKindOfClass(background))
+}
+
 /// Add a child to a split view container. The first child becomes the left panel
 /// (`LEFT_PANEL_WIDTH`), the second becomes the right panel (fills remaining).
 pub fn add_child(parent: &UIView, child: &UIView) {
     unsafe {
-        let siblings: Retained<AnyObject> = msg_send![parent, subviews];
-        let sibling_count: usize = msg_send![&*siblings, count];
-        let is_left_panel = sibling_count == 0;
+        let left_panel = left_panel(parent);
         let _: () = msg_send![child, setTranslatesAutoresizingMaskIntoConstraints: false];
         parent.addSubview(child);
 
@@ -195,7 +203,7 @@ pub fn add_child(parent: &UIView, child: &UIView) {
         let _: () = msg_send![&*tc, setActive: true];
         let _: () = msg_send![&*bc, setActive: true];
 
-        if is_left_panel {
+        if left_panel.is_none() {
             // Left panel: pin leading to parent and prefer the requested width,
             // but cap it relative to the live scene width. The lower-priority
             // preferred constraint yields in narrow split-screen/window modes.
@@ -224,11 +232,8 @@ pub fn add_child(parent: &UIView, child: &UIView) {
             let child_trailing: Retained<AnyObject> = msg_send![child, trailingAnchor];
             let parent_trailing: Retained<AnyObject> = msg_send![parent, trailingAnchor];
 
-            // Find the first subview (left panel) to pin against
-            let subviews: Retained<AnyObject> = msg_send![parent, subviews];
-            let first_child: *const AnyObject = msg_send![&*subviews, firstObject];
-            if !first_child.is_null() {
-                let left_trailing: Retained<AnyObject> = msg_send![first_child, trailingAnchor];
+            if let Some(left_panel) = left_panel {
+                let left_trailing: Retained<AnyObject> = msg_send![&*left_panel, trailingAnchor];
                 let lc: Retained<AnyObject> =
                     msg_send![&*child_leading, constraintEqualToAnchor: &*left_trailing];
                 let _: () = msg_send![&*lc, setActive: true];

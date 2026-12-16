@@ -423,6 +423,11 @@ fn native_exports_have_the_types_codegen_calls_them_with() {
         .filter(|p| *p != Platform::Web)
     {
         let native = extract_native_crate_signatures(platform);
+        assert!(
+            native.contains_key("perry_system_is_dark_mode"),
+            "missing isDarkMode on {}",
+            platform.name()
+        );
         let mut checked = 0usize;
         for (name, expected) in &expected {
             // Symbol parity reports a function the backend must have and does not.
