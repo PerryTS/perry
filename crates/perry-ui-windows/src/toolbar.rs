@@ -12,8 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 struct Toolbar {
     hwnd: HWND,
-    /// What each button runs. The control id of a button is its position, from one.
-    actions: Vec<Callback>,
+    /// The live buttons and what each runs.
+    buttons: Vec<(HWND, Callback)>,
 }
 
 thread_local! {
@@ -30,7 +30,7 @@ unsafe extern "system" fn toolbar_default_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_COMMAND {
-        run_action(hwnd, wparam);
+        run_action(hwnd, wparam, HWND(lparam.0 as *mut _));
         return LRESULT(0);
     }
     if let Some(result) =
@@ -41,8 +41,7 @@ unsafe extern "system" fn toolbar_default_wnd_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-fn run_action(toolbar: HWND, wparam: WPARAM) {
-    let control_id = wparam.0 & 0xFFFF;
+fn run_action(toolbar: HWND, wparam: WPARAM, button: HWND) {
     let notification = (wparam.0 >> 16) as u32 & 0xFFFF;
     if notification != BN_CLICKED {
         return;
@@ -50,7 +49,8 @@ fn run_action(toolbar: HWND, wparam: WPARAM) {
     // Outside the borrow: the action may add buttons.
     let action = TOOLBARS.with_borrow(|toolbars| {
         let toolbar = toolbars.iter().find(|entry| entry.hwnd == toolbar)?;
-        toolbar.actions.get(control_id.checked_sub(1)?).cloned()
+        let (_, action) = toolbar.buttons.iter().find(|(hwnd, _)| *hwnd == button)?;
+        Some(action.clone())
     });
     if let Some(action) = action {
         action.run();
@@ -98,7 +98,7 @@ pub fn create() -> i64 {
     TOOLBARS.with_borrow_mut(|toolbars| {
         toolbars.push(Toolbar {
             hwnd,
-            actions: Vec::new(),
+            buttons: Vec::new(),
         });
         toolbars.len() as i64
     })
@@ -111,11 +111,8 @@ pub fn add_item(toolbar_handle: i64, label_ptr: *const u8, _icon_ptr: *const u8,
     let Some(parent) = hwnd_of(toolbar_handle) else {
         return;
     };
-    let count = TOOLBARS.with_borrow_mut(|toolbars| {
-        let actions = &mut toolbars[toolbar_handle as usize - 1].actions;
-        actions.push(action);
-        actions.len()
-    });
+    let index = toolbar_handle as usize - 1;
+    let count = TOOLBARS.with_borrow(|toolbars| toolbars[index].buttons.len());
     let class = to_wide("BUTTON");
     unsafe {
         let hinstance = GetModuleHandleW(None).unwrap();
@@ -124,17 +121,18 @@ pub fn add_item(toolbar_handle: i64, label_ptr: *const u8, _icon_ptr: *const u8,
             PCWSTR(class.as_ptr()),
             PCWSTR(label.as_ptr()),
             WINDOW_STYLE(BS_PUSHBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-            (count as i32 - 1) * 80,
+            count as i32 * 80,
             2,
             76,
             28,
             Some(parent),
-            Some(HMENU(count as *mut _)),
+            None,
             Some(HINSTANCE::from(hinstance)),
             None,
         );
         if let Ok(button) = button {
             crate::theme::apply_control_theme(button);
+            TOOLBARS.with_borrow_mut(|toolbars| toolbars[index].buttons.push((button, action)));
         }
     }
 }

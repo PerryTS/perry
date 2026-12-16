@@ -41,6 +41,10 @@ unsafe extern "system" fn window_default_wnd_proc(
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        WM_NCDESTROY => {
+            forget(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_SIZE => {
             let width = (lparam.0 & 0xFFFF) as i32;
             let height = ((lparam.0 >> 16) & 0xFFFF) as i32;
@@ -218,6 +222,16 @@ fn hwnd_of(window_handle: i64) -> Option<HWND> {
     WINDOWS.with_borrow(|windows| windows.get(&window_handle).copied())
 }
 
+/// Drop what belongs to a window that is gone.
+fn forget(hwnd: HWND) {
+    let id = HWND_TO_WINDOW.with_borrow_mut(|windows| windows.remove(&(hwnd.0 as isize)));
+    if let Some(id) = id {
+        WINDOWS.with_borrow_mut(|windows| windows.remove(&id));
+        WINDOW_ROOTS.with_borrow_mut(|roots| roots.remove(&id));
+        ON_FOCUS_LOST.with_borrow_mut(|callbacks| callbacks.remove(&id));
+    }
+}
+
 /// Give the root widget the size of the window.
 unsafe fn layout(hwnd: HWND, widget: i64, child: HWND) {
     use windows::Win32::Foundation::RECT;
@@ -255,6 +269,10 @@ pub extern "C" fn show(window_handle: i64) {
     };
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
+        // The window that lost the focus may have closed this one.
+        if hwnd_of(window_handle).is_none() {
+            return;
+        }
         // `set_body` may have run while the window was hidden.
         let root = WINDOW_ROOTS.with_borrow(|roots| roots.get(&window_handle).copied());
         if let Some(root) = root {
