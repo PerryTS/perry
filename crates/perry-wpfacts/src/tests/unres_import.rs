@@ -3,9 +3,7 @@
 //! program binds its names to the unresolved-import sentinel (codegen lowers
 //! the `ExternFuncRef` of no module to `TAG_TRUE`) and no loader looks the
 //! specifier up at run time, so it runs no code: it writes no global and the
-//! realm is not handed to unknown code. Next.js: get-supported-browsers.js
-//! eagerly requires `next/dist/compiled/browserslist`, absent from the
-//! standalone tree; on base every `globalThis` read was then ⊤.
+//! realm is not handed to unknown code.
 use crate::model::{prim, TokKind};
 
 struct Solved {

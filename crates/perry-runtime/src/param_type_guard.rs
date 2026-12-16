@@ -42,12 +42,10 @@ const MAX_DESCRIPTOR_LEN: usize = 1 << 20;
 const MAX_NODES: usize = 4096;
 const MAX_DEPTH: usize = 256;
 /// Cumulative node visits allowed in one validation. `MAX_DEPTH` bounds how
-/// DEEP the walk goes, not how much of it runs. #8238 stopped recording a
-/// visit for descriptor nodes that are neither on a cycle nor reachable two
-/// ways, which is exactly right for the descriptor graph — but a *value* can
-/// still re-enter such a node with the same address, by holding one object at
-/// many indices of an array. Nesting that duplication multiplies, so an
-/// untracked subtree that used to be memoized into one walk can run k^d times.
+/// DEEP the walk goes, not how much of it runs. A descriptor node that is neither on a
+/// cycle nor reachable two ways records no visit (#8238), but a *value* can still re-enter
+/// it with the same address, by holding one object at many indices of an array. Nesting
+/// that duplication multiplies, so an untracked subtree can run k^d times.
 /// Exhausting the budget fails the guard, which is the same safe direction as
 /// the depth cap: the caller falls back to the generic function. A million
 /// checks is also the point past which the guard has lost on its own terms —

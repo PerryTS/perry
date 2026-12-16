@@ -36,8 +36,7 @@ pub(crate) unsafe fn is_array_object(obj: *const ObjectHeader) -> bool {
 /// `is_array_object` cannot tell a stub apart: it keeps
 /// `obj_type == GC_TYPE_ARRAY`, and only the `GC_FLAG_FORWARDED` bit plus the
 /// clobbered payload distinguish it — so only the chain walk can. Falls back to
-/// the raw cast when the chain does not resolve, so no caller loses a pointer
-/// it would previously have accepted.
+/// the raw cast when the chain does not resolve.
 ///
 /// Numeric descriptor operations resolve this same owner for every side-table
 /// read and write; mixing an alias with the live header strands descriptor entries.
@@ -64,8 +63,7 @@ unsafe fn array_header_mut(obj: *mut ObjectHeader) -> *mut crate::array::ArrayHe
 /// properties. The generic `mark_all_keys` walks `crate::object::object_keys_array(obj)`, but an
 /// array's indices live in the dense element store and its named props in the
 /// array's own named properties (`array/named_props.rs`) — neither appears in
-/// `keys_array` — so
-/// freeze/seal historically missed them, leaving a frozen array's elements
+/// `keys_array` — so the generic walk would miss them, leaving a frozen array's elements
 /// writable/configurable. Returns `true` when `obj` is an array (handled here),
 /// `false` otherwise so the caller can fall back to the ordinary key walk.
 pub(crate) unsafe fn mark_all_array_props(
@@ -124,8 +122,7 @@ pub(crate) unsafe fn array_property_is_enumerable(
     // Both index and named properties default to enumerable when no explicit
     // descriptor was recorded; an index redefined via
     // `Object.defineProperty(arr, i, { enumerable: false })` carries a
-    // side-table entry that must be honored (it previously hard-coded `true`
-    // for canonical indices, so a non-enumerable index still reported `true`).
+    // side-table entry that must be honored.
     let enumerable = super::get_property_attrs(arr as usize, key_name)
         .map(|attrs| attrs.enumerable())
         .unwrap_or(true);
@@ -590,9 +587,8 @@ pub(crate) unsafe fn define_array_property(
 
     // ValidateAndApplyPropertyDescriptor for an EXISTING non-configurable named
     // (non-index) own property on an array. The index path above performs this
-    // check; the named path historically did not, so a redefine of a
-    // non-configurable `arr.prop` (data or accessor) silently succeeded instead
-    // of throwing a TypeError.
+    // check; the named path must too, so a redefine of a non-configurable `arr.prop` (data
+    // or accessor) throws a TypeError.
     {
         let cur_accessor = super::get_accessor_descriptor(obj as usize, key_name);
         let cur_attrs = super::get_property_attrs(obj as usize, key_name);
@@ -701,10 +697,8 @@ pub(crate) unsafe fn define_array_property(
     // ValidateAndApplyPropertyDescriptor merge for a named (non-index) data
     // property: a redefine keeps the attributes (and the value) the descriptor
     // omits, while a brand-new property defaults omitted fields to false. The
-    // index path above already does this; the named path historically reset
-    // every omitted field to false and overwrote the value with `undefined`
-    // (dropping `arr.prop = 12` then `defineProperty(arr,"prop",{writable:false})`
-    // back to `{value: undefined}`). Mirror the index-path merge here.
+    // index path above already does this; the named path mirrors the index-path merge: a
+    // redefine of `arr.prop = 12` with `{writable:false}` must keep `value: 12`.
     let cur_accessor = super::get_accessor_descriptor(current_obj() as usize, key_name);
     let exists = cur_accessor.is_some()
         || crate::array::array_named_property_get_by_name(current_arr(), key_name).is_some();

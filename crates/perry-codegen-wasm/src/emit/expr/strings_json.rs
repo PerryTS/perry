@@ -23,7 +23,7 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_memcall(func, "string_fromCharCode", 1);
             }
             Expr::StringFromCodePoint(code) => {
-                // WASM stub: same as fromCharCode for now (BMP-only).
+                // WASM stub: same as fromCharCode (BMP-only).
                 self.emit_frame_begin(func, 1);
                 self.emit_store_arg(func, 0, code);
                 self.emit_memcall(func, "string_fromCharCode", 1);

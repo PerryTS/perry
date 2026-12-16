@@ -23,6 +23,65 @@ fn type_error(message: &str) -> f64 {
     crate::exception::throw_core(crate::error::CoreError::type_error(key(message)))
 }
 
+/// `await method.call(receiver)`, settling the promise `outer` with
+/// `undefined` or the rejection. What the call throws is the caller's.
+pub(crate) fn settle_with_call(outer: f64, method: f64, receiver: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let outer = scope.root_nanbox_f64(outer);
+    let method = scope.root_nanbox_f64(method);
+    let receiver = scope.root_nanbox_f64(receiver);
+    let value = scope.root_nanbox_f64(unsafe {
+        crate::closure::call_value(
+            method.get_nanbox_f64(),
+            JsThis::from_f64(receiver.get_nanbox_f64()),
+            &[],
+        )
+    });
+    let intrinsic = scope.root_nanbox_f64(object::builtin_constructor_value("Promise"));
+    let native = promise::js_value_is_promise(value.get_nanbox_f64()) != 0;
+    let constructor_key =
+        scope.root_nanbox_f64(crate::value::js_nanbox_string(key("constructor") as i64));
+    // The generic dynamic getter only sees a Promise's own expandos;
+    // the public property getter also resolves its inherited constructor.
+    let same_constructor = native
+        && unsafe {
+            object::js_object_get_property_key(
+                value.get_nanbox_f64(),
+                constructor_key.get_nanbox_f64(),
+            )
+        }
+        .to_bits()
+            == intrinsic.get_nanbox_u64();
+    // Await's intrinsic PromiseResolve bypasses `then` and @@species for
+    // native promises with the intrinsic constructor, including overrides.
+    let awaited = scope.root_nanbox_f64(if same_constructor {
+        value.get_nanbox_f64()
+    } else {
+        crate::value::js_nanbox_pointer(promise::js_promise_new() as i64)
+    });
+    if !same_constructor {
+        promise::assimilate::promise_resolve_assimilating(
+            promise_ptr(awaited.get_nanbox_f64()),
+            value.get_nanbox_f64(),
+        );
+    }
+    let capture = [outer.get_nanbox_u64()];
+    let fulfill = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc_init(
+        crate::fn_info!(fulfilled, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        1, capture.as_ptr(),
+    ));
+    let capture = [outer.get_nanbox_u64()];
+    let reject = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc_init(
+        crate::fn_info!(rejected, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        1, capture.as_ptr(),
+    ));
+    fulfill.with_mut_ptr(|f| {
+        reject.with_mut_ptr(|r| {
+            promise::js_promise_attach_handlers(promise_ptr(awaited.get_nanbox_f64()), f, r)
+        })
+    });
+}
+
 extern "C" fn async_dispose(_closure: *const ClosureHeader, this: JsThis) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(this.as_f64());
@@ -51,56 +110,11 @@ extern "C" fn async_dispose(_closure: *const ClosureHeader, this: JsThis) -> f64
         if !promise::spec_combinators::is_callable_value(method.get_nanbox_f64()) {
             type_error("this.terminate is not a function");
         }
-        let value = scope.root_nanbox_f64(unsafe {
-            crate::closure::call_value(
-                method.get_nanbox_f64(),
-                JsThis::from_f64(receiver.get_nanbox_f64()),
-                &[],
-            )
-        });
-        let intrinsic = scope.root_nanbox_f64(object::builtin_constructor_value("Promise"));
-        let native = promise::js_value_is_promise(value.get_nanbox_f64()) != 0;
-        let constructor_key =
-            scope.root_nanbox_f64(crate::value::js_nanbox_string(key("constructor") as i64));
-        // The generic dynamic getter only sees a Promise's own expandos;
-        // the public property getter also resolves its inherited constructor.
-        let same_constructor = native
-            && unsafe {
-                object::js_object_get_property_key(
-                    value.get_nanbox_f64(),
-                    constructor_key.get_nanbox_f64(),
-                )
-            }
-            .to_bits()
-                == intrinsic.get_nanbox_u64();
-        // Await's intrinsic PromiseResolve bypasses `then` and @@species for
-        // native promises with the intrinsic constructor, including overrides.
-        let awaited = scope.root_nanbox_f64(if same_constructor {
-            value.get_nanbox_f64()
-        } else {
-            crate::value::js_nanbox_pointer(promise::js_promise_new() as i64)
-        });
-        if !same_constructor {
-            promise::assimilate::promise_resolve_assimilating(
-                promise_ptr(awaited.get_nanbox_f64()),
-                value.get_nanbox_f64(),
-            );
-        }
-        let capture = [outer.get_nanbox_u64()];
-        let fulfill = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc_init(
-            crate::fn_info!(fulfilled, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
-            1, capture.as_ptr(),
-        ));
-        let capture = [outer.get_nanbox_u64()];
-        let reject = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc_init(
-            crate::fn_info!(rejected, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
-            1, capture.as_ptr(),
-        ));
-        fulfill.with_mut_ptr(|f| {
-            reject.with_mut_ptr(|r| {
-                promise::js_promise_attach_handlers(promise_ptr(awaited.get_nanbox_f64()), f, r)
-            })
-        });
+        settle_with_call(
+            outer.get_nanbox_f64(),
+            method.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+        );
     });
     if let Err(reason) = outcome {
         promise::js_promise_reject(promise_ptr(outer.get_nanbox_f64()), reason);
@@ -109,24 +123,10 @@ extern "C" fn async_dispose(_closure: *const ClosureHeader, this: JsThis) -> f64
 }
 
 pub(crate) fn install(prototype: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let prototype = scope.root_nanbox_f64(prototype);
-    let method = scope.root_raw_mut_ptr(js_closure_alloc(
+    crate::symbol::install_async_dispose(
+        prototype,
         crate::fn_info!(async_dispose, 0; with_declared(0), with_flags(crate::closure::FN_ASYNC | crate::closure::FN_NON_CONSTRUCTOR)),
-        0,
-    ));
-    method.with_mut_ptr(|m| object::set_bound_native_closure_name(m, "[Symbol.asyncDispose]"));
-    let symbol = crate::symbol::well_known_symbol("asyncDispose");
-    unsafe {
-        crate::symbol::define_symbol_data_property(
-            prototype.get_nanbox_f64(),
-            crate::value::js_nanbox_pointer(symbol as i64),
-            method.with_mut_ptr::<ClosureHeader, _>(|m| crate::value::js_nanbox_pointer(m as i64)),
-        );
-    }
-    crate::symbol::set_symbol_property_attrs(
-        crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as usize,
-        symbol as usize,
-        object::PropertyAttrs::new(true, false, true),
+        "[Symbol.asyncDispose]",
+        false,
     );
 }

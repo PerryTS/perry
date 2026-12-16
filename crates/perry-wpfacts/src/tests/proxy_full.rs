@@ -1,4 +1,4 @@
-//! Rule PXFULL: the Proxy operations that used to degrade (E9 target and
+//! Rule PXFULL: the Proxy operations (E9 target and
 //! handler sink) have their exact ECMA-262 10.5 models: definitions
 //! (PXDEFP, 10.5.6).
 use super::*;

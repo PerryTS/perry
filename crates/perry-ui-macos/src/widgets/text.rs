@@ -2,7 +2,7 @@ use crate::srgb;
 use objc2::rc::Retained;
 use objc2::runtime::AnyClass;
 use objc2::{define_class, msg_send, ClassType};
-use objc2_app_kit::{NSTextField, NSView};
+use objc2_app_kit::{NSControl, NSFont, NSTextField, NSView};
 use objc2_foundation::{MainThreadMarker, NSString};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -260,6 +260,26 @@ pub fn set_font_size(handle: i64, size: f64) {
         }
         refresh_spacing(handle);
     }
+}
+
+/// Change the font and keep its size. A name the system does not have gives its own font.
+pub fn set_font_family(handle: i64, family: &str) {
+    let Some(view) = super::get_widget(handle) else {
+        return;
+    };
+    // A button and a label are both controls.
+    let Ok(control) = view.downcast::<NSControl>() else {
+        return;
+    };
+    let size = control.font().map_or(13.0, |font| font.pointSize());
+    let font = if matches!(family, "monospaced" | "monospace") {
+        NSFont::monospacedSystemFontOfSize_weight(size, 0.0)
+    } else {
+        NSFont::fontWithName_size(&NSString::from_str(family), size)
+            .unwrap_or_else(|| NSFont::systemFontOfSize(size))
+    };
+    control.setFont(Some(&font));
+    refresh_spacing(handle);
 }
 
 /// Set the font weight of a Text widget (0.0 = regular, 1.0 = bold).

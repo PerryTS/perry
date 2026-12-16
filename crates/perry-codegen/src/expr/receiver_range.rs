@@ -136,9 +136,8 @@ pub(crate) enum Route {
     /// number stays reserved: it indexes `RECV_ROUTE_NAMES`.
     #[allow(dead_code)]
     GenericWayHit = 2,
-    /// A read region's receiver test passed. No longer emitted: the
-    /// expression read region was deleted (object model step 5). The number
-    /// stays reserved: it indexes `RECV_ROUTE_NAMES`.
+    /// A read region's receiver test passed. Never emitted; the number stays reserved: it
+    /// indexes `RECV_ROUTE_NAMES`.
     #[allow(dead_code)]
     Region = 3,
     /// A class-field read guard's receiver test passed.
@@ -273,10 +272,8 @@ mod tests {
     /// way back to an address is [`emit_handle`] / [`emit_field_ptr`], which
     /// add the same floor. An emitter that offsets a biased value by a literal
     /// of its own has hand-typed the floor, and goes wrong the day the floor
-    /// moves: the private-site guard added `1048580` (the 1 MiB floor + 4)
-    /// after #12383 moved the floor to 2 MiB, so it read the ShapeId word one
-    /// MiB below every receiver — a SIGSEGV when that page was unmapped and a
-    /// passed brand check when it held a matching ShapeId.
+    /// moves: it reads the ShapeId word at the wrong address, a SIGSEGV when that page is
+    /// unmapped and a passed brand check when it holds a matching ShapeId.
     #[test]
     fn no_emitter_offsets_a_biased_value_by_a_literal() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

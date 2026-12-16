@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // Regression guard for issue #120: without an explicit subsystem flag the
-// MSVC linker historically defaulted to WINDOWS (2), silently detaching
-// stdout/stderr so console.log output never reached the terminal.
+// MSVC linker defaults to WINDOWS (2), silently detaching stdout/stderr so console.log
+// output never reaches the terminal.
 
 #[test]
 fn cli_build_uses_console_subsystem() {

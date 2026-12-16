@@ -8,22 +8,17 @@
 //! pinned to the top-right of the icon.
 //!
 //! On iOS the equivalent widget uses UITabBar / UITabBarItem natively
-//! (see crates/perry-ui-ios/src/widgets/bottom_nav.rs).
+//! (see crates/perry-ui-apple/src/uikit/bottom_nav.rs).
 
 use crate::srgb;
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, AnyThread, DefinedClass};
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSView;
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -38,7 +33,7 @@ struct ItemViews {
 struct BottomNavState {
     bar_view: Retained<NSView>,
     items: Vec<ItemViews>,
-    on_select: f64,
+    on_select: HeldCallback,
     selected_index: i64,
     /// Issue #706 — explicit RGBA tint for the selected tab. None means
     /// keep the iOS-system-blue default that `apply_styling` uses.
@@ -50,58 +45,6 @@ struct BottomNavState {
 
 thread_local! {
     static BOTTOM_NAVS: RefCell<HashMap<i64, BottomNavState>> = RefCell::new(HashMap::new());
-    static TARGET_TO_HANDLE: RefCell<HashMap<usize, (i64, i64)>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_bottom_nav_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    BOTTOM_NAVS.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_select);
-        }
-    });
-}
-
-pub struct PerryBottomNavTargetIvars {
-    key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryBottomNavTarget"]
-    #[ivars = PerryBottomNavTargetIvars]
-    pub struct PerryBottomNavTarget;
-
-    impl PerryBottomNavTarget {
-        #[unsafe(method(handleTap:))]
-        fn handle_tap(&self, _sender: &AnyObject) {
-            let key = self.ivars().key.get();
-            let (bar_handle, item_index) = TARGET_TO_HANDLE.with(|m| {
-                m.borrow().get(&key).copied().unwrap_or((0, -1))
-            });
-            if bar_handle == 0 || item_index < 0 {
-                return;
-            }
-            let on_select = BOTTOM_NAVS.with(|s| {
-                s.borrow().get(&bar_handle).map(|st| st.on_select).unwrap_or(0.0)
-            });
-            select_index(bar_handle, item_index);
-            if on_select != 0.0 {
-                unsafe {
-                    let closure_ptr = js_nanbox_get_pointer(on_select) as *const u8;
-                    js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, item_index as f64);
-                }
-            }
-        }
-    }
-);
-
-impl PerryBottomNavTarget {
-    fn new(key: usize) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryBottomNavTargetIvars {
-            key: std::cell::Cell::new(key),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
 }
 
 const ITEM_WIDTH: f64 = 72.0;
@@ -143,7 +86,7 @@ pub fn create(on_select: f64) -> i64 {
                 BottomNavState {
                     bar_view: view,
                     items: Vec::new(),
-                    on_select,
+                    on_select: HeldCallback::new(on_select),
                     selected_index: 0,
                     selected_tint: None,
                     unselected_tint: None,
@@ -181,16 +124,14 @@ pub fn add_item(bar_handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
                 .unwrap_or(0)
         });
 
-        let target = PerryBottomNavTarget::new(0);
-        let target_addr = Retained::as_ptr(&target) as usize;
-        target.ivars().key.set(target_addr);
-        TARGET_TO_HANDLE.with(|m| {
-            m.borrow_mut().insert(target_addr, (bar_handle, item_index));
+        on_action(&button, move |_| {
+            select_index(bar_handle, item_index);
+            let on_select =
+                BOTTOM_NAVS.with(|s| s.borrow().get(&bar_handle).map(|bar| bar.on_select.clone()));
+            if let Some(on_select) = on_select {
+                on_select.call("bottom navigation onSelect", Some(item_index as f64));
+            }
         });
-        let action = Sel::register(c"handleTap:");
-        let _: () = msg_send![&*button, setTarget: &*target];
-        let _: () = msg_send![&*button, setAction: action];
-        std::mem::forget(target);
 
         // Icon: NSImageView with SF Symbol if available.
         let iv_cls = AnyClass::get(c"NSImageView").unwrap();

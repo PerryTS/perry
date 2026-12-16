@@ -18,10 +18,7 @@ unsafe extern "C" {
 /// closure that registers bindings or re-enters `state_set` does not panic.
 pub fn state_set(handle: i64, value: f64) {
     with_core(|core| {
-        if let Some(slot) = usize::try_from(handle - 1)
-            .ok()
-            .and_then(|idx| core.states.get_mut(idx))
-        {
+        if let Some(slot) = super::handle::index(handle).and_then(|idx| core.states.get_mut(idx)) {
             *slot = value;
         }
         persist::on_change(&core.states);

@@ -597,9 +597,8 @@ mod tests {
         }
     }
 
-    /// The typed-array length cap: `new Int8Array(2**31)` used to be admitted
-    /// (the check was `u32::MAX`, while its Uint8Array / ArrayBuffer siblings
-    /// stop at `i32::MAX`), and `capacity = 0x8000_0000` is the FIRST ShapeId
+    /// The typed-array length cap: `new Int8Array(2**31)` must be rejected (its Uint8Array /
+    /// ArrayBuffer siblings stop at `i32::MAX`), and `capacity = 0x8000_0000` is the FIRST ShapeId
     /// the process ever mints.
     #[test]
     fn rule3_typed_array_length_cap_is_below_the_shape_id_range() {

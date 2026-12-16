@@ -31,6 +31,266 @@ pub(super) fn prompt_target(default: Option<&str>) -> String {
     }
 }
 
+/// The targets that read, prompt for, export from the Keychain, upload and
+/// save Apple credentials. Every other target, a new one included, uses none.
+const APPLE_TARGETS: &[&str] = &["macos", "ios", "visionos", "tvos", "watchos"];
+
+pub(super) fn is_apple_target(target: &str) -> bool {
+    APPLE_TARGETS.contains(&target)
+}
+
+/// For a target that uses no Apple credentials, drops the flags that carry them
+/// and returns their names; values are never reported.
+pub(super) fn drop_apple_flags(args: &mut PublishArgs, target: &str) -> Vec<&'static str> {
+    if is_apple_target(target) {
+        return Vec::new();
+    }
+    let mut dropped = Vec::new();
+    let mut note = |name: &'static str, set: bool| {
+        if set {
+            dropped.push(name);
+        }
+    };
+    note("--apple-team-id", args.apple_team_id.take().is_some());
+    note("--apple-identity", args.apple_identity.take().is_some());
+    note("--apple-p8-key", args.apple_p8_key.take().is_some());
+    note("--apple-key-id", args.apple_key_id.take().is_some());
+    note("--apple-issuer-id", args.apple_issuer_id.take().is_some());
+    note("--certificate", args.certificate.take().is_some());
+    note(
+        "--provisioning-profile",
+        args.provisioning_profile.take().is_some(),
+    );
+    dropped
+}
+
+/// Where each Apple credential comes from besides the flags: the environment,
+/// a prompt and the Keychain. `resolve_apple_credentials` is the only caller,
+/// so a test can swap them for a recorder.
+pub(super) trait AppleSources {
+    fn credential(
+        &mut self,
+        cli: Option<&str>,
+        env_var: &str,
+        saved: Option<&str>,
+        prompt: &str,
+    ) -> Option<String>;
+    fn path(
+        &mut self,
+        cli: Option<&Path>,
+        env_var: &str,
+        saved: Option<&str>,
+        prompt: &str,
+    ) -> Option<String>;
+    /// Like `path`, never prompting.
+    fn explicit_path(
+        &mut self,
+        cli: Option<&Path>,
+        env_var: &str,
+        saved: Option<&str>,
+    ) -> Option<String>;
+    fn keychain_export(&mut self, identity: Option<&str>) -> Option<(String, String)>;
+    fn certificate_password(&mut self, certificate_path: &str) -> Option<String>;
+}
+
+pub(super) struct LiveAppleSources {
+    pub(super) interactive: bool,
+}
+
+impl AppleSources for LiveAppleSources {
+    fn credential(
+        &mut self,
+        cli: Option<&str>,
+        env_var: &str,
+        saved: Option<&str>,
+        prompt: &str,
+    ) -> Option<String> {
+        resolve_credential(cli, env_var, saved, prompt, false, self.interactive)
+    }
+
+    fn path(
+        &mut self,
+        cli: Option<&Path>,
+        env_var: &str,
+        saved: Option<&str>,
+        prompt: &str,
+    ) -> Option<String> {
+        resolve_path_credential(cli, env_var, saved, prompt, self.interactive)
+    }
+
+    fn explicit_path(
+        &mut self,
+        cli: Option<&Path>,
+        env_var: &str,
+        saved: Option<&str>,
+    ) -> Option<String> {
+        resolve_path_credential(cli, env_var, saved, "", false)
+    }
+
+    fn keychain_export(&mut self, identity: Option<&str>) -> Option<(String, String)> {
+        auto_export_p12_from_keychain(identity, self.interactive)
+    }
+
+    fn certificate_password(&mut self, certificate_path: &str) -> Option<String> {
+        // A certificate Perry generated lives in ~/.perry/ and has a known password.
+        let is_auto_generated = certificate_path.contains("/.perry/");
+        std::env::var("PERRY_APPLE_CERTIFICATE_PASSWORD")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if is_auto_generated {
+                    Some("perry-auto".to_string())
+                } else if self.interactive {
+                    dialoguer::Password::new()
+                        .with_prompt("  Certificate password")
+                        .interact()
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            })
+    }
+}
+
+/// The values perry.toml and the saved config contribute to each credential.
+pub(super) struct AppleInputs<'a> {
+    pub(super) saved: Option<&'a AppleSavedConfig>,
+    pub(super) is_ios: bool,
+    pub(super) toml_team_id: Option<&'a str>,
+    pub(super) toml_signing_identity: Option<&'a str>,
+    /// `[macos] signing_identity`, which wins over the flag outside iOS.
+    pub(super) macos_signing_identity: Option<&'a str>,
+    pub(super) toml_p8_key_path: Option<&'a str>,
+    pub(super) toml_certificate: Option<&'a str>,
+    pub(super) toml_key_id: Option<&'a str>,
+    pub(super) toml_issuer_id: Option<&'a str>,
+}
+
+#[derive(Default)]
+pub(super) struct AppleCredentials {
+    pub(super) team_id: Option<String>,
+    pub(super) identity: Option<String>,
+    pub(super) p8_key_path: Option<String>,
+    pub(super) certificate_path: Option<String>,
+    /// A certificate exported from the Keychain, and its generated password.
+    pub(super) auto_exported_p12: Option<(String, String)>,
+    pub(super) certificate_password: Option<String>,
+    pub(super) key_id: Option<String>,
+    pub(super) issuer_id: Option<String>,
+}
+
+/// Resolves every Apple credential for `target`: flag, environment, perry.toml,
+/// saved config, prompt, then the Keychain. A target outside `APPLE_TARGETS`
+/// touches none of them.
+pub(super) fn resolve_apple_credentials(
+    target: &str,
+    args: &PublishArgs,
+    inputs: &AppleInputs,
+    sources: &mut dyn AppleSources,
+) -> AppleCredentials {
+    if !is_apple_target(target) {
+        return AppleCredentials::default();
+    }
+    let saved = inputs.saved;
+    let team_id = sources.credential(
+        args.apple_team_id.as_deref(),
+        "PERRY_APPLE_TEAM_ID",
+        inputs
+            .toml_team_id
+            .or_else(|| saved.and_then(|a| a.team_id.as_deref())),
+        "  Apple Team ID",
+    );
+    let identity_base = sources.credential(
+        args.apple_identity.as_deref(),
+        "PERRY_APPLE_IDENTITY",
+        inputs.toml_signing_identity,
+        "  Signing Identity",
+    );
+    // Outside iOS, a target-specific signing_identity from perry.toml [macos] wins.
+    let identity = if inputs.is_ios {
+        identity_base
+    } else {
+        inputs
+            .macos_signing_identity
+            .map(str::to_string)
+            .or(identity_base)
+    };
+    let p8_key_path = sources.path(
+        args.apple_p8_key.as_deref(),
+        "PERRY_APPLE_P8_KEY",
+        inputs
+            .toml_p8_key_path
+            .or_else(|| saved.and_then(|a| a.p8_key_path.as_deref())),
+        "  App Store Connect .p8 key path",
+    );
+    // A .p12 path, else an export from the Keychain; the password is never saved.
+    let explicit = sources.explicit_path(
+        args.certificate.as_deref(),
+        "PERRY_APPLE_CERTIFICATE",
+        inputs.toml_certificate,
+    );
+    let (certificate_path, auto_exported_p12) = if explicit.is_some() {
+        (explicit, None)
+    } else {
+        (None, sources.keychain_export(identity.as_deref()))
+    };
+    let certificate_password = certificate_path
+        .as_deref()
+        .and_then(|path| sources.certificate_password(path));
+    let key_id = sources.credential(
+        args.apple_key_id.as_deref(),
+        "PERRY_APPLE_KEY_ID",
+        inputs
+            .toml_key_id
+            .or_else(|| saved.and_then(|a| a.key_id.as_deref())),
+        "  App Store Connect Key ID",
+    );
+    let issuer_id = sources.credential(
+        args.apple_issuer_id.as_deref(),
+        "PERRY_APPLE_ISSUER_ID",
+        inputs
+            .toml_issuer_id
+            .or_else(|| saved.and_then(|a| a.issuer_id.as_deref())),
+        "  App Store Connect Issuer ID",
+    );
+    AppleCredentials {
+        team_id,
+        identity,
+        p8_key_path,
+        certificate_path,
+        auto_exported_p12,
+        certificate_password,
+        key_id,
+        issuer_id,
+    }
+}
+
+/// Writes the non-sensitive Apple fields to the saved config. Project fields
+/// (signing identity, certificate, provisioning profile) belong in perry.toml.
+pub(super) fn remember_apple_credentials(
+    saved: &mut PerryConfig,
+    target: &str,
+    credentials: &AppleCredentials,
+) {
+    if !is_apple_target(target) {
+        return;
+    }
+    let apple = saved.apple.get_or_insert_with(AppleSavedConfig::default);
+    if credentials.team_id.is_some() {
+        apple.team_id = credentials.team_id.clone();
+    }
+    if credentials.p8_key_path.is_some() {
+        apple.p8_key_path = credentials.p8_key_path.clone();
+    }
+    if credentials.key_id.is_some() {
+        apple.key_id = credentials.key_id.clone();
+    }
+    if credentials.issuer_id.is_some() {
+        apple.issuer_id = credentials.issuer_id.clone();
+    }
+}
+
 /// Resolve a credential value using priority: CLI flag → env var → saved config → interactive prompt.
 /// Returns None only if the field is optional and the user skips it.
 pub(super) fn resolve_credential(

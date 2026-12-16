@@ -8,13 +8,13 @@ use crate::expr::FnCtx;
 ///
 /// Those three tables are keyed by bare TypeScript name (`takeScreenshot`,
 /// `openURL`, `getLocale`, `preferencesGet`, `hapticPlay`, `schedule`, …) and
-/// used to be consulted on the name alone. But a function the user *imported
+/// would match on the name alone. But a function the user *imported
 /// from their own module* lowers to exactly the same `Expr::ExternFuncRef {
 /// name }` as a `perry/system` import does, so any user function whose name
-/// collided with one of those ~60 rows was hijacked into the native table:
+/// collides with one of those ~60 rows would be hijacked into the native table:
 ///
-/// * arity differs from the native row → `lower_perry_ui_table_call` dropped
-///   the call on the floor (silent miscompile — the reported symptom);
+/// * arity differs from the native row → `lower_perry_ui_table_call` drops
+///   the call on the floor (silent miscompile);
 /// * arity happens to match → the program links against an undefined
 ///   `perry_system_*` symbol even though it imports nothing native.
 ///
@@ -29,8 +29,8 @@ use crate::expr::FnCtx;
 ///
 /// A name with *no* import binding in this module (ambient `declare`s,
 /// synthesized extern refs) has no import source to contradict the table, so it
-/// keeps the historical name-only behaviour. Note this also means a `perry/*`
-/// import that never reaches `hir.imports` still dispatches as before — the
+/// keeps the name-only behaviour. Note this also means a `perry/*`
+/// import that never reaches `hir.imports` still dispatches — the
 /// gate can only ever *reject* a name that demonstrably came from elsewhere.
 pub(super) fn callee_is_from_perry_module(ctx: &FnCtx<'_>, name: &str, module: &str) -> bool {
     match ctx.imported_class_sources.get(name) {

@@ -125,8 +125,8 @@ fn e20g_named_global_reads_back_the_store() {
 
 /// KEEP: globals the runtime reads by name at run time (the derived
 /// `RUNTIME_GLOBAL_READS`, owner 2026-11-24: `onmessage` only; `Array`,
-/// `Promise`, `MessagePort`, `Temporal` and `WebAssembly` are not among them
-/// and moved to `e20g_realm_constructor_name_store_is_the_programs`), other
+/// `Promise`, `MessagePort`, `Temporal` and `WebAssembly` are not among them; see
+/// `e20g_realm_constructor_name_store_is_the_programs`), other
 /// holders. Computed-key global stores keep their E20 path unchanged
 /// (`Key::Any`); GK decides them first.
 #[test]
@@ -243,7 +243,7 @@ fn store_proven(src: &str, key: &str) -> bool {
 /// writable data global (`JSON`; `performance` is node's accessor pair, whose
 /// store runs its setter, so it is not one) is a proven store site; owner 2026-11-24 (RTREAD):
 /// a callable one too unless the runtime reads its name at run time
-/// (`Array` now proven); `console` and `WebAssembly` stay unproven.
+/// (`Array` is proven); `console` and `WebAssembly` stay unproven.
 #[test]
 fn e20g_declared_data_global_store_site() {
     let mut bad = Vec::new();

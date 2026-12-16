@@ -576,8 +576,7 @@ pub(super) fn match_records(
     }
     let target = u32::try_from(ip.checked_sub(address)?).ok()?;
     // A pc past every record of the run matches nothing in it: a Rust or
-    // libc frame above the nearest lower JS function, which used to scan
-    // every one of that function's record offsets to learn the same thing.
+    // libc frame above the nearest lower JS function.
     if functions[start..end]
         .iter()
         .all(|entry| target as usize > entry.max_offset as usize + max_delta)

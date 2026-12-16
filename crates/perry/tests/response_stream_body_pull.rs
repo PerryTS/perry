@@ -1,18 +1,17 @@
 //! Regression: `new Response(readableStream).text()` must DRIVE the stream's
 //! `pull` source, not just snapshot the chunks already queued at construction.
 //!
-//! Before the fix, `drain_readable_into_bytes` (perry-stdlib streams/subclass.rs)
-//! drained only the chunks present at the synchronous `new Response(stream)`
-//! instant and force-closed the stream. Data enqueued in `start(controller)`
-//! survived (already queued), but anything produced by a `pull(controller)`
-//! callback — sync OR async — was dropped, so `.text()` returned `""`. The
+//! `drain_readable_into_bytes` (perry-stdlib streams/subclass.rs) must not drain only
+//! the chunks present at the synchronous `new Response(stream)` instant and force-close
+//! the stream. Data enqueued in `start(controller)` survives (already queued), but
+//! anything produced by a `pull(controller)` callback — sync OR async — would be
+//! dropped, so `.text()` would return `""`. The
 //! canonical victim is axios's `trackStream`, which wraps `response.body` in a
-//! new stream whose async `pull` does `await reader.read()`; the empty body
-//! left the request promise unsettled and hung the app at startup.
+//! new stream whose async `pull` does `await reader.read()`; an empty body
+//! would leave the request promise unsettled and hang the app at startup.
 //!
-//! Fix: the drain now loops `maybe_pull` + the microtask runner until the
-//! stream reaches a terminal state, so the (possibly async) pull's
-//! `enqueue`/`close` land.
+//! The drain loops `maybe_pull` + the microtask runner until the stream reaches a
+//! terminal state, so the (possibly async) pull's `enqueue`/`close` land.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

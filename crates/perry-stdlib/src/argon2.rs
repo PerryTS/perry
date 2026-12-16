@@ -27,12 +27,9 @@ pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *m
         }
     };
 
-    // turnloop P4: argon2 is the phase's clearest case. The hash used to run
-    // *inline* inside an async block on the shared current-thread runtime —
-    // that is, on the thread that owns the JS heap — so `argon2.hash()` stalled
-    // the event loop for the whole derivation and only the resolution was
-    // deferred. It now runs on turnloop's shared blocking pool, and the JS
-    // string is built on the owning thread where allocation is legal.
+    // The derivation runs on turnloop's shared blocking pool so it does
+    // not stall the event loop; only a job the pool refuses runs inline. The JS
+    // string is built on the owning thread, where allocation is legal.
     pool_for_promise_deferred(
         promise as *mut u8,
         move || {
@@ -167,8 +164,7 @@ pub unsafe extern "C" fn js_argon2_needs_rehash(hash_ptr: *const StringHeader) -
             if parsed.algorithm.as_str() != "argon2id" {
                 return 1;
             }
-            // In a real implementation, we'd check memory cost, time cost, etc.
-            // For now, we assume current defaults are acceptable
+            // shortcut: never asks for a rehash; compare memory/time cost when callers need it.
             0
         }
         Err(_) => 1, // Invalid hash needs rehashing

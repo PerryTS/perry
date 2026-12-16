@@ -4,7 +4,7 @@
 //    traversal: Mesh holds `isMesh`, Scene / Group / Camera lack it). Each
 //    receiver's [[Get]] (ECMA-262 10.1.8.1) gives its own data value or
 //    `undefined`: the own-data-or-absent outcome, also when the slots
-//    differ. Before rule D it read "slots differ across the receiver set".
+//    differ.
 // Proven = a verdict that is neither No(..) nor Throws.
 use super::*;
 use perry_hir::Module;

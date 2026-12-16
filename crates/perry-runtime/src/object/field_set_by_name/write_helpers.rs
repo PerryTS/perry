@@ -1,9 +1,7 @@
 //! Key/diagnostic utilities and the non-plain-receiver write routines used
 //! by `js_object_set_field_by_name` (closure receivers, the #6530 class-object
-//! static mirror, and the native-module namespace override). Split out of
-//! `object/field_set_by_name.rs` (issue #7402) — pure relocation, no logic
-//! changes; the four previously file-private helpers are now `pub(super)` so
-//! the sibling modules of the split can reach them.
+//! static mirror, and the native-module namespace override). Helpers marked `pub(super)`
+//! are shared with the sibling modules of `object/field_set_by_name.rs`.
 
 use super::*;
 

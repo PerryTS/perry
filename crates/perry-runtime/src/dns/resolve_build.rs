@@ -2,8 +2,8 @@ use super::*;
 
 use crate::dns_resolver::{Answer, ResolvedRecord};
 
-/// Deterministic-mode (`PERRY_DETERMINISTIC_NET=1`) loopback answers — the
-/// pre-#4911 behavior, kept for reproducible parity fixtures.
+/// Deterministic-mode (`PERRY_DETERMINISTIC_NET=1`) loopback answers for reproducible
+/// parity fixtures.
 pub(crate) fn deterministic_resolve_records(kind: RecordKind, name: &str) -> f64 {
     if !localhost_name(name) {
         return empty_array_value();

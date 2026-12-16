@@ -705,9 +705,8 @@ pub(crate) fn lower_member_tail(
         // the time we're here the imported Ident has already been
         // value-form-lowered to `NativeModuleRef(module)` and the
         // original symbol name is no longer reachable from `object`.
-        // Issue #859 followup: `test_issue_pino_prototype_undefined`
-        // (the v0.5.938 #894 regression) hits exactly this with
-        // `(EventEmitter as any).prototype`.
+        // Issue #859: `test_issue_pino_prototype_undefined` hits exactly this
+        // with `(EventEmitter as any).prototype`.
         let obj_is_named_import = match member.obj.as_ref() {
             ast::Expr::Ident(obj_ident) => matches!(
                 ctx.lookup_native_module(obj_ident.sym.as_ref()),
@@ -817,7 +816,7 @@ pub(crate) fn lower_member_tail(
             //   - the index is NOT a string literal at the source level
             //     (literal keys are caught by the fold below, and never
             //     constitute string-obfuscation),
-            //   - the refusal pass is enabled — OFF by default since #5263,
+            //   - the refusal pass is enabled — OFF by default (#5263),
             //     re-armed under `--lockdown` / `perry.lockdown` or the explicit
             //     opt-out `PERRY_ALLOW_DYNAMIC_STDLIB=0` /
             //     `perry.allowDynamicStdlibDispatch: false`,

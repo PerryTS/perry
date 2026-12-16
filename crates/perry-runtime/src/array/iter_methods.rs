@@ -147,15 +147,11 @@ mod rooted_iter_array_tests {
 /// `Set`/`Map` arrives there. Run the collection's own `forEach` and report
 /// `true`; a genuine array-like receiver reports `false` and falls through.
 ///
-/// This MUST run before `normalize_array_receiver`. #8041 made `clean_arr_ptr`
-/// — which `normalize_array_receiver` funnels into — reject every *tracked
-/// non-array*, where it previously rejected only `GC_TYPE_OBJECT` /
-/// `GC_TYPE_CLOSURE`. That is correct for the array layout question, but it
-/// nulls a `GC_TYPE_SET` / `GC_TYPE_MAP` receiver, and #5989's reroute sat
-/// AFTER the normalize call, behind `if arr.is_null() { return; }`. The reroute
-/// therefore became unreachable and every fused `set.forEach(cb)` /
-/// `map.forEach(cb)` silently iterated nothing. Same ordering fix #8060 applied
-/// to the indexed read and #8090/#8119 applied to the typed-array question.
+/// This MUST run before `normalize_array_receiver`: `clean_arr_ptr`, which it funnels into,
+/// rejects every *tracked non-array*. That is correct for the array layout question, but
+/// it nulls a `GC_TYPE_SET` / `GC_TYPE_MAP` receiver, so a reroute placed after the
+/// normalize call, behind `if arr.is_null() { return; }`, never runs and every fused
+/// `set.forEach(cb)` / `map.forEach(cb)` would iterate nothing.
 ///
 /// Tag-gated exactly as `js_array_get_f64` is (#7765): every registered
 /// `Map`/`Set` IS its `arena_alloc_gc(_, _, GC_TYPE_MAP|GC_TYPE_SET)` header,
@@ -339,10 +335,7 @@ pub extern "C" fn js_array_map(
         // scan (copied-minor eligibility requires no conservative stack scan).
         // Closures are non-movable, so an unrooted one is swept in place mid-
         // loop → the next dispatch calls freed memory ("object is not a
-        // function" / wild-pointer crash). It used to be masked by
-        // the non-copying fallback minor, which DOES run the
-        // conservative scan; that knob was deleted in #7611, so there is no
-        // longer a configuration in which this rooting is optional. See gh #6206.
+        // function" / wild-pointer crash). No configuration makes this rooting optional (gh #6206).
         let cb_handle = scope.root_raw_const_ptr(callback);
 
         // ECMA-262 §23.1.3.20 step 5: ArraySpeciesCreate(O, len) runs BEFORE
@@ -895,18 +888,8 @@ pub extern "C" fn js_array_find_last_index(
 /// at - element access supporting negative indices (arr.at(-1) = last)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
-    // 23.1.3.1 step 3 / 23.2.3.1: ToIntegerOrInfinity( index ) runs an object
-    // operand's `valueOf` before the receiver is read; the typed-array and
-    // Buffer arms below get the number.
-    let (index, arr) = super::splice_slice::index_operand_across(arr, index);
-    let arr = normalize_array_receiver(arr);
-    if arr.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    // If this pointer is actually a typed-array, dispatch there. Typed arrays
-    // and Uint8Array/Buffer have different layouts than ArrayHeader, and the
-    // codegen happily routes their `.at(i)` through this generic helper.
-    let addr = arr as usize;
+    // A typed receiver validates and captures its length before ToIntegerOrInfinity.
+    let addr = crate::array::array_receiver_addr(arr.cast_mut());
     if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
         return crate::typedarray_hook_slots::js_typed_array_at(
             addr as *const crate::typedarray_hook_slots::TypedArrayHeader,
@@ -914,21 +897,12 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
         );
     }
     if crate::buffer::is_registered_buffer(addr) {
-        return crate::buffer::bytes::no_gc(|scope| {
-            let Ok(data) =
-                crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
-            else {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
-            };
-            let length = data.len() as i64;
-            let idx = if (index as i64) < 0 {
-                index as i64 + length
-            } else {
-                index as i64
-            };
-            data.get(idx as usize)
-                .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |n| *n as f64)
-        });
+        return unsafe { crate::buffer::buffer_at(addr, index) };
+    }
+    let (index, arr) = super::splice_slice::index_operand_across(arr, index);
+    let arr = normalize_array_receiver(arr);
+    if arr.is_null() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     unsafe {
         let length = (*arr).length as i64;

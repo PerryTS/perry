@@ -54,7 +54,7 @@ fn manifest_param_counts_match_dispatch_table() {
 
     for sig in iter_native_method_signatures() {
         // Only the auto-derivable shape — instance methods and
-        // class-filtered rows are deliberately loose for now.
+        // class-filtered rows are deliberately loose.
         if sig.has_receiver || sig.class_filter.is_some() {
             continue;
         }

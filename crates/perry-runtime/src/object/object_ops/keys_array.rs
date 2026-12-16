@@ -361,13 +361,9 @@ unsafe fn ensure_key_in_keys_array_inner(
     }
 
     // #10868 step 2.5 stage 1b: the canonical successor for this ordered list
-    // plus `key`. The clone-before-append this replaces existed because the
-    // array might be shared; every keys array is shared now, so the question
-    // is not asked — and the clone it used to answer with was a fresh address
-    // per receiver, which is a fresh LAYOUT per receiver. This site is the
-    // census's `object_ops/keys_array.rs:318`, 5,334 `key_count` mints, and
-    // it is the mechanism named in the #10287 comment above: a receiver that
-    // defines one key can never again share a keys array with its siblings.
+    // plus `key`. It never clones before appending: a clone is a fresh address per receiver,
+    // which is a fresh LAYOUT per receiver, so a receiver that defines one key could never again
+    // share a keys array with its siblings (the mechanism named in the #10287 comment above).
     // Two modes, as in the `[[Set]]` tail: an ordinary receiver's list is a
     // shared layout and interns; a latched receiver owns its list.
     let new_keys = match crate::object::canonical_keys::SharedLayout::of_receiver(obj) {

@@ -20,10 +20,9 @@ unsafe fn assert_membership(obj: *mut ObjectHeader, name: &str, expected: bool) 
     );
 }
 
-/// Before #10059, both membership helpers returned false as soon as the
-/// object's key count became 65,537. Build through the exact boundary once and
-/// assert the last key at each size, a present-undefined key, short and Unicode
-/// keys, an absent key, and index invalidation after delete/reinsert.
+/// Both membership helpers must stay correct past 65,536 keys (#10059). Build through the
+/// exact boundary once and assert the last key at each size, a present-undefined key, short and
+/// Unicode keys, an absent key, and index invalidation after delete/reinsert.
 #[test]
 fn own_key_membership_crosses_65536_without_a_cutoff() {
     let _lock = crate::gc::global_side_table_test_lock();

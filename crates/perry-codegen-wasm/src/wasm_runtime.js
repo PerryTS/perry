@@ -4460,9 +4460,9 @@ function perry_ui_label_create(text, field) {
   }
   return uiAlloc(label);
 }
-function perry_ui_set_control_size(h, size) { /* 0=regular 1=small 2=mini 3=large */
+function perry_ui_set_control_size(h, size) { /* 0=mini 1=small 2=regular 3=large */
   const el = uiGet(h); if (!el) return;
-  const sizes = ["", "0.85em", "0.75em", "1.2em"];
+  const sizes = ["0.75em", "0.85em", "", "1.2em"];
   el.style.fontSize = sizes[size] || "";
 }
 function perry_ui_set_widget_hidden(h, hidden) { const el = uiGet(h); if (el) el.style.display = hidden ? "none" : ""; }

@@ -3,8 +3,8 @@
 //! builtin contract states runs no invoke of its own; the arm binds the
 //! contract's invokes as program calls. A value later handed to code that
 //! may write it gets that code's calls (⊤ arguments) once.
-//! (B), the receiver-family narrowing of an escaped method's `this`, is
-//! removed (owner 11-26): no runtime check backs it. The (B) tests state
+//! (B) (owner 11-26): an escaped method's `this` is not narrowed to a receiver
+//! family; no runtime check backs it. The (B) tests state
 //! the sound behaviour: unknown code calls a method it holds on any
 //! receiver, so its `this` holds ⊤.
 use super::*;

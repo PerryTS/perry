@@ -13,14 +13,16 @@ function uiAlloc(el) {
 function uiGet(h) { return uiHandles.get(h); }
 
 // @dom root
-// CSS Reset for UI
+// CSS Reset for UI. A constructed sheet, which a `style-src 'self'` policy allows.
+// `:where` gives the full-window layout no specificity, so the page's own CSS replaces it.
 (function() {
-  const s = document.createElement("style");
-  s.textContent = `
+  const s = new CSSStyleSheet();
+  s.replaceSync(`
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100vw; height: 100vh; overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-#perry-root { display: flex; flex-direction: column; width: 100%; flex: 1 1 0%; min-height: 0; overflow: hidden; }
+:where(html, body) { width: 100vw; height: 100vh; overflow: hidden; }
+html, body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+#perry-root { display: flex; flex-direction: column; width: 100%; flex: 1 1 0%; min-height: 0; }
+:where(#perry-root) { overflow: hidden; }
 button { cursor: pointer; padding: 6px 16px; border: 1px solid #ccc; border-radius: 6px; background: transparent; font: inherit; color: inherit; }
 button:hover { opacity: 0.85; }
 button:active { opacity: 0.7; }
@@ -31,8 +33,8 @@ fieldset { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
 legend { font-weight: 600; padding: 0 6px; }
 details::details-content { display: flex; flex-direction: column; gap: inherit; }
 progress { width: 100%; }
-  `;
-  document.head.appendChild(s);
+  `);
+  document.adoptedStyleSheets.push(s);
 })();
 
 function uiGetRoot() {

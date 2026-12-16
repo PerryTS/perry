@@ -1136,7 +1136,7 @@ pub(crate) fn event_emitter_method(
                         t
                     }
                 };
-                program_events::program_events_remove(m, target, call, key, ty, f);
+                program_events::program_events_remove(m, origin, target, call, key, ty, f);
             }
             ret_tok(m, call, origin)
         }

@@ -177,9 +177,7 @@ pub(crate) fn arm_crypto_hash_chain(
             // the same handle protocol the standalone `createHash`
             // / `createHmac` arms use: allocate a Hash/Hmac handle,
             // chain `.update(data).digest(enc)` via runtime method
-            // dispatch. Previously this arm returned `""` silently —
-            // see #1076 (HMAC signature verification always failing
-            // when `alg` was a `const`-bound or for-of-bound name).
+            // dispatch, so a `const`-bound or for-of-bound `alg` works (#1076).
             if create_args.is_empty() || update_args.is_empty() {
                 // Mirror the legacy empty-string return for malformed
                 // input so downstream chains keep their shape.

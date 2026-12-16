@@ -625,18 +625,13 @@ fn drain_output(
     }
 }
 
-/// Apply `Content-Encoding`. `reqwest` did this transparently, so a caller
-/// that used to read JSON out of a gzipped response must keep doing so.
-/// The response's effective `Content-Encoding`, innermost last.
+/// The response's effective `Content-Encoding`, outermost last.
 ///
-/// Two things this has to get right and an earlier draft did not.
 /// `Content-Encoding` is a **list** (`gzip, gzip` is legal), and it may appear
 /// on **several header lines**, which are equivalent to one comma-joined line.
 /// `turnloop_http::compression` matches a single token exactly — it has no
 /// splitting of its own — so a list handed to it straight fails the whole
-/// response with `UND_ERR_NOT_SUPPORTED`. That became reachable the moment this
-/// client started sending `Accept-Encoding` of its own, which the reqwest build
-/// never did (no decompression feature is enabled anywhere in the workspace).
+/// response with `UND_ERR_NOT_SUPPORTED`.
 ///
 /// `identity` and empty entries are dropped rather than passed on.
 fn content_encodings(headers: &[(String, Vec<u8>)]) -> Vec<String> {

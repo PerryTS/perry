@@ -3,18 +3,15 @@
 //! The Itanium fallback walker resolves every SP-relative root against this one
 //! value, and the number it hands back is not the number its name suggests.
 //! DWARF defines a frame's CFA as the *caller's* stack pointer before the call,
-//! which is why `unwind::walk_frame` used to compute `CFA - stack_size` to get
-//! back down to the frame's own stack pointer. Measured, that subtraction is
-//! wrong: inside an `_Unwind_Backtrace` callback the CFA already IS the stack
-//! pointer of the frame whose return address `_Unwind_GetIP` reports, so the
-//! subtraction moved every root one whole frame too low — reading, and under
-//! evacuation *writing*, words that belong to a dead callee frame.
+//! which would suggest computing `CFA - stack_size` to get back down to the frame's
+//! own stack pointer. That subtraction is wrong: inside an `_Unwind_Backtrace`
+//! callback the CFA already IS the stack pointer of the frame whose return address
+//! `_Unwind_GetIP` reports, so subtracting would move every root one whole frame too
+//! low — reading, and under evacuation *writing*, words that belong to a dead callee
+//! frame.
 //!
 //! Nothing downstream can catch that: no code knows what a root slot is
-//! supposed to contain, so wrong words look exactly like right ones. The bug
-//! survived because on aarch64 this walker is only the fallback — the x29 chain
-//! normally answers first — and it surfaced on aarch64-Linux only once a legal
-//! 8-mod-16 frame record made the chain walk bail into it (#7392).
+//! supposed to contain, so wrong words look exactly like right ones.
 //!
 //! So the contract is asserted here rather than trusted: each frame records its
 //! real stack pointer on the way in, the walk records the CFA it is given, and

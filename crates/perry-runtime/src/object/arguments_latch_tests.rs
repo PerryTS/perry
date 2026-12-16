@@ -12,11 +12,11 @@ fn args_object_of(restricted: bool) -> *mut ObjectHeader {
 }
 
 /// #10509: an arguments object is an exotic read receiver, and its shape says
-/// so through the prototype identity alone. Marking it used to move every
-/// object onto a PRIVATE shape lineage (a counter-unique semantic generation),
-/// so each call minted ShapeIds from a 2^30 counter that parks at the end: a
-/// program making enough arguments objects would fail-stop. One arity and
-/// callee kind is one shape, whatever the number of objects.
+/// so through its object kind (`Arguments` / `ArgumentsStrict`). Marking it must not
+/// move each object onto a PRIVATE shape lineage (a counter-unique semantic
+/// generation): ShapeIds minted from a 2^30 counter that parks at the end would
+/// fail-stop a program making enough arguments objects. One arity and callee kind is
+/// one shape, whatever the number of objects.
 #[test]
 fn arguments_objects_of_one_arity_share_one_shape() {
     for restricted in [false, true] {

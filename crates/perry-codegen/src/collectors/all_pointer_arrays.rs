@@ -327,8 +327,7 @@ mod tests {
     }
 
     /// `out[0] = {...}` on an array-typed local lowers to `PutValueSet`, not
-    /// `IndexSet` — the form the kill list originally missed, caught by the
-    /// probe in the #7469 PR.
+    /// `IndexSet`: the kill list must cover that form (#7469).
     #[test]
     fn a_put_value_store_refuses_the_local() {
         let stmts = vec![

@@ -56,11 +56,11 @@ pub struct EncodedHead {
     pub encoder: Option<Encoder>,
 }
 
-pub(crate) fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
+pub(crate) fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.clone())
+        .map(|(_, v)| v.as_str())
 }
 
 /// Whether a response with this status, for this request method, may carry a
@@ -144,6 +144,62 @@ pub fn align_headers(
     }
 }
 
+/// The head [`encode_head`] serializes, written straight from `headers`:
+/// `None` when the encoder has something to refuse or to add (an invalid
+/// field, a length that is missing, repeated or not the framing's own).
+pub fn plain_head(
+    status: u16,
+    status_message: Option<&str>,
+    headers: &[(String, String)],
+    framing: Framing,
+) -> Option<Vec<u8>> {
+    let (mut lengths, mut codings) = (0, 0);
+    for (name, value) in headers {
+        let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+        if name.is_empty()
+            || !name.bytes().all(token)
+            || value.bytes().any(|b| (b < 32 && b != b'\t') || b == 127)
+        {
+            return None;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            let own = matches!(framing, Framing::Sized(n)
+                if value.bytes().all(|b| b.is_ascii_digit()) && value.parse() == Ok(n));
+            if !own {
+                return None;
+            }
+            lengths += 1;
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            if framing != Framing::Chunked || !value.eq_ignore_ascii_case("chunked") {
+                return None;
+            }
+            codings += 1;
+        }
+    }
+    let framed = match framing {
+        Framing::Sized(_) => lengths == 1,
+        Framing::Chunked => codings == 1,
+        Framing::NoBody | Framing::UntilClose => false,
+    };
+    if !framed || !(100..1000).contains(&status) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(256);
+    write_status_line(&mut bytes, status, status_message);
+    write_fields(&mut bytes, headers);
+    Some(bytes)
+}
+
+fn write_fields(bytes: &mut Vec<u8>, headers: &[(String, String)]) {
+    for (name, value) in headers {
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(b": ");
+        bytes.extend_from_slice(value.as_bytes());
+        bytes.extend_from_slice(b"\r\n");
+    }
+    bytes.extend_from_slice(b"\r\n");
+}
+
 /// Serialize the status line and headers, and open the body encoder.
 ///
 /// `headers` is emitted verbatim, in order, with the case the handler used —
@@ -175,13 +231,7 @@ pub fn encode_head(
     if matches!(framing, Framing::UntilClose | Framing::NoBody) {
         let mut bytes = Vec::with_capacity(256);
         write_status_line(&mut bytes, status, status_message);
-        for (name, value) in headers {
-            bytes.extend_from_slice(name.as_bytes());
-            bytes.extend_from_slice(b": ");
-            bytes.extend_from_slice(value.as_bytes());
-            bytes.extend_from_slice(b"\r\n");
-        }
-        bytes.extend_from_slice(b"\r\n");
+        write_fields(&mut bytes, headers);
         return Ok(EncodedHead {
             bytes,
             encoder: None,
@@ -246,15 +296,12 @@ fn write_status_line(out: &mut Vec<u8>, status: u16, message: Option<&str>) {
         out.extend_from_slice(line.as_bytes());
         return;
     }
-    let reason = message
-        .map(str::to_string)
-        .or_else(|| {
-            http::StatusCode::from_u16(status)
-                .ok()
-                .and_then(|s| s.canonical_reason())
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
+    let reason = message.unwrap_or_else(|| {
+        http::StatusCode::from_u16(status)
+            .ok()
+            .and_then(|s| s.canonical_reason())
+            .unwrap_or_default()
+    });
     out.extend_from_slice(b"HTTP/1.1 ");
     out.extend_from_slice(status.to_string().as_bytes());
     out.push(b' ');
@@ -275,6 +322,42 @@ fn patch_status_line(bytes: &mut Vec<u8>, status: u16, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_head_is_the_encoders_or_declines() {
+        let field = |n: &str, v: &str| (n.to_string(), v.to_string());
+        let length = field("Content-Length", "5");
+        let chunked = field("Transfer-Encoding", "chunked");
+        let text = field("X-Text", "a\tb \u{e9}");
+        let cases = [
+            (vec![text.clone(), length.clone()], Framing::Sized(5), true),
+            (vec![text.clone(), chunked.clone()], Framing::Chunked, true),
+            (vec![text.clone()], Framing::Sized(5), false),
+            (
+                vec![length.clone(), length.clone()],
+                Framing::Sized(5),
+                false,
+            ),
+            (vec![length.clone()], Framing::Sized(6), false),
+            (vec![length.clone(), chunked], Framing::Sized(5), false),
+            (
+                vec![field("Bad Name", "x"), length.clone()],
+                Framing::Sized(5),
+                false,
+            ),
+            (vec![field("X", "a\r\nb"), length], Framing::Sized(5), false),
+        ];
+        for (headers, framing, plain) in cases {
+            for (status, message) in [(200, None), (404, Some("Nope")), (299, None)] {
+                let direct = plain_head(status, message, &headers, framing);
+                assert_eq!(direct.is_some(), plain, "{headers:?} {framing:?}");
+                if let Some(direct) = direct {
+                    let encoded = encode_head(status, message, &headers, framing).expect("head");
+                    assert_eq!(direct, encoded.bytes);
+                }
+            }
+        }
+    }
 
     #[test]
     fn head_and_no_content_statuses_forbid_a_body() {

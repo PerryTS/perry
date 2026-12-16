@@ -1,0 +1,1 @@
+`perry/ui`: the window, tray, toolbar, sheet, table, web view, PDF, camera, keyboard and pointer functions are defined once and shared by the platform backends. `cameraSampleColor` returns -1 instead of 0 on tvOS and watchOS, which have no camera.

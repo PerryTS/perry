@@ -134,12 +134,9 @@ fn truthy(raw: Option<&str>) -> bool {
 /// Resolve both scan knobs together.
 ///
 /// **ABORT IMPLIES SCAN** (#7154 tooling). `PERRY_GC_FROMSPACE_SCAN_ABORT=1` on
-/// its own used to be completely inert: `run_fromspace_scan` returned at the
-/// `fromspace_scan_enabled()` gate, the scan never ran, there was nothing to
-/// abort, and the run reported success. A knob that reads as "abort on the
-/// first offender" and silently does nothing is exactly the class of defect the
-/// GC knob kill-policy exists for — and exactly what an investigator reaching
-/// for the abort switch mid-hunt would be misled by.
+/// its own implies the scan: an abort switch with no scan to abort would be a knob
+/// that silently does nothing, which is the class of defect the GC knob kill-policy
+/// exists for.
 ///
 /// Pure so it is testable without mutating the process environment (the live
 /// readers cache in a `OnceLock`).

@@ -27,11 +27,9 @@ pub extern "C" fn js_perf_clear_resource_timings() -> f64 {
 const RESOURCE_TIMING_BUFFER_DEFAULT: usize = 250;
 
 crate::perry_thread_local! {
-    /// 2026-07-09 GC audit wave 2: the setter used to be a no-op and the
-    /// timeline had NO cap, so per-request `markResourceTiming` leaked
-    /// entries (plus their materialized entry objects, GC-rooted via
-    /// `object_bits`) forever. Node caps 'resource' entries at 250 by
-    /// default and drops new ones when the buffer is full.
+    /// Node caps 'resource' entries at 250 by default and drops new ones when the buffer is
+    /// full. Without the cap, per-request `markResourceTiming` leaks entries (plus their
+    /// materialized entry objects, GC-rooted via `object_bits`).
     static RESOURCE_TIMING_BUFFER_SIZE: Cell<usize> =
         const { Cell::new(RESOURCE_TIMING_BUFFER_DEFAULT) };
 }

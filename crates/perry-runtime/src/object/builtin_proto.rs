@@ -53,8 +53,9 @@
 //!
 //! A member the image gives a built-in prototype, constructor or namespace is
 //! never written by the program: replacing, deleting or redefining it, or
-//! relinking the object, is a `TypeError` at the store; adding a member works
-//! and is modelled as before. Every funnel reports WHAT it is about to do
+//! relinking the object, is a `TypeError` at the store; adding a member
+//! is an ordinary add unless the holder is add-locked (`perry-abi/src/lock.rs`), as
+//! `Object.prototype` is. Every funnel reports WHAT it is about to do
 //! ([`Mutation`]); [`note_sealed_write`] decides once, for the sealed
 //! families [`locked_family`] names (the `BuiltinProto` families only; not
 //! namespace holders or constructor statics, `console`, the realm global or a
@@ -992,7 +993,7 @@ pub(crate) unsafe fn interp_refuse_integrity(holder: usize) {
 
 /// R-INTERP-NS's families: the namespace holders and constructor statics
 /// bags (`builtin_namespace::FIRST..GLOBAL_FAMILY`) and the realm global,
-/// except `console` (it keeps today's treatment, CWN Q2 2026-12-13).
+/// except `console` (CWN Q2 2026-12-13).
 #[inline(always)]
 pub(crate) fn interp_locked_family(family: usize) -> bool {
     use super::builtin_namespace::{CONSOLE_FAMILY, FIRST, GLOBAL_FAMILY};

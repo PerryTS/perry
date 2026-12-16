@@ -2,7 +2,7 @@ use crate::ffi::class_addMethod;
 use crate::ffi::sel_registerName;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
+use objc2::{define_class, msg_send, AnyThread, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventModifierFlags,
     NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowStyleMask,
@@ -11,11 +11,10 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
 
 use crate::widgets;
+pub use perry_ui_apple::callbacks::action::set_timer;
+use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 
 thread_local! {
     pub(crate) static APPS: RefCell<Vec<AppEntry>> = const { RefCell::new(Vec::new()) };
@@ -24,15 +23,14 @@ thread_local! {
 }
 
 struct PendingShortcut {
-    key_ptr: *const u8,
+    key: String,
     modifiers: f64,
-    callback: f64,
+    callback: HeldCallback,
 }
 
 thread_local! {
-    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
-    pub(crate) static WINDOWS: RefCell<Vec<WindowEntry>> = const { RefCell::new(Vec::new()) };
+    static ON_TERMINATE_CALLBACK: RefCell<Option<HeldCallback>> = const { RefCell::new(None) };
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<HeldCallback>> = const { RefCell::new(None) };
     static PENDING_ICON_PATH: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Files requested to be opened via macOS Open With / double-click.
     static PENDING_OPEN_FILES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -42,10 +40,6 @@ thread_local! {
     static QUIT_ON_LAST_WINDOW_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the window needs rounded corners (set by frameless, applied in app_run).
     static PENDING_ROUNDED_CORNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) struct WindowEntry {
-    pub(crate) window: Retained<NSWindow>,
 }
 
 pub(crate) struct AppEntry {
@@ -69,7 +63,8 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Create an app with title, width, height.
 pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
-    crate::gc::ensure_registered();
+    perry_ui::ensure_gc_scanner_registered();
+    perry_ui_apple::ensure_gc_scanner_registered();
     let title = if title_ptr.is_null() {
         "Perry App".to_owned()
     } else {
@@ -401,12 +396,7 @@ pub fn app_run(_app_handle: i64) {
     // pressure (WARN → minor, CRITICAL → full collect). See memory_pressure.rs.
     crate::memory_pressure::install();
 
-    // Phase 2 v3.3: register cross-platform showToast / setText handlers.
-    // These are no-ops on harmonyos (where the ArkUI drain-queue path
-    // owns the dispatch) but on macOS they wire `perry_arkts_show_toast`
-    // and `perry_arkts_set_text` to our native NSPanel toast presenter
-    // and NSTextField setStringValue: respectively.
-    register_cross_platform_text_handlers();
+    crate::state::install_runtime_hooks(widgets::toast::show);
 
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
 
@@ -505,6 +495,8 @@ pub fn app_run(_app_handle: i64) {
                 }
             }
 
+            crate::pointer::follow_moves(&entry.window);
+
             // Accessory/background apps stay window-less at launch (the tray
             // owns presentation). Skip ordering the window front.
             if suppress_window {
@@ -596,36 +588,11 @@ pub fn app_run(_app_handle: i64) {
         std::mem::forget(target);
     }
 
-    // Register UI function pointers for geisterhand dispatch
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
-            fn perry_geisterhand_register_screenshot_capture(
-                f: extern "C" fn(*mut usize) -> *mut u8,
-            );
-            fn perry_geisterhand_register_textfield_set_string(f: extern "C" fn(i64, i64));
-            fn perry_geisterhand_register_scroll_set(f: extern "C" fn(i64, f64, f64));
-            fn perry_geisterhand_register_read_value(f: extern "C" fn(i64, *mut usize) -> *mut u8);
-            fn perry_geisterhand_register_query_tree(f: extern "C" fn(*mut usize) -> *mut u8);
-            fn perry_geisterhand_register_apply_style(
-                f: extern "C" fn(i64, u32, f64, f64, f64, f64),
-            );
-        }
-        unsafe {
-            perry_geisterhand_register_state_set(crate::perry_ui_state_set);
-            perry_geisterhand_register_screenshot_capture(
-                crate::screenshot::perry_ui_screenshot_capture,
-            );
-            perry_geisterhand_register_textfield_set_string(crate::perry_ui_textfield_set_string);
-            perry_geisterhand_register_scroll_set(
-                crate::widgets::scrollview::perry_ui_scroll_set_offset,
-            );
-            perry_geisterhand_register_read_value(crate::widgets::perry_ui_read_widget_value);
-            perry_geisterhand_register_query_tree(crate::widgets::perry_ui_query_widget_tree);
-            perry_geisterhand_register_apply_style(crate::geisterhand_style::apply_style);
-        }
-    }
+    perry_ui::geisterhand::install(Some(perry_ui::geisterhand::Reader {
+        scroll_to: crate::widgets::scrollview::scroll_to,
+        value: crate::widgets::read_value,
+        frames: crate::widgets::frames,
+    }));
 
     crate::display_link::install();
     install_test_mode_exit_timer();
@@ -769,72 +736,6 @@ pub fn app_set_size(app_handle: i64, width: f64, height: f64) {
 // ============================================
 // Keyboard Shortcuts
 // ============================================
-
-thread_local! {
-    static SHORTCUT_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
-static GLOBAL_HOTKEY_CALLBACKS: LazyLock<Mutex<HashMap<usize, f64>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-static NEXT_GLOBAL_HOTKEY_CALLBACK: AtomicUsize = AtomicUsize::new(1);
-
-fn invoke_global_hotkey_callback(key: usize) {
-    let callback = GLOBAL_HOTKEY_CALLBACKS
-        .lock()
-        .ok()
-        .and_then(|callbacks| callbacks.get(&key).copied());
-    if let Some(callback) = callback {
-        let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-        if !callback_ptr.is_null() {
-            unsafe {
-                js_closure_call0(callback_ptr, perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-    }
-}
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
-pub struct PerryShortcutTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryShortcutTarget"]
-    #[ivars = PerryShortcutTargetIvars]
-    pub struct PerryShortcutTarget;
-
-    impl PerryShortcutTarget {
-        #[unsafe(method(shortcutFired:))]
-        fn shortcut_fired(&self, _sender: &AnyObject) {
-            crate::catch_callback_panic("shortcut callback", std::panic::AssertUnwindSafe(|| {
-                let key = self.ivars().callback_key.get();
-                let closure_f64 = SHORTCUT_CALLBACKS.with(|cbs| {
-                    cbs.borrow().get(&key).copied()
-                });
-                if let Some(closure_f64) = closure_f64 {
-                    let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-                    unsafe {
-                        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-                    }
-                }
-            }));
-        }
-    }
-);
-
-impl PerryShortcutTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryShortcutTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
 
 /// Set the application dock icon from a file path.
 /// Stores the path; the icon is applied in app_run after activation policy is set.
@@ -1064,12 +965,6 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
         return;
     }
 
-    let callback_key = NEXT_GLOBAL_HOTKEY_CALLBACK.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut callbacks) = GLOBAL_HOTKEY_CALLBACKS.lock() {
-        callbacks.insert(callback_key, callback);
-    } else {
-        return;
-    }
     let mod_bits = modifiers as u64;
     let target_key = key_str.to_lowercase();
 
@@ -1089,73 +984,37 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
         ns_mods |= 1 << 18;
     } // Control
 
+    /// The modifiers a hotkey can ask for. Caps Lock or Fn does not stop it.
+    const MODIFIERS: u64 = 0xF << 17;
+    const KEY_DOWN_MASK: u64 = 1 << 10;
+
+    let callback = HeldCallback::new(callback);
+    let pressed = move |event: *const AnyObject| unsafe {
+        let key: Option<Retained<NSString>> = msg_send![event, charactersIgnoringModifiers];
+        let flags: u64 = msg_send![event, modifierFlags];
+        let is_key = key.is_some_and(|key| key.to_string().to_lowercase() == target_key);
+        if is_key && flags & MODIFIERS == ns_mods {
+            callback.call("global hotkey", None);
+        }
+    };
+    // One monitor hears the keys of the other apps, and one those of this app.
+    let others = block2::RcBlock::new(pressed.clone());
+    let own = block2::RcBlock::new(move |event: *const AnyObject| {
+        pressed(event);
+        event
+    });
+    // AppKit copies a block, and a monitor runs until it is removed.
     unsafe {
-        // NSEventMask for keyDown = 1 << 10
-        let key_down_mask: u64 = 1 << 10;
-
-        // Global monitor (fires when app is NOT focused)
-        let target_key_global = target_key.clone();
-        let global_block = block2::RcBlock::new(move |event: *const AnyObject| {
-            if event.is_null() {
-                return;
-            }
-            let chars: *const AnyObject = msg_send![event, charactersIgnoringModifiers];
-            if !chars.is_null() {
-                let utf8: *const std::os::raw::c_char = msg_send![chars, UTF8String];
-                if !utf8.is_null() {
-                    let event_key = std::ffi::CStr::from_ptr(utf8)
-                        .to_str()
-                        .unwrap_or("")
-                        .to_lowercase();
-                    let event_mods: u64 = msg_send![event, modifierFlags];
-                    // Mask to device-independent modifier flags only
-                    let relevant_mods = event_mods & 0xFFFF0000;
-                    if event_key == target_key_global && relevant_mods == ns_mods {
-                        invoke_global_hotkey_callback(callback_key);
-                    }
-                }
-            }
-        });
-
-        let ns_event_cls = objc2::class!(NSEvent);
-        let _: *const AnyObject = msg_send![
-            ns_event_cls,
-            addGlobalMonitorForEventsMatchingMask: key_down_mask,
-            handler: &*global_block
+        let _: Option<Retained<AnyObject>> = msg_send![
+            objc2::class!(NSEvent),
+            addGlobalMonitorForEventsMatchingMask: KEY_DOWN_MASK,
+            handler: &*others
         ];
-        std::mem::forget(global_block);
-
-        // Local monitor (fires when app IS focused)
-        let target_key_local = target_key;
-        let local_block =
-            block2::RcBlock::new(move |event: *const AnyObject| -> *const AnyObject {
-                if event.is_null() {
-                    return event;
-                }
-                let chars: *const AnyObject = msg_send![event, charactersIgnoringModifiers];
-                if !chars.is_null() {
-                    let utf8: *const std::os::raw::c_char = msg_send![chars, UTF8String];
-                    if !utf8.is_null() {
-                        let event_key = std::ffi::CStr::from_ptr(utf8)
-                            .to_str()
-                            .unwrap_or("")
-                            .to_lowercase();
-                        let event_mods: u64 = msg_send![event, modifierFlags];
-                        let relevant_mods = event_mods & 0xFFFF0000;
-                        if event_key == target_key_local && relevant_mods == ns_mods {
-                            invoke_global_hotkey_callback(callback_key);
-                        }
-                    }
-                }
-                event // Return the event (don't consume it)
-            });
-
-        let _: *const AnyObject = msg_send![
-            ns_event_cls,
-            addLocalMonitorForEventsMatchingMask: key_down_mask,
-            handler: &*local_block
+        let _: Option<Retained<AnyObject>> = msg_send![
+            objc2::class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: KEY_DOWN_MASK,
+            handler: &*own
         ];
-        std::mem::forget(local_block);
     }
 }
 
@@ -1171,13 +1030,15 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
     let app = NSApplication::sharedApplication(mtm);
 
     // If the menu bar exists, install immediately; otherwise buffer for later.
+    let key = unsafe { str_from_header(key_ptr) }.to_string();
+    let callback = HeldCallback::new(callback);
     let has_menu = app.mainMenu().is_some();
     if has_menu {
-        install_keyboard_shortcut(key_ptr, modifiers, callback, mtm);
+        install_keyboard_shortcut(&key, modifiers, callback, mtm);
     } else {
         PENDING_SHORTCUTS.with(|ps| {
             ps.borrow_mut().push(PendingShortcut {
-                key_ptr,
+                key,
                 modifiers,
                 callback,
             });
@@ -1187,29 +1048,20 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
 
 /// Install a single keyboard shortcut into the existing app menu.
 fn install_keyboard_shortcut(
-    key_ptr: *const u8,
+    key_str: &str,
     modifiers: f64,
-    callback: f64,
+    callback: HeldCallback,
     mtm: MainThreadMarker,
 ) {
-    let key_str = unsafe { str_from_header(key_ptr) };
     let app = NSApplication::sharedApplication(mtm);
 
     unsafe {
-        let target = PerryShortcutTarget::new();
-        let target_addr = Retained::as_ptr(&target) as usize;
-        target.ivars().callback_key.set(target_addr);
-
-        SHORTCUT_CALLBACKS.with(|cbs| {
-            cbs.borrow_mut().insert(target_addr, callback);
-        });
-
         let ns_key = NSString::from_str(&key_str);
         let title = NSString::from_str(&format!("Shortcut {}", key_str));
         let item = NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),
             &title,
-            Some(Sel::register(c"shortcutFired:")),
+            None,
             &ns_key,
         );
 
@@ -1230,8 +1082,7 @@ fn install_keyboard_shortcut(
         }
         item.setKeyEquivalentModifierMask(flags);
 
-        item.setTarget(Some(&target));
-        std::mem::forget(target);
+        on_action(&item, move |_| callback.call("keyboard shortcut", None));
 
         // Add to the app menu (first menu item's submenu)
         if let Some(main_menu) = app.mainMenu() {
@@ -1260,59 +1111,16 @@ fn flush_pending_shortcuts_inner(mtm: MainThreadMarker) {
     PENDING_SHORTCUTS.with(|ps| {
         let pending: Vec<PendingShortcut> = ps.borrow_mut().drain(..).collect();
         for shortcut in pending {
-            install_keyboard_shortcut(shortcut.key_ptr, shortcut.modifiers, shortcut.callback, mtm);
+            install_keyboard_shortcut(&shortcut.key, shortcut.modifiers, shortcut.callback, mtm);
         }
     });
 }
 
-// ============================================
-// Timer
-// ============================================
-
-thread_local! {
-    static TIMER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
-
 unsafe extern "C" {
-    fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     fn js_callback_timer_tick() -> i32;
     fn js_interval_timer_tick() -> i32;
 }
-
-pub struct PerryTimerTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryTimerTarget"]
-    #[ivars = PerryTimerTargetIvars]
-    pub struct PerryTimerTarget;
-
-    impl PerryTimerTarget {
-        #[unsafe(method(timerFired:))]
-        fn timer_fired(&self, _sender: &AnyObject) {
-            crate::catch_callback_panic("timer callback", std::panic::AssertUnwindSafe(|| {
-                unsafe {
-                    js_run_stdlib_pump();
-                    js_promise_run_microtasks();
-                }
-
-                let key = self.ivars().callback_key.get();
-                let closure_f64 = TIMER_CALLBACKS.with(|cbs| {
-                    cbs.borrow().get(&key).copied()
-                });
-                if let Some(closure_f64) = closure_f64 {
-                    let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-                    unsafe {
-                        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-                    }
-                }
-            }));
-        }
-    }
-);
 
 // ============================================
 // Timer Pump — drives setTimeout/setInterval callbacks
@@ -1372,11 +1180,7 @@ define_class!(
                     // letting an alloc-point collection land unbounded on
                     // this (main/UI) thread mid-gesture.
                     js_gc_step_us(2_000, std::ptr::null_mut());
-                    #[cfg(feature = "geisterhand")]
-                    {
-                        unsafe extern "C" { fn perry_geisterhand_pump(); }
-                        perry_geisterhand_pump();
-                    }
+                    perry_ui::geisterhand::pump();
                 }
             }));
         }
@@ -1386,15 +1190,6 @@ define_class!(
 impl PerryPumpTarget {
     fn new() -> Retained<Self> {
         let this = Self::alloc().set_ivars(PerryPumpTargetIvars);
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-impl PerryTimerTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryTimerTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -1479,7 +1274,7 @@ define_class!(
             device_token: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_device_token(
+                perry_ui_apple::system::notifications::dispatch_device_token(
                     device_token as *const _ as *mut AnyObject,
                 );
             }
@@ -1494,7 +1289,7 @@ define_class!(
             error: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_registration_failure(
+                perry_ui_apple::system::notifications::dispatch_registration_failure(
                     error as *const _ as *mut AnyObject,
                 );
             }
@@ -1509,7 +1304,7 @@ define_class!(
             user_info: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_remote_payload(
+                perry_ui_apple::system::notifications::dispatch_remote_payload(
                     user_info as *const _ as *mut AnyObject,
                 );
             }
@@ -1546,42 +1341,14 @@ define_class!(
 );
 
 fn invoke_terminate_callback() {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    let cb = ON_TERMINATE_CALLBACK.with(|c| *c.borrow());
-    if let Some(callback) = cb {
-        unsafe {
-            let ptr = js_nanbox_get_pointer(callback) as *const u8;
-            if !ptr.is_null() {
-                js_closure_call1(
-                    ptr,
-                    perry_ffi::JsThis::UNDEFINED,
-                    f64::from_bits(0x7FFC_0000_0000_0001),
-                ); // undefined
-            }
-        }
+    if let Some(callback) = ON_TERMINATE_CALLBACK.with_borrow(Clone::clone) {
+        callback.call("onTerminate", None);
     }
 }
 
 fn invoke_activate_callback() {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    let cb = ON_ACTIVATE_CALLBACK.with(|c| *c.borrow());
-    if let Some(callback) = cb {
-        unsafe {
-            let ptr = js_nanbox_get_pointer(callback) as *const u8;
-            if !ptr.is_null() {
-                js_closure_call1(
-                    ptr,
-                    perry_ffi::JsThis::UNDEFINED,
-                    f64::from_bits(0x7FFC_0000_0000_0001),
-                ); // undefined
-            }
-        }
+    if let Some(callback) = ON_ACTIVATE_CALLBACK.with_borrow(Clone::clone) {
+        callback.call("onActivate", None);
     }
 }
 
@@ -1604,262 +1371,18 @@ pub fn poll_open_file() -> String {
     })
 }
 
-/// Set a recurring timer. interval_ms is in milliseconds.
-/// The timer calls js_run_stdlib_pump() then invokes the callback.
-pub fn set_timer(interval_ms: f64, callback: f64) {
-    let interval_secs = interval_ms / 1000.0;
-
-    unsafe {
-        let target = PerryTimerTarget::new();
-        let target_addr = Retained::as_ptr(&target) as usize;
-        target.ivars().callback_key.set(target_addr);
-
-        TIMER_CALLBACKS.with(|cbs| {
-            cbs.borrow_mut().insert(target_addr, callback);
-        });
-
-        // NSTimer.scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:
-        let sel = Sel::register(c"timerFired:");
-        let _: Retained<AnyObject> = msg_send![
-            objc2::class!(NSTimer),
-            scheduledTimerWithTimeInterval: interval_secs,
-            target: &*target,
-            selector: sel,
-            userInfo: std::ptr::null::<AnyObject>(),
-            repeats: true
-        ];
-
-        // Keep the target alive
-        std::mem::forget(target);
-    }
-}
-
 // ============================================
 // Lifecycle Hooks
 // ============================================
 
 /// Register an onTerminate callback.
-pub fn register_on_terminate(callback: f64) {
-    ON_TERMINATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
-    });
+pub fn on_terminate(callback: f64) {
+    ON_TERMINATE_CALLBACK.set(Some(HeldCallback::new(callback)));
 }
 
 /// Register an onActivate callback.
-pub fn register_on_activate(callback: f64) {
-    ON_ACTIVATE_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
-    });
-}
-
-// ============================================
-// Multi-Window
-// ============================================
-
-/// Create a new window. Returns 1-based handle.
-pub fn window_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
-    let title = if title_ptr.is_null() {
-        "Window".to_owned()
-    } else {
-        unsafe { str_from_header(title_ptr) }
-    };
-    let w = if width > 0.0 { width } else { 400.0 };
-    let h = if height > 0.0 { height } else { 300.0 };
-
-    let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-
-    unsafe {
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-
-        let frame = CGRect::new(CGPoint::new(200.0, 200.0), CGSize::new(w, h));
-
-        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            frame,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        );
-
-        let ns_title = NSString::from_str(&title);
-        window.setTitle(&ns_title);
-
-        WINDOWS.with(|w| {
-            let mut windows = w.borrow_mut();
-            windows.push(WindowEntry { window });
-            windows.len() as i64
-        })
-    }
-}
-
-/// Set the root widget of a window.
-pub fn window_set_body(window_handle: i64, widget_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            if let Some(view) = crate::widgets::get_widget(widget_handle) {
-                windows[idx].window.setContentView(Some(&view));
-            }
-        }
-    });
-}
-
-/// Show a window (make key and order front).
-pub fn window_show(window_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            windows[idx].window.center();
-            windows[idx].window.makeKeyAndOrderFront(None);
-        }
-    });
-}
-
-/// Close a window.
-pub fn window_close(window_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            windows[idx].window.close();
-        }
-    });
-}
-
-/// Hide a window without destroying it.
-pub fn window_hide(window_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            windows[idx].window.orderOut(None);
-        }
-    });
-}
-
-/// Set window size. handle=0 targets the main app window.
-pub fn window_set_size(window_handle: i64, width: f64, height: f64) {
-    // Handle 0 = main app window
-    if window_handle == 0 {
-        APPS.with(|a| {
-            let apps = a.borrow();
-            if !apps.is_empty() {
-                let window = &apps[0].window;
-                unsafe {
-                    let frame: CGRect = objc2::msg_send![window, frame];
-                    // Keep top-left anchored: adjust origin.y by height difference
-                    let dy = frame.size.height - height;
-                    let new_frame = CGRect::new(
-                        CGPoint::new(frame.origin.x, frame.origin.y + dy),
-                        CGSize::new(width, height),
-                    );
-                    let _: () =
-                        objc2::msg_send![window, setFrame: new_frame, display: true, animate: false];
-                }
-            }
-        });
-        return;
-    }
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            let window = &windows[idx].window;
-            unsafe {
-                let frame: CGRect = objc2::msg_send![window, frame];
-                let dy = frame.size.height - height;
-                let new_frame = CGRect::new(
-                    CGPoint::new(frame.origin.x, frame.origin.y + dy),
-                    CGSize::new(width, height),
-                );
-                let _: () =
-                    objc2::msg_send![window, setFrame: new_frame, display: true, animate: true];
-            }
-        }
-    });
-}
-
-thread_local! {
-    static WINDOW_FOCUS_LOST_CBS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
-/// Register a callback for when the window loses focus.
-pub fn window_on_focus_lost(window_handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    }
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            let window = &windows[idx].window;
-            WINDOW_FOCUS_LOST_CBS.with(|cbs| {
-                cbs.borrow_mut().insert(window_handle, callback);
-            });
-            unsafe {
-                let center: Retained<AnyObject> =
-                    objc2::msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
-                let name = NSString::from_str("NSWindowDidResignKeyNotification");
-                let block = block2::RcBlock::new(move |_notif: *const AnyObject| {
-                    let callback = WINDOW_FOCUS_LOST_CBS
-                        .with(|callbacks| callbacks.borrow().get(&window_handle).copied());
-                    if let Some(callback) = callback {
-                        let ptr = js_nanbox_get_pointer(callback) as *const u8;
-                        js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                    }
-                });
-                let _: Retained<AnyObject> = objc2::msg_send![
-                    &*center,
-                    addObserverForName: &*name,
-                    object: &**window,
-                    queue: std::ptr::null::<AnyObject>(),
-                    usingBlock: &*block
-                ];
-                std::mem::forget(block);
-            }
-        }
-    });
-}
-
-pub(crate) fn scan_macos_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PENDING_SHORTCUTS.with(|shortcuts| {
-        for shortcut in shortcuts.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_f64_slot(&mut shortcut.callback);
-        }
-    });
-    for slot in [&ON_TERMINATE_CALLBACK, &ON_ACTIVATE_CALLBACK] {
-        slot.with(|slot| {
-            if let Some(callback) = slot.borrow_mut().as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-    SHORTCUT_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    TIMER_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    WINDOW_FOCUS_LOST_CBS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    if let Ok(mut callbacks) = GLOBAL_HOTKEY_CALLBACKS.lock() {
-        for callback in callbacks.values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    }
+pub fn on_activate(callback: f64) {
+    ON_ACTIVATE_CALLBACK.set(Some(HeldCallback::new(callback)));
 }
 
 // ============================================
@@ -1921,53 +1444,4 @@ pub fn get_app_icon(path_ptr: *const u8) -> i64 {
             widgets::register_widget(view)
         }
     })
-}
-
-// ============================================================================
-// Phase 2 v3.3: cross-platform showToast / setText wiring.
-// ============================================================================
-
-unsafe extern "C" {
-    /// Defined in `perry-runtime/src/ui_text_registry.rs`. Stores the
-    /// passed handler in an AtomicPtr that
-    /// `perry_arkts_show_toast`/`perry_arkts_set_text`/`perry_arkts_register_text_id`
-    /// consult on each call. No-op when `ohos-napi` is on (the drain-queue
-    /// path owns dispatch there).
-    fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
-    fn js_register_set_text_handler(
-        f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),
-    );
-    fn js_register_text_id_handler(
-        f: extern "C" fn(widget_handle: i64, id_ptr: *const u8, id_len: usize),
-    );
-    /// Issue #535 Layer 2 — `js_state_set` calls this for every NavStack
-    /// route bound to the changed state's synth id. Defined in
-    /// `perry-runtime/src/ui_text_registry.rs`'s `NAVSTACK_REGISTRY` block.
-    fn js_register_widget_hidden_handler(f: extern "C" fn(widget_handle: i64, hidden: i32));
-    /// Issue #610 — `js_state_set` calls this for every ForEach binding
-    /// when the bound `State<number>`'s value changes. The handler clears
-    /// the host's children, calls `render_closure(i)` for each
-    /// `i in [0..count)`, and adds each returned widget. Defined in
-    /// `perry-runtime/src/ui_text_registry.rs`'s `FOREACH_REGISTRY` block.
-    fn js_register_foreach_render_handler(
-        f: extern "C" fn(container_handle: i64, render_closure: f64, count: f64),
-    );
-    fn js_register_foreach_keyed_handler(
-        f: extern "C" fn(container_handle: i64, key_closure: f64, render_closure: f64, items: f64),
-    );
-}
-
-extern "C" fn navstack_set_widget_hidden(widget_handle: i64, hidden: i32) {
-    widgets::set_hidden(widget_handle, hidden != 0);
-}
-
-fn register_cross_platform_text_handlers() {
-    unsafe {
-        js_register_show_toast_handler(widgets::toast::show_toast_handler);
-        js_register_set_text_handler(widgets::text_registry::set_text_handler);
-        js_register_text_id_handler(widgets::text_registry::register_text_id_handler);
-        js_register_widget_hidden_handler(navstack_set_widget_hidden);
-        js_register_foreach_render_handler(widgets::foreach_registry::render_handler);
-        js_register_foreach_keyed_handler(widgets::foreach_registry::keyed_handler);
-    }
 }

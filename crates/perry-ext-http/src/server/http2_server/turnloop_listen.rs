@@ -36,8 +36,8 @@ impl H2Listen {
 /// Bind and accept HTTP/2 on the agent's turnloop loop, when this thread has
 /// one.
 ///
-/// A cluster worker binds with turnloop 0.1.0-alpha.6's `ReusePort::Share`,
-/// the `SO_REUSEPORT` bind it used to do by hand. `http2.createServer` has no
+/// A cluster worker binds with turnloop's `ReusePort::Share`
+/// (`SO_REUSEPORT`). `http2.createServer` has no
 /// SCHED_RR descriptor path (only `http.createServer` does).
 pub(super) fn try_listen_on_turnloop(server_handle: i64, host: &str, port: u16) -> H2Listen {
     if !crate::server::turnloop_h2::enabled() {

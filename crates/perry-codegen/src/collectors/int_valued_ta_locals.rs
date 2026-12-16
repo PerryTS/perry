@@ -16,9 +16,8 @@
 //! `l` / `r` are logically int32, but their declared type is erased to `Any`
 //! (the `let l = lr[off]` inference does not propagate the element type). The
 //! specialized entry proves `lr` is a numeric array at runtime, but the local
-//! representation collector previously ignored that proof. An unbounded
-//! `lr[off]` was therefore rejected, so `l` never got an i32 shadow slot and
-//! the Feistel loop repeatedly called `js_number_coerce`.
+//! representation collector alone rejects an unbounded `lr[off]`, so `l` gets no i32
+//! shadow slot and the Feistel loop repeatedly calls `js_number_coerce`.
 //!
 //! ## The soundness trap
 //!

@@ -568,12 +568,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // read as u64 → 0x00FF_0000_0000) fails the compare and
             // routes through the slow runtime path.
             //
-            // Previously a Darwin mimalloc heap-window check
-            // (`> 2 TB && < 128 TB`); aarch64-linux-android Scudo
-            // allocations live below 2 TB, so every real array/string
-            // was forced through `js_value_length_f64` (issue #128
-            // follow-up — correctness-safe, but ~10x slower on the
-            // `.length` hot path). Tag check is platform-independent.
+            // The tag check is platform-independent.
             // A compiler-owned record carries the entry proof. Preserve its
             // compact guard without changing ordinary indexed-loop codegen.
             if matches!(object.as_ref(), Expr::LocalGet(id)
@@ -1563,14 +1558,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // receiver's, one slot load) serves it like any receiver. Only
                 // a receiver whose shape is statically PROVEN (a `Ptr<Shape>`
                 // local or a proven-`this` clone) skips even that compare.
-                //
-                // #12483: this used to be a second guard, compared against the
-                // class's BIRTH ShapeId. Every instance that left the birth
-                // shape -- a plain JS class whose constructor stores define its
-                // keys, a `: any` field whose lane generalized, a subclass the
-                // arm list could not name -- missed it on every read and paid an
-                // out-of-line call behind it (150 instructions per `this.a` in
-                // an untyped `.js` class, against ~12 at the shape site).
                 //
                 // The slot index is the class layout's: parent class fields
                 // come first (`js_object_alloc_with_parent`, `compile_new`).

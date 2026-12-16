@@ -13,18 +13,26 @@ use std::rc::Rc;
 use crate::binding::label_text;
 use perry_ffi::copy_string_from_raw as str_from_header;
 
+mod exports;
+mod handle;
 mod keyed;
 pub mod owner;
 mod persist;
+mod runtime_hooks;
+mod text_ids;
 mod update;
 pub use keyed::{
     for_each_keyed_init, foreach_keyed_handler, forget_host, has_host, register_state_ops, StateOps,
 };
+pub use runtime_hooks::{install_runtime_hooks, ShowToast};
+pub use text_ids::{name_text, set_text_by_id};
 pub use update::{
     for_each_init, foreach_render_handler, has_deferred_rebuilds, replay_deferred_rebuilds,
     state_set,
 };
 
+#[cfg(test)]
+mod gc_roots_tests;
 #[cfg(test)]
 mod tests;
 
@@ -48,6 +56,9 @@ pub struct NativeOps {
     pub child_handle: fn(f64) -> i64,
     /// Returns true while `forEach` rebuilds must wait (iOS system modal).
     pub defer_foreach: Option<fn() -> bool>,
+    /// Called once a textfield is bound and shows the state's value, for a backend whose
+    /// fields report typing to the binding instead of to their own `onChange`.
+    pub observe_textfield: Option<fn(i64, Rc<TextFieldBinding>)>,
     pub textfield: TextfieldSync,
 }
 
@@ -223,12 +234,12 @@ pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     });
 }
 
-/// Create a state cell. Handles are 1-based.
+/// Create a state cell.
 pub fn state_create(initial: f64) -> i64 {
     with_core(|core| {
         let initial = persist::on_create(core.states.len(), initial);
         core.states.push(initial);
-        core.states.len() as i64
+        handle::of(core.states.len() - 1)
     })
 }
 
@@ -238,8 +249,7 @@ pub fn state_get(handle: i64) -> f64 {
 }
 
 fn state_value(core: &Core, handle: i64) -> f64 {
-    usize::try_from(handle - 1)
-        .ok()
+    handle::index(handle)
         .and_then(|idx| core.states.get(idx).copied())
         .unwrap_or(f64::from_bits(UNDEFINED_BITS))
 }
@@ -288,9 +298,7 @@ pub fn bind_toggle(state_handle: i64, toggle_handle: i64) {
     add_binding(|core| &mut core.toggle, state_handle, toggle_handle);
 }
 
-/// Bind a textfield to a state cell. Seeding the field with the current value
-/// is a separate step ([`seed_textfield`]) because backends differ on whether
-/// and when they do it.
+/// Bind a textfield to a state cell and write the cell's value into it.
 pub fn bind_textfield(state_handle: i64, textfield_handle: i64) -> Rc<TextFieldBinding> {
     let binding = Rc::new(TextFieldBinding {
         textfield_handle,
@@ -310,18 +318,17 @@ pub fn bind_textfield(state_handle: i64, textfield_handle: i64) -> Rc<TextFieldB
             }
         });
     });
+    let text = label_text(state_get(state_handle));
+    (ops().set_textfield_text)(textfield_handle, &text);
+    if let Some(observe) = ops().observe_textfield {
+        observe(state_handle, binding.clone());
+    }
     binding
 }
 
 /// The binding of a textfield, for its change observer's echo suppression.
 pub fn textfield_binding(textfield_handle: i64) -> Option<Rc<TextFieldBinding>> {
     with_core(|core| core.textfield_by_handle.get(&textfield_handle).cloned())
-}
-
-/// Write the state's current value into the textfield, without suppression.
-pub fn seed_textfield(state_handle: i64, textfield_handle: i64) {
-    let text = label_text(state_get(state_handle));
-    (ops().set_textfield_text)(textfield_handle, &text);
 }
 
 /// Bind a text widget to several states with a template.

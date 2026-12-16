@@ -417,7 +417,12 @@ fn native_receiver(receiver: f64) -> Option<f64> {
     }
     let obj = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)?;
     // SAFETY: a live ordinary object.
-    unsafe { crate::native_payload::payload_cell_of_object(obj) }.map(|_| receiver)
+    let attached = unsafe { crate::native_payload::payload_cell_of_object(obj) }.is_some();
+    (attached
+        || js_node_http_response_lean_state(receiver).to_bits() != crate::value::TAG_UNDEFINED
+        || crate::node_stream::js_node_http_request_lean_flags(receiver).to_bits()
+            != crate::value::TAG_UNDEFINED)
+        .then_some(receiver)
 }
 
 /// An ordinary receiver layout carrying the response payload's native type
@@ -440,11 +445,121 @@ pub extern "C" fn js_node_http_response_layout_receiver(receiver: f64) -> i32 {
             return 0;
         }
         let Some(cell) = crate::native_payload::payload_cell_of_object(obj) else {
-            return 0;
+            return js_node_http_response_lean_state(receiver)
+                .to_bits()
+                .ne(&crate::value::TAG_UNDEFINED) as i32;
         };
         ((*cell).type_id as u32 == crate::codegen_abi::native_class_ids::HTTP_SERVER_RESPONSE)
             as i32
     }
+}
+
+/// The private state of a response that has no native payload (its object is
+/// its only state), else `undefined`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_response_lean_state(response: f64) -> f64 {
+    crate::object::field_get_set::runtime_read_site::object_receiver(response)
+        .filter(|obj| unsafe { crate::native_payload::payload_cell_of_object(*obj) }.is_none())
+        .and_then(|obj| crate::node_stream::response_own_state(obj))
+        .filter(|state| *state != crate::value::TAG_HOLE)
+        .map_or_else(undefined, f64::from_bits)
+}
+
+/// The fields the head is built from, in `out`: `_header`, `statusCode`,
+/// `statusMessage`, `sendDate`, `strictContentLength`, `finished`,
+/// `_maxRequestsPerSocket`, `req` (an absent key is `undefined`, and so is an
+/// accessor: nothing runs). Whether the response is on its exact layout.
+///
+/// # Safety
+/// `response` is a live value and `out` has room for eight words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *mut u64) -> bool {
+    use crate::object::runtime_layouts::response_slot as s;
+    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(response)
+    else {
+        return false;
+    };
+    let on_layout = (*obj).parent_class_id == layouts::SERVER_RESPONSE::WORD;
+    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    for (i, (slot, name)) in [
+        (s::HEADER, "_header"),
+        (s::STATUS_CODE, "statusCode"),
+        (s::STATUS_MESSAGE, "statusMessage"),
+        (s::SEND_DATE, "sendDate"),
+        (s::STRICT_CONTENT_LENGTH, "strictContentLength"),
+        (s::FINISHED, "finished"),
+        (s::MAX_REQUESTS_PER_SOCKET, "_maxRequestsPerSocket"),
+        (s::REQ, "req"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bits = if on_layout {
+            *fields.add(slot as usize)
+        } else {
+            crate::object::js_object_record_get_by_bytes(obj, name.as_ptr(), name.len()).bits()
+        };
+        *out.add(i) = if bits == crate::value::TAG_HOLE {
+            crate::value::TAG_UNDEFINED
+        } else {
+            bits
+        };
+    }
+    on_layout
+}
+
+/// The own enumerable string-keyed data properties of a plain object, as
+/// `(key, value)` words in `out`, in enumeration order; `-1` for any object
+/// this cannot prove plain (attributes, accessors, overflow storage, an
+/// array-index key) or with more than `cap` keys. Runs no code, allocates
+/// nothing.
+///
+/// # Safety
+/// `value` is a live value and `out` has room for `2 * cap` words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_plain_fields(value: f64, out: *mut u64, cap: u32) -> i32 {
+    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(value) else {
+        return -1;
+    };
+    if crate::object::object_has_descriptors(obj as usize) {
+        return -1;
+    }
+    if !crate::object::shapes::shape_object_kind_for_word(LayoutWord((*obj).parent_class_id))
+        .is_some_and(|kind| kind.is_ordinary_layout())
+    {
+        return -1;
+    }
+    let Some(shape) = crate::object::shapes::object_shape_descriptor(obj) else {
+        return -1;
+    };
+    let keys = shape.keys as usize as *const crate::array::ArrayHeader;
+    let count = shape.logical_key_count;
+    if count == 0 {
+        return 0;
+    }
+    if keys.is_null()
+        || !crate::value::addr_class::is_above_handle_band(keys as usize)
+        || count > cap
+        || count > crate::object::object_inline_capacity(obj)
+        || !crate::object::key_attrs::keys_plain_slots(keys, count)
+        || !crate::object::key_attrs::keys_attrs(keys).is_null()
+    {
+        return -1;
+    }
+    let (names, len) = crate::object::keys_array_dense_slots_resolved(keys);
+    if (count as usize) > len {
+        return -1;
+    }
+    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    for i in 0..count as usize {
+        let (key, value) = ((*names.add(i)).to_bits(), *fields.add(i));
+        if value == crate::value::TAG_HOLE || !JSValue::from_bits(key).is_any_string() {
+            return -1;
+        }
+        *out.add(2 * i) = key;
+        *out.add(2 * i + 1) = value;
+    }
+    count as i32
 }
 
 unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
@@ -578,6 +693,8 @@ extern "C" fn http_getter_thunk(
                 return bool_value(crate::value::js_is_truthy(field(b"_header")) != 0)
             }
             b"closed" => return field(b"_closed"),
+            b"headersDistinct" => return distinct_view(field(b"rawHeaders")),
+            b"trailersDistinct" => return distinct_view(field(b"rawTrailers")),
             b"writableObjectMode" => return bool_value(false),
             b"errored" => return f64::from_bits(crate::value::TAG_NULL),
             b"writableNeedDrain" => {
@@ -669,6 +786,42 @@ extern "C" fn im_signal_get(closure: *const ClosureHeader, this: crate::closure:
         return message_signal(receiver);
     }
     http_getter_thunk(closure, this)
+}
+
+/// node's `headersDistinct` / `trailersDistinct`: every value of the flat
+/// `[name, value, ...]` list, under its lowercase name.
+fn distinct_view(raw: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let raw = scope.root_nanbox_f64(raw);
+    let view = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc_null_proto_ordinary(0)));
+    let mut n = 0.0;
+    loop {
+        let name = crate::value::js_dyn_index_get(raw.get_nanbox_f64(), n);
+        if !JSValue::from_bits(name.to_bits()).is_any_string() {
+            return view.get_nanbox_f64();
+        }
+        let name = crate::value::js_get_string_pointer_unified(name) as *const _;
+        let name = crate::string::js_string_to_lower_case(name);
+        let name = scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(name).bits()));
+        let values = crate::value::js_dyn_index_get(view.get_nanbox_f64(), name.get_nanbox_f64());
+        let values = if JSValue::from_bits(values.to_bits()).is_pointer() {
+            values
+        } else {
+            f64::from_bits(JSValue::array_ptr(crate::array::js_array_alloc(1)).bits())
+        };
+        let values = scope.root_nanbox_f64(values);
+        let value = crate::value::js_dyn_index_get(raw.get_nanbox_f64(), n + 1.0);
+        let pushed = crate::array::js_array_push_f64(
+            (values.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut _,
+            value,
+        );
+        crate::value::js_dyn_index_set(
+            view.get_nanbox_f64(),
+            name.get_nanbox_f64(),
+            f64::from_bits(JSValue::array_ptr(pushed).bits()),
+        );
+        n += 2.0;
+    }
 }
 
 /// Which of node's lazily built IncomingMessage header views.
@@ -964,14 +1117,8 @@ unsafe fn incoming_init(
 ) -> bool {
     use crate::object::runtime_layouts::incoming_slot as s;
     let scope = crate::gc::RuntimeHandleScope::new();
-    let read = |value, bytes: &'static [u8]| {
-        crate::runtime_state_key::NamedStateKey {
-            bytes,
-            hash: crate::runtime_state_key::const_key_hash(bytes),
-            memo: None,
-        }
-        .read_value(value)
-    };
+    let readable_state =
+        || crate::runtime_state_key!(b"_readableState").read_value(this.get_nanbox_f64());
     let receiver =
         || crate::object::field_get_set::runtime_read_site::object_receiver(this.get_nanbox_f64());
     let plain_chain = || {
@@ -984,7 +1131,9 @@ unsafe fn incoming_init(
     };
     let native_readable = plain_chain();
     if native_readable {
-        crate::node_stream::init_readable_native(this.get_nanbox_f64());
+        if !crate::node_stream::init_readable_in_slots(this.get_nanbox_f64()) {
+            crate::node_stream::init_readable_native(this.get_nanbox_f64());
+        }
     } else {
         // Reuse the Readable explicit-this path, including its instanceof
         // check: an unrelated receiver gets a fresh discarded Readable, as in
@@ -1003,14 +1152,20 @@ unsafe fn incoming_init(
     // IncomingMessage copies this value after Readable.call(this). Both the
     // socket getter and the state's property access can run JavaScript.
     if crate::value::js_is_truthy(socket.get_nanbox_f64()) != 0 {
-        let hwm = scope.root_nanbox_f64(read(socket.get_nanbox_f64(), b"readableHighWaterMark"));
-        let key =
-            crate::value::nanbox_string_key(crate::string::intern_ascii_literal(b"highWaterMark"));
-        let key = scope.root_nanbox_f64(key);
-        let state = read(this.get_nanbox_f64(), b"_readableState");
-        let current = crate::value::js_dyn_index_get(state, key.get_nanbox_f64());
+        let hwm = scope.root_nanbox_f64(
+            crate::runtime_state_key!(b"readableHighWaterMark").read_value(socket.get_nanbox_f64()),
+        );
+        let state = scope.root_nanbox_f64(readable_state());
+        let current = crate::node_stream::birth_high_water_mark(state.get_nanbox_f64())
+            .unwrap_or_else(|| {
+                let key = crate::string::intern_ascii_literal(b"highWaterMark");
+                let key = crate::value::nanbox_string_key(key);
+                crate::value::js_dyn_index_get(state.get_nanbox_f64(), key)
+            });
         if crate::value::js_jsvalue_equals(current, hwm.get_nanbox_f64()) == 0 {
-            let state = read(this.get_nanbox_f64(), b"_readableState");
+            let key = crate::string::intern_ascii_literal(b"highWaterMark");
+            let key = scope.root_nanbox_f64(crate::value::nanbox_string_key(key));
+            let state = readable_state();
             crate::value::js_dyn_index_set_strict(
                 state,
                 key.get_nanbox_f64(),
@@ -1019,7 +1174,7 @@ unsafe fn incoming_init(
             );
         }
     }
-    let state = scope.root_nanbox_f64(read(this.get_nanbox_f64(), b"_readableState"));
+    let state = scope.root_nanbox_f64(readable_state());
     let state_value = JSValue::from_bits(state.get_nanbox_u64());
     if state_value.is_undefined() || state_value.is_null() {
         crate::object::object_ops::throw_object_type_error(if state_value.is_null() {
@@ -1076,27 +1231,24 @@ unsafe fn incoming_init(
     // the one later key (`_eventsCount`, the first listener's) is absent:
     // each store's later keys are all still holes, so it fills its slot in
     // place (`birth_store`'s decision, made once for the whole sequence).
-    let in_order = match receiver() {
-        Some(obj) if on_layout => {
-            let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-            *fields.add(crate::object::runtime_layouts::emitter_slot::EVENTS_COUNT as usize)
+    let in_order = receiver().filter(|&obj| {
+        let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+        on_layout
+            && *fields.add(crate::object::runtime_layouts::emitter_slot::EVENTS_COUNT as usize)
                 == crate::value::TAG_HOLE
-                && *fields.add(s::SOCKET as usize) == crate::value::TAG_HOLE
+            && *fields.add(s::SOCKET as usize) == crate::value::TAG_HOLE
+    });
+    let put = |slot: u32, name: &'static [u8], value: f64| match in_order.or_else(receiver) {
+        Some(obj) if in_order.is_some() => {
+            crate::object::store_object_field_slot(obj, slot as usize, value.to_bits())
         }
-        _ => false,
-    };
-    let put = |slot: u32, name: &'static [u8], value: f64| match receiver() {
         Some(obj)
             if on_layout
                 && *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64)
                     .add(slot as usize)
                     == crate::value::TAG_HOLE =>
         {
-            if in_order {
-                crate::object::store_object_field_slot(obj, slot as usize, value.to_bits())
-            } else {
-                crate::node_stream::instance_birth::birth_store(obj, slot, value)
-            }
+            crate::node_stream::instance_birth::birth_store(obj, slot, value)
         }
         _ => crate::runtime_state_key::js_runtime_state_key_set(
             this.get_nanbox_f64(),
@@ -1107,18 +1259,17 @@ unsafe fn incoming_init(
     };
     let put_symbol = |slot: u32,
                       atom: &'static crate::object::layout_desc::StaticAtom,
-                      value: f64| match receiver() {
+                      value: f64| match in_order.or_else(receiver) {
+        Some(obj) if in_order.is_some() => {
+            crate::object::store_object_field_slot(obj, slot as usize, value.to_bits())
+        }
         Some(obj)
             if on_layout
                 && *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64)
                     .add(slot as usize)
                     == crate::value::TAG_HOLE =>
         {
-            if in_order {
-                crate::object::store_object_field_slot(obj, slot as usize, value.to_bits())
-            } else {
-                crate::node_stream::instance_birth::birth_store(obj, slot, value)
-            }
+            crate::node_stream::instance_birth::birth_store(obj, slot, value)
         }
         _ => {
             let symbol = layouts::runtime_symbol_value(atom);
@@ -1218,8 +1369,10 @@ pub(crate) fn incoming_set<K: LayoutKey>(receiver: f64, name: &'static [u8], val
 }
 
 /// Store `value` as `name` (key `K` of runtime layout `word`): a present
-/// data key of the layout is one slot store, anything else the ordinary
-/// [[Set]]. The value has the key's declared type.
+/// data key of the layout is one slot store, an absent one on an extensible
+/// object whose chain intercepts none of the layout's keys is created in its
+/// slot, anything else is the ordinary [[Set]]. The value has the key's
+/// declared type.
 fn layout_set<K: LayoutKey>(word: u32, receiver: f64, name: &'static [u8], value: K::Value) {
     let (slot, value) = (K::SLOT, value.bits());
     if layout_field(receiver, word, slot).is_some() {
@@ -1228,6 +1381,12 @@ fn layout_set<K: LayoutKey>(word: u32, receiver: f64, name: &'static [u8], value
         // SAFETY: the key is present plain data in its slot.
         unsafe { crate::object::store_object_field_slot(obj, slot as usize, value.to_bits()) };
         return;
+    }
+    if let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(receiver) {
+        // SAFETY: a live object.
+        if unsafe { crate::node_stream::instance_birth::create_absent(obj, word, slot, value) } {
+            return;
+        }
     }
     // SAFETY: `receiver` is a live value.
     unsafe {
@@ -1352,6 +1511,54 @@ pub unsafe extern "C" fn js_node_http_response_copy_request_limit(server: f64, r
         b"_maxRequestsPerSocket",
         Or::A(limit),
     );
+}
+
+/// `res.on('finish', listener)` as the first listener of a response on its
+/// layout, whose sealed, unwritten chain makes `on` node's and whose `_events`
+/// is the constructor's untouched preset (no `newListener`): the two stores
+/// `_addListener` makes. `false`, having changed nothing, otherwise.
+///
+/// # Safety
+/// FFI entry: `response` is a live JS value and `listener` a live closure.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_response_first_finish_listener(
+    response: f64,
+    listener: f64,
+) -> bool {
+    use crate::node_stream::instance_birth as birth;
+    use crate::object::runtime_layouts::{emitter_slot, STREAM_EVENTS_OUTGOING as events};
+    let receiver = crate::object::field_get_set::runtime_read_site::object_receiver;
+    let slot = |obj: *mut ObjectHeader, slot: u32| {
+        *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64)
+            .add(slot as usize)
+    };
+    let Some(obj) = receiver(response) else {
+        return false;
+    };
+    if (*obj).parent_class_id != layouts::SERVER_RESPONSE::WORD
+        || !birth::on_layout_with_plain_chain(obj, layouts::SERVER_RESPONSE::WORD)
+        || slot(obj, emitter_slot::EVENTS_COUNT) != crate::value::TAG_HOLE
+        || !crate::object::native_instance_layout::hole_fills_in_place(
+            obj,
+            emitter_slot::EVENTS_COUNT,
+        )
+    {
+        return false;
+    }
+    let finish = <events::SE_ATOM_FINISH as LayoutKey>::SLOT;
+    let Some(map) = receiver(f64::from_bits(slot(obj, emitter_slot::EVENTS))) else {
+        return false;
+    };
+    if (*map).parent_class_id != events::WORD || slot(map, finish) != crate::value::TAG_UNDEFINED {
+        return false;
+    }
+    crate::object::store_object_field_slot(map, finish as usize, listener.to_bits());
+    crate::object::store_object_field_slot(
+        obj,
+        emitter_slot::EVENTS_COUNT as usize,
+        Num(1.0).bits().to_bits(),
+    );
+    true
 }
 
 /// Write the numeric limit supplied by a native transport.
@@ -1608,32 +1815,36 @@ fn string_text(value: f64) -> Option<String> {
     None
 }
 
-/// `new ServerResponse(req)`: a fresh response whose prototype is `proto`,
-/// born on the response layout when `proto` is the sealed, unwritten
-/// `ServerResponse.prototype` (`instance_birth::alloc_on_layout`), else an
-/// ordinary object; then node's constructor fields. The native payload is
-/// attached by the caller.
+/// The object of `new ServerResponse(req)`: a fresh response whose prototype
+/// is `proto`, born on the response layout when `proto` is the sealed,
+/// unwritten `ServerResponse.prototype` (`instance_birth::alloc_on_layout`),
+/// else an ordinary object. The caller attaches the native payload, then runs
+/// [`js_node_http_server_response_init`].
 ///
 /// # Safety
-/// FFI entry: `proto` and `req` are live JS values.
+/// FFI entry: `proto` is a live JS value.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let req = scope.root_nanbox_f64(req);
+pub unsafe extern "C" fn js_node_http_server_response_create(proto: f64) -> f64 {
     let proto = if JSValue::from_bits(proto.to_bits()).is_pointer() {
         proto
     } else {
         ensure_http_prototype(HttpProto::ServerResponse)
     };
-    let proto = scope.root_nanbox_f64(proto);
-    let obj = match crate::node_stream::instance_birth::alloc_on_layout(
-        proto.get_nanbox_f64(),
+    match crate::node_stream::instance_birth::alloc_on_layout(
+        proto,
         layouts::SERVER_RESPONSE::desc(),
     ) {
         Some(obj) => boxed(obj),
-        None => crate::object::js_object_create(proto.get_nanbox_f64()),
-    };
-    let obj = scope.root_nanbox_f64(obj);
+        None => crate::object::js_object_create(proto),
+    }
+}
+
+/// A constructed response with no payload.
+#[cfg(test)]
+pub(crate) unsafe fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let req = scope.root_nanbox_f64(req);
+    let obj = scope.root_nanbox_f64(js_node_http_server_response_create(proto));
     js_node_http_server_response_init(obj.get_nanbox_f64(), req.get_nanbox_f64());
     obj.get_nanbox_f64()
 }

@@ -71,10 +71,8 @@ pub(crate) unsafe fn shape_template_for(obj_ptr: *const u8) -> Option<*const Sha
     // recurse into shape B repeatedly).
     //
     // #7268: the cache key is read out of the `Cell` rather than stored
-    // alongside the template. There used to be TWO copies of this pointer per
-    // entry — the tuple key and `ShapeTemplate::keys_arr` — which is one more
-    // slot for a root scanner to miss than the design needs. One copy cannot
-    // drift from itself.
+    // alongside the template, so there is one copy of this pointer per entry: one copy
+    // cannot drift from itself, and is one less slot for a root scanner to miss.
     let hit = with_shape_cache_frame(|frame| {
         for template in frame.iter().rev() {
             // A template is one key LIST: the array and the count. Lists on
@@ -300,9 +298,8 @@ unsafe fn template_field_bits(obj: *const crate::ObjectHeader, f: u32) -> u64 {
 #[inline]
 unsafe fn set_to_json_key_for_template_field(keys_arr: *mut crate::ArrayHeader, f: usize) {
     // #7268: `keys_arr` is passed in from the caller's ROOTED handle, freshly
-    // read. It used to be `template.keys_arr` — a copy captured before
-    // `stringify_value_depth` ran a user `toJSON`, i.e. before the collection
-    // that moved the array. This function dereferences it (`str_from_header` on
+    // read, not the copy in `template.keys_arr` captured before `stringify_value_depth` ran
+    // a user `toJSON`. This function dereferences it (`str_from_header` on
     // each key), so a stale value is a read of retired from-space, not merely a
     // wrong identity.
     if keys_arr.is_null() {
@@ -399,14 +396,11 @@ pub(crate) unsafe fn try_emit_shape_element(
     // a user `toJSON` — allocating, reaching a safepoint, and taking an
     // evacuating minor with it. `elem_ptr` is a bare Rust local: no shadow
     // slot, no temp root, no registered scanner, and production resolves the
-    // conservative native-stack scan to `SkipDisabled`. So every later
-    // `fields_ptr.add(f)` in the SAME loop was a read of a forwarded or swept
-    // address.
+    // conservative native-stack scan to `SkipDisabled`. So a later `fields_ptr.add(f)` in the
+    // SAME loop would read a forwarded or swept address.
     //
-    // `stringify_object_inner` (json/stringify.rs) has done this correctly
-    // since #6519's rework — handle + a re-derivation on every
-    // access. The template path never got the same treatment; this is that
-    // treatment.
+    // `stringify_object_inner` (json/stringify.rs) does the same: a handle and a re-derivation
+    // on every access.
     let scope = crate::gc::RuntimeHandleScope::new();
     let elem_handle = scope.root_raw_const_ptr(elem_ptr);
 
@@ -443,9 +437,8 @@ pub(crate) unsafe fn try_emit_shape_element(
     // nothing between it and here can allocate or change the shape.
     let alloc_limit = crate::object::object_inline_capacity(obj);
     let field_bits_at = |f: usize| -> u64 {
-        // Re-derived per access, deliberately. The pre-#7268 code hoisted
-        // `fields_ptr` above the loop, which is exactly the address a `toJSON`
-        // in an earlier field invalidates.
+        // Re-derived per access, deliberately: a `fields_ptr` hoisted above the loop is exactly
+        // the address a `toJSON` in an earlier field invalidates.
         let obj = elem_handle.get_raw_const_ptr::<crate::ObjectHeader>();
         if (f as u32) < alloc_limit {
             let fields_ptr =

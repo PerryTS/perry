@@ -292,7 +292,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
-    symbol_stubs::generate(
+    // The same scan names the shared-library functions a native glibc link
+    // binds lazily (`link::lazy_imports`).
+    let lazy_import_candidates = symbol_stubs::generate(
         &ctx,
         format,
         &mut obj_cleanup_paths,
@@ -531,8 +533,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         || (target.is_none() && cfg!(target_os = "linux"));
     let _is_windows = is_windows_target(target.as_deref());
     // is_watchos / is_tvos are defined below (near the per-platform link step).
-    // The is_cross_* bindings used to live here, but they're now derived
-    // inside `link::build_and_run_link` which is the only consumer.
+    // The is_cross_* bindings are derived inside `link::build_and_run_link`, which is the
+    // only consumer.
 
     // #1088 — staticlib output: bundle the object files into a `.a` / `.lib`
     // archive. Skip runtime / stdlib linking entirely; the Rust/C/C++ host
@@ -661,6 +663,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &target,
         verbose,
         &wasm_host_lib,
+        &lazy_import_candidates,
     )?;
 
     // CTEVAL: the runner's link wraps every `dispatch` entry with the
@@ -692,6 +695,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         format,
         args.debug_symbols,
         verbose,
+        &lazy_import_candidates,
     )?;
     drop(cteval_wrap);
     drop(image_args);
@@ -733,6 +737,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
                 format,
                 args.debug_symbols,
                 verbose,
+                &lazy_import_candidates,
             )?;
         }
         if c.explicit() {

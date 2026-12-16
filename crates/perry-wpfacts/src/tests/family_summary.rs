@@ -5,7 +5,7 @@
 //! shape admits"): a call runs each member's own model, a property read
 //! joins the members', a write through it is seen by an exact read of a
 //! member, and its identity is "maybe" each member. A finite name set keeps
-//! today's exact members.
+//! its exact members.
 //!
 //! Key tests (`one_*`, `no_member_*`, `field_holds_one_*`) fail with the
 //! negative control `PERRY_FACTS_RFAM=0` (or sabotage `fam`); the contract

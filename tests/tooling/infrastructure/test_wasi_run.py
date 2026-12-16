@@ -174,13 +174,13 @@ class FlavourTests(CaseFixture):
             "compile", str(self.source), "--target", "wasi", "-o", str(self.output / "fixture.wasm")])
         self.assertEqual(run_command, ["wasmtime", "run", str(self.output / "fixture.wasm")])
 
-    def test_p1_compiles_for_wasip1_and_enables_exceptions(self):
+    def test_p1_compiles_as_wasi_preview_1_and_enables_exceptions(self):
         module = core_module(("wasi_snapshot_preview1", "fd_write"))
         with patch("wasi_run.subprocess.run", side_effect=self.execute_with(module)) as run:
             result = self.run_p1()
         self.assertTrue(result["passed"])
         compile_command, run_command = (call.args[0] for call in run.call_args_list)
-        self.assertEqual(compile_command[3:5], ["--target", "wasip1"])
+        self.assertEqual(compile_command[3:7], ["--target", "wasi", "--wasi-preview", "1"])
         self.assertEqual(run_command[:4], ["wasmtime", "run", "-W", "exceptions=y"])
 
     def test_p1_preopens_follow_the_exception_flag(self):

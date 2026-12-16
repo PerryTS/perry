@@ -805,8 +805,6 @@ mod tests {
 
     /// perry/gc.minor() is no-args and returns a number — verify the
     /// renderer emits an empty arg list instead of `(...args: any[])`.
-    /// (Formerly used uuid.v4() as the fixture; retargeted when the uuid
-    /// native binding was removed — see #10678/#466.)
     #[test]
     fn dts_zero_arg_module_fn_has_no_args() {
         let dts = emit_dts("test");

@@ -2,10 +2,9 @@
 //!
 //! Everything `perry/tui` hands back to TypeScript — a widget from `Text` /
 //! `Box` / `Table` / …, a `state(0)` container, a `useRef` box, and the
-//! `useApp` / `useStdout` / `useFocusManager` singletons — used to be a small
-//! registry integer NaN-boxed with `POINTER_TAG`. Six independent id spaces
-//! shared that one encoding and every one of them counts from a small
-//! constant, so the values COLLIDED:
+//! `useApp` / `useStdout` / `useFocusManager` singletons — is not a small registry integer
+//! NaN-boxed with `POINTER_TAG`: six independent id spaces would share that one encoding
+//! and every one of them counts from a small constant, so the values would COLLIDE:
 //!
 //! ```text
 //! useApp()          -> 1     Text("hi")       -> 1    useRef(x) (first) -> 1
@@ -15,13 +14,13 @@
 //!                               pointer tag
 //! ```
 //!
-//! So `useApp() === Text("hi")` was `true`, a `Map` keyed on two different
-//! handles collapsed to one entry, and the first `state(0)` of a program was
+//! So `useApp() === Text("hi")` would be `true`, a `Map` keyed on two different
+//! handles would collapse to one entry, and the first `state(0)` of a program would be
 //! literally a tagged null. None of that is reachable through a type error —
 //! the values are indistinguishable at run time, because the encoding carries
 //! no provenance.
 //!
-//! A tui handle is now an ORDINARY object: `GC_TYPE_OBJECT` with a real
+//! A tui handle is an ORDINARY object: `GC_TYPE_OBJECT` with a real
 //! ShapeId, a per-kind class id in the web-builtin block and (for the kinds
 //! that have a method surface) a per-kind prototype. The registry id rides in
 //! `ObjectMeta.native_state`, so the id stays the module's internal currency —
@@ -552,8 +551,7 @@ mod tests {
 
     /// The six id spaces overlap, so the brand is what keeps them apart. Two
     /// handles of DIFFERENT kinds that carry the SAME id must not resolve
-    /// through each other -- before this change they were literally the same
-    /// value.
+    /// through each other.
     #[test]
     fn a_handle_of_another_kind_never_resolves_as_this_one() {
         let widget = super::super::ffi::js_perry_tui_box();
@@ -569,8 +567,7 @@ mod tests {
     }
 
     /// `useApp()` / `useStdout()` / `useFocusManager()` are stable across
-    /// calls -- ink's are, and they were trivially stable before this change
-    /// because they were constants. A per-call mint would break
+    /// calls, as ink's are. A per-call mint would break
     /// `useApp() === useApp()` without breaking any method.
     #[test]
     fn the_singletons_are_one_object_per_realm() {
@@ -611,9 +608,9 @@ mod tests {
         assert_ne!(ida, idb, "two widgets must be two tree entries");
     }
 
-    /// The first `state(0)` of a program used to be `POINTER_TAG | 0` -- a
+    /// The first `state(0)` of a program must not be `POINTER_TAG | 0` -- a
     /// null pointer wearing the pointer tag, which is the exact shape the
-    /// invariant exists to forbid. Slot 0 is still a legal slot id; it is the
+    /// invariant exists to forbid. Slot 0 is a legal slot id; it is the
     /// `present` bit that distinguishes "slot 0" from "no state".
     #[test]
     fn state_slot_zero_is_a_real_object_not_a_tagged_null() {

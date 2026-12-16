@@ -2,11 +2,8 @@
 //! `createVerify`, `crypto.sign` and `crypto.verify`: P-256 (`prime256v1`),
 //! P-384 (`secp384r1`) and P-521 (`secp521r1`).
 //!
-//! Every native path used to accept only P-256 PKCS#8 keys. A P-384/P-521 key
-//! was classified as nothing, so `createPrivateKey` returned an unmarked string
-//! and jsonwebtoken's ES384/ES512 rejected it with "secretOrPrivateKey must be
-//! an asymmetric key". SEC1 (`-----BEGIN EC PRIVATE KEY-----`) keys, which is
-//! what `openssl ecparam -genkey` writes, were rejected the same way.
+//! Both PKCS#8 and SEC1 (`-----BEGIN EC PRIVATE KEY-----`, what
+//! `openssl ecparam -genkey -noout` writes) keys are accepted.
 //!
 //! Node hashes with the algorithm named at `createSign(alg)` time — the curve
 //! does not pick the digest — so signing works on a prehash of that digest.

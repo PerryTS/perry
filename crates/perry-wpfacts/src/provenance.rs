@@ -555,6 +555,7 @@ fn cons_call(c: &Cons) -> Option<u32> {
 fn cons_key_any(c: &Cons) -> bool {
     match c {
         Cons::Load { key, .. }
+        | Cons::ExportsLoad { key, .. }
         | Cons::Store { key, .. }
         | Cons::MCall { key, .. }
         | Cons::Chain { key, .. }

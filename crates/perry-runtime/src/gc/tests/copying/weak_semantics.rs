@@ -1,9 +1,9 @@
 //! Copied-minor weak semantics (2026-07-02 audit, GC deep set): the fast
-//! path used to evacuate THROUGH weak target slots (strengthening WeakRef
+//! path must not evacuate THROUGH weak target slots (that strengthens WeakRef
 //! referents / WeakMap-WeakSet entry keys / FinalizationRegistry record
-//! targets) and never ran the after-mark tombstone pass at all — so weak
-//! entries never cleared and FinalizationRegistry never fired while
-//! copied-minor was the operative cycle. The scan now records weak slots
+//! targets) and must run the after-mark tombstone pass, or weak
+//! entries never clear and FinalizationRegistry never fires while
+//! copied-minor is the operative cycle. The scan records weak slots
 //! without evacuating, `repair_weak_slots` fixes addresses of targets moved
 //! via strong edges, and the registry-scoped weak pass runs on the fast path
 //! (gated on the weak-holder latch).

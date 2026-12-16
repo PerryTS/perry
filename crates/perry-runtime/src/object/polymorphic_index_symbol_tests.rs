@@ -3,10 +3,10 @@
 //!
 //! ECMA-262 §10.4.5.5: an Integer-Indexed exotic object routes a key that is
 //! NOT a CanonicalNumericIndexString to OrdinarySet. A Symbol is definitionally
-//! not one. `typed_array_set_numeric_index` could not tell the two apart — a
-//! Symbol arrives as a NaN-boxed pointer, which AS AN f64 is a NaN, so it took
-//! the "canonical-invalid index" arm, coerced for side effects, and returned
-//! `true` meaning "write handled". The store was dropped in silence.
+//! not one. `typed_array_set_numeric_index` must tell the two apart: a Symbol arrives as a
+//! NaN-boxed pointer, which AS AN f64 is a NaN, so it would take the "canonical-invalid
+//! index" arm, coerce for side effects and return `true` meaning "write handled", and the
+//! store would be dropped in silence.
 //!
 //! # Why this test is shaped as a contract assertion
 //!
@@ -20,8 +20,7 @@
 //! The end-to-end coverage therefore lives in
 //! `tests/parity/language/typed-array/test_gap_typed_array_symbol_key.ts`, which is byte-compared
 //! against node and does fail without the fix. What is left here is the piece a
-//! unit test CAN witness: that the numeric-index arm no longer claims a key it
-//! cannot classify.
+//! unit test CAN witness: the numeric-index arm must not claim a key it cannot classify.
 
 use crate::typedarray::{typed_array_alloc, KIND_UINT8};
 

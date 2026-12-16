@@ -1,0 +1,1 @@
+On `--target web`, `LazyVStack` creates a row the first time it can be seen instead of every row at once. Rows have a uniform height, 44 px by default, and `lazyvstackSetRowHeight` and `lazyvstackSetScrollEndCallback` work there too.

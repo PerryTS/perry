@@ -5,11 +5,10 @@
 //! blocks at module TOP LEVEL — always executed at startup. pi's 13 MB bundle
 //! carries 44 such sites totalling ~1,245 getter installs, and its CJS
 //! interop blocks add `Object.defineProperty(exports, "X", { enumerable:
-//! true, get: … })` on top. Every one of those previously allocated a
-//! two-field descriptor object and re-decoded it by field name inside
-//! `js_object_define_property`. Codegen recognises the literal descriptor
-//! shape (`perry-codegen/src/expr/misc_methods.rs`) and calls this entrypoint
-//! with the getter value directly, skipping the descriptor allocation.
+//! true, get: … })` on top. The generic path would allocate a two-field descriptor object
+//! for each and re-decode it by field name inside `js_object_define_property`. Codegen
+//! recognises the literal descriptor shape (`perry-codegen/src/expr/misc_methods.rs`) and calls
+//! this entrypoint with the getter value directly, skipping the descriptor allocation.
 //!
 //! ## Contract
 //!
@@ -25,7 +24,7 @@
 //!   to `js_object_define_property`, so exotic receivers (proxy / handle /
 //!   class-ref / closure / typed array / buffer / frozen / sealed), symbol
 //!   and numeric keys, redefinitions and the descriptor-validation
-//!   TypeErrors are decided by exactly the code that decides them today.
+//!   TypeErrors are decided by exactly the code that decides them.
 //!
 //! Two generic-path arms need no admission probe because they are no-ops for
 //! this descriptor shape: the declared-class prototype-object arm

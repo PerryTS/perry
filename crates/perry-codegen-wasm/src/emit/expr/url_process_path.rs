@@ -15,7 +15,7 @@ impl<'a> FuncEmitCtx<'a> {
             Expr::UrlNew { url, base } => {
                 self.emit_expr(func, url);
                 if let Some(b) = base {
-                    // URL(url, base) — for now just use url
+                    // URL(url, base): only url is used; base is evaluated and dropped
                     self.emit_expr(func, b);
                     func.instruction(&Instruction::Drop);
                 }

@@ -8,11 +8,8 @@
 //! overshoots by however long that one unit ran, and no amount of tightening the
 //! microsecond budget can help.
 //!
-//! Weak processing used to charge **one work unit per registered holder**. A
-//! `FinalizationRegistry` is one holder — but its record array is arbitrarily
-//! long, and [`super::process_finreg_after_mark`] walked all of it inside that
-//! single unit. One registry holding a million registrations was therefore one
-//! atomic, heap-sized "work unit" behind a time-budgeted API.
+//! A `FinalizationRegistry` is one holder with an arbitrarily long record array, so one
+//! work unit per holder would walk all of it atomically ([`super::process_finreg_after_mark`]).
 //!
 //! This module charges **one work unit per record** and keeps a cursor *into*
 //! the record array, so a large registry is spread across as many steps as it
@@ -20,15 +17,10 @@
 //!
 //! # The correctness constraint this has to preserve
 //!
-//! The previous code's atomicity was not accidental. Its comment read:
-//!
-//! > A FinalizationRegistry is one holder/work unit; its record array stays
-//! > atomic so unregistering cannot interleave with and reorder an in-progress
-//! > registry scan.
-//!
-//! That hazard is real. Between two steps the mutator runs, and once removed
-//! cells are half of a registry's array (`unregister`, a cleanup drain) it
-//! **rebuilds** the array without them — every index after a removed element
+//! A registry's record array must not be resumed from a stale index, or unregistering
+//! could interleave with and reorder an in-progress registry scan. Between two steps the
+//! mutator runs, and once removed cells are half of a registry's array (`unregister`, a cleanup
+//! drain) it **rebuilds** the array without them — every index after a removed element
 //! shifts down. A naive resumed cursor would skip exactly as many records as
 //! were removed before it, and a skipped record is a weak slot that never gets
 //! tombstoned: on a non-moving budgeted cycle its target is swept and the slot

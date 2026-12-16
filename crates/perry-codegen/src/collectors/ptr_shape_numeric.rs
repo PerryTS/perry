@@ -288,7 +288,7 @@ pub(super) fn prove_numeric_fields(
 /// carries the same set. Claims stay honest through group integrity: any
 /// member failing rule 2 drops every member's fact, claim included. Returns
 /// no entry (never a partial one) whenever any obligation fails — the
-/// members then simply claim nothing, exactly the pre-#7770 stand-down.
+/// members then simply claim nothing.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prove_group_numeric_fields<'a>(
     classes: &HashMap<String, &'a Class>,

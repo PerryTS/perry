@@ -1,8 +1,7 @@
 // ACCSITE1 (2026-11-15): RED fixtures for STORE sites (`o.k = v`, compound,
-// setter calls) and GETTER-read sites. Today a store is no site and a read
-// that resolves to a class getter may be no site either. S* = expected to
+// setter calls) and GETTER-read sites. S* = expected to
 // become proven sites; K* = KEEP (must stay unproven / Throws). P* = probes:
-// is the accessor's EFFECT modelled by the solve today (setter body run with
+// is the accessor's EFFECT modelled by the solve (setter body run with
 // `value` bound, getter result flowing to the read)?
 // Unknown values come from process.argv[2] / Math.random(), never `declare`.
 use super::*;

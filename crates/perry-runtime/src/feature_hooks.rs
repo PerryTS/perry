@@ -25,6 +25,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One function-pointer slot. `F` must be a plain `fn` pointer type.
 pub struct Hook<F: Copy> {
+    /// An exposed address, not an `AtomicPtr`: LLVM turns a call through a
+    /// pointer static with one stored value into a direct call, and that
+    /// reference links the optional subsystem into every program.
     bits: AtomicUsize,
     _f: PhantomData<F>,
 }
@@ -41,8 +44,8 @@ impl<F: Copy> Hook<F> {
     pub fn set(&self, f: F) {
         const { assert!(std::mem::size_of::<F>() == std::mem::size_of::<usize>()) };
         // SAFETY: `F` is a fn pointer of pointer size (asserted above).
-        let bits: usize = unsafe { std::mem::transmute_copy(&f) };
-        self.bits.store(bits, Ordering::Release);
+        let ptr: *const () = unsafe { std::mem::transmute_copy(&f) };
+        self.bits.store(ptr.expose_provenance(), Ordering::Release);
     }
 
     /// The slot's value where perry's install selection guarantees one: an
@@ -62,8 +65,9 @@ impl<F: Copy> Hook<F> {
         if bits == 0 {
             None
         } else {
-            // SAFETY: only `set` stores non-zero bits, and it stores an `F`.
-            Some(unsafe { std::mem::transmute_copy(&bits) })
+            let ptr = std::ptr::with_exposed_provenance::<()>(bits);
+            // SAFETY: only `set` stores non-zero bits, and it exposes an `F`.
+            Some(unsafe { std::mem::transmute_copy(&ptr) })
         }
     }
 
@@ -83,8 +87,9 @@ impl<F: Copy> Hook<F> {
         if bits == 0 {
             None
         } else {
-            // SAFETY: only `set` stores non-zero bits, and it stores an `F`.
-            Some(unsafe { std::mem::transmute_copy(&bits) })
+            let ptr = std::ptr::with_exposed_provenance::<()>(bits);
+            // SAFETY: only `set` stores non-zero bits, and it exposes an `F`.
+            Some(unsafe { std::mem::transmute_copy(&ptr) })
         }
     }
 }

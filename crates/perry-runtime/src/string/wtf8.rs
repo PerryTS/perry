@@ -342,9 +342,7 @@ mod tests {
     }
 
     /// The oracle table, measured under Node v26.5.1 (`.node-version`) with
-    /// `node --experimental-strip-types`. Perry matched it before #10692 only
-    /// by the accident of `unicode-normalization` tolerating an out-of-range
-    /// `char`; this pins it as a property of the implementation instead.
+    /// `node --experimental-strip-types` (#10692); this pins it as a property of the code.
     #[test]
     fn wtf8_normalize_matches_the_node_oracle() {
         use NormalizeForm::*;

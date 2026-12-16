@@ -2,10 +2,10 @@
 //! stamped with a reserved class id (fs streams, `Dir`, `Dirent`).
 //!
 //! These objects have no class declaration and no registered prototype object,
-//! so `Object.getPrototypeOf` used to fall through to the self-prototype
-//! fallback and answer the receiver itself. A user loop over the chain
-//! (`while (p = Object.getPrototypeOf(p))`) then never ended, and every
-//! chain-walking `instanceof` (`rs instanceof Readable`) burned its whole hop
+//! so `Object.getPrototypeOf` must not fall through to the self-prototype fallback and
+//! answer the receiver itself. A user loop over the chain
+//! (`while (p = Object.getPrototypeOf(p))`) would never end, and every
+//! chain-walking `instanceof` (`rs instanceof Readable`) would burn its whole hop
 //! budget before answering `false`.
 //!
 //! The prototype is the one user code sees as `<module>.<export>.prototype`.

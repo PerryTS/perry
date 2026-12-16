@@ -134,17 +134,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // Issue #1123 — `net.createServer(handler?)` / `net.createServer(opts,
         // handler?)`. HIR lowering at `crates/perry-hir/src/lower/expr_call.rs`
         // produces `Expr::NetCreateServer { options, connection_listener }`
-        // for the dotted (`import * as net from "node:net"`) form; the
-        // LLVM backend previously had no arm here and dropped through to
-        // the `"expression NetCreateServer not yet supported"` Phase-2
-        // catch-all. The runtime symbol lives at
-        // `crates/perry-ext-net/src/lib.rs::js_net_create_server`
-        // (perry-runtime/src/net.rs is gated off at lib.rs:79 since
-        // A1/A1.5; net.Socket moved to perry-stdlib/perry-ext-net's
-        // event-driven model, and this fix adds the missing createServer
-        // entry on the same side). It's declared at `runtime_decls.rs:2690`
-        // as `(I64, I64) -> DOUBLE`. The first slot is the options object
-        // pointer (or `0` for omitted — the runtime tolerates a null
+        // for the dotted (`import * as net from "node:net"`) form; this arm lowers it. The runtime
+        // symbol lives at `crates/perry-ext-net/src/lib.rs::js_net_create_server`
+        // (perry-runtime/src/net.rs is gated off; net.Socket uses perry-stdlib/perry-ext-net's
+        // event-driven model, and createServer lives on the same side). It's declared in
+        // `runtime_decls/stdlib_ffi/language_core.rs` as `(I64, I64) -> I64`, a raw handle boxed below. The first slot is the options
+        // object pointer (or `0` for omitted — the runtime tolerates a null
         // options ptr); the second slot is the connection-listener
         // closure pointer (or `0` for omitted, same tolerance). Closures
         // arrive NaN-boxed with POINTER_TAG; strip the tag with
@@ -154,8 +149,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // `*ObjectHeader`. The returned `f64` is a raw handle (positive
         // small integer) that subsequent server-side ops would consume;
         // no extra NaN-boxing required at this layer (callers store the
-        // value through the JSValue F64 slot, matching the historic
-        // contract carried over from the deprecated runtime entry).
+        // value through the JSValue F64 slot).
         Expr::NetCreateServer {
             options,
             connection_listener,

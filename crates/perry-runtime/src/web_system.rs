@@ -149,12 +149,11 @@ pub extern "C" fn perry_system_notification_cancel(_id: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {
-    // The language alone, at most two letters, as the native hosts cut it.
+    // The language alone, as the native hosts cut it.
     let reply = ask(web_host::LOCALE, &[]);
     let language: String = String::from_utf8_lossy(&reply)
         .chars()
         .take_while(|&c| c != '-')
-        .take(2)
         .collect();
     new_string(if language.is_empty() { "en" } else { &language })
 }

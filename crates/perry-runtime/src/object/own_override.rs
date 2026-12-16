@@ -96,8 +96,7 @@ pub(crate) fn note_builtin_proto_modified() {
 
 /// Has any non-`ObjectHeader` cell ever taken a named property at all,
 /// including the runtime's own builtin definitions? Set-only, like
-/// [`PERRY_OWN_NAMED_PROP_INSTALLED`], and armed wherever that flag was armed
-/// before #10697, so [`own_user_method_value`] answers exactly as it did.
+/// [`PERRY_OWN_NAMED_PROP_INSTALLED`] (#10697).
 static OWN_NAMED_PROP_EVER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -390,10 +389,9 @@ unsafe fn authoritative_has_own(recv: f64, key: f64) -> i32 {
 }
 
 /// This call's method name as a property key: the thread's canonical interned
-/// header (#10957's runtime half). It used to be minted with
-/// `js_string_from_bytes` — a fresh string, i.e. an arena allocation and a
-/// copy, on every dispatched call that reached the own-override check, and
-/// again for the `Get` that followed. The interned header is allocated once
+/// header (#10957's runtime half), not a fresh `js_string_from_bytes` string (an arena
+/// allocation and a copy on every dispatched call that reaches the own-override check, and
+/// again for the `Get` that follows). The interned header is allocated once
 /// per thread per name while the weak intern entry remains valid.
 ///
 /// # Safety

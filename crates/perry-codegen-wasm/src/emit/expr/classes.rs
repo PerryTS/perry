@@ -279,6 +279,7 @@ impl<'a> FuncEmitCtx<'a> {
                         self.emit_expr(
                             func,
                             &Expr::NewDynamic {
+                                cjs_class_ref: None,
                                 callee: Box::new(callee),
                                 args: args.clone(),
                                 byte_offset: 0,

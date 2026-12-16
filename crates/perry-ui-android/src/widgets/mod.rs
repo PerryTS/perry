@@ -31,7 +31,6 @@ pub mod splitview;
 pub mod tabbar;
 pub mod table;
 pub mod text;
-pub mod text_registry;
 pub mod textarea;
 pub mod textfield;
 pub mod toast;
@@ -45,6 +44,7 @@ pub mod zstack;
 use crate::jni_bridge::GlobalRef;
 use jni::objects::JObject;
 use jni::JValue;
+use perry_ui::ControlSize;
 use std::sync::Mutex;
 
 use crate::jni_bridge;
@@ -125,6 +125,7 @@ fn release_widget(handle: i64) {
     let released = WIDGETS.lock().unwrap().remove(handle);
     if released.is_some() {
         toggle::forget(handle);
+        perry_ui::widget::release(handle);
     }
 }
 
@@ -280,18 +281,19 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
 
 /// Get the Activity context via PerryBridge.
 pub fn get_activity<'a>(env: &mut jni::Env<'a>) -> JObject<'a> {
-    let bridge_class =
-        jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
+    try_activity(env).expect("Failed to get Activity")
+}
+
+pub(crate) fn try_activity<'a>(env: &mut jni::Env<'a>) -> jni::errors::Result<JObject<'a>> {
+    let bridge_class = jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class))?;
     let bridge_cls: &jni::objects::JClass = &bridge_class;
-    let result = env
-        .call_static_method(
-            bridge_cls,
-            jni::jni_str!("getActivity"),
-            jni::jni_sig!("()Landroid/app/Activity;"),
-            &[],
-        )
-        .expect("Failed to get Activity");
-    result.l().expect("Activity is not an object")
+    env.call_static_method(
+        bridge_cls,
+        jni::jni_str!("getActivity"),
+        jni::jni_sig!("()Landroid/app/Activity;"),
+        &[],
+    )?
+    .l()
 }
 
 /// Set enabled/disabled on a widget.
@@ -313,8 +315,7 @@ pub fn set_enabled(handle: i64, enabled: bool) {
 }
 
 /// Set tooltip (API 26+).
-pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { crate::app::str_from_header(text_ptr) };
+pub fn set_tooltip(handle: i64, text: &str) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
@@ -381,15 +382,15 @@ pub fn set_label_for(label: i64, field: i64) {
 }
 
 /// Set control size (map to scale).
-pub fn set_control_size(handle: i64, size: i64) {
+pub fn set_control_size(handle: i64, size: ControlSize) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
             let scale = match size {
-                0 => 0.75f32, // mini
-                1 => 0.85f32, // small
-                3 => 1.15f32, // large
-                _ => 1.0f32,  // regular
+                ControlSize::Mini => 0.75f32,
+                ControlSize::Small => 0.85f32,
+                ControlSize::Regular => 1.0f32,
+                ControlSize::Large => 1.15f32,
             };
             let _ = env.call_method(
                 view_ref.as_obj(),
@@ -991,10 +992,43 @@ pub fn match_parent_height(child_handle: i64) {
     layout_intent(child_handle, 4, 1.0);
 }
 
-/// Set detachesHiddenViews equivalent — no-op on Android.
-/// LinearLayout already excludes GONE views from layout.
-pub fn set_detaches_hidden_views(_handle: i64, _detaches: bool) {
-    // No-op: Android LinearLayout already excludes GONE views from layout.
+/// Nothing to set: a `LinearLayout` always gives the space of a hidden child to the others.
+pub fn set_detaches_hidden(_handle: i64, _detaches: bool) {}
+
+fn set_stack_property(handle: i64, setter: &'static jni::strings::JNIStr, value: i32) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    jni_bridge::in_frame(8, |env| {
+        let bridge = jni_bridge::with_cache(|cache| env.new_local_ref(&cache.perry_bridge_class))?;
+        env.call_static_method(
+            &bridge,
+            setter,
+            jni::jni_sig!("(Landroid/view/View;I)V"),
+            &[jni::JValue::Object(view.as_obj()), jni::JValue::Int(value)],
+        )
+        .map(drop)
+    });
+}
+
+/// Every value but 1, which gives each child the same space, lays out as 0. The bridge keeps it
+/// in the stack, so it also applies to the children that are added later.
+pub fn set_distribution(handle: i64, distribution: i64) {
+    let equally = i32::from(distribution == 1);
+    set_stack_property(handle, jni::jni_str!("setStackDistribution"), equally);
+}
+
+/// `alignment` is a value of `NSLayoutAttribute`. The bridge takes 0 for fill, 1 for the start,
+/// 3 for the center and 4 for the end.
+pub fn set_alignment(handle: i64, alignment: i64) {
+    let alignment = match alignment {
+        0 | 7 | 8 => 0,
+        1 | 3 | 5 | 11 | 12 => 1,
+        2 | 4 | 6 => 4,
+        9 | 10 => 3,
+        _ => return,
+    };
+    set_stack_property(handle, jni::jni_str!("setStackAlignment"), alignment);
 }
 
 /// Set border color (GradientDrawable stroke). PerryBridge keeps colour and
@@ -1126,7 +1160,7 @@ pub fn set_on_click(handle: i64, callback: f64) {
 /// Set content hugging priority (layout weight hint).
 /// On Android, this maps to LinearLayout.LayoutParams.weight.
 /// A low hugging value means the view WANTS to expand (high weight).
-pub fn set_hugging(handle: i64, priority: f64) {
+pub fn set_hugging_priority(handle: i64, priority: f64) {
     layout_intent(handle, 2, priority as f32);
 }
 

@@ -1,8 +1,7 @@
 //! #10848: a user replacement of a native namespace method (`console.error =
 //! f`, `console[m] = f`) called through the dynamic dispatcher.
 //!
-//! Every READ of `console.error` already returns the replacement; the call
-//! used to go straight to the native implementation and ignore it.
+//! Every READ of `console.error` already returns the replacement; the call must honour it too.
 
 /// `(module, method)` pairs whose user override is executing on this
 /// thread. A JS throw crossing the override skips the pop below; the

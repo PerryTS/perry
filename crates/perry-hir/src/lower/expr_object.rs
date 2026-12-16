@@ -1097,15 +1097,9 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
     });
     if has_spread || has_accessor || has_computed || has_method || has_proto_setter {
         // #809: an object literal that mixes a `...spread` with computed
-        // keys, methods, and `this`-binding methods. The old code lowered
-        // this to `Expr::ObjectSpread { parts }`, whose `parts` list can
-        // only express static-string `KeyValue` and spreads — it silently
-        // DROPPED every `Prop::Method` and every computed `KeyValue` (the
-        // `_ => continue` / `_ => {}` arms). For Effect's `HashRing.ts`
-        // `Proto` this dropped `[Symbol.iterator]()`, `pipe()`, the
-        // `[TypeId]` computed string key, and the trailing `toJSON()`,
-        // leaving only the spread — hence `keys: 2` and the
-        // `value is not a function` crash on the first method dispatch.
+        // keys, methods, and `this`-binding methods. `Expr::ObjectSpread { parts }` cannot
+        // express these: its `parts` list holds only static-string `KeyValue` and spreads, so it
+        // would DROP every `Prop::Method` and every computed `KeyValue`.
         //
         // Lower instead to a fully SOURCE-ORDERED IIFE so spreads
         // interleave correctly with the other entries (a later property

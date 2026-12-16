@@ -183,7 +183,7 @@ a concurrent edit, check the diagnostic for the active module and backup path
 before restoring the edit.
 
 This target needs a compiler built with `target-wasi` and the same runtime and
-linker as `--target wasip1`. The page displays standard output and errors as
+linker as `--target wasi --wasi-preview 1`. The page displays standard output and errors as
 text. For a terminal check, run `node dist/perry-host.js` with Node 26.
 The host provides clocks, timers and randomness, not a filesystem or sockets.
 For a browser UI, try `perry compile docs/examples/ui/counter.ts --target web -o counter/`.
@@ -560,6 +560,7 @@ silently regressing to zero.
 |------|-------------|
 | `--minify` | Minify and obfuscate output (`perry run web-legacy` enables it; no effect, with a warning, for `--target web`) |
 | `--brotli` | With `--target web`, also write a Brotli copy of each page file ([details](#precompressed-output)) |
+| `--wasi-preview <1\|2>` | With `--target wasi`, the WASI preview to build: `2` (default) is a WASI 0.2 component, `1` a preview 1 core module. `--target wasip1` is a deprecated spelling of `--target wasi --wasi-preview 1` and warns; a target or triple that contradicts the flag, and any other target, is an error |
 | `--march <CPU>` | CPU baseline for the generated machine code. Unset, every build targets its triple's fixed baseline, whatever machine builds it: `x86-64-v3` (AVX2) on x86-64 Linux, macOS and Windows, `apple-m1` on Apple silicon macOS, the architecture's LLVM baseline elsewhere (armv8-a on aarch64 Linux). Accepts an LLVM CPU name (`x86-64-v2`, `x86-64-v4`, `znver4`, `apple-m2`, …), `native` (opt in to the build machine's full instruction set; the binary then only runs on CPUs with every extension that machine has, e.g. AVX-512), or `generic` (the architecture's LLVM baseline, x86-64 v1 on x86-64). Also settable via `PERRY_TARGET_CPU` or perry.toml `[build] march`; `[build] native_tuning` `true`/`false` is shorthand for `native`/`generic`. Applies to app code; the runtime and stdlib archives are built at the target's default baseline. |
 | `--features <LIST>` | Define comma-separated compile-time `__feature_NAME__` constants for dead-code elimination. |
 | `--no-auto-optimize` | Use the prebuilt full runtime/stdlib instead of rebuilding the smallest reachable feature set. |

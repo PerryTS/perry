@@ -77,7 +77,9 @@ jobs:
           set -euo pipefail
           toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
-          keys=(WASI_SDK_PATH CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_SHELL_ESCAPED_FLAGS)
+          source scripts/release_rustflags.sh
+          release_flags wasm32-wasip2
+          keys=(RUSTFLAGS CFLAGS WASI_SDK_PATH CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_SHELL_ESCAPED_FLAGS)
           if [[ "$WASIP1" == true ]]; then
             keys+=(CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1)
           fi

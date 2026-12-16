@@ -968,10 +968,8 @@ fn get_field_by_name_past_data_probe(
     }
     // #7947: the same VALUE read for a `WeakRef` / `FinalizationRegistry`
     // instance — `typeof wr.deref`, `const d = wr.deref`, `wr.deref.bind(wr)`.
-    // These wrappers had no prototype thunks at all before #7947, so every such
-    // read answered `undefined` (and `.bind` threw "Bind must be called on a
-    // function"). Own keys keep precedence — fresh instances own no property
-    // (their state is in private internal slots, `weakref.rs`).
+    // These wrappers resolve through prototype thunks (#7947). Own keys keep precedence —
+    // fresh instances own no property (their state is in private internal slots, `weakref.rs`).
     if !key.is_null()
         && ((obj as u64) >> 48) == 0
         && crate::value::addr_class::is_above_handle_band(obj as usize)
@@ -1498,7 +1496,7 @@ fn get_field_by_name_past_data_probe(
             // use to discriminate primitives). Read the actual intrinsic
             // prototype, whose shape owns its constructor property. A replaced
             // global binding does not change that prototype. Other unknown
-            // keys still return undefined per #2128 (was SIGSEGV pre-#2128).
+            // keys return undefined (#2128).
             return primitive_number_get(f64::from_bits(bits), key);
         }
     }

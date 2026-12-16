@@ -3,24 +3,18 @@
 use super::*;
 use crate::types::{DOUBLE, I32, I64};
 
-/// Whether to emit loop back-edge safepoint polls — **default ON since #7682**,
+/// Whether to emit loop back-edge safepoint polls — **default ON** (#7682),
 /// kill switch `PERRY_GC_MOVING_LOOP_POLLS=0`/`off`/`false`.
 ///
-/// The objection this used to carry — "the poll emits a `js_gc_loop_safepoint()`
-/// CALL at every loop back-edge, which defeats LLVM auto-vectorization and
-/// violates the native-region 'no runtime calls in hot loop' proofs" — was
-/// answered by its own stated condition: *"until the poll is emitted only in
-/// loops that actually ALLOCATE"*. It is. [`emit_gc_loop_safepoint`] consults
-/// `loop_purity::loop_may_allocate` and emits nothing for a body that cannot
-/// allocate, so numeric and vectorizable loops stay call-free. A loop that
-/// cannot allocate also cannot arm a GC trigger, so that is not a coverage hole
-/// — it is the poll being placed where the pressure is.
+/// [`emit_gc_loop_safepoint`] consults `loop_purity::loop_may_allocate` and emits nothing
+/// for a body that cannot allocate, so numeric and vectorizable loops stay call-free (a
+/// `js_gc_loop_safepoint()` CALL at every back-edge would defeat LLVM auto-vectorization
+/// and violate the native-region "no runtime calls in hot loop" proofs). A loop that
+/// cannot allocate also cannot arm a GC trigger, so that is not a coverage hole.
 ///
 /// Must match the runtime `gc_moving_loop_polls_enabled` (same env, same
 /// predicate): a mismatch either defers collections that never drain, or emits
-/// polls that nothing consumes. `policy::moving_loop_polls_enabled_from_env`
-/// carries the full argument for the flip and for why leaving it off was the
-/// more dangerous state after #7682.
+/// `policy::moving_loop_polls_enabled_from_env` carries the full argument for the default.
 fn moving_safepoint_polls_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();

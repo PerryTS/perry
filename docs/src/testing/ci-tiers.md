@@ -49,6 +49,7 @@ must still establish the new margin.
 | `gap-suite` | 12x fast | 3x fast | 3x fast |
 | `wasi-execution` | yes | yes | yes |
 | `web-runtime-browser` | yes | yes | yes |
+| `web-doc-examples` | yes | yes | yes |
 | `gc-call-effects` | yes | yes | yes |
 | `gc-stress` | 1x pr | 4x all | 4x all |
 | `e2e-scoped` | yes |  |  |
@@ -90,7 +91,7 @@ This keeps large layout migrations scoped without accepting a shortened list.
 
 Within the **pr** tier the changed-file list narrows the plan further:
 
-- **docs-only** (only `docs/`, `*.md`, `benchmarks/`, `npm/`, `packaging/`,
+- **docs-only** (only `docs/` apart from `docs/examples/`, which are programs we compile, `*.md`, `benchmarks/`, `npm/`, `packaging/`,
   `.claude/`, … — see `NON_CORE_GLOBS` in `ci_plan.py`) → `lint` and the
   mandatory `tokio-ban` preflight run.
 - **core** (anything that can change the compiler, the runtime, or a test outcome)
@@ -128,16 +129,18 @@ for PR scope and 120 minutes for full workspace scope. A manual
 lane, so it retains a 180-minute cap. The main sweep now runs Perry's bin/unit
 target in the `cargo-test` job while the complete Perry integration inventory
 stays in the nightly/release shards; this avoids repeating the expensive serial
-integration loop on every merge without dropping it from the full-suite gate.
-A run that approaches its cap should trigger a measured build/test optimization,
-not a larger timeout. Keep
-`RUST_TEST_THREADS=1` for `perry-runtime`: its tests share process-global GC,
-arena, timer, and notification state. Keep `CARGO_BUILD_JOBS=1` for the
+integration loop on every merge without dropping it from the full-suite gate. A
+run that approaches its cap should trigger a measured build/test optimization,
+not a larger timeout. `perry-runtime` tests run on libtest's default thread
+count: `panic-abort-tests` in `.cargo/config.toml` gives each test its own
+process. In full workspace scope the job runs every package even after one
+fails, and reports all the failed packages at the end. The `perry-runtime` test
+binary builds on every core; keep `CARGO_BUILD_JOBS=1` for the other
 runtime-linked test binaries until runner memory measurements support increasing
-it. Mr Boxington-backed release jobs use mbx's default cache policy; local
-`make build-dev` and `make build-prod` leave
-`MBX_INCREMENTAL` unset so mbx can keep private incremental state for edited
-crates while sharing unchanged compilations.
+it. Mr Boxington-backed release jobs use mbx's default cache policy; local `make
+build-dev` and `make build-prod` leave `MBX_INCREMENTAL` unset so mbx can keep
+private incremental state for edited crates while sharing unchanged
+compilations.
 
 `e2e-scoped` runs integration suites selected by the diff, but its
 `SUITE_EXCLUSIONS` check is deliberately not scoped: whenever that list is

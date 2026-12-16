@@ -5,8 +5,8 @@
 //!
 //! Node throws synchronously on these bad arguments with a specific `.code`
 //! (`ERR_SOCKET_BAD_PORT` / `ERR_INVALID_ARG_TYPE` / `ERR_OUT_OF_RANGE`);
-//! Perry previously coerced silently (`as u16` / ignored), so
-//! `assert.throws`-style tests saw "Missing expected exception". These helpers
+//! Perry must not coerce silently (`as u16` / ignored), or `assert.throws`-style tests
+//! see "Missing expected exception". These helpers
 //! reuse the generic Node-error primitives in [`crate::fs::validate`]
 //! (`is_numeric`, `describe_received`, `throw_type_error_with_code`,
 //! `throw_range_error_named`) — the shared validation home the issue calls out.

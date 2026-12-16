@@ -407,6 +407,9 @@ pub(crate) fn lower_module_decl(
                                 ctx.register_imported_func(local.clone(), local.clone());
                             }
                         }
+                        if crate::ir::is_cjs_record_export(&imported) {
+                            ctx.cjs_import_sources.insert(local.clone(), source.clone());
+                        }
                         specifiers.push(ImportSpecifier::Named { imported, local });
                     }
                     ast::ImportSpecifier::Default(default) => {
@@ -506,6 +509,7 @@ pub(crate) fn lower_module_decl(
                             if source == "react" && !whole_decl_type_only {
                                 ctx.react_default_import_local = Some(local.clone());
                             }
+                            ctx.cjs_import_sources.insert(local.clone(), source.clone());
                         }
                         specifiers.push(ImportSpecifier::Default { local });
                     }
@@ -1222,9 +1226,8 @@ pub(crate) fn lower_module_decl(
                             // Track exported values that need cross-module access.
                             // Any exported const/let with an initializer needs a global data slot
                             // so that importing modules can read its value at runtime.
-                            // Previously this only matched Object/Call/Array/New/Arrow expressions,
-                            // which caused exported string, number, bigint, and boolean constants
-                            // to be undefined when imported by other modules.
+                            // This includes string, number, bigint, and boolean constants, not only
+                            // Object/Call/Array/New/Arrow.
                             let needs_export_global = true;
 
                             // Check if this is a Widget({...}) call from perry/widget

@@ -33,10 +33,21 @@ impl Model {
     /// 234) finds another `length`. Unknown code may do either to an
     /// escaped typed array. Every condition only turns false during a
     /// solve; `ta_len_open` then gives the reads the own field.
+    ///
+    /// Rule C1-B1: a HARD mark of kind B1 alone (a `.buffer` or
+    /// `.byteOffset` read, a view over a buffer another holder has) keeps
+    /// the getter. It hands out the view's BUFFER, and an ArrayBuffer
+    /// refers to none of its views: a holder may write the bytes (canonical
+    /// numeric keys, 10.4.5.15/16), resize (25.1.6.6), grow (25.2.5.3) or
+    /// detach it (25.1.6.7/8, structuredClone's transfer), which changes
+    /// only the Number the getter returns (23.2.3.21: TypedArrayLength, +0
+    /// once out of bounds or detached), never where `length` is found. C1
+    /// states the getter, not its value. Any other kind replaces B1 in
+    /// `hard` (`mark_hard_walk`), and the replacement opens the gate.
     pub(crate) fn ta_length_getter(&self, t: Tok) -> bool {
         self.typed_array_elements(t)
             && !self.is_escaped(t)
-            && !self.hard.contains_key(&t)
+            && self.hard.get(&t).is_none_or(|&(k, _)| k == Hard::B1Exposed)
             && !self.reshaped_any
             && !self
                 .atom_index

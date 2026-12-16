@@ -423,8 +423,7 @@ pub unsafe fn dispatch_rest_bundled(
         14 => rest_arm!(14; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13),
         15 => rest_arm!(15; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14),
         _ => {
-            // #10420: 16+ fixed params used to return `undefined` without
-            // calling the body. Lay out the full ABI — fixed params, rest
+            // #10420: 16+ fixed params. Lay out the full ABI — fixed params, rest
             // array, then the `arguments` object when the body has one — and
             // call through the padded ladder.
             let mut slots: Vec<f64> = Vec::with_capacity(k + 2);
@@ -576,8 +575,7 @@ pub unsafe fn dispatch_with_arity(
         32 => {
             arm!(32; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)
         }
-        // #10420: more than 32 declared params used to return `undefined`
-        // without calling the body.
+        // #10420: more than 32 declared params go through the wide ABI.
         _ => super::dispatch_wide_abi(closure, func_ptr, this, args, k),
     }
 }

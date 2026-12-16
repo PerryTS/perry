@@ -1,6 +1,6 @@
 //! Regression test for #4873: bare `new MessageChannel()` as a *global*
-//! constructor must (a) link standalone — previously it emitted a call to the
-//! stdlib-only `js_worker_threads_message_channel_new`, leaving an undefined
+//! constructor must (a) link standalone — without a call to the stdlib-only
+//! `js_worker_threads_message_channel_new`, which would leave an undefined
 //! symbol unless something else in the graph imported `node:worker_threads` —
 //! and (b) produce a real `{ port1, port2 }` object. React's scheduler runs
 //! exactly this shape at module init (`typeof MessageChannel !== "undefined"`

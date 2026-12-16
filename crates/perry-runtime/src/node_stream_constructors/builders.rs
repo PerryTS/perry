@@ -36,7 +36,10 @@ fn user_hook(value: f64) -> Option<f64> {
 }
 
 /// The value of `name` on the receiver's chain, when it is a user hook.
-fn subclass_hook(this: f64, name: crate::runtime_state_key::NamedStateKey) -> Option<f64> {
+pub(super) fn subclass_hook(
+    this: f64,
+    name: crate::runtime_state_key::NamedStateKey,
+) -> Option<f64> {
     user_hook(name.read_value(this))
 }
 
@@ -317,10 +320,9 @@ pub extern "C" fn js_event_emitter_async_resource_subclass_init(this: f64, optio
     };
     let resource =
         crate::async_hook_slots::js_async_resource_new(name_handle.get_nanbox_f64(), async_options);
-    // #10926: `resource` is the public AsyncResource OBJECT now -- ordinary and
-    // movable, where it used to be a never-freed `Box` -- and this frame is its
-    // only holder until it is stored below, while the hidden key allocates.
-    // Root it, and re-read `this` and the resource after that allocation.
+    // #10926: `resource` is the public AsyncResource OBJECT, ordinary and movable, and
+    // nothing is sure to hold it but this frame until it is stored below, while the hidden key
+    // allocates. Root it, and re-read `this` and the resource after that allocation.
     let resource_handle = scope.root_nanbox_f64(resource);
     crate::async_hook_slots::js_async_resource_set_event_emitter(
         raw_ptr_from_value(resource_handle.get_nanbox_f64()) as i64,

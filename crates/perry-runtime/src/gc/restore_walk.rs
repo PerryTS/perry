@@ -2,12 +2,10 @@
 //!
 //! `restore_surviving_dirty_coverage` re-derives the remembered set from the
 //! pre-clear dirty snapshot. For an owner the dirty scan could not report
-//! complete it used to visit every slot the owner's descriptor names. An old
-//! Map store, Set store or array that spans many pages is such an owner on
-//! every minor (a store into its tail dirties one page and leaves the rest
-//! clean), so each minor paid for the whole container: on a chess search with
-//! a 36 000-entry transposition table that was 7.8 M slot visits over 296
-//! minors, 2.5% of the program.
+//! complete it visits only the slots the custody rule below names, not every slot
+//! the owner's descriptor names. An Map store, Set store or array that spans many pages is such
+//! an owner on every minor (a store into its tail dirties one page and leaves the rest
+//! clean), so visiting every slot would make each minor pay for the whole container.
 //!
 //! # The custody rule this rests on
 //!
@@ -25,9 +23,9 @@
 //! * of an in-body slot range, the slots whose page the snapshot names (one
 //!   probe per page, through the same `dirty_slot_ranges_for` the dirty scan
 //!   uses);
-//! * every single-slot descriptor, as before (an owner described slot by
+//! * every single-slot descriptor (an owner described slot by
 //!   slot is small, and the page probe costs what the visit costs);
-//! * every slot outside the parent's body, as before: those are owner
+//! * every slot outside the parent's body: those are owner
 //!   qualified, and an owner entry does not say which of its pages are dirty.
 //!
 //! A malloc parent keeps the whole-owner walk for the same reason: all of its

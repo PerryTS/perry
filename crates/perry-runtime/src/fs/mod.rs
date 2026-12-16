@@ -389,14 +389,11 @@ pub(crate) fn is_fs_filehandle_value(value: f64) -> bool {
 ///
 /// # Why the tag test is load-bearing (#8122)
 ///
-/// This used to accept ANY non-finite value with a plausible payload, so
-/// `string_value(options)` in `mkdir_mode_from_options` read a `StringHeader`
-/// off the OPTIONS OBJECT: `byte_len` at +4 aliased `ObjectHeader::class_id`,
-/// which for an object literal is a small number, so the misread was a
-/// harmless one-byte garbage string that `parse_mode_string` rejected. #8113
-/// moved the ShapeId to +4 (`0x8000_0000` and up), the same misread became a
-/// 2 GB `from_utf8_lossy`, and every `fs.mkdirSync(dir, { recursive: true })`
-/// segfaulted (`test_gap_fs_fd_2749` and both `fs_errprop` gap tests). A
+/// Accepting ANY non-finite value with a plausible payload would let
+/// `string_value(options)` in `mkdir_mode_from_options` read a `StringHeader` off the
+/// OPTIONS OBJECT: `byte_len` at +4 aliases the ShapeId (`0x8000_0000` and up), a 2 GB
+/// `from_utf8_lossy` that segfaults every `fs.mkdirSync(dir, { recursive: true })`
+/// (`test_gap_fs_fd_2749` and both `fs_errprop` gap tests). A
 /// pointer read must be preceded by the tag that says what it points at.
 #[inline]
 fn extract_string_ptr(value: f64) -> *const StringHeader {
@@ -725,9 +722,8 @@ pub extern "C" fn js_fs_append_file_sync(path_value: f64, content_value: f64) ->
 /// sync FFI can throw it, the callback form can pass it as `err`, and
 /// `fs/promises.appendFile` can reject with it.
 ///
-/// #9421: every one of those three surfaces used to read a `0`/`1` status
-/// that the callers dropped on the floor, so a failing append was reported
-/// as a *success*. The visible cost was in claude-code: its session writer is
+/// #9421: every one of those three surfaces must see the failure, not a `0`/`1` status the
+/// callers drop, which reports a failing append as a *success*. claude-code's session writer is
 ///
 /// ```js
 /// try { await appendFile(p, chunk) }
@@ -735,9 +731,7 @@ pub extern "C" fn js_fs_append_file_sync(path_value: f64, content_value: f64) ->
 /// ```
 ///
 /// and it relies on the first append rejecting with ENOENT to learn that the
-/// transcript directory does not exist yet. Under Perry the promise resolved,
-/// the recovery arm never ran, and every queued transcript record was
-/// silently discarded.
+/// transcript directory does not exist yet.
 pub(crate) unsafe fn js_fs_append_file_result(
     path_value: f64,
     content_value: f64,
@@ -1111,8 +1105,7 @@ pub extern "C" fn js_fs_chmod_sync(path_value: f64, mode: f64) -> i32 {
 
 /// Read a file synchronously as binary and return a Buffer (binary-safe, works for PNG etc.)
 /// Returns a *mut BufferHeader on success and throws a Node-shaped fs error on
-/// failure, like the string form (#10452 — it used to return null, which the
-/// callers surfaced as `null`/`undefined`). Accepts NaN-boxed string path.
+/// failure, like the string form (#10452). Accepts NaN-boxed string path.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_fs_read_file_binary(
     path_value: f64,
@@ -1620,7 +1613,7 @@ pub extern "C" fn js_fs_copy_file_sync(from_value: f64, to_value: f64) -> i32 {
 /// with `code`/`syscall: "copyfile"`/`path`/`dest`. Preserves the explicit
 /// `COPYFILE_EXCL` destination-exists `EEXIST` case while also surfacing
 /// generic copy failures such as a missing source or destination parent
-/// (#2737) that previously collapsed to a silent no-op.
+/// (#2737).
 pub(crate) unsafe fn js_fs_copy_file_result(
     from_value: f64,
     to_value: f64,
@@ -2027,7 +2020,7 @@ pub(crate) use utimes::*;
 /// Core hard-`link` op. Returns `Ok(())` or a NaN-boxed Node-shaped fs error
 /// with `code`/`syscall: "link"`/`path`/`dest`. Surfaces missing-source
 /// (ENOENT), missing-destination-parent (ENOENT), and existing-destination
-/// (EEXIST) failures that previously collapsed to a silent no-op (#2738).
+/// (EEXIST) failures (#2738).
 pub(crate) unsafe fn js_fs_link_result(
     from_value: f64,
     to_value: f64,

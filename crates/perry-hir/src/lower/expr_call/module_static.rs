@@ -253,14 +253,9 @@ pub(super) fn try_module_static_methods(
                                 args.into_iter().next().unwrap(),
                             ))));
                         }
-                        // Issue #648 fallout: `fs.rmSync(path, opts?)` was
-                        // historically silently no-op'd by `js_native_call_method`'s
-                        // catch-all when the method wasn't statically wired. Now
-                        // that catch-all throws, we need an explicit lowering.
-                        // Routes to FsRmRecursive (recursive removal); the
-                        // `{recursive,force,maxRetries,retryDelay}` opts arg is
-                        // ignored — `js_fs_rm_recursive` already does recursive
-                        // removal unconditionally.
+                        // `fs.rmSync(path, opts?)` takes the generic path: codegen's `rmSync` arm
+                        // passes the options to `js_fs_rm_recursive_options`, which honors
+                        // `recursive` and `force`.
                         "rmSync" => {}
                         _ => {} // Fall through to generic handling
                     }

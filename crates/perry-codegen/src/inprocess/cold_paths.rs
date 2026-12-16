@@ -21,7 +21,7 @@
 //!
 //! Nothing about the call changes: same callee, same convention, same
 //! statepoint, same roots. The cost is code size: the save and restore that
-//! one spill used to share now sit at each cold call.
+//! one spill could share sit at each cold call.
 
 use inkwell::module::Module;
 use inkwell::values::{AsValueRef, InstructionOpcode};

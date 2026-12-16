@@ -80,14 +80,11 @@ pub extern "C" fn js_string_materialize_to_heap(value: f64) -> *mut StringHeader
 /// an inline `SHORT_STRING_TAG` value with no heap allocation;
 /// otherwise falls back to `js_string_from_bytes` + `STRING_TAG`.
 ///
-/// Tier 1 #2 entry point. Callers that NaN-box the result anyway
-/// (as opposed to dereferencing the raw `StringHeader` pointer)
-/// can migrate to this function without changing their downstream
-/// consumers — as long as those consumers use
-/// `JSValue::is_any_string()` + branch on `is_short_string()`
-/// vs `is_string()` to decode. Call sites that need a
-/// `*mut StringHeader` unconditionally should stay on
-/// `js_string_from_bytes` for now.
+/// Callers that NaN-box the result anyway (as opposed to dereferencing the raw
+/// `StringHeader` pointer) should use this function; their consumers decode with
+/// `JSValue::is_any_string()` + a branch on `is_short_string()` vs `is_string()`.
+/// Call sites that need a `*mut StringHeader` unconditionally use
+/// `js_string_from_bytes`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_new_sso(data: *const u8, len: u32) -> f64 {
     unsafe {

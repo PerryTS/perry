@@ -1,10 +1,10 @@
 //! Regression test for #5247 (coverage gap): object destructuring of a
 //! `null`/`undefined` source throws "Cannot convert undefined or null to
-//! object" via the `requireObjectCoercible` runtime call. Before this fix the
-//! throw rendered the *stale* last-tracked call location (often in an unrelated
-//! module) because the destructuring path emitted no `js_set_call_location`.
+//! object" via the `requireObjectCoercible` runtime call. The throw must not render the
+//! *stale* last-tracked call location (often in an unrelated module), so the
+//! destructuring path emits `js_set_call_location`.
 //!
-//! The HIR destructuring lowering now carries the object-pattern's source byte
+//! The HIR destructuring lowering carries the object-pattern's source byte
 //! offset as a second literal argument to the `requireObjectCoercible` call;
 //! under `--debug-symbols` codegen emits a `js_set_call_location(file, line)`
 //! immediately before `js_require_object_coercible` so the thrown TypeError's

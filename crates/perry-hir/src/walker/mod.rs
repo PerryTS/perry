@@ -8,10 +8,9 @@
 //! matches the variants it actually needs to act on.
 //!
 //! The match below is **exhaustive on purpose** — adding a new `Expr` variant
-//! to `ir.rs` without listing it here is a compile error. Historically, the
-//! consumers each carried their own walker with a `_ => {}` catch-all; new
-//! variants like `Uint8ArrayGet` (issue #169) and SSO-related shapes (#214)
-//! silently fell through and produced runtime miscompiles. Concentrating the
+//! to `ir.rs` without listing it here is a compile error. A walker with a `_ => {}`
+//! catch-all silently skips new variants like `Uint8ArrayGet` (issue #169) and
+//! SSO-related shapes (#214), which produces runtime miscompiles. Concentrating the
 //! descent in one match (which the compiler enforces) closes that bug class.
 //!
 //! `stmt_any_expr` provides exhaustive statement descent for expression

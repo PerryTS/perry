@@ -1394,10 +1394,6 @@ fn on_idle_timeout(engine: &mut Engine, timer_id: i64) {
 /// whatever the pool had parked behind it — see [`admit_waiter`] for why doing
 /// that only in [`release`] left requests undeliverable and the process unable
 /// to exit.
-///
-/// (There used to be a `pooled: bool` parameter whose two arms did exactly the
-/// same thing. A distinction no caller can observe is one a future change gets
-/// silently wrong, so it is gone.)
 fn close_conn(engine: &mut Engine, conn_id: i64) {
     let Some(conn) = engine.conns.get_mut(&conn_id) else {
         return;

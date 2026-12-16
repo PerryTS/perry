@@ -210,7 +210,7 @@ pub(crate) fn bind_impl(socket: f64, args: &[f64]) -> f64 {
         }
         Err(error) => {
             set_hidden_value(socket, KEY_BIND_ATTEMPTED, bool_value(true));
-            emit_event(socket, "error", &[error]);
+            emit_error_deferred(socket, error, true);
         }
     }
     socket

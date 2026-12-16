@@ -131,12 +131,24 @@ pub(crate) fn collect(
     }
     let with_copies =
         |n: NodeId| std::iter::once(n).chain(copies.get(&n).into_iter().flatten().copied());
+    // (module, offset) -> every receiver copy of the site: each HIR copy
+    // sharing the offset (an inlined call's clone beside the original
+    // body) and each summary instance's copy of it.
+    let mut recvs: BTreeMap<(u32, u32), Vec<NodeId>> = BTreeMap::new();
+    for e in g.element_sites.iter().filter(|e| e.byte_offset != 0) {
+        recvs
+            .entry((e.module, e.byte_offset))
+            .or_default()
+            .extend(with_copies(e.recv));
+    }
     // (module, offset) -> the kind, or the first reason a copy refuses it.
+    // A copy whose receiver holds nothing never runs (`Model::holds_nothing`)
+    // and constrains nothing; a site all of whose copies hold nothing is dead
+    // and stays refused (`receiver:empty`).
     let mut sites: BTreeMap<(u32, u32), Result<u8, &'static str>> = BTreeMap::new();
     let mut seen: BTreeMap<(u32, u32), u8> = BTreeMap::new();
-    for e in g.element_sites.iter().filter(|e| e.byte_offset != 0) {
-        let key = (e.module, e.byte_offset);
-        for n in with_copies(e.recv) {
+    for (key, copies) in recvs {
+        for n in m.dead_copies_dropped(copies) {
             let here = node_kind(m, n);
             if sabotage {
                 if let Some(k) = any_kind(m, n) {

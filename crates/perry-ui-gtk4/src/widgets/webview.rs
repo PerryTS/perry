@@ -3,23 +3,16 @@
 //! `load-changed` fires `onLoaded` on `Finished`, and `load-failed` fires `onError`.
 
 use gtk4::prelude::*;
+use perry_ui::{callback::Callback, js};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use webkit6::prelude::*;
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_is_truthy(value: f64) -> i32;
-}
-
 struct WebViewState {
     webview: webkit6::WebView,
-    on_should_navigate: f64,
-    on_loaded: f64,
-    on_error: f64,
+    on_should_navigate: Option<Callback>,
+    on_loaded: Option<Callback>,
+    on_error: Option<Callback>,
     allowed_domains: Vec<String>,
 }
 
@@ -27,23 +20,7 @@ thread_local! {
     static WEBVIEW_STATES: RefCell<HashMap<i64, WebViewState>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_gtk4_webview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    WEBVIEW_STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_should_navigate);
-            visitor.visit_nanbox_f64_slot(&mut state.on_loaded);
-            visitor.visit_nanbox_f64_slot(&mut state.on_error);
-        }
-    });
-}
-
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let p = perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    unsafe { js_nanbox_string(p as i64) }
-}
 
 pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral_hint: f64) -> i64 {
     crate::app::ensure_gtk_init();
@@ -88,9 +65,9 @@ pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral_hint: f64) 
             handle,
             WebViewState {
                 webview: webview.clone(),
-                on_should_navigate: 0.0,
-                on_loaded: 0.0,
-                on_error: 0.0,
+                on_should_navigate: None,
+                on_loaded: None,
+                on_error: None,
                 allowed_domains: Vec::new(),
             },
         );
@@ -123,8 +100,8 @@ fn install_signal_handlers(handle: i64, webview: &webkit6::WebView) {
         let (on_should, allowed) = WEBVIEW_STATES.with(|s| {
             s.borrow()
                 .get(&handle)
-                .map(|st| (st.on_should_navigate, st.allowed_domains.clone()))
-                .unwrap_or((0.0, Vec::new()))
+                .map(|st| (st.on_should_navigate.clone(), st.allowed_domains.clone()))
+                .unwrap_or_default()
         });
 
         if !perry_ui::webview_navigation::navigation_allowed(&url, &allowed) {
@@ -132,20 +109,10 @@ fn install_signal_handlers(handle: i64, webview: &webkit6::WebView) {
             return true;
         }
 
-        if on_should != 0.0 {
-            let url_nb = nanbox_str(&url);
-            let closure_ptr = unsafe { js_nanbox_get_pointer(on_should) } as *const u8;
-            if !closure_ptr.is_null() {
-                let result =
-                    unsafe { js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, url_nb) };
-                let bits = result.to_bits();
-                let is_undefined = bits == 0x7FFC_0000_0000_0001;
-                let allow = is_undefined || unsafe { js_is_truthy(result) != 0 };
-                if !allow {
-                    decision.ignore();
-                    return true;
-                }
-            }
+        let answer = on_should.and_then(|callback| callback.call_with(|| [js::string(&url)]));
+        if !js::accepts(answer) {
+            decision.ignore();
+            return true;
         }
         false // let WebKit proceed
     });
@@ -154,40 +121,18 @@ fn install_signal_handlers(handle: i64, webview: &webkit6::WebView) {
         if event != webkit6::LoadEvent::Finished {
             return;
         }
-        let on_loaded = WEBVIEW_STATES.with(|s| {
-            s.borrow()
-                .get(&handle)
-                .map(|st| st.on_loaded)
-                .unwrap_or(0.0)
-        });
-        if on_loaded == 0.0 {
-            return;
-        }
-        let url = wv.uri().map(|u| u.to_string()).unwrap_or_default();
-        let url_nb = nanbox_str(&url);
-        let closure_ptr = unsafe { js_nanbox_get_pointer(on_loaded) } as *const u8;
-        if !closure_ptr.is_null() {
-            unsafe {
-                js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, url_nb);
-            }
+        let on_loaded = WEBVIEW_STATES.with_borrow(|states| states.get(&handle)?.on_loaded.clone());
+        if let Some(on_loaded) = on_loaded {
+            let url = wv.uri().map(|u| u.to_string()).unwrap_or_default();
+            on_loaded.call(|| js::string(&url));
         }
     });
 
     // Returning `false` keeps WebKit's default error page.
     webview.connect_load_failed(move |_wv, _event, _failing_uri, error| {
-        let on_error =
-            WEBVIEW_STATES.with(|s| s.borrow().get(&handle).map(|st| st.on_error).unwrap_or(0.0));
-        if on_error == 0.0 {
-            return false;
-        }
-        let code = 0.0;
-        let msg = error.message().to_string();
-        let msg_nb = nanbox_str(&msg);
-        let closure_ptr = unsafe { js_nanbox_get_pointer(on_error) } as *const u8;
-        if !closure_ptr.is_null() {
-            unsafe {
-                js_closure_call2(closure_ptr, perry_ffi::JsThis::UNDEFINED, code, msg_nb);
-            }
+        let on_error = WEBVIEW_STATES.with_borrow(|states| states.get(&handle)?.on_error.clone());
+        if let Some(on_error) = on_error {
+            on_error.call_with(|| [0.0, js::string(error.message())]);
         }
         false
     });
@@ -242,7 +187,8 @@ pub fn can_go_back(handle: i64) -> i64 {
 /// stringified via `JSCValue::to_string`; if the script throws or
 /// returns null/undefined, the empty string is delivered.
 pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
-    let js = unsafe { str_from_header(js_ptr) }.to_string();
+    let script = unsafe { str_from_header(js_ptr) };
+    let callback = Callback::new(callback);
     let webview = WEBVIEW_STATES.with(|s| s.borrow().get(&handle).map(|st| st.webview.clone()));
     let webview = match webview {
         Some(w) => w,
@@ -250,18 +196,12 @@ pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
     };
 
     let cancellable: Option<&gtk4::gio::Cancellable> = None;
-    webview.evaluate_javascript(&js, None, None, cancellable, move |result| {
+    webview.evaluate_javascript(&script, None, None, cancellable, move |result| {
         let s = match result {
             Ok(value) => value.to_string(),
             Err(_) => String::new(),
         };
-        let nb = nanbox_str(&s);
-        let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-        if !closure_ptr.is_null() {
-            unsafe {
-                js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nb);
-            }
-        }
+        callback.call(|| js::string(&s));
     });
 }
 
@@ -289,26 +229,12 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
     });
 }
 
-pub fn set_allowed_domains(handle: i64, domains_arr_handle: i64) {
-    unsafe extern "C" {
-        fn js_array_get_length(arr: i64) -> i64;
-        fn js_array_get_element_f64(arr: i64, index: i64) -> f64;
-        fn js_get_string_pointer_unified(value: f64) -> *const u8;
-    }
-    let mut domains = Vec::new();
-    unsafe {
-        let len = js_array_get_length(domains_arr_handle);
-        for i in 0..len {
-            let elem = js_array_get_element_f64(domains_arr_handle, i);
-            let str_ptr = js_get_string_pointer_unified(elem);
-            if !str_ptr.is_null() {
-                domains.push(unsafe { str_from_header(str_ptr) }.to_string());
-            }
-        }
-    }
-    WEBVIEW_STATES.with(|s| {
-        if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.allowed_domains = domains;
+/// Replace the hosts the page may visit with a JS array of strings.
+pub fn set_allowed_domains(handle: i64, domains: i64) {
+    let domains = js::read_strings(domains);
+    WEBVIEW_STATES.with(|states| {
+        if let Some(state) = states.borrow_mut().get_mut(&handle) {
+            state.allowed_domains = domains;
         }
     });
 }
@@ -320,7 +246,7 @@ pub fn set_ephemeral(_handle: i64, _ephemeral: i64) {
 pub fn set_on_should_navigate(handle: i64, closure: f64) {
     WEBVIEW_STATES.with(|s| {
         if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.on_should_navigate = closure;
+            st.on_should_navigate = Some(Callback::new(closure));
         }
     });
 }
@@ -328,7 +254,7 @@ pub fn set_on_should_navigate(handle: i64, closure: f64) {
 pub fn set_on_loaded(handle: i64, closure: f64) {
     WEBVIEW_STATES.with(|s| {
         if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.on_loaded = closure;
+            st.on_loaded = Some(Callback::new(closure));
         }
     });
 }
@@ -336,7 +262,7 @@ pub fn set_on_loaded(handle: i64, closure: f64) {
 pub fn set_on_error(handle: i64, closure: f64) {
     WEBVIEW_STATES.with(|s| {
         if let Some(st) = s.borrow_mut().get_mut(&handle) {
-            st.on_error = closure;
+            st.on_error = Some(Callback::new(closure));
         }
     });
 }

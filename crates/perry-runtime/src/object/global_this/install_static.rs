@@ -743,7 +743,7 @@ pub(crate) fn install_builtin_constructor_statics(
             // statics so they are real function values (correct `.name` /
             // `.length`, usable via reference / spread). Call-arity 0 (all args
             // collected into `rest`) with spec `.length` 1. `String.raw` (a tag
-            // function) is left on its intrinsic path for now.
+            // function) is left on its intrinsic path.
             s.method(
                 "fromCharCode",
                 crate::fn_info!(#[realm(String.fromCharCode)] export native_args crate::object::global_this::bigint_promise::string_from_char_code_static, 0; with_name("fromCharCode"), with_length(1)),

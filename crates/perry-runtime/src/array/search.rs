@@ -80,7 +80,9 @@ fn as_typed_array(
 ) -> Option<(*const crate::typedarray_hook_slots::TypedArrayHeader, i32)> {
     if crate::typedarray_hook_slots::lookup_typed_array_kind(arr as usize).is_some() {
         let ta = arr as *const crate::typedarray_hook_slots::TypedArrayHeader;
-        Some((ta, crate::typedarray_hook_slots::js_typed_array_length(ta)))
+        Some((ta, unsafe {
+            crate::buffer::store::validated_length(ta as usize) as i32
+        }))
     } else {
         None
     }

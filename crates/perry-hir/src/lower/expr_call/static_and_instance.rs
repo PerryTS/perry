@@ -434,8 +434,7 @@ pub(super) fn try_static_method_and_instance(
                 // NativeMethodCall and the rest of the chain fell through to
                 // the generic Call+PropertyGet path. That path routes through
                 // `js_native_call_method` → HANDLE_METHOD_DISPATCH, which has no
-                // method-dispatch arm for fastify (the in-stdlib adapter was
-                // removed; fastify is served by perry-ext-fastify) — so without
+                // method-dispatch arm for fastify (fastify is served by perry-ext-fastify) — so without
                 // this branch `.type(...)` returned an
                 // untagged NaN that the next chain step read as a number
                 // ("(number).send is not a function"). Static NATIVE_MODULE_TABLE

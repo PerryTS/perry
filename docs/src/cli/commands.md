@@ -100,6 +100,7 @@ perry main.ts -o app
 | `--type-check` | Enable type checking via tsgo |
 | `--minify` | Minify and obfuscate output (`perry run web-legacy` enables it; no effect, with a warning, for `--target web`) |
 | `--brotli` | With `--target web`, also write a Brotli copy of each page file ([details](flags.md#precompressed-output)) |
+| `--wasi-preview <1\|2>` | With `--target wasi`, the WASI preview to build: `2` (default) is a WASI 0.2 component, `1` a preview 1 core module. `--target wasip1` is a deprecated spelling of `--target wasi --wasi-preview 1` and warns; a target or triple that contradicts the flag, and any other target, is an error |
 | `--app-bundle-id <ID>` | Bundle ID (required for widget targets) |
 | `--bundle-extensions <DIR>` | Bundle TypeScript extensions from directory |
 
@@ -329,7 +330,7 @@ perry publish android
 | `-o, --output <PATH>` | Artifact output directory (default: `dist`) |
 | `--no-download` | Skip artifact download |
 
-Apple-specific flags:
+Apple-specific flags (macOS, iOS, visionOS, tvOS and watchOS only):
 
 | Flag | Description |
 |------|-------------|
@@ -352,6 +353,8 @@ Android-specific flags:
 | `--google-play-key <PATH>` | Google Play service account JSON |
 
 On first use, `publish` auto-registers a free license key.
+
+Only the macOS, iOS, visionOS, tvOS and watchOS targets read, prompt for, export from the Keychain, upload or save Apple credentials. For every other target (Android, Linux, Windows, web) the `--apple-*`, `--certificate` and `--provisioning-profile` flags are ignored, and one line on stderr names the flags that were, never their values. Windows signing uses the `[windows]` Google Cloud KMS fields in `perry.toml`, not these flags.
 
 `perry publish web` sends the same `web` target to the build hub as before; the hub's result follows the Perry version it runs. `web-runtime` and `wasm` mean `web`, with a warning. `perry publish web-legacy` is refused before consent or upload: the hub has no target by that name. Build it locally with `perry compile main.ts --target web-legacy -o app.html`.
 

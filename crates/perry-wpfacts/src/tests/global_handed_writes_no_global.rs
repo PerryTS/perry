@@ -78,8 +78,7 @@ fn a_global_read_stays_known_after_the_global_object_is_handed() {
 
 /// RED (step 2): a call of an unknown native holds the realm; it replaces
 /// no key of the global object (owner decision 2026-11-18): `globalThis.Object`
-/// stays the intrinsic and `globalThis.g` the program's `A`. (Was: ⊤,
-/// "globalThis.Object written by unmodeled code".)
+/// stays the intrinsic and `globalThis.g` the program's `A`.
 #[test]
 fn a_global_read_stays_known_after_an_unknown_native_call() {
     const READ_GT_OBJECT: &str =
@@ -93,8 +92,7 @@ fn a_global_read_stays_known_after_an_unknown_native_call() {
 
 /// RED (step 3): a call of an unknown native holds the realm; it replaces
 /// no member of an intrinsic namespace (owner decision 2026-11-18): `M.max`
-/// stays the realm's function. (Was: the realm's function or the opaque
-/// member, `realm_replaced`'s namespace clause.) `Math.max(..)` itself is
+/// stays the realm's function. `Math.max(..)` itself is
 /// the compiled operation; read it off a local.
 #[test]
 fn a_namespace_member_stays_the_realm_s_after_an_unknown_native_call() {
@@ -211,8 +209,7 @@ fn dynamic_code_still_writes_any_global() {
 /// the realm (`Function.prototype.constructor`), runs no interpreted code:
 /// the code that holds it is the program's or the runtime's, and neither
 /// builds a function from source. `globalThis.Object` stays the intrinsic
-/// and `g` the program's `A`. (Was: the escape of the constructor ran
-/// interpreted code, an any-key write of every global.)
+/// and `g` the program's `A`.
 #[test]
 fn a_global_read_stays_known_when_unknown_code_holds_the_function_constructor() {
     let read = "const O: any = (globalThis as any).Object; console.log(O.keys(new A()).length);";

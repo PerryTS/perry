@@ -33,10 +33,7 @@ use super::{is_known_i32_range, lower_expr, FnCtx};
 /// All five dynamic-dispatch arms below are this one shape — the operand pair
 /// feeds a runtime helper that runs `ToPrimitive` / `ToNumeric` on both sides,
 /// so a pointer-bearing left operand has to survive the right operand's
-/// evaluation. Before #7615 slice 8 each spelled it out as
-/// `lower_operand_pair_rooted` + a `temp_root_release` on its own `return`
-/// path; that is five chances to place the release wrong, and #7462 is what
-/// one misplaced release costs.
+/// evaluation. One shared helper keeps one place for the release (#7462).
 fn lower_rooted_dynamic_binary(
     ctx: &mut FnCtx<'_>,
     helper: &str,
@@ -1630,8 +1627,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let both_numeric = crate::type_analysis::is_numeric_expr(ctx, left)
                     && crate::type_analysis::is_numeric_expr(ctx, right);
                 // #8607: a generic registry lookup leaves the counter value
-                // typed as `Any`, so `(prev === null ? 0 : prev) + 1` used to
-                // call the full JS add dispatcher on every pipeline stage.
+                // typed as `Any`, so `(prev === null ? 0 : prev) + 1` needs this arm to avoid the full JS
+                // add dispatcher on every pipeline stage.
                 // Keep its dynamic semantics in a cold arm and let the common
                 // numeric value take the same guarded fadd used for violable
                 // declared-number reads.

@@ -17,8 +17,7 @@ pub(crate) const MAX_INLINE_EXPR_RECURSION_DEPTH: usize = 128;
 /// Sequence node and re-walks of freshly inlined bodies, a single huge
 /// generated function can keep the walk churning within the depth limit
 /// for hours (observed on #6593's 13.3MB esbuild bundle: the pass ran
-/// 2h45m+ CPU-bound in clone glue after the stack fix, where it previously
-/// crashed in ~90s). Once a walk has consumed this many entries, further
+/// 2h45m+ CPU-bound in clone glue). Once a walk has consumed this many
 /// entries bail — the identical semantics-preserving skip as the depth
 /// bail. One entry is roughly one visited stmt-list/expr node, so ordinary
 /// bodies (even tens of thousands of nodes) keep full inlining coverage;

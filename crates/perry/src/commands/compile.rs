@@ -16,6 +16,7 @@ mod apple_info_plist;
 mod asset_manifest;
 mod asset_modules;
 mod audit_manifest;
+mod cache_files;
 mod bootstrap;
 mod build_cache;
 mod bundle_apple;
@@ -95,6 +96,18 @@ mod strip_dedup;
 mod targets;
 mod tool_output;
 mod wasi_flavour;
+
+/// `--target` and `--wasi-preview` as the compiler reads them, with the alias warning printed.
+pub(crate) fn resolve_wasi_target(
+    target: Option<String>,
+    preview: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let resolved = wasi_flavour::resolve(target, preview)?;
+    if let Some(warning) = resolved.warning {
+        eprintln!("{warning}");
+    }
+    Ok(resolved.target)
+}
 pub mod web_target;
 pub mod well_known;
 pub(crate) mod widget_build;

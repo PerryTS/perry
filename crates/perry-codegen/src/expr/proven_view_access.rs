@@ -4,8 +4,8 @@
 //! `expr/buffer_access.rs`'s bare-load tier requires a static bounds proof
 //! (`bounds_for_buffer_access_width`). When the index is dynamic (`lr[off]`
 //! with an arbitrary i32 `off` — the bcryptjs `_encipher` entry/exit reads and
-//! writes), that proof cannot exist, and the access previously fell back to a
-//! `js_typed_array_get`/`js_typed_array_index_set_dynamic` runtime call or to
+//! writes), that proof cannot exist, and the alternatives are a
+//! `js_typed_array_get`/`js_typed_array_index_set_dynamic` runtime call or
 //! the per-site KIND-GUARDED inline path (`ta_param_f64_read.rs` — measured to
 //! LOSE on unrolled bodies).
 //!

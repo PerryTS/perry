@@ -3,31 +3,12 @@
 //!
 //! # Why this crate exists
 //!
-//! turnloop P5 migrated `node:http` off hyper, and the machine it built —
-//! one multishot `accept_start`, one multishot `read_start`, a sans-I/O
-//! `turnloop_http::http1` codec, Node's framing rules and its idle-close
-//! arithmetic — lives inside `perry-ext-http`'s private
-//! `server::turnloop_serve` module. Two other servers in the tree need exactly
-//! that machine and cannot reach it:
-//!
-//! * **`perry-ext-fastify`** carries its own hyper accept loop. It has no
-//!   dependency edge to `perry-ext-http`, and adding one would be worse than
-//!   the duplication it removes: `perry-ext-http` still needs hyper (worker
-//!   agents, cluster workers, an attached `WebSocketServer`, `reqwest`), so the
-//!   edge would put hyper straight back into fastify's tree — transitively
-//!   instead of directly. `scripts/tokio_inventory.py` gates *manifest* edges,
-//!   so that swap would turn the gate green while every fastify program still
-//!   linked hyper. It would also make a framework binding depend on a Node
-//!   builtin binding, and — because both are `staticlib`s — bundle all of
-//!   `perry-ext-http`'s objects (hyper, h2, reqwest, rustls) into
-//!   `libperry_ext_fastify.a`.
-//! * **`perry-stdlib`'s `framework/server.rs`**, the bundled server the
-//!   well-known flip replaces. It must not depend on the wrapper it is the
-//!   fallback for, and it cannot reach a private module of it either.
-//!
-//! So the core moved down instead of sideways. This crate is the server
-//! counterpart of `perry-http-client`: a small, tokio-free crate that several
-//! bindings depend on, rather than a binding other bindings depend on.
+//! It is the server counterpart of `perry-http-client`: a small, tokio-free
+//! crate that several bindings depend on, rather than a binding other bindings
+//! depend on. `perry-ext-http`'s own machine is its private
+//! `server::turnloop_serve` module, and an edge to that crate would make a
+//! framework binding depend on a Node builtin binding and — because both are
+//! `staticlib`s — bundle all of its objects.
 //!
 //! # What a consumer implements
 //!
@@ -36,9 +17,7 @@
 //! allocate Rust state and register handles, but it must **not run JS**. The
 //! shape every consumer uses is P5's: [`Host::on_request`] pushes the decoded
 //! request onto a queue, and the binding's existing main-thread pump dispatches
-//! it on its own tick, exactly where an `mpsc` used to deliver it. The
-//! event-loop phase order does not move; what disappears is the thread hop, the
-//! channel and the cross-thread notify.
+//! it on its own tick.
 //!
 //! A response is submitted with [`respond`] (buffered) or
 //! [`stream_begin`] / [`stream_body`] / [`stream_end`].
@@ -46,30 +25,20 @@
 //! # What this crate does not do
 //!
 //! * **TLS.** This crate serves cleartext HTTP/1.1, and there is deliberately
-//!   no seam for anything else. An earlier draft carried a `TlsLayer` trait so
-//!   `perry-ext-http`'s later migration would find one ready — six methods and
-//!   a branch on every read, write and close, that **no consumer implements**.
-//!   CLAUDE.md's rule for exactly that shape ("a mode that still exists is a
-//!   decision that hasn't been made… the losing mode should stop compiling")
-//!   applies to a server core as much as to a GC knob, so it is gone. The
-//!   migration that needs TLS adds the seam against its real caller, which is
-//!   a better design than a guess nothing exercises.
+//!   no seam for anything else: no consumer needs one.
 //! * **HTTP/2.** `perry-ext-http`'s `turnloop_h2` is a second, larger surface
 //!   (its own stream handles, settings, ALPN and flow control) and is not part
-//!   of this core. Neither consumer here serves HTTP/2: fastify declares
-//!   hyper's `http2` feature but has only ever built an `http1::Builder`.
-//! * **HTTP/2** — see above. A protocol *upgrade*, on the other hand, is now
-//!   here: [`Host::takes_upgrades`] / [`Host::on_upgrade`] / [`Host::on_upgraded`]
-//!   hand the connection over. The hook was withheld while its only possible
-//!   caller could not use it — `perry-ext-ws` needed an owned
-//!   `AsyncRead + AsyncWrite` stream a turnloop connection cannot produce — and
-//!   it went in with that caller, not before: `perry-ext-ws`'s standalone
-//!   `WebSocketServer({ port })` is a `Host` whose `on_upgrade` answers the
-//!   `101` and adopts the connection into `turnloop_websocket`'s sans-I/O
-//!   codec. A host that leaves [`Host::takes_upgrades`] false is unaffected:
-//!   an upgrade request is still served as an ordinary request, which is what
-//!   Node does when no `'upgrade'` listener exists (#4973), and
-//!   [`Request::upgrade`] still says which it was.
+//!   of this core.
+//!
+//! A protocol *upgrade* is here: [`Host::takes_upgrades`] /
+//! [`Host::on_upgrade`] / [`Host::on_upgraded`] hand the connection over.
+//! `perry-ext-ws`'s standalone `WebSocketServer({ port })` is a `Host` whose
+//! `on_upgrade` answers the `101` and adopts the connection into
+//! `turnloop_websocket`'s sans-I/O codec. A host that leaves
+//! [`Host::takes_upgrades`] false is unaffected:
+//! an upgrade request is still served as an ordinary request, which is what
+//! Node does when no `'upgrade'` listener exists (#4973), and
+//! [`Request::upgrade`] still says which it was.
 //!
 //! # GC
 //!

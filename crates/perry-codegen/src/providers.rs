@@ -472,6 +472,7 @@ mod tests {
         assert!(providers_of(vec![watcher]).contains(&OwnerKind::WellKnown("@parcel/watcher")));
         // `new globalThis.File(...)` reaches the builtin constructor arm.
         let file = Expr::NewDynamic {
+            cjs_class_ref: None,
             byte_end: 0,
             callee: Box::new(Expr::PropertyGet {
                 byte_end: 0,

@@ -1,0 +1,1 @@
+On `--target web`, a page object returned by a `declare function` converts with the page's own `String()` and `JSON.stringify`, also when it is nested in an object of the program. `await` of a page promise now waits for it while timers keep running, and its rejection can be caught. Before, these printed `NaN` or `null` and `await` resumed at once.

@@ -16,21 +16,10 @@
 //! * [`IdList`] — the value of the per-keys-address family index
 //!   (`ShapeTableInner::families`). One entry per keys array names every
 //!   descriptor id currently indexed under that address. Exact-facts interning
-//!   walks the family and compares the remaining facts against the slab
-//!   record, which is what lets the table drop the second, facts-keyed reverse
-//!   map it used to carry: a family is small by construction — a SHARED keys
-//!   array is immutable, so its descriptors differ only in the birth bound or
-//!   a semantic generation, and an OWNED array retires its growth history
+//!   does not walk it: it scans the `by_facts` bucket. A family is small by
+//!   construction — a SHARED keys array is immutable, so its descriptors differ only in the
+//!   birth bound or a semantic generation, and an OWNED array retires its growth history
 //!   eagerly (`retire_owned_shape_siblings`).
-//!
-//! Measured on the compiled claude-code TUI at idle (`PERRY_GC_CENSUS`), the
-//! previous layout — a `PtrHashMap<u32, Box<ShapeDescriptor>>` beside two
-//! `Vec<u32>`-valued reverse maps — cost ~330 bytes per live descriptor:
-//! a 56-byte record in a 64-byte allocator bin, a 16-byte map entry at 25%
-//! load after `shrink_to(2 * len)`, a 57-byte facts-map bucket, and a 33-byte
-//! keys-map bucket, plus a 16-byte `Vec` buffer per reverse entry. A packed
-//! 32-byte slab record with one 24-byte family bucket per keys array is the
-//! same information at a fraction of the bytes.
 
 use super::{
     ShapeDescriptor, ShapeObjectKind, EXOTIC_SHAPE_ID_BASE, SHAPE_ID_BASE, SITE_SHAPE_ID_END,
@@ -188,8 +177,8 @@ pub(crate) struct ShapeRecord {
     /// Offsets: bound 40, special mask 44, rep 48, extras 56, prototype cell 64.
     position_bound: u32,
     /// For a `REP_SPECIAL` lane, one means ConstFn and zero reserves the
-    /// NoPointer interpretation for P5. This uses the old padding at 44;
-    /// with no special lanes it is zero and old shape identity is unchanged.
+    /// NoPointer interpretation for P5. This uses the padding at 44; with no special lanes it
+    /// is zero and shape identity is unaffected.
     special_constfn_mask: u32,
     /// Charter step 5: the per-slot field representation, two bits per inline
     /// slot 0..32 (`field_rep`). An identity fact under
@@ -351,6 +340,51 @@ const _: () = {
 };
 const _: () = assert!(super::shapes_birth_width::TRACKING_BIRTHS <= RECORD_BIRTHS_MAX);
 
+// R-ROW-IMAGE: the record's layout is the shared
+// `perry_abi::shape_record::PerryShapeRecordV1` (the driver writes image rows
+// of it): every field at the same offset, the same size and alignment, so a
+// record and its image row are the same bytes.
+const _: () = {
+    use perry_abi::shape_record::PerryShapeRecordV1 as Abi;
+    use std::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<ShapeRecord>() == size_of::<Abi>());
+    assert!(align_of::<ShapeRecord>() == align_of::<Abi>());
+    assert!(offset_of!(ShapeRecord, keys) == offset_of!(Abi, keys));
+    assert!(offset_of!(ShapeRecord, semantic_generation) == offset_of!(Abi, semantic_generation));
+    assert!(offset_of!(ShapeRecord, proto_id) == offset_of!(Abi, proto_id));
+    assert!(offset_of!(ShapeRecord, logical_key_count) == offset_of!(Abi, logical_key_count));
+    assert!(
+        offset_of!(ShapeRecord, live_inline_slot_count) == offset_of!(Abi, live_inline_slot_count)
+    );
+    assert!(offset_of!(ShapeRecord, hole_count) == offset_of!(Abi, hole_count));
+    assert!(offset_of!(ShapeRecord, flags_and_kind) == offset_of!(Abi, flags_and_kind));
+    assert!(offset_of!(ShapeRecord, position_bound) == offset_of!(Abi, position_bound));
+    assert!(offset_of!(ShapeRecord, special_constfn_mask) == offset_of!(Abi, special_constfn_mask));
+    assert!(offset_of!(ShapeRecord, rep) == offset_of!(Abi, rep));
+    assert!(offset_of!(ShapeRecord, extras) == offset_of!(Abi, extras));
+    assert!(offset_of!(ShapeRecord, proto_cell) == offset_of!(Abi, proto_cell));
+    assert!(
+        offset_of!(ShapeRecord, keys_node_and_element_kind)
+            == offset_of!(Abi, keys_node_and_element_kind)
+    );
+    assert!(offset_of!(ShapeRecord, family_and_enum) == offset_of!(Abi, family_and_enum));
+    assert!(offset_of!(ShapeRecord, probe) == offset_of!(Abi, probe));
+    assert!(offset_of!(ShapeRecord, colour_mask) == offset_of!(Abi, colour_mask));
+    assert!(offset_of!(ShapeRecord, colour_store_mask) == offset_of!(Abi, colour_store_mask));
+    assert!(offset_of!(ShapeRecord, shape_id) == offset_of!(Abi, shape_id));
+    assert!(offset_of!(ShapeRecord, layout_word) == offset_of!(Abi, layout_word));
+};
+
+impl ShapeRecord {
+    /// The record an image row of the shared layout holds (the same bytes).
+    #[inline(always)]
+    pub(crate) const fn from_abi(row: perry_abi::shape_record::PerryShapeRecordV1) -> ShapeRecord {
+        // SAFETY: the two types have one layout (asserted above), and every
+        // field is a plain integer.
+        unsafe { std::mem::transmute(row) }
+    }
+}
+
 const _: () = assert!(std::mem::size_of::<ShapeRecord>() == crate::codegen_abi::SHAPE_RECORD_SIZE);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, probe) == 80);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, family_and_enum) == 76);
@@ -511,27 +545,8 @@ impl ShapeRecord {
             | (u32::from(facts) << ENUM_FACTS_SHIFT);
     }
 
-    const EMPTY: ShapeRecord = ShapeRecord {
-        keys: 0,
-        semantic_generation: 0,
-        proto_id: 0,
-        logical_key_count: 0,
-        live_inline_slot_count: 0,
-        hole_count: 0,
-        flags_and_kind: 0,
-        position_bound: 0,
-        special_constfn_mask: 0,
-        rep: 0,
-        extras: 0,
-        proto_cell: 0,
-        keys_node_and_element_kind: 0,
-        family_and_enum: 0,
-        probe: 0,
-        colour_mask: [0; 2],
-        colour_store_mask: [0; 2],
-        shape_id: ShapeId(0),
-        layout_word: LayoutWord(0),
-    };
+    pub(super) const EMPTY: ShapeRecord =
+        ShapeRecord::from_abi(perry_abi::shape_record::PerryShapeRecordV1::EMPTY);
 
     #[inline]
     pub(super) fn present(&self) -> bool {
@@ -694,6 +709,13 @@ impl ShapeRecord {
         self.position_bound = count.min(live);
         self.colour_mask = colour_mask;
         self.colour_store_mask = colour_store_mask;
+        self
+    }
+
+    /// R-STATIC-BAND S4.6 verify: this record with no extras box (two
+    /// records' boxes are separate allocations; their brands compare apart).
+    pub(in crate::object) fn without_extras(mut self) -> ShapeRecord {
+        self.extras = 0;
         self
     }
 
@@ -1395,14 +1417,9 @@ fn fold_constfn_infos(mut h: u64, infos: &[ConstFnSlotInfo]) -> u64 {
 /// no shape carries a brand, and the hash runs on every intern.
 #[cold]
 #[inline(never)]
-fn fold_brands(mut h: u64, brands: &[u64]) -> u64 {
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let fold = |acc: u64, word: u64| (acc ^ word).wrapping_mul(FNV_PRIME);
-    h = fold(h, 0x8_4252_4e44);
-    for &brand in brands {
-        h = fold(h, brand);
-    }
-    h
+fn fold_brands(h: u64, brands: &[u64]) -> u64 {
+    // One fold with the built-in table's keys (`perry_abi::builtin_records`).
+    perry_abi::builtin_records::fold_brands(h, brands)
 }
 
 /// Records per chunk. Ids are minted far faster than they survive — the

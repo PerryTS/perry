@@ -1,25 +1,22 @@
 //! CommonJS module-scaffolding `Object.defineProperty` sites (#7139).
 //!
 //! Narrows the `Ptr<Shape>` rule-5 module-wide barrier
-//! ([`super::ptr_shape`] doc, rule 5) so that the two `defineProperty` calls
-//! every `cjs_wrap`-compiled CommonJS module contains — neither of them
-//! anything to do with user objects — stop disabling shape promotion for the
-//! whole module.
+//! ([`super::ptr_shape`] doc, rule 5) so that two module-scaffolding
+//! `defineProperty` calls — neither of them anything to do with user
+//! objects — do not disable shape promotion for the whole module.
 //!
 //! ## The two sites
 //!
-//! 1. **Perry's own CJS preamble.** `cjs_wrap` emits
-//!    `Object.defineProperty(require, 'name', { value: 'require', … })` into
-//!    *every* wrapped module (`perry/src/commands/compile/cjs_wrap/wrap.rs`,
-//!    the `cjs_preamble` literal). This alone means **100 %** of the
-//!    CommonJS dependency graph carried `shape_barrier_sites = true`
-//!    regardless of what the package source does.
+//! 1. **The `require` name descriptor.**
+//!    `Object.defineProperty(require, 'name', { value: 'require', … })`. The
+//!    preamble `cjs_wrap` emits (`perry/src/commands/compile/cjs_wrap/wrap.rs`,
+//!    the `cjs_preamble` literal) does not contain it: a `function require`
+//!    declaration already carries that descriptor.
 //! 2. **The transpiled-CJS interop marker.**
 //!    `Object.defineProperty(exports, "__esModule", { value: true })` — the
 //!    single line tsc/Babel/esbuild put at the top of every emitted CJS file.
 //!
-//! Exempting only (2) would have recovered nothing, because (1) fires first
-//! and unconditionally. Both are recognised here, and nothing else is.
+//! Both are recognised here, and nothing else is.
 //!
 //! ## Predicate
 //!
@@ -1079,8 +1076,7 @@ mod tests {
         .is_empty()
     }
 
-    /// Red before #7139, green after: the CommonJS scaffolding no longer
-    /// denies an eligible local elsewhere in the module.
+    /// The CommonJS scaffolding does not deny an eligible local elsewhere in the module (#7139).
     #[test]
     fn an_eligible_local_promotes_in_a_module_carrying_only_scaffolding_sites() {
         assert!(promotes_with(scaffolding_sites()));

@@ -3,11 +3,7 @@
 //! `ArrayBuffer.isView` (direct call and extracted value), every
 //! `util.types.is*Array` / `isArrayBufferView` / `isDataView`, and
 //! `instanceof Uint8Array` / `instanceof Buffer` all answer from
-//! [`view_brand`]. They used to spell their own subsets of the buffer
-//! side-table probes and disagreed with each other: a Node `Buffer` was
-//! `instanceof Uint8Array` yet not `ArrayBuffer.isView` (which broke bson's
-//! `UUID` constructor, and with it mongodb's `listCollections`), while a
-//! `DataView` or an `ArrayBuffer` was `instanceof Buffer`.
+//! [`view_brand`].
 //!
 //! In Node a `Buffer` is a `FastBuffer`, a `Uint8Array` subclass, so every
 //! Uint8Array predicate is true for it.

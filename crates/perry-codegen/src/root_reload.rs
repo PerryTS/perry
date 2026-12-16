@@ -38,9 +38,7 @@
 //! of them are this one shape, spread across the object-literal spread, the
 //! inline class-field store, the numeric element store, `new`, property
 //! define, `instanceof`, the closure-call family and more. `index_set.rs` alone
-//! lowers `object` before `value` at fifteen separate arms. Fixing them one at
-//! a time is what #7291 and #7299 did, correctly, without moving the acceptance
-//! arm at all.
+//! lowers `object` before `value` at fifteen separate arms.
 //!
 //! So the fix is stated once, over the emitted CFG, where the property is
 //! decidable:
@@ -72,10 +70,8 @@
 //! re-entering the load's block re-executes the load and produces a different
 //! dynamic value.
 //!
-//! Left alone means left as it is today: the 17 curated and 39 dependency-scale
-//! residuals where the slot is reassigned in the window are genuinely the
-//! temp-root case, and they keep their existing behaviour rather than getting a
-//! wrong one.
+//! Left alone means the register keeps its IR: where the slot is reassigned in the
+//! window, that is genuinely the temp-root case, and re-reading would give a wrong value.
 //!
 //! # Cost
 //!
@@ -87,10 +83,8 @@
 //!
 //! # Two things a slot load is not, and both are the same bug (#7664)
 //!
-//! `--statepoints` (#7663) pointed this rule at the NATIVE root lowering — the
-//! one that actually ships — and reported 21 `unrooted` hazards. Seventeen were
-//! shapes this pass looked straight through, because the rule above is stated
-//! over *the load's own register* and both shapes hold the value elsewhere:
+//! The rule above is stated over *the load's own register*, and both shapes hold the value
+//! elsewhere:
 //!
 //! 1. **The root is a global, not an alloca.** A string literal lowers to
 //!    `load double, ptr @<mod>_.str.N.handle`. That global IS a registered root
@@ -116,14 +110,11 @@
 //!    ```
 //!
 //!    `%r8`'s only use is the `bitcast`, which is ABOVE the collecting call, so
-//!    the rule as originally stated had nothing to rewrite and this function
-//!    took zero reloads. The value that crosses the GET is `%r10`. Under the
-//!    native lowering the same shape reads
-//!    `%rN.rs4i = ptrtoint ptr addrspace(1) %s to i64`: LLVM relocates the
-//!    `addrspace(1)` pointer and rewrites its uses, but it cannot touch an
-//!    `i64` copy, so the unmask is where the value leaves the tracked domain
-//!    for good. #7280's zod-`clone` shape and #7240's literal shape, meeting in
-//!    one function.
+//!    the load register has nothing to rewrite. The value that crosses the GET is
+//!    `%r10`. Under the native lowering the same shape reads `%rN.rs4i = ptrtoint ptr
+//!    addrspace(1) %s to i64`: LLVM relocates the `addrspace(1)` pointer and rewrites its uses,
+//!    but it cannot touch an `i64` copy, so the unmask is where the value leaves the tracked
+//!    domain for good.
 //!
 //! So the rule is restated over the value's *derivation* rather than its
 //! register:
@@ -282,30 +273,18 @@ const NON_COLLECTING: &[&str] = &[
 ///
 /// # Declining is NOT correctness-neutral (#9135 follow-up)
 ///
-/// The previous comment here read "the pass is an improvement, not a
-/// correctness precondition, so declining is safe". Under the NATIVE root
-/// lowering that is false, and Claude-of-Duty's `Arm.constructor` is the
-/// counterexample: the receiver of an inline class-field store is read out of
-/// its slot, unmasked to an `i64`/`double`, and carried across `buildSleeve`.
-/// RS4GC relocates the `addrspace(1)` load but cannot touch the unmasked copy
-/// (the "case 2" shape in this module's header), so when this pass declines
-/// NOTHING re-reads the slot and the store lands in a from-space object. It
-/// faults under `PERRY_GC_PROTECT_FROMSPACE=1` and silently corrupts the field
-/// without it.
+/// Under the NATIVE root lowering, a function that declines keeps every stale register.
+/// RS4GC relocates the `addrspace(1)` load but cannot touch an unmasked `i64`/`double`
+/// copy (the "case 2" shape in this module's header), so nothing re-reads the slot and a
+/// store through it lands in a from-space object. That faults under
+/// `PERRY_GC_PROTECT_FROMSPACE=1` and silently corrupts the field without it.
 ///
-/// That function measured 4924 blocks × 747 root loads = 3.7M — comfortably
-/// under this cap — but the check multiplied by `values.len()` (2102, every
-/// pure-bit-op derivation counted separately since #7664) for 10.4M, so it
-/// declined on a metric ~2.8x larger than the cost it was guarding.
-///
-/// So the bound stays (a real pathological function must still be able to opt
-/// out of the walk), but it is measured against the walk's actual driver. Past
-/// it, a root whose every store is in the entry block (a string-handle global,
-/// an entry-cached capture cell) is still reloaded at every use a collection
-/// may precede, without a walk; only a root the body stores to keeps its IR
-/// and can still carry a stale register. tsc's module-body closure is past the
-/// cap (79k blocks x 101k root loads): before that fallback every cached scope
-/// cell address in it named the pre-collection object.
+/// The bound lets a real pathological function opt out of the walk, and it is measured
+/// against the walk's actual driver. Past it, a root whose every store is in the entry block (a
+/// string-handle global, an entry-cached capture cell) is still reloaded at every use a
+/// collection may precede, without a walk; only a root the body stores to keeps its IR
+/// and can still carry a stale register. tsc's module-body closure is past the cap (79k
+/// blocks x 101k root loads) and takes this path.
 const MAX_BLOCK_LOAD_PRODUCT: usize = 8_000_000;
 
 /// How long a derivation may get before the pass declines to re-materialise it.
@@ -637,10 +616,7 @@ pub(crate) fn apply_to_function(func: &mut LlFunction) -> usize {
     // the one case where a chain's `root_ptr` CHANGES partway through (the closure-ptr slot
     // becomes a synthetic per-index key once the derivation passes through
     // `js_closure_get_capture_bits`), so two sub-chains sharing one root LOAD can need two
-    // different invalidation conditions. Before #7725 every member of a `recipe[0]` group had
-    // the identical `root_ptr` by construction (it was always inherited, never overridden), so
-    // this is additive: it can only split a group that would otherwise have mixed two
-    // conditions under one, never change the grouping of any existing (non-capture) chain.
+    // different invalidation conditions.
     let mut groups: HashMap<((usize, usize), String), Vec<usize>> = HashMap::new();
     for (i, v) in values.iter().enumerate() {
         groups

@@ -4,10 +4,7 @@
 //! `.code`: a non path-like first argument yields `TypeError
 //! [ERR_INVALID_ARG_TYPE]`, and the `fd`-accepting readers/writers
 //! (`readFileSync`/`writeFileSync`) treat a numeric first argument as a file
-//! descriptor — an invalid one fails with `Error [EBADF]`. Perry's `fs`
-//! helpers previously returned a sentinel (empty string, `-1`, a zeroed
-//! stats object) and never threw, so `assert.throws`-style tests saw
-//! "Missing expected exception" once #1924 stopped masking the no-throw case.
+//! descriptor — an invalid one fails with `Error [EBADF]`.
 //!
 //! These helpers are the reusable validation surface called from the top of
 //! the `fs` sync entry points. The error `.code` is recorded in the

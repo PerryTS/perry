@@ -170,8 +170,7 @@ fn private_instance_value_name(
 ///
 /// The name borrows `key`'s bytes, so it is only valid until the next
 /// allocation: callers reject the common single-evaluation case first
-/// (nothing on that path allocates) and copy the name before going further
-/// (#10501 — the owned copy used to be made on every IC-miss access).
+/// (nothing on that path allocates) and copy the name before going further (#10501).
 unsafe fn private_value_request<'a>(key: *const crate::StringHeader) -> Option<(u32, &'a str)> {
     const PREFIX: &[u8] = b"#<perry:private-value:";
     if key.is_null() || ((*key).byte_len as usize) <= PREFIX.len() {

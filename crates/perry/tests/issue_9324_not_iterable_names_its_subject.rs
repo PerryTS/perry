@@ -16,9 +16,6 @@
 //! 1. Every `is not iterable` TypeError must NAME its subject, the way Node
 //!    does (`undefined is not iterable`, `null is not iterable`). A bare,
 //!    subject-less message is unattributable — that is the whole defect.
-//! 2. `WebSocketServer.clients` must be the live `Set` on the DYNAMIC property
-//!    path too. That half tested the native `ws` binding, which was removed:
-//!    npm `ws` compiles from source and `clients` is its own `Set`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

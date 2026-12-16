@@ -65,10 +65,8 @@ pub(crate) fn dense_spread_source(value: f64) -> Option<*const ArrayHeader> {
     // It also follows the forwarding chain. `js_array_grow` (issue #233) leaves
     // a `GC_FLAG_FORWARDED` header at the OLD address whose first eight bytes —
     // where `length`/`capacity` used to live — now hold the forwarding pointer.
-    // Reading `length` off the stale header yields a garbage element count, and
-    // the copy below then memcpy'd from an address derived from it: `[...sparse]`
-    // after `sparse.length = 5`, and `[...beyond]` after `beyond[9] = 9`, both
-    // took EXC_BAD_ACCESS in `_platform_memmove`. Every other array helper cleans
+    // Reading `length` off the stale header yields a garbage element count, and the copy
+    // below would memcpy from an address derived from it. Every other array helper cleans
     // first, including `js_array_clone`'s own memcpy tail; this one must too.
     let arr = crate::array::clean_arr_ptr(super::honest_word::array_arg_of_value(value));
     if arr.is_null() {
@@ -137,9 +135,8 @@ pub extern "C" fn js_array_destructure_needs_iterator(value: f64) -> i32 {
 /// Element-copy an array [`dense_spread_source`] has already proven ordinary.
 ///
 /// `value` is the NaN-boxed receiver rather than a raw pointer because
-/// `js_array_alloc` below is a collection point: pre-#7497 the sibling
-/// `js_array_clone` derived its source elements from the pre-collection address
-/// and memcpy'd retired from-space. Root first, allocate, then re-read BOTH
+/// `js_array_alloc` below is a collection point, so an address read before it may be
+/// retired from-space. Root first, allocate, then re-read BOTH
 /// addresses from their handles.
 ///
 /// Holes are the one place a raw copy and the iterator drain disagree: the drain
@@ -166,8 +163,7 @@ pub(crate) fn dense_spread_copy(value: f64) -> *mut ArrayHeader {
         let result_h =
             scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_array_alloc(len) as i64));
         // Re-read AFTER the allocation: `js_array_alloc` is a collection point,
-        // and pre-#7497 the sibling `js_array_clone` memcpy'd from the
-        // pre-collection address, i.e. out of retired from-space.
+        // so an address read before it points into retired from-space.
         let src = read_src();
         let array =
             crate::value::js_nanbox_get_pointer(result_h.get_nanbox_f64()) as *mut ArrayHeader;
@@ -517,10 +513,8 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
 
     // `Array.from({length: N, 0: ..., 1: ...})` (array-like object) per
     // ECMA-262 §23.1.2.1 step 8: read `.length`, then for each index
-    // 0..length read `obj[i]` (missing slots → undefined). Pre-fix this
-    // fell through to the array-memcpy path which read an `ObjectHeader` word
-    // as `length` (`class_id` since #8113) and the inline f64 slots as
-    // elements — garbage. Detect via `GC_TYPE_OBJECT`.
+    // 0..length read `obj[i]` (missing slots → undefined). The array-memcpy path would read
+    // an `ObjectHeader` word as `length`, so detect the object via `GC_TYPE_OBJECT`.
     if raw_addr >= crate::gc::GC_HEADER_SIZE + 0x1000 {
         let obj_type = unsafe {
             let hdr = (raw_addr as *const u8).sub(crate::gc::GC_HEADER_SIZE)

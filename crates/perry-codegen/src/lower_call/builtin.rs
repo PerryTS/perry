@@ -51,9 +51,8 @@ fn adopt_optional_arg<'a>(
 /// The single-leading-options-argument shape repeated by more than a dozen
 /// arms below: lower `args[0]` (defaulting to `undefined` when absent), then
 /// lower every remaining argument for its side effects only, then hand back
-/// `args[0]`'s value. Pre-#6986 the discard loop ran with `args[0]`'s value
-/// sitting in a bare SSA register — any of those side-effect expressions can
-/// allocate.
+/// `args[0]`'s value. The value is rooted in `group` and re-read after the discard loop:
+/// any of those side-effect expressions can allocate (#6986).
 fn adopt_leading_arg_discard_rest<'a>(
     ctx: &mut FnCtx<'_>,
     args: &'a [Expr],
@@ -72,8 +71,8 @@ fn adopt_leading_arg_discard_rest<'a>(
 /// The two-leading-arguments shape (`Event`/`CustomEvent`/`DOMException`
 /// below): lower `args[0]` then `args[1]` (each defaulting to `undefined`),
 /// then lower every remaining argument for its side effects only, then hand
-/// both values back in argument order. Pre-#6986 `args[0]`'s value sat in a
-/// bare SSA register across `args[1]`'s lowering AND the discard loop.
+/// both values back in argument order. `args[0]`'s value is rooted across `args[1]`'s
+/// lowering AND the discard loop (#6986).
 fn adopt_two_leading_args_discard_rest<'a>(
     ctx: &mut FnCtx<'_>,
     args: &'a [Expr],
@@ -323,29 +322,20 @@ pub(super) fn lower_builtin_new<'a>(
         // js_regexp_new directly so the resulting object is a real
         // ordinary RegExp receiver with its private matcher and lastIndex
         // slot (.test/.exec dispatch through the real prototype). Refs #486 — hono's `buildWildcardRegExp`
-        // does `new RegExp(path === "*" ? "" : ...)`. Pre-fix, the
-        // generic Expr::New path fell through to the placeholder
-        // js_object_alloc(0,0) and the resulting "fake regex" never
-        // actually matched anything (`.test("/")` returned false on every
-        // input — caused middleware-vs-route lookup in
-        // RegExpRouter.add's wildcard branch to skip every push, leaving
-        // matchResult[0] missing the middleware entry). Compile-time
+        // does `new RegExp(path === "*" ? "" : ...)`. The generic Expr::New path would build a
+        // placeholder `js_object_alloc(0,0)`, a fake regex that never matches. Compile-time
         // RegExp LITERALS (`/foo/g`) already lower through Expr::RegExp
         // at expr.rs:4964 — this arm covers the runtime `new RegExp(arg)`
         // form where the pattern argument is a non-literal expression.
-        // `new ArrayBuffer(size)` — issue #579. Pre-fix this fell through
-        // to the empty-ObjectHeader placeholder and `new Uint8Array(ab)`
-        // views silently allocated independent storage (no aliasing). The
-        // runtime's `js_array_buffer_new` allocates a real BufferHeader
-        // that subsequent Uint8Array views share by pointer (see
+        // `new ArrayBuffer(size)` — issue #579. The runtime's `js_array_buffer_new` allocates a
+        // real BufferHeader that subsequent Uint8Array views share by pointer (see
         // `js_uint8array_new` in `crates/perry-runtime/src/buffer.rs`:
         // sources that ARE registered buffers but NOT marked as
         // Uint8Array — i.e. ArrayBuffers — are aliased rather than
         // copied). SharedArrayBuffer uses the same storage allocation with a
         // separate runtime registry so util.types can distinguish it.
-        // #10873: `new ArrayBuffer(length, { maxByteLength })`. The options bag
-        // used to be dropped here — never even evaluated — so a resizable
-        // buffer silently came back fixed-length. The runtime reads
+        // #10873: `new ArrayBuffer(length, { maxByteLength })`. The options bag must reach the
+        // runtime, or a resizable buffer silently comes back fixed-length. The runtime reads
         // `maxByteLength` AFTER `ToIndex(length)`, per spec, so both operands
         // go over raw. `length` can be an object (its `valueOf` runs in the
         // runtime), and lowering the options literal allocates: root it.
@@ -743,8 +733,6 @@ pub(super) fn lower_builtin_new<'a>(
             let result = ctx.block().call(DOUBLE, runtime_fn, &[(DOUBLE, &opts_box)]);
             Ok(Some(result))
         }
-        // (`WebSocketServer` is handled by an earlier branch lower in this
-        // file — pre-existing from 2026-04-14. No new branch needed here.)
         // bun:sqlite Database — distinct internal name avoids colliding with
         // better-sqlite3's exported `Database` while preserving full JS values
         // for Bun's optional filename and flags object.
@@ -963,8 +951,7 @@ pub(super) fn lower_builtin_new<'a>(
             // #3985: `Array(a, b, c, ...)` / `new Array(a, b, ...)` with ≥2 args
             // is the element-list form — semantically identical to the
             // `[a, b, c, ...]` literal (only the single-number form means
-            // "length"). Previously this returned `Ok(None)` and fell back to a
-            // generic path that produced a length-0 array.
+            // "length").
             let arr = lower_array_literal(ctx, args)?;
             Ok(Some(arr))
         }

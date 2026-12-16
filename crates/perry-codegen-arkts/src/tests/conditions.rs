@@ -163,13 +163,12 @@ fn issue_410_conditional_addchild_emits_valid_arkts_if_block() {
     // `if (mobile) widgetAddChild(parent, phone) else widgetAddChild(parent, desktop)`
     // where `mobile` is a top-level binding referencing `__platform__`.
     //
-    // Post-#413, `__platform__ === 9` constant-folds to `true` (this
+    // `__platform__ === 9` constant-folds to `true` (this
     // codegen path is harmonyos-only, where __platform__ inlines to
     // 9), so the entire `if/else` block evaporates and ONLY the
     // then-branch's `Button('phone')` is emitted as an
-    // unconditional child. ArkTS strict-mode previously rejected
-    // `if (9 === 9) { ... }` with a no-overlap warning; this
-    // dead-branch elimination keeps the source legal.
+    // unconditional child. ArkTS strict mode rejects
+    // `if (9 === 9) { ... }` with a no-overlap warning.
     let mut m = empty_module();
     let plat_id: LocalId = 1;
     let mobile_id: LocalId = 2;
@@ -554,10 +553,8 @@ fn issue_413_literal_only_if_block_keeps_then_inlines_no_if_wrapper() {
 fn issue_413_platform_const_eq_drops_dead_branch_in_addchild() {
     // Same shape as #410's repro but with __platform__ === 1 (the
     // mobile-style check that's false on harmonyos where
-    // __platform__ === 9). Pre-#413 this serialized to
-    // `if (9 === 1) { Button('phone') } else { Button('desktop') }`
-    // which ArkTS rejected. Post-#413 it folds to `false` and only
-    // the desktop branch survives.
+    // __platform__ === 9). It folds to `false` and only the desktop
+    // branch survives; ArkTS rejects a serialized `if (9 === 1)`.
     let mut m = empty_module();
     let plat_id: LocalId = 1;
     let parent_id: LocalId = 2;

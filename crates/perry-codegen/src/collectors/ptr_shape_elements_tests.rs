@@ -1,11 +1,8 @@
 //! #7034 §3 array-element shape facts: both halves of the proof, and the
 //! cases that must NOT get one.
 //!
-//! Every positive test here fails against the pre-#7034-§3 collector (the
-//! local was denied with rule 2 "stored into a container", or the `A[i]`
-//! binding was never a candidate at all), and **every conjunct of the rule
-//! has its own disjoint red set** — each negative test names, in its doc, the
-//! single guard whose deletion makes it fail.
+//! **Every conjunct of the rule has its own disjoint red set** — each negative test names, in
+//! its doc, the single guard whose deletion makes it fail.
 
 use super::*;
 use crate::collectors::PtrShapeLocal;
@@ -610,7 +607,7 @@ fn self_callable_function_expression_denies_the_route() {
 // ── The producer half ──────────────────────────────────────────────────────
 
 /// `const a = []; const o = new C(); o.x = 1; a.push(o);` — the single most
-/// common record-producing idiom there is. Denied by rule 2 before #7034 §3.
+/// common record-producing idiom there is.
 ///
 /// Sabotage: delete the `push_is_contained` arm in `ptr_shape.rs`'s
 /// `Expr::ArrayPush` and this fails.
@@ -1394,18 +1391,10 @@ fn a_nested_guarded_for_of_remains_an_escape() {
 
 // ── CodeRabbit review reproducers (PR #7149) ───────────────────────────────
 
-/// **CodeRabbit 🔴 #1** (`ptr_shape_elements.rs:710`, review of `816a5a3`):
-/// a property store through `A[i]` was admitted for ANY property name, so
-/// `rows[i].extra = 1` added an own property while licensed reads kept doing
-/// guard-free fixed-offset loads on the transitioned object.
-///
-/// The reviewer's reproducer, verbatim in HIR form. The hazard is real; the
-/// mechanism it named (`element_access_is_admissible`) no longer exists —
-/// the same commit the review was posted against deleted it, so a
-/// `PropertySet` whose receiver is an `IndexGet` now reaches the
-/// `Expr::IndexGet` arm and disqualifies the array outright. This test is the
-/// standing proof of that, and it is what stops a future "admit declared-field
-/// element stores" widening from re-introducing the hole silently.
+/// A property store through `A[i]` must not be admitted for ANY property name:
+/// `rows[i].extra = 1` adds an own property while licensed reads do guard-free
+/// fixed-offset loads. A `PropertySet` whose receiver is an `IndexGet` reaches the
+/// `Expr::IndexGet` arm and disqualifies the array outright.
 #[test]
 fn a_property_store_through_an_element_denies_the_array() {
     let c = class_c();

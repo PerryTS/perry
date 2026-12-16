@@ -59,10 +59,8 @@ pub(super) fn select_spec_abi_entries(
         // #7111: a function whose call sites were all inlined away — and
         // then constant-folded by `unroll_static_loops` — has no entry in
         // `spec_facts.call_sites`, which is built by walking `hir.init` and
-        // every body for direct `Call` expressions. This used to `continue`
-        // BEFORE any rejection was constructed, so `--opt-report` said
-        // nothing at all about the function: indistinguishable from "not
-        // analysed" and from "analysed and denied". Say "moot" instead.
+        // every body for direct `Call` expressions. It gets a `SpecNoCallSites` rejection rather
+        // than silence, so `--opt-report` does not read as "not analysed".
         // A split region has one call site and one body, already typed
         // by its caller's proofs: no specialized copy.
         if split_regions::is_region_function(f) {

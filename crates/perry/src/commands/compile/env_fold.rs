@@ -16,7 +16,7 @@
 //! Scope (PR): statement-level `if` in module init + function bodies and the
 //! nested blocks they contain (`if`/`while`/`for`/`do`/`try`/`switch`/
 //! labeled). Ternary `import()` gating and closures nested inside expressions
-//! are out of scope for now (the ink gate is a statement-level `if`).
+//! are out of scope (the ink gate is a statement-level `if`).
 
 use std::collections::HashMap;
 

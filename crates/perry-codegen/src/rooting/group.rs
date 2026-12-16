@@ -573,9 +573,8 @@ impl RootedAcc {
     ///
     /// For helpers that may **relocate** what they are handed and return the
     /// current address: `js_array_push_f64` reallocs the element storage,
-    /// `js_object_assign_one` returns the post-collection target. Keeping the
-    /// pre-call register instead is how `Object.assign(t, a, b)` threaded a
-    /// stale `t` into `b`'s link before #7200.
+    /// `js_object_assign_one` returns the post-collection target. Keeping the pre-call
+    /// register instead would pass a stale target to the next call.
     pub(crate) fn advance(&mut self, ctx: &mut FnCtx<'_>, callee: &str, rest: &[Arg<'_>]) {
         let next = self.call(ctx, self.repr.llvm_ty(), callee, rest);
         self.store(ctx, next);

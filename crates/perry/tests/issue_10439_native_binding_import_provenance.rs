@@ -130,7 +130,7 @@ export class Command {
 "#,
     );
 
-    // Default spelling, chained directly on `new` — previously hijacked.
+    // Default spelling, chained directly on `new`; the native binding must not hijack it.
     std::fs::write(
         root.join("main.ts"),
         r#"
@@ -261,17 +261,7 @@ console.log(new Dec(1).dividedBy(4).toString());
     );
 }
 
-// `commander_default_name_still_uses_native_binding_without_compile_packages`
-// removed here -- it guarded the "legitimate native case" (no
-// compilePackages, native binding still handles `new Command(...)`), which
-// no longer exists: #10686 deletes the native commander binding entirely.
 
-// `lru_cache_default_name_still_uses_native_binding_without_compile_packages`
-// removed here -- it guarded the "legitimate native case" (no
-// compilePackages, native binding still handles `new LRUCache(...)`), which
-// no longer exists: #10685 deletes the native lru-cache binding entirely.
-// Without compilePackages AND without a real installed package, this shape
-// now falls through to the generic unresolved-import handling instead
-// (compiles, but throws at the first call that isn't actually there) --
-// correctly reflecting that there is no source of truth for `LRUCache`
-// left to reach, exactly as removing the binding intends.
+// There is no native commander (#10686) or lru-cache (#10685) binding to reach: without an
+// installed package, a static import used as a value fails the compile
+// (`collect_modules/unresolved.rs`).

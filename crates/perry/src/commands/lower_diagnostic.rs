@@ -1,10 +1,9 @@
 //! Shared rendering for HIR lowering errors (#5249).
 //!
-//! `perry check` and `perry compile` both surface lowering failures, but
-//! historically only `check` resolved the captured span into a
-//! `file:line:column` diagnostic — `compile` printed the bare anyhow message
-//! with no location, which made any lowering wall on large/minified/generated
-//! input effectively undiagnosable.
+//! `perry check` and `perry compile` both surface lowering failures. Both resolve the
+//! captured span into a `file:line:column` diagnostic: a bare anyhow message with no
+//! location makes any lowering wall on large/minified/generated input effectively
+//! undiagnosable.
 //!
 //! A [`perry_hir::error::LowerError`] carries its span as a file-relative
 //! SWC span with no file identity, so the span can only be resolved where the

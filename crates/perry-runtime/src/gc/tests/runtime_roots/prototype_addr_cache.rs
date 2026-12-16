@@ -3,7 +3,7 @@
 //!
 //! `array::prototype_addr` memoizes intrinsic addresses in a PER-THREAD
 //! pair of cells (#7988 — the realm they name is per-thread, so a process-wide
-//! cell handed every `perry/thread` agent the first thread's addresses).
+//! cell would hand every `perry/thread` agent the first thread's addresses).
 //! `Array.prototype` relocates two ways, and both leave a
 //! `GC_FLAG_FORWARDED` stub at the memoized address:
 //!
@@ -12,7 +12,7 @@
 //!   * the copying young-gen minor — it evacuates the prototype and forwards.
 //!
 //! Every *reader* of an array pointer resolves it through `clean_arr_ptr`,
-//! which follows forwarding chains. The cache did not. That mismatch is not a
+//! which follows forwarding chains, so the cache must too. A mismatch is not a
 //! cosmetic staleness: `array_oob_prototype_get`'s self-recursion guard is the
 //! object-identity test `proto != receiver`, so once the two sides disagree
 //! about the same object the guard stops firing and
@@ -31,18 +31,14 @@
 //!
 //! # Why these run on private cells (#7955)
 //!
-//! Both defences used to be driven by planting a synthetic stub in the SHIPPED
-//! `static`s and reading it back. That made every assertion here depend on no
-//! other libtest thread touching the realm's real intrinsics in between — and
-//! two things routinely do: `array_prototype_addr()` / `object_prototype_addr()`
-//! HEAL the cell in place, and any collection's registered
-//! `scan_prototype_addr_cache_roots_mut` REWRITES it. Either overwrites the
-//! plant, and the test reports a stale-cache failure that says nothing about
-//! the code under test. The save/restore guard made it worse rather than
-//! better: restoring the value read at test entry stamps a stale address over
-//! whatever another thread resolved meanwhile.
+//! Planting a synthetic stub in the SHIPPED `static`s would make every assertion depend on
+//! no other libtest thread touching the realm's real intrinsics in between, and two things
+//! routinely do: `array_prototype_addr()` / `object_prototype_addr()` HEAL the cell in
+//! place, and any collection's registered `scan_prototype_addr_cache_roots_mut` REWRITES
+//! it. A restore-on-drop guard would stamp a stale address over whatever another thread
+//! resolved meanwhile.
 //!
-//! Both defences are algebra over a `&Cell<usize>`, so each case now owns its
+//! Both defences are algebra over a `&Cell<usize>`, so each case owns its
 //! cell and the realm's real cells are never written from a test. What that
 //! decomposition would otherwise lose — "the collector rewrites every cell an
 //! accessor reads" — is not recovered by a test at all but by CONSTRUCTION:
@@ -366,14 +362,8 @@ fn a_second_agents_prototype_addresses_are_its_own() {
         move || -> (usize, usize) {
             let addrs = {
                 let _serialized = gate.lock().expect("bootstrap gate");
-                // Bootstrap this agent's realm EXPLICITLY. The comment above
-                // already says each agent writes `GLOBAL_THIS_PTR`; it used to
-                // happen as a side effect of the two accessors below, because
-                // `resolve_prototype_addr` materialized `globalThis` to answer.
-                // v0.5.1627 removed that side effect (it cost ~5 ms on the
-                // first `setTimeout`), so the accessors now honestly return 0
-                // on a thread with no realm — and the liveness assertion in the
-                // caller catches exactly that, which is what it is for.
+                // Bootstrap this agent's realm EXPLICITLY: the accessors below return 0 on a thread with
+                // no realm, and the liveness assertion in the caller catches exactly that.
                 let _ = crate::object::js_get_global_this();
                 (
                     crate::array::array_prototype_addr(),

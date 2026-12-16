@@ -3,17 +3,13 @@
 //! The throw side is `RaiseException` with a Perry-owned code; the thrown JS
 //! value stays in the GC-rooted TLS slot exactly as on every other target.
 //!
-//! The *catch* side used to be funclet EH — `catchswitch`/`catchpad` under
-//! `__C_specific_handler`, with a filter matching the code below. That shape
-//! is fundamentally incompatible with precise moving-GC roots: LLVM's
-//! `rewrite-statepoints-for-gc` does not support funclet EH and crashes with
-//! an access violation on `catchswitch`/`catchpad` (#7354 — still reproducible
-//! on LLVM 22.1.8). Every Windows module containing a `try` therefore had to
-//! choose between statepoints and compiling at all, and since essentially all
-//! async code lowers to a `try`, Windows was effectively barred from the
-//! precise roots every other target gets.
+//! The *catch* side cannot use funclet EH (`catchswitch`/`catchpad` under
+//! `__C_specific_handler`): LLVM's `rewrite-statepoints-for-gc` does not support it and
+//! crashes with an access violation (#7354, reproducible on LLVM 22.1.8). Since essentially
+//! all async code lowers to a `try`, funclet EH would bar Windows from the precise
+//! moving-GC roots every other target gets.
 //!
-//! So windows-msvc now uses the SAME `invoke`/`landingpad` lowering as
+//! So windows-msvc uses the SAME `invoke`/`landingpad` lowering as
 //! ELF/Mach-O, with Perry's own personality — for generated `try` and for the
 //! runtime's trap shim (`ffi/perry_trap.ll`) alike. LLVM classifies a non-MSVC
 //! personality as non-funclet EH and emits, for a COFF x64 target:

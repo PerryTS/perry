@@ -326,13 +326,10 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             GcTriggerKind::ArenaBytes
         }
         Some(BudgetedGcTrigger::MallocCount) => GcTriggerKind::MallocCount,
-        // ★ #7148: old-gen reclaim used to be the alloc-point arm's business
-        // exclusively — it ran a direct full mark-sweep behind a forced
-        // conservative scan, because at an allocation point that scan is what
-        // makes it sound. Here it is not needed: this is the same precise-root
-        // safepoint the nursery minor uses, so run the identical full
-        // mark-sweep with `SkipDisabled` roots. The alloc-point arm keeps only
-        // the bounded slack valve.
+        // ★ #7148: this is the same precise-root safepoint the nursery minor uses, so old-gen
+        // reclaim needs no forced conservative scan (the alloc-point arm does, because at an
+        // allocation point that scan is what makes it sound). Run the full mark-sweep with
+        // `SkipDisabled` roots. The alloc-point arm keeps only the bounded slack valve.
         Some(BudgetedGcTrigger::OldReclaim) => {
             // An open full is the old reclaim (R-PACE-OLD).
             if open_full

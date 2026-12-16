@@ -70,10 +70,8 @@ const PRIVATE_MEMBER_PREFIX: &str = "#<perry:private-member:";
 ///
 /// Callers invoke this at THEIR OWN call site, before calling into the
 /// private-member helpers, so an ordinary property operation makes no call at
-/// all. Folding the guard inside the helpers (as this originally did) made the
-/// work cheap but left the call: `private_member_get_by_name` was still 16.8%
-/// of a pure property-read loop, essentially all of it call overhead for keys
-/// that are rejected on their length.
+/// all. Folding the guard inside the helpers would leave the call, which is pure
+/// overhead for keys that are rejected on their length.
 ///
 /// [`private_member_storage_name`] runs at the TOP of both the generic
 /// property read (`js_object_get_field_by_name`) and the generic write
@@ -86,8 +84,7 @@ const PRIVATE_MEMBER_PREFIX: &str = "#<perry:private-member:";
 /// A storage name always starts with `#` and is at least `PRIVATE_MEMBER_PREFIX`
 /// long, so a length compare and one byte settle it for every ordinary key
 /// without validating anything. Only keys that pass this filter — private
-/// members and the rare `#`-prefixed user key — go on to the real check, so
-/// the slow path's behaviour is unchanged.
+/// members and the rare `#`-prefixed user key — go on to the real check.
 #[inline(always)]
 pub(crate) fn cannot_be_private_member_name(key: *const crate::StringHeader) -> bool {
     if key.is_null() {

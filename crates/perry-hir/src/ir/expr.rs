@@ -541,6 +541,13 @@ pub enum Expr {
         /// The callee as V8's CallPrinter renders it (`o.a`, `X`), for the
         /// "is not a constructor" TypeError; `None` for a synthesized `new`.
         callee_text: Option<Box<str>>,
+        /// R-CLASS-REF-NEW: the callee is syntactically `require(source).key`
+        /// of a compiled CommonJS module (a const destructured from, or a
+        /// member read of, that module's static require edge): `(source,
+        /// key)`. Only a candidate: codegen constructs the class the module
+        /// exports under `key` directly when the callee's value IS that
+        /// class's shared class object, and dynamically otherwise.
+        cjs_class_ref: Option<Box<(String, String)>>,
     },
 
     /// Dynamic `new` with spread arguments — `new <callee>(...args)`.

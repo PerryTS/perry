@@ -31,7 +31,7 @@ pub(crate) fn get_flags(file: &File) -> io::Result<DescriptorFlags> {
 pub(crate) fn advise(file: &File, offset: u64, len: u64, advice: Advice) -> io::Result<()> {
     let _ = (file, offset, len, advice);
 
-    // ... noop for now ...
+    // ... noop ...
 
     Ok(())
 }

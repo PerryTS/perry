@@ -56,7 +56,7 @@ Perry maps UI widgets to Android views via JNI:
 
 - **Dark mode**: `Configuration.uiMode` detection
 - **Preferences**: SharedPreferences
-- **Keychain**: Android Keystore
+- **Keychain**: SharedPreferences private to the app (not encrypted)
 - **Notifications**: NotificationManager
 - **Open URL**: `Intent.ACTION_VIEW`
 - **Alerts**: `PerryBridge.showAlert`

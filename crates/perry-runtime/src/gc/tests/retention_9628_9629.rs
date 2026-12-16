@@ -14,7 +14,7 @@ use crate::gc::policy::TestGcTraceCaptureGuard;
 /// the root set is complete, which is every explicit `gc()` since #7558 and
 /// every safepoint-driven cycle.
 ///
-/// Fails before the fix: the pass runs and the counter moves.
+/// Fails when the pass runs: the counter moves.
 #[test]
 fn a_precise_root_collection_does_not_force_mark_its_recent_window() {
     std::thread::spawn(|| {

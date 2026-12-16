@@ -1286,7 +1286,7 @@ fn a_desc_outside_the_rows_clears_complete() {
     );
     let mut desc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
-        shape_id: 0,
+        shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
         family: 0x5341_4231,
         variant: 0,

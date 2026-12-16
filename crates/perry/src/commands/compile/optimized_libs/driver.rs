@@ -145,9 +145,8 @@ pub(crate) fn build_optimized_libs(
             // async feature; if it did, ensure it stays.
             //
             // Every wrapper that replaces a bundled binding needs the
-            // bridge, and nothing more: the tokio runtime that used to sit
-            // behind `async-runtime` was deleted with tokio, and no wrapper
-            // hands perry-stdlib a tokio future any more.
+            // bridge, and nothing more: there is no tokio runtime, and no wrapper hands
+            // perry-stdlib a tokio future.
             let original_features =
                 crate::commands::stdlib_features::module_to_features(module_normalized);
             if original_features.iter().any(|f| {
@@ -296,13 +295,10 @@ pub(crate) fn build_optimized_libs(
     }
     // perry-stdlib unconditionally re-bundles perry-updater (so user code
     // calling `perry/updater` resolves at link time without extra wiring).
-    // perry-updater used to reference the extern `js_crypto_ed25519_verify`
-    // from perry-stdlib's `crypto` feature, which is why `crypto` used to be
-    // force-inserted here for EVERY auto-optimized build. The updater now
-    // verifies in-crate via ed25519-dalek, and the remaining crypto entry
-    // points are covered by three detection layers, so the force is gone
-    // (stdlib cherry-pick — non-crypto programs save the whole crypto
-    // surface: RSA/EC/Ed25519/Ed448/ML-KEM/x509/JWT/bcrypt/argon2):
+    // perry-updater verifies in-crate via ed25519-dalek, so `crypto` is not force-inserted
+    // here. The crypto entry points are covered by three detection layers
+    // (non-crypto programs save the whole crypto surface:
+    // RSA/EC/Ed25519/Ed448/ML-KEM/x509/JWT/bcrypt/argon2):
     //   1. `import 'node:crypto'` / bcrypt / jsonwebtoken / … →
     //      `module_to_features` (compute_required_features above);
     //   2. bare `crypto.*` builtins and the WebCrypto namespace →
@@ -314,15 +310,11 @@ pub(crate) fn build_optimized_libs(
     //
     // The promise bridge stays force-on: perry-stdlib's ALWAYS-ON modules
     // (worker_threads' promise bridge, readline's pump) compile against
-    // `common::async_bridge`, which is `async-bridge`-gated — a bare
-    // `--no-default-features` stdlib has never compiled, and the crypto
-    // force used to satisfy the gate transitively.
+    // `common::async_bridge`, which is `async-bridge`-gated, so a bare
+    // `--no-default-features` stdlib does not compile.
     //
-    // turnloop P8 lane L: this force used to be `async-runtime`, i.e. tokio,
-    // so tokio was in every stdlib-linking binary. The final tokio lane
-    // deleted `async-runtime` and tokio with it: no feature and no wrapper
-    // can select a tokio runtime any more (`no_feature_selection_reaches_tokio`
-    // in optimized_libs/tests.rs pins that).
+    // No feature and no wrapper can select a tokio runtime
+    // (`no_feature_selection_reaches_tokio` in optimized_libs/tests.rs pins that).
     features.insert("async-bridge");
 
     if matches!(format, OutputFormat::Text) && verbose > 0 {

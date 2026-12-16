@@ -165,9 +165,8 @@ pub(crate) fn class_field_slot(
     // the runtime keys array even when same-named cross-module classes collide
     // in the name-keyed `ctx.classes` (effect's `Type` in SchemaAST.ts vs
     // ParseResult.ts made `PropertySignature.isOptional` resolve to slot 4
-    // instead of 2). The always-on guard call used to mask the wrong index at
-    // runtime (`object_key_matches_field` missed → by-name fallback); with the
-    // #5654 inline fast path live, the index must actually be correct.
+    // instead of 2). The #5654 inline fast path is live, so the index must actually be
+    // correct.
     if let Some(chain) = ctx.class_init_chains.get(class_name) {
         // Slot layout is the chain's keyable fields, root → leaf. The
         // most-derived declaration wins (TS shadowing), so search leaf → root.

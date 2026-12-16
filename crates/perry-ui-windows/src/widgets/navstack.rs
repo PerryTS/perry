@@ -1,30 +1,20 @@
 //! NavStack widget — container with push/pop page navigation via show/hide children
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::HBRUSH;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{register_widget_with_layout, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-#[cfg(target_os = "windows")]
 static NAVSTACK_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
 
-#[cfg(target_os = "windows")]
 fn ensure_class_registered() {
     NAVSTACK_CLASS_REGISTERED.call_once(|| unsafe {
         let hinstance = GetModuleHandleW(None).unwrap();
@@ -42,7 +32,6 @@ fn ensure_class_registered() {
     });
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn navstack_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -75,55 +64,33 @@ thread_local! {
 pub fn create(title_ptr: *const u8, body_handle: i64) -> i64 {
     let title = unsafe { str_from_header(title_ptr) }.to_string();
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_class_registered();
-        let class_name = to_wide("PerryNavStack");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                // WS_EX_CONTROLPARENT: dialog manager recurses into
-                // containers for Tab navigation (see vstack.rs).
-                WINDOW_EX_STYLE(WS_EX_CONTROLPARENT.0),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
-                0,
-                0,
-                100,
-                100,
-                Some(super::get_parking_hwnd()),
-                None,
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    ensure_class_registered();
+    let class_name = to_wide("PerryNavStack");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            // WS_EX_CONTROLPARENT: dialog manager recurses into
+            // containers for Tab navigation (see vstack.rs).
+            WINDOW_EX_STYLE(WS_EX_CONTROLPARENT.0),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+            0,
+            0,
+            100,
+            100,
+            Some(super::get_parking_hwnd()),
+            None,
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle =
-                register_widget_with_layout(hwnd, WidgetKind::NavStack, 0.0, (0.0, 0.0, 0.0, 0.0));
-
-            // Add the initial body as a child
-            super::add_child(handle, body_handle);
-
-            NAV_STACKS.with(|stacks| {
-                stacks.borrow_mut().insert(
-                    handle,
-                    NavStackState {
-                        pages: vec![NavPage { title, body_handle }],
-                    },
-                );
-            });
-
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
         let handle =
-            register_widget_with_layout(0, WidgetKind::NavStack, 0.0, (0.0, 0.0, 0.0, 0.0));
+            register_widget_with_layout(hwnd, WidgetKind::NavStack, 0.0, (0.0, 0.0, 0.0, 0.0));
 
+        // Add the initial body as a child
         super::add_child(handle, body_handle);
 
         NAV_STACKS.with(|stacks| {
@@ -157,12 +124,9 @@ pub fn push(handle: i64, title_ptr: *const u8, body_handle: i64) {
     // Add new body as child and show it
     super::add_child(handle, body_handle);
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(body_handle) {
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_SHOW);
-            }
+    if let Some(hwnd) = super::get_hwnd(body_handle) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
         }
     }
 }

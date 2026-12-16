@@ -34,11 +34,10 @@ pub(super) unsafe fn weak_holder_fact(header: *mut GcHeader) -> bool {
 /// change while that object's slots are visited (the visit moves CHILDREN).
 /// `skip_remembering` — a per-cycle proof that no entry can be created —
 /// folds into `Never`, so a whole-block promoting cycle classifies no parent
-/// at all. Before this every slot paid a page-map classification of its own
-/// address for an answer nothing read.
+/// at all.
 ///
 /// A malloc parent is `Always`: its slots all lie outside the old arena, so
-/// the old per-slot `external` test it used to need could only answer yes.
+/// a per-slot `external` test could only answer yes.
 ///
 /// Witness: `gc::tests::copy_slot_hoists::the_per_object_remembering_fact_*`,
 /// which checks it against `barrier_parent_needs_remembering` itself, with a
@@ -322,12 +321,10 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// moved, and whether the word was raw. `None` is exactly
     /// `CopyingPointerSet::decode_bits`'s `None`: not a heap reference.
     ///
-    /// A raw word used to be classified twice — by `decode_bits`, only to
-    /// validate it, and again by `mark_addr`. Every traced shaped object visits
-    /// its shape record's `keys` word, a raw address, so that was a second
-    /// page-table probe and header read per traced object. The validating
-    /// classification is now the one the mark uses; the memo is still
-    /// consulted after it, as before.
+    /// A raw word is classified once: the validating classification is the one the mark uses.
+    /// Every traced shaped object visits its shape record's `keys` word, a raw address, so a
+    /// second classification would cost a page-table probe and header read per traced object.
+    /// The memo is consulted after it.
     ///
     /// Always inlined: out of line, the extra frame and the by-memory return
     /// of the triple cost as much as the classification it saves.

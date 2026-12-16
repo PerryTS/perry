@@ -109,6 +109,8 @@ pub use handle::{
     take_handle, with_handle, with_handle_mut, GcMutableRootScanner, GcRootVisitor, Handle,
     HandleIdBuildHasher, HandleIdHasher, INVALID_HANDLE,
 };
+#[doc(hidden)]
+pub use handle::{gc_register_standalone_mutable_root_scanner, StandaloneRootScanner};
 
 mod jsvalue;
 pub use jsvalue::{
@@ -300,6 +302,7 @@ pub fn read_bytes(handle: JsString) -> Option<&'static [u8]> {
 /// `ptr` must be null or point to a valid Perry [`StringHeader`] followed by
 /// at least `byte_len` initialized payload bytes. The source must not move or
 /// be freed while this function is copying it.
+#[inline]
 pub unsafe fn copy_string_from_raw<T>(ptr: *const T) -> String {
     if ptr.is_null() {
         return String::new();
@@ -410,7 +413,10 @@ mod tests {
 }
 
 /// Class ids shared by runtime and binding crates.
-pub use perry_abi::{native_class_ids, RECEIVER_HANDLE_FLOOR};
+pub use perry_abi::{
+    native_class_ids, RECEIVER_HANDLE_FLOOR, UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START,
+    UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
+};
 
 mod native_handle_record;
 pub use native_handle_record::{NativePayloadRecord, NativePropertyBag};

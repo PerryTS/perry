@@ -63,12 +63,10 @@ pub extern "C" fn js_array_set_string_key(
         );
         return arr;
     }
-    // Read the key as a Rust &str via the standard StringHeader layout.
+    // Read the key as a Rust &str via the standard StringHeader layout. The
+    // empty key is no index: it is a named property like any other.
     let key_str = unsafe {
         let len = (*key).byte_len as usize;
-        if len == 0 {
-            return arr;
-        }
         let data = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
         let bytes = std::slice::from_raw_parts(data, len);
         match std::str::from_utf8(bytes) {
@@ -213,10 +211,7 @@ pub extern "C" fn js_array_get_index_or_string(arr: *const ArrayHeader, idx: f64
         // symbol side table keyed by the header address (write arm in
         // `js_array_set_index_or_string`), so read it back through the
         // standard symbol getter — which also serves an accessor installed
-        // via `defineProperty(arr, sym, {get})`. This used to hard-return
-        // `undefined`, making every stored symbol property unreadable
-        // (test262 getOwnPropertySymbols/order-after-define-property,
-        // Array-receiver half).
+        // via `defineProperty(arr, sym, {get})`.
         return unsafe {
             crate::symbol::js_object_get_symbol_property(
                 crate::value::js_nanbox_pointer(arr as i64),
@@ -309,12 +304,7 @@ pub extern "C" fn js_array_set_index_or_string(
         return arr;
     }
     // Symbol-keyed write: store through the symbol side table (keyed by the
-    // header address), exactly like a plain-object receiver. This arm used to
-    // be missing — a symbol key fell past the string fallback below (guarded
-    // `js_is_symbol == 0`) to the final bare return, so the write was
-    // silently DROPPED and `arr[sym]` / `getOwnPropertySymbols(arr)` saw
-    // nothing (test262 getOwnPropertySymbols/order-after-define-property,
-    // Array-receiver half).
+    // header address), exactly like a plain-object receiver.
     if unsafe { crate::symbol::js_is_symbol(idx) } != 0 {
         // The store can run a user setter (symbol accessor installed on the
         // array), which can GC and evacuate the receiver.
@@ -333,15 +323,12 @@ pub extern "C" fn js_array_set_index_or_string(
     // `a[true]`, `a[10n]`) or a boxed object (`a[new Number(1)]`). Per
     // ToPropertyKey these become string property keys (or, for `10n`, the
     // canonical index "10"); `js_array_set_string_key` routes accordingly.
-    // Arrays previously DROPPED these writes (plain objects handled them).
     // Restricted to `numeric.is_none()`: numeric keys (including non-integer
     // finite floats) are handled above. Symbols are handled by the arm above.
     //
     // #6935: this is the boxed-object arm the doc comment above names, so
     // `js_jsvalue_to_string` here runs a USER `toString` / `valueOf` — allocate
-    // → GC → evacuation. Pre-fix `arr` and `value` were both raw Rust locals
-    // across it, so a stale receiver dropped the write and a stale `value`
-    // stored a dangling pointer inside a live array.
+    // → GC → evacuation: a raw `arr` or `value` would go stale across it.
     if numeric.is_none() && unsafe { crate::symbol::js_is_symbol(idx) } == 0 {
         let scope = crate::gc::RuntimeHandleScope::new();
         let arr_handle = scope.root_raw_mut_ptr(arr);

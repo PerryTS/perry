@@ -35,6 +35,7 @@ pub(crate) fn throw_miss<T>(miss: PayloadMiss) -> T {
 }
 
 unsafe extern "C" {
+    fn js_server_install_async_dispose(proto: f64, http: bool);
     fn js_node_stream_method_on(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     fn js_node_stream_method_prepend_listener(owner: i64, event: f64, callback: f64) -> f64;
@@ -505,5 +506,6 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
             "listening",
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listening.<get>")] reference export crate::payload_prototype::listening, 0; with_flags(perry_ffi::FN_BUILTIN)),
         );
+        js_server_install_async_dispose(p::boxed_addr(raw as i64), false);
     }
 }

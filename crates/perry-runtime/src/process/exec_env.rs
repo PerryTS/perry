@@ -13,10 +13,7 @@ use crate::value::JSValue;
 /// merge its `KEY=value` entries into `process.env`. Node 20.12+. With no
 /// path, the default is `.env` in the current working directory. Throws a
 /// Node-shaped `Error` (`code: "ENOENT"`, `syscall: "open"`) when the file
-/// can't be opened. #2135 (#1399 follow-through): previously a no-op that
-/// returned undefined so probe-and-call sites didn't crash; with
-/// `process.env.X = v` now persisting via std::env (#1344), eager loading
-/// is meaningful.
+/// can't be opened (#2135).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_load_env_file(path_value: f64) {
     let target = load_env_file_path(path_value);

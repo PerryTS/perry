@@ -62,6 +62,7 @@ impl PathModuleEntry {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     fn status_code(&self) -> u8 {
         match self.status {
             PathModuleStatus::Registered => 0,
@@ -140,6 +141,11 @@ impl PathModuleTable {
     }
 
     /// The run-time path of `row` (the inverse of [`Self::find`]).
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
+    ))]
     fn key(&self, row: usize) -> String {
         crate::install_root::resolve_bytes(self.rows[row].path(), self.rows.as_ptr().cast())
             .into_owned()
@@ -350,6 +356,7 @@ impl PathModuleState {
     }
 
     /// Unlink and release the record `module` names, if any.
+    #[cfg(test)]
     fn remove(&mut self, module: ModuleRef<'_>) {
         let record = match module {
             ModuleRef::Guarded { number, .. } => self
@@ -876,8 +883,7 @@ crate::perry_thread_local! {
     /// plain `std::thread::spawn`, not a `perry/thread` worker, so it never
     /// calls `enter_worker_agent()` and every such thread resolves to
     /// `PRIMARY_AGENT`. Agent-keying would hand all of a host's apps one
-    /// shared table — the bug this replaced, minus the guard that used to make
-    /// it loud.
+    /// shared table.
     pub(super) static MODULE_PATH_REGISTRY: PathModuleRegistry = PathModuleRegistry::default();
 }
 

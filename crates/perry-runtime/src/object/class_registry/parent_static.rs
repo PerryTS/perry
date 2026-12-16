@@ -107,7 +107,7 @@ pub(crate) fn dynamic_value_class_id(value: f64) -> u32 {
 ///      factory might return when it constructs and returns an
 ///      object) — read `class_id` from the ObjectHeader.
 /// Anything else (closures, primitives, null/undefined) is a no-op:
-/// the class stays parentless, identical to the pre-#711 behavior.
+/// the class stays parentless.
 /// Self-registration (`parent_cid == class_id`) is rejected so a
 /// recursive helper that returns its receiver can't create a cycle — and the
 /// VALUE stash below applies the same rejection (`is_self_heritage_value`).
@@ -611,8 +611,7 @@ pub(crate) fn template_dynamic_parent_value(class_id: u32) -> f64 {
 
 /// #1789: stamp a freshly-allocated object as a heap "class object" (the
 /// value a class EXPRESSION evaluates to). Transitions the authoritative
-/// ShapeId descriptor kind. #8113 deleted the `object_type` compatibility
-/// mirror this also used to write; the descriptor kind is the only record.
+/// ShapeId descriptor kind, which is the only record of it (#8113).
 /// Called by codegen right after `js_object_alloc` in the `ClassExprFresh`
 /// lowering.
 #[unsafe(no_mangle)]

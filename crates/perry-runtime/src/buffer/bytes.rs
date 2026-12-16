@@ -305,6 +305,15 @@ pub(crate) enum ReadLease {
 }
 
 impl ReadLease {
+    /// Node Buffer conversions observe an empty byte sequence after detach.
+    pub(super) fn buffer_or_empty(value: f64) -> Self {
+        match Self::new(value) {
+            Ok(bytes) => bytes,
+            Err(NotBytes::Detached) => Self::Snapshot(Vec::new()),
+            Err(_) => super::store::invalid_view(),
+        }
+    }
+
     pub(crate) fn new(value: f64) -> Result<Self, NotBytes> {
         match pin_access(value, false) {
             Ok(pin) => Ok(Self::Pinned(pin)),

@@ -65,7 +65,7 @@ fn timerify_and_event_loop_utilization_share_the_native_export_identity() {
 
 /// `import * as perf from "node:perf_hooks"; perf.monitorEventLoopDelay(...)`
 /// reaches the namespace dispatch, not codegen's static lowering: the bucket
-/// must create the histograms (it used to end in "not supported").
+/// must create the histograms.
 #[test]
 fn histogram_factories_work_through_the_namespace_dispatch() {
     let _scope = TestScope::new();

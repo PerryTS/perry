@@ -155,7 +155,7 @@ mod tests {
     }
 
     /// #10452: every `readFile` form reads through `read_file_bytes_with_options`,
-    /// whose failures used to be a bare `None` the Buffer forms returned as
+    /// whose failures are errors, never a bare `None` the Buffer forms would return as
     /// `null`/`undefined`. A missing file must fail the `open` and name the path;
     /// a directory opens and must fail the `read`, which Node reports pathless.
     #[cfg(unix)]

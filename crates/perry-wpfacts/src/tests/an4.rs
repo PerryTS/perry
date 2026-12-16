@@ -9,9 +9,7 @@
 //! `toLocaleString` with `this` = that object. Each starts with
 //! thisNumberValue (ECMA-262 21.1.3.3-21.1.3.5, 21.1.3.7.1): a JSON object
 //! (OrdinaryObjectCreate, 25.5.1) has no [[NumberData]]: a TypeError before
-//! any argument is used, no code runs (`builtins::no_this_value`). Before,
-//! the box receiver counted as one that may carry the slot: the call was
-//! one of an unknown function and the realm was held.
+//! any argument is used, no code runs (`builtins::no_this_value`).
 //! RED: fxi, fxj: no realm hold, the sites proven as without the copy.
 //! KEEP: program code the protocol touch may reach stays reached.
 //! Unknowns from `process.argv[2]`.

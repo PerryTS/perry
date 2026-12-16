@@ -14,21 +14,6 @@ use jni::JValue;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-
-fn boolean_truthy(v: f64) -> bool {
-    let bits = v.to_bits();
-    if bits == TAG_TRUE {
-        return true;
-    }
-    if bits == TAG_FALSE || bits == TAG_UNDEFINED {
-        return false;
-    }
-    v != 0.0 && !v.is_nan()
-}
-
 pub fn register_task(identifier_ptr: *const u8, handler: f64) {
     let id = unsafe { str_from_header(identifier_ptr) };
     if id.is_empty() {
@@ -71,8 +56,8 @@ pub fn schedule(
     } else {
         kind
     };
-    let req_net = boolean_truthy(requires_network);
-    let req_charge = boolean_truthy(requires_charging);
+    let req_net = perry_ui::js::truthy(requires_network);
+    let req_charge = perry_ui::js::truthy(requires_charging);
 
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 16);

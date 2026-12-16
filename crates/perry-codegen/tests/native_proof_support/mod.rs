@@ -288,12 +288,9 @@ fn artifact_env_is_restored_even_when_the_compile_unwinds() {
 /// The `define … { … }` body of the one user function every fixture in this
 /// family compiles: `probe`.
 ///
-/// Located from its `define` LINE, never from a substring of a body. #7669 is
-/// why that distinction is written down: `fast_clone_slice` cut its slice from
-/// the first *substring* match of a block label, which is the `br` terminator
-/// four lines above the block it meant to cut — so every negative assertion
-/// against that slice had no subject, and had been unable to fail since #7612,
-/// on the code that then shipped the #7660 SIGBUS.
+/// Located from its `define` LINE, never from a substring of a body (#7669): a substring
+/// match of a block label can hit a `br` terminator above the block it means to cut, so
+/// every negative assertion against that slice has no subject and cannot fail.
 pub fn probe_body(ir: &str) -> &str {
     let start = ir
         .match_indices("define ")

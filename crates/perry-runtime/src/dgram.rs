@@ -4,8 +4,8 @@
 //! opens an OS socket and starts a recv thread via [`crate::dgram_reactor`] that
 //! delivers `'message'` events through the event pump; `send` does a real
 //! `send_to`; `addMembership`/`setBroadcast`/`setMulticastTTL`/… apply the
-//! matching socket option (#4911). Setting `PERRY_DETERMINISTIC_NET=1` reverts
-//! to the pre-#4911 in-process loopback registry so unicast delivery between two
+//! matching socket option (#4911). Setting `PERRY_DETERMINISTIC_NET=1` selects an
+//! in-process loopback registry so unicast delivery between two
 //! sockets in the same process stays reproducible in parity fixtures without
 //! touching the network.
 
@@ -59,9 +59,10 @@ pub(crate) use listeners::{
 // `crate::dgram_reactor`).
 pub(crate) use net::{
     bind_socket, build_address_info, build_rinfo, complete_send, deterministic, dgram_emit_message,
-    emit_socket_error, ensure_bound, finish_send, live_udp, lookup_bound_socket, make_buffer,
-    message_bytes, parse_multicast_v4, parse_multicast_v6, reactor_id, real_bind, real_send_bytes,
-    ref_impl, remove_bound_socket, socket_error_value, with_udp,
+    emit_error_deferred, emit_socket_error, ensure_bound, finish_send, live_udp,
+    lookup_bound_socket, make_buffer, message_bytes, parse_multicast_v4, parse_multicast_v6,
+    reactor_id, real_bind, real_send_bytes, ref_impl, remove_bound_socket, socket_error_value,
+    with_udp,
 };
 
 // Socket operation implementations (used by thunks + FFI siblings).
@@ -318,43 +319,6 @@ pub(crate) fn release_dgram_bindings_in_freed_ranges(
     registry
         .bound
         .retain(|_, socket| !freed.holds_value(*socket));
-}
-
-/// Test probe (#11471): create a socket object and bind it through the
-/// deterministic-mode registry, as `bind()` does under
-/// `PERRY_DETERMINISTIC_NET=1`. Returns the bound port.
-#[doc(hidden)]
-pub fn deterministic_bind_for_test(address: &str) -> u16 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let socket = scope.root_nanbox_f64(socket_object("udp4"));
-    net::bind_socket(socket.get_nanbox_f64(), 0, address.to_string())
-}
-
-/// Test probe (#11471): the socket bits bound at exactly `(address, port)`
-/// in the deterministic-mode registry, without touching the socket object.
-#[doc(hidden)]
-pub fn deterministic_binding_for_test(address: &str, port: u16) -> Option<u64> {
-    let registry = DGRAM_REGISTRY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    registry
-        .bound
-        .get(&SocketKey {
-            address: address.to_string(),
-            port,
-        })
-        .map(|socket| socket.to_bits())
-}
-
-/// Test probe (#11471): create a socket object and bind a real OS socket on
-/// `address`, registering it with [`crate::dgram_reactor`]. Returns the
-/// reactor id, or `None` if the bind failed.
-#[doc(hidden)]
-pub fn real_bind_for_test(address: &str) -> Option<u64> {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let socket = scope.root_nanbox_f64(socket_object("udp4"));
-    net::real_bind(socket.get_nanbox_f64(), 0, address).ok()?;
-    net::reactor_id(socket.get_nanbox_f64())
 }
 
 pub(crate) fn key(name: &str) -> *mut crate::StringHeader {
@@ -845,12 +809,10 @@ mod gc_type_for_ptr_tests {
     /// #7531: `object_ptr_from_value` (via `gc_type_for_ptr`) is reachable
     /// with any receiver a caller passes -- including a Socket method
     /// borrowed via `Socket.prototype.<method>.call(fakeThis)`, where
-    /// `fakeThis` can be a fetch/zlib/proxy/common-registry handle id. The
-    /// OLD floor (`GC_HEADER_SIZE + 0x1000` = 0x1008) sits below every
-    /// handle band, so a banded id would have reached the `GcHeader` deref
-    /// in `gc_type_for_ptr` unconditionally -- SIGSEGV on Linux. Every
-    /// probe here is >= that old floor, so the old code would have admitted
-    /// it; the new predicate rejects all of them by band.
+    /// `fakeThis` can be a fetch/zlib/proxy/common-registry handle id. A floor of
+    /// `GC_HEADER_SIZE + 0x1000` (0x1008) sits below every handle band, so a banded id would
+    /// reach the `GcHeader` deref in `gc_type_for_ptr` -- SIGSEGV on Linux. Every probe here
+    /// is >= that floor, and the predicate must reject all of them by band.
     #[test]
     fn handle_band_boundaries_are_rejected_without_dereferencing() {
         const OLD_FLOOR: usize = 0x1008;
@@ -858,7 +820,7 @@ mod gc_type_for_ptr_tests {
             addr_class::COMMON_HANDLE_BAND_END,
             addr_class::FETCH_HANDLE_BAND_START,
             addr_class::FETCH_HANDLE_BAND_END,
-            addr_class::PROXY_ID_BAND_START,
+            addr_class::UI_STATE_ID_BAND_START,
             addr_class::HANDLE_BAND_MAX - 1,
         ];
         for addr in probes {

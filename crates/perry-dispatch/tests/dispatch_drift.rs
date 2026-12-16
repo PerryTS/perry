@@ -163,19 +163,8 @@ fn runtime_symbols_appear_in_js_and_wasm_emit() {
     let js_src = read_emit_dir(&js_emit_dir);
     let wasm_src = read_emit_dir(&wasm_emit_dir);
 
-    // Both backends now route unknown methods through
-    // perry_dispatch::ui_method_to_runtime, so an LLVM row missing from
-    // a backend's hand-coded match arm is no longer a hard error — but
-    // backends MAY hand-code a runtime symbol that diverges from the
-    // canonical one. This test catches divergence by requiring that any
-    // hand-coded `=> "perry_<X>_..."` literal in the JS/WASM source
-    // either matches some row in PERRY_UI_TABLE / PERRY_SYSTEM_TABLE
-    // exactly, or is a JS/WASM-specific extension (e.g. a State /
-    // Canvas alias not in the LLVM tables).
-    //
-    // For the pilot this test is a smoke check: just confirm that each
-    // backend file mentions `perry_dispatch::ui_method_to_runtime` —
-    // proof that the centralised lookup is wired.
+    // Both backends route unknown methods through this lookup. A smoke check:
+    // it does not compare their hand-coded arms with the tables.
     assert!(
         js_src.contains("perry_dispatch::ui_method_to_runtime"),
         "JS emit doesn't call perry_dispatch::ui_method_to_runtime — Tier 1.3 wiring lost?"

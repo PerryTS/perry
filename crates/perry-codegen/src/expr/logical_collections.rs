@@ -59,7 +59,7 @@ pub(super) mod array_callback_loop;
 use super::math_simple::{is_static_number_key_map, is_static_string_key_map};
 use super::{
     emit_string_literal_global, i32_bool_to_nanbox, lower_expr, lower_js_args_array,
-    nanbox_pointer_inline, nanbox_string_inline, record_collection_number_key_fallback,
+    nanbox_pointer_inline, nanbox_string_result, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
     record_collection_string_key_selected, unbox_str_handle, unbox_to_i64, FnCtx,
 };
@@ -555,7 +555,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     "js_array_join_value",
                     &[(I64, &arr_handle), (DOUBLE, &sep_box)],
                 );
-                Ok(nanbox_string_inline(blk, &result))
+                Ok(nanbox_string_result(blk, &result))
             })
         }
 
@@ -1508,7 +1508,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // source's lowering AND across every `js_object_assign_one` call —
             // that helper reads every own key of the source, so an accessor
             // there runs arbitrary user code inside the helper. `Expr::Object`
-            // has rooted its accumulator since #6951; this arm never copied it.
+            // roots its accumulator the same way (#6951).
             //
             // Unconditional whenever there is a source: the user-code re-entry
             // is inside the callee, so no property of the *source expression*

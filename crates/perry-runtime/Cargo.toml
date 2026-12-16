@@ -321,6 +321,11 @@ perry-dispatch.workspace = true
 # The layout facts generated code bakes in (offsets, TLS slots), shared with
 # perry-codegen so the two cannot disagree.
 perry-abi.workspace = true
+# UI rules the web host shares with the native backends.
+perry-ui-model.workspace = true
+# Math.* as Node 26 computes it, and the C math names, so a native glibc
+# executable loads no libm.so.
+perry-math = { workspace = true, features = ["c-abi"] }
 libc.workspace = true
 rustc-demangle = "0.1"
 # Owned single-phase unwinder (#7302 follow-up): decodes .eh_frame CFI for

@@ -1,11 +1,11 @@
 //! Inline shadow-slot stores (#7088).
 //!
-//! # What this replaces
+//! # Why not a call
 //!
-//! Every store to a GC-rooted local used to be an `extern "C"` call —
+//! The runtime's own store entry points are `extern "C"` calls —
 //! `js_shadow_slot_bind(idx, &local)` for a pointer-capable value,
-//! `js_shadow_slot_set(idx, 0)` for the "dead from here" clear. #7079 made
-//! those functions cheap internally, but a call costs twice: the call itself,
+//! `js_shadow_slot_set(idx, 0)` for the "dead from here" clear. They are cheap
+//! internally (#7079), but a call costs twice: the call itself,
 //! and the fact that it is **opaque to LLVM**, which forces a spill of every
 //! live value around it and blocks hoisting across it.
 //!
@@ -149,7 +149,7 @@ fn emit_inline_slot_write(ctx: &mut FnCtx<'_>, slot_idx: u32, what: InlineSlotWr
     ctx.block()
         .cond_br(&state_null, &slow_label, &chk_top_label);
 
-    // --- slow arm: the runtime function, byte-for-byte the old behaviour ---
+    // --- slow arm: the runtime function ---
     ctx.current_block = slow_idx;
     match what {
         InlineSlotWrite::Bind { local_slot } => ctx.block().call_void(

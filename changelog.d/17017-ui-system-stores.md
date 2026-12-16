@@ -1,0 +1,1 @@
+UI: `preferencesSet` keeps short strings and full-precision numbers on every system; on Linux each program has its own preferences and secrets; `getOSVersion` answers on every Apple system and app groups work on tvOS and visionOS.

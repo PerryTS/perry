@@ -657,8 +657,7 @@ fn decode_v3(block: &RawBlock) -> Result<Vec<FunctionMap>, String> {
                 let mut derived_pairs: Vec<(u16, i32, u16, i32)> = Vec::new();
                 // The deopt count is the third constant's small value. A
                 // malformed preamble (fewer than 3 locations, or a non-constant
-                // where the count belongs) falls back to the v3 flat filter —
-                // strictly the OLD behavior, never a new failure mode.
+                // where the count belongs) falls back to the v3 flat filter, never a new failure mode.
                 const LOCATION_CONSTANT: u8 = 4;
                 let gc_pairs_start = match locations.get(2) {
                     Some(&(LOCATION_CONSTANT, _, _, deopt_count)) if deopt_count >= 0 => {
@@ -1486,8 +1485,12 @@ pub(crate) fn decode_stack_map_roots(
 /// while other modules still emit a valid section, so even the "section
 /// present but undecodable" guard in the runtime stays quiet. Silent lost
 /// roots are precisely what this backend exists to make impossible.
+///
+/// `clang` is the external clang that printed the assembly; `None` means
+/// Perry's own LLVM printed it. The LLVM that printed the text assembles it,
+/// because an older assembler rejects directives a newer printer emits.
 pub fn compact_and_assemble(
-    clang: &Path,
+    clang: Option<&Path>,
     target: &str,
     asm_path: &Path,
     obj_path: &Path,
@@ -1588,14 +1591,9 @@ pub fn compact_and_assemble(
         })?;
     }
 
-    // COFF is assembled by the LLVM that printed it (`inprocess::assemble`):
-    // the host clang can be older and reject what it printed (windows-2022's
-    // clang 20 refuses LLVM 22's `.seh_startepilogue` and `unique` sections).
-    #[cfg(feature = "llvm-inprocess")]
-    if matches!(format_for(target), ObjectFormat::Coff) {
+    let Some(clang) = clang else {
         let text = text.as_deref().unwrap_or(&asm);
-        let cpu_flags = cpu_selection_flags(codegen_args);
-        let object = crate::inprocess::assemble_text(text, target, &cpu_flags).map_err(|e| {
+        let object = assemble_with_bundled_llvm(text, target, codegen_args).map_err(|e| {
             anyhow!(
                 "assembling the compacted stack map failed.\n\
                  assembly left at: {}\n\
@@ -1608,9 +1606,25 @@ pub fn compact_and_assemble(
             .with_context(|| format!("Failed to write {}", obj_path.display()))?;
         let _ = fs::remove_file(asm_path);
         return Ok(());
-    }
+    };
 
     assemble(clang, target, asm_path, obj_path, codegen_args)
+}
+
+#[cfg(feature = "llvm-inprocess")]
+fn assemble_with_bundled_llvm(
+    text: &str,
+    target: &str,
+    codegen_args: &[String],
+) -> Result<Vec<u8>> {
+    crate::inprocess::assemble_text(text, target, &cpu_selection_flags(codegen_args))
+}
+
+#[cfg(not(feature = "llvm-inprocess"))]
+fn assemble_with_bundled_llvm(_: &str, _: &str, _: &[String]) -> Result<Vec<u8>> {
+    Err(anyhow!(
+        "this perry was built without the `llvm-inprocess` cargo feature"
+    ))
 }
 
 /// The subset of the codegen's clang argv that selects the target MACHINE.

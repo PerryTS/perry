@@ -163,9 +163,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // before execution continues. Promise jobs ONLY — nextTick
                 // callbacks queued in the same synchronous stretch wait for the
                 // next real tick boundary, matching Node's checkpoint ordering
-                // (#788; previously this drained the tick queue instead, so a
-                // nextTick callback overtook earlier-queued microtasks). The
-                // wait loop covers ticks/timers for pending promises.
+                // (#788). The wait loop covers ticks/timers for pending promises.
                 ctx.current_block = drain_once_idx;
                 let _ = ctx.block().call(I32, "js_promise_run_promise_jobs", &[]);
                 ctx.block().br(&check_label);

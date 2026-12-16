@@ -25,9 +25,7 @@ fn flattenable_array_ptr_accepts_only_arrays_and_array_proxies() {
 
 /// #11875: a Proxy over an array, held in a `T[]`-annotated binding, reaches
 /// the element-read helpers as a proxy id (masked by the typed callers, boxed
-/// by the fallback). Each must answer through the proxy's `[[Get]]`; the masked
-/// id used to be read as a heap header (SIGSEGV) and the boxed one answered
-/// `undefined`.
+/// by the fallback). Each must answer through the proxy's `[[Get]]`.
 #[test]
 fn proxied_array_element_reads_answer_through_the_proxy() {
     let array = js_array_alloc(0);

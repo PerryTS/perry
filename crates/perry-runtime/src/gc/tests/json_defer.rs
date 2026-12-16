@@ -318,8 +318,7 @@ fn json_deferral_completion_hook_never_services_post_parse_pressure() {
         let _suppressed = GcSuppressScope::new();
         crate::js_string_from_bytes(text.as_ptr(), text.len() as u32);
     }
-    // The tiny-pressure arm used to call gc_check_trigger here, which would
-    // synchronously service this real old-gen debt before returning JSON.
+    // The tiny-pressure arm must not service this real old-gen debt before returning JSON.
     gc_suppress();
     gc_unsuppress();
     GC_OLD_RECLAIM_PENDING.with(|p| p.set(true));

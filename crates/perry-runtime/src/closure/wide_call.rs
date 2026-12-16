@@ -236,8 +236,7 @@ mod tests {
         assert_eq!(result, expected(23));
     }
 
-    /// `dispatch_with_arity` past its 32 exact arms used to return `undefined`
-    /// without calling the body.
+    /// `dispatch_with_arity` past its 32 exact arms must call the body.
     #[test]
     fn declared_arity_past_the_exact_arms_reaches_the_body() {
         let body = body_40 as *const u8;
@@ -284,8 +283,7 @@ mod tests {
         fixed.iter().sum::<f64>() * 1_000.0 + f64::from(rest_len) * 100.0 + last
     }
 
-    /// `dispatch_rest_bundled` with 16+ fixed params used to return `undefined`
-    /// without calling the body.
+    /// `dispatch_rest_bundled` with 16+ fixed params must call the body.
     #[test]
     fn rest_bundling_past_fifteen_fixed_params_reaches_the_body() {
         let body = rest_after_16 as *const u8;

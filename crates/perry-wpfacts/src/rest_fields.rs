@@ -42,7 +42,7 @@
 //! and writes through the runtime's complete operations, which decode and
 //! encode through the accessor, so no unproven reader sees an I32 word.
 //!
-//! `PERRY_REST_FIELDS=0` (also `off`, `false`) admits nothing: main's facts.
+//! `PERRY_REST_FIELDS=0` (also `off`, `false`) admits nothing.
 //! Negative control `PERRY_FACTS_SABOTAGE=restlane`: a field whose rep is
 //! F64 (it holds a Number past int32) is admitted as an I32 lane too; check
 //! mode's witness at the proven store (`perry-codegen` `expr::rest_fields`)
@@ -88,7 +88,9 @@ fn named_store(m: &Model, site: crate::model::SiteId) -> bool {
 /// (module docs): its kind.
 fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
     let ok = match *c {
-        Cons::Load { key, dst, .. } => matches!(key, Key::Named(_)) && reads.contains(&dst),
+        Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
+            matches!(key, Key::Named(_)) && reads.contains(&dst)
+        }
         Cons::Store { key, site, .. } => matches!(key, Key::Named(_)) && named_store(m, site),
         Cons::MCall { .. }
         | Cons::Identity { .. }
@@ -142,7 +144,9 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
             "store {}",
             m.stores.get(site as usize).map_or("", |s| s.desc.as_str())
         ),
-        Cons::Load { key, .. } => format!("load {}", m.key_name(key)),
+        Cons::Load { key, .. } | Cons::ExportsLoad { key, .. } => {
+            format!("load {}", m.key_name(key))
+        }
         _ => c.kind_name().to_string(),
     })
 }

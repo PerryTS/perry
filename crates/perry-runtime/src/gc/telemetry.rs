@@ -4,11 +4,9 @@ use super::*;
 /// sit on a path that runs before/around `main` without paying a `getenv` each
 /// time. Diagnostic-only: nothing may branch on this for behaviour.
 ///
-/// #7991: this used to be `var_os(..).is_some()` — *presence*, not value — so
-/// `PERRY_GC_DIAG=0` turned diagnostics ON. That is not cosmetic: it silently
-/// collapsed an A/B arm during #7803 triage, because the investigator's "clean"
-/// control arm got the same diagnostics as the instrumented one. A knob that
-/// fails toward a confident wrong answer is worse than one that fails loudly.
+/// `PERRY_GC_DIAG=0` is OFF: the value matters, not mere presence (#7991). A knob that
+/// fails toward a confident wrong answer is worse than one that fails loudly, and an
+/// investigator's "clean" control arm must not get the instrumented arm's diagnostics.
 /// The value semantics are #5093's, shared with every other GC knob via
 /// [`super::env_flag_from_value`].
 pub fn gc_diag_enabled() -> bool {
@@ -1434,11 +1432,8 @@ impl GcCycleTrace {
             // simply had nothing to skip.
             "retaining": super::policy::major_pacing_retaining(),
             // #7865: the reading actually compared against
-            // `escalate_at_or_above_bytes`. Emitted because the two used to be
-            // different KINDS of quantity — a post-full live baseline against a
-            // pre-collection allocated reading — and nothing in the trace said
-            // so. A gate that cannot see the left-hand side cannot prove which
-            // way the comparison went.
+            // `escalate_at_or_above_bytes`. Emitted because a gate that cannot see the left-hand
+            // side cannot prove which way the comparison went.
             "escalation_reading_bytes": super::policy::pacing_escalation_reading_bytes(),
         });
         serde_json::json!({

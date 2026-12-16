@@ -2,12 +2,9 @@
 //!
 //! Perry models a class instance as a plain `ObjectHeader`, not a real exotic
 //! Map/Set (`MapHeader`/`SetHeader` are separate, header-less-class allocations).
-//! So `super()` to a `Map`/`Set` parent used to be a best-effort no-op, leaving
-//! the subclass instance with no collection storage and no `has`/`get`/`set`/…
-//! methods — `m.has(k)` threw "has is not a function". NestJS's
-//! `ModulesContainer extends Map` (and any user `class … extends Map`) hit this.
-//!
-//! Fix: `super()` calls `js_map_set_subclass_init`, which allocates a real
+//! So `super()` to a `Map`/`Set` parent must give the subclass instance collection storage
+//! (NestJS's `ModulesContainer extends Map`, and any user `class … extends Map`, call
+//! `m.has(k)` on it): `super()` calls `js_map_set_subclass_init`, which allocates a real
 //! `MapHeader`/`SetHeader`, optionally seeds it from the constructor's iterable
 //! argument, and stashes its NaN-boxed pointer on the instance under a hidden
 //! field. Because it is a normal object field, the GC traces + relocates it.

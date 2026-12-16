@@ -201,6 +201,15 @@ pub enum Cons {
         /// the read runs completes the access; ACCREGION).
         region: NodeId,
     },
+    /// `Load`, of a read R-EXPORTS-KEY ties to one `require_x()` whose
+    /// callback surely stored `key` (`gen/exports_key.rs`): on the exports
+    /// literal of a wrapper helper (`Model::exports_tmpls`) the key is
+    /// present while `Model::exports_sure` holds.
+    ExportsLoad {
+        key: Key,
+        dst: NodeId,
+        region: NodeId,
+    },
     /// Values of own properties only (enumerability over-approximated).
     OwnValues {
         dst: NodeId,
@@ -1409,6 +1418,7 @@ impl Cons {
     pub fn read_region(&self) -> Option<NodeId> {
         match *self {
             Cons::Load { region, .. }
+            | Cons::ExportsLoad { region, .. }
             | Cons::OwnValues { region, .. }
             | Cons::FwdLoad { region, .. }
             | Cons::ReflectRecv { region, .. }
@@ -1558,6 +1568,7 @@ impl Cons {
             Cons::Identity { .. } => "identity",
             Cons::Detached => "detached",
             Cons::Load { .. } => "load",
+            Cons::ExportsLoad { .. } => "exports-load",
             Cons::ProtoKey { .. } => "protokey",
             Cons::OwnValues { .. } => "ownvalues",
             Cons::MapEntryAt { .. } => "mapentryat",
@@ -1890,6 +1901,7 @@ impl Cons {
             // (get/set/has/ownKeys/defineProperty/deleteProperty/getPrototypeOf/apply/
             // construct traps and their forwards, ToPrimitive through the get trap).
             Cons::Load { .. }
+            | Cons::ExportsLoad { .. }
             | Cons::OwnValues { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }

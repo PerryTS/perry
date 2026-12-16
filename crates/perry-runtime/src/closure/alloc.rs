@@ -1094,9 +1094,8 @@ crate::cteval!(pure);
 /// trigger GC against) a fresh closure on every iteration.
 ///
 /// Per-call cost: one thread-local hashmap lookup + one branch + one load.
-/// Avoids even the nursery allocation for hot no-capture cases — a single
-/// hot non-capturing closure inside a tight for-loop used to be a visible
-/// allocation source in sync-hotpath / perf-comprehensive.
+/// Avoids even the nursery allocation for hot no-capture cases, such as a single hot
+/// non-capturing closure inside a tight for-loop.
 ///
 /// Safety: the cached closure has zero captures, so it has no per-call
 /// state — sharing it across all call sites is observationally identical
@@ -1250,16 +1249,9 @@ pub(crate) fn test_captured_singleton_closure_cache_entries(
 /// concurrent unitOfWork calls each capturing their own boxed
 /// `__async_step`) without filling the cache when N is large. The
 /// LRU eviction inside the slot list keeps the most-recently-seen
-/// entries hot. Empirical: capping at 64 keeps memory bounded but
-/// covers the per-batch fan-out shape (50 promises) found in
-/// `benchmarks/app-patterns/kernels/promise_all_chains.ts`. A literal
-/// whose captures never repeat is disabled by the miss streak below, and
-/// disabling it drops the cache together with every root it held.
-///
-/// 2026-09-24: that kernel no longer reaches this cache (0 hits, 0 misses
-/// under `PERRY_MT_PROFILE=1` at 8 and at 64 slots); its async steps are
-/// served by the step-chain reuse instead. 64 is kept as the tuned value
-/// rather than cut on the evidence of a workload that no longer exercises it.
+/// entries hot. A cap of 64 keeps memory bounded and covers a per-batch fan-out of 50
+/// promises. A literal whose captures never repeat is disabled by the miss streak below,
+/// and disabling it drops the cache together with every root it held.
 const MAX_CAPTURED_CLOSURE_SLOTS: usize = 64;
 const _: () = assert!(
     MAX_CAPTURED_CLOSURE_SLOTS <= u8::MAX as usize,

@@ -63,7 +63,7 @@ pub fn register_state_ops(ops: &'static StateOps) {
     STATE_OPS.with(|s| s.set(ops));
 }
 
-fn states() -> &'static StateOps {
+pub(super) fn states() -> &'static StateOps {
     STATE_OPS.with(Cell::get)
 }
 
@@ -228,10 +228,7 @@ fn handle_value(id: i64) -> f64 {
 
 fn clear_state(handle: i64) {
     with_core(|core| {
-        if let Some(slot) = usize::try_from(handle - 1)
-            .ok()
-            .and_then(|i| core.states.get_mut(i))
-        {
+        if let Some(slot) = super::handle::index(handle).and_then(|i| core.states.get_mut(i)) {
             *slot = f64::from_bits(UNDEFINED_BITS);
         }
     });

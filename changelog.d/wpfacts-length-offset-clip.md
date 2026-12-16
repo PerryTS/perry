@@ -1,0 +1,1 @@
+wpfacts: a builtin length read (Array, String, typed array or Buffer `length`) is an integer in [0, 2^32 - 1], and a guard `x + e OP y` (or `x - e OP y`) bounds the local `x` by `y - e` (`y + e`) while the sum is exact.

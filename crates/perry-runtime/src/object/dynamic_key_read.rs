@@ -1,12 +1,11 @@
 //! Computed string-key reads, `o[k]` with a runtime string `k` (#10753).
 //!
 //! A static read site holds its key's ATOM and compares the receiver's ShapeId
-//! against its cache; a computed read has neither, so it used to resolve every
+//! against its cache; a computed read has neither, so the generic path resolves every
 //! read by name: validate the key's UTF-8, hash it for the accessor Bloom,
 //! classify the receiver, byte-compare the key against the shape's key list —
 //! and, for a key the receiver lacks, repeat the whole generic Get on
-//! `%Object.prototype%`. That was 808 instructions for a present key and about
-//! 8,500 for an absent one.
+//! `%Object.prototype%`.
 //!
 //! [`js_typed_feedback_object_get_field_by_key_f64`] answers from shapes first,
 //! in this order, and only then takes the generic by-value entry:

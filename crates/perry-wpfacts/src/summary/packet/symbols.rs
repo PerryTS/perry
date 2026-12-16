@@ -37,7 +37,7 @@ impl Model {
                 self.atoms[key as usize].clone(),
                 dst
             ),
-            Cons::Load { key, dst, .. } => {
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
                 format!("Load key={:?} dst={:?}", self.packet_key(key), dst)
             }
             Cons::OwnValues { dst, .. } => format!("OwnValues dst={:?}", dst),

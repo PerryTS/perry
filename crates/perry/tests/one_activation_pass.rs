@@ -1,7 +1,7 @@
 //! DECISIONS 225: a compile runs the whole program's activation pass ONCE.
 //! Dynamic reach runs it (right after collection) and the whole-program
 //! facts take its set of bodies that can run over (`perry_wpfacts::
-//! Activation`); before, `compute` ran the same pass again.
+//! Activation`).
 //!
 //! * a facts-only whole-program compile of a program with dynamic `import()`
 //!   prints exactly one `activation pass` profile line;
@@ -9,8 +9,7 @@
 //!   pass but their own activation over the final HIR, which since D2 is the
 //!   final solve's (one `activation (final solve)` line, no second pass);
 //! * the dynamic reach line counts dynamic edges without
-//!   `PERRY_DYNAMIC_REACH_REPORT` (it used to print 0 unless the report was
-//!   on), and the module only a dead site loads is dropped.
+//!   `PERRY_DYNAMIC_REACH_REPORT`, and the module only a dead site loads is dropped.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -1,9 +1,7 @@
 //! Built-in functions and objects.
 //!
 //! Provides runtime implementations of JavaScript built-ins like console.log,
-//! `util.format`, `parseInt`, `Number(...)` coercion, etc. Originally a single
-//! ~4,100 line file; split into topical submodules so no individual file
-//! exceeds the 2,000-line ceiling.
+//! `util.format`, `parseInt`, `Number(...)` coercion, etc., split into topical submodules.
 //!
 //! Re-exports below preserve the historical `crate::builtins::js_*` import
 //! paths used by sibling runtime modules (`gc`, `object`, `promise`,

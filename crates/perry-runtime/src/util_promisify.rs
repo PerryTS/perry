@@ -19,10 +19,10 @@
 //!    null/undefined the promise resolves with `value`; otherwise it
 //!    rejects with `err`.
 //!
-//! Out of scope for now: `promisify.custom` (needs Symbol support),
+//! Out of scope: `promisify.custom` (needs Symbol support),
 //! multi-value resolution (Node returns the first non-error arg only,
 //! which is what we do — that matches the common case), and ad-hoc
-//! `.call(thisArg, …)` binding (the wrapper today forwards args
+//! `.call(thisArg, …)` binding (the wrapper forwards args
 //! transparently but doesn't reach into `this`).
 
 use std::cell::Cell;
@@ -904,10 +904,9 @@ fn callable_then_field(value: f64) -> Option<f64> {
     // `util.callbackify`) synchronously returned -- user code, so it can be
     // a Web Fetch / zlib / revocable-Proxy / common-registry handle id
     // smuggled under the same POINTER_TAG as a real heap object (e.g.
-    // `callbackify(() => new Response())`). The old magnitude floor
-    // (`GC_HEADER_SIZE + 0x1000` = 0x1008) sits below every handle band, so
-    // it let a fetch handle (id 0x40000) straight through to the
-    // `addr - GC_HEADER_SIZE` deref that used to follow -- unmapped low
+    // `callbackify(() => new Response())`). A bare magnitude floor
+    // (`GC_HEADER_SIZE + 0x1000` = 0x1008) sits below every handle band, so it would let a
+    // fetch handle (id 0x40000) through to an `addr - GC_HEADER_SIZE` deref: unmapped low
     // memory, SIGSEGV on Linux (masked on macOS by its ~2 TB heap floor).
     // `try_read_gc_header` classifies by band first and only then reads the
     // header.
@@ -1028,14 +1027,11 @@ mod callable_then_field_tests {
         f64::from_bits(POINTER_TAG | (addr as u64))
     }
 
-    /// #7531: the OLD guard was a bare magnitude floor
-    /// (`GC_HEADER_SIZE + 0x1000` = 0x1008). Every handle band sits above
-    /// that floor, so the old code would have proceeded to dereference
-    /// `addr - GC_HEADER_SIZE` for each of these -- unmapped low memory,
-    /// SIGSEGV on Linux. The new predicate (`try_read_gc_header`, via
-    /// `is_plausible_heap_addr`) rejects all of them by magnitude alone,
-    /// without touching memory. This is the concrete "old admitted, new
-    /// rejects" gap the conversion closes.
+    /// #7531: a bare magnitude floor (`GC_HEADER_SIZE + 0x1000` = 0x1008) sits below every
+    /// handle band, so it would dereference `addr - GC_HEADER_SIZE` for each of these --
+    /// unmapped low memory, SIGSEGV on Linux. `try_read_gc_header`, via
+    /// `is_plausible_heap_addr`, rejects all of them by magnitude alone, without touching
+    /// memory.
     #[test]
     fn old_floor_admitted_every_handle_band_the_new_predicate_rejects() {
         const OLD_FLOOR: usize = 0x1008;
@@ -1052,7 +1048,7 @@ mod callable_then_field_tests {
                 addr_class::FETCH_HANDLE_BAND_END,
                 "reserved fetch/proxy boundary",
             ),
-            (addr_class::PROXY_ID_BAND_START, "proxy id band start"),
+            (addr_class::UI_STATE_ID_BAND_START, "ui state id band start"),
             (addr_class::HANDLE_BAND_MAX - 1, "last handle-band address"),
         ];
         for (addr, what) in probes {
@@ -1078,7 +1074,7 @@ mod callable_then_field_tests {
             addr_class::FETCH_HANDLE_BAND_START,
             addr_class::FETCH_HANDLE_BAND_START + 1,
             addr_class::FETCH_HANDLE_BAND_END,
-            addr_class::PROXY_ID_BAND_START,
+            addr_class::UI_STATE_ID_BAND_START,
             addr_class::HANDLE_BAND_MAX - 1,
         ];
         for addr in probes {

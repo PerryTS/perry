@@ -238,8 +238,8 @@ fn a_grown_arrays_forwarding_header_is_followed_not_copied() {
     // `js_array_grow` leaves a GC_FLAG_FORWARDED header at the OLD address, and
     // its first eight bytes — where length/capacity used to live — now hold the
     // forwarding pointer. Reading `length` off the stale header yields a garbage
-    // element count, and the memcpy derived from it took EXC_BAD_ACCESS. The JS
-    // shapes were `[...sparse]` after `sparse.length = 5` and `[...beyond]` after
+    // element count, and a memcpy derived from it would fault. The JS
+    // shapes are `[...sparse]` after `sparse.length = 5` and `[...beyond]` after
     // `beyond[9] = 9`; both grow past capacity while the caller still names the
     // pre-grow address.
     let src = dense(&[1.0, 2.0]);

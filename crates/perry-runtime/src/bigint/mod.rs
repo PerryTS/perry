@@ -237,11 +237,6 @@ pub fn clean_bigint_ptr(p: *const BigIntHeader) -> *const BigIntHeader {
     }
 }
 
-#[inline(always)]
-pub fn clean_bigint_ptr_mut(p: *mut BigIntHeader) -> *mut BigIntHeader {
-    clean_bigint_ptr(p as *const BigIntHeader) as *mut BigIntHeader
-}
-
 #[cold]
 fn throw_bigint_division_by_zero() -> ! {
     throw_bigint_range_error("Division by zero");

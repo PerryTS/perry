@@ -1,5 +1,5 @@
 //! Rooting coverage for the two-argument `setTimeout` / `setInterval` arms
-//! repaired by slice 5 of the Layer 1 migration (#7615).
+//! (#7615, slice 5 of the Layer 1 migration).
 //!
 //! # Why a unit test rather than a gap test
 //!

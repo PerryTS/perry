@@ -97,14 +97,7 @@ fn field_has_legacy_decorators(field: &ClassField) -> bool {
 ///
 /// `tsc` emits `__decorate([...], C.prototype, "m", desc)` for an INSTANCE
 /// member and `__decorate([...], C, "s", desc)` for a STATIC one, and the
-/// `design:*` metadata rides the same target. Perry used to hand every member
-/// decorator the class itself; NestJS-style code
-/// (`Reflect.defineMetadata(k, v, target.constructor)`) only kept working
-/// because the runtime answered `C.constructor === C` — a second divergence
-/// that cancelled the first (node: `C.constructor === Function`). Both were
-/// fixed together; the runtime half is the `constructor` clause of
-/// `resolve_proto_chain_field_inner` in
-/// `perry-runtime/src/object/class_registry/prototype_objects.rs`.
+/// `design:*` metadata rides the same target.
 ///
 /// `Class.prototype` is read as an ordinary `PropertyGet` on the class ref,
 /// which the class-ref arm of `js_object_get_field_by_name` materializes as

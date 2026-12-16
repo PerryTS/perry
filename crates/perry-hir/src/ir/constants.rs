@@ -203,12 +203,7 @@ thread_local! {
     /// context (branch conditions, ternaries, closures) and regardless of
     /// whether tree-shaking is enabled.
     ///
-    /// Before #5009 the define was only consulted by the tree-shake-gated
-    /// `env_fold` branch pruner, so a `process.env.NODE_ENV` read produced a
-    /// live runtime env lookup (`undefined` when unset) in every default
-    /// build — React/Preact/etc. then selected their development builds.
-    /// Folding at the lowering source restores esbuild-style `define`
-    /// semantics: the define wins over the runtime environment.
+    /// The define wins over the runtime environment, as with esbuild's `define`.
     ///
     /// The driver installs this before each `lower_module_full` and clears it
     /// after (rayon-safe — each worker thread has its own copy).

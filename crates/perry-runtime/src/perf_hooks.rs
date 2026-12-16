@@ -47,13 +47,9 @@ const ENTRY_TYPE_FUNCTION: u8 = 3;
 pub(crate) const CLASS_ID_PERFORMANCE_ENTRY: u32 = 0xFFFF_0080;
 pub(crate) const CLASS_ID_PERFORMANCE_MARK: u32 = 0xFFFF_0081;
 pub(crate) const CLASS_ID_PERFORMANCE_MEASURE: u32 = 0xFFFF_0082;
-// #3871: these three IDs previously collided with node:fs's CLASS_ID_FS_DIR
-// (0x86), CLASS_ID_FS_DIRENT (0x87), and CLASS_ID_FS_READ_STREAM (0x88), so
-// `performance instanceof Performance` / `list instanceof
-// PerformanceObserverEntryList` were intercepted by the fs Dir/Dirent/
-// ReadStream `instanceof` arms in `object/instanceof.rs` (which run before the
-// perf-hooks shape check) and returned false. Moved to free IDs past fs's range
-// (fs ends at 0x8C). Keep in sync with the literals in
+// #3871: these three IDs lie past fs's range (fs ends at 0x8C), so the fs Dir/Dirent/
+// ReadStream `instanceof` arms in `object/instanceof.rs`, which run before the perf-hooks
+// shape check, never match them. Keep in sync with the literals in
 // `perry-codegen/src/expr/instance_misc1.rs`.
 pub(crate) const CLASS_ID_PERFORMANCE_RESOURCE_TIMING: u32 = 0xFFFF_008D;
 pub(crate) const CLASS_ID_PERFORMANCE: u32 = 0xFFFF_008E;

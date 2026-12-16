@@ -2,6 +2,7 @@ use crate::app::str_from_header;
 use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
+use perry_ui::geisterhand::{self, Event, Widget};
 
 unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
@@ -120,15 +121,7 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
         let global = jni_bridge::new_global_ref(env, button).expect("Failed to create global ref");
         let handle = super::register_widget(global);
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);
-            }
-        }
+        geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }
@@ -273,7 +266,7 @@ pub fn sf_symbol_to_emoji(name: &str) -> Option<&'static str> {
 
 /// Set an icon on a button (equivalent of SF Symbols on iOS).
 /// On Android, uses Unicode emoji which are universally supported.
-pub fn set_image(handle: i64, name_ptr: *const u8) {
+pub fn set_image(handle: i64, name_ptr: *const u8, _point_size: f64) {
     let name = unsafe { str_from_header(name_ptr) };
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {

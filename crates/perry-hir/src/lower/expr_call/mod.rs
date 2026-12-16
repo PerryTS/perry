@@ -264,15 +264,9 @@ pub(super) fn static_call_prop_name(prop: &ast::MemberProp) -> Option<&str> {
 /// arrow's `lower_arrow` runs (so the arrow body can see the tag),
 /// which means the tag is pushed at the *enclosing* scope position —
 /// before the arrow's own `enter_scope` mark — so the arrow's
-/// `exit_scope` does NOT truncate it. Pre-#1132 the tag therefore
-/// leaked into the whole enclosing function/module scope. Combined
-/// with the old first-match `lookup_native_instance`, an inner
-/// callback re-binding the same name (`createServer((req, res) =>
-/// httpGet(url, (res) => …))`) resolved its `res` to the outer
-/// `("http", "ServerResponse")` tag.
+/// `exit_scope` does NOT truncate it, so the tag would leak into the enclosing scope.
 ///
-/// Fix (option 2 from the issue — "register inner, restore on scope
-/// exit"): snapshot `native_instances.len()` here, run the real
+/// This function snapshots `native_instances.len()` here, runs the real
 /// lowering (which registers + uses the pre-scan tags while the
 /// handler arrow body is lowered, all within this call), then
 /// truncate back to the snapshot on the way out. The pre-scan tags

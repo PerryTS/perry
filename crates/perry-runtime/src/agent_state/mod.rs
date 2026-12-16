@@ -139,7 +139,7 @@ pub(crate) struct AgentProcess {
 }
 
 #[derive(Clone, Copy)]
-// The child callbacks serve claimed spawns, a Windows-only path for now.
+// The child callbacks serve claimed spawns, a Windows-only path.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct HostCallbacks {
     pub(crate) data: usize,

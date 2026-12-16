@@ -1601,6 +1601,7 @@ struct ProbeMarks {
     finished: u64,
     /// Members of the promoted (capped) chain that carry a mark bit after the minor.
     promoted_marked: usize,
+    #[allow(dead_code)] // shown by the assertion messages
     chain_len: usize,
     /// The evacuated parent/child of the finished probe that carry a mark bit.
     evacuated_marked: usize,

@@ -1,0 +1,1 @@
+- Built-in function records are keyed straight from the static band, and plain seed records are copied as whole rows that the compiler writes in the runtime's own record layout. Freehand --version runs 22.6k fewer instructions and the TUI first frame 20.5k fewer. (#17018).

@@ -43,7 +43,7 @@ fn object_values_as_a_value_call_holds_no_inherited_member() {
 
 /// An own value that is `Object` itself is still a value; a store into it
 /// reads by name only (owner 2026-11-24 #1, E20 dropped; DEC 250): nothing
-/// escapes (was E6).
+/// escapes.
 #[test]
 fn an_own_value_that_is_a_builtin_still_gives_a_prototype() {
     let e = inner_escape("Object.values({ a: Object })[0]");
@@ -52,7 +52,7 @@ fn an_own_value_that_is_a_builtin_still_gives_a_prototype() {
 
 /// A computed read is a [[Get]] that walks the chain and may find
 /// Object.prototype's members; the runtime reads those by name only
-/// (owner 2026-11-24 #1, E20 dropped): nothing escapes (was E6).
+/// (owner 2026-11-24 #1, E20 dropped): nothing escapes.
 #[test]
 fn a_computed_read_still_finds_inherited_members() {
     let e = inner_escape("({ a: { k: 1 } } as any)[String(Math.random())]");

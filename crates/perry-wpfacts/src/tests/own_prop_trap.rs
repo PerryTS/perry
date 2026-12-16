@@ -1,7 +1,7 @@
 //! BUGFIX2 (2026-11-17): `Object.hasOwn`, `hasOwnProperty` and
 //! `propertyIsEnumerable` on a Proxy run [[GetOwnProperty]] (ECMA-262
 //! 10.5.5), which calls the handler's `getOwnPropertyDescriptor` trap. The
-//! trap body must be reachable (it was compiled as unreachable: SIGILL).
+//! trap body must be reachable.
 use super::*;
 
 fn trap_inactive(call: &str) -> bool {

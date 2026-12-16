@@ -111,10 +111,15 @@ pub const NO_CTX: CallId = u32::MAX;
 /// target, type, listener) and the event key its registrations named.
 #[derive(Clone, Debug)]
 pub struct OnceWrap {
+    /// The emitter of the first registration.
+    pub origin: Tok,
     pub target: NodeId,
     pub ty: NodeId,
     pub listener: NodeId,
     pub key: Key,
+    /// The call that removes the wrapper, and the key it removes it under
+    /// (`builtins::once_removal`).
+    pub removal: Option<(CallId, Key)>,
 }
 
 /// The parts `Cons::EventsPart` keeps (rule EE-ADD).
@@ -1150,21 +1155,6 @@ pub enum NativeMiss {
     Store(NodeId, SiteId),
 }
 
-/// The lookups filed on one token (`Model::own_stopped`), in filing order,
-/// and the same entries as a set for the filing's duplicate check.
-#[derive(Default, Clone)]
-pub struct OwnStopped {
-    pub list: Vec<(Tok, Atom, ChainAct)>,
-    pub seen: crate::pts::FxHashSet<(Tok, Atom, ChainAct)>,
-}
-
-impl OwnStopped {
-    pub fn push(&mut self, e: (Tok, Atom, ChainAct)) {
-        self.seen.insert(e);
-        self.list.push(e);
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChainAct {
     /// Return the installed accessor function, without invoking its body.
@@ -1656,10 +1646,12 @@ pub enum GuardWake {
     Rule(NodeId, Cons),
 }
 
+mod filed;
 mod node_constraints;
 mod node_vec;
 mod succ_list;
 pub use cons::*;
+pub use filed::Filed;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
@@ -1869,6 +1861,12 @@ node_flags! {
     /// The result node of a run: what it returns of no parameter of the
     /// run leaves through it as one marker (MRK, `Model::crosses`).
     22 result set_result;
+    /// Rule R-GATE-RANGE: a gate relay (DEADARM `live-read`, R2
+    /// `guard-read`, `gen_expr/regions.rs`). Once its gate opens it holds
+    /// its one source's values unchanged, so it holds its source's interval:
+    /// a delivery grows it like a rule result (`solve::grow_rule_range`), with
+    /// no widening of its own. The source widens where a cycle needs it.
+    23 relay set_relay;
 }
 
 /// A store site: where, and whether it is a construction-phase writer for
@@ -2518,6 +2516,15 @@ pub struct Model {
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
+    /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
+    /// off): a length read is `[0, 2^32 - 1]` where nothing narrower is
+    /// known.
+    pub len_u32: bool,
+    /// Rule R-LEN: the one source of a length below 2^32 (`len_u32_into`).
+    pub(crate) len_u32_src: Option<NodeId>,
+    /// Rule R-LEN: per Array token, its length as a read sees it
+    /// (`arr_len_into`).
+    pub(crate) arr_len_u32: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
     /// Rule COPY-LEN (`solve::arr_len`, `Model::arr_copy_len`): an Array
@@ -2886,7 +2893,7 @@ pub struct Model {
     pub has_instance_arg: crate::pts::FxHashMap<Tok, NodeId>,
     pub construct_done: crate::pts::FxHashSet<(CallId, Tok)>,
     /// Rule PXNEWT: the object `Reflect.construct( T, args, P )` with a Proxy
-    /// new target P makes, per (call, Proxy, T) (`proxy_nt_inst`).
+    /// new target P makes, per (birth context, Proxy, T) (`proxy_nt_inst`).
     pub proxy_nt_inst: crate::pts::FxHashMap<(CallId, u32, Tok), Tok>,
     /// Rule PXNEWT: those objects. Their prototype is what
     /// Get(P, "prototype") returns alone (10.1.14), so `proto_node` seeds
@@ -3092,7 +3099,7 @@ pub struct Model {
     /// Reads of a key a fact unit surely holds (they read no `undefined`),
     /// by template: when the key stops being sure (a spread source that
     /// lacks it, a `delete`), each gets `undefined` after all.
-    pub present_reads: FxHashMap<TmplId, Vec<(Atom, NodeId)>>,
+    pub present_reads: FxHashMap<TmplId, Vec<(Atom, NodeId, bool)>>,
     /// Rule 3: reads that took no `undefined` because the key's holder is
     /// a prototype the program fills before any receiver exists
     /// (`proto_first_holds`); checked again whenever the worklist empties.
@@ -3113,6 +3120,17 @@ pub struct Model {
     /// Gen: (class, key) of each rule 3 store statement.
     pub proto_first_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub present_seen: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
+    /// Rule R-EXPORTS-KEY: the exports literal templates of the bundler
+    /// CommonJS wrapper helpers (`gen/exports_key.rs`).
+    pub exports_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// The `Cons::ExportsLoad` being applied: its key and destination.
+    pub exports_load: Option<(Key, NodeId)>,
+    /// Exports literals reached by a define, freeze, seal or preventExtensions
+    /// (a later store may create no key).
+    pub exports_blocked: crate::pts::FxHashSet<TmplId>,
+    /// A freeze, seal or preventExtensions of a value ⊤ denotes (an escaped
+    /// object may be one).
+    pub top_frozen: bool,
     /// Rule CHAN sabotage: channel reads routed through ordinary property lookup.
     pub ordinary_channel_reads: crate::pts::FxHashSet<NodeId>,
     /// The `Cons::Defined` node a present read's chain flows through, by
@@ -3147,7 +3165,7 @@ pub struct Model {
     /// whether the receiver's own builtin members were skipped too).
     /// Once the key no longer shadows,
     /// the lookup takes them.
-    pub shadowed: FxHashMap<Tok, Vec<(Atom, ChainAct, bool)>>,
+    pub shadowed: FxHashMap<Tok, Filed<(Atom, ChainAct, bool)>>,
     /// The receivers of `shadowed` by the key they skipped and by each class
     /// `Model::shadows` consults for them (the template of an object; the
     /// classes a receiver token or marker stands for, also those
@@ -3165,7 +3183,7 @@ pub struct Model {
     /// receiver, answered by its own field alone. Filed with
     /// `note_shadowed`, so every event that revokes the key re-checks them
     /// (`flush_own_stopped`): the lookup then runs again, chain included.
-    pub own_stopped: FxHashMap<Tok, OwnStopped>,
+    pub own_stopped: FxHashMap<Tok, Filed<(Tok, Atom, ChainAct)>>,
     /// Rule C1: by typed array, the node its `length` loads read beside the
     /// %TypedArray%.prototype getter's Number while `Model::ta_length_getter`
     /// holds, and whether it has taken the own `length` field
@@ -3548,6 +3566,9 @@ pub struct Model {
     /// one per registration site (`once_wrap_index`).
     pub once_wraps: Vec<OnceWrap>,
     pub once_wrap_index: FxHashMap<CallId, u32>,
+    /// Emitter -> the one map that stands for every `_events` the runtime
+    /// makes for it (`builtins::program_events`, `fresh_events`).
+    pub fresh_events: FxHashMap<Tok, Tok>,
     /// A spread source node -> the one node holding its elements
     /// (`Model::spread_elems_of`).
     pub spread_elems: FxHashMap<NodeId, NodeId>,
@@ -3734,6 +3755,8 @@ pub struct Model {
     pub key_nodes: FxHashMap<NodeId, Atom>,
     /// Interned computed-key shapes (`model/key_shape.rs`; 0 is none).
     pub key_shapes: Vec<KeyShape>,
+    /// `any_symbol_shape`, which every step of an accessor walk asks for.
+    pub any_symbol_key: Option<KeyShapeId>,
     pub key_shape_ids: FxHashMap<KeyShape, KeyShapeId>,
     /// Computed-key sites generated, those with a shape, and those whose
     /// shape excludes `constructor` (the profile's `key shapes` line).
@@ -3937,6 +3960,11 @@ pub struct Model {
     /// an "arraybox" / "stringrecord", or what the program stores there) and
     /// that object.
     pub process_arrays: Vec<(Atom, NodeId, Tok)>,
+    /// The host arrays of strings a node module namespace declares by
+    /// reference (`strings` rows: `tls.rootCertificates`,
+    /// `module.globalPaths`): per declaration, its property node and the
+    /// one array the runtime makes (`Model::namespace_string_array`).
+    pub ns_string_arrays: Vec<(&'static str, NodeId, Tok)>,
     /// Fields of the global object under program-owned keys.
     pub global_fields: Vec<(Atom, NodeId)>,
     /// GLOBS1: the computed reads of the global object under a known key

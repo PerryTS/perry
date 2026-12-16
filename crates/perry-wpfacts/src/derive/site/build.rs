@@ -375,7 +375,9 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
 /// nullish value (ECMA-262 13.3.2.1, 7.1.18 ToObject) and runs `rest`'s
 /// family member for the others. `Some((rest, arms))`: the primitive bits
 /// left and the receivers naming the TypeError arms; `None` when no
-/// nullish value flows or an object token sits beside it.
+/// nullish value flows or an object token sits beside it. The sibling arm
+/// beside DataView / typed-array objects (R-NULLISH-FAMILY) is checked in
+/// `native_member` and `indexed_length`, once the family is known.
 pub(in crate::derive) fn nullish_arms(
     m: &Model,
     toks: &[Tok],
@@ -386,6 +388,12 @@ pub(in crate::derive) fn nullish_arms(
     if nn == 0 || !toks.iter().all(|&t| m.closed_marker(t)) {
         return None;
     }
+    Some((prim & !nn, typeerror_arms(nn)))
+}
+
+/// The receivers naming the TypeError arm of each nullish bit in `nn`.
+pub(in crate::derive) fn typeerror_arms(nn: u16) -> Vec<String> {
+    use crate::model::prim::{NULL, UNDEF};
     let mut arms = Vec::new();
     if nn & UNDEF != 0 {
         arms.push("primitive:undefined (TypeError)".to_string());
@@ -393,5 +401,5 @@ pub(in crate::derive) fn nullish_arms(
     if nn & NULL != 0 {
         arms.push("primitive:null (TypeError)".to_string());
     }
-    Some((prim & !nn, arms))
+    arms
 }

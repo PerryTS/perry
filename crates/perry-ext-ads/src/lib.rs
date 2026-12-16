@@ -267,7 +267,7 @@ mod platform {
 // (`adsInterstitialLoad` / `adsInterstitialShow` / `adsRewardedLoad` /
 // `adsRewardedShow` / `adsRequestConsent`). The completion side
 // resolves the promise once the Kotlin callback fires. The JNI wiring
-// is a follow-up; for now Android is a *supported* platform whose calls
+// does not exist: Android is a *supported* platform whose calls
 // resolve `no-sdk-linked`.
 
 #[cfg(target_os = "android")]

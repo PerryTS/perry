@@ -205,12 +205,9 @@ fn a_numeric_layout_probe_revokes_the_declaration_and_the_header_test_catches_it
     );
 }
 
-/// The all-pointer claim covers `0..length`. #8102 widened the declaration to
-/// non-empty arrays whose every existing slot IS a pointer, so the property
-/// under test here is the one that always mattered: an existing **non-pointer**
-/// element refuses it. (Before #8102 this was spelled "non-empty is refused",
-/// which is why the fixture pushes a number — that push is what makes it a
-/// refusal, not the length.)
+/// The all-pointer claim covers `0..length`, and an existing **non-pointer** element
+/// refuses it (#8102). The fixture pushes a number: that push is what makes it a
+/// refusal, not the length.
 #[test]
 fn declaring_an_array_holding_a_non_pointer_element_is_refused() {
     let _guard = CopyingNurseryTestGuard::new(1);

@@ -119,9 +119,9 @@ fn invalid_pipeline_body_error_value(body: f64) -> f64 {
 /// `AbortError` (`name: "AbortError"`, `message: "The operation was aborted"`,
 /// `code: "ABORT_ERR"`) and ignores `signal.reason` entirely — even a custom
 /// reason passed to `controller.abort(reason)` or the `TimeoutError` from
-/// `AbortSignal.timeout()`. Previously this returned `signal.reason` when set,
-/// which for a default `controller.abort()` is a DOMException whose `.code` is
-/// the numeric `20`, diverging from Node's string `"ABORT_ERR"`.
+/// `AbortSignal.timeout()`. Returning `signal.reason` would give, for a default
+/// `controller.abort()`, a DOMException whose `.code` is the numeric `20`, not Node's
+/// string `"ABORT_ERR"`.
 pub(crate) fn signal_reason(_signal: f64) -> f64 {
     abort_error_value()
 }

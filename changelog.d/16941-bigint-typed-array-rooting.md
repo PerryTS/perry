@@ -1,0 +1,1 @@
+A collection inside the callback of `filter` or `find` on a `BigInt64Array`/`BigUint64Array` no longer corrupts the elements or crashes the program, and `%TypedArray%.prototype.set` keeps its receiver and source alive while element conversions run. `set` with a string source stores the characters before the one that throws.

@@ -4,21 +4,18 @@
 //! it reads the `DateCell` timestamp and calls the `js_date_get_*` helpers, so
 //! it never touches these thunks. But `Date.prototype.getFullYear` is also a
 //! plain value — `Date.prototype.getFullYear.call(x)`, `Reflect.apply`, method
-//! extraction — and on that reflective path the methods were installed as
-//! generic no-op thunks, so `getDate.call(realDate)` returned `[object Object]`
-//! and `getDate.call(nonDate)` silently produced garbage instead of throwing.
+//! extraction — and on that reflective path `getDate.call(nonDate)` must throw.
 //!
 //! Per spec each `Date.prototype` getter performs `thisTimeValue(this)`, which
 //! throws a `TypeError` when `this` is not an Object with a `[[DateValue]]`
 //! slot. These thunks take the receiver as their `this` argument (set by the
 //! `.call`/`.apply` dispatch), brand-check it via `is_date_value`, throw on
 //! mismatch, and otherwise dispatch to the SAME `js_date_get_*` helper the
-//! instance path uses — so reflective Date getter calls now also *work*.
+//! instance path uses — so reflective Date getter calls work.
 //!
 //! Installed onto `Date.prototype` by
 //! `global_this::populate_builtin_prototype_methods` (after the no-op block, so
-//! these real thunks overwrite the no-op getters; setters / `toX` formatters
-//! stay on the no-op path for now).
+//! these real thunks overwrite the no-op entries).
 
 use super::*;
 

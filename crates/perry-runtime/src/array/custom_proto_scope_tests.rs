@@ -1,16 +1,13 @@
 //! #10593: `Object.setPrototypeOf` on ONE ordinary array must not stand the
 //! index fast path down for every OTHER array in the process.
 //!
-//! It used to flip the process-wide `PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED`
-//! byte, which every generated element guard loads. From then on every element
-//! store in the program went out of line and took the full old-to-young write
-//! barrier (1.51 G -> 50.0 G retired instructions on the issue's fixture). The
-//! fact is now carried on the retargeted array's own header
-//! (`GC_ARRAY_CUSTOM_PROTO`), which the guards test beside the byte.
+//! The fact is carried on the retargeted array's own header (`GC_ARRAY_CUSTOM_PROTO`),
+//! which the guards test beside the process-wide `PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED`
+//! byte. Flipping that byte would send every element store in the program out of line.
 //!
 //! These assert on the byte, the bit and the guard predicate rather than on a
-//! behavioural result: the results were correct before the fix too — only the
-//! cost was wrong — so a behavioural assertion cannot see a regression here.
+//! behavioural result: the results are correct either way, only the cost differs, so a
+//! behavioural assertion cannot see a regression here.
 
 use super::*;
 use std::sync::atomic::Ordering;

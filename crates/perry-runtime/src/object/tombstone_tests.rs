@@ -2,9 +2,7 @@
 //! makes the object's overflow its order authority. The layout word keeps
 //! its layout id (the shadow bit marks the overflow), the deleted key's
 //! fixed slot holds the hole marker, and a re-add appends to the overflow as
-//! a reference to that same fixed slot. These replace the tombstone-lane and
-//! delete-transition pins (#9029, #9064, #10768): deletes no longer reach
-//! that lane, so its scenarios are asserted here against the overflow.
+//! a reference to that same fixed slot.
 
 use super::super::{js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name};
 

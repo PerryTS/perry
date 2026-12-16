@@ -62,11 +62,10 @@ mod tests {
 
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    // #10944: this used to say "the runtime suite is serial", and it is not —
-    // libtest runs tests in one process on many threads, so a sibling test
-    // taking the same safepoint bumped this witness and the assertions below
-    // failed by exactly one. `per_test_global!` gives each test thread its own
-    // counter. The witness still holds no managed values.
+    // #10944: the runtime suite is not serial: libtest runs tests in one process on many
+    // threads, so a sibling test taking the same safepoint would bump a shared witness.
+    // `per_test_global!` gives each test thread its own counter. The witness still holds no
+    // managed values.
     per_test_global! {
         static ROOTED_READS: AtomicU32 = AtomicU32::new(0);
     }

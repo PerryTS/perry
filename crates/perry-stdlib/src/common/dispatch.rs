@@ -48,8 +48,7 @@ pub(crate) use fastify_net::dispatch_external_net_socket;
 // ---- per-feature installs (see `super::feature_hooks`) ----
 //
 // Each fills its feature's slots in every hub of this module and performs the
-// runtime registrations that used to sit, `#[cfg]`-gated, in
-// `js_stdlib_init_dispatch`.
+// feature's runtime registrations.
 
 #[cfg(feature = "bundled-streams")]
 pub(crate) fn install_streams() {

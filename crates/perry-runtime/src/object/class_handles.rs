@@ -172,12 +172,9 @@ pub type FfiHandleExistsProbeFn = unsafe extern "C" fn(handle: i64) -> bool;
 static HANDLE_METHOD_DISPATCH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static HANDLE_PROPERTY_DISPATCH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static HANDLE_PROPERTY_SET_DISPATCH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
-// Extension dispatchers (#11286): one unbounded table per surface. These used
-// to be fixed `[AtomicPtr<()>; 4]` arrays whose overflow path overwrote the
-// LAST slot, so with five method registrants (perry-ext-{http server, http
-// client, net, ws, nodemailer}) the fourth crate to initialize silently lost
-// its dynamic dispatch. Registration is lazy (each crate registers on first
-// use), so WHICH crate lost it depended on the program's first-use order.
+// Extension dispatchers (#11286): one unbounded table per surface, so no registrant is
+// dropped (perry-ext-{http server, http client, net, ws, nodemailer} register lazily,
+// in the program's first-use order).
 static HANDLE_METHOD_EXTENSION_DISPATCH_PTRS: ExtensionTable = ExtensionTable::new();
 static HANDLE_PROPERTY_EXTENSION_DISPATCH_PTRS: ExtensionTable = ExtensionTable::new();
 static HANDLE_PROPERTY_SET_EXTENSION_DISPATCH_PTRS: ExtensionTable = ExtensionTable::new();
@@ -204,10 +201,9 @@ const INLINE_EXTENSION_SLOTS: usize = 4;
 ///
 /// The first `INLINE_EXTENSION_SLOTS` registrants live in fixed atomic slots,
 /// filled strictly in order, so the hot path for the common case is the same
-/// unrolled scan the old fixed array compiled to (and an empty table is one
+/// unrolled scan of a fixed array (and an empty table is one
 /// null check on slot 0). Further registrants go to `overflow`, a growable
-/// list consulted only once every inline slot is taken — the old code
-/// overwrote the last slot there instead.
+/// list consulted only once every inline slot is taken.
 ///
 /// Writers (a handful of one-time `Once`-guarded registrations per process)
 /// serialize on `lock`. The overflow list is copy-on-append and published with

@@ -1,9 +1,7 @@
 //! #7034 §4 return-shape facts: both halves of the proof, and the cases that
 //! must NOT get one.
 //!
-//! Every positive test here fails against the pre-#7034 collector (the local
-//! was denied with rule 2 / the call was never a candidate at all), and every
-//! negative test fails if the corresponding guard is deleted — the guards are
+//! Every negative test fails if the corresponding guard is deleted — the guards are
 //! named in each test's doc so the sabotage is reproducible.
 
 use super::*;
@@ -164,8 +162,8 @@ fn promote(
 
 // ── Half 1: the producer-side return exemption ─────────────────────────────
 
-/// `const o = new C(); o.x = 1; return o;` — the accumulator idiom. Before
-/// #7034 §4 this was denied with rule 2 ("returned from this function").
+/// `const o = new C(); o.x = 1; return o;` — the accumulator idiom: a `return` is exempt from
+/// rule 2 (#7034 §4).
 ///
 /// Sabotage: delete the `!self.in_closure` / `Expr::LocalGet` arm in
 /// `ptr_shape.rs`'s `Stmt::Return` and this fails.

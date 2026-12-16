@@ -165,13 +165,19 @@ struct KeyIndex {
 const BLOCKS_UNKNOWN: u32 = u32::MAX;
 
 impl KeyIndex {
+    /// The word array, with `this`'s own access: a borrow of the field would
+    /// leave the pointers below read-only, and the derivation writes by them.
+    #[inline(always)]
+    unsafe fn words(this: *const KeyIndex) -> *const u64 {
+        (&raw const (*this).words).cast()
+    }
     #[inline(always)]
     unsafe fn word(this: *const KeyIndex, pos: u32) -> u64 {
-        *(*this).words.as_ptr().add(pos as usize)
+        *Self::words(this).add(pos as usize)
     }
     #[inline(always)]
     unsafe fn buckets(this: *const KeyIndex) -> *const u32 {
-        (*this).words.as_ptr().add((*this).count as usize).cast()
+        Self::words(this).add((*this).count as usize).cast()
     }
     /// The blocking hashes: after the buckets, whose count is a power of two
     /// of at least two, so the words stay 8-aligned.
@@ -1168,7 +1174,7 @@ unsafe fn info_value(c: *const crate::closure::ClosureHeader, pos: u32) -> f64 {
             // precedence as reflection: image range, lazy builtin, registry).
             None if crate::builtins::function_name_is_empty(c) => f64::from_bits(
                 STRING_TAG
-                    | &crate::string::PERRY_EMPTY_STRING as *const crate::StringHeader as u64,
+                    | crate::object::runtime_layouts::empty_string_atom() as u64,
             ),
             None => hole(),
         }

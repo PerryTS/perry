@@ -83,7 +83,7 @@ fn a_shaped_key_keeps_the_own_guard_closed() {
 
 /// A return of an unknown string reads by name only (owner 2026-11-24 #1,
 /// the runtime reads protocol keys by name; DEC 250 locks the intrinsic
-/// prototypes): no `__proto__` store hazard, so nothing escapes (was E6).
+/// prototypes): no `__proto__` store hazard, so nothing escapes.
 #[test]
 fn a_key_function_with_an_unknown_return_still_finds_inherited_members() {
     let f = key_fn(&["\"yieldType\"", "String(Math.random())"]);
@@ -92,7 +92,7 @@ fn a_key_function_with_an_unknown_return_still_finds_inherited_members() {
 }
 
 /// A returned name of an Object.prototype member is read there by name
-/// (owner 2026-11-24 #1; E20 dropped): nothing escapes (was E6).
+/// (owner 2026-11-24 #1; E20 dropped): nothing escapes.
 #[test]
 fn a_key_function_returning_constructor_finds_object() {
     let f = key_fn(&["\"yieldType\"", "\"constructor\""]);
@@ -101,7 +101,7 @@ fn a_key_function_returning_constructor_finds_object() {
 }
 
 /// An async function's call is a promise, no String; the read is by name
-/// only (owner 2026-11-24 #1): nothing escapes (was E6).
+/// only (owner 2026-11-24 #1): nothing escapes.
 #[test]
 fn an_async_key_function_has_no_shape() {
     let f = "async function keyOf(k: number) { return \"yieldType\"; }";

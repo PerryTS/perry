@@ -7,7 +7,7 @@ pub mod handle;
 mod handle_lifecycle_tests;
 pub(crate) mod thread_config;
 // The promise bridge — the main-thread settle queue and pump, and the only
-// async bridge perry-stdlib has (tokio was removed from the workspace).
+// async bridge perry-stdlib has.
 // Gated on `async-bridge`; always-on code that references it must also be
 // `#[cfg(feature = "async-bridge")]`-gated.
 #[cfg(feature = "async-bridge")]

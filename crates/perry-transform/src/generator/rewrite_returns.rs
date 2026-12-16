@@ -283,8 +283,7 @@ pub fn rewrite_iter_results_in_stmts(stmts: &mut Vec<Stmt>) {
 /// nested control flow) to `Expr(value) + LabeledBreak(label)` — or
 /// just `LabeledBreak(label)` for `Return(None)`. Used by the fused
 /// async-step driver: the inlined next_body's iter-result returns
-/// (which used to exit the next closure) now break out to the
-/// `__step_done` label so step's post-dispatch code (IterResultGetDone
+/// break out to the `__step_done` label so step's post-dispatch code (IterResultGetDone
 /// check + AsyncStepChain) runs instead of step itself returning early.
 ///
 /// Does NOT descend into nested closures — those Returns belong to

@@ -142,10 +142,8 @@ const DARWIN_FRAME: Frame = Frame {
 /// The index the walkers get, built from a real v6 blob rather than from
 /// hand-made records.
 ///
-/// This used to construct `StackMapIndex` directly from a `StackMapRecord`.
-/// It cannot any more, and that is an improvement: the walkers now decode from
-/// section bytes, so a test that skipped the bytes would exercise a path
-/// production does not have. Everything from the header's pointer-width flag
+/// The walkers decode from section bytes, so a test that skipped the bytes would
+/// exercise a path production does not have. Everything from the header's pointer-width flag
 /// through the per-function stream offset to the varint slot encoding is under
 /// test here.
 fn index_for(frame: Frame, return_address: usize, offset: i32) -> StackMapIndex {

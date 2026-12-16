@@ -136,9 +136,8 @@ fn is_valid_heap_snapshot_options(value: f64) -> bool {
     // -- any POINTER_TAG value a caller hands in, including a fetch/zlib/
     // proxy/common-registry handle id. `is_closure_ptr` only rejects the
     // handle band for CLOSURES, so a non-closure handle (e.g.
-    // `writeHeapSnapshot(f, new Response())`) sailed past the old magnitude
-    // floor (0x1008, below every handle band) into the raw
-    // `ptr - GC_HEADER_SIZE` deref that used to follow -- SIGSEGV on Linux.
+    // `writeHeapSnapshot(f, new Response())`) must not reach a raw `ptr - GC_HEADER_SIZE`
+    // deref (SIGSEGV on Linux): a magnitude floor such as 0x1008 is below every handle band.
     if crate::closure::is_closure_ptr(ptr) {
         return false;
     }
@@ -921,14 +920,11 @@ mod heap_snapshot_options_tests {
     /// `v8.getHeapSnapshot(options)` / `writeHeapSnapshot(file, options)` --
     /// `options` is caller-supplied and can be any POINTER_TAG value,
     /// including a fetch/zlib/proxy/common-registry handle id (e.g.
-    /// `writeHeapSnapshot(f, new Response())`). The OLD guard was a bare
-    /// magnitude floor (`GC_HEADER_SIZE + 0x1000` = 0x1008) ORed with
-    /// `is_closure_ptr`, which only rejects the handle band for CLOSURES --
-    /// a non-closure handle sailed past both into an unconditional
-    /// `ptr - GC_HEADER_SIZE` deref. Every probe below is >= the old floor,
-    /// so the old code would have proceeded to dereference; the new
-    /// `try_read_gc_header` rejects all of them by band, without touching
-    /// memory.
+    /// `writeHeapSnapshot(f, new Response())`). A bare magnitude floor (`GC_HEADER_SIZE +
+    /// 0x1000` = 0x1008) ORed with `is_closure_ptr`, which answers `false` for the
+    /// whole handle band, would let every handle through to an unconditional
+    /// `ptr - GC_HEADER_SIZE` deref. Every probe below is >= that floor, and
+    /// `try_read_gc_header` rejects all of them by band, without touching memory.
     #[test]
     fn rejects_every_handle_band_without_dereferencing() {
         const OLD_FLOOR: usize = 0x1008;
@@ -936,7 +932,7 @@ mod heap_snapshot_options_tests {
             addr_class::COMMON_HANDLE_BAND_END,
             addr_class::FETCH_HANDLE_BAND_START,
             addr_class::FETCH_HANDLE_BAND_END,
-            addr_class::PROXY_ID_BAND_START,
+            addr_class::UI_STATE_ID_BAND_START,
             addr_class::HANDLE_BAND_MAX - 1,
         ];
         for addr in probes {

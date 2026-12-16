@@ -699,7 +699,7 @@ impl AgentTimers {
     /// Ref state is **preserved**, not reset: Node's `refresh()` re-inserts the
     /// timer into its list and never touches `[kRefed]`, so an unref'd handle
     /// stays unref'd across a refresh and still reports `hasRef() === false`
-    /// (measured on 26.5.1). Perry used to force it back to ref'd.
+    /// (measured on 26.5.1).
     pub(super) fn refresh(&mut self, id: i64, now: Instant) -> bool {
         let Some(&index) = self.by_id.get(&id) else {
             return false;
@@ -730,6 +730,10 @@ impl AgentTimers {
         entry.deadline = phase_now + std::time::Duration::from_millis(entry.delay_ms.max(1));
         entry.heap_pos = NO_POS;
         self.insert_timer(entry);
+    }
+
+    pub(super) fn has_timers(&self) -> bool {
+        !self.refed.is_empty() || !self.unrefed.is_empty()
     }
 
     pub(super) fn refed_timers(&self) -> usize {
@@ -763,7 +767,7 @@ impl AgentTimers {
     /// Any entry at all, including unref'd ones: the "is a timer phase worth
     /// running" predicate.
     pub(super) fn any_pending(&self) -> bool {
-        !self.refed.is_empty() || !self.unrefed.is_empty() || self.check_pending()
+        self.has_timers() || self.check_pending()
     }
 
     /// Ref'd check-phase and poll-phase entries: the keep-alive contribution of
