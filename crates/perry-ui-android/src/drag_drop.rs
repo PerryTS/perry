@@ -64,12 +64,6 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 
 unsafe extern "C" {
-    // Signatures copied from the existing in-crate declarations so they match
-    // the rest of the static library:
-    //   js_object_alloc / js_object_set_field_by_name / js_string_from_bytes →
-    //     `widgets/canvas.rs`
-    //   js_array_alloc / js_array_push_f64 / js_nanbox_* / js_closure_call0 →
-    //     `callback.rs`
     fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
     fn js_object_set_field_by_name(obj: *mut c_void, key: *const c_void, value: f64);
     fn js_string_from_bytes(data: *const u8, len: u32) -> *mut c_void;

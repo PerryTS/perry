@@ -8,8 +8,7 @@ use objc2::{class, msg_send};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-/// Red, green, blue and alpha in sRGB, from 0 to 1.
-pub type Color = [f64; 4];
+pub use perry_ui::canvas::Color;
 
 unsafe extern "C" {
     #[cfg(not(target_os = "macos"))]
