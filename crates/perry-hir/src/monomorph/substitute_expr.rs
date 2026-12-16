@@ -1151,8 +1151,13 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
         Expr::OsLoadavg => Expr::OsLoadavg,
         Expr::OsMachine => Expr::OsMachine,
         Expr::OsVersion => Expr::OsVersion,
-        // Catch-all for any other expressions that don't need type substitution
-        _ => expr.clone(),
+        _ => {
+            let mut substituted = expr.clone();
+            crate::walker::walk_expr_children_mut(&mut substituted, &mut |child| {
+                *child = substitute_expr(child, substitutions)
+            });
+            substituted
+        }
     }
 }
 

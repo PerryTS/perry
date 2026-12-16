@@ -31,6 +31,8 @@ mod update_call_sites;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walker_coverage_tests;
 
 pub use constraints::ConstraintError;
 pub use context::MonomorphizationContext;

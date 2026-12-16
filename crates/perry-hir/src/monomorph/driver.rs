@@ -753,7 +753,8 @@ fn collect_instantiations_in_expr(
         Expr::Closure { body, .. } => {
             collect_instantiations_in_stmts(body, ctx, module, idx);
         }
-        // Primitives and simple references don't need processing
-        _ => {}
+        _ => crate::walker::walk_expr_children(expr, &mut |child| {
+            collect_instantiations_in_expr(child, ctx, module, idx)
+        }),
     }
 }
