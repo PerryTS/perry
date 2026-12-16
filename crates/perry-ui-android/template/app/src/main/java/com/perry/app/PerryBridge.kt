@@ -2774,15 +2774,11 @@ object PerryBridge {
     // Issue #480 — TreeView (flat ListView with depth-aware adapter).
     // ============================================================
     //
-    // Rust owns the node graph; Kotlin only renders. `treeViewRefresh`
-    // receives a pre-flattened (rows, ids) pair where `rows` contain the
-    // already-indented strings ("    ▾ Label") and `ids` are the parallel
-    // node IDs. OnItemClickListener forwards the tapped id back to Rust
-    // via `nativeTreeRowTapped(widgetHandle, id)`, which both toggles
-    // expand/collapse state and fires the user on_select closure.
+    // Rust owns the tree; Kotlin only renders. `treeViewRefresh` gets the indented text of the
+    // visible rows and the node of each one, and a tap sends the node back.
 
     private val treeViewAdapters = mutableMapOf<android.widget.ListView, ArrayAdapter<String>>()
-    private val treeViewIds = mutableMapOf<android.widget.ListView, Array<String>>()
+    private val treeViewNodes = mutableMapOf<android.widget.ListView, LongArray>()
 
     @JvmStatic
     fun treeViewCreate(callbackKey: Long): android.widget.ListView {
@@ -2795,10 +2791,10 @@ object PerryBridge {
         lv.adapter = adapter
         treeViewAdapters[lv] = adapter
         lv.setOnItemClickListener { _, _, position, _ ->
-            val ids = treeViewIds[lv] ?: return@setOnItemClickListener
-            if (position in ids.indices) {
+            val nodes = treeViewNodes[lv] ?: return@setOnItemClickListener
+            if (position in nodes.indices) {
                 val handle = (lv.tag as? Long) ?: 0L
-                nativeTreeRowTapped(handle, ids[position])
+                nativeTreeRowTapped(handle, nodes[position])
             }
         }
         return lv
@@ -2809,11 +2805,11 @@ object PerryBridge {
         widgetHandle: Long,
         lv: android.widget.ListView,
         rows: Array<String>,
-        ids: Array<String>
+        nodes: LongArray
     ) {
         uiHandler.post {
             lv.tag = widgetHandle
-            treeViewIds[lv] = ids
+            treeViewNodes[lv] = nodes
             val adapter = treeViewAdapters[lv] ?: return@post
             adapter.clear()
             adapter.addAll(rows.toList())
@@ -2894,7 +2890,7 @@ object PerryBridge {
 
     // Issue #480 — TreeView row-tap callback.
     @JvmStatic
-    external fun nativeTreeRowTapped(widgetHandle: Long, id: String)
+    external fun nativeTreeRowTapped(widgetHandle: Long, node: Long)
 
     // Issue #658 v2-A — WebView callbacks routed through PerryWebViewClient.
     /// Sync intercept; returns `true` to allow nav, `false` to cancel.

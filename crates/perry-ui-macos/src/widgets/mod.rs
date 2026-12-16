@@ -4,7 +4,6 @@ pub mod attributed_text;
 pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
-pub mod calendar;
 pub mod combobox;
 pub mod command_palette;
 pub mod date_picker;
@@ -23,8 +22,6 @@ pub mod navstack;
 pub(crate) mod padding;
 pub mod picker;
 pub mod progressview;
-pub mod qrcode;
-pub mod rich_text;
 pub mod rich_tooltip;
 pub mod scrollview;
 pub mod securefield;
@@ -42,6 +39,8 @@ pub mod toolbar;
 pub mod tree_view;
 pub mod vstack;
 pub mod zstack;
+
+pub use perry_ui_apple::widgets::{date::calendar, qrcode, rich_text};
 
 #[cfg(test)]
 mod lifetime_tests;

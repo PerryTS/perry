@@ -317,6 +317,9 @@ unsafe fn dispatch_ui_message(msg: &MSG) {
     } else if msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP {
         crate::keyboard::dispatch_message(msg.wParam.0 as u16, msg.lParam.0 as isize, false);
     }
+    if crate::widgets::command_palette::take_key(msg) {
+        return;
+    }
     // Dialog-style keyboard navigation. IsDialogMessageW performs its own
     // translate+dispatch when it handles the message.
     if (WM_KEYFIRST..=WM_KEYLAST).contains(&msg.message) && wants_dialog_navigation(msg.hwnd) {

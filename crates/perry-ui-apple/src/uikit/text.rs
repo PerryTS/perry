@@ -1,6 +1,6 @@
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::AnyClass;
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UILabel, UIView};
 
@@ -216,6 +216,31 @@ pub fn set_font_size(handle: i64, size: f64) {
                 let _: () = msg_send![target, setFont: &*font];
             }
         }
+    }
+}
+
+/// Change the font of a label or of the label of a button, and keep its size. A name the system
+/// does not have gives its own font.
+pub fn set_font_family(handle: i64, family: &str) {
+    let Some(view) = super::get_widget(handle) else {
+        return;
+    };
+    unsafe {
+        let target = font_target(&view);
+        if target.is_null() {
+            return;
+        }
+        let current: Option<Retained<AnyObject>> = msg_send![target, font];
+        let size: f64 = current.map_or(13.0, |font| msg_send![&*font, pointSize]);
+        let fonts = AnyClass::get(c"UIFont").unwrap();
+        let font: Option<Retained<AnyObject>> = if matches!(family, "monospaced" | "monospace") {
+            msg_send![fonts, monospacedSystemFontOfSize: size, weight: 0.0f64]
+        } else {
+            msg_send![fonts, fontWithName: &*NSString::from_str(family), size: size]
+        };
+        let font: Retained<AnyObject> =
+            font.unwrap_or_else(|| msg_send![fonts, systemFontOfSize: size]);
+        let _: () = msg_send![target, setFont: &*font];
     }
 }
 

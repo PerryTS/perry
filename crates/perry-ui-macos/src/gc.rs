@@ -21,15 +21,11 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::tray::scan_macos_tray_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_macos_bottom_nav_gc_roots(visitor);
     crate::widgets::button::scan_macos_button_gc_roots(visitor);
-    crate::widgets::calendar::scan_macos_calendar_gc_roots(visitor);
     crate::widgets::combobox::scan_macos_combobox_gc_roots(visitor);
-    crate::widgets::command_palette::scan_macos_command_palette_gc_roots(visitor);
-    crate::widgets::date_picker::scan_macos_date_picker_gc_roots(visitor);
     crate::widgets::image_gallery::scan_macos_image_gallery_gc_roots(visitor);
     crate::widgets::lazyvstack::scan_macos_lazyvstack_gc_roots(visitor);
     crate::widgets::scan_macos_widgets_gc_roots(visitor);
     crate::widgets::picker::scan_macos_picker_gc_roots(visitor);
-    crate::widgets::rich_text::scan_macos_rich_text_gc_roots(visitor);
     crate::widgets::scrollview::scan_macos_scrollview_gc_roots(visitor);
     crate::widgets::securefield::scan_macos_securefield_gc_roots(visitor);
     crate::widgets::slider::scan_macos_slider_gc_roots(visitor);
@@ -38,6 +34,5 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::widgets::textfield::scan_macos_textfield_gc_roots(visitor);
     crate::widgets::toggle::scan_macos_toggle_gc_roots(visitor);
     crate::widgets::toolbar::scan_macos_toolbar_gc_roots(visitor);
-    crate::widgets::tree_view::scan_macos_tree_view_gc_roots(visitor);
     crate::window::scan_macos_window_gc_roots(visitor);
 }

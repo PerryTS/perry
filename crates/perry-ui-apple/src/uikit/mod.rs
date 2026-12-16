@@ -13,13 +13,9 @@ pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
 #[cfg(not(target_os = "tvos"))]
-pub mod calendar;
-#[cfg(not(target_os = "tvos"))]
 pub mod camera;
 #[cfg(not(target_os = "tvos"))]
 pub mod combobox;
-#[cfg(not(target_os = "tvos"))]
-pub mod date_picker;
 pub mod divider;
 pub mod form;
 #[cfg(feature = "geisterhand")]
@@ -34,10 +30,6 @@ pub mod padding;
 #[cfg_attr(target_os = "visionos", path = "visionos/picker.rs")]
 pub mod picker;
 pub mod progressview;
-#[cfg(not(target_os = "tvos"))]
-pub mod qrcode;
-#[cfg(not(target_os = "tvos"))]
-pub mod rich_text;
 #[cfg(not(target_os = "tvos"))]
 pub mod rich_tooltip;
 pub mod screenshot;
@@ -61,6 +53,12 @@ pub mod vstack;
 pub mod wheel_picker;
 pub mod window;
 pub mod zstack;
+
+#[cfg(not(target_os = "tvos"))]
+pub use crate::widgets::{
+    date::{calendar, field as date_picker},
+    qrcode, rich_text,
+};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -947,13 +945,9 @@ pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     toggle::scan_toggle_gc_roots(visitor);
     #[cfg(not(target_os = "tvos"))]
     {
-        calendar::scan_calendar_gc_roots(visitor);
         camera::scan_camera_gc_roots(visitor);
         combobox::scan_combobox_gc_roots(visitor);
-        date_picker::scan_date_picker_gc_roots(visitor);
         image_gallery::scan_image_gallery_gc_roots(visitor);
-        rich_text::scan_rich_text_gc_roots(visitor);
-        tree_view::scan_tree_view_gc_roots(visitor);
         wheel_picker::scan_wheel_picker_gc_roots(visitor);
     }
 }

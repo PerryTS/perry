@@ -94,6 +94,16 @@ pub fn call(callback: f64, argument: impl FnOnce() -> f64) {
     }
 }
 
+/// Call `callback` without arguments, when there is a callback.
+pub fn run(callback: f64) {
+    unsafe {
+        let closure = js_nanbox_get_pointer(callback) as *const u8;
+        if !closure.is_null() {
+            js_closure_call0(closure, JsThis::UNDEFINED);
+        }
+    }
+}
+
 /// An object of `fields`, whose values are built one at a time.
 pub fn object(fields: &[(&str, &dyn Fn() -> f64)]) -> f64 {
     let roots = TransientRootScope::enter();

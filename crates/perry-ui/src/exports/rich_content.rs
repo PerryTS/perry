@@ -45,12 +45,14 @@ macro_rules! export_rich_content {
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_tree_node_create(id_ptr: i64, label_ptr: i64) -> i64 {
-            $($widgets)::+::tree_view::node_create(id_ptr as *const u8, label_ptr as *const u8)
+            let [id, label] =
+                [id_ptr, label_ptr].map(|text| unsafe { perry_ffi::copy_string_from_raw(text as *const u8) });
+            $crate::tree::create(id, label)
         }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_tree_node_add_child(parent: i64, child: i64) {
-            $($widgets)::+::tree_view::node_add_child(parent, child);
+            $crate::tree::add_child(parent, child);
         }
 
         /// `on_select` gets the id of the node.
