@@ -279,7 +279,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // code with the Number as `this` (`(-0).toLocaleString()` is "-0");
         // escapes, runtime stores, other units' contracts and a ⊤ result's
         // trigger hand the value to code the solve does not see.
-        Cons::Load { .. }
+        Cons::Load { .. } | Cons::ExportsLoad { .. }
         | Cons::ProtoKey { .. }
         | Cons::OwnValues { .. }
         | Cons::MapEntryAt { .. }
