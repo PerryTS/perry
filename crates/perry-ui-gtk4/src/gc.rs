@@ -16,9 +16,7 @@ fn scan_gtk4_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     crate::drag_drop::scan_gtk4_drag_drop_gc_roots(visitor);
     crate::ffi::platform_audio_camera_toast::scan_gtk4_platform_ffi_gc_roots(visitor);
     crate::media_playback::scan_gtk4_media_playback_gc_roots(visitor);
-    crate::menu::scan_gtk4_menu_gc_roots(visitor);
     crate::toolbar::scan_gtk4_toolbar_gc_roots(visitor);
-    crate::tray::scan_gtk4_tray_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_gtk4_bottom_nav_gc_roots(visitor);
     crate::widgets::button::scan_gtk4_button_gc_roots(visitor);
     crate::widgets::image_gallery::scan_gtk4_image_gallery_gc_roots(visitor);

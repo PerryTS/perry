@@ -16,7 +16,6 @@ fn scan_windows_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     crate::app::scan_windows_app_gc_roots(visitor);
     crate::drag_drop::scan_windows_drag_drop_gc_roots(visitor);
     crate::media_playback::scan_windows_media_playback_gc_roots(visitor);
-    crate::menu::scan_windows_menu_gc_roots(visitor);
     crate::pointer::scan_windows_pointer_gc_roots(visitor);
     crate::toolbar::scan_windows_toolbar_gc_roots(visitor);
     crate::tray::scan_windows_tray_gc_roots(visitor);

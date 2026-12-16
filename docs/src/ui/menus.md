@@ -38,8 +38,11 @@ The third argument to `menuAddItemWithShortcut` is the shortcut key:
 | `"n"` | Cmd+N | Ctrl+N |
 | `"S"` | Cmd+Shift+S | Ctrl+Shift+S |
 | `"+"` | Cmd++ | Ctrl++ |
+| `"Cmd+Option+N"` | Cmd+Option+N | Ctrl+Alt+N |
 
-Uppercase letters imply Shift.
+Uppercase letters imply Shift when the key stands alone. `Cmd` is the Control key
+outside Apple systems. A shortcut works while its menu is in the attached menu
+bar; in a context menu it is only a label.
 
 ## Context Menus
 
@@ -64,12 +67,14 @@ AppKit to deduplicate items) and a *label*:
 | Platform | Menu Bar | Context Menu | Toolbar |
 |----------|----------|-------------|---------|
 | macOS | NSMenu | NSMenu | NSToolbar |
-| iOS | — (no menu bar) | UIMenu | UIToolbar |
-| Windows | HMENU/SetMenu | — | Horizontal layout |
-| Linux | GMenu/set_menubar | — | HeaderBar |
+| iOS | UIMenuBuilder (iPad) | — | UIToolbar |
+| Windows | HMENU/SetMenu | TrackPopupMenu | Horizontal layout |
+| Linux | GMenu/set_menubar | GtkPopoverMenu | HeaderBar |
+| Android | — | PopupMenu on a long press | LinearLayout |
 | Web | DOM | DOM | DOM |
 
-> **iOS**: Menu bars are not applicable. Use toolbar and navigation patterns instead.
+> **iOS**: an iPhone shows no menu bar, but its shortcuts work with a hardware
+> keyboard. Use toolbar and navigation patterns instead.
 
 ## Next Steps
 

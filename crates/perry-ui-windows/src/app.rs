@@ -865,7 +865,8 @@ fn install_shortcut(key: &str, modifiers: f64, callback: f64) {
     });
 }
 
-fn key_to_vk(key: &str) -> u16 {
+/// 0 for a key that the keyboard does not have.
+pub(crate) fn key_to_vk(key: &str) -> u16 {
     match key.to_lowercase().as_str() {
         "a" => 0x41,
         "b" => 0x42,
@@ -928,6 +929,21 @@ fn key_to_vk(key: &str) -> u16 {
         "end" => 0x23,
         "pageup" => 0x21,
         "pagedown" => 0x22,
+        _ => symbol_to_vk(key),
+    }
+}
+
+fn symbol_to_vk(key: &str) -> u16 {
+    let mut units = key.encode_utf16();
+    match (units.next(), units.next()) {
+        (Some(unit), None) => {
+            let scan = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW(unit) };
+            if scan == -1 {
+                0
+            } else {
+                scan as u16 & 0xFF
+            }
+        }
         _ => 0,
     }
 }
@@ -960,7 +976,7 @@ fn try_handle_shortcut(vk: u16) -> bool {
                 unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
                 true
             }
-            None => false,
+            None => crate::menu::run_shortcut(vk, ctrl_down, shift_down, alt_down),
         }
     }
 
@@ -1637,6 +1653,10 @@ unsafe extern "system" fn wnd_proc(
                 return LRESULT(1); // TRUE = handled
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_INITMENU => {
+            crate::menu::refresh_menubar(hwnd, HMENU(wparam.0 as *mut _));
+            LRESULT(0)
         }
         WM_CONTEXTMENU => {
             let child_hwnd = HWND(wparam.0 as *mut _);

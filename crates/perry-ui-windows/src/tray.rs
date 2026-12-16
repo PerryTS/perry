@@ -1,5 +1,5 @@
 //! System tray icon (issue #490) — Win32 `Shell_NotifyIconW` notification-area
-//! icon plus a popup `HMENU` driven by `TrackPopupMenu`.
+//! icon, plus a menu.
 //!
 //! Mirrors `crates/perry-ui-macos/src/tray.rs`. Handle-based dispatch: 1-based
 //! indices into a thread-local `Vec<TrayEntry>`. The shell sends mouse events
@@ -8,7 +8,7 @@
 //! tray's `uID` and `lParam` carries the actual mouse event ID
 //! (`WM_LBUTTONUP` etc.). The app `WndProc` (see `app.rs`) forwards that
 //! message into `handle_callback_message`, which dispatches left-click → JS
-//! callback, right-click → `TrackPopupMenu` on the attached menu's `HMENU`.
+//! callback, right-click → the attached menu.
 
 use crate::wide::to_wide;
 use std::cell::RefCell;
@@ -22,10 +22,9 @@ use windows::Win32::UI::Shell::{
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetCursorPos, GetSystemMetrics, LoadIconW, LoadImageW, SetForegroundWindow,
-    TrackPopupMenu, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE,
-    SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    WM_LBUTTONUP, WM_RBUTTONUP,
+    DestroyIcon, GetCursorPos, GetSystemMetrics, LoadIconW, LoadImageW, SetForegroundWindow, HICON,
+    IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_LBUTTONUP, WM_RBUTTONUP,
 };
 
 unsafe extern "C" {
@@ -59,9 +58,7 @@ struct TrayEntry {
     hicon: HICON,
     #[cfg(not(target_os = "windows"))]
     hicon: isize,
-    /// Attached menu handle (via `trayAttachMenu`) — looked up in `menu.rs`'s
-    /// MENUS storage at click time. Stored as the menu *handle*, not the
-    /// HMENU, so re-using `menu.rs`'s lookup keeps a single source of truth.
+    /// Attached menu handle (via `trayAttachMenu`).
     menu_handle: i64,
     /// JS click callback as a raw closure pointer (NaN-unbox already applied).
     callback_ptr: *const u8,
@@ -348,9 +345,7 @@ pub fn destroy(handle: i64) {
 /// mouse event (`WM_LBUTTONUP` / `WM_RBUTTONUP` / etc.).
 ///
 /// On left-click → fires the JS callback registered via `on_click`.
-/// On right-click → pops the attached menu via `TrackPopupMenu` and routes
-/// the selected command through `menu::dispatch_menu_item` (same path
-/// `WM_CONTEXTMENU` already uses for widget menus).
+/// On right-click → opens the attached menu.
 #[cfg(target_os = "windows")]
 pub fn handle_callback_message(wparam: usize, lparam: isize) {
     // Legacy v0 semantics (we never call NIM_SETVERSION, so the shell sends
@@ -380,31 +375,14 @@ pub fn handle_callback_message(wparam: usize, lparam: isize) {
         }
         WM_RBUTTONUP => {
             if menu_handle != 0 {
-                if let Some(hmenu) = crate::menu::get_hmenu(menu_handle) {
-                    unsafe {
-                        let mut pt = POINT::default();
-                        let _ = GetCursorPos(&mut pt);
-                        // MSDN: must SetForegroundWindow before TrackPopupMenu
-                        // or the menu won't dismiss properly when the user
-                        // clicks elsewhere. The PostMessage(WM_NULL, ...)
-                        // dance after is the documented workaround for the
-                        // same dismissal bug.
-                        let _ = SetForegroundWindow(hwnd);
-                        let result = TrackPopupMenu(
-                            hmenu,
-                            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_BOTTOMALIGN,
-                            pt.x,
-                            pt.y,
-                            Some(0),
-                            hwnd,
-                            None,
-                        );
-                        if result.as_bool() {
-                            let selected_id = result.0 as u16;
-                            crate::menu::dispatch_menu_item(selected_id);
-                        }
-                    }
+                let mut pt = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut pt);
+                    // Without this, a click elsewhere does not close the menu.
+                    let _ = SetForegroundWindow(hwnd);
                 }
+                let flags = TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_BOTTOMALIGN;
+                crate::menu::open(menu_handle, hwnd, pt.x, pt.y, flags);
             }
         }
         _ => {}
