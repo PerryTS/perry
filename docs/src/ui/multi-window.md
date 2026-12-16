@@ -110,6 +110,10 @@ Controls whether the app appears in the dock/taskbar.
 | `"accessory"` | No dock icon, no menu bar activation — ideal for launchers and utilities |
 | `"background"` | Fully hidden from dock and app switcher |
 
+With `"accessory"` and `"background"` the main window does not show at launch on
+any desktop: the app opens windows on demand, for example from its tray icon.
+A later `appSetActivationPolicy("regular")` does not show it.
+
 | Platform | Implementation |
 |----------|---------------|
 | macOS | `NSApp.setActivationPolicy()` |

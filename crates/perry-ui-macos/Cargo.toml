@@ -199,6 +199,10 @@ path = "tests/native_lazy_list.rs"
 harness = false
 
 [[test]]
+name = "native_media"
+harness = false
+
+[[test]]
 name = "native_navigation"
 path = "tests/native_navigation.rs"
 harness = false
@@ -216,6 +220,11 @@ harness = false
 [[test]]
 name = "native_webview"
 path = "tests/native_webview.rs"
+harness = false
+
+[[test]]
+name = "native_main_window"
+path = "tests/native_main_window.rs"
 harness = false
 
 [[test]]

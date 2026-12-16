@@ -1,11 +1,13 @@
-use crate::ffi::class_addMethod;
-use crate::ffi::sel_registerName;
+mod main_window;
+
+pub use main_window::*;
+
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventModifierFlags,
-    NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
@@ -13,11 +15,14 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use std::cell::RefCell;
 
 use crate::widgets;
+use perry_ui::frame::WindowState;
+use perry_ui::main_window::ActivationPolicy;
+use perry_ui::slots::Slots;
 pub use perry_ui_apple::callbacks::action::set_timer;
 use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
 
 thread_local! {
-    pub(crate) static APPS: RefCell<Vec<AppEntry>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static APPS: RefCell<Slots<AppEntry>> = const { RefCell::new(Slots::new()) };
     /// Buffered keyboard shortcuts registered before the menu bar exists.
     static PENDING_SHORTCUTS: RefCell<Vec<PendingShortcut>> = const { RefCell::new(Vec::new()) };
 }
@@ -34,28 +39,25 @@ thread_local! {
     static PENDING_ICON_PATH: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Files requested to be opened via macOS Open With / double-click.
     static PENDING_OPEN_FILES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    /// Pending activation policy: "regular", "accessory", or "background".
-    static PENDING_ACTIVATION_POLICY: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Opt in to AppKit termination after the final application window closes.
     static QUIT_ON_LAST_WINDOW_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether the window needs rounded corners (set by frameless, applied in app_run).
-    static PENDING_ROUNDED_CORNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(crate) struct AppEntry {
     pub(crate) window: Retained<NSWindow>,
-    pub(crate) _root_widget: Option<i64>,
-    /// Issue #1280 — initial window state applied on `app_run`. `zoom:` /
-    /// `toggleFullScreen:` need the window to be key+ordered front first.
-    pub(crate) window_state: Option<WindowState>,
+    /// For `app_run`: `zoom:` and `toggleFullScreen:` need a window that is at the front.
+    window_state: WindowState,
     frame_autosave_name: Option<String>,
+    rounded: bool,
 }
 
-/// Issue #1280 — initial window state for the main app window.
-#[derive(Copy, Clone)]
-pub(crate) enum WindowState {
-    Maximized,
-    Fullscreen,
+pub(crate) fn app_window(app_handle: i64) -> Option<Retained<NSWindow>> {
+    APPS.with_borrow(|apps| apps.get(app_handle).map(|app| app.window.clone()))
+}
+
+/// The first app window.
+pub(crate) fn main_window() -> Option<Retained<NSWindow>> {
+    APPS.with_borrow(|apps| apps.iter().next().map(|(_, app)| app.window.clone()))
 }
 
 /// Extract a &str from a *const StringHeader pointer.
@@ -84,13 +86,14 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 
         let frame = CGRect::new(CGPoint::new(200.0, 200.0), CGSize::new(w, h));
 
-        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            frame,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        );
+        let window: Retained<PerryMainWindow> = msg_send![
+            PerryMainWindow::alloc(mtm),
+            initWithContentRect: frame,
+            styleMask: style,
+            backing: NSBackingStoreType::Buffered,
+            defer: false
+        ];
+        let window = window.into_super();
 
         let ns_title = NSString::from_str(&title);
         window.setTitle(&ns_title);
@@ -99,124 +102,15 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
         // appearance. AppKit follows the system by default and honors an
         // app-bundle `NSRequiresAquaSystemAppearance` override (#11092).
 
-        APPS.with(|a| {
-            let mut apps = a.borrow_mut();
-            apps.push(AppEntry {
+        APPS.with_borrow_mut(|apps| {
+            apps.insert(AppEntry {
                 window,
-                _root_widget: None,
-                window_state: None,
+                window_state: WindowState::Normal,
                 frame_autosave_name: None,
-            });
-            apps.len() as i64 // 1-based handle
+                rounded: false,
+            })
         })
     }
-}
-
-/// Configure AppKit's last-window-close termination policy for this app.
-pub fn app_set_quit_on_last_window_close(app_handle: i64, value: f64) {
-    APPS.with(|apps| {
-        if apps
-            .borrow()
-            .get(app_handle.saturating_sub(1) as usize)
-            .is_some()
-        {
-            QUIT_ON_LAST_WINDOW_CLOSE.with(|quit| {
-                quit.set(value.to_bits() == 0x7FFC_0000_0000_0004);
-            });
-        }
-    });
-}
-
-/// Set the root widget (body) of the app.
-pub fn app_set_body(app_handle: i64, root_handle: i64) {
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx]._root_widget = Some(root_handle);
-
-            if let Some(view) = widgets::get_layout_widget(root_handle) {
-                let window = &apps[idx].window;
-
-                // Check if the current content view is an NSVisualEffectView (set by vibrancy).
-                // If so, add the body as a subview of it instead of replacing it.
-                let has_vibrancy = unsafe {
-                    let content_view: *const objc2::runtime::AnyObject = msg_send![window, contentView];
-                    if content_view.is_null() {
-                        false
-                    } else {
-                        let cls = objc2::runtime::AnyClass::get(c"NSVisualEffectView");
-                        match cls {
-                            Some(effect_cls) => {
-                                let is_effect: bool = msg_send![content_view, isKindOfClass: effect_cls];
-                                is_effect
-                            }
-                            None => false,
-                        }
-                    }
-                };
-
-                if has_vibrancy {
-                    // Add body as subview of the existing NSVisualEffectView
-                    unsafe {
-                        let content_view: *const objc2::runtime::AnyObject = msg_send![window, contentView];
-                        let _: () = msg_send![content_view, addSubview: &*view];
-
-                        // Pin body to fill the effect view using Auto Layout
-                        let _: () = msg_send![&*view, setTranslatesAutoresizingMaskIntoConstraints: false];
-                        let top_anchor = view.topAnchor();
-                        let bottom_anchor = view.bottomAnchor();
-                        let leading_anchor = view.leadingAnchor();
-                        let trailing_anchor = view.trailingAnchor();
-
-                        let parent_top: Retained<AnyObject> = msg_send![content_view, topAnchor];
-                        let parent_bottom: Retained<AnyObject> = msg_send![content_view, bottomAnchor];
-                        let parent_leading: Retained<AnyObject> = msg_send![content_view, leadingAnchor];
-                        let parent_trailing: Retained<AnyObject> = msg_send![content_view, trailingAnchor];
-
-                        let c_top: Retained<AnyObject> = msg_send![&*top_anchor, constraintEqualToAnchor: &*parent_top];
-                        let c_bottom: Retained<AnyObject> = msg_send![&*bottom_anchor, constraintEqualToAnchor: &*parent_bottom];
-                        let c_leading: Retained<AnyObject> = msg_send![&*leading_anchor, constraintEqualToAnchor: &*parent_leading];
-                        let c_trailing: Retained<AnyObject> = msg_send![&*trailing_anchor, constraintEqualToAnchor: &*parent_trailing];
-
-                        let _: () = msg_send![&*c_top, setActive: true];
-                        let _: () = msg_send![&*c_bottom, setActive: true];
-                        let _: () = msg_send![&*c_leading, setActive: true];
-                        let _: () = msg_send![&*c_trailing, setActive: true];
-                    }
-                } else {
-                    // Normal path: set body as the content view
-                    window.setContentView(Some(&view));
-
-                    // Pin the body view to the window's contentLayoutGuide using Auto Layout.
-                    // contentLayoutGuide accounts for the title bar, so content starts below it.
-                    unsafe {
-                        let _: () = objc2::msg_send![&*view, setTranslatesAutoresizingMaskIntoConstraints: false];
-                        let guide: Retained<AnyObject> = msg_send![window, contentLayoutGuide];
-                        let guide_top: Retained<AnyObject> = msg_send![&*guide, topAnchor];
-                        let guide_bottom: Retained<AnyObject> = msg_send![&*guide, bottomAnchor];
-                        let guide_leading: Retained<AnyObject> = msg_send![&*guide, leadingAnchor];
-                        let guide_trailing: Retained<AnyObject> = msg_send![&*guide, trailingAnchor];
-
-                        let top_anchor = view.topAnchor();
-                        let bottom_anchor = view.bottomAnchor();
-                        let leading_anchor = view.leadingAnchor();
-                        let trailing_anchor = view.trailingAnchor();
-
-                        let c_top: Retained<AnyObject> = msg_send![&*top_anchor, constraintEqualToAnchor: &*guide_top];
-                        let c_bottom: Retained<AnyObject> = msg_send![&*bottom_anchor, constraintEqualToAnchor: &*guide_bottom];
-                        let c_leading: Retained<AnyObject> = msg_send![&*leading_anchor, constraintEqualToAnchor: &*guide_leading];
-                        let c_trailing: Retained<AnyObject> = msg_send![&*trailing_anchor, constraintEqualToAnchor: &*guide_trailing];
-
-                        let _: () = msg_send![&*c_top, setActive: true];
-                        let _: () = msg_send![&*c_bottom, setActive: true];
-                        let _: () = msg_send![&*c_leading, setActive: true];
-                        let _: () = msg_send![&*c_trailing, setActive: true];
-                    }
-                }
-            }
-        }
-    });
 }
 
 /// Create a standard macOS menu bar with Quit (Cmd+Q) support,
@@ -402,20 +296,8 @@ pub fn app_run(_app_handle: i64) {
 
     let app = NSApplication::sharedApplication(mtm);
 
-    // Apply activation policy (default: Regular)
-    let policy = PENDING_ACTIVATION_POLICY.with(|p| p.borrow().clone());
-    let activation_policy = match policy.as_deref() {
-        Some("accessory") => NSApplicationActivationPolicy::Accessory,
-        Some("background") => NSApplicationActivationPolicy::Prohibited,
-        _ => NSApplicationActivationPolicy::Regular,
-    };
-    app.setActivationPolicy(activation_policy);
-
-    // Menu-bar / background apps (accessory / background activation policy)
-    // don't auto-present their main window at launch — they're driven by a
-    // status-item / tray and open windows on demand. Regular apps keep the
-    // existing behaviour of showing the window immediately.
-    let suppress_window = matches!(policy.as_deref(), Some("accessory") | Some("background"));
+    let policy = ActivationPolicy::current();
+    apply_activation_policy(policy);
 
     // Apply pending dock icon
     PENDING_ICON_PATH.with(|p| {
@@ -440,7 +322,7 @@ pub fn app_run(_app_handle: i64) {
 
     APPS.with(|a| {
         let apps = a.borrow();
-        for entry in apps.iter() {
+        for (_, entry) in apps.iter() {
             // Restore after body/style configuration and before showing. Centering
             // unconditionally here used to discard the saved position (#10170).
             let restored = entry.frame_autosave_name.as_ref().is_some_and(|name| {
@@ -481,7 +363,7 @@ pub fn app_run(_app_handle: i64) {
             }
 
             // Apply deferred rounded corners on the final content view (after vibrancy/body setup)
-            if PENDING_ROUNDED_CORNERS.with(|c| c.get()) {
+            if entry.rounded {
                 unsafe {
                     let content_view: *mut AnyObject = msg_send![&*entry.window, contentView];
                     if !content_view.is_null() {
@@ -497,9 +379,7 @@ pub fn app_run(_app_handle: i64) {
 
             crate::pointer::follow_moves(&entry.window);
 
-            // Accessory/background apps stay window-less at launch (the tray
-            // owns presentation). Skip ordering the window front.
-            if suppress_window {
+            if policy.hides_main_window() {
                 continue;
             }
 
@@ -510,9 +390,10 @@ pub fn app_run(_app_handle: i64) {
             // toggleFullScreen: path enters native fullscreen on its own
             // Space. Both need the window to be key+ordered front, which is
             // why this runs here rather than in the setter.
-            if let Some(state) = entry.window_state.filter(|_| !restored) {
+            if !restored {
                 unsafe {
-                    match state {
+                    match entry.window_state {
+                        WindowState::Normal => {}
                         WindowState::Maximized => {
                             let _: () =
                                 msg_send![&*entry.window, zoom: std::ptr::null::<AnyObject>()];
@@ -660,79 +541,6 @@ impl PerryTestExitTarget {
     }
 }
 
-/// Set the minimum window size.
-pub fn set_min_size(app_handle: i64, w: f64, h: f64) {
-    APPS.with(|a| {
-        let apps = a.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].window.setMinSize(CGSize::new(w, h));
-        }
-    });
-}
-
-/// Set the maximum window size.
-pub fn set_max_size(app_handle: i64, w: f64, h: f64) {
-    APPS.with(|a| {
-        let apps = a.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].window.setMaxSize(CGSize::new(w, h));
-        }
-    });
-}
-
-/// Record the stable name; restore after window setup and before presentation.
-pub fn set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
-    let name = unsafe { str_from_header(value_ptr) };
-    let key = perry_ui::frame::autosave_key(&name);
-    APPS.with(|apps| {
-        if let Some(entry) = apps
-            .borrow_mut()
-            .get_mut(app_handle.saturating_sub(1) as usize)
-        {
-            entry.frame_autosave_name = key;
-        }
-    });
-}
-
-/// Issue #1280 — record the requested initial window state. Applied in
-/// `app_run` after the window is key+ordered front (zoom: / toggleFullScreen:
-/// don't take effect on a window that hasn't been shown yet).
-/// `value_ptr` is a StringHeader pointer to one of
-/// "normal" | "maximized" | "fullscreen". Anything else is silently ignored.
-pub fn set_window_state(app_handle: i64, value_ptr: *const u8) {
-    let state_str = unsafe { str_from_header(value_ptr) };
-    let state = match state_str.as_str() {
-        "maximized" => Some(WindowState::Maximized),
-        "fullscreen" => Some(WindowState::Fullscreen),
-        _ => None,
-    };
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].window_state = state;
-        }
-    });
-}
-
-/// Resize the main app window dynamically.
-pub fn app_set_size(app_handle: i64, width: f64, height: f64) {
-    APPS.with(|a| {
-        let apps = a.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let window = &apps[idx].window;
-            unsafe {
-                let frame: CGRect = msg_send![window, frame];
-                let new_frame = CGRect::new(frame.origin, CGSize::new(width, height));
-                let _: () = msg_send![window, setFrame: new_frame, display: true, animate: true];
-            }
-        }
-    });
-}
-
 // ============================================
 // Keyboard Shortcuts
 // ============================================
@@ -744,212 +552,6 @@ pub fn app_set_icon(path_ptr: *const u8) {
     if !path.is_empty() {
         PENDING_ICON_PATH.with(|p| {
             *p.borrow_mut() = Some(path.to_string());
-        });
-    }
-}
-
-/// Set frameless window mode (no titlebar).
-/// `value` is a NaN-boxed boolean — TAG_TRUE = 0x7FFC_0000_0000_0004.
-pub fn app_set_frameless(app_handle: i64, value: f64) {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    if value.to_bits() != TAG_TRUE {
-        return;
-    }
-    APPS.with(|a| {
-        let apps = a.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let window = &apps[idx].window;
-            unsafe {
-                // Remove all style masks for a borderless window
-                let _: () = msg_send![window, setStyleMask: NSWindowStyleMask::Borderless.0];
-                // Allow dragging by the window background
-                let _: () = msg_send![window, setMovableByWindowBackground: true];
-                // Borderless NSWindows don't become key by default.
-                // Force the window to accept key status so text fields work.
-                // Use raw ObjC runtime C calls to create a subclass.
-                unsafe extern "C" {
-                    fn objc_allocateClassPair(
-                        superclass: *const std::ffi::c_void,
-                        name: *const i8,
-                        extra: usize,
-                    ) -> *mut std::ffi::c_void;
-                    fn objc_registerClassPair(cls: *mut std::ffi::c_void);
-                    fn object_setClass(
-                        obj: *mut std::ffi::c_void,
-                        cls: *mut std::ffi::c_void,
-                    ) -> *mut std::ffi::c_void;
-                    fn object_getClass(obj: *const std::ffi::c_void) -> *mut std::ffi::c_void;
-                }
-                extern "C" fn can_become_key(
-                    _this: *mut std::ffi::c_void,
-                    _sel: *mut std::ffi::c_void,
-                ) -> i8 {
-                    1
-                }
-                let window_ptr = &**window as *const NSWindow as *mut std::ffi::c_void;
-                let parent_class = object_getClass(window_ptr);
-                let subclass_name =
-                    std::ffi::CString::new(format!("PerryKeyableWindow_{}", app_handle)).unwrap();
-                let existing = objc2::runtime::AnyClass::get(&subclass_name);
-                let new_class = if existing.is_some() {
-                    existing.unwrap() as *const _ as *mut std::ffi::c_void
-                } else {
-                    let cls = objc_allocateClassPair(parent_class, subclass_name.as_ptr(), 0);
-                    if !cls.is_null() {
-                        let sel = sel_registerName(c"canBecomeKeyWindow".as_ptr());
-                        class_addMethod(
-                            cls,
-                            sel,
-                            can_become_key as *const std::ffi::c_void,
-                            c"B@:".as_ptr(),
-                        );
-                        objc_registerClassPair(cls);
-                    }
-                    cls
-                };
-                if !new_class.is_null() {
-                    object_setClass(window_ptr, new_class);
-                    let _: () =
-                        msg_send![window, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
-                }
-                // Make window transparent so rounded corners show through
-                let _: () = msg_send![window, setOpaque: false];
-                let clear_color: *const AnyObject = msg_send![objc2::class!(NSColor), clearColor];
-                let _: () = msg_send![window, setBackgroundColor: clear_color];
-                let _: () = msg_send![window, setHasShadow: true];
-                // Defer rounded corners to app_run, after vibrancy/body are set up
-                PENDING_ROUNDED_CORNERS.with(|c| c.set(true));
-            }
-        }
-    });
-}
-
-/// Set window level: "floating", "statusBar", "modal", or "normal".
-pub fn app_set_level(app_handle: i64, value_ptr: *const u8) {
-    let level_str = unsafe { str_from_header(value_ptr) };
-    if level_str.is_empty() {
-        return;
-    }
-    APPS.with(|a| {
-        let apps = a.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let window = &apps[idx].window;
-            unsafe {
-                // NSWindowLevel values:
-                // normal = 0, floating = 3, statusBar = 25, modalPanel = 8
-                let level: isize = match level_str.as_str() {
-                    "floating" => 3,   // NSFloatingWindowLevel
-                    "statusBar" => 25, // NSStatusWindowLevel
-                    "modal" => 8,      // NSModalPanelWindowLevel
-                    _ => 0,            // NSNormalWindowLevel
-                };
-                let _: () = msg_send![window, setLevel: level];
-            }
-        }
-    });
-}
-
-/// Set window transparency (clear background).
-/// `value` is a NaN-boxed boolean.
-pub fn app_set_transparent(app_handle: i64, value: f64) {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    if value.to_bits() != TAG_TRUE {
-        return;
-    }
-    APPS.with(|a| {
-        let apps = a.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let window = &apps[idx].window;
-            unsafe {
-                let _: () = msg_send![window, setOpaque: false];
-                // NSColor.clearColor
-                let clear_color: *const objc2::runtime::AnyObject =
-                    msg_send![objc2::class!(NSColor), clearColor];
-                let _: () = msg_send![window, setBackgroundColor: clear_color];
-            }
-        }
-    });
-}
-
-/// Set vibrancy material: "sidebar", "headerView", "sheet", "titlebar",
-/// "tooltip", "underWindowBackground", "contentBackground", "behindWindow",
-/// "menu", "popover", "selection".
-///
-/// Called BEFORE app_set_body: sets an NSVisualEffectView as the window's
-/// content view. app_set_body then adds the body widget as a subview of it.
-pub fn app_set_vibrancy(app_handle: i64, value_ptr: *const u8) {
-    let material_str = unsafe { str_from_header(value_ptr) };
-    if material_str.is_empty() {
-        return;
-    }
-    APPS.with(|a| {
-        let apps = a.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let window = &apps[idx].window;
-            unsafe {
-                // NSVisualEffectMaterial values
-                let material: isize = match material_str.as_str() {
-                    "titlebar" => 3,
-                    "selection" => 4,
-                    "menu" => 5,
-                    "popover" => 6,
-                    "sidebar" => 7,
-                    "headerView" => 10,
-                    "sheet" => 11,
-                    "windowBackground" => 12,
-                    "hudWindow" => 13,
-                    "fullScreenUI" => 15,
-                    "tooltip" => 17,
-                    "contentBackground" => 18,
-                    "underWindowBackground" => 21,
-                    "underPageBackground" => 22,
-                    _ => 7, // default to sidebar
-                };
-
-                // Make window transparent so vibrancy shows through
-                let _: () = msg_send![window, setOpaque: false];
-                let clear_color: *const objc2::runtime::AnyObject =
-                    msg_send![objc2::class!(NSColor), clearColor];
-                let _: () = msg_send![window, setBackgroundColor: clear_color];
-
-                // Create NSVisualEffectView sized to the window
-                let effect_cls = objc2::runtime::AnyClass::get(c"NSVisualEffectView").unwrap();
-                let effect_view: *mut objc2::runtime::AnyObject = msg_send![effect_cls, alloc];
-                let frame = CGRect::new(
-                    CGPoint::new(0.0, 0.0),
-                    CGSize::new(window.frame().size.width, window.frame().size.height),
-                );
-                let effect_view: *mut objc2::runtime::AnyObject = msg_send![
-                    effect_view, initWithFrame: frame
-                ];
-                let _: () = msg_send![effect_view, setMaterial: material];
-                // NSVisualEffectBlendingMode.behindWindow = 0
-                let _: () = msg_send![effect_view, setBlendingMode: 0isize];
-                // NSVisualEffectState.active = 1 (always show vibrancy)
-                let _: () = msg_send![effect_view, setState: 1isize];
-                // Auto-resize with window
-                // NSViewWidthSizable | NSViewHeightSizable = 0x12 = 18
-                let _: () = msg_send![effect_view, setAutoresizingMask: 18u64];
-
-                // Set the effect view as the window's content view.
-                // app_set_body (called next) will add the body widget as a subview of this.
-                let _: () = msg_send![window, setContentView: effect_view];
-            }
-        }
-    });
-}
-
-/// Set the activation policy: "regular", "accessory", or "background".
-/// Stored and applied in app_run() since NSApp policy must be set before the event loop starts.
-pub fn app_set_activation_policy(_app_handle: i64, value_ptr: *const u8) {
-    let policy_str = unsafe { str_from_header(value_ptr) };
-    if !policy_str.is_empty() {
-        PENDING_ACTIVATION_POLICY.with(|p| {
-            *p.borrow_mut() = Some(policy_str.to_string());
         });
     }
 }
@@ -1229,12 +831,9 @@ define_class!(
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn application_should_handle_reopen(&self, _app: &AnyObject, has_visible_windows: bool) -> bool {
             if !has_visible_windows {
-                APPS.with(|a| {
-                    let apps = a.borrow();
-                    if let Some(entry) = apps.first() {
-                        entry.window.makeKeyAndOrderFront(None);
-                    }
-                });
+                if let Some(window) = main_window() {
+                    window.makeKeyAndOrderFront(None);
+                }
             }
             true
         }
@@ -1242,12 +841,9 @@ define_class!(
         /// Action handler for the "Show Main Window" menu item.
         #[unsafe(method(perryShowMainWindow:))]
         fn perry_show_main_window(&self, _sender: &AnyObject) {
-            APPS.with(|a| {
-                let apps = a.borrow();
-                if let Some(entry) = apps.first() {
-                    entry.window.makeKeyAndOrderFront(None);
-                }
-            });
+            if let Some(window) = main_window() {
+                window.makeKeyAndOrderFront(None);
+            }
         }
 
         /// Called by NSApplication just before the app exits. Invokes the

@@ -131,14 +131,19 @@ pub fn when_gone(owner: &AnyObject, run: impl Fn() + 'static) {
 /// The timer of `appSetTimer`: call `callback` every `interval_ms` until the program ends.
 pub fn set_timer(interval_ms: f64, callback: f64) {
     let callback = HeldCallback::new(callback);
-    let action = Action::new(move |_| {
+    every(interval_ms / 1000.0, move || {
         perry_ui::js::pump();
         callback.call("timer callback", None);
     });
+}
+
+/// Call `run` on the main thread every `seconds` until the program ends.
+pub fn every(seconds: f64, run: impl Fn() + 'static) {
+    let action = Action::new(move |_| run());
     let _: Retained<AnyObject> = unsafe {
         msg_send![
             class!(NSTimer),
-            scheduledTimerWithTimeInterval: interval_ms / 1000.0,
+            scheduledTimerWithTimeInterval: seconds,
             target: &*action,
             selector: sel!(perform:),
             userInfo: std::ptr::null::<AnyObject>(),

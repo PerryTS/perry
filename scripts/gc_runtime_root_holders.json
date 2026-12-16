@@ -1327,12 +1327,6 @@
       "why": "Scroll mutation gate is native reentrancy/bookkeeping state made of widget handles and boolean/counter fields."
     },
     {
-      "file": "crates/perry-ui-macos/src/app.rs",
-      "name": "APPS",
-      "verdict": "not_a_gc_pointer",
-      "why": "App entries retain native window/application objects and scalar window configuration. Callback roots are kept in dedicated scanned tables."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/mod.rs",
       "name": "BG_COLOR_MAP",
       "verdict": "not_a_gc_pointer",

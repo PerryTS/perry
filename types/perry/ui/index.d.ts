@@ -2103,11 +2103,11 @@ export function appSetTimer(app: Widget, intervalMs: number, callback: () => voi
  * - `"regular"` (default): normal app — dock icon, app-switcher entry,
  *   main window auto-presented at launch.
  * - `"accessory"`: menu-bar / status-item app — **no dock icon**, no
- *   app-switcher entry, and on macOS the launch window is **not**
- *   auto-presented (open windows on demand from the tray instead). The
- *   macOS equivalent of `LSUIElement`.
+ *   app-switcher entry, and the main window is **not** shown at launch
+ *   (open windows on demand from the tray instead). The macOS
+ *   equivalent of `LSUIElement`.
  * - `"background"`: fully background (`NSApplicationActivationPolicy.Prohibited`);
- *   also suppresses the launch window on macOS.
+ *   the main window is not shown at launch either.
  *
  * Windows: `accessory`/`background` hide the taskbar button. Linux/GTK4:
  * maps to the equivalent hint. No-op on mobile/TV backends.

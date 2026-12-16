@@ -1,6 +1,5 @@
 //! The windows a program opens beside the main one, which `app` owns.
 
-use crate::app::APPS;
 use objc2::rc::Retained;
 use objc2::MainThreadOnly;
 use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowStyleMask};
@@ -125,43 +124,25 @@ pub extern "C" fn hide(window_handle: i64) {
 
 /// Set window size. handle=0 targets the main app window.
 pub extern "C" fn set_size(window_handle: i64, width: f64, height: f64) {
-    // Handle 0 = main app window
     if window_handle == 0 {
-        APPS.with(|a| {
-            let apps = a.borrow();
-            if !apps.is_empty() {
-                let window = &apps[0].window;
-                unsafe {
-                    let frame: CGRect = objc2::msg_send![window, frame];
-                    // Keep top-left anchored: adjust origin.y by height difference
-                    let dy = frame.size.height - height;
-                    let new_frame = CGRect::new(
-                        CGPoint::new(frame.origin.x, frame.origin.y + dy),
-                        CGSize::new(width, height),
-                    );
-                    let _: () =
-                        objc2::msg_send![window, setFrame: new_frame, display: true, animate: false];
-                }
-            }
-        });
+        if let Some(window) = crate::app::main_window() {
+            resize(&window, width, height, false);
+        }
         return;
     }
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            let window = &entry.window;
-            unsafe {
-                let frame: CGRect = objc2::msg_send![window, frame];
-                let dy = frame.size.height - height;
-                let new_frame = CGRect::new(
-                    CGPoint::new(frame.origin.x, frame.origin.y + dy),
-                    CGSize::new(width, height),
-                );
-                let _: () =
-                    objc2::msg_send![window, setFrame: new_frame, display: true, animate: true];
-            }
+    WINDOWS.with_borrow(|windows| {
+        if let Some(entry) = window_entry(windows, window_handle) {
+            resize(&entry.window, width, height, true);
         }
     });
+}
+
+/// The top left corner stays, although the origin of a window is at its bottom.
+pub(crate) fn resize(window: &NSWindow, width: f64, height: f64, animate: bool) {
+    let mut frame = window.frame();
+    frame.origin.y += frame.size.height - height;
+    frame.size = CGSize::new(width, height);
+    window.setFrame_display_animate(frame, true, animate);
 }
 
 /// Call `callback` when the window loses focus, in place of an earlier one.
