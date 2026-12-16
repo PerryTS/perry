@@ -8,6 +8,7 @@ pub fn release(widget: WidgetHandle) {
     crate::pointer::release(widget);
     crate::scroll_view::release(widget);
     crate::tooltip::release(widget);
+    crate::webview::release(widget);
 }
 
 /// Widget type discriminant
