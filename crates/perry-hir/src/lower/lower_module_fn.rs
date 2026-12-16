@@ -366,148 +366,6 @@ fn collect_module_var_binding_names(ast_module: &ast::Module) -> HashSet<String>
     names.into_iter().collect()
 }
 
-/// #5833: names assigned by a **direct top-level** `name = ...`/`name++`
-/// expression statement (module scope, not nested in any block/if/loop/
-/// function). Narrower than the function-binding scan
-/// (`module_assigned_bindings`), which also sees stores from blocks and
-/// nested functions. A top-level class reassigned from a block or a nested
-/// function is not seen here (beyond the closure scan below), so that store
-/// is still dropped.
-fn collect_direct_top_level_reassigned_identifiers(ast_module: &ast::Module) -> HashSet<String> {
-    fn target_name(target: &ast::AssignTarget) -> Option<&str> {
-        match target {
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) => {
-                Some(ident.id.sym.as_ref())
-            }
-            _ => None,
-        }
-    }
-
-    let mut out = HashSet::new();
-    for item in &ast_module.body {
-        let ast::ModuleItem::Stmt(ast::Stmt::Expr(expr_stmt)) = item else {
-            continue;
-        };
-        match expr_stmt.expr.as_ref() {
-            ast::Expr::Assign(assign) => {
-                if let Some(name) = target_name(&assign.left) {
-                    out.insert(name.to_string());
-                }
-            }
-            ast::Expr::Update(update) => {
-                if let ast::Expr::Ident(ident) = update.arg.as_ref() {
-                    out.insert(ident.sym.to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// Class bindings can also be reassigned by a closure created before the class
-/// declaration (`var set = function(){ C = null }; class C {}`). Those reads
-/// and writes need the mutable class-binding bridge just like a direct module
-/// assignment. This deliberately scans only top-level function/arrow
-/// initializers and ignores names shadowed by their parameters or top-level
-/// local declarations; nested class/method bodies have their own class-name
-/// binding and are not part of this outer-binding scan.
-fn collect_top_level_closure_reassigned_identifiers(ast_module: &ast::Module) -> HashSet<String> {
-    fn bind_pat(pat: &ast::Pat, bound: &mut HashSet<String>) {
-        match pat {
-            ast::Pat::Ident(ident) => {
-                bound.insert(ident.id.sym.to_string());
-            }
-            ast::Pat::Assign(assign) => bind_pat(&assign.left, bound),
-            ast::Pat::Rest(rest) => bind_pat(&rest.arg, bound),
-            _ => {}
-        }
-    }
-
-    fn collect_expr(expr: &ast::Expr, bound: &HashSet<String>, out: &mut HashSet<String>) {
-        match expr {
-            ast::Expr::Assign(assign) => {
-                if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) =
-                    &assign.left
-                {
-                    let name = ident.id.sym.to_string();
-                    if !bound.contains(&name) {
-                        out.insert(name);
-                    }
-                }
-                collect_expr(&assign.right, bound, out);
-            }
-            ast::Expr::Paren(paren) => collect_expr(&paren.expr, bound, out),
-            ast::Expr::Seq(seq) => {
-                for expr in &seq.exprs {
-                    collect_expr(expr, bound, out);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn collect_stmts(stmts: &[ast::Stmt], params: &[ast::Pat], out: &mut HashSet<String>) {
-        let mut bound = HashSet::new();
-        for param in params {
-            bind_pat(param, &mut bound);
-        }
-        for stmt in stmts {
-            match stmt {
-                ast::Stmt::Decl(ast::Decl::Var(var)) => {
-                    for decl in &var.decls {
-                        bind_pat(&decl.name, &mut bound);
-                    }
-                }
-                ast::Stmt::Decl(ast::Decl::Fn(function)) => {
-                    bound.insert(function.ident.sym.to_string());
-                }
-                ast::Stmt::Decl(ast::Decl::Class(class)) => {
-                    bound.insert(class.ident.sym.to_string());
-                }
-                _ => {}
-            }
-        }
-        for stmt in stmts {
-            if let ast::Stmt::Expr(statement) = stmt {
-                collect_expr(&statement.expr, &bound, out);
-            }
-        }
-    }
-
-    let mut out = HashSet::new();
-    for item in &ast_module.body {
-        let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Var(var))) = item else {
-            continue;
-        };
-        for decl in &var.decls {
-            let Some(init) = decl.init.as_deref() else {
-                continue;
-            };
-            match init {
-                ast::Expr::Fn(function) => {
-                    if let Some(body) = function.function.body.as_ref() {
-                        let params: Vec<ast::Pat> = function
-                            .function
-                            .params
-                            .iter()
-                            .map(|param| param.pat.clone())
-                            .collect();
-                        collect_stmts(&body.stmts, &params, &mut out);
-                    }
-                }
-                ast::Expr::Arrow(arrow) => {
-                    if let ast::ArrowFunctionBody::FunctionBody(body) = arrow.body.as_ref() {
-                        collect_stmts(&body.stmts, &arrow.params, &mut out);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    out
-}
-
 pub fn lower_module(
     ast_module: &ast::Module,
     name: &str,
@@ -961,17 +819,8 @@ pub fn lower_module_full_with_browser_context(
     // First pass: collect all function declarations (both exported and non-exported)
     // Skip 'declare function' statements (functions with no body) - they are external FFI
     // BUT: also skip overload signatures if an implementation exists
-    let reassigned_function_candidates =
-        super::module_assigned_bindings::collect_module_assigned_names(ast_module);
+    ctx.assigned_bindings = super::module_assigned_bindings::collect_assigned_bindings(ast_module);
     let module_var_binding_names = collect_module_var_binding_names(ast_module);
-    // #5833: a narrower, binding-aware-enough scan stashed on `ctx` so
-    // `stmt.rs`'s top-level `Decl::Class` arm can gate its opt-in local-slot
-    // seeding (see both `reassigned_top_level_identifiers`'s doc comment and
-    // `collect_direct_top_level_reassigned_identifiers`'s).
-    ctx.reassigned_top_level_identifiers =
-        collect_direct_top_level_reassigned_identifiers(ast_module);
-    ctx.reassigned_top_level_identifiers
-        .extend(collect_top_level_closure_reassigned_identifiers(ast_module));
     for item in &ast_module.body {
         // Extract function declaration from both regular statements and export declarations
         let fn_decl = match item {
@@ -1037,7 +886,7 @@ pub fn lower_module_full_with_browser_context(
             // (inner-scope functions shadow outer-scope same-name functions via reverse lookup)
             let func_id = ctx.fresh_func();
             ctx.register_func(func_name.clone(), func_id);
-            if reassigned_function_candidates.contains(&func_name)
+            if ctx.assigned_bindings.module.contains(&func_name)
                 || module_var_binding_names.contains(&func_name)
             {
                 // FunctionDeclaration and `var` of the same name share one
@@ -1419,6 +1268,14 @@ pub fn lower_module_full_with_browser_context(
             // same-named nested class EXPRESSION (minimatch's
             // `defaults()` → `{ Minimatch: class Minimatch extends … }`)
             // doesn't hijack its ClassId in `lower_class_from_ast`.
+            // Earlier closures and the declaration must share one mutable
+            // binding. Export declarations use the class lexical slot.
+            if matches!(item, ast::ModuleItem::Stmt(_))
+                && ctx.assigned_bindings.module.contains(&name)
+                && ctx.lookup_local(&name).is_none()
+            {
+                ctx.define_local(name.clone(), Type::Any);
+            }
             ctx.module_class_decl_names.insert(name.clone());
             if ctx.lookup_class(&name).is_none() {
                 let id = ctx.fresh_class();

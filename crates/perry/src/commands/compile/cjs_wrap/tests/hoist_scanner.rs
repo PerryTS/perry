@@ -57,3 +57,16 @@ module.exports = { RedisClient };
         "the dependent class must remain inside the CommonJS factory"
     );
 }
+
+#[test]
+fn a_rebound_parent_keeps_its_subclasses_after_the_write() {
+    let source = r#"class P {}
+P = class Replacement {};
+class K extends P {}
+class D extends K {}
+module.exports = D;
+"#;
+    let (_, names, rest) = extract_top_level_class_decls(source);
+    assert!(!names.iter().any(|name| name == "K" || name == "D"));
+    assert!(rest.contains("P = class Replacement {};\nclass K extends P {}\nclass D extends K {}"));
+}
