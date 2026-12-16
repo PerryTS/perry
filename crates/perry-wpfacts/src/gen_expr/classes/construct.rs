@@ -59,6 +59,16 @@ impl<'a> Gen<'a> {
                 };
                 self.new_array_elem =
                     class_name == "Array" && args.len() == 1 && never_number(&args[0]);
+                let mi = fx.module as usize;
+                if self
+                    .exports_keys
+                    .get(mi)
+                    .is_some_and(|x| x.literals.contains(&(e as *const Expr as usize)))
+                {
+                    if let Some(&tm) = self.mods[mi].classes.get(class_name) {
+                        self.m.exports_tmpls.insert(tm);
+                    }
+                }
                 let born = self.new_named(fx, class_name, a, vec![]);
                 self.new_array_elem = false;
                 if let Some(x) = x {

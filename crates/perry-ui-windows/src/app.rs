@@ -508,7 +508,7 @@ pub fn app_set_body(app_handle: i64, root_handle: i64) {
 
 /// Run the app event loop (blocks until window closes).
 pub fn app_run(app_handle: i64) {
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
 
     // Native placement/show calls synchronously dispatch messages. Release
     // the app table borrow first so callbacks can read or mutate app state.

@@ -86,7 +86,11 @@ impl Model {
             Cons::OwnProp { .. } => {}
             // Rule PXINV: only a Proxy acts (`proxy_apply`).
             Cons::DeleteIdx { .. } | Cons::Meta { .. } => {}
-            Cons::Load { key, dst, .. } => {
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
+                // R-EXPORTS-KEY: an exports literal's key the read is tied to
+                // is present while `exports_sure` holds (`load_from`).
+                let saved = self.exports_load;
+                self.exports_load = matches!(c, Cons::ExportsLoad { .. }).then_some((key, dst));
                 // The token loop (⊤ first) runs before the primitive load, so a ⊤
                 // receiver's read keeps the receiver's own root cause instead of being
                 // booked to the String/Number/Boolean.prototype chain it also reads.
@@ -96,11 +100,13 @@ impl Model {
                     // replay's one per token, so the bound is checked per
                     // receiver (WBOUND).
                     if self.past_work_bound() {
+                        self.exports_load = saved;
                         return;
                     }
                     self.prov_tok(pv, t);
                     self.load_from(t, t, key, dst);
                 }
+                self.exports_load = saved;
                 if prim != 0 {
                     self.with_b(|m| builtins::prim_load(m, prim, key, dst));
                 }

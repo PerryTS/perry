@@ -413,3 +413,22 @@ fn interrupted_solve_exports_incomplete_body_reach() {
         );
     }
 }
+
+#[test]
+fn descriptor_births_receive_the_prototypes_getters() {
+    let pf = facts(
+        r#"
+const G: any = globalThis as any;
+function kind(d: any) { return d.get ? d.get.name : "-"; }
+function dump(name: string) {
+  const P = G[name].prototype;
+  for (const k of Reflect.ownKeys(P)) console.log(kind(Object.getOwnPropertyDescriptor(P, k)!));
+}
+for (const n of ["Blob"]) dump(n);
+"#,
+    );
+    for site in sites(&pf, "name") {
+        assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
+        assert!(!site.receiver_values.is_empty(), "{site:?}");
+    }
+}

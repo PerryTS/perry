@@ -172,7 +172,9 @@ pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
             continue;
         };
         for c in n.cons.iter() {
-            if let model::Cons::Load { dst: read, .. } = *c {
+            if let model::Cons::Load { dst: read, .. }
+            | model::Cons::ExportsLoad { dst: read, .. } = *c
+            {
                 for rc in m.nodes[read as usize].cons.iter() {
                     if let model::Cons::Guard { from, dst, .. } = *rc {
                         if from == i as model::NodeId {

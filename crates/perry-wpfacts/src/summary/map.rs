@@ -35,6 +35,11 @@ pub fn map_cons(
             dst: n(dst),
             region: n(region),
         },
+        ExportsLoad { key, dst, region } => ExportsLoad {
+            key,
+            dst: n(dst),
+            region: n(region),
+        },
         ProtoKey { key, dst } => ProtoKey { key, dst: n(dst) },
         OwnValues { dst, region } => OwnValues {
             dst: n(dst),
@@ -867,6 +872,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
         Identity { .. }
             | HasProp { .. }
             | Load { .. }
+            | ExportsLoad { .. }
             | ProtoKey { .. }
             | OwnValues { .. }
             | OwnKeys { .. }
@@ -998,6 +1004,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
     use Cons::*;
     match *c {
         Load { dst, .. }
+        | ExportsLoad { dst, .. }
         | ProtoKey { dst, .. }
         | OwnValues { dst, .. }
         | OwnKeys { dst }

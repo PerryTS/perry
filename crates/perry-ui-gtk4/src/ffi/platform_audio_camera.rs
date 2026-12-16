@@ -1,6 +1,6 @@
 // FFI: Platform detection wrappers (__wrapper_perry_*), audio capture,
-// camera stubs, cross-platform toast + reactive setText.
-use crate::{app, audio, widgets};
+// camera stubs.
+use crate::audio;
 
 // =============================================================================
 // Platform Detection — __wrapper_perry_* required by Perry codegen
@@ -127,12 +127,4 @@ pub extern "C" fn perry_ui_camera_register_frame_callback(handle: i64, callback:
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_unregister_frame_callback(handle: i64) {
     crate::camera::unregister_frame_callback(handle)
-}
-
-/// Show a brief slide-down toast banner on the main window.
-/// msg_ptr is a raw StringHeader pointer (NaN-boxed string, unboxed to i64 by codegen).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_show_toast(msg_ptr: i64) {
-    let msg = unsafe { app::str_from_header(msg_ptr as *const u8) };
-    widgets::toast::show_toast(&msg);
 }

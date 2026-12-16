@@ -30,6 +30,7 @@ pub mod state;
 pub mod storage;
 pub mod styling_matrix;
 pub mod test_mode;
+pub mod toast;
 pub mod tooltip;
 pub mod tree;
 pub mod unsupported;
