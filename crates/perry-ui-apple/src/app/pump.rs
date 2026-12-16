@@ -14,4 +14,14 @@ pub(super) fn start() {
         #[cfg(target_os = "ios")]
         super::root_health::check();
     });
+    // The Swift host of visionOS takes the screenshot of its own container and exits.
+    #[cfg(not(target_os = "visionos"))]
+    if let Some(delay) = perry_ui::test_mode::exit_delay() {
+        every(delay.as_secs_f64(), || {
+            perry_ui::test_mode::save_screenshot(
+                crate::uikit::screenshot::perry_ui_screenshot_capture,
+            );
+            perry_ui::test_mode::exit();
+        });
+    }
 }
