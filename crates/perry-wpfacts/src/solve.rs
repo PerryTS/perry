@@ -1596,6 +1596,7 @@ impl Model {
                 | Cons::IntegerEqual { .. }
                 | Cons::ProxyArmTarget { .. }
                 | Cons::Load { .. }
+                | Cons::ExportsLoad { .. }
                 | Cons::MCall { .. }
         ) {
             return None;

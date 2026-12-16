@@ -3099,7 +3099,7 @@ pub struct Model {
     /// Reads of a key a fact unit surely holds (they read no `undefined`),
     /// by template: when the key stops being sure (a spread source that
     /// lacks it, a `delete`), each gets `undefined` after all.
-    pub present_reads: FxHashMap<TmplId, Vec<(Atom, NodeId)>>,
+    pub present_reads: FxHashMap<TmplId, Vec<(Atom, NodeId, bool)>>,
     /// Rule 3: reads that took no `undefined` because the key's holder is
     /// a prototype the program fills before any receiver exists
     /// (`proto_first_holds`); checked again whenever the worklist empties.
@@ -3120,6 +3120,17 @@ pub struct Model {
     /// Gen: (class, key) of each rule 3 store statement.
     pub proto_first_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub present_seen: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
+    /// Rule R-EXPORTS-KEY: the exports literal templates of the bundler
+    /// CommonJS wrapper helpers (`gen/exports_key.rs`).
+    pub exports_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// The `Cons::ExportsLoad` being applied: its key and destination.
+    pub exports_load: Option<(Key, NodeId)>,
+    /// Exports literals reached by a define, freeze, seal or preventExtensions
+    /// (a later store may create no key).
+    pub exports_blocked: crate::pts::FxHashSet<TmplId>,
+    /// A freeze, seal or preventExtensions of a value ⊤ denotes (an escaped
+    /// object may be one).
+    pub top_frozen: bool,
     /// Rule CHAN sabotage: channel reads routed through ordinary property lookup.
     pub ordinary_channel_reads: crate::pts::FxHashSet<NodeId>,
     /// The `Cons::Defined` node a present read's chain flows through, by

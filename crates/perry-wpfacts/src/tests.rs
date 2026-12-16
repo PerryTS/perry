@@ -167,6 +167,7 @@ mod escaped_contract_result;
 mod escaped_fn_own_return;
 mod escaped_method_this;
 mod export_star;
+mod exports_key;
 mod family_reach;
 pub(crate) mod family_summary;
 mod fetch_headers;

@@ -12,6 +12,7 @@ mod compare;
 mod define_keys;
 mod export;
 pub(crate) use export::UNDESCRIBED;
+mod exports_key;
 mod for_in;
 mod glue;
 pub(crate) mod in_bounds;
@@ -582,6 +583,11 @@ pub struct Gen<'a> {
     /// `Model::once_fns`, every at-most-once body (rule ONCE) to
     /// `FuncInfo::at_most_once`.
     pub(crate) once_ids: Vec<FxHashMap<u32, once::Once>>,
+    /// Rule R-EXPORTS-KEY: per module, the reads tied to one `require_x()`
+    /// (`exports_key::module_exports`), emitted as `Cons::ExportsLoad`.
+    pub(crate) exports_keys: Vec<exports_key::ModuleExports>,
+    /// Sabotage `exportskey-guard`: R-EXPORTS-KEY skips its cycle guard (G).
+    pub exportskey_sabotage: bool,
     /// RPG1b: the walk is at a statement of a function body (`order_ok`),
     /// inside that many loops of it (`StoreSite::in_loop`).
     pub order_ok: bool,
@@ -1068,6 +1074,8 @@ impl<'a> Gen<'a> {
             roots: Vec::new(),
             init_fn_of: FxHashMap::default(),
             once_ids: Vec::new(),
+            exports_keys: Vec::new(),
+            exportskey_sabotage: false,
             order_ok: false,
             loop_depth: 0,
             at_most_once_pos: false,
