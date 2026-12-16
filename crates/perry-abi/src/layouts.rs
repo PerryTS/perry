@@ -577,7 +577,7 @@ pub const SEED_KEYS_PLAIN: u32 = 1;
 
 /// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
 /// from the row (its facts key and colour masks), not interned at birth. Set
-/// for a plain literal seed (default prototype, no ConstFn body, no private
+/// for a plain literal seed (default prototype, optional ConstFn bodies, no private
 /// key, brand or attribute) with [`SEED_KEYS_PLAIN`], or with
 /// [`SEED_RECORD_INDEX_KEYS`].
 pub const SEED_RECORD_IMAGED: u32 = 2;
@@ -762,7 +762,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 8;
+pub const STATIC_BAND_ABI: u64 = 9;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
