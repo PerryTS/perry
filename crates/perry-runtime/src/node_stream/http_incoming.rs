@@ -10,7 +10,7 @@
 //! replacement (on the prototype, on a subclass or on the instance) is the
 //! one that runs.
 use super::*;
-use crate::object::runtime_layouts::{incoming_slot as s, readable_slot};
+use crate::object::runtime_layouts::{emitter_slot, incoming_slot as s, readable_slot};
 use crate::object::ObjectHeader;
 
 /// `receiver` as a request born on the IncomingMessage layout's keys whose
@@ -381,6 +381,25 @@ fn abort(receiver: f64) {
     call(this.get_nanbox_f64(), b"emit", &[event.get_nanbox_f64()]);
 }
 
+/// Apply the part of `_dump` before `resume` when no lookup can call JS.
+///
+/// # Safety
+/// `obj` is a live, pristine IncomingMessage.
+unsafe fn prepare_unlistened_dump(obj: *mut ObjectHeader) -> bool {
+    let mode = slot(obj, emitter_slot::SHAPE_MODE).to_bits();
+    let flags = (*crate::gc::header_from_trusted_user_ptr(obj.cast()))._reserved;
+    if flags & crate::gc::OBJ_FLAG_FROZEN != 0
+        || slot(obj, s::DUMPED).to_bits() != TAG_FALSE
+        || !matches!(mode, TAG_TRUE | TAG_FALSE)
+        || !event_emitter::data_removal_only_clears_shape_mode(slot(obj, emitter_slot::EVENTS))
+    {
+        return false;
+    }
+    set_slot(obj, s::DUMPED, flag(true));
+    set_slot(obj, emitter_slot::SHAPE_MODE, flag(false));
+    true
+}
+
 /// node's `resOnFinish` check, `_dump()` unless a reader consumes the body,
 /// a `resume()` is scheduled, or the request is destroyed.
 pub(crate) fn dump_unread(receiver: f64) {
@@ -395,15 +414,23 @@ pub(crate) fn dump_unread(receiver: f64) {
         if truthy(consuming) || stream_destroyed(r()) {
             return;
         }
+        if state_view::is_view_of(state, r()) {
+            if has_truthy_hidden(r(), Slot::ReadableResumeScheduled) {
+                return;
+            }
+            // SAFETY: Only private record reads and the view check separate
+            // us from the pristine proof. Resume itself can run hooks.
+            if stream_hidden_ended(r()) && unsafe { prepare_unlistened_dump(obj) } {
+                resume_readable_stream(r());
+            } else {
+                dump(r());
+            }
+            return;
+        }
         let state = scope.root_nanbox_f64(state);
-        // The request's own state view answers from the request's record.
-        let scheduled = if state_view::is_view_of(state.get_nanbox_f64(), r()) {
-            has_truthy_hidden(r(), Slot::ReadableResumeScheduled)
-        } else {
-            JSValue::from_bits(state.get_nanbox_u64()).is_pointer()
-                && truthy(get(state.get_nanbox_f64(), b"resumeScheduled"))
-        };
-        if scheduled {
+        if JSValue::from_bits(state.get_nanbox_u64()).is_pointer()
+            && truthy(get(state.get_nanbox_f64(), b"resumeScheduled"))
+        {
             return;
         }
         if pristine(r()).is_some() {
