@@ -65,6 +65,9 @@ pub const FUNCTION_RECORD_BYTES: usize = if cfg!(target_vendor = "apple") { 8 } 
 pub struct FunctionMetadataIdentity {
     pub owner: *const FunctionMetadataOwner,
     pub ordinal: u32,
+    /// Fingerprint of the linked info symbol for the shape facts bucket.
+    /// Uses LP64 tail padding. Exact equality still compares info pointers.
+    pub shape_key: u32,
 }
 unsafe impl Sync for FunctionMetadataIdentity {}
 
@@ -114,7 +117,11 @@ impl NativeFunctionInfo {
     pub const fn new(info: JsFunctionInfo, owner: &'static FunctionMetadataOwner) -> Self {
         Self {
             info: info.with_flags(FN_HAS_METADATA),
-            identity: FunctionMetadataIdentity { owner, ordinal: 0 },
+            identity: FunctionMetadataIdentity {
+                owner,
+                ordinal: 0,
+                shape_key: 0,
+            },
         }
     }
 }
@@ -164,6 +171,7 @@ mod tests {
                                 FunctionMetadataIdentity {
                                     owner: &OWNER,
                                     ordinal: 0,
+                                    shape_key: 0,
                                 },
                             );
                             let identity = (&*base.cast::<JsFunctionInfo>())
@@ -194,6 +202,10 @@ mod tests {
         assert_eq!(
             core::mem::offset_of!(NativeFunctionInfo, identity),
             core::mem::size_of::<JsFunctionInfo>()
+        );
+        assert_eq!(
+            core::mem::offset_of!(FunctionMetadataIdentity, shape_key),
+            core::mem::size_of::<usize>() + 4
         );
         static OWNER: FunctionMetadataOwner = FunctionMetadataOwner::native();
         let mut native = NativeFunctionInfo::new(
@@ -253,7 +265,11 @@ impl<const N: usize> NamedNativeFunctionInfo<N> {
         Self {
             info: info.with_flags(FN_HAS_METADATA | FN_HAS_NAME),
             name: [core::mem::offset_of!(Self, bytes) as u32, N as u32],
-            identity: FunctionMetadataIdentity { owner, ordinal: 0 },
+            identity: FunctionMetadataIdentity {
+                owner,
+                ordinal: 0,
+                shape_key: 0,
+            },
             bytes,
         }
     }

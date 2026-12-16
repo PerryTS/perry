@@ -888,9 +888,7 @@ extern "C" fn constfn_fixture_body(
 }
 
 /// R-STATIC-BAND S2: the `{value, done}` seed with a ConstFn body at slot 1
-/// (rep lane 1 SPECIAL) born from its image row: the row carries no facts key
-/// (the runtime folds the body's metadata identity), and birth indexes the
-/// record itself. Answers the verifier's difference (`None`: the born record
+/// (rep lane 1 SPECIAL). Answers the verifier's difference (`None`: the born record
 /// is the record `final_layout_constfn` publishes, same body list, indexed,
 /// in its family) and whether the static ConstFn intern of the same facts
 /// answers the born word without minting.
@@ -937,7 +935,20 @@ fn born_constfn_seed_record(
     let entry = PerrySeedImageEntryV2 {
         node: 1,
         flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
-        facts: 0,
+        facts: perry_abi::facts::facts_finish(perry_abi::facts::facts_fold_constfn(
+            perry_abi::facts::facts_fold_scalars(
+                perry_abi::facts::list_identity(2, 0),
+                2,
+                2,
+                0,
+                perry_abi::ShapeObjectKind::Ordinary.code(),
+                0,
+                perry_abi::facts::PROTO_ID_DEFAULT,
+                0,
+                row.rep,
+            ),
+            [(1, 0)].into_iter(),
+        )),
         colour_mask: [0; 2],
         colour_store_mask: [0; 2],
     };
@@ -954,7 +965,11 @@ fn born_constfn_seed_record(
             1
         );
         assert_eq!(born[0], 1);
-        shapes::born_constfn_record_differs(&row, word, &infos)
+        assert_eq!(
+            shapes::born_constfn_record_differs(&row, word, &infos, entry.facts ^ 1),
+            Some("ConstFn link-time facts key")
+        );
+        shapes::born_constfn_record_differs(&row, word, &infos, entry.facts)
     };
     let differs = match sabotage {
         Some(which) => shapes::with_seed_record_sabotage(which, birth),
@@ -1599,6 +1614,7 @@ fn born_unbanded_row(sabotage: Option<shapes::SeedRecordSabotage>) -> (u32, bool
 
 #[test]
 fn an_unbanded_row_is_born_after_the_band_rows_as_the_computed_record() {
+
     let (banded, unbanded, derived, differs) = born_unbanded_row(None);
     assert_eq!(banded, 0, "birth_seed_records leaves an unbanded row");
     assert!(unbanded, "birth_unbanded_row bears it");
@@ -1614,4 +1630,3 @@ fn sabotaged_unbanded_birth_without_the_facts_index_differs() {
     assert!(unbanded);
     assert_eq!(differs, Some("exact-facts index"), "the twin must go red");
 }
-

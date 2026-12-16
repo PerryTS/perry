@@ -544,13 +544,7 @@ unsafe fn verify_unbanded_link(seed: &PerryStaticSeedV1, imaged: crate::object::
 
 /// R-STATIC-BAND S2: birth the record of every imaged ConstFn row, after the
 /// plain rows (the order `install_seed` published them in, so every family
-/// and bucket keeps its order). The row carries the colour masks; the record
-/// is the PLAIN template with the seed's body list as its special facts
-/// (`with_special_facts`: the SPECIAL lanes, the extension holding the
-/// bodies). Its facts key folds the bodies' metadata identities, which only
-/// the runtime knows (registration order), so birth folds it here and
-/// indexes the record (the band holds no bucket or family word of a ConstFn
-/// row, adopted or not). A row `final_layout_constfn` would refuse, or one
+/// and bucket keeps its order). A row `final_layout_constfn` would refuse, or one
 /// birth cannot take, is left to `install_seed`, which publishes it as
 /// before. Returns the number born.
 ///
@@ -587,7 +581,6 @@ unsafe fn birth_constfn_rows(
                 || seed.request.is_null()
                 || entry.flags & SEED_KEYS_PLAIN == 0
                 || entry.node == SEED_IMAGE_NO_NODE
-                || entry.facts != 0
             {
                 ck::broken_seed_image("an imaged ConstFn record is not a plain list seed");
             }
@@ -666,7 +659,11 @@ unsafe fn birth_constfn_rows(
         if let Some(what) = constfn_record_differs(&record, &infos) {
             panic!("the ConstFn row differs from the derived one: {what}");
         }
-        let facts = record.facts_key_with_keys(list);
+        let facts = if adopted {
+            entry.facts
+        } else {
+            record.facts_key_with_keys(list)
+        };
         if adopted {
             if verify {
                 crate::object::layout_probe::verify_row_colours(&record);
@@ -696,7 +693,7 @@ unsafe fn birth_constfn_rows(
             inner.family_append_fresh(node, list, word);
         }
         if verify {
-            if let Some(what) = born_constfn_record_differs(seed, word, &infos) {
+            if let Some(what) = born_constfn_record_differs(seed, word, &infos, entry.facts) {
                 eprintln!(
                     "Perry internal error: a born ConstFn seed record differs from the computed one: {what} (word {:#x})",
                     word.0
@@ -758,6 +755,7 @@ pub(crate) unsafe fn born_constfn_record_differs(
     seed: &PerryStaticSeedV1,
     word: LayoutWord,
     infos: &[shapes_store::ConstFnSlotInfo],
+    image_key: u64,
 ) -> Option<&'static str> {
     let Some(born) = ShapeSlab::agent_record_for_word_present(word) else {
         return Some("no record under the word");
@@ -770,6 +768,9 @@ pub(crate) unsafe fn born_constfn_record_differs(
         return Some(what);
     }
     let facts = born.facts_key_with_keys(born.keys);
+    if facts != image_key {
+        return Some("ConstFn link-time facts key");
+    }
     let table = &crate::state::state().shapes;
     let inner = table.inner.borrow();
     if !inner

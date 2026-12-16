@@ -1394,23 +1394,18 @@ pub(super) fn facts_key_proto_with_special(
     perry_abi::facts::facts_finish(h)
 }
 
-/// The ConstFn half of [`facts_key_proto_with_special`], out of line: a body
-/// folds as its metadata identity (the owner's registration index and the
-/// entry ordinal, JST4), not as the address of its info record.
 #[cold]
 #[inline(never)]
-fn fold_constfn_infos(mut h: u64, infos: &[ConstFnSlotInfo]) -> u64 {
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let fold = |acc: u64, word: u64| (acc ^ word).wrapping_mul(FNV_PRIME);
-    h = fold(h, 0x7_4346_4e);
-    for entry in infos {
-        h = fold(h, u64::from(entry.slot));
-        h = fold(
-            h,
-            crate::builtins::fn_metadata_owner::info_identity_word(entry.info),
-        );
-    }
-    h
+fn fold_constfn_infos(h: u64, infos: &[ConstFnSlotInfo]) -> u64 {
+    perry_abi::facts::facts_fold_constfn(
+        h,
+        infos.iter().map(|entry| {
+            (
+                entry.slot,
+                crate::builtins::fn_metadata_owner::info_identity_word(entry.info),
+            )
+        }),
+    )
 }
 
 /// The brand half of [`facts_key_proto_with_special`], out of line: almost
