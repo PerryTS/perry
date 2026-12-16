@@ -396,7 +396,7 @@ pub fn app_run(_app_handle: i64) {
     // pressure (WARN → minor, CRITICAL → full collect). See memory_pressure.rs.
     crate::memory_pressure::install();
 
-    crate::state::install_runtime_hooks(widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(widgets::toast::show);
 
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
 

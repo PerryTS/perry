@@ -44,7 +44,7 @@ pub fn app_run(_app_handle: i64) {
     // instead of parking on live timers — otherwise perry_main_init never
     // returns and SwiftUI never renders (the shell drives timer ticks).
     unsafe { js_set_event_loop_host_driven(1) };
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
     install_test_mode_exit_timer();
 }
 

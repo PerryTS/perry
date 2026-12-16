@@ -156,7 +156,7 @@ pub fn app_run(app_handle: i64) {
         return;
     };
     crate::widgets::set_root(state.root);
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
 
     invoke_app_callback(&ON_ACTIVATE);
 

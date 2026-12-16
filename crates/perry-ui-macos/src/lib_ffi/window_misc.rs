@@ -72,7 +72,3 @@ pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
 // preview-layer plumbing isn't wired through perry-ui-macos yet — these
 // no-ops let cross-platform user code link cleanly today and can be
 // replaced incrementally.
-
-/// `showToast` compiles to the runtime's `perry_arkts_show_toast`, not to this.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}

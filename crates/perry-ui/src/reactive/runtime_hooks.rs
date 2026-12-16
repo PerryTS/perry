@@ -4,11 +4,11 @@ use std::sync::OnceLock;
 
 use super::{register_ops, text_ids, NativeOps};
 
-/// Shows the UTF-8 message of `len` bytes at `msg`.
-pub type ShowToast = extern "C" fn(msg: *const u8, len: usize);
+/// Shows a message.
+pub type ShowToast = fn(message: String);
 
 unsafe extern "C" {
-    fn js_register_show_toast_handler(f: ShowToast);
+    fn js_register_show_toast_handler(f: extern "C" fn(*const u8, usize));
     fn js_register_set_text_handler(f: extern "C" fn(*const u8, usize, *const u8, usize));
     fn js_register_text_id_handler(f: extern "C" fn(i64, *const u8, usize));
     fn js_register_widget_hidden_handler(f: extern "C" fn(i64, i32));
@@ -18,13 +18,17 @@ unsafe extern "C" {
     );
 }
 
-static INSTALLED: OnceLock<&'static NativeOps> = OnceLock::new();
+static INSTALLED: OnceLock<(&'static NativeOps, ShowToast)> = OnceLock::new();
+
+fn installed() -> (&'static NativeOps, ShowToast) {
+    *INSTALLED
+        .get()
+        .expect("the runtime calls these only once installed")
+}
 
 /// The runtime may call from a thread that has not entered the backend yet.
 fn ready() -> &'static NativeOps {
-    let ops = INSTALLED
-        .get()
-        .expect("the runtime calls these only once installed");
+    let (ops, _) = installed();
     register_ops(ops);
     ops
 }
@@ -32,9 +36,9 @@ fn ready() -> &'static NativeOps {
 /// An app calls this before its run loop starts. The runtime then replays what the program
 /// did while it built its widgets, so ids are registered before the texts that use them.
 pub fn install_runtime_hooks(ops: &'static NativeOps, show_toast: ShowToast) {
-    INSTALLED.get_or_init(|| ops);
+    INSTALLED.get_or_init(|| (ops, show_toast));
     unsafe {
-        js_register_show_toast_handler(show_toast);
+        js_register_show_toast_handler(show);
         js_register_text_id_handler(register_text_id);
         js_register_set_text_handler(set_text);
         js_register_widget_hidden_handler(set_hidden);
@@ -49,6 +53,11 @@ unsafe fn text(ptr: *const u8, len: usize) -> String {
         return String::new();
     }
     String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned()
+}
+
+extern "C" fn show(message: *const u8, len: usize) {
+    let (_, show_toast) = installed();
+    show_toast(unsafe { text(message, len) });
 }
 
 extern "C" fn register_text_id(handle: i64, id: *const u8, id_len: usize) {

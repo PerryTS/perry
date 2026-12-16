@@ -10,5 +10,5 @@ pub fn register() {
         value: widgets::read_value,
         frames: widgets::frames,
     }));
-    crate::state::install_runtime_hooks(widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(widgets::toast::show);
 }

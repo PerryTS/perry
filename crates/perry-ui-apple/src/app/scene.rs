@@ -99,6 +99,7 @@ pub unsafe fn connect_scene(scene: *mut AnyObject) {
     keyboard_avoidance::register_observers();
     pump::start();
     test_exit::install_timer();
+    perry_ui::toast::resume();
 }
 
 /// Register the PerrySceneDelegate class dynamically at runtime.

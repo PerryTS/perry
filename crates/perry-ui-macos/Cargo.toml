@@ -199,6 +199,11 @@ path = "tests/native_lazy_list.rs"
 harness = false
 
 [[test]]
+name = "native_toast"
+path = "tests/native_toast.rs"
+harness = false
+
+[[test]]
 name = "native_rich_tooltip"
 path = "tests/native_rich_tooltip.rs"
 harness = false

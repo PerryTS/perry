@@ -21,7 +21,6 @@ pub mod share;
 // sub-modules for file-size hygiene (originally inline here, ~2,900 LOC).
 mod ffi;
 
-pub use ffi::comms::*;
 pub use ffi::dialogs_lifecycle::*;
 pub use ffi::notifications::*;
 pub use ffi::system::*;
