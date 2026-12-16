@@ -143,15 +143,13 @@ pub(crate) fn define_all(
 
 /// FromPropertyDescriptor returns the own data value or the accessor
 /// functions. A singular query observes its evaluated key as it grows.
-pub(crate) fn own_descriptor(m: &mut Model, o: NodeId, key: NodeId, vals: NodeId, t: Tok) {
-    let fields = ["value", "get", "set"].map(|name| {
+pub(crate) fn own_descriptor(m: &mut Model, o: NodeId, key: NodeId, fields: [NodeId; 3], t: Tok) {
+    for (name, writer) in ["value", "get", "set"].into_iter().zip(fields) {
         let a = m.atom(name);
         let f = m.field(t, a);
         m.add_prim(f, prim::UNDEF);
-        f
-    });
-    m.edge(vals, fields[0]);
-    let fields = [vals, fields[1], fields[2]];
+        m.edge(writer, f);
+    }
     if key == NO_NODE {
         m.cons(o, Cons::OwnDescriptor { key: None, fields });
     } else {
@@ -473,8 +471,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 },
             );
             let t = site_tmpl(m, call, "descriptor");
-            let vals = node(m, call, "b-load");
-            own_descriptor(m, o, k, vals, t);
+            let writers = std::array::from_fn(|_| node(m, call, "b-load"));
+            own_descriptor(m, o, k, writers, t);
             ret_tok(m, call, t);
             // 20.1.2.8 step 4: an absent property gives `undefined`.
             ret_prim(m, call, prim::UNDEF);
@@ -484,8 +482,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 return true;
             };
             let td = site_tmpl(m, call, "descriptor");
-            let vals = node(m, call, "b-load");
-            own_descriptor(m, o, NO_NODE, vals, td);
+            let writers = std::array::from_fn(|_| node(m, call, "b-load"));
+            own_descriptor(m, o, NO_NODE, writers, td);
             let t = site_tmpl(m, call, "descriptors");
             let fa = m.field_any(t);
             m.add_tok(fa, td);
