@@ -29,12 +29,6 @@ unsafe extern "C" {
     fn nw_path_monitor_start(monitor: *mut c_void);
     fn nw_path_get_status(path: *mut c_void) -> i32;
     fn nw_path_uses_interface_type(path: *mut c_void, kind: i32) -> bool;
-
-    static _dispatch_main_q: u8;
-}
-
-fn dispatch_main_queue() -> *mut c_void {
-    unsafe { &_dispatch_main_q as *const u8 as *mut c_void }
 }
 
 // nw_path_status_t — Network framework header.
@@ -136,7 +130,7 @@ fn ensure_monitor_started() {
                 }
             });
             nw_path_monitor_set_update_handler(monitor, &*block);
-            nw_path_monitor_set_queue(monitor, dispatch_main_queue());
+            nw_path_monitor_set_queue(monitor, crate::queue::main());
             nw_path_monitor_start(monitor);
             MONITOR_BLOCK.with(|b| *b.borrow_mut() = Some(block));
             *m.borrow_mut() = Some(monitor);

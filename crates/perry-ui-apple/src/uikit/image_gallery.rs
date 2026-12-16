@@ -19,13 +19,6 @@ use std::collections::HashMap;
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-    fn dispatch_get_global_queue(identifier: i64, flags: u64) -> *const std::ffi::c_void;
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -172,7 +165,10 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
 
         if !url.is_empty() {
             if url.starts_with("http://") || url.starts_with("https://") {
-                load_remote(&url, iv);
+                // A page can fill the screen of an iPad, so it keeps every pixel.
+                if let Some(view) = Retained::retain(iv) {
+                    super::remote_image::load(&url, view, f64::INFINITY);
+                }
             } else {
                 let img_cls = objc2::runtime::AnyClass::get(c"UIImage").unwrap();
                 let ns_path = NSString::from_str(&url);
@@ -219,76 +215,5 @@ pub fn set_index(handle: i64, index: i64) {
                 state.current_index = index;
             }
         });
-    }
-}
-
-fn load_remote(url: &str, image_view: *mut AnyObject) {
-    let url_str = url.to_string();
-    struct Pkg {
-        url: String,
-        view: *mut AnyObject,
-    }
-    // Retain the view so it survives the async hop; release on completion.
-    unsafe {
-        let _: *mut AnyObject = msg_send![image_view, retain];
-    }
-    let pkg = Box::into_raw(Box::new(Pkg {
-        url: url_str,
-        view: image_view,
-    }));
-
-    unsafe extern "C" fn worker(ctx: *mut std::ffi::c_void) {
-        let _ = std::panic::catch_unwind(|| {
-            let pkg = Box::from_raw(ctx as *mut Pkg);
-            unsafe {
-                let url_cls = objc2::runtime::AnyClass::get(c"NSURL").unwrap();
-                let ns = NSString::from_str(&pkg.url);
-                let nsurl: *mut AnyObject = msg_send![url_cls, URLWithString: &*ns];
-                if nsurl.is_null() {
-                    let _: () = msg_send![pkg.view, release];
-                    return;
-                }
-                let data_cls = objc2::runtime::AnyClass::get(c"NSData").unwrap();
-                let data: *mut AnyObject = msg_send![data_cls, dataWithContentsOfURL: nsurl];
-                if data.is_null() {
-                    let _: () = msg_send![pkg.view, release];
-                    return;
-                }
-                let _: *mut AnyObject = msg_send![data, retain];
-                struct Apply {
-                    data: *mut AnyObject,
-                    view: *mut AnyObject,
-                }
-                let apply = Box::into_raw(Box::new(Apply {
-                    data,
-                    view: pkg.view,
-                }));
-                unsafe extern "C" fn finish(ctx: *mut std::ffi::c_void) {
-                    let _ = std::panic::catch_unwind(|| {
-                        let p = Box::from_raw(ctx as *mut Apply);
-                        unsafe {
-                            let img_cls = objc2::runtime::AnyClass::get(c"UIImage").unwrap();
-                            let img: *mut AnyObject = msg_send![img_cls, alloc];
-                            let img: *mut AnyObject = msg_send![img, initWithData: p.data];
-                            if !img.is_null() {
-                                let _: () = msg_send![p.view, setImage: img];
-                            }
-                            let _: () = msg_send![p.data, release];
-                            let _: () = msg_send![p.view, release];
-                        }
-                    });
-                }
-                dispatch_async_f(
-                    &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                    apply as *mut std::ffi::c_void,
-                    finish,
-                );
-            }
-        });
-    }
-
-    unsafe {
-        let q = dispatch_get_global_queue(0, 0);
-        dispatch_async_f(q, pkg as *mut std::ffi::c_void, worker);
     }
 }

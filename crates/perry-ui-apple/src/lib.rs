@@ -25,6 +25,7 @@ mod gc;
 pub mod input;
 pub mod log;
 pub mod media;
+pub mod queue;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod state;
 pub mod system;

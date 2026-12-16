@@ -271,13 +271,10 @@ fn recompute_index(handle: i64) {
 
 /// Load a remote image on the shared worker pool and set it on the main thread.
 fn load_remote(url: &str, image_view: Retained<AnyObject>) {
-    struct View(Retained<AnyObject>);
-    // Only dereferenced on the main thread, where it was created.
-    unsafe impl Send for View {}
-    let view = View(image_view);
+    // Only the main thread, where it was created, uses it.
+    let view = unsafe { perry_ui_apple::queue::Carried::new(image_view) };
     super::image::fetch::load(url.to_string(), move |img| unsafe {
-        let view = view;
-        let _: () = msg_send![&*view.0, setImage: img];
+        let _: () = msg_send![&*view.open(), setImage: img];
     });
 }
 

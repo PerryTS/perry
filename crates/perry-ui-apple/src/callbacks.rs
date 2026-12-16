@@ -3,13 +3,13 @@
 
 pub mod action;
 
-#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
-use std::ffi::c_void;
 use std::panic::AssertUnwindSafe;
 
 use perry_ui::callback::Callback;
 
 use crate::crash_log::catch_callback_panic;
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+use crate::queue::{later_on_main, Carried};
 
 /// A [`Callback`] whose calls are named in the crash log.
 #[derive(Clone)]
@@ -39,27 +39,6 @@ impl HeldCallback {
 /// another callback before that turn.
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub(crate) fn call_later(label: &'static str, callback: HeldCallback, arg: Option<f64>) {
-    unsafe extern "C" {
-        static _dispatch_main_q: c_void;
-        fn dispatch_async_f(
-            queue: *const c_void,
-            context: *mut c_void,
-            work: unsafe extern "C" fn(*mut c_void),
-        );
-    }
-    type Queued = (&'static str, HeldCallback, Option<f64>);
-
-    unsafe extern "C" fn deliver(queued: *mut c_void) {
-        let (label, callback, arg) = *unsafe { Box::from_raw(queued as *mut Queued) };
-        callback.call(label, arg);
-    }
-
-    let queued: Box<Queued> = Box::new((label, callback, arg));
-    unsafe {
-        dispatch_async_f(
-            &raw const _dispatch_main_q,
-            Box::into_raw(queued) as *mut c_void,
-            deliver,
-        );
-    }
+    let callback = unsafe { Carried::new(callback) };
+    later_on_main(move || callback.open().call(label, arg));
 }

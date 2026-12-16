@@ -23,7 +23,6 @@ unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
-    static _dispatch_main_q: c_void;
 }
 
 // Core Video / Core Media C API
@@ -404,21 +403,11 @@ pub fn start(_handle: i64) {
             }
         });
 
-        // Start session on a background thread to avoid blocking UI
-        let session_ptr = Retained::as_ptr(&session) as usize;
-        let start_block = block2::RcBlock::new(move || {
-            let session = session_ptr as *mut AnyObject;
-            let _: () = msg_send![session, startRunning];
+        // Starting blocks its thread until the camera runs.
+        let starting = crate::queue::Carried::new(session.clone());
+        crate::queue::in_background(move || {
+            let _: () = msg_send![&*starting.open(), startRunning];
         });
-
-        unsafe extern "C" {
-            fn dispatch_async(queue: *mut c_void, block: *const c_void);
-        }
-        unsafe extern "C" {
-            fn dispatch_get_global_queue(identifier: i64, flags: u64) -> *mut c_void;
-        }
-        let global_queue = dispatch_get_global_queue(0, 0); // QOS_CLASS_DEFAULT
-        dispatch_async(global_queue, &*start_block as *const _ as *const c_void);
 
         // Store session, preview layer, and delegate
         CAPTURE_SESSION.with(|s| {

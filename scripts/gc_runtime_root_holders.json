@@ -1405,12 +1405,6 @@
       "why": "App entries retain native window/application objects and scalar window configuration. Callback roots are kept in dedicated scanned tables."
     },
     {
-      "file": "crates/perry-ui-macos/src/background.rs",
-      "name": "REGISTERED_BLOCKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
-    },
-    {
       "file": "crates/perry-ui-macos/src/pointer.rs",
       "name": "MOVE_DEDUP",
       "verdict": "not_a_gc_pointer",
