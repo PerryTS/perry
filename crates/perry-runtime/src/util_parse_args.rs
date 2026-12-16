@@ -107,7 +107,7 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
         scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_OPTIONS)));
     let specs = specs_from_value(&scope, &options);
 
-    let values = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
+    let values = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto_ordinary(0));
     let positionals = scope.root_raw_mut_ptr(js_array_alloc(0));
     let tokens = return_tokens.then(|| scope.root_raw_mut_ptr(js_array_alloc(0)));
     let tokens = tokens.as_ref();
