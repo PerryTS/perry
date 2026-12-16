@@ -1102,6 +1102,20 @@ impl ShapeRecord {
 
     /// Retire the only live owner. Image storage survives, including all
     /// slices. Only the optional steps were allocated by this agent.
+    ///
+    /// Clearing the learned bits of an image header is sound where freeing a
+    /// heap extension is, by the same two proofs:
+    /// - Retirement (`remove_descriptor_indexed_under`): no receiver carries
+    ///   the shape, and no cache or generated global can stamp it again.
+    ///   A lost `to_any` bit has no reader left.
+    /// - Slab destruction (`ShapeSlab::drop`): the agent's state dies with
+    ///   its thread. Receivers may still exist then, but a header is read
+    ///   only through a record, and the records go with the slab.
+    ///
+    /// A cleared header is not adopted again in this process. Only the agent
+    /// `static_shapes::claim_static_band` admits takes image headers, and its
+    /// `BAND_CLAIMED` is never reset, so a later record of the same seed
+    /// (a second primary, a host restart) has a heap extension.
     pub(super) unsafe fn release_extras(self) {
         if !self.has_boxed_extras() {
             return;

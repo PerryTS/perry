@@ -869,6 +869,34 @@ impl<const GB: u32> ShapeSlab<GB> {
         self.for_each(|_, p| f(unsafe { (*p).layout_word }, p));
     }
 
+    /// Every present record is the only holder of its extension. A heap box
+    /// two records hold is freed twice; an image header two records hold is
+    /// cleared under the survivor by the first retirement
+    /// (`ShapeRecord::release_extras`), and a lost `to_any` bit is a wrong
+    /// ConstFn proof. No allocator sees the second case. `Ok`: the records
+    /// with an extension, and those of them in the program image. `Err`: two
+    /// records of one extension. The scan's list dies with the call.
+    #[cold]
+    #[inline(never)]
+    pub(in super::super) fn extras_owners(&self) -> Result<(u32, u32), [LayoutWord; 2]> {
+        let mut held: Vec<(usize, LayoutWord)> = Vec::new();
+        let mut image = 0;
+        self.for_each(|_, record| {
+            // SAFETY: live slab record, read immediately.
+            let record = unsafe { &*record };
+            if record.has_boxed_extras() {
+                // By the address, so a holder that lost the tag is seen too.
+                held.push((record.extras_ptr() as usize, record.layout_word));
+                image += u32::from(record.extras & IMAGE_EXTRAS != 0);
+            }
+        });
+        held.sort_unstable_by_key(|&(extras, word)| (extras, word.0));
+        match held.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            Some(pair) => Err([pair[0].1, pair[1].1]),
+            None => Ok((held.len() as u32, image)),
+        }
+    }
+
     #[cfg(test)]
     pub(in super::super) fn clear(&mut self) {
         let ids = self.ids();
