@@ -33,8 +33,11 @@ fn value(handle: i64) -> f64 {
 /// a direct `new ServerResponse(req)` or the `this` of
 /// `ServerResponse.call(this, req)` / `super(req)`.
 pub(crate) fn is_response(handle: i64) -> bool {
+    super::response_lean::is_lean(handle) || has_native_response(handle)
+}
+pub(super) fn has_native_response(handle: i64) -> bool {
     (handle as usize) >= perry_ffi::RECEIVER_HANDLE_FLOOR
-        && (super::response_lean::is_lean(handle) || payload::has_attached(value(handle), &VTABLE))
+        && payload::has_attached(value(handle), &VTABLE)
 }
 /// Attach a native state to a response born without one.
 pub(crate) fn attach_state(handle: i64, state: ResponseState) -> bool {

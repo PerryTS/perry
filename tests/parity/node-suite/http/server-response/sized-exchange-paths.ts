@@ -26,6 +26,16 @@ const cases: Record<string, (req: any, res: any, log: (s: string) => void) => vo
     log("ret " + (res.writeHead(200, head) === res) + " " + (res.end(body) === res));
     log(show(res));
   },
+  lookupBeforeArguments(_req, res, log) {
+    const replacement = () => {
+      log("replacement");
+      return res;
+    };
+    const returned = res.writeHead(200, (res.writeHead = replacement, head));
+    log("first " + (returned === res));
+    res.end(body);
+    res.writeHead();
+  },
   events(_req, res, log) {
     for (const e of ["finish", "close"]) res.on(e, () => log(e + " " + show(res)));
     res.writeHead(200, head);
