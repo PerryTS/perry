@@ -232,7 +232,8 @@ widgetAddChild(more, Text("Bring gloves and a raincoat."));
 
 5-tab bottom bar with icon + label + badge per tab. `onSelect(index)`
 fires when the user taps; `bottomNavSetSelected` is the programmatic
-counterpart and does NOT fire `onSelect`.
+counterpart and does NOT fire `onSelect`. The first tab is selected until
+one of the two happens.
 
 ```typescript,no-test
 import {
@@ -250,10 +251,9 @@ bottomNavAddItem(bar, "bell", "Activity");
 bottomNavSetBadge(bar, 2, "5");
 ```
 
-Real on macOS (`NSStackView` + `NSButton` strip with SF Symbol icons),
-iOS (`UITabBar`), Android (custom `LinearLayout` strip with badge
-overlay), and GTK4 (`GtkBox` + Adwaita CSS). Stub on Windows, tvOS,
-visionOS, watchOS.
+iOS, tvOS and visionOS use `UITabBar`; macOS, GTK4, Android and Windows draw
+the bar from plain views. On Windows a tab has no icon, its badge goes after the
+label, and `bottomNavSetTintColor` has no effect. watchOS has no bar.
 
 ### ImageGallery
 

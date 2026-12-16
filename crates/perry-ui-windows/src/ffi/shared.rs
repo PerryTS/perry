@@ -6,6 +6,7 @@ perry_ui::export_app_lifecycle!(crate::app);
 perry_ui::export_attributed_text!(crate::widgets);
 perry_ui::export_audio!(crate::audio);
 perry_ui::export_bloomview!(crate::widgets::bloomview);
+perry_ui::export_bottom_nav!(crate::widgets);
 perry_ui::export_canvas!(crate::widgets::canvas);
 perry_ui::export_chart!(crate::widgets);
 perry_ui::export_clipboard!(crate::clipboard);

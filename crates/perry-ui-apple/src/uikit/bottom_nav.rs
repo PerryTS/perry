@@ -1,4 +1,4 @@
-//! Issue #553 — `BottomNavigation` on UIKit: a UITabBar. `tabbar` is one whose icons come from
+//! `BottomNavigation` on UIKit: a UITabBar. `tabbar` is one whose icons come from
 //! the labels.
 
 use crate::callbacks::{call_later, HeldCallback};
@@ -76,6 +76,10 @@ pub(super) fn add(handle: i64, icon: &str, label: &str) {
     };
     items.push(item);
     bar.setItems_animated(Some(&NSArray::from_retained_slice(&items)), false);
+    // The first one, as on the other platforms.
+    if let [only] = &items[..] {
+        bar.setSelectedItem(Some(only));
+    }
 }
 
 /// Set or clear the badge string on an item. Empty string clears.
@@ -87,29 +91,17 @@ pub fn set_badge(handle: i64, index: i64, badge_ptr: *const u8) {
     }
 }
 
-/// Issue #706 — override the active tab's icon/label tint.
-/// Maps to UITabBar.tintColor (RGBA 0.0-1.0).
 pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    let Some(bar) = super::get_widget(handle) else {
-        return;
-    };
-    unsafe {
+    if let Some(bar) = super::get_widget(handle) {
         let color = graphics::color([r, g, b, a]);
-        let _: () = msg_send![&*bar, setTintColor: &*color];
+        let _: () = unsafe { msg_send![&*bar, setTintColor: &*color] };
     }
 }
 
-/// Issue #706 — override the unselected items' tint.
-/// Maps to UITabBar.unselectedItemTintColor (RGBA 0.0-1.0).
 pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    let Some(bar) = super::get_widget(handle) else {
-        return;
-    };
-    unsafe {
+    if let Some(bar) = super::get_widget(handle) {
         let color = graphics::color([r, g, b, a]);
-        let _: () = msg_send![&*bar, setUnselectedItemTintColor: &*color];
+        let _: () = unsafe { msg_send![&*bar, setUnselectedItemTintColor: &*color] };
     }
 }
 

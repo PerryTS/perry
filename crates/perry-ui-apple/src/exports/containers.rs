@@ -144,6 +144,7 @@ pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
     widgets::scrollview::end_refreshing(handle);
 }
 
+perry_ui::export_bottom_nav!(crate::uikit);
 perry_ui::export_containers!(crate::uikit);
 perry_ui::export_scrolling!(crate::uikit);
 perry_ui::export_web_only!();
