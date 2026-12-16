@@ -497,6 +497,8 @@ pub fn app_run(_app_handle: i64) {
                 }
             }
 
+            crate::pointer::follow_moves(&entry.window);
+
             // Accessory/background apps stay window-less at launch (the tray
             // owns presentation). Skip ordering the window front.
             if suppress_window {

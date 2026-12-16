@@ -1339,18 +1339,6 @@
       "why": "The table owns OS-provided notification completion blocks with integer arguments, not JavaScript closures."
     },
     {
-      "file": "crates/perry-ui-apple/src/input/pointer.rs",
-      "name": "INSTALLED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Set of numeric widget handles whose native hook or behavior is installed; no JavaScript value is stored."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/input/pointer.rs",
-      "name": "RECOG_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/bottom_nav.rs",
       "name": "DELEGATE_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
@@ -1403,12 +1391,6 @@
       "name": "APPS",
       "verdict": "not_a_gc_pointer",
       "why": "App entries retain native window/application objects and scalar window configuration. Callback roots are kept in dedicated scanned tables."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/pointer.rs",
-      "name": "MOVE_DEDUP",
-      "verdict": "not_a_gc_pointer",
-      "why": "Pointer-motion deduplication cache stores native x/y coordinates; its f64 values are geometry scalars."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/image_gallery.rs",

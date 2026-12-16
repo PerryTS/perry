@@ -95,6 +95,7 @@ pub extern "C" fn show(window_handle: i64) {
         let windows = w.borrow();
         if let Some(entry) = window_entry(&windows, window_handle) {
             entry.window.center();
+            crate::pointer::follow_moves(&entry.window);
             entry.window.makeKeyAndOrderFront(None);
         }
     });

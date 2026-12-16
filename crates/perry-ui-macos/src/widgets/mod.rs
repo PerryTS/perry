@@ -210,6 +210,7 @@ fn release_widget(handle: i64) {
         return;
     };
     cleanup_widget_maps(&[handle]);
+    perry_ui::widget::release(handle);
     let _ = Retained::autorelease_ptr(view);
 }
 
@@ -1098,14 +1099,7 @@ pub fn animate_position(handle: i64, dx: f64, dy: f64, duration_secs: f64) {
     }
 }
 
-/// Set an on-hover callback for a widget. As of issue #1868 the
-/// callback receives `(isHovering: boolean)` — fires `true` on enter
-/// and `false` on leave through the same closure. Implementation lives
-/// in [`crate::pointer::set_on_hover_v2`], which shares the NSEvent
-/// monitor that powers `onMouseDown`/`onMouseUp`/`onMouseMove`. The
-/// previous tracking-area implementation never actually fired (the
-/// tracking area's owner was the widget's stock `NSView`, which has no
-/// `mouseEntered:` override) so this is also the bug-fix.
+/// `callback` gets `true` when the pointer enters and `false` when it leaves.
 pub fn set_on_hover(handle: i64, callback: f64) {
     geisterhand::register(
         handle,
@@ -1115,7 +1109,7 @@ pub fn set_on_hover(handle: i64, callback: f64) {
         std::ptr::null(),
     );
 
-    crate::pointer::set_on_hover_v2(handle, callback);
+    crate::pointer::set_on_hover(handle, callback);
 }
 
 /// Set a double-click handler for a widget.

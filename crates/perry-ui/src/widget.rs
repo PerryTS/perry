@@ -1,6 +1,12 @@
 /// Opaque handle to a UI widget (used as i64 in FFI)
 pub type WidgetHandle = i64;
 
+/// Drop the callbacks of a widget that goes away. Its native view can outlive it and still get
+/// an event.
+pub fn release(widget: WidgetHandle) {
+    crate::pointer::release(widget);
+}
+
 /// Widget type discriminant
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
