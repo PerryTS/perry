@@ -4679,6 +4679,7 @@ native	node:dns	resolveTxt	node:dns.resolveTxt
 native	node:dns	reverse	node:dns.reverse
 native	node:dns	setDefaultResultOrder	node:dns.setDefaultResultOrder
 native	node:dns	setServers	node:dns.setServers
+native	node:dns.Resolver.prototype	constructor	node:dns.Resolver
 native	node:dns.default	Resolver	node:dns.Resolver
 native	node:dns.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:dns.default	__defineSetter__	Object.prototype.__defineSetter__
@@ -4767,6 +4768,7 @@ native	node:dns/promises	resolveTxt	node:dns/promises.resolveTxt
 native	node:dns/promises	reverse	node:dns/promises.reverse
 native	node:dns/promises	setDefaultResultOrder	node:dns/promises.setDefaultResultOrder
 native	node:dns/promises	setServers	node:dns/promises.setServers
+native	node:dns/promises.Resolver.prototype	constructor	node:dns/promises.Resolver
 native	node:domain	Domain	node:domain.Domain
 native	node:domain	create	node:domain.create
 native	node:domain	createDomain	node:domain.create
@@ -11582,6 +11584,7 @@ ns	node:diagnostics_channel.unsubscribe	length
 ns	node:diagnostics_channel.unsubscribe	name
 ns	node:dns.Resolver	length
 ns	node:dns.Resolver	name
+ns	node:dns.Resolver	prototype
 ns	node:dns.getDefaultResultOrder	length
 ns	node:dns.getDefaultResultOrder	name
 ns	node:dns.getServers	length
@@ -11626,6 +11629,7 @@ ns	node:dns.setServers	length
 ns	node:dns.setServers	name
 ns	node:dns/promises.Resolver	length
 ns	node:dns/promises.Resolver	name
+ns	node:dns/promises.Resolver	prototype
 ns	node:dns/promises.getDefaultResultOrder	length
 ns	node:dns/promises.getDefaultResultOrder	name
 ns	node:dns/promises.getServers	length
