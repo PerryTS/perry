@@ -41,6 +41,8 @@ pub fn attach(toolbar: i64, window: Option<i64>) {
         None => crate::app::APP_WINDOW
             .with_borrow(|window| window.clone().map(|window| window.upcast())),
     };
+    // The last call decides, also when the window of the app does not exist yet.
+    WAITING.with_borrow_mut(|waiting| waiting.take_if(|waiting| *waiting == header));
     // A header bar is in one window.
     if let Some(earlier) = header.root().and_downcast::<gtk4::Window>() {
         if Some(&earlier) == window.as_ref() {

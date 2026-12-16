@@ -219,6 +219,8 @@ pub extern "C" fn perry_ui_toolbar_add_item(
 crate::perry_thread_local! {
     // Each window's content element.
     static WINDOWS: RefCell<BTreeMap<i64, i64>> = RefCell::default();
+    /// The toolbar of each window. The app is window 0.
+    static TOOLBARS: RefCell<BTreeMap<i64, i64>> = RefCell::default();
     /// The identifiers that each toolbar has.
     static TOOLBAR_ITEMS: RefCell<BTreeSet<(i64, Vec<u8>)>> = RefCell::default();
 }
@@ -227,10 +229,20 @@ fn window_body(window: i64) -> Option<i64> {
     WINDOWS.with(|windows| windows.borrow().get(&window).copied())
 }
 
-/// Into the window, or above the app's root when it is not one.
+/// Into the window, or above the app's root when it is not one, in place of the toolbar there.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_toolbar_attach(toolbar: i64, window: i64) {
-    if window_body(window).is_some() {
+    let of_window = window_body(window).is_some();
+    let earlier = TOOLBARS.with(|toolbars| {
+        let mut toolbars = toolbars.borrow_mut();
+        toolbars.retain(|_, other| *other != toolbar);
+        toolbars.insert(if of_window { window } else { 0 }, toolbar)
+    });
+    if let Some(earlier) = earlier {
+        // An element outside the page.
+        Web::append(element("div", &[]), earlier);
+    }
+    if of_window {
         Web::insert(window, toolbar, 1.0);
     } else {
         mount(toolbar, true);

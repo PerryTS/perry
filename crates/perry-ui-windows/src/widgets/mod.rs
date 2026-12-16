@@ -526,6 +526,16 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
     crate::app::request_layout();
 }
 
+/// Take a widget off the screen without destroying it.
+pub(crate) fn park(handle: i64) {
+    if let Some(hwnd) = get_hwnd(handle) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            let _ = SetParent(hwnd, Some(get_parking_hwnd()));
+        }
+    }
+}
+
 /// Put a child at a final index of its parent: reorder it when it is already
 /// a child (keeping its window and layout metadata), otherwise insert it.
 pub fn insert_child(parent_handle: i64, child_handle: i64, index: usize) {
@@ -588,13 +598,7 @@ pub fn remove_child(parent_handle: i64, child_handle: i64) {
 
     {
         if removed {
-            let parking = get_parking_hwnd();
-            if let Some(child_hwnd) = get_hwnd(child_handle) {
-                unsafe {
-                    let _ = ShowWindow(child_hwnd, SW_HIDE);
-                    let _ = SetParent(child_hwnd, Some(parking));
-                }
-            }
+            park(child_handle);
             // Reflow the surviving siblings into the freed space.
             crate::app::request_layout();
         }

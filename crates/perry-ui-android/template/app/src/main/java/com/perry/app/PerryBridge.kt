@@ -535,9 +535,14 @@ object PerryBridge {
 
     // --- Content view ---
 
+    private var content: View? = null
+
     @JvmStatic
     fun setContentView(view: View) {
+        content = view
         uiHandler.post {
+            // A later call may have put this view inside the one that it shows.
+            if (content !== view) return@post
             rootLayout.removeAllViews()
             rootLayout.addView(view, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,

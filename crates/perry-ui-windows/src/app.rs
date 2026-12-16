@@ -446,10 +446,15 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 }
 
 /// Set the root widget of an app.
-pub fn app_set_body(app_handle: i64, root_handle: i64) {
-    let root_handle = crate::toolbar::body(None, root_handle);
+pub fn app_set_body(_app_handle: i64, root_handle: i64) {
+    crate::toolbar::set_body(None, root_handle);
+}
+
+/// Show a widget as the whole content of the main window.
+pub(crate) fn show_body(root_handle: i64) {
     let hwnd = APPS.with_borrow_mut(|apps| {
-        let app = apps.get_mut(app_handle)?;
+        let (handle, _) = apps.iter().next()?;
+        let app = apps.get_mut(handle)?;
         app.root_widget = Some(root_handle);
         Some(app.hwnd)
     });
@@ -470,17 +475,6 @@ pub fn app_set_body(app_handle: i64, root_handle: i64) {
                 crate::layout::layout_widget(root_handle, rect.right, rect.bottom);
             }
         }
-    }
-}
-
-/// Set the body of the first app again, after its toolbar changed.
-pub(crate) fn reset_body() {
-    let app = APPS.with_borrow(|apps| {
-        let (handle, app) = apps.iter().next()?;
-        Some((handle, app.root_widget?))
-    });
-    if let Some((handle, root)) = app {
-        app_set_body(handle, root);
     }
 }
 

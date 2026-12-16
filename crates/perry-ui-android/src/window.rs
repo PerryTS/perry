@@ -51,7 +51,11 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 }
 
 pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
-    let widget_handle = crate::toolbar::body(Some(window_handle), widget_handle);
+    crate::toolbar::set_body(Some(window_handle), widget_handle);
+}
+
+/// Show a widget as the whole content of a window, at once if it is open.
+pub(crate) fn show_body(window_handle: i64, widget_handle: i64) {
     let open = WINDOWS.with_borrow_mut(|windows| {
         let state = windows.get_mut(&window_handle)?;
         state.body_handle = Some(widget_handle);
@@ -59,14 +63,6 @@ pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     });
     if let Some(dialog) = open {
         jni_bridge::with_env(|env| set_content(env, dialog.as_obj(), widget_handle));
-    }
-}
-
-/// Set the body of a window again, after its toolbar changed.
-pub(crate) fn reset_body(window_handle: i64) {
-    let body = WINDOWS.with_borrow(|windows| windows.get(&window_handle)?.body_handle);
-    if let Some(body) = body {
-        set_body(window_handle, body);
     }
 }
 

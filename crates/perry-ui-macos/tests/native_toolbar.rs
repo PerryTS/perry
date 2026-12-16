@@ -83,9 +83,9 @@ fn main() {
     add(tools, "new", "New");
     add(tools, "save", "Save");
     add(tools, "save", "Save again");
-    let second = window::create(string("Second"), 500.0, 300.0);
-    unsafe { perry_ui_toolbar_attach(tools, second) };
-    window::show(second);
+    let second_handle = window::create(string("Second"), 500.0, 300.0);
+    unsafe { perry_ui_toolbar_attach(tools, second_handle) };
+    window::show(second_handle);
     let second = find("Second");
     assert_eq!(titles(&second), ["New", "Save"]);
 
@@ -96,12 +96,16 @@ fn main() {
         assert_eq!(CLICKS.get(), index as u32 + 1);
     }
 
-    // A toolbar without items gets them in its window, and waits for the window of the app.
+    // A toolbar without items gets them in its window.
     let main = unsafe { perry_ui_toolbar_create() };
-    unsafe { perry_ui_toolbar_attach(main, 0) };
+    // Only the last window of a toolbar counts, so this one does not wait.
+    unsafe { perry_ui_toolbar_attach(tools, 0) };
+    unsafe { perry_ui_toolbar_attach(tools, second_handle) };
     app::app_create(string("Main"), 500.0, 300.0);
     let window = find("Main");
     window.makeKeyAndOrderFront(None);
+    assert!(window.toolbar().is_none());
+    unsafe { perry_ui_toolbar_attach(main, 0) };
     assert!(titles(&window).is_empty());
     add(main, "open", "Open");
     assert_eq!(titles(&window), ["Open"]);

@@ -120,7 +120,7 @@ pub fn register_widget(view: GlobalRef) -> i64 {
 
 /// Retire `handle` and drop its global ref; the Java view lives on while the
 /// view tree or a running callback still holds it.
-fn release_widget(handle: i64) {
+pub(crate) fn release_widget(handle: i64) {
     let released = WIDGETS.lock().unwrap().remove(handle);
     if released.is_some() {
         toggle::forget(handle);
@@ -184,7 +184,7 @@ pub fn clear_children(handle: i64) {
             }
 
             // A root rebuild after the initial build releases every widget
-            // registered after the root. During the initial build siblings of
+            // registered after the root, but not the toolbar above it. During the initial build siblings of
             // a cleared container are still being created.
             if crate::app::is_initialized() {
                 let root = crate::app::get_root_handle();
@@ -195,6 +195,7 @@ pub fn clear_children(handle: i64) {
                         .iter()
                         .filter(|(_, (seq, _))| *seq > root_seq)
                         .map(|(h, _)| h)
+                        .filter(|h| !perry_ui::toolbar::holds(*h))
                         .collect();
                     drop(widgets);
                     for h in after_root {

@@ -62,7 +62,6 @@ static APP_INITIALIZED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 
 /// Set the root widget (body) of the app.
 pub fn app_set_body(_app_handle: i64, root_handle: i64) {
-    let root_handle = crate::toolbar::body(None, root_handle);
     unsafe {
         __android_log_print(
             3,
@@ -75,18 +74,14 @@ pub fn app_set_body(_app_handle: i64, root_handle: i64) {
         GLOBAL_BODY.store(root_handle, std::sync::atomic::Ordering::Relaxed);
     }
     APP_INITIALIZED.store(true, std::sync::atomic::Ordering::Relaxed);
-    PENDING_BODY.with(|b| {
-        *b.borrow_mut() = Some(root_handle);
-    });
+    crate::toolbar::set_body(None, root_handle);
 }
 
-/// Set the body again, after the toolbar changed. The activity shows it at once if it runs.
-pub(crate) fn reset_body() {
-    let Some(root) = PENDING_BODY.with_borrow(|body| *body) else {
-        return;
-    };
-    app_set_body(0, root);
+/// Show a widget as the whole content of the activity, at once if it runs.
+pub(crate) fn show_body(widget: i64) {
+    PENDING_BODY.set(Some(widget));
     if RUNNING.get() {
+        widgets::leave_parent(widget);
         attach_root_to_activity();
     }
 }

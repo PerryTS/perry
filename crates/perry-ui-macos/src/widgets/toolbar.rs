@@ -146,6 +146,8 @@ pub fn attach(toolbar: i64, window: Option<i64>) {
         Some(window) => crate::window::get(window),
         None => crate::app::main_window(),
     };
+    // The last call decides, also when the window of the app does not exist yet.
+    WAITING.with_borrow_mut(|waiting| waiting.take_if(|waiting| waiting.native == toolbar.native));
     match window {
         Some(window) => toolbar.show_in(&window),
         None => WAITING.set(Some(toolbar)),

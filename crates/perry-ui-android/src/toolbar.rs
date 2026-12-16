@@ -13,10 +13,13 @@ static COLUMN: Column = Column {
         widgets::match_parent_height(body);
         column
     },
-    remove_child: widgets::remove_child,
-    reset_body: |window| match window {
-        Some(window) => crate::window::reset_body(window),
-        None => crate::app::reset_body(),
+    retire: |column| {
+        widgets::clear_children(column);
+        widgets::release_widget(column);
+    },
+    show: |window, widget| match window {
+        Some(window) => crate::window::show_body(window, widget),
+        None => crate::app::show_body(widget),
     },
 };
 
@@ -32,7 +35,7 @@ pub fn attach(toolbar: i64, window: Option<i64>) {
     toolbar::attach(&COLUMN, toolbar, window);
 }
 
-/// The widget that shows `body` in a window, with its toolbar if it has one.
-pub(crate) fn body(window: Option<i64>, body: i64) -> i64 {
-    toolbar::body(&COLUMN, window, body)
+/// Show a body in a window, under its toolbar if it has one.
+pub(crate) fn set_body(window: Option<i64>, body: i64) {
+    toolbar::set_body(&COLUMN, window, body);
 }
