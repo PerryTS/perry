@@ -8,78 +8,7 @@ pub extern "C" fn perry_ui_image_create_url(url_ptr: i64, alt_ptr: i64) -> i64 {
     widgets::image::create_url(url_ptr as *const u8, alt_ptr as *const u8)
 }
 
-/// Create a QR code image view. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_create(data_ptr: i64, size: f64) -> i64 {
-    widgets::qrcode::create(data_ptr as *const u8, size)
-}
-
-/// Update QR code content.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_set_data(handle: i64, data_ptr: i64) {
-    widgets::qrcode::set_data(handle, data_ptr as *const u8);
-}
-
-// AppKit has no persistent wheel control; NSPopUpButton supplies a native,
-// scrollable menu for long lists while retaining the WheelPicker API.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_wheel_picker_create(on_change: f64) -> i64 {
-    widgets::picker::create(std::ptr::null(), on_change, 0)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_wheel_picker_add_item(handle: i64, title_ptr: i64) {
-    widgets::picker::add_item(handle, title_ptr as *const u8);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_wheel_picker_set_selected(handle: i64, index: i64) {
-    widgets::picker::set_selected(handle, index);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_wheel_picker_get_selected(handle: i64) -> i64 {
-    widgets::picker::get_selected(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_rich_text_create(width: f64, height: f64, on_change: f64) -> i64 {
-    widgets::rich_text::create(width, height, on_change)
-}
-
 // ---- Command palette (issue #477) ----
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_command_palette_register(
-    id_ptr: i64,
-    label_ptr: i64,
-    subtitle_ptr: i64,
-    on_run: f64,
-) {
-    widgets::command_palette::register(
-        id_ptr as *const u8,
-        label_ptr as *const u8,
-        subtitle_ptr as *const u8,
-        on_run,
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_command_palette_unregister(id_ptr: i64) {
-    widgets::command_palette::unregister(id_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_command_palette_clear() {
-    widgets::command_palette::clear();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_command_palette_show() {
-    widgets::command_palette::show();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_command_palette_hide() {
-    widgets::command_palette::hide();
-}
 
 /// Create a Form container. Returns widget handle.
 #[unsafe(no_mangle)]
@@ -121,25 +50,4 @@ pub extern "C" fn perry_ui_widget_set_on_hover(handle: i64, callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_on_click(handle: i64, callback: f64) {
     widgets::set_on_click(handle, callback);
-}
-
-/// Set an onMouseDown handler. Callback receives a `PointerEvent`
-/// `{ x, y, button, pointerType }`. Issue #1868.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_down(handle: i64, callback: f64) {
-    crate::pointer::set_on_mouse_down(handle, callback);
-}
-
-/// Set an onMouseUp handler. See `perry_ui_widget_set_on_mouse_down`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_up(handle: i64, callback: f64) {
-    crate::pointer::set_on_mouse_up(handle, callback);
-}
-
-/// Set an onMouseMove handler. Fires while the pointer is over the
-/// widget (with or without a button pressed). See
-/// `perry_ui_widget_set_on_mouse_down`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_move(handle: i64, callback: f64) {
-    crate::pointer::set_on_mouse_move(handle, callback);
 }

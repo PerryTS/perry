@@ -1,48 +1,6 @@
 use crate::ffi::js_string_from_bytes;
 use crate::*;
 
-/// Create a new window. Returns window handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_create(title_ptr: i64, width: f64, height: f64) -> i64 {
-    app::window_create(title_ptr as *const u8, width, height)
-}
-
-/// Set the root widget of a window.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_set_body(window_handle: i64, widget_handle: i64) {
-    app::window_set_body(window_handle, widget_handle);
-}
-
-/// Show a window.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_show(window_handle: i64) {
-    app::window_show(window_handle);
-}
-
-/// Close a window.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_close(window_handle: i64) {
-    app::window_close(window_handle);
-}
-
-/// Hide a window without destroying it.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_hide(window_handle: i64) {
-    app::window_hide(window_handle);
-}
-
-/// Set window size.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_set_size(window_handle: i64, width: f64, height: f64) {
-    app::window_set_size(window_handle, width, height);
-}
-
-/// Register a callback for when the window loses focus.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_on_focus_lost(window_handle: i64, callback: f64) {
-    app::window_on_focus_lost(window_handle, callback);
-}
-
 /// Create a LazyVStack with row count and render closure. Returns handle.
 /// count arrives as f64 from codegen — cast to i64 internally.
 #[unsafe(no_mangle)]
@@ -60,78 +18,6 @@ pub extern "C" fn perry_ui_lazyvstack_update(handle: i64, count: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
     widgets::lazyvstack::set_row_height(handle, height);
-}
-
-/// Create a Table with row_count rows, col_count columns, and a render closure.
-/// row_count and col_count arrive as f64 (JS numbers) — cast to i64 internally.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_create(row_count: f64, col_count: f64, render: f64) -> i64 {
-    widgets::table::create(row_count as i64, col_count as i64, render)
-}
-
-/// Set the header title of column col (0-based). title_ptr is a StringHeader pointer.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_column_header(handle: i64, col: i64, title_ptr: i64) {
-    widgets::table::set_column_header(handle, col, title_ptr as *const u8)
-}
-
-/// Set the width of column col (0-based).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_column_width(handle: i64, col: i64, width: f64) {
-    widgets::table::set_column_width(handle, col, width)
-}
-
-/// Update the total row count and reload the table view.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_update_row_count(handle: i64, count: i64) {
-    widgets::table::update_row_count(handle, count)
-}
-
-/// Register a selection callback (row: number) => void.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_on_row_select(handle: i64, callback: f64) {
-    widgets::table::set_on_row_select(handle, callback)
-}
-
-/// Return the index of the currently selected row, or -1 if none.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_selected_row(handle: i64) -> i64 {
-    widgets::table::get_selected_row(handle)
-}
-
-// ---- Issue #473 — sort + filter + multi-select extensions ----
-
-/// Register a `(colIndex, ascending) => void` callback that fires when
-/// the user clicks a column header. Installing the callback also turns
-/// on per-column sort indicators.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_on_sort_change(handle: i64, callback: f64) {
-    widgets::table::set_on_sort_change(handle, callback)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_allows_multiple_selection(handle: i64, allow: i64) {
-    widgets::table::set_allows_multiple_selection(handle, allow != 0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_selected_rows_count(handle: i64) -> i64 {
-    widgets::table::get_selected_rows_count(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_selected_row_at(handle: i64, n: i64) -> i64 {
-    widgets::table::get_selected_row_at(handle, n)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_filter_text(handle: i64, text_ptr: i64) {
-    widgets::table::set_filter_text(handle, text_ptr as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_filter_text(handle: i64) -> i64 {
-    widgets::table::get_filter_text(handle) as i64
 }
 
 // =============================================================================
@@ -258,31 +144,6 @@ pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
 // preview-layer plumbing isn't wired through perry-ui-macos yet — these
 // no-ops let cross-platform user code link cleanly today and can be
 // replaced incrementally.
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_create() -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_start(_handle: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_stop(_handle: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_freeze(_handle: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_unfreeze(_handle: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_sample_color(_x: f64, _y: f64) -> f64 {
-    -1.0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_set_on_tap(_handle: i64, _callback: f64) {}
 
 /// `showToast` compiles to the runtime's `perry_arkts_show_toast`, not to this.
 #[unsafe(no_mangle)]

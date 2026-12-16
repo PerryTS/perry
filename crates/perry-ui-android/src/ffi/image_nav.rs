@@ -1,6 +1,6 @@
-//! Images, styling, events, animation, dialogs, sheets, windows and toolbars.
+//! Images, styling, events, animation and dialogs.
 
-use crate::{dialog, sheet, toolbar, widgets, window};
+use crate::{dialog, widgets};
 
 /// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
 /// headers. Default build is a layout placeholder sized to the banner
@@ -69,23 +69,6 @@ pub extern "C" fn perry_ui_widget_set_on_hover(handle: i64, callback: f64) {
     widgets::set_on_hover(handle, callback);
 }
 
-/// Continuous pointer events (issue #1868). Backed by a
-/// `View.OnTouchListener` installed through `PerryBridge.setOnPointerCallbacks`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_down(handle: i64, callback: f64) {
-    crate::pointer::set_on_mouse_down(handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_up(handle: i64, callback: f64) {
-    crate::pointer::set_on_mouse_up(handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_move(handle: i64, callback: f64) {
-    crate::pointer::set_on_mouse_move(handle, callback);
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_save_file_dialog(
     callback: f64,
@@ -119,75 +102,4 @@ pub extern "C" fn perry_ui_alert(title_ptr: i64, message_ptr: i64, buttons: f64,
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_alert_simple(title_ptr: i64, message_ptr: i64) {
     dialog::alert(title_ptr as *const u8, message_ptr as *const u8, 0, 0.0);
-}
-
-// #1033: signature aligned with the perry-dispatch row
-// `[Widget, F64, F64]` and the TS surface `sheetCreate(body, w, h)`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_create(body_handle: i64, width: f64, height: f64) -> i64 {
-    sheet::create(body_handle, width, height)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_present(sheet_handle: i64) {
-    sheet::present(sheet_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_dismiss(sheet_handle: i64) {
-    sheet::dismiss(sheet_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_create(title_ptr: i64, width: f64, height: f64) -> i64 {
-    window::create(title_ptr as *const u8, width, height)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_set_body(window_handle: i64, widget_handle: i64) {
-    window::set_body(window_handle, widget_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_show(window_handle: i64) {
-    window::show(window_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_close(window_handle: i64) {
-    window::close(window_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_hide(_window: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_set_size(_window: i64, _w: f64, _h: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_window_on_focus_lost(_window: i64, _callback: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_create() -> i64 {
-    toolbar::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_add_item(
-    toolbar_handle: i64,
-    label_ptr: i64,
-    icon_ptr: i64,
-    callback: f64,
-) {
-    toolbar::add_item(
-        toolbar_handle,
-        label_ptr as *const u8,
-        icon_ptr as *const u8,
-        callback,
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64, _window_handle: i64) {
-    toolbar::attach(toolbar_handle);
 }

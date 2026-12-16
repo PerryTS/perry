@@ -4,7 +4,6 @@
 
 pub mod app_window;
 pub mod clipboard_dialog;
-pub mod cmd_chart_cal;
 pub mod events_anim_nav;
 pub mod image_sheet_toolbar_tab;
 // `js_interop` removed: it defined `js_create_callback` / `js_call_function`
@@ -22,16 +21,14 @@ pub mod image_sheet_toolbar_tab;
 // the local def would corrupt the stack. The perry-runtime versions match
 // the codegen-declared signatures (`crates/perry-codegen/src/runtime_decls/
 // stdlib_ffi.rs`) and are the canonical AOT stubs on Windows.
+pub mod lazy_stack;
 pub mod lsp_camera_misc;
-pub mod menu_tray;
-pub mod nav_gallery_webview_attrtext;
-pub mod rich_pdf_map;
 pub mod screen_audio;
 pub mod shared;
 pub mod splitview_app_textarea;
+pub mod standard_menu;
 pub mod styling;
 pub mod system;
-pub mod table_tree_combo_picker;
 pub mod text_button;
 pub mod textfield_scroll;
 pub mod widget_create;

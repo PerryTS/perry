@@ -87,23 +87,6 @@ pub extern "C" fn perry_ui_widget_set_on_click(handle: i64, callback: f64) {
     widgets::set_on_click(handle, callback);
 }
 
-/// Continuous pointer events (issue #1868). Callback receives a
-/// PointerEvent { x, y, button, pointerType: "touch" } object.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_down(handle: i64, callback: f64) {
-    pointer::set_on_mouse_down(handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_up(handle: i64, callback: f64) {
-    pointer::set_on_mouse_up(handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_mouse_move(handle: i64, callback: f64) {
-    pointer::set_on_mouse_move(handle, callback);
-}
-
 /// Set the name a screen reader announces.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr: i64) {
@@ -220,3 +203,4 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
 }
 
 perry_ui::export_styling!(crate::uikit);
+perry_ui::export_pointer!(crate::input::pointer);

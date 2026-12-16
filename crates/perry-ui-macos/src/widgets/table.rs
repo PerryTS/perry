@@ -247,9 +247,9 @@ impl PerryTableDelegate {
 // =============================================================================
 
 /// Create a Table backed by NSScrollView + NSTableView.
-/// row_count and col_count arrive as f64 (JS numbers) — cast to i64 internally.
 /// render_closure is a NaN-boxed closure called as (row: number, col: number) => widget.
-pub fn create(row_count: i64, col_count: i64, render_closure: f64) -> i64 {
+pub fn create(row_count: f64, col_count: f64, render_closure: f64) -> i64 {
+    let (row_count, col_count) = (row_count as i64, col_count as i64);
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
 
     unsafe {

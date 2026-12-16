@@ -630,13 +630,13 @@ pub fn set_on_sort_change(handle: i64, callback: f64) {
 }
 
 /// Toggle multi-selection support by adding/removing LVS_SINGLESEL.
-pub fn set_allows_multiple_selection(handle: i64, allow: i64) {
+pub fn set_allows_multiple_selection(handle: i64, allow: bool) {
     #[cfg(target_os = "windows")]
     {
         if let Some(hwnd) = super::get_hwnd(handle) {
             unsafe {
                 let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-                let new_style = if allow != 0 {
+                let new_style = if allow {
                     style & !(LVS_SINGLESEL as u32)
                 } else {
                     style | LVS_SINGLESEL as u32

@@ -562,7 +562,7 @@ pub fn app_set_activation_policy(app_handle: i64, value_ptr: *const u8) {
 }
 
 /// Record the stable name; restore after window setup and before presentation.
-pub fn app_set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
+pub fn set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
     let name = unsafe { str_from_header(value_ptr) };
     APPS.with(|apps| {
         if let Some(entry) = apps
@@ -577,7 +577,7 @@ pub fn app_set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
 /// Issue #1280 — initial window state. value_ptr points at a StringHeader
 /// for one of "normal" | "maximized" | "fullscreen". Anything else is
 /// silently ignored; the state is applied just before `window.present()`.
-pub fn app_set_window_state(app_handle: i64, value_ptr: *const u8) {
+pub fn set_window_state(app_handle: i64, value_ptr: *const u8) {
     let state_str = unsafe { str_from_header(value_ptr) };
     if state_str.is_empty() {
         return;

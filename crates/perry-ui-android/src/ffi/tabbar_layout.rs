@@ -172,46 +172,10 @@ pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_create(data_ptr: i64, size: f64) -> i64 {
-    widgets::qrcode::create(data_ptr as *const u8, size)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_qrcode_set_data(handle: i64, data_ptr: i64) {
-    widgets::qrcode::set_data(handle, data_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_icon(_path_ptr: i64) {}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_size(_app: i64, _w: f64, _h: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_frameless(_app_handle: i64, _value: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_level(_app_handle: i64, _value_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_transparent(_app_handle: i64, _value: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_vibrancy(_app_handle: i64, _value_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_activation_policy(_app_handle: i64, _value_ptr: i64) {}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_quit_on_last_window_close(_app_handle: i64, _value: f64) {}
-
-/// Issue #1280 — Android apps run in a single full-screen Activity. Stub.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_window_state(_app_handle: i64, _value_ptr: i64) {}
-
-/// Frame persistence only applies to repositionable desktop windows.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_frame_autosave_name(_app_handle: i64, _value_ptr: i64) {}
 
 /// Responsive max-width is not implemented on this backend yet.
 /// Export the shared ABI so portable perry/ui code continues to compile.

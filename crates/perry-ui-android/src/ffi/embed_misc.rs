@@ -1,6 +1,6 @@
-//! Embedded native views, device queries and the camera.
+//! Embedded native views and device queries.
 
-use crate::{audio, camera, file_dialog, jni_bridge, widgets};
+use crate::{audio, file_dialog, jni_bridge, widgets};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
@@ -165,36 +165,6 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
     }
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
-// Camera (Camera2 API via JNI)
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_create() -> i64 {
-    camera::create()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_start(handle: i64) {
-    camera::start(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_stop(handle: i64) {
-    camera::stop(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_freeze(handle: i64) {
-    camera::freeze(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_unfreeze(handle: i64) {
-    camera::unfreeze(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_sample_color(x: f64, y: f64) -> f64 {
-    camera::sample_color(x, y)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_set_on_tap(handle: i64, callback: f64) {
-    camera::set_on_tap(handle, callback)
-}
-
 // Geisterhand screenshot stub: only when the geisterhand feature is OFF.
 // When the feature is ON, `screenshot::perry_ui_screenshot_capture` is the
 // real implementation and providing this stub here would be a duplicate

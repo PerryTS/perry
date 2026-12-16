@@ -14,3 +14,27 @@ perry_ui::export_unsupported_network!();
 perry_ui::export_unsupported_remote_notifications!();
 #[cfg(not(target_os = "watchos"))]
 perry_ui::export_unsupported_scheduled_notifications!();
+
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_camera!();
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_chart!();
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_dates!();
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_image_gallery!();
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_pdf_view!();
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_qrcode!();
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_rich_content!();
+#[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_webview!();
+
+#[cfg(not(target_os = "tvos"))]
+perry_ui::export_unsupported_keyboard!();
+#[cfg(target_os = "watchos")]
+perry_ui::export_unsupported_pointer!();
+#[cfg(target_os = "watchos")]
+perry_ui::export_unsupported_menu_bar!();

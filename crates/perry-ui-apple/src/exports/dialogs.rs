@@ -40,19 +40,6 @@ pub extern "C" fn perry_ui_alert_simple(title_ptr: i64, message_ptr: i64) {
     widgets::alert::show_simple(title_ptr as *const u8, message_ptr as *const u8);
 }
 
-// #1033: signature aligned with the perry-dispatch row
-// `[Widget, F64, F64]` and the TS surface `sheetCreate(body, w, h)`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_create(_body: i64, _width: f64, _height: f64) -> i64 {
-    0 // stub
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_present(_sheet: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_sheet_dismiss(_sheet: i64) {}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_file_dialog(callback: f64) {
     file_dialog::open_dialog(callback);

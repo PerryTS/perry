@@ -32,7 +32,6 @@ struct PendingShortcut {
 thread_local! {
     static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
     static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
-    pub(crate) static WINDOWS: RefCell<Vec<WindowEntry>> = const { RefCell::new(Vec::new()) };
     static PENDING_ICON_PATH: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Files requested to be opened via macOS Open With / double-click.
     static PENDING_OPEN_FILES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -42,10 +41,6 @@ thread_local! {
     static QUIT_ON_LAST_WINDOW_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the window needs rounded corners (set by frameless, applied in app_run).
     static PENDING_ROUNDED_CORNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) struct WindowEntry {
-    pub(crate) window: Retained<NSWindow>,
 }
 
 pub(crate) struct AppEntry {
@@ -1634,198 +1629,16 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
 // ============================================
 
 /// Register an onTerminate callback.
-pub fn register_on_terminate(callback: f64) {
+pub fn on_terminate(callback: f64) {
     ON_TERMINATE_CALLBACK.with(|cb| {
         *cb.borrow_mut() = Some(callback);
     });
 }
 
 /// Register an onActivate callback.
-pub fn register_on_activate(callback: f64) {
+pub fn on_activate(callback: f64) {
     ON_ACTIVATE_CALLBACK.with(|cb| {
         *cb.borrow_mut() = Some(callback);
-    });
-}
-
-// ============================================
-// Multi-Window
-// ============================================
-
-static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
-    set_body: crate::perry_ui_window_set_body,
-    show: crate::perry_ui_window_show,
-    hide: crate::perry_ui_window_hide,
-    close: crate::perry_ui_window_close,
-    set_size: crate::perry_ui_window_set_size,
-    on_focus_lost: crate::perry_ui_window_on_focus_lost,
-};
-
-fn window_entry(windows: &[WindowEntry], window_handle: i64) -> Option<&WindowEntry> {
-    windows.get(perry_ui::window::index(window_handle)?)
-}
-
-/// Create a new window. Returns its handle.
-pub fn window_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
-    let title = if title_ptr.is_null() {
-        "Window".to_owned()
-    } else {
-        unsafe { str_from_header(title_ptr) }
-    };
-    let w = if width > 0.0 { width } else { 400.0 };
-    let h = if height > 0.0 { height } else { 300.0 };
-
-    let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-
-    unsafe {
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-
-        let frame = CGRect::new(CGPoint::new(200.0, 200.0), CGSize::new(w, h));
-
-        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            frame,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        );
-
-        let ns_title = NSString::from_str(&title);
-        window.setTitle(&ns_title);
-
-        WINDOWS.with(|w| {
-            let mut windows = w.borrow_mut();
-            windows.push(WindowEntry { window });
-        });
-        perry_ui::window::next_id(&WINDOW_OPS)
-    }
-}
-
-/// Set the root widget of a window.
-pub fn window_set_body(window_handle: i64, widget_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            if let Some(view) = crate::widgets::get_widget(widget_handle) {
-                entry.window.setContentView(Some(&view));
-            }
-        }
-    });
-}
-
-/// Show a window (make key and order front).
-pub fn window_show(window_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            entry.window.center();
-            entry.window.makeKeyAndOrderFront(None);
-        }
-    });
-}
-
-/// Close a window.
-pub fn window_close(window_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            entry.window.close();
-        }
-    });
-}
-
-/// Hide a window without destroying it.
-pub fn window_hide(window_handle: i64) {
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            entry.window.orderOut(None);
-        }
-    });
-}
-
-/// Set window size. handle=0 targets the main app window.
-pub fn window_set_size(window_handle: i64, width: f64, height: f64) {
-    // Handle 0 = main app window
-    if window_handle == 0 {
-        APPS.with(|a| {
-            let apps = a.borrow();
-            if !apps.is_empty() {
-                let window = &apps[0].window;
-                unsafe {
-                    let frame: CGRect = objc2::msg_send![window, frame];
-                    // Keep top-left anchored: adjust origin.y by height difference
-                    let dy = frame.size.height - height;
-                    let new_frame = CGRect::new(
-                        CGPoint::new(frame.origin.x, frame.origin.y + dy),
-                        CGSize::new(width, height),
-                    );
-                    let _: () =
-                        objc2::msg_send![window, setFrame: new_frame, display: true, animate: false];
-                }
-            }
-        });
-        return;
-    }
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            let window = &entry.window;
-            unsafe {
-                let frame: CGRect = objc2::msg_send![window, frame];
-                let dy = frame.size.height - height;
-                let new_frame = CGRect::new(
-                    CGPoint::new(frame.origin.x, frame.origin.y + dy),
-                    CGSize::new(width, height),
-                );
-                let _: () =
-                    objc2::msg_send![window, setFrame: new_frame, display: true, animate: true];
-            }
-        }
-    });
-}
-
-thread_local! {
-    static WINDOW_FOCUS_LOST_CBS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
-/// Register a callback for when the window loses focus.
-pub fn window_on_focus_lost(window_handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    }
-    WINDOWS.with(|w| {
-        let windows = w.borrow();
-        if let Some(entry) = window_entry(&windows, window_handle) {
-            let window = &entry.window;
-            WINDOW_FOCUS_LOST_CBS.with(|cbs| {
-                cbs.borrow_mut().insert(window_handle, callback);
-            });
-            unsafe {
-                let center: Retained<AnyObject> =
-                    objc2::msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
-                let name = NSString::from_str("NSWindowDidResignKeyNotification");
-                let block = block2::RcBlock::new(move |_notif: *const AnyObject| {
-                    let callback = WINDOW_FOCUS_LOST_CBS
-                        .with(|callbacks| callbacks.borrow().get(&window_handle).copied());
-                    if let Some(callback) = callback {
-                        let ptr = js_nanbox_get_pointer(callback) as *const u8;
-                        js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                    }
-                });
-                let _: Retained<AnyObject> = objc2::msg_send![
-                    &*center,
-                    addObserverForName: &*name,
-                    object: &**window,
-                    queue: std::ptr::null::<AnyObject>(),
-                    usingBlock: &*block
-                ];
-                std::mem::forget(block);
-            }
-        }
     });
 }
 
@@ -1848,11 +1661,6 @@ pub(crate) fn scan_macos_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>
         }
     });
     TIMER_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    WINDOW_FOCUS_LOST_CBS.with(|callbacks| {
         for callback in callbacks.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(callback);
         }
