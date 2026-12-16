@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
+use perry_ui::main_window::{ActivationPolicy, WindowLevel};
 use perry_ui_windows::frame_persistence::{self, FrameStore, WindowState};
 use windows::Win32::Foundation::HWND;
 use windows_reactor::winui::host::PresenterKind;
@@ -27,8 +28,7 @@ struct AppState {
     root: i64,
     min_size: Option<(f64, f64)>,
     max_size: Option<(f64, f64)>,
-    presenter: PresenterKind,
-    maximized: bool,
+    window_state: WindowState,
     frame_autosave_name: Option<String>,
 }
 
@@ -47,7 +47,7 @@ thread_local! {
 /// `APPS` is deliberately absent: `AppState` holds a Rust-owned `String`, two
 /// `f64` window dimensions, an `i64` WIDGET handle (a 1-based index into
 /// `widgets::NODES`, not an address), two optional size pairs and a
-/// `PresenterKind` — no JS value, so it is not a GC root.
+/// `WindowState` — no JS value, so it is not a GC root.
 ///
 /// The lifecycle slots and `TIMER_CALLBACKS` are the sole owners of raw
 /// callback pointers. Reactor closures capture stable keys and re-read these
@@ -104,6 +104,13 @@ fn invoke_timer_callback(key: usize) {
         unsafe {
             js_closure_call0(callback as *const u8, perry_ffi::JsThis::UNDEFINED);
         }
+    }
+}
+
+fn presenter(state: WindowState) -> PresenterKind {
+    match state {
+        WindowState::Fullscreen => PresenterKind::FullScreen,
+        WindowState::Normal | WindowState::Maximized => PresenterKind::Default,
     }
 }
 
@@ -170,33 +177,22 @@ pub fn app_run(app_handle: i64) {
         .title(state.title)
         .inner_size(state.width, state.height)
         .inner_constraints(constraints)
-        .presenter(state.presenter)
+        .presenter(presenter(state.window_state))
         .backdrop(Backdrop::Mica);
     let store = state
         .frame_autosave_name
         .as_deref()
         .and_then(FrameStore::new);
-    if store.is_some() || state.maximized {
+    if store.is_some() || state.window_state == WindowState::Maximized {
         app = app.on_window_created(move |host| {
             let Ok(handle) = host.window_handle() else {
                 return;
             };
             let hwnd = HWND(handle as *mut _);
-            let fallback = if state.presenter == PresenterKind::FullScreen {
-                WindowState::Fullscreen
-            } else if state.maximized {
-                WindowState::Maximized
-            } else {
-                WindowState::Normal
-            };
-            let restored = store.map_or(fallback, |store| {
-                frame_persistence::install(hwnd, store, fallback)
+            let restored = store.map_or(state.window_state, |store| {
+                frame_persistence::install(hwnd, store, state.window_state)
             });
-            host.set_presenter(if restored == WindowState::Fullscreen {
-                PresenterKind::FullScreen
-            } else {
-                PresenterKind::Default
-            });
+            host.set_presenter(presenter(restored));
             if restored == WindowState::Maximized {
                 use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWMAXIMIZED};
                 unsafe {
@@ -256,32 +252,20 @@ pub fn set_max_size(app_handle: i64, width: f64, height: f64) {
     with_app_mut(app_handle, |app| app.max_size = Some((width, height)));
 }
 
-pub fn set_window_state(app_handle: i64, value_ptr: *const u8) {
+pub fn set_window_state(app_handle: i64, state: WindowState) {
     if !is_fluent() {
-        perry_ui_windows::app::set_window_state(app_handle, value_ptr);
+        perry_ui_windows::app::set_window_state(app_handle, state);
         return;
     }
-    let value = unsafe { perry_ffi::copy_string_from_raw(value_ptr) };
-    let presenter = if value.eq_ignore_ascii_case("fullscreen") {
-        PresenterKind::FullScreen
-    } else {
-        PresenterKind::Default
-    };
-    with_app_mut(app_handle, |app| {
-        app.presenter = presenter;
-        app.maximized = value.eq_ignore_ascii_case("maximized");
-    });
+    with_app_mut(app_handle, |app| app.window_state = state);
 }
 
-pub fn set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
+pub fn set_frame_autosave_name(app_handle: i64, name: Option<String>) {
     if !is_fluent() {
-        perry_ui_windows::app::set_frame_autosave_name(app_handle, value_ptr);
+        perry_ui_windows::app::set_frame_autosave_name(app_handle, name);
         return;
     }
-    let name = unsafe { perry_ffi::copy_string_from_raw(value_ptr) };
-    with_app_mut(app_handle, |app| {
-        app.frame_autosave_name = (!name.is_empty()).then_some(name);
-    });
+    with_app_mut(app_handle, |app| app.frame_autosave_name = name);
 }
 
 pub fn set_timer(interval_ms: f64, callback: f64) {
@@ -372,33 +356,33 @@ pub fn get_app_icon(path_ptr: *const u8) -> i64 {
     perry_ui_windows::app::get_app_icon(path_ptr)
 }
 
-pub fn app_set_frameless(app_handle: i64, value: f64) {
+pub fn app_set_frameless(app_handle: i64) {
     if !is_fluent() {
-        perry_ui_windows::app::app_set_frameless(app_handle, value);
+        perry_ui_windows::app::app_set_frameless(app_handle);
     }
 }
 
-pub fn app_set_level(app_handle: i64, value_ptr: *const u8) {
+pub fn app_set_level(app_handle: i64, level: WindowLevel) {
     if !is_fluent() {
-        perry_ui_windows::app::app_set_level(app_handle, value_ptr);
+        perry_ui_windows::app::app_set_level(app_handle, level);
     }
 }
 
-pub fn app_set_transparent(app_handle: i64, value: f64) {
+pub fn app_set_transparent(app_handle: i64) {
     if !is_fluent() {
-        perry_ui_windows::app::app_set_transparent(app_handle, value);
+        perry_ui_windows::app::app_set_transparent(app_handle);
     }
 }
 
-pub fn app_set_vibrancy(app_handle: i64, value_ptr: *const u8) {
+pub fn app_set_vibrancy(app_handle: i64, material: &str) {
     if !is_fluent() {
-        perry_ui_windows::app::app_set_vibrancy(app_handle, value_ptr);
+        perry_ui_windows::app::app_set_vibrancy(app_handle, material);
     }
 }
 
-pub fn app_set_activation_policy(app_handle: i64, value_ptr: *const u8) {
+pub fn apply_activation_policy(policy: ActivationPolicy) {
     if !is_fluent() {
-        perry_ui_windows::app::app_set_activation_policy(app_handle, value_ptr);
+        perry_ui_windows::app::apply_activation_policy(policy);
     }
 }
 

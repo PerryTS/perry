@@ -1,7 +1,14 @@
 //! App lifecycle — window creation, message pump, keyboard shortcuts (Win32)
 
+mod main_window;
+
+pub use main_window::*;
+
 use crate::wide::to_wide;
 use perry_ui::callback::Callback;
+use perry_ui::frame::WindowState;
+use perry_ui::main_window::ActivationPolicy;
+use perry_ui::slots::Slots;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -307,21 +314,17 @@ pub(crate) struct AppEntry {
     root_widget: Option<i64>,
     min_size: Option<(f64, f64)>,
     max_size: Option<(f64, f64)>,
-    /// Issue #1280 — initial window state requested by App({ windowState }).
-    /// Applied at app_run time; None / "normal" => SW_SHOW.
-    window_state: Option<WindowState>,
+    window_state: WindowState,
     frame_autosave_name: Option<String>,
-    /// Activation policy ("regular" | "accessory" | "background"). For
-    /// accessory/background apps the launch window is suppressed (the tray
-    /// owns presentation), mirroring the macOS/GTK4 backends.
-    activation_policy: Option<String>,
 }
 
-/// Issue #1280 — initial window state for the main app window.
-#[derive(Copy, Clone)]
-pub(crate) enum WindowState {
-    Maximized,
-    Fullscreen,
+/// The first app window.
+fn main_app<R>(read: impl FnOnce(&AppEntry) -> R) -> Option<R> {
+    APPS.with_borrow(|apps| apps.iter().next().map(|(_, app)| read(app)))
+}
+
+fn app_hwnd(app_handle: i64) -> Option<HWND> {
+    APPS.with_borrow(|apps| apps.get(app_handle).map(|app| app.hwnd))
 }
 
 struct ShortcutEntry {
@@ -338,11 +341,7 @@ struct TimerEntry {
 }
 
 thread_local! {
-    pub(crate) static APPS: RefCell<Vec<AppEntry>> = RefCell::new(Vec::new());
-    /// Activation policy set (via `appSetActivationPolicy`) before `App()`
-    /// builds the AppEntry. Handle-agnostic, mirroring the macOS backend, so
-    /// the synthetic 0 app-handle from the 1-arg TS form still works.
-    static PENDING_ACTIVATION_POLICY: RefCell<Option<String>> = const { RefCell::new(None) };
+    pub(crate) static APPS: RefCell<Slots<AppEntry>> = const { RefCell::new(Slots::new()) };
     static SHORTCUTS: RefCell<Vec<ShortcutEntry>> = RefCell::new(Vec::new());
     static TIMERS: RefCell<Vec<TimerEntry>> = RefCell::new(Vec::new());
     static ON_ACTIVATE: RefCell<Option<Callback>> = const { RefCell::new(None) };
@@ -371,8 +370,7 @@ fn wants_dialog_navigation(hwnd: HWND) -> bool {
         // focus, keyboard messages target the window itself, and the first
         // Tab must still bootstrap focus into the first WS_TABSTOP child.
         let probe_val = probe.0 as isize;
-        let is_app_window =
-            APPS.with(|apps| apps.borrow().iter().any(|a| a.hwnd.0 as isize == probe_val));
+        let is_app_window = APPS.with_borrow(|apps| apps.iter().any(|(_, app)| app.hwnd == probe));
         if is_app_window || crate::window::is_perry_window_hwnd(probe_val) {
             return true;
         }
@@ -389,10 +387,7 @@ fn wants_dialog_navigation(hwnd: HWND) -> bool {
 
 /// Get the HWND of the first (main) app window.
 pub fn get_main_hwnd() -> Option<HWND> {
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        apps.first().map(|a| a.hwnd)
-    })
+    main_app(|app| app.hwnd)
 }
 
 /// Create an app window. Returns app handle (1-based).
@@ -461,28 +456,23 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
         // No-op / ignored on Windows 10 and earlier.
         crate::dwm::apply_default_window_chrome(hwnd);
 
-        APPS.with(|apps| {
-            let mut apps = apps.borrow_mut();
-            apps.push(AppEntry {
+        APPS.with_borrow_mut(|apps| {
+            apps.insert(AppEntry {
                 hwnd,
                 root_widget: None,
                 min_size: None,
                 max_size: None,
-                window_state: None,
+                window_state: WindowState::Normal,
                 frame_autosave_name: None,
-                activation_policy: PENDING_ACTIVATION_POLICY.with(|p| p.borrow().clone()),
-            });
-            apps.len() as i64
+            })
         })
     }
 }
 
 /// Set the root widget of an app.
 pub fn app_set_body(app_handle: i64, root_handle: i64) {
-    let hwnd = APPS.with(|apps| {
-        let mut apps = apps.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        let app = apps.get_mut(idx)?;
+    let hwnd = APPS.with_borrow_mut(|apps| {
+        let app = apps.get_mut(app_handle)?;
         app.root_widget = Some(root_handle);
         Some(app.hwnd)
     });
@@ -512,50 +502,25 @@ pub fn app_run(app_handle: i64) {
 
     // Native placement/show calls synchronously dispatch messages. Release
     // the app table borrow first so callbacks can read or mutate app state.
-    let config = APPS.with(|apps| {
-        let apps = apps.borrow();
-        let entry = apps.get(app_handle.saturating_sub(1) as usize)?;
+    let config = APPS.with_borrow(|apps| {
+        let entry = apps.get(app_handle)?;
         Some((
             entry.hwnd,
             entry.window_state,
-            entry.activation_policy.clone(),
             entry.frame_autosave_name.clone(),
         ))
     });
-    if let Some((hwnd, mut state, activation_policy, frame_autosave_name)) = config {
+    if let Some((hwnd, mut state, frame_autosave_name)) = config {
         if let Some(store) = frame_autosave_name
             .as_deref()
             .and_then(crate::frame_persistence::FrameStore::new)
         {
-            use crate::frame_persistence::WindowState as SavedState;
-            let fallback = match state {
-                Some(WindowState::Maximized) => SavedState::Maximized,
-                Some(WindowState::Fullscreen) => SavedState::Fullscreen,
-                None => SavedState::Normal,
-            };
-            state = match crate::frame_persistence::install(hwnd, store, fallback) {
-                SavedState::Maximized => Some(WindowState::Maximized),
-                SavedState::Fullscreen => Some(WindowState::Fullscreen),
-                SavedState::Normal => None,
-            };
+            state = crate::frame_persistence::install(hwnd, store, state);
         }
-        // Accessory/background apps stay window-less at launch (the
-        // tray owns presentation); open windows on demand instead.
-        // Mirrors the macOS/GTK4 backends.
-        let suppress_window = matches!(
-            activation_policy.as_deref(),
-            Some("accessory") | Some("background")
-        );
-        // Pre-App() `appSetActivationPolicy` couldn't apply the
-        // taskbar style (the hwnd didn't exist yet); do it here.
-        if suppress_window {
-            unsafe {
-                let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                let new_style = (ex_style & !WS_EX_APPWINDOW.0) | WS_EX_TOOLWINDOW.0;
-                SetWindowLongW(hwnd, GWL_EXSTYLE, new_style as i32);
-            }
-        }
-        if !suppress_window {
+        // A program can choose the policy before it has a window to apply it to.
+        let policy = ActivationPolicy::current();
+        apply_activation_policy(policy);
+        if !policy.hides_main_window() {
             unsafe {
                 // Issue #1280 — apply requested initial window state.
                 // Fullscreen on Win32 = drop WS_OVERLAPPEDWINDOW frame and
@@ -563,7 +528,7 @@ pub fn app_run(app_handle: i64) {
                 // area, which excludes the taskbar). Maximized = standard
                 // SW_SHOWMAXIMIZED which respects the taskbar.
                 match state {
-                    Some(WindowState::Fullscreen) => {
+                    WindowState::Fullscreen => {
                         let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
                         let new_style = style & !WS_OVERLAPPEDWINDOW.0;
                         SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
@@ -586,10 +551,10 @@ pub fn app_run(app_handle: i64) {
                         }
                         let _ = ShowWindow(hwnd, SW_SHOW);
                     }
-                    Some(WindowState::Maximized) => {
+                    WindowState::Maximized => {
                         let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
                     }
-                    None => {
+                    WindowState::Normal => {
                         let _ = ShowWindow(hwnd, SW_SHOW);
                     }
                 }
@@ -601,20 +566,10 @@ pub fn app_run(app_handle: i64) {
     // PERRY_UI_TEST_MODE: schedule a one-shot exit timer so CI can verify
     // that the app launched without a human keeping it open.
     if perry_ui::test_mode::is_test_mode() {
-        APPS.with(|apps| {
-            let apps = apps.borrow();
-            let idx = (app_handle - 1) as usize;
-            if idx < apps.len() {
-                unsafe {
-                    let _ = SetTimer(
-                        Some(apps[idx].hwnd),
-                        TEST_EXIT_TIMER_ID,
-                        perry_ui::test_mode::exit_delay_ms(),
-                        None,
-                    );
-                }
-            }
-        });
+        if let Some(hwnd) = app_hwnd(app_handle) {
+            let delay = perry_ui::test_mode::exit_delay_ms();
+            unsafe { SetTimer(Some(hwnd), TEST_EXIT_TIMER_ID, delay, None) };
+        }
     }
 
     perry_ui::geisterhand::install(Some(perry_ui::geisterhand::Reader {
@@ -623,11 +578,7 @@ pub fn app_run(app_handle: i64) {
         frames: crate::widgets::frames,
     }));
 
-    let main_hwnd = APPS.with(|apps| {
-        let apps = apps.borrow();
-        apps.get((app_handle - 1) as usize).map(|app| app.hwnd)
-    });
-    if let Some(main_hwnd) = main_hwnd {
+    if let Some(main_hwnd) = app_hwnd(app_handle) {
         let frame_driver = FrameDriver::start(main_hwnd);
         RUNTIME_WAKE_PENDING.store(false, Ordering::Release);
         unsafe {
@@ -864,248 +815,6 @@ fn try_handle_shortcut(vk: u16) -> bool {
     }
 }
 
-/// Set minimum window size.
-pub fn set_min_size(app_handle: i64, w: f64, h: f64) {
-    APPS.with(|apps| {
-        let mut apps = apps.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].min_size = Some((w, h));
-        }
-    });
-}
-
-/// Set maximum window size.
-pub fn set_max_size(app_handle: i64, w: f64, h: f64) {
-    APPS.with(|apps| {
-        let mut apps = apps.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].max_size = Some((w, h));
-        }
-    });
-}
-
-/// Record the stable name; restore after window setup and before presentation.
-pub fn set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
-    let name = unsafe { str_from_header(value_ptr) };
-    APPS.with(|apps| {
-        if let Some(entry) = apps
-            .borrow_mut()
-            .get_mut(app_handle.saturating_sub(1) as usize)
-        {
-            entry.frame_autosave_name = (!name.is_empty()).then_some(name);
-        }
-    });
-}
-
-/// Issue #1280 — record the requested initial window state. The state is
-/// applied in `app_run` (Win32 needs the window to exist + be ready before
-/// `ShowWindow(SW_SHOWMAXIMIZED)` or the fullscreen frame swap takes effect).
-/// `value_ptr` is a perry-runtime StringHeader pointer to one of
-/// "normal" | "maximized" | "fullscreen". Anything else is silently ignored.
-pub fn set_window_state(app_handle: i64, value_ptr: *const u8) {
-    let state_str = unsafe { str_from_header(value_ptr) };
-    let state = match state_str.as_str() {
-        "maximized" => Some(WindowState::Maximized),
-        "fullscreen" => Some(WindowState::Fullscreen),
-        // "normal" or anything else => default behavior (SW_SHOW).
-        _ => None,
-    };
-    APPS.with(|apps| {
-        let mut apps = apps.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].window_state = state;
-        }
-    });
-}
-
-/// Resize the main app window dynamically.
-pub fn app_set_size(app_handle: i64, width: f64, height: f64) {
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let hwnd = apps[idx].hwnd;
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    width as i32,
-                    height as i32,
-                    SWP_NOMOVE | SWP_NOZORDER,
-                );
-            }
-        }
-    });
-}
-
-/// Set frameless window mode (no titlebar).
-/// `value` is a NaN-boxed boolean — TAG_TRUE = 0x7FFC_0000_0000_0004.
-pub fn app_set_frameless(app_handle: i64, value: f64) {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    if value.to_bits() != TAG_TRUE {
-        return;
-    }
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let hwnd = apps[idx].hwnd;
-            unsafe {
-                // Change from WS_OVERLAPPEDWINDOW to WS_POPUP for a borderless window
-                SetWindowLongW(
-                    hwnd,
-                    GWL_STYLE,
-                    (WS_POPUP.0 | WS_CLIPCHILDREN.0 | WS_VISIBLE.0) as i32,
-                );
-                // Force redraw after style change
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-                );
-
-                // Request rounded corners on Windows 11+ via DWM.
-                crate::dwm::apply_rounded_corners(hwnd);
-            }
-        }
-    });
-}
-
-/// Set window level: "floating", "statusBar", "modal", or "normal".
-pub fn app_set_level(app_handle: i64, value_ptr: *const u8) {
-    let level_str = unsafe { str_from_header(value_ptr) };
-    if level_str.is_empty() {
-        return;
-    }
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let hwnd = apps[idx].hwnd;
-            unsafe {
-                let insert_after = match level_str.as_str() {
-                    "floating" | "statusBar" => HWND_TOPMOST,
-                    "modal" => HWND_TOPMOST,
-                    _ => HWND_NOTOPMOST,
-                };
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(insert_after),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE,
-                );
-            }
-        }
-    });
-}
-
-/// Set window transparency (transparent background).
-/// `value` is a NaN-boxed boolean.
-pub fn app_set_transparent(app_handle: i64, value: f64) {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    if value.to_bits() != TAG_TRUE {
-        return;
-    }
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let hwnd = apps[idx].hwnd;
-            unsafe {
-                // Add WS_EX_LAYERED for per-pixel alpha
-                let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                SetWindowLongW(hwnd, GWL_EXSTYLE, (ex_style | WS_EX_LAYERED.0) as i32);
-                // SetLayeredWindowAttributes for basic transparency
-                // 230 = ~90% opacity as a reasonable default
-                SetLayeredWindowAttributes(hwnd, COLORREF(0), 230, LWA_ALPHA);
-            }
-        }
-    });
-}
-
-/// Set vibrancy/backdrop material.
-/// On Windows 11+: uses DwmSetWindowAttribute with DWMWA_SYSTEMBACKDROP_TYPE.
-pub fn app_set_vibrancy(app_handle: i64, value_ptr: *const u8) {
-    let material_str = unsafe { str_from_header(value_ptr) };
-    if material_str.is_empty() {
-        return;
-    }
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            let hwnd = apps[idx].hwnd;
-            unsafe {
-                // DWMWA_SYSTEMBACKDROP_TYPE = 38 (Windows 11 22H2+)
-                // Values: 0=Auto, 1=None, 2=Mica, 3=Acrylic, 4=MicaAlt
-                let backdrop_type: i32 = match material_str.as_str() {
-                    "sidebar" | "underWindowBackground" | "behindWindow" => 2, // Mica
-                    "menu" | "popover" | "tooltip" | "hudWindow" => 3,         // Acrylic
-                    "titlebar" | "headerView" => 4,                            // Mica Alt
-                    _ => 3,                                                    // Acrylic default
-                };
-
-                crate::dwm::set_backdrop(hwnd, backdrop_type);
-
-                // Also enable dark mode title bar for better blending
-                crate::dwm::set_attr_i32(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, 1);
-
-                // Extend client area into frame for borderless mica/acrylic
-                // #[link] so the cargo-test harness link resolves too
-                // (the final app link adds dwmapi.lib itself).
-                #[link(name = "dwmapi")]
-                unsafe extern "system" {
-                    fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const [i32; 4]) -> i32;
-                }
-                let margins: [i32; 4] = [-1, -1, -1, -1]; // MARGINS { -1, -1, -1, -1 }
-                let _ = DwmExtendFrameIntoClientArea(hwnd.0 as isize, &margins);
-            }
-        }
-    });
-}
-
-/// Set activation policy: "regular", "accessory", or "background".
-/// On Windows: "accessory" uses WS_EX_TOOLWINDOW (no taskbar entry).
-pub fn app_set_activation_policy(app_handle: i64, value_ptr: *const u8) {
-    let policy_str = unsafe { str_from_header(value_ptr) };
-    if policy_str.is_empty() {
-        return;
-    }
-    // Stash handle-agnostically (mirrors macOS): `App()` reads this when it
-    // builds the AppEntry, and `app_run` applies the taskbar style + window
-    // suppression. This is the path our 1-arg TS form (synthetic 0 handle,
-    // called before App()) takes. The block below additionally handles a
-    // post-create call where the hwnd already exists.
-    PENDING_ACTIVATION_POLICY.with(|p| *p.borrow_mut() = Some(policy_str.to_string()));
-    if policy_str == "accessory" || policy_str == "background" {
-        APPS.with(|apps| {
-            let apps = apps.borrow();
-            let idx = (app_handle - 1) as usize;
-            if idx < apps.len() {
-                let hwnd = apps[idx].hwnd;
-                unsafe {
-                    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                    // Remove WS_EX_APPWINDOW, add WS_EX_TOOLWINDOW to hide from taskbar
-                    let new_style = (ex_style & !WS_EX_APPWINDOW.0) | WS_EX_TOOLWINDOW.0;
-                    SetWindowLongW(hwnd, GWL_EXSTYLE, new_style as i32);
-                }
-            }
-        });
-    }
-}
-
 /// Set a repeating timer.
 pub fn set_timer(interval_ms: f64, callback: f64) {
     let callback = Callback::new(callback);
@@ -1119,18 +828,9 @@ pub fn set_timer(interval_ms: f64, callback: f64) {
             callback,
         });
 
-        {
-            APPS.with(|apps| {
-                let apps = apps.borrow();
-                if let Some(app) = apps.first() {
-                    unsafe {
-                        let _ = SetTimer(Some(app.hwnd), timer_id, ms, None);
-                    }
-                }
-            });
+        if let Some(hwnd) = get_main_hwnd() {
+            unsafe { SetTimer(Some(hwnd), timer_id, ms, None) };
         }
-
-        let _ = timer_id;
     });
 }
 
@@ -1200,30 +900,14 @@ fn run(slot: &'static std::thread::LocalKey<RefCell<Option<Callback>>>) {
     }
 }
 
-/// Get app min/max sizes for WM_GETMINMAXINFO.
-pub fn get_size_constraints(app_handle: i64) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            (apps[idx].min_size, apps[idx].max_size)
-        } else {
-            (None, None)
-        }
-    })
+/// The size limits of the main window, for WM_GETMINMAXINFO.
+fn size_limits() -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+    main_app(|app| (app.min_size, app.max_size)).unwrap_or_default()
 }
 
 /// Get root widget handle for an app.
 pub fn get_root_widget(app_handle: i64) -> Option<i64> {
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].root_widget
-        } else {
-            None
-        }
-    })
+    APPS.with_borrow(|apps| apps.get(app_handle)?.root_widget)
 }
 
 /// Custom message ID for deferred layout requests.
@@ -1240,45 +924,34 @@ thread_local! {
 /// Uses PostMessage so multiple rapid calls (e.g., during tree rebuild)
 /// are coalesced into a single layout pass in the message loop.
 pub fn request_layout() {
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        if let Some(app) = apps.first() {
-            if app.root_widget.is_some() {
-                if LAYOUT_PENDING.with(|p| p.replace(true)) {
-                    return; // one already queued
-                }
-                unsafe {
-                    if PostMessageW(Some(app.hwnd), WM_PERRY_LAYOUT, WPARAM(0), LPARAM(0)).is_err()
-                    {
-                        // Queue full / window gone — don't wedge the flag.
-                        LAYOUT_PENDING.with(|p| p.set(false));
-                    }
-                }
-            }
-        }
-    });
+    let Some((hwnd, Some(_))) = main_app(|app| (app.hwnd, app.root_widget)) else {
+        return;
+    };
+    if LAYOUT_PENDING.replace(true) {
+        return; // one already queued
+    }
+    if unsafe { PostMessageW(Some(hwnd), WM_PERRY_LAYOUT, WPARAM(0), LPARAM(0)) }.is_err() {
+        // Queue full / window gone — don't wedge the flag.
+        LAYOUT_PENDING.set(false);
+    }
 }
 
 /// Perform an immediate layout pass on the main window's root widget.
 fn do_layout() {
-    APPS.with(|apps| {
-        let apps = apps.borrow();
-        if let Some(app) = apps.first() {
-            if let Some(root) = app.root_widget {
-                unsafe {
-                    let mut rect = RECT::default();
-                    let _ = GetClientRect(app.hwnd, &mut rect);
-                    if rect.right > 0 && rect.bottom > 0 {
-                        if let Some(child_hwnd) = crate::widgets::get_hwnd(root) {
-                            let _ = MoveWindow(child_hwnd, 0, 0, rect.right, rect.bottom, true);
-                            crate::layout::layout_widget(root, rect.right, rect.bottom);
-                        }
-                        let _ = InvalidateRect(Some(app.hwnd), None, true);
-                    }
-                }
+    let Some((hwnd, Some(root))) = main_app(|app| (app.hwnd, app.root_widget)) else {
+        return;
+    };
+    unsafe {
+        let mut rect = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rect);
+        if rect.right > 0 && rect.bottom > 0 {
+            if let Some(child_hwnd) = crate::widgets::get_hwnd(root) {
+                let _ = MoveWindow(child_hwnd, 0, 0, rect.right, rect.bottom, true);
+                crate::layout::layout_widget(root, rect.right, rect.bottom);
             }
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
-    });
+    }
 }
 
 // =============================================================================
@@ -1351,7 +1024,7 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_GETMINMAXINFO => {
             let info = &mut *(lparam.0 as *mut MINMAXINFO);
-            let (min, max) = get_size_constraints(1);
+            let (min, max) = size_limits();
             if let Some((w, h)) = min {
                 info.ptMinTrackSize = POINT { x: w as i32, y: h as i32 };
             }

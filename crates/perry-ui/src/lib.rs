@@ -17,6 +17,8 @@ pub mod keys;
 pub mod lazy_list;
 pub mod link;
 pub mod locale;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod main_window;
 pub mod media;
 pub mod menu;
 pub mod navigation;

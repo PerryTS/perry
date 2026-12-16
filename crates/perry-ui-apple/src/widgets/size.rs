@@ -71,13 +71,13 @@ pub fn match_parent_height(child: &NativeView) {
 }
 
 /// Pin the four edges of `child` to `parent`, which already contains it.
-pub fn fill(child: &NativeView, parent: &NativeView) {
+pub fn fill(child: &NativeView, parent: &AnyObject) {
     let _: () = unsafe { msg_send![child, setTranslatesAutoresizingMaskIntoConstraints: false] };
     pin(child, parent, [sel!(topAnchor), sel!(bottomAnchor)]);
     pin(child, parent, [sel!(leadingAnchor), sel!(trailingAnchor)]);
 }
 
-fn pin(child: &NativeView, parent: &NativeView, anchors: [Sel; 2]) {
+fn pin(child: &NativeView, parent: &AnyObject, anchors: [Sel; 2]) {
     for anchor in anchors {
         unsafe {
             let of_child: Retained<AnyObject> = msg_send![child, performSelector: anchor];
