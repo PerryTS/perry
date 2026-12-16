@@ -581,7 +581,7 @@ http = "1"
 # exchange downgrade). Published 2026-10-14, inside the 7-day soak; locked once
 # with the owner-approved one-time publish-age override (2026-10-16). The
 # override lapses on its own on 2026-10-21, when 0.23.46 clears the window.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 rustls-pemfile = "2"
 socket2 = "0.6"
 # url 2.5.9 (Cargo.lock) fixes RUSTSEC-2026-0592 in 2.5.8. Published
