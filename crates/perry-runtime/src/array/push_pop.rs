@@ -1876,6 +1876,8 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
             // extensions logical and let later indexed writes choose storage.
             if n > (*arr).capacity && n > 1_000_000 {
                 (*arr).length = n;
+                // A raise of `length` that writes no slot and notes nothing.
+                crate::array::element_shape::clear_element_shape(arr);
                 refresh_array_numeric_layout(arr);
                 return Ok(());
             }
