@@ -4,6 +4,11 @@
 macro_rules! export_rich_content {
     ($($widgets:ident)::+) => {
         #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_rich_text_create(width: f64, height: f64, on_change: f64) -> i64 {
+            $($widgets)::+::rich_text::create(width, height, on_change)
+        }
+
+        #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_rich_text_set_string(h: i64, t: i64) {
             $($widgets)::+::rich_text::set_string(h, t as *const u8)
         }

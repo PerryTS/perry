@@ -80,32 +80,6 @@ pub extern "C" fn perry_ui_lazyvstack_update(handle: i64, count: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(_handle: i64, _height: f64) {}
 
-// Table (stub — not yet implemented on Windows)
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_create(row_count: f64, col_count: f64, render: f64) -> i64 {
-    widgets::table::create(row_count, col_count, render)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_column_header(handle: i64, col: i64, title_ptr: i64) {
-    widgets::table::set_column_header(handle, col, title_ptr as *const u8);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_column_width(handle: i64, col: i64, width: f64) {
-    widgets::table::set_column_width(handle, col, width);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_update_row_count(handle: i64, count: i64) {
-    widgets::table::update_row_count(handle, count);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_set_on_row_select(handle: i64, callback: f64) {
-    widgets::table::set_on_row_select(handle, callback);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_selected_row(handle: i64) -> i64 {
-    widgets::table::get_selected_row(handle)
-}
-
 /// Create a VStack with custom insets (DPI-scaled).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vstack_create_with_insets(

@@ -13,11 +13,4 @@ pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i
     widgets::adbanner::create(unit_id_ptr as *const u8, size_ptr as *const u8)
 }
 
-/// Create a Picker (dropdown). style: 0=dropdown, 1=segmented. Returns widget handle.
-#[unsafe(no_mangle)]
-// Issue #478 — Rich text editor — real iOS impl via UITextView.
-pub extern "C" fn perry_ui_rich_text_create(w: f64, h: f64, cb: f64) -> i64 {
-    widgets::rich_text::create(w, h, cb)
-}
-
 perry_ui::export_radio_group!();

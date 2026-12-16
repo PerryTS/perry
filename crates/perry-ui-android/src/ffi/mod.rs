@@ -1,7 +1,6 @@
 //! FFI exports for the Android UI surface.
 
 pub mod basic_widgets;
-pub mod canvas_picker;
 pub mod embed_misc;
 pub mod image_nav;
 pub mod issue_553;
@@ -18,7 +17,6 @@ pub mod text_scroll;
 // Without this, code that references `crate::perry_ui_*` (notably
 // `app.rs` and `geisterhand_style.rs`) fails to resolve.
 pub use basic_widgets::*;
-pub use canvas_picker::*;
 pub use embed_misc::*;
 pub use image_nav::*;
 pub use issue_553::*;
@@ -29,6 +27,3 @@ pub use state_widgets::*;
 pub use system_api::*;
 pub use tabbar_layout::*;
 pub use text_scroll::*;
-
-mod table;
-pub use table::*;

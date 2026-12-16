@@ -160,41 +160,6 @@ pub extern "C" fn __wrapper_hone_get_app_files_dir(_closure_ptr: i64) -> f64 {
 // keep their own AVFoundation / CameraX backends.
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_create() -> i64 {
-    crate::camera::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_start(handle: i64) {
-    crate::camera::start(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_stop(handle: i64) {
-    crate::camera::stop(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_freeze(handle: i64) {
-    crate::camera::freeze(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_unfreeze(handle: i64) {
-    crate::camera::unfreeze(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_sample_color(x: f64, y: f64) -> f64 {
-    crate::camera::sample_color(x, y)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_camera_set_on_tap(handle: i64, callback: f64) {
-    crate::camera::set_on_tap(handle, callback)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_register_frame_callback(handle: i64, callback: f64) {
     crate::camera::register_frame_callback(handle, callback)
 }

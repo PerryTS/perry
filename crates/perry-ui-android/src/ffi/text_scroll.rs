@@ -1,6 +1,6 @@
-//! Text styling, insets, scrolling and the keyboard.
+//! Text styling, insets and scrolling.
 
-use crate::{app, widgets};
+use crate::widgets;
 
 unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
@@ -54,62 +54,10 @@ pub extern "C" fn perry_ui_scrollview_set_child(scroll_handle: i64, child_handle
     widgets::scrollview::set_child(scroll_handle, child_handle);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_add_keyboard_shortcut(key_ptr: i64, modifiers: f64, callback: f64) {
-    app::add_keyboard_shortcut(key_ptr as *const u8, modifiers, callback);
-}
-
 /// System Back handler (`onBackPressed`); see `crate::back`.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_on_back(callback: f64) {
     crate::back::set_on_back(callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_register_global_hotkey(_key: i64, _mods: f64, _cb: f64) {}
-
-// Continuous keyboard events (issue #1864). PerryActivity.dispatchKeyEvent
-// bridges via `nativeDispatchKey` (see crate::keyboard); these setters just
-// store handlers in the shared dispatcher.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_key_down(handle: i64, cb: f64) {
-    crate::keyboard::set_on_key_down(handle, cb);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_key_up(handle: i64, cb: f64) {
-    crate::keyboard::set_on_key_up(handle, cb);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_on_key_down(cb: f64) {
-    crate::keyboard::set_on_key_down(0, cb);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_on_key_up(cb: f64) {
-    crate::keyboard::set_on_key_up(0, cb);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_focus_widget(handle: i64) {
-    crate::keyboard::focus_widget(handle);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_blur_widget(handle: i64) {
-    crate::keyboard::blur_widget(handle);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_is_key_down(code: f64) -> i64 {
-    let raw = code as i32;
-    if !(0..=u16::MAX as i32).contains(&raw) {
-        return 0;
-    }
-    if crate::keyboard::is_key_down(raw as u16) {
-        1
-    } else {
-        0
-    }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_current_modifiers() -> i64 {
-    crate::keyboard::current_modifiers() as i64
 }
 
 #[unsafe(no_mangle)]

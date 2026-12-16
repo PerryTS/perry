@@ -9,12 +9,12 @@ thread_local! {
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
-    set_body: crate::ffi::app_window::perry_ui_window_set_body,
-    show: crate::ffi::app_window::perry_ui_window_show,
-    hide: crate::ffi::app_window::perry_ui_window_hide,
-    close: crate::ffi::app_window::perry_ui_window_close,
-    set_size: crate::ffi::app_window::perry_ui_window_set_size,
-    on_focus_lost: crate::ffi::app_window::perry_ui_window_on_focus_lost,
+    set_body,
+    show,
+    hide,
+    close,
+    set_size,
+    on_focus_lost,
 };
 
 /// Create a new window (multi-window support).
@@ -39,7 +39,7 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 }
 
 /// Set the body (root widget) of a window.
-pub fn set_body(window_handle: i64, widget_handle: i64) {
+pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     WINDOWS.with(|w| {
         if let Some(window) = w.borrow().get(&window_handle) {
             if let Some(widget) = crate::widgets::get_widget(widget_handle) {
@@ -50,7 +50,7 @@ pub fn set_body(window_handle: i64, widget_handle: i64) {
 }
 
 /// Show a window.
-pub fn show(window_handle: i64) {
+pub extern "C" fn show(window_handle: i64) {
     WINDOWS.with(|w| {
         if let Some(window) = w.borrow().get(&window_handle) {
             window.present();
@@ -59,7 +59,7 @@ pub fn show(window_handle: i64) {
 }
 
 /// Close a window.
-pub fn close(window_handle: i64) {
+pub extern "C" fn close(window_handle: i64) {
     WINDOWS.with(|w| {
         if let Some(window) = w.borrow().get(&window_handle) {
             window.close();
@@ -68,7 +68,7 @@ pub fn close(window_handle: i64) {
 }
 
 /// Hide a window without destroying it.
-pub fn hide(window_handle: i64) {
+pub extern "C" fn hide(window_handle: i64) {
     WINDOWS.with(|w| {
         if let Some(window) = w.borrow().get(&window_handle) {
             window.set_visible(false);
@@ -77,7 +77,7 @@ pub fn hide(window_handle: i64) {
 }
 
 /// Set window size.
-pub fn set_size(window_handle: i64, width: f64, height: f64) {
+pub extern "C" fn set_size(window_handle: i64, width: f64, height: f64) {
     WINDOWS.with(|w| {
         if let Some(window) = w.borrow().get(&window_handle) {
             window.set_default_size(width as i32, height as i32);
@@ -86,7 +86,7 @@ pub fn set_size(window_handle: i64, width: f64, height: f64) {
 }
 
 /// Register a callback for focus loss.
-pub fn on_focus_lost(window_handle: i64, callback: f64) {
+pub extern "C" fn on_focus_lost(window_handle: i64, callback: f64) {
     unsafe extern "C" {
         fn js_nanbox_get_pointer(value: f64) -> i64;
         fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;

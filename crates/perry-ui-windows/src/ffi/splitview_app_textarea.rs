@@ -1,6 +1,6 @@
 // FFI: SplitView/VBox stubs, app icon/level/transparency, file-open polling,
 // TextArea (Win32 EDIT control with ES_MULTILINE | WS_VSCROLL).
-use crate::{app, widgets};
+use crate::widgets;
 
 // =============================================================================
 // Splitview / VBox stubs (iOS-only layout containers)
@@ -39,31 +39,6 @@ pub extern "C" fn perry_ui_frame_split_add_child(_handle: i64, _child: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_icon(_path_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_frameless(app_handle: i64, value: f64) {
-    app::app_set_frameless(app_handle, value);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_level(app_handle: i64, value_ptr: i64) {
-    app::app_set_level(app_handle, value_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_transparent(app_handle: i64, value: f64) {
-    app::app_set_transparent(app_handle, value);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_vibrancy(app_handle: i64, value_ptr: i64) {
-    app::app_set_vibrancy(app_handle, value_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_activation_policy(app_handle: i64, value_ptr: i64) {
-    app::app_set_activation_policy(app_handle, value_ptr as *const u8);
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {

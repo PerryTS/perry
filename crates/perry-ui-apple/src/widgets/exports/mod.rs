@@ -4,16 +4,13 @@ mod canvas;
 #[cfg(not(target_os = "tvos"))]
 mod chart;
 mod map_view;
-#[cfg(not(target_os = "tvos"))]
-mod pdf_view;
-#[cfg(not(target_os = "tvos"))]
-mod webview;
 
 pub use canvas::*;
 #[cfg(not(target_os = "tvos"))]
 pub use chart::*;
 pub use map_view::*;
+
 #[cfg(not(target_os = "tvos"))]
-pub use pdf_view::*;
+perry_ui::export_pdf_view!(crate::widgets::pdf_view);
 #[cfg(not(target_os = "tvos"))]
-pub use webview::*;
+perry_ui::export_webview!(crate::widgets::webview);

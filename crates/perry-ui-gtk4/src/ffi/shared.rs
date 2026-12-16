@@ -1,24 +1,37 @@
 //! The functions that forward the same way in every backend.
 
+perry_ui::export_app_lifecycle!(crate::app);
 perry_ui::export_attributed_text!(crate::widgets);
 perry_ui::export_audio!(crate::audio);
+perry_ui::export_camera!(crate::camera);
 perry_ui::export_canvas!(crate::widgets);
 perry_ui::export_chart!(crate::widgets);
 perry_ui::export_clipboard!(crate::clipboard);
+perry_ui::export_command_palette!(crate::widgets::command_palette);
 perry_ui::export_containers!(crate::widgets);
 perry_ui::export_image_gallery!(crate::widgets);
 perry_ui::export_images!(crate::widgets);
 perry_ui::export_inputs!(crate::widgets);
+perry_ui::export_keyboard!(crate::keyboard);
 perry_ui::export_keychain!(crate::keychain);
+perry_ui::export_main_window!(crate::app);
 perry_ui::export_map_view!(crate::widgets);
 perry_ui::export_media_playback!(crate::media_playback);
 perry_ui::export_menu!(crate::menu);
 perry_ui::export_menu_bar!(crate::menu);
 perry_ui::export_pickers!(crate::widgets);
+perry_ui::export_pointer!(crate::widgets);
 perry_ui::export_radio_group!();
 perry_ui::export_rich_content!(crate::widgets);
 perry_ui::export_scrolling!(crate::widgets);
+perry_ui::export_sheet!(crate::sheet);
 perry_ui::export_styling!(crate::widgets);
 perry_ui::export_system!(crate::system);
 perry_ui::export_text!(crate::widgets);
+perry_ui::export_toolbar!(crate::toolbar);
+perry_ui::export_tray!(crate::tray);
 perry_ui::export_web_only!();
+perry_ui::export_webview!(crate::widgets::webview);
+perry_ui::export_wheel_picker_as_picker!(crate::widgets::picker);
+perry_ui::export_window_controls!(crate::window);
+perry_ui::export_windows!(crate::window);

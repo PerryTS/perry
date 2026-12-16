@@ -577,7 +577,9 @@ pub mod drift {
         };
         let mut sources = vec![workspace_root.join(lib_rs).with_file_name("")];
         let left_out = |name: &str| match plat {
-            Platform::MacOS => UIKIT.contains(&name) || name == "unsupported",
+            Platform::MacOS => {
+                UIKIT.contains(&name) || name == "desktop_only.rs" || name == "unsupported"
+            }
             Platform::WatchOS => UIKIT.contains(&name) || name == "widgets",
             Platform::IOS => name == "unsupported",
             Platform::TVOS | Platform::VisionOS => false,

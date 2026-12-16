@@ -86,11 +86,11 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeTableRenderCell(
     })
 }
 
-pub fn set_column_header(handle: i64, col: i64, title: i64) {
+pub fn set_column_header(handle: i64, col: i64, title: *const u8) {
     let Ok(col) = i32::try_from(col) else {
         return;
     };
-    let title = unsafe { crate::app::str_from_header(title as *const u8) };
+    let title = unsafe { crate::app::str_from_header(title) };
     with_table(handle, (), |env, view| {
         let text = env.new_string(title).unwrap();
         env.call_method(
@@ -173,13 +173,13 @@ pub fn set_on_sort_change(handle: i64, closure: f64) {
     })
 }
 
-pub fn set_allows_multiple_selection(handle: i64, allow: i64) {
+pub fn set_allows_multiple_selection(handle: i64, allow: bool) {
     with_table(handle, (), |env, view| {
         env.call_method(
             view,
             jni::jni_str!("setMultiple"),
             jni::jni_sig!("(Z)V"),
-            &[JValue::Bool(allow != 0)],
+            &[JValue::Bool(allow)],
         )
         .expect("Table setMultiple failed");
     })
@@ -216,8 +216,8 @@ pub fn get_selected_row_at(handle: i64, index: i64) -> i64 {
     })
 }
 
-pub fn set_filter_text(handle: i64, title: i64) {
-    let title = unsafe { crate::app::str_from_header(title as *const u8) };
+pub fn set_filter_text(handle: i64, title: *const u8) {
+    let title = unsafe { crate::app::str_from_header(title) };
     with_table(handle, (), |env, view| {
         let text = env.new_string(title).unwrap();
         env.call_method(

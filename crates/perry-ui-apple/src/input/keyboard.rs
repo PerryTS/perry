@@ -34,9 +34,11 @@ unsafe extern "C" {
 
 pub fn set_on_key_down(handle: i64, callback: f64) {
     key_dispatch::set_on_key_down(handle, callback);
+    make_first_responder();
 }
 pub fn set_on_key_up(handle: i64, callback: f64) {
     key_dispatch::set_on_key_up(handle, callback);
+    make_first_responder();
 }
 pub fn focus_widget(handle: i64) {
     key_dispatch::focus_widget(handle);
@@ -170,7 +172,7 @@ pub fn install_view_controller_overrides() {
 
 /// Make the current root view controller's view become first responder so
 /// hardware key events route to our overrides. Safe to call multiple times.
-pub fn make_first_responder() {
+fn make_first_responder() {
     unsafe {
         let app_cls = AnyClass::get(c"UIApplication");
         let Some(app_cls) = app_cls else {

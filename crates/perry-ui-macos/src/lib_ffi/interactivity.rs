@@ -49,100 +49,9 @@ pub extern "C" fn perry_ui_menu_add_standard_action(
     );
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_create(icon_path_ptr: i64) -> i64 {
-    tray::create(icon_path_ptr as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_set_icon(tray_handle: i64, icon_path_ptr: i64) {
-    tray::set_icon(tray_handle, icon_path_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_set_tooltip(tray_handle: i64, tooltip_ptr: i64) {
-    tray::set_tooltip(tray_handle, tooltip_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_attach_menu(tray_handle: i64, menu_handle: i64) {
-    tray::attach_menu(tray_handle, menu_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_on_click(tray_handle: i64, callback: f64) {
-    tray::on_click(tray_handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tray_destroy(tray_handle: i64) {
-    tray::destroy(tray_handle);
-}
-
-/// Subscribe to physical key-down events on a widget. Fires only while the
-/// widget owns logical focus (`perry_ui_focus_widget`). For app-level capture
-/// use `perry_ui_app_set_on_key_down`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_key_down(handle: i64, callback: f64) {
-    widgets::keyboard::set_on_key_down(handle, callback);
-}
-
-/// Subscribe to physical key-up events on a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_on_key_up(handle: i64, callback: f64) {
-    widgets::keyboard::set_on_key_up(handle, callback);
-}
-
 /// Android-only (system Back); no-op here.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_on_back(_callback: f64) {}
-
-/// App-level key-down fallback. Fires when no widget owns focus.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_on_key_down(callback: f64) {
-    widgets::keyboard::set_on_key_down(0, callback);
-}
-
-/// App-level key-up fallback. Fires when no widget owns focus.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_on_key_up(callback: f64) {
-    widgets::keyboard::set_on_key_up(0, callback);
-}
-
-/// Route subsequent keyboard events to this widget's handlers.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_focus_widget(handle: i64) {
-    widgets::keyboard::focus_widget(handle);
-}
-
-/// Clear focus if `handle` is the current focus owner.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_blur_widget(handle: i64) {
-    widgets::keyboard::blur_widget(handle);
-}
-
-/// Returns `1` if the given `Key` enum value is currently held. Returns `0`
-/// otherwise — including for `Key.Unknown` (0) and out-of-range codes.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_is_key_down(code: f64) -> i64 {
-    let raw = code as i32;
-    if !(0..=u16::MAX as i32).contains(&raw) {
-        return 0;
-    }
-    if widgets::keyboard::is_key_down(raw as u16) {
-        1
-    } else {
-        0
-    }
-}
-
-/// Snapshot of the current modifier bitfield (1=Cmd, 2=Shift, 4=Alt, 8=Ctrl).
-/// Accurate even when no key event is firing — updated continuously by the
-/// NSEvent monitor on `flagsChanged`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_current_modifiers() -> i64 {
-    widgets::keyboard::current_modifiers() as i64
-}
 
 /// Open a file dialog. Calls callback with selected path or undefined if cancelled.
 #[unsafe(no_mangle)]
@@ -164,18 +73,6 @@ pub extern "C" fn perry_ui_open_file_dialog_data(_accept_ptr: i64, callback: f64
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
     file_dialog::open_folder_dialog(callback);
-}
-
-/// Set minimum window size.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_min_size(app_handle: i64, w: f64, h: f64) {
-    app::set_min_size(app_handle, w, h);
-}
-
-/// Set maximum window size.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_max_size(app_handle: i64, w: f64, h: f64) {
-    app::set_max_size(app_handle, w, h);
 }
 
 /// Get the current text content of a TextField.

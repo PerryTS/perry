@@ -32,49 +32,6 @@ pub extern "C" fn perry_ui_app_set_icon(path_ptr: i64) {
     app::app_set_icon(path_ptr as *const u8);
 }
 
-/// Resize the main app window.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_size(app_handle: i64, width: f64, height: f64) {
-    app::app_set_size(app_handle, width, height);
-}
-
-/// Set frameless window mode (no titlebar). value = NaN-boxed boolean.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_frameless(app_handle: i64, value: f64) {
-    app::app_set_frameless(app_handle, value);
-}
-
-/// Set window level. value_ptr = string pointer ("floating", "statusBar", etc.).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_level(app_handle: i64, value_ptr: i64) {
-    app::app_set_level(app_handle, value_ptr as *const u8);
-}
-
-/// Set window transparency. value = NaN-boxed boolean.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_transparent(app_handle: i64, value: f64) {
-    app::app_set_transparent(app_handle, value);
-}
-
-/// Set vibrancy material. value_ptr = string pointer ("sidebar", etc.).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_vibrancy(app_handle: i64, value_ptr: i64) {
-    app::app_set_vibrancy(app_handle, value_ptr as *const u8);
-}
-
-/// Set activation policy. value_ptr = string pointer ("regular", "accessory", "background").
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_activation_policy(app_handle: i64, value_ptr: i64) {
-    app::app_set_activation_policy(app_handle, value_ptr as *const u8);
-}
-
-/// Issue #1280 — initial window state. value_ptr = StringHeader pointer to
-/// one of "normal" | "maximized" | "fullscreen". Applied on app_run().
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_window_state(app_handle: i64, value_ptr: i64) {
-    app::set_window_state(app_handle, value_ptr as *const u8);
-}
-
 /// Poll for pending file-open requests (from macOS Open With or argv).
 /// Returns a StringHeader pointer (empty string if none pending).
 #[unsafe(no_mangle)]
@@ -269,18 +226,6 @@ pub extern "C" fn perry_ui_hstack_create_with_insets(
     widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
 }
 
-/// Add a keyboard shortcut to the app menu.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_add_keyboard_shortcut(key_ptr: i64, modifiers: f64, callback: f64) {
-    app::add_keyboard_shortcut(key_ptr as *const u8, modifiers, callback);
-}
-
-/// Register a system-wide global hotkey (fires even when app is in background).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_register_global_hotkey(key_ptr: i64, modifiers: f64, callback: f64) {
-    app::register_global_hotkey(key_ptr as *const u8, modifiers, callback);
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_letter_spacing(handle: i64, points: f64) {
     widgets::text::set_letter_spacing(handle, points);
@@ -349,10 +294,4 @@ pub extern "C" fn perry_ui_button_set_content_tint_color(
     a: f64,
 ) {
     widgets::button::set_content_tint_color(handle, r, g, b, a);
-}
-
-/// Opt in to desktop window frame persistence with an application-local key.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_frame_autosave_name(app_handle: i64, value_ptr: i64) {
-    app::set_frame_autosave_name(app_handle, value_ptr as *const u8);
 }

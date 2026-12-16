@@ -20,7 +20,9 @@ pub mod pointer;
 pub mod srgb;
 pub mod state;
 pub mod tray;
+pub mod unsupported;
 pub mod widgets;
+pub mod window;
 
 pub mod screenshot;
 

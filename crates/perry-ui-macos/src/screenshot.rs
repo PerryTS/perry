@@ -21,7 +21,7 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
             let num: isize = unsafe { msg_send![&*apps[0].window, windowNumber] };
             return num as u32;
         }
-        crate::app::WINDOWS.with(|w| {
+        crate::window::WINDOWS.with(|w| {
             let windows = w.borrow();
             if windows.is_empty() {
                 return 0u32;
