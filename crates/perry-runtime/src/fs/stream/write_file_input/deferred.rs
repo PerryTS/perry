@@ -475,7 +475,7 @@ pub(crate) fn try_start_deferred_write_file(
             .map_err(|error| unsafe { build_fs_error_value(&error, "open", &decoded) })?;
         Destination::Path {
             file,
-            path: decoded,
+            path: decoded.into_text(),
         }
     };
     // Keep the owned File outside the throw trap so a user iterator throw cannot skip its drop.

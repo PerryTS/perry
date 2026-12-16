@@ -302,6 +302,17 @@ pub(crate) fn bytes_to_readdir_value(bytes: &[u8], as_buffer: bool) -> f64 {
     }
 }
 
+/// Entry names as the OS gives them, sorted by byte. A non-UTF-8 name (ext4
+/// takes one) is kept, so `encoding: "buffer"` returns its exact bytes (#16806).
+pub(crate) fn sorted_entry_name_bytes(entries: std::fs::ReadDir) -> Vec<Vec<u8>> {
+    let mut names: Vec<Vec<u8>> = entries
+        .flatten()
+        .map(|e| e.file_name().as_encoded_bytes().to_vec())
+        .collect();
+    crate::cold_sort::sort_by(&mut names, |a, b| a.cmp(b));
+    names
+}
+
 pub(crate) fn readdir_encoding_buffer(options_value: f64) -> bool {
     let value = crate::value::JSValue::from_bits(options_value.to_bits());
     if value.is_undefined() || value.is_null() {
@@ -474,19 +485,16 @@ pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64
                     }
                     f64::from_bits(i64::cast_unsigned(arr as i64))
                 } else {
-                    let mut names: Vec<String> = Vec::new();
-                    for e in entries.flatten() {
-                        if let Some(name) = e.file_name().to_str() {
-                            names.push(name.to_string());
-                        }
-                    }
-                    crate::cold_sort::sort_by(&mut names, |a, b| a.cmp(b));
-
+                    let names = sorted_entry_name_bytes(entries);
                     let mut arr = js_array_alloc(names.len() as u32);
-                    for name in &names {
-                        let bytes = name.as_bytes();
-                        arr =
-                            js_array_push_f64(arr, bytes_to_readdir_value(bytes, encoding_buffer));
+                    for bytes in &names {
+                        let value = if encoding_buffer {
+                            buffer_value_from_bytes(bytes)
+                        } else {
+                            let text = String::from_utf8_lossy(bytes);
+                            bytes_to_readdir_value(text.as_bytes(), false)
+                        };
+                        arr = js_array_push_f64(arr, value);
                     }
                     f64::from_bits(i64::cast_unsigned(arr as i64))
                 }
@@ -499,5 +507,24 @@ pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64
                 &err, "scandir", &path_str,
             )),
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::sorted_entry_name_bytes;
+    use crate::fs::FsPath;
+
+    #[test]
+    fn a_non_utf8_name_is_written_and_listed_with_its_exact_bytes() {
+        let root = std::env::temp_dir().join(format!("perry-16806-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut path = root.as_os_str().as_encoded_bytes().to_vec();
+        path.extend_from_slice(b"/f\xff.t");
+        std::fs::write(FsPath::from_bytes(&path), "x").unwrap();
+        std::fs::write(root.join("ok"), "y").unwrap();
+        let names = sorted_entry_name_bytes(std::fs::read_dir(&root).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(names, vec![b"f\xff.t".to_vec(), b"ok".to_vec()]);
     }
 }

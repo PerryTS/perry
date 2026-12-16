@@ -212,14 +212,14 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
             return Ok(register_opened_file(entry, &path_str, false));
         }
         if crate::embedded::is_virtual_path(&path_str) {
-            return Err((enoent_os_error(), path_str));
+            return Err((enoent_os_error(), path_str.into_text()));
         }
     }
     let (mut opts, append_mode) = open_options_from_flags(flags_value);
     apply_open_mode(&mut opts, mode);
-    match opts.open(crate::agent_state::os_path_str(&path_str)) {
+    match opts.open(crate::agent_state::os_path(path_str.as_path())) {
         Ok(file) => Ok(register_opened_file(file, &path_str, append_mode)),
-        Err(err) => Err((err, path_str)),
+        Err(err) => Err((err, path_str.into_text())),
     }
 }
 
@@ -1024,9 +1024,9 @@ pub extern "C" fn js_fs_statfs_sync_options(path_value: f64, options_value: f64)
         #[cfg(unix)]
         {
             let c_path = match std::ffi::CString::new(
-                crate::agent_state::os_path_str(&path)
-                    .to_string_lossy()
-                    .into_owned(),
+                crate::agent_state::os_path(path.as_path())
+                    .as_os_str()
+                    .as_encoded_bytes(),
             ) {
                 Ok(s) => s,
                 Err(_) => {
