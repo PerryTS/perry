@@ -362,14 +362,6 @@ unsafe fn bigint_pair_op(a: f64, b: f64, op: BigIntBinaryOp) -> Option<f64> {
 }
 
 #[inline]
-unsafe fn dynamic_bigint_binary_op(a: f64, b: f64, op: BigIntBinaryOp) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let a_handle = scope.root_nanbox_f64(a);
-    let b_handle = scope.root_nanbox_f64(b);
-    dynamic_bigint_binary_op_from_handles(&scope, &a_handle, &b_handle, op)
-}
-
-#[inline]
 unsafe fn dynamic_bigint_binary_op_from_handles<'scope>(
     scope: &'scope crate::gc::RuntimeHandleScope,
     a: &crate::gc::RuntimeHandle<'scope>,
@@ -472,9 +464,8 @@ pub unsafe extern "C" fn js_dynamic_add(a: f64, b: f64) -> f64 {
     if let Some(result) = bigint_pair_op(a, b, crate::bigint_hooks::js_bigint_add) {
         return result;
     }
-    if both_bigint_or_throw(a, b) {
-        return dynamic_bigint_binary_op(a, b, crate::bigint_hooks::js_bigint_add);
-    }
+    // Only a BigInt mixed with a Number is left to throw here.
+    both_bigint_or_throw(a, b);
     a + b
 }
 
