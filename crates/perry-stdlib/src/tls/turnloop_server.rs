@@ -46,7 +46,7 @@ use perry_runtime::turnloop_net as tl;
 use perry_tls_session::TlsSession;
 
 use super::{
-    listeners, liveness, next_tls_handle_id, push_tls_event, servers, socket_api, sockets,
+    liveness, next_tls_handle_id, push_tls_event, servers, socket_api, sockets,
     tls_server_connection_finished, tls_server_connection_started, DynamicCertResolver,
     PendingTlsEvent, TlsSocketState,
 };
@@ -394,10 +394,6 @@ fn handshake_failed_record(
             server_handle: Some(server_id),
         },
     );
-    listeners()
-        .lock()
-        .unwrap()
-        .insert(socket_id, HashMap::new());
     push_tls_event(PendingTlsEvent::ServerTlsClientError(
         server_id,
         socket_id,
@@ -518,10 +514,6 @@ fn established(socket_id: i64, conn: &mut Conn) {
             },
         );
     }
-    listeners()
-        .lock()
-        .unwrap()
-        .insert(socket_id, HashMap::new());
     push_tls_event(PendingTlsEvent::ServerSecureConnection(
         conn.server_id,
         socket_id,
