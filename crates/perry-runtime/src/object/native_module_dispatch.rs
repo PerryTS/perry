@@ -416,6 +416,7 @@ mod dispatch_m_p;
 mod dispatch_q_u;
 mod dispatch_util;
 mod dispatch_v_z;
+pub(crate) mod worker_environment;
 
 pub(crate) use dispatch_a_c::{
     nm_dispatch_assert, nm_dispatch_async_hooks, nm_dispatch_bigint, nm_dispatch_buffer,
