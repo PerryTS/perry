@@ -743,7 +743,7 @@ pub(super) fn compile_closure(
     super::arguments::add_arguments_mapped_boxes(params, Some(body), &mut closure_boxed_vars);
     // The region proofs that hold for the whole body: the parameter is never
     // rebound (a Number one also normalized at entry, below).
-    let region_entry_proofs: HashMap<u32, perry_hir::types::Type> = if region_closure {
+    let mut region_entry_proofs: HashMap<u32, perry_hir::types::Type> = if region_closure {
         let mut m = crate::collectors::typed_locals::stable_param_proofs(
             &region_proofs,
             body,
@@ -762,6 +762,28 @@ pub(super) fn compile_closure(
     } else {
         HashMap::new()
     };
+
+    // R-CLOSURE-SIG parameters: the parameters the whole-program facts prove
+    // Number on every entry bind as a function's do (`compile_function`):
+    // one raw double for the whole body, witnessed at entry in check mode.
+    // A versioned-loop clone's first parameter is its scratch context, and a
+    // resume frame's parameters are its frame's.
+    let facts_number_params: HashSet<u32> =
+        if versioned_loop_callback || private_resume_frame || private_async_resume_frame {
+            HashSet::new()
+        } else {
+            super::facts_number_locals::facts_number_params(
+                &cross_module.wpfacts,
+                params,
+                body,
+                &closure_boxed_vars,
+            )
+        };
+    for id in &facts_number_params {
+        region_entry_proofs
+            .entry(*id)
+            .or_insert(perry_hir::types::Type::Number);
+    }
 
     // Allocate slots for the closure's own params (captures don't get
     // alloca slots — they're accessed via the runtime).
@@ -1703,6 +1725,8 @@ pub(super) fn compile_closure(
     crate::expr::numeric_order::parameters_ready(&mut ctx, params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
+    super::facts_number_locals::emit_param_witnesses(&mut ctx, &facts_number_params);
+    super::facts_rep::bind_params(&mut ctx, &facts_number_params);
     crate::expr::resume_locals::enter(&mut ctx, params, body)?;
     // R-TA-HOLD: never in a state-machine closure (a generator wrapper's or
     // an async step's body, a continuation, a resume frame): it is suspended
