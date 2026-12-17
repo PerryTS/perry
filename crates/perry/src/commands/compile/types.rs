@@ -1016,6 +1016,12 @@ pub struct CompilationContext {
     /// and bundlers bind them. A program-wide fact: found after the first
     /// walk, applied by the second.
     pub cjs_demanded_exports: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// The CommonJS closed-world bit of the first walk's program
+    /// (`perry_hir::program_is_cjs_closed`), given to the second walk's wrap:
+    /// in a closed program every eligible wrapped module is emitted flat (its
+    /// body at module scope, no factory; rule R-CJS-FLAT). `settle` checks
+    /// that the program lowered from those sources is closed too.
+    pub cjs_wrap_closed: bool,
     /// #1680 (Phase 2 of #1677): build-time codegen steps declared in the
     /// host `package.json` `perry.codegen`. Each is a shell command run
     /// (in `codegen_dir`) before module collection, so a codegen library
@@ -1706,6 +1712,7 @@ impl CompilationContext {
             checked_compile_package_native_addon_roots: HashSet::new(),
             native_addon_wrapper_roots: BTreeSet::new(),
             cjs_demanded_exports: BTreeMap::new(),
+            cjs_wrap_closed: false,
             codegen_steps: Vec::new(),
             codegen_dir: None,
             type_checker: None,

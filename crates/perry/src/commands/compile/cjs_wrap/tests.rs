@@ -14,6 +14,7 @@ use super::wrap::{wrap_commonjs, wrap_commonjs_for_target, wrap_commonjs_with_bo
 use std::fs;
 use std::path::PathBuf;
 
+mod closed_flat;
 mod detect_tests;
 mod flat_export_collision;
 mod hoist_scanner;
