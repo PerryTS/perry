@@ -154,8 +154,25 @@ pub(crate) fn write_scoped(ctx: &mut FnCtx<'_>, id: u32, bits: &str) -> Result<b
     let Some((slot, base)) = load_base(ctx, id)? else {
         return Ok(false);
     };
-    write_bits(ctx, slot, &base, bits);
+    write_cell_bits(ctx, id, slot, &base, bits);
     Ok(true)
+}
+
+/// Store `bits` into `id`'s slot. A Number cell (R-NUM-CELL,
+/// `FnCtx::facts_number_cells`) takes a plain store: the word it drops and
+/// the word it writes are both Numbers, never heap pointers, so neither the
+/// generational nor the snapshot barrier has an edge to record.
+pub(crate) fn write_cell_bits(ctx: &mut FnCtx<'_>, id: u32, slot: ScopeSlot, base: &str, bits: &str) {
+    if !ctx.facts_number_cells.contains(&id) {
+        write_bits(ctx, slot, base, bits);
+        return;
+    }
+    if ctx.block().is_terminated() {
+        return;
+    }
+    let addr = cell_addr(ctx, slot, base);
+    let ptr = ctx.block().inttoptr(I64, &addr);
+    ctx.block().store(I64, bits, &ptr);
 }
 
 /// Write a relocated array head (`new_box`, a NaN-boxed pointer) back to a

@@ -1131,6 +1131,24 @@ pub(super) fn compile_closure(
             fixed_generator_state = facts.fixed_generator_state;
         });
 
+    // R-NUM-CELL (`codegen/facts_number_locals.rs`): the closure's own boxed
+    // bindings and the bindings it captures. Generator wrappers, CPS async
+    // steps and async bodies keep their cells generic (resumable state).
+    let facts_number_cells = if is_async
+        || cross_module.local_generator_funcs.contains(&func_id)
+        || cross_module.async_step_closures.contains(&func_id)
+    {
+        HashSet::new()
+    } else {
+        super::facts_number_locals::facts_number_cells(
+            &cross_module.wpfacts,
+            closure_boxed_vars
+                .iter()
+                .chain(closure_captures.keys())
+                .copied(),
+            module_globals,
+        )
+    };
     let mut ctx = FnCtx {
         compound_get: None,
         for_in_facts: Default::default(),
@@ -1351,6 +1369,7 @@ pub(super) fn compile_closure(
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
         facts_number_locals: crate::codegen::facts_number_locals::none(),
+        facts_number_cells: &facts_number_cells,
         facts_int32_locals: crate::codegen::facts_int32_locals::none(),
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         // Conservative: treat every slot as possibly-bound (param binds are

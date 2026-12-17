@@ -1255,6 +1255,12 @@ pub(crate) struct FnCtx<'a> {
     /// `number_by_construction_locals` this says nothing about the operands
     /// of the writes, which keep their own lowering.
     pub facts_number_locals: &'a std::collections::HashSet<u32>,
+    /// Boxed or captured bindings the whole-program facts prove hold only
+    /// Numbers (R-NUM-CELL, `codegen/facts_number_locals.rs`). They keep
+    /// their cell; a read is the raw double, an update is inline and a store
+    /// has no write barrier. Never in `facts_number_locals`, which also
+    /// promises a plain frame slot without a root.
+    pub facts_number_cells: &'a std::collections::HashSet<u32>,
     /// Locals the whole-program interval proof shows hold only int32 values
     /// (`codegen/facts_int32_locals.rs`).
     pub facts_int32_locals: &'a std::collections::HashSet<u32>,

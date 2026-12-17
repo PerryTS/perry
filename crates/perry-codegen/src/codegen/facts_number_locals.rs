@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Param, Stmt};
 
-use crate::types::DOUBLE;
+use crate::types::{DOUBLE, I1, I64};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -163,6 +163,81 @@ pub(crate) fn accept_let_value(
     note_consumed(id);
     emit_witness(ctx, &value, id);
     value
+}
+
+/// R-NUM-CELL: `PERRY_FACTS_NUMBER_CELLS=0` turns the cell proof off for A/B
+/// comparison (it is also off with `PERRY_FACTS_NUMBER_LOCALS=0`).
+pub(crate) fn cells_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    enabled()
+        && *ON.get_or_init(|| {
+            !matches!(
+                std::env::var("PERRY_FACTS_NUMBER_CELLS").as_deref(),
+                Ok("0") | Ok("off") | Ok("false")
+            )
+        })
+}
+
+/// R-NUM-CELL: the boxed or captured bindings of a body whose facts node
+/// holds the Number primitive, alone or with `undefined` (`undef_number_inputs`;
+/// a hoisted `var` holds `undefined` before its initializer runs, and wpfacts
+/// keeps that placeholder in the node). wpfacts' node for a binding is shared by
+/// the declaring function and every closure that captures it, and it takes
+/// every write the program can make through any of them (and the `undefined`
+/// of a declaration without an initializer), so the cell holds a Number at
+/// every read, wherever it is read. The cell keeps its storage (box, scope
+/// slot or capture); only the code around it changes: a read is the cell's
+/// raw double, `++`/`--` is a load, an add and a store, and a store needs no
+/// write barrier, since neither the value it drops nor the value it writes is
+/// ever a heap pointer. A cell that may hold `undefined` steps through the
+/// exact ToNumeric of its two kinds (`undefined` gives NaN) and is not a Number
+/// at a read (`cell_is_number`). Module globals keep their own storage and path.
+pub(crate) fn facts_number_cells(
+    facts: &super::ElisionFacts,
+    cells: impl IntoIterator<Item = u32>,
+    module_globals: &HashMap<u32, String>,
+) -> HashSet<u32> {
+    if !cells_enabled() || facts.undef_number_inputs.is_empty() {
+        return HashSet::new();
+    }
+    cells
+        .into_iter()
+        .filter(|id| facts.undef_number_inputs.contains(id) && !module_globals.contains_key(id))
+        .collect()
+}
+
+/// The cell holds a Number at every read (not `undefined` too).
+pub(crate) fn cell_is_number(ctx: &crate::expr::FnCtx<'_>, id: u32) -> bool {
+    ctx.facts_number_cells.contains(&id) && ctx.wpfacts.number_inputs.contains(&id)
+}
+
+/// A value read from or stored into a cell of `facts_number_cells`: records
+/// the consumed proof; a verification build checks the value is a plain
+/// Number, or `undefined` when the facts admit it.
+pub(crate) fn accept_cell_value(ctx: &mut crate::expr::FnCtx<'_>, id: u32, value: &str) {
+    note_consumed(id);
+    if !crate::verify_facts::enabled() {
+        return;
+    }
+    let bits = ctx.block().bitcast_double_to_i64(value);
+    let mut ok = super::emit_plain_number_bits_test(ctx.block(), &bits);
+    if !cell_is_number(ctx, id) {
+        let undef = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+        ok = ctx.block().or(I1, &ok, &undef);
+    }
+    crate::stmt::indexed_owner_loop::verify_number_input(ctx, &ok, value, id);
+}
+
+/// ToNumeric of a cell value proven Number or `undefined`: the Number itself,
+/// NaN for `undefined` (whose NaN-box is a NaN with a payload). Exact on the
+/// proven set; no other kind reaches it.
+pub(crate) fn cell_to_number(ctx: &mut crate::expr::FnCtx<'_>, id: u32, value: &str) -> String {
+    if cell_is_number(ctx, id) {
+        return value.to_string();
+    }
+    let blk = ctx.block();
+    let nan = blk.fcmp("uno", value, value);
+    blk.select(I1, &nan, DOUBLE, "0x7FF8000000000000", value)
 }
 
 /// The empty set, for bodies that take no facts-proven `let`s.

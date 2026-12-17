@@ -563,6 +563,7 @@ pub(super) fn compile_module_init(
         not_bigint_locals: init_native_facts.not_bigint_locals(),
         number_by_construction_locals: init_native_facts.number_by_construction_locals(),
         facts_number_locals: crate::codegen::facts_number_locals::none(),
+        facts_number_cells: crate::codegen::facts_number_locals::none(),
         facts_int32_locals: crate::codegen::facts_int32_locals::none(),
         unsigned_i32_locals: init_native_facts.unsigned_i32_locals(),
         shadow_slots_bound: init_shadow_slot_map.values().copied().collect(),
