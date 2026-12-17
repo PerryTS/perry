@@ -21,8 +21,7 @@ const ALIASES: [string, string][] = [
 function seal(name: string): string {
   const info: any = crypto.getCipherInfo(name);
   const key = Buffer.alloc(info.keyLength, 7);
-  // Key wrap takes RFC 3394's default IV.
-  const iv = info.ivLength ? Buffer.alloc(info.ivLength, info.mode === "wrap" ? 0xa6 : 3) : null;
+  const iv = info.ivLength ? Buffer.alloc(info.ivLength, 3) : null;
   const aead = info.mode === "gcm" || info.name === "chacha20-poly1305";
   const plain = Buffer.alloc(32, 0x41);
   const cipher: any = crypto.createCipheriv(name, key, iv);
@@ -31,7 +30,8 @@ function seal(name: string): string {
   const decipher: any = crypto.createDecipheriv(name, key, iv);
   if (tag) decipher.setAuthTag(tag);
   const opened = Buffer.concat([decipher.update(sealed), decipher.final()]);
-  return `${opened.equals(plain)} ${sealed.toString("hex")}${tag ? " " + tag.toString("hex") : ""}`;
+  if (!opened.equals(plain)) throw new Error(`${name} does not round-trip`);
+  return `${sealed.toString("hex")}${tag ? " " + tag.toString("hex") : ""}`;
 }
 
 const listed = crypto.getCiphers();
@@ -46,3 +46,14 @@ console.log("aes-256-cbc:", seal("aes-256-cbc"));
 console.log("aes-128-gcm:", seal("aes-128-gcm"));
 console.log("id-aes256-wrap:", seal("id-aes256-wrap"));
 console.log("chacha20-poly1305:", seal("chacha20-poly1305"));
+
+// A key unwrap checks the IV the caller passes.
+const kek = Buffer.alloc(16, 7);
+const wrapper = crypto.createCipheriv("aes-128-wrap", kek, Buffer.alloc(8, 3));
+const wrapped = wrapper.update(Buffer.alloc(16, 0x41));
+try {
+  crypto.createDecipheriv("aes-128-wrap", kek, Buffer.alloc(8, 0xa6)).update(wrapped);
+  console.log("unwrap with another IV: accepted");
+} catch (e: any) {
+  console.log("unwrap with another IV:", e.message);
+}

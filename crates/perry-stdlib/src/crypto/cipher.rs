@@ -1196,7 +1196,7 @@ fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
         let output = if bytes.is_empty() {
             Vec::new()
         } else {
-            key_wrap(state.kind, state.encrypt, &state.key, bytes)?
+            key_wrap(state.kind, state.encrypt, &state.key, &state.iv, bytes)?
         };
         state.wrapped = true;
         return Some(output);
@@ -1222,29 +1222,67 @@ fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
     Some(output)
 }
 
-/// One AES key wrap (RFC 3394) or unwrap of `input`; `None` when the input
-/// length is invalid or the unwrap integrity check fails.
-fn key_wrap(kind: CipherKind, encrypt: bool, key: &[u8], input: &[u8]) -> Option<Vec<u8>> {
-    use aes_kw::{KeyInit as AesKwKeyInit, KwAes128, KwAes192, KwAes256};
-    macro_rules! run {
-        ($kw:ty) => {{
-            let kw = <$kw>::new_from_slice(key).ok()?;
-            let output = if encrypt {
-                let mut buf = vec![0u8; input.len() + 8];
-                kw.wrap_key(input, &mut buf).ok().map(|ct| ct.to_vec())
-            } else {
-                let mut buf = vec![0u8; input.len().saturating_sub(8)];
-                kw.unwrap_key(input, &mut buf).ok().map(|pt| pt.to_vec())
-            };
-            output
-        }};
-    }
+/// One AES key wrap (RFC 3394) or unwrap of `input` under the caller's 8-byte
+/// `iv`; `None` when the input length is invalid or the unwrap integrity check
+/// fails. The `aes-kw` crate fixes the IV, so it cannot serve `createCipheriv`.
+fn key_wrap(
+    kind: CipherKind,
+    encrypt: bool,
+    key: &[u8],
+    iv: &[u8],
+    input: &[u8],
+) -> Option<Vec<u8>> {
     match kind {
-        CipherKind::Aes128Wrap => run!(KwAes128),
-        CipherKind::Aes192Wrap => run!(KwAes192),
-        CipherKind::Aes256Wrap => run!(KwAes256),
+        CipherKind::Aes128Wrap => key_wrap_with::<Aes128>(key, iv, encrypt, input),
+        CipherKind::Aes192Wrap => key_wrap_with::<Aes192>(key, iv, encrypt, input),
+        CipherKind::Aes256Wrap => key_wrap_with::<Aes256>(key, iv, encrypt, input),
         _ => None,
     }
+}
+
+fn key_wrap_with<C>(key: &[u8], iv: &[u8], encrypt: bool, input: &[u8]) -> Option<Vec<u8>>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::BlockCipherDecrypt + aes::cipher::KeyInit,
+{
+    let cipher = <C as aes::cipher::KeyInit>::new_from_slice(key).ok()?;
+    let (mut check, mut data) = if encrypt {
+        (iv.to_vec(), input.to_vec())
+    } else {
+        let (check, data) = input.split_at_checked(8)?;
+        (check.to_vec(), data.to_vec())
+    };
+    // RFC 3394 needs at least two 64-bit blocks of key data.
+    if data.len() < 16 || data.len() % 8 != 0 {
+        return None;
+    }
+    let blocks = data.len() / 8;
+    let steps = 6 * blocks;
+    for n in 0..steps {
+        let step = if encrypt { n } else { steps - 1 - n };
+        let at = step % blocks * 8;
+        let counter = (step as u64 + 1).to_be_bytes();
+        if !encrypt {
+            check.iter_mut().zip(counter).for_each(|(b, c)| *b ^= c);
+        }
+        let mut block = aes::cipher::Array::<u8, C::BlockSize>::default();
+        block[..8].copy_from_slice(&check);
+        block[8..].copy_from_slice(&data[at..at + 8]);
+        if encrypt {
+            cipher.encrypt_block(&mut block);
+        } else {
+            cipher.decrypt_block(&mut block);
+        }
+        check.copy_from_slice(&block[..8]);
+        data[at..at + 8].copy_from_slice(&block[8..]);
+        if encrypt {
+            check.iter_mut().zip(counter).for_each(|(b, c)| *b ^= c);
+        }
+    }
+    if encrypt {
+        check.extend_from_slice(&data);
+        return Some(check);
+    }
+    tag_prefix_eq(&check, iv).then_some(data)
 }
 
 // ─── the stream side (node's LazyTransform `_transform` / `_flush`) ────────

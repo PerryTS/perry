@@ -621,37 +621,38 @@ pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::Ar
     ])
 }
 
+/// Exactly the names `CipherKind::parse` accepts, in node's sorted order.
+pub(super) const CIPHER_NAMES: &[&str] = &[
+    "aes-128-cbc",
+    "aes-128-ecb",
+    "aes-128-gcm",
+    "aes-128-wrap",
+    "aes-192-cbc",
+    "aes-192-ecb",
+    "aes-192-gcm",
+    "aes-192-wrap",
+    "aes-256-cbc",
+    "aes-256-ecb",
+    "aes-256-gcm",
+    "aes-256-wrap",
+    "aes128",
+    "aes128-wrap",
+    "aes192",
+    "aes192-wrap",
+    "aes256",
+    "aes256-wrap",
+    "chacha20-poly1305",
+    "id-aes128-gcm",
+    "id-aes128-wrap",
+    "id-aes192-gcm",
+    "id-aes192-wrap",
+    "id-aes256-gcm",
+    "id-aes256-wrap",
+];
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_ciphers() -> *mut perry_runtime::array::ArrayHeader {
-    // Exactly the names `CipherKind::parse` accepts, in node's sorted order;
-    // a name listed here that `createCipheriv` rejects is a bug.
-    string_array(&[
-        "aes-128-cbc",
-        "aes-128-ecb",
-        "aes-128-gcm",
-        "aes-128-wrap",
-        "aes-192-cbc",
-        "aes-192-ecb",
-        "aes-192-gcm",
-        "aes-192-wrap",
-        "aes-256-cbc",
-        "aes-256-ecb",
-        "aes-256-gcm",
-        "aes-256-wrap",
-        "aes128",
-        "aes128-wrap",
-        "aes192",
-        "aes192-wrap",
-        "aes256",
-        "aes256-wrap",
-        "chacha20-poly1305",
-        "id-aes128-gcm",
-        "id-aes128-wrap",
-        "id-aes192-gcm",
-        "id-aes192-wrap",
-        "id-aes256-gcm",
-        "id-aes256-wrap",
-    ])
+    string_array(CIPHER_NAMES)
 }
 
 pub(super) struct CipherInfo {
