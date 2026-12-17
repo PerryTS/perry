@@ -250,8 +250,8 @@ fn a_body_with_try_holds_nothing() {
 }
 
 #[test]
-fn one_access_per_iteration_does_not_repay_the_entry() {
-    assert!(!held(&scan(Vec::new(), &[READ_A], params(), |_| {})));
+fn one_access_per_iteration_is_held() {
+    assert!(held(&scan(Vec::new(), &[READ_A], params(), |_| {})));
 }
 
 #[test]
