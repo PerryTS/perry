@@ -446,6 +446,10 @@ pub(crate) struct TaHold {
     pub(crate) data_slot: String,
     /// A zeroed frame cell a non-owner value addresses instead.
     pub(crate) empty: String,
+    /// R-TA-VIEW-HOLD: the binding's proven sites include views (R-TA-VIEW);
+    /// the compute admits an owner of the brands or a non-tracking view of
+    /// them over a plain owner (`expr::ta_hold::emit_compute_view`).
+    pub(crate) view: bool,
 }
 
 impl RegCounter {
