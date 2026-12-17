@@ -201,6 +201,10 @@ impl<'a> Gen<'a> {
             fx.module,
             &f.params,
             fwd_body.as_deref().unwrap_or(&f.body[..]),
+            f.is_async
+                || f.is_generator
+                || f.was_plain_async
+                || perry_hir::fn_proto::function_body_returns_generator_object(&f.body),
         );
         self.params(&fx, &f.params);
         if f.is_generator {

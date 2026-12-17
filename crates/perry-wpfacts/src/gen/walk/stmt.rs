@@ -330,7 +330,12 @@ impl<'a> Gen<'a> {
                     self.class_homes.insert((fx.module, *id), tm);
                 }
                 let list_tmpl = self.m.tmpls.len() as TmplId;
+                // Rule R-VAR-INIT (`webs::var_init_dead`): a `var`'s
+                // `undefined` before its first assignment that no read
+                // observes is not a value of the binding.
+                let var_dead = self.var_init_dead(fx.module, Site::stmt(s));
                 match init {
+                    Some(_) | None if var_dead => {}
                     Some(e) => {
                         let v = self.expr_zs(fx, e);
                         // Rule WEB: into the def's web (`gen/webs.rs`).
