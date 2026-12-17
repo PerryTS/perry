@@ -1030,6 +1030,8 @@ pub(crate) struct Scope {
     own: Vec<u32>,
     /// The parameters' entry versions it pushed (rule PARAM-ENTRY).
     entry: usize,
+    /// The enclosing body's capped increments (R-TRIP-BOUND).
+    saved_caps: super::trip_bound::TripCaps,
     /// The enclosing body's in-bounds state (`gen/in_bounds.rs`).
     in_bounds: (
         Option<super::in_bounds::BodyLocals>,
@@ -1045,8 +1047,9 @@ impl<'a> Gen<'a> {
         params: &[perry_hir::Param],
         body: &[Stmt],
         captures: &[u32],
+        resumable: bool,
     ) -> Scope {
-        self.narrow_enter(mi, f, params, body, captures, None)
+        self.narrow_enter(mi, f, params, body, captures, None, resumable)
     }
 
     /// A module's top-level body (`init_fn`): its locals are the top-level
@@ -1064,7 +1067,7 @@ impl<'a> Gen<'a> {
         for c in &m.classes {
             perry_hir::tdz_check::for_each_class_expr(c, &mut note);
         }
-        self.narrow_enter(mi, f, &[], &m.init, &[], Some(&outside))
+        self.narrow_enter(mi, f, &[], &m.init, &[], Some(&outside), true)
     }
 
     fn narrow_enter(
@@ -1075,6 +1078,7 @@ impl<'a> Gen<'a> {
         body: &[Stmt],
         captures: &[u32],
         outside: Option<&crate::pts::FxHashSet<u32>>,
+        resumable: bool,
     ) -> Scope {
         let mut own = Vec::new();
         let scope = (self.int_ranges || self.guard_presence).then(|| {
@@ -1119,6 +1123,14 @@ impl<'a> Gen<'a> {
             (f, cs)
         });
         let saved_cells = std::mem::replace(&mut self.narrow_cells, cells);
+        // Rule R-TRIP-BOUND: the body's capped increments.
+        let caps = match &scope {
+            Some((_, ls)) if self.int_ranges && self.trip_bound => {
+                super::trip_bound::trip_caps(body, ls, resumable)
+            }
+            _ => Default::default(),
+        };
+        let saved_caps = std::mem::replace(&mut self.trip_caps, caps);
         let saved = std::mem::replace(&mut self.narrow_scope, scope);
         let mapped: crate::pts::FxHashSet<u32> = if params
             .iter()
@@ -1157,6 +1169,7 @@ impl<'a> Gen<'a> {
             mi,
             own,
             entry,
+            saved_caps,
             in_bounds,
         }
     }
@@ -1170,6 +1183,7 @@ impl<'a> Gen<'a> {
         self.narrow_scope = s.saved;
         self.narrow_cells = s.saved_cells;
         self.mapped_params = s.saved_mapped;
+        self.trip_caps = s.saved_caps;
     }
 }
 

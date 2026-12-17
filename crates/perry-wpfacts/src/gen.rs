@@ -25,6 +25,7 @@ mod owner_cv;
 mod param_key;
 pub(crate) mod ret_param;
 pub(crate) mod settled;
+pub(crate) mod trip_bound;
 pub(crate) use own_guard::Region;
 mod primitives;
 mod private_methods;
@@ -564,6 +565,11 @@ pub struct Gen<'a> {
     /// R-WEB-DERIVED: the start of a version (`narrow::push_version`) is a
     /// relay (`FactsConfig::no_version_relay`).
     pub version_relay: bool,
+    /// R-TRIP-BOUND on (`FactsConfig::no_trip_bound`).
+    pub trip_bound: bool,
+    /// R-TRIP-BOUND: the capped increments of the walked body
+    /// (`trip_bound::trip_caps`), saved and restored with its scope.
+    pub trip_caps: trip_bound::TripCaps,
     /// −0 tolerance (`zero_sign`): the expression `expr` evaluates next is
     /// an operand whose parent classifies its use (a compare, an integer
     /// rule, a copy, a store, a call argument); any other is a
@@ -1129,6 +1135,8 @@ impl<'a> Gen<'a> {
             name_folds: true,
             leaving_writes: true,
             version_relay: true,
+            trip_bound: true,
+            trip_caps: Default::default(),
             zs_ok: false,
             conv_operand: false,
             set_checked: false,

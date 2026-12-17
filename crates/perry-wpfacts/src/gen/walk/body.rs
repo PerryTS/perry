@@ -230,7 +230,12 @@ impl<'a> Gen<'a> {
         }
         let own = self.own_helper_shape(&f.params, &f.body, f.is_async || f.is_generator);
         self.note_own_stores(f);
-        let scope = self.narrow_enter_body(fx.module, fxi, &f.params, &f.body, &f.captures);
+        let resumable = f.is_async
+            || f.is_generator
+            || f.was_plain_async
+            || perry_hir::fn_proto::function_body_returns_generator_object(&f.body);
+        let scope =
+            self.narrow_enter_body(fx.module, fxi, &f.params, &f.body, &f.captures, resumable);
         // Rule M1: a clause of an enclosing function's switch is not this
         // body's.
         let clause = self.m.clause.take();
