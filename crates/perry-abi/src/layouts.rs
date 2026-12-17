@@ -334,11 +334,18 @@ pub struct PerryStaticSeedV1 {
     pub key_count: u32,
     pub live: u32,
     pub constfn_count: u32,
+    /// R-CLASS-ROW: 0 for a literal seed (the default prototype); else the
+    /// class whose instances are born on this content: the record names
+    /// `PROTO_ID_CLASS | class_id`. Only a class content may have no key
+    /// (`key_count` 0: the birth before a constructor adds the fields) or no
+    /// request (its key list is linked and its class's own mint publishes).
+    pub class_id: u32,
+    pub reserved: u32,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
+const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 72);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
+const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 56);
 
 /// The exported name of the program's [`PerryAtomImageV5`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
@@ -764,7 +771,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 9;
+pub const STATIC_BAND_ABI: u64 = 10;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes

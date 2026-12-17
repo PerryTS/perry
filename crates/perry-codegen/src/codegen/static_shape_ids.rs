@@ -589,9 +589,11 @@ fn note_guard_id(id: u32, seed: Option<&BirthShape>) {
 
 /// R-CLASS-KEY-CELL: a class content whose keys global holds the seed unit's
 /// list cell (`string_pool::imaged_class_keys_cell`) joins this module's seed
-/// set; the seed unit emits it as a list-only row (no record: the class's own
-/// mint publishes that, on the prototype the class implies).
-pub(crate) fn note_key_list_seed(id: u32, shape: &BirthShape) {
+/// set. R-CLASS-ROW: the seed unit publishes its record too, on the class's
+/// prototype identity (`layout_ordinals::class_row_published`; otherwise the
+/// row is list-only and the class's own mint publishes the record), and so it
+/// does for a class's keyless birth content.
+pub(crate) fn note_class_seed(id: u32, shape: &BirthShape) {
     debug_assert!(matches!(shape.proto, BirthProto::Class(_)));
     MODULE_SEEDS.with(|s| {
         s.borrow_mut().entry(id).or_insert_with(|| shape.clone());
@@ -691,17 +693,21 @@ pub fn take_module_static_seeds() -> Vec<(u32, BirthShape)> {
 /// part of the object-cache key: an entry written in another format is a
 /// miss, never a line this decoder reads as other facts (a pinned
 /// `PERRY_OBJECT_CACHE_BUILD_ID` keeps the build id across compilers).
-pub const STATIC_SEED_FORMAT: &str = "4";
+pub const STATIC_SEED_FORMAT: &str = "5";
 
 /// One seed as a line of the object cache's sidecar:
 /// `<id> <key_count> <live> <keys_hex> <rep_hex> <body_entries> <proto>`.
 /// `body_entries` is `-` or comma-separated `<slot>@<symbol_hex>` pairs.
-/// `proto` is `-` for a literal, `c<class id>` for a class content's
-/// list-only row (R-CLASS-KEY-CELL; the seed unit reads only its keys).
+/// `keys_hex` is `-` for a class content without keys (R-CLASS-ROW).
+/// `proto` is `-` for a literal, `c<class id>` for a class content.
 /// ConstFn entries describe opt-in post-construction final shapes. Warm cache
 /// replay preserves the same body references as a cold executable link.
 pub fn encode_static_seed(id: u32, shape: &BirthShape) -> String {
-    let hex: String = shape.keys.iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = if shape.keys.is_empty() {
+        "-".to_string()
+    } else {
+        shape.keys.iter().map(|b| format!("{b:02x}")).collect()
+    };
     let bodies = if shape.constfn.is_empty() {
         "-".to_string()
     } else {
@@ -744,7 +750,12 @@ pub fn decode_static_seed(line: &str) -> Option<(u32, BirthShape)> {
         "-" => BirthProto::Literal,
         class => BirthProto::Class(class.strip_prefix('c')?.parse().ok()?),
     };
-    if it.next().is_some() || hex.is_empty() || hex.len() % 2 != 0 {
+    let hex = match (hex, &proto) {
+        ("-", BirthProto::Class(_)) if key_count == 0 => "",
+        ("-", _) => return None,
+        (hex, _) => hex,
+    };
+    if it.next().is_some() || hex.len() % 2 != 0 {
         return None;
     }
     if !matches!(proto, BirthProto::Literal) && bodies != "-" {

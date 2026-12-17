@@ -127,6 +127,70 @@ pub(crate) fn image_row_differs(
     }
 }
 
+/// R-CLASS-ROW: the prototype identity a seed's record names: the default
+/// one, or its class's. The driver gives a class its rows only when this is
+/// the identity `class_proto_id` answers for it (one declaring module, not a
+/// specialization).
+#[inline(always)]
+pub(crate) fn seed_proto_id(seed: &PerryStaticSeedV1) -> u64 {
+    match seed.class_id {
+        0 => PROTO_ID_DEFAULT,
+        class_id => PROTO_ID_CLASS | u64::from(class_id),
+    }
+}
+
+/// R-CLASS-ROW: `record`, stamped from a plain template, on its seed's
+/// prototype identity, with this agent's word of it.
+#[inline(always)]
+fn on_seed_proto(record: &mut ShapeRecord, seed: &PerryStaticSeedV1, slab: &mut ShapeSlab) {
+    if seed.class_id != 0 {
+        record.proto_id = seed_proto_id(seed);
+        record.proto_cell = slab.identity_cell(record.proto_id);
+    }
+}
+
+/// R-CLASS-ROW: index the keyless class record [`birth_seed_records`] copied
+/// (no trie node carries it, so the band names it nowhere): its exact-facts
+/// bucket and this agent's keyless family.
+///
+/// # Safety
+/// As [`birth_unbanded_row`]; the seed's record is present and not indexed.
+pub(crate) unsafe fn index_keyless_class_row(
+    seed: &PerryStaticSeedV1,
+    entry: &PerrySeedImageEntryV2,
+) {
+    let word = LayoutWord((*seed.request).layout_word);
+    let mut inner = crate::state::state().shapes.inner.borrow_mut();
+    inner.facts_push_front_fresh(entry.facts, word);
+    inner.family_append_fresh(crate::object::canonical_keys::ROOT_NODE, 0, word);
+}
+
+/// R-CLASS-ROW: [`birth_unbanded_row`] of a keyless class content.
+unsafe fn birth_keyless_class_row(seed: &PerryStaticSeedV1, entry: &PerrySeedImageEntryV2) -> bool {
+    let (id, word) = request_cell(seed);
+    let mut record = ShapeRecord::from_abi(perry_abi::shape_record::keyless_class_row(
+        seed.class_id,
+        seed.live,
+        id,
+        word,
+    ));
+    let table = &crate::state::state().shapes;
+    let slab = table.slab_mut();
+    record.proto_cell = slab.identity_cell(record.proto_id);
+    if slab.birth_static(id, word, record).is_err() {
+        return false;
+    }
+    index_keyless_class_row(seed, entry);
+    if crate::object::canonical_keys::seed_image_verifies() {
+        if let Some(what) = seed_record_mint_differs(seed, word) {
+            crate::object::canonical_keys::broken_seed_image(&format!(
+                "a keyless class record differs: {what}"
+            ));
+        }
+    }
+    true
+}
+
 pub(crate) unsafe fn birth_seed_records(
     seeds: &[PerryStaticSeedV1],
     entries: &[PerrySeedImageEntryV2],
@@ -188,6 +252,14 @@ pub(crate) unsafe fn birth_seed_records(
         if entry.flags & SEED_RECORD_IMAGED == 0
             || entry.flags & crate::codegen_abi::SEED_RECORD_UNBANDED != 0
         {
+            // R-CLASS-ROW, verify mode: a keyless class row was copied with
+            // the band's (its indexes follow in seed order).
+            if seed.key_count == 0 && born[i / 64] >> (i % 64) & 1 != 0 {
+                if let Some(what) = seed_record_mint_differs(seed, request_cell(seed).1) {
+                    ck::broken_seed_image(&format!("a keyless class image row differs: {what}"));
+                }
+                count += 1;
+            }
             continue;
         }
         let n = seed.key_count;
@@ -256,7 +328,7 @@ pub(crate) unsafe fn birth_seed_records(
             )
         };
         let live = seed_live(seed) + u32::from(sabotaged(SeedRecordSabotage::CopiedWrongLive));
-        let record = templates[usize::from(n <= live)].with_plain_row(
+        let mut record = templates[usize::from(n <= live)].with_plain_row(
             seed.list as u64,
             n,
             live,
@@ -283,6 +355,7 @@ pub(crate) unsafe fn birth_seed_records(
             ),
             "the plain row differs from the derived one"
         );
+        on_seed_proto(&mut record, seed, table.slab_mut());
         let record = with_seed_bodies(record, seed, &infos, adopted);
         if let Some(rows) = rows {
             // Verify mode: the row was copied above.
@@ -471,6 +544,9 @@ pub(crate) unsafe fn birth_unbanded_row(
     );
     debug_assert!(crate::gc::gc_is_suppressed());
     let n = seed.key_count;
+    if n == 0 && seed.class_id != 0 {
+        return birth_keyless_class_row(seed, entry);
+    }
     let index_keys = entry.flags & SEED_RECORD_INDEX_KEYS != 0;
     let plain = entry.flags & SEED_KEYS_PLAIN != 0;
     if n == 0
@@ -540,8 +616,9 @@ pub(crate) unsafe fn birth_unbanded_row(
     if index_keys {
         record.refresh_key_list_facts(&facts);
     }
-    crate::object::layout_probe::verify_row_colours(&record);
     let table = &crate::state::state().shapes;
+    on_seed_proto(&mut record, seed, table.slab_mut());
+    crate::object::layout_probe::verify_row_colours(&record);
     if table.slab_mut().birth_static(id, word, record).is_err() {
         if !adopted || cfg!(target_pointer_width = "32") {
             record.release_extras();
@@ -901,7 +978,7 @@ pub(crate) unsafe fn seed_record_mint_differs(
         ShapeObjectKind::Ordinary,
         0,
     )
-    .with_proto_id(PROTO_ID_DEFAULT)
+    .with_proto_id(seed_proto_id(seed))
     .with_summary(0)
     .with_special_facts(seed.rep, &[], &[])
     .with_keys_node(node);
@@ -991,6 +1068,72 @@ mod tests {
             }
         }
         assert!(checked >= 200, "{checked}");
+    }
+
+    /// R-CLASS-ROW: a class content's image record, keyed and keyless, is the
+    /// record its class's mint writes, and its facts key the mint's; on
+    /// another class's identity it is not (twin).
+    #[test]
+    fn a_class_row_is_the_record_its_mint_writes() {
+        crate::test_support::bootstrap_test_thread();
+        const CID: u32 = 0x5133;
+        let pid = PROTO_ID_CLASS | u64::from(CID);
+        let table = &crate::state::state().shapes;
+        let word = LayoutWord(crate::object::static_shapes::fixtures::fixture_word(0x3b1));
+        let id = ShapeId(word.0.wrapping_add(0x10000));
+        let keys =
+            unsafe { crate::object::static_shapes::canonical_keys_for_names(&[b"k0", b"k1"]) };
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        let (list, node) = (keys.arr() as u64, keys.node());
+        let root = crate::object::canonical_keys::ROOT_NODE;
+        for (list, n, node, live, rep) in [
+            (list, 2, node, 2, 0b01u64),
+            (list, 2, node, 5, 0),
+            (0, 0, root, 0, 0),
+            (0, 0, root, 5, 0),
+            (0, 0, root, 42, 0),
+        ] {
+            let mut fresh = ShapeRecord::new(list, n, live, 0, ShapeObjectKind::Ordinary, 0)
+                .with_proto_id(pid)
+                .with_summary(0)
+                .with_special_facts(rep, &[], &[])
+                .with_keys_node(node);
+            fresh.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+            let computed = unsafe { table.slab_mut().written(id.0, word, fresh) };
+            let image = |class_id| {
+                use perry_abi::shape_record as row;
+                let mut record = ShapeRecord::from_abi(if n == 0 {
+                    row::keyless_class_row(class_id, live, id, word)
+                } else {
+                    row::on_class(
+                        row::plain_seed_row(
+                            list, n, live, rep, node, id, word, [0; 2], [0; 2],
+                        ),
+                        class_id,
+                    )
+                });
+                record.proto_cell = unsafe { table.slab_mut() }.identity_cell(record.proto_id);
+                record
+            };
+            assert_eq!(image(CID), computed, "n={n} live={live}");
+            assert_ne!(image(CID + 1), computed, "n={n} live={live}: another class");
+            use perry_abi::facts as f;
+            let facts = f::integrity_facts_key(
+                f::facts_finish(f::facts_fold_scalars(
+                    f::list_identity(node, list),
+                    n,
+                    live,
+                    0,
+                    ShapeObjectKind::Ordinary.code(),
+                    0,
+                    pid,
+                    0,
+                    rep,
+                )),
+                0,
+            );
+            assert_eq!(computed.facts_key_with_keys(list), facts, "n={n} live={live}");
+        }
     }
 
     /// R-ROW-IMAGE: the driver's templates are the runtime's, field by field.

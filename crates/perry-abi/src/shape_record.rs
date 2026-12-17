@@ -334,6 +334,41 @@ pub const fn plain_seed_row(
     row
 }
 
+/// R-CLASS-ROW: `row` (a [`plain_seed_row`] or a [`keyless_class_row`]) on
+/// class `class_id`'s prototype identity. No key-list fact, positional bound
+/// or colour depends on the prototype. `proto_cell` stays 0 here: it is an
+/// address (the class's word in the program's static proto pages), which the
+/// driver writes beside the record's own words.
+pub const fn on_class(mut row: PerryShapeRecordV1, class_id: u32) -> PerryShapeRecordV1 {
+    row.proto_id = crate::facts::PROTO_ID_CLASS | class_id as u64;
+    row
+}
+
+/// R-CLASS-ROW: the record of a class content with no key, as the runtime
+/// writes it for a birth without a keys array: `keys` 0 on the trie root,
+/// `live` inline slots, no rep, no colour. A keyless record proves the
+/// absence of symbols and function-method names and answers no position.
+pub const fn keyless_class_row(
+    class_id: u32,
+    live: u32,
+    id: ShapeId,
+    word: LayoutWord,
+) -> PerryShapeRecordV1 {
+    on_class(
+        PerryShapeRecordV1 {
+            live_inline_slot_count: live,
+            flags_and_kind: PLAIN_SEED_FLAGS_AND_KIND,
+            keys_node_and_element_kind: (crate::facts::ROOT_NODE + 1) << RECORD_KEYS_NODE_SHIFT
+                | 0x80,
+            family_and_enum: 0x0080_0000,
+            shape_id: id,
+            layout_word: word,
+            ..PerryShapeRecordV1::EMPTY
+        },
+        class_id,
+    )
+}
+
 /// R-ROW-IMAGE (desc rows): the inputs of one band descriptor row's record
 /// that the driver derived for its image list (`PerryBandDescRowV1`: the
 /// summary, list facts and colour masks), plus the list's shape: whether a
