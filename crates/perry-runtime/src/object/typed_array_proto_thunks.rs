@@ -653,21 +653,21 @@ pub(crate) unsafe fn uint8_array_to_string(addr: usize) -> f64 {
 
 unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     let separator = if is_undefined_arg(separator_value) {
-        ",".to_string()
+        b",".to_vec()
     } else {
         let separator = crate::value::js_jsvalue_to_string(separator_value);
-        crate::string::string_as_str(separator as *const crate::string::StringHeader).to_string()
+        crate::string::string_as_bytes(separator as *const crate::string::StringHeader).to_vec()
     };
     let present = len.min(uint8_len(addr));
-    let mut result = String::new();
+    let mut result = Vec::new();
     for i in 0..present {
         if i > 0 {
-            result.push_str(&separator);
+            result.extend_from_slice(&separator);
         }
-        result.push_str(&uint8_get(addr, i).to_string());
+        result.extend_from_slice(uint8_get(addr, i).to_string().as_bytes());
     }
     for _ in present.max(1)..len {
-        result.push_str(&separator);
+        result.extend_from_slice(&separator);
     }
     let out = crate::string::js_string_from_bytes(result.as_ptr(), result.len() as u32);
     std::hint::black_box(&result);
