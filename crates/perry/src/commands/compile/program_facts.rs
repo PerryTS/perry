@@ -1315,6 +1315,21 @@ fn elision_for(
         if b.nullish_booleans {
             out.nullish_boolean_locals.insert(*id);
         }
+        // R-TYPEOF-SET: `typeof` of a read is a tag test. The negative
+        // control `typeof` claims plain objects for every local that holds
+        // a value at all (its primitives as they are).
+        match b.typeof_kinds {
+            Some(prims) => {
+                out.typeof_locals.insert(*id, prims);
+            }
+            None if pf.sabotage.as_deref() == Some("typeof")
+                && (b.prims != 0 || b.other || !b.class_ids.is_empty()) =>
+            {
+                out.typeof_locals
+                    .insert(*id, b.prims & perry_wpfacts::model::prim::ALL);
+            }
+            None => {}
+        }
         if b.stable_length {
             out.stable_length_locals.insert(*id, b.stable_front);
         }

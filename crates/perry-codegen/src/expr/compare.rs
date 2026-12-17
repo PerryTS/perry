@@ -17,6 +17,8 @@ mod short_string;
 
 #[path = "compare_typeof_literal.rs"]
 mod typeof_literal;
+#[path = "compare_typeof_set.rs"]
+mod typeof_set;
 
 #[path = "compare_null_test.rs"]
 mod null_test;
@@ -1575,7 +1577,12 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                             Some(value) => value,
                             None => lower_expr(ctx, operand)?,
                         };
-                    let bit = lower_typeof_literal_inline(ctx, &value, expected_tag, negate);
+                    // R-TYPEOF-SET: a local of plain objects is a tag test.
+                    let bit =
+                        match typeof_set::try_lower(ctx, operand, &value, expected_tag, negate) {
+                            Some(bit) => bit,
+                            None => lower_typeof_literal_inline(ctx, &value, expected_tag, negate),
+                        };
                     let tagged = ctx.block().select(
                         I1,
                         &bit,

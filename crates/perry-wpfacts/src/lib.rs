@@ -69,6 +69,7 @@ mod rest_fields;
 mod rooted;
 mod shadow_writes;
 mod ta_elements;
+mod typeof_kinds;
 pub use shadow_writes::{ShadowLists, ShadowWrites};
 pub mod signatures;
 mod solve;
@@ -1926,6 +1927,11 @@ impl ProgramFacts {
 /// (`quiet_sites`).
 pub fn quiet_sites_enabled() -> bool {
     quiet_sites::enabled()
+}
+
+/// `PERRY_FACTS_TYPEOF_KINDS=0` turns rule R-TYPEOF-SET off (`typeof_kinds`).
+pub fn typeof_kinds_enabled() -> bool {
+    typeof_kinds::enabled()
 }
 
 /// `PERRY_FACTS_TA_ELEMENTS=0` turns the typed-array element-site fact off
