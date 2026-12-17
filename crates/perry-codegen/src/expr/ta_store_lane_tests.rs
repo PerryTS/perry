@@ -74,15 +74,21 @@ fn lane_ir_key(kind: u8, value: Box<Expr>, key: Expr) -> String {
     String::from_utf8(compile_module(&m, opts).expect("module compiles")).unwrap()
 }
 
-/// The Number store\x27s admission: the exponent test of an integer kind, or the
+/// The Number store\x27s admission: the in-block conversion of an integer kind, or the
 /// plain-Number test plus round-half-even of Uint8Clamped / the float kinds.
 fn number_store(f: &str) -> bool {
     // R-TA-STORE-NUMBER: a proven Number converts with the inline exact
     // ToInt32 (`toint32_wrap`) inside the store block. A chain's own ToInt32
     // (`v | 0`) is lowered before the store.
-    f.contains(", 1086")
-        || f.find("tael.set.store")
-            .is_some_and(|at| f[at..].contains("toint32.exact"))
+    // The integer kinds' admitted Number converts in the store block itself
+    // (`fptosi double`); a lane store there only narrows its i32.
+    f.split("\ntael.set.store").skip(1).any(|b| {
+        b.split("\n\n")
+            .next()
+            .is_some_and(|blk| blk.contains("fptosi double"))
+    }) || f
+        .find("tael.set.store")
+        .is_some_and(|at| f[at..].contains("toint32.exact"))
         || f.contains("llvm.roundeven")
         || f.contains("fptrunc")
         || f.contains("store double")
