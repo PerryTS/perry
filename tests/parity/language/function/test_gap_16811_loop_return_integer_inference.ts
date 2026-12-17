@@ -197,3 +197,19 @@ const t2 = viaReturn2(1.5);
 console.log("return", t1, t2);
 console.log("whole", minusOne(0), parenZero(0), ternary(0), bitOr(0), moduleConst(0));
 console.log("indirect", extended.map((f) => f(1.5)).join(" "));
+
+// Falling off the end yields undefined, and a whole number past 2^31 does not
+// fit the i32 slot.
+function fallsOff(a: number): number { while (true) { if (a > 0) return 1; break; } }
+function oneCase(a: number): number { switch (a) { case 1: return 1; } }
+function pastI32(a: number): number {
+  for (let i = 0; i < 2; i++) { if (a > 0) return 3000000000; }
+  return 1;
+}
+const u1 = fallsOff(-1);
+const u2 = oneCase(2);
+let u3 = 0;
+u3 = fallsOff(-1);
+const big = pastI32(1);
+console.log("end", u1, u2, u3, fallsOff(1), oneCase(1));
+console.log("past i32", big);

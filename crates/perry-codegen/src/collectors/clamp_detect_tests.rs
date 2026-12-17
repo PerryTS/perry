@@ -1,8 +1,9 @@
 //! `returns_int_stmts` sees every return of the function, at any statement
-//! depth (#16811).
+//! depth (#16811), and `returns_integer` the end of the body.
 
-use super::clamp_detect::returns_int_stmts;
-use perry_hir::{CatchClause, Expr, Stmt, SwitchCase};
+use super::clamp_detect::{returns_int_stmts, returns_integer};
+use perry_hir::types::Type;
+use perry_hir::{CatchClause, Expr, Function, Stmt, SwitchCase};
 
 fn ret(e: Expr) -> Stmt {
     Stmt::Return(Some(e), 0)
@@ -143,4 +144,58 @@ fn integer_returns_at_every_depth_stay_an_integer_return() {
             "{name}: integer returns at every depth keep the integer path"
         );
     }
+}
+
+#[test]
+fn a_literal_outside_i32_is_not_an_integer_return() {
+    for (name, nested) in containers(ret(Expr::Integer(3_000_000_000))) {
+        assert!(
+            !returns_int_stmts(&with_last_whole(nested)),
+            "{name}: 3000000000 wraps in an i32 slot"
+        );
+    }
+}
+
+fn function(body: Vec<Stmt>) -> Function {
+    Function {
+        byte_offset: 0,
+        id: 1,
+        name: "f".into(),
+        type_params: Vec::new(),
+        params: Vec::new(),
+        return_type: Type::Number,
+        body,
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        is_exported: false,
+        captures: Vec::new(),
+        decorators: Vec::new(),
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+    }
+}
+
+#[test]
+fn a_body_that_can_fall_off_its_end_is_not_an_integer_return() {
+    assert!(!returns_integer(&function(vec![])));
+    for (name, nested) in containers(ret(Expr::Integer(7))) {
+        assert!(
+            !returns_integer(&function(vec![nested.clone()])),
+            "{name}: the end of the body yields undefined"
+        );
+        assert!(
+            returns_integer(&function(with_last_whole(nested))),
+            "{name}: a last integer return closes the body"
+        );
+    }
+    let one_armed = guarded(ret(Expr::Integer(1)));
+    assert!(!returns_integer(&function(vec![one_armed])));
+    let both_arms = Stmt::If {
+        condition: Expr::Bool(true),
+        then_branch: vec![ret(Expr::Integer(1))],
+        else_branch: Some(vec![ret(Expr::Integer(2))]),
+    };
+    assert!(returns_integer(&function(vec![both_arms])));
 }

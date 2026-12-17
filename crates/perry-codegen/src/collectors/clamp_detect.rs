@@ -3,6 +3,7 @@
 //! async-to-generator pre-pass rewrites a plain-async body into a state
 //! machine whose returns no longer mean what the pattern matchers assume.
 
+use super::i32_locals::integer_literal_fits_i32;
 use perry_hir::{BinaryOp, Expr, Function, Stmt};
 
 pub fn detect_clamp3(f: &Function) -> Option<(u32, u32, u32)> {
@@ -168,7 +169,22 @@ pub fn returns_integer(f: &Function) -> bool {
     if !matches!(f.return_type, perry_hir::types::Type::Number) {
         return false;
     }
-    returns_int_stmts(&f.body)
+    never_falls_off_end(&f.body) && returns_int_stmts(&f.body)
+}
+
+/// Falling off the end yields `undefined`, which an i32 slot reads as 0. Only
+/// a last `return`, `throw`, or `if` whose branches both end in one is proof;
+/// any other ending keeps the f64 path.
+fn never_falls_off_end(ss: &[Stmt]) -> bool {
+    match ss.last() {
+        Some(Stmt::Return(..) | Stmt::Throw(_)) => true,
+        Some(Stmt::If {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        }) => never_falls_off_end(then_branch) && never_falls_off_end(else_branch),
+        _ => false,
+    }
 }
 
 pub fn returns_i32_identity_arg(f: &Function) -> bool {
@@ -252,7 +268,7 @@ fn returns_int_stmt(s: &Stmt) -> bool {
 }
 pub fn returns_int_expr(e: &Expr) -> bool {
     match e {
-        Expr::Integer(_) => true,
+        Expr::Integer(n) => integer_literal_fits_i32(*n),
         // `>>> 0` produces u32, not a signed i32 — caller paths that
         // feed this through an i32 slot (`integer_locals` propagation,
         // i32-init fast path on Lets) sign-extend the high bit and
