@@ -419,7 +419,7 @@ pub(crate) use owned_counter::OwnedCounter;
 /// R-TA-HOLD (`expr::ta_hold`): one held typed-array receiver.
 #[derive(Clone, Debug)]
 pub(crate) struct TaHold {
-    /// The binding's GC-updated home: a parameter slot or `@global`.
+    /// The binding's GC-updated home: a parameter or local slot, or `@global`.
     pub(crate) source: String,
     pub(crate) brands: Vec<u8>,
     pub(crate) len_slot: String,

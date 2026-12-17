@@ -13,11 +13,13 @@ use perry_hir::{
 
 const READ_A: u32 = 31;
 const READ_B: u32 = 33;
+const STORE: u32 = 35;
 
 fn ir(module: &Module) -> String {
     let mut elision = ElisionFacts::default();
     elision.ta_elements.insert(READ_A, 1);
     elision.ta_elements.insert(READ_B, 1);
+    elision.ta_elements.insert(STORE, 1);
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     opts.program_facts = ProgramFactsView {
         elision: std::sync::Arc::new(elision),
@@ -277,4 +279,69 @@ fn a_parameter_mapped_by_sloppy_arguments_is_not_held() {
     assert!(!held(&scan(Vec::new(), &[READ_A, READ_B], ps, |f| {
         f.is_strict = false;
     })));
+}
+
+/// R-TA-HOLD-LOCAL: `b` is a body local, `var b = src` (a hoisted `Let` of
+/// `undefined`, then the declarator's `Let`), with `extra` statements at the
+/// start of the loop body.
+fn scan_local(extra: Vec<Stmt>, reads: &[u32]) -> Module {
+    let ps = vec![
+        param(7, "src", Type::Named("Uint8Array".to_string())),
+        param(2, "n", Type::Number),
+    ];
+    scan(extra, reads, ps, |f| {
+        let var = |init: Expr| Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 1,
+            name: "b".to_string(),
+            ty: Type::Any,
+            mutable: true,
+            init: Some(init),
+        };
+        f.body.insert(0, var(Expr::Undefined));
+        f.body.insert(1, var(Expr::LocalGet(7)));
+    })
+}
+
+#[test]
+fn a_local_bound_outside_every_loop_is_held() {
+    assert!(held(&scan_local(Vec::new(), &[READ_A, READ_B])));
+}
+
+#[test]
+fn a_local_written_inside_the_loop_is_not_held() {
+    let write = Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::LocalGet(7))));
+    assert!(!held(&scan_local(vec![write], &[READ_A, READ_B])));
+}
+
+#[test]
+fn a_local_declared_inside_the_loop_is_not_held() {
+    let redeclare = Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id: 1,
+        name: "b".to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::LocalGet(7)),
+    };
+    assert!(!held(&scan_local(vec![redeclare], &[READ_A, READ_B])));
+}
+
+/// An untyped `b[i] = v` keeps its `PutValueSet` form; a proven one is a
+/// site of the hold like a read (one read + one store = two sites).
+#[test]
+fn a_proven_put_value_store_is_a_site() {
+    let store = Stmt::Expr(Expr::PutValueSet {
+        target: Box::new(Expr::LocalGet(1)),
+        key: Box::new(Expr::LocalGet(4)),
+        value: Box::new(Expr::Number(1.0)),
+        receiver: Box::new(Expr::LocalGet(1)),
+        strict: true,
+        element_offset: STORE,
+        byte_offset: 0,
+        byte_end: 0,
+    });
+    assert!(held(&scan_local(vec![store], &[READ_A])));
 }
