@@ -830,7 +830,9 @@ impl Model {
                         None => {
                             if !contract_only {
                                 let bound = crate::family_reach::param_bound(self, reason);
+                                let sv = self.seed_fn_enter(f);
                                 self.add_top_bounded(d, bound, why);
+                                self.seed_fn_leave(sv);
                                 self.add_prim(d, prim::ALL);
                             }
                         }

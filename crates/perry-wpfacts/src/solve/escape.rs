@@ -195,6 +195,7 @@ impl Model {
         }
         if self.stop_top.is_some() {
             let src = self.cur_src;
+            self.seed_escape_enter(t, reason, src);
             self.stop_top.as_mut().unwrap().esc.push((t, reason, src));
         }
         if self.diagnostic.is_none() {
@@ -206,6 +207,7 @@ impl Model {
         }
         if let Some(s) = self.stop_top.as_mut() {
             s.esc.pop();
+            self.seed_escape_leave();
         }
     }
 
@@ -581,6 +583,9 @@ impl Model {
         if fresh && self.is_intrinsic(t) {
             self.handed_intrinsics += 1;
         }
+        if fresh && self.stop_top.is_some() && !self.is_intrinsic(t) {
+            self.seed_tok(t, false);
+        }
         if fresh
             && self.stop_top.is_some()
             && super::escaped_beside_top(&self.esc_bits, &self.param_marker, &self.arg_bits, t)
@@ -598,6 +603,11 @@ impl Model {
             self.enum_escaped(t);
         }
         if self.escape_writes(t, reason) {
+            if self.stop_top.is_some() && self.is_intrinsic(t) {
+                // An intrinsic is writable only beside foreign code or past
+                // the solver's limit (`escape_writes`).
+                self.seed_tok(t, !self.foreign_code());
+            }
             self.mark_writer(t, reason);
         }
     }

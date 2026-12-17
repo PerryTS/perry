@@ -78,6 +78,7 @@ mod tests;
 pub mod topstop;
 mod trunc_locals;
 mod units;
+pub mod unknown_seeds;
 mod unksrc;
 mod zero_sign;
 

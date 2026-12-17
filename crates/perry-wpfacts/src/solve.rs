@@ -692,7 +692,15 @@ impl Model {
         let saved = (self.cur_src, self.cur_why);
         self.cur_src = from;
         self.cur_why = self.reason(why);
+        let at = std::panic::Location::caller();
+        let seed = self.stop_top.is_some().then(|| {
+            let p = matches!(bound, Some(crate::family_reach::TopBound::Propagated));
+            self.seed_origin_enter(at, p)
+        });
         self.add_tokens(region, Tokens::Slice(&[TOP]), prim::ALL);
+        if let Some(s) = seed {
+            self.seed_origin_leave(s);
+        }
         (self.cur_src, self.cur_why) = saved;
     }
 
@@ -825,13 +833,7 @@ impl Model {
     /// R-TOP-HOLDS: an origin no rule bounds (`family_reach::top_origin`).
     #[track_caller]
     pub fn add_top(&mut self, n: NodeId, why: impl FnOnce(&Self) -> String) {
-        crate::family_reach::top_origin(self, None, std::panic::Location::caller());
-        if crate::family_reach::want_unbounded_why(self, None) {
-            let w = why(self);
-            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
-            return self.add_top_seed(n, move |_| w);
-        }
-        self.add_top_seed(n, why);
+        self.add_top_bounded(n, None, why);
     }
 
     /// `add_top` for an origin whose values `bound` bounds (R-TOP-HOLDS;
@@ -844,12 +846,21 @@ impl Model {
         why: impl FnOnce(&Self) -> String,
     ) {
         crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        let at = std::panic::Location::caller();
+        let seed = self.stop_top.is_some().then(|| {
+            let p = matches!(bound, Some(crate::family_reach::TopBound::Propagated));
+            self.seed_origin_enter(at, p)
+        });
         if crate::family_reach::want_unbounded_why(self, bound) {
             let w = why(self);
             crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
-            return self.add_top_seed(n, move |_| w);
+            self.add_top_seed(n, move |_| w);
+        } else {
+            self.add_top_seed(n, why);
         }
-        self.add_top_seed(n, why);
+        if let Some(saved) = seed {
+            self.seed_origin_leave(saved);
+        }
     }
 
     #[track_caller]
@@ -964,7 +975,11 @@ impl Model {
             crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
         }
         if self.stop_top.is_some() {
-            return self.top_val_seed(why);
+            let n = self.top_val_seed(why);
+            if matches!(bound, Some(crate::family_reach::TopBound::Propagated)) {
+                self.seed_prop_val(n);
+            }
+            return n;
         }
         self.top_tok_node
     }
@@ -986,7 +1001,13 @@ impl Model {
         if crate::family_reach::want_unbounded_why(self, bound) {
             crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
         }
-        self.top_val_seed(why)
+        let n = self.top_val_seed(why);
+        if self.stop_top.is_some()
+            && matches!(bound, Some(crate::family_reach::TopBound::Propagated))
+        {
+            self.seed_prop_val(n);
+        }
+        n
     }
 
     #[track_caller]
@@ -1167,6 +1188,11 @@ impl Model {
             (c, self.ledger.as_mut())
         {
             l.sink_rule(n);
+        }
+        if let (Cons::TopSink { reason } | Cons::RuntimeStore { reason, .. }, true) =
+            (c, self.stop_top.is_some())
+        {
+            self.seed_sink(n, reason, false);
         }
         if self.relations.is_some()
             && !matches!(
