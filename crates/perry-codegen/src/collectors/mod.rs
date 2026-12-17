@@ -12,6 +12,8 @@ mod byte_read_key;
 mod byte_read_key_tests;
 mod cjs_scaffolding;
 mod clamp_detect;
+#[cfg(test)]
+mod clamp_detect_tests;
 mod class_accessors;
 mod closures;
 pub(crate) mod contents_stable;
