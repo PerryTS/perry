@@ -193,7 +193,7 @@ mod tests {
         let key = generate_rsa_key(512, 65537).unwrap();
         let public = RsaPublicKey::from(&key);
 
-        let pkcs8 = rsa_private_key_to_pem(&key).unwrap();
+        let pkcs8 = rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, Default::default()).unwrap();
         assert!(parse_rsa_private_key_pem(&pkcs8).unwrap() == key);
         let pkcs1 = key.to_pkcs1_pem(Default::default()).unwrap();
         assert!(parse_rsa_private_key_pem(&pkcs1).unwrap() == key);
