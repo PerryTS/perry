@@ -1031,7 +1031,7 @@ pub(super) fn compile_closure(
         || is_generator
         || cross_module.local_generator_funcs.contains(&func_id)
         || cross_module.async_step_closures.contains(&func_id));
-    let (facts_number_lets, facts_int32_lets) = if closure_lets_proven {
+    let (facts_number_lets, facts_int32_lets, number_or_undefined_lets) = if closure_lets_proven {
         let mut number = super::facts_number_locals::facts_number_lets(
             &cross_module.wpfacts,
             body,
@@ -1044,11 +1044,19 @@ pub(super) fn compile_closure(
             &closure_boxed_vars,
             module_globals,
         );
+        // R-NUM-UNDEF-LOCAL (`facts_number_locals::number_or_undefined_lets`).
+        let mut number_or_undefined = super::facts_number_locals::number_or_undefined_lets(
+            &cross_module.wpfacts,
+            body,
+            &closure_boxed_vars,
+            module_globals,
+        );
         number.retain(|id| !closure_captures.contains_key(id));
         int32.retain(|id| !closure_captures.contains_key(id));
-        (number, int32)
+        number_or_undefined.retain(|id| !closure_captures.contains_key(id));
+        (number, int32, number_or_undefined)
     } else {
-        (HashSet::new(), HashSet::new())
+        (HashSet::new(), HashSet::new(), HashSet::new())
     };
     let mut native_facts = crate::collectors::collect_native_region_fact_graph(
         body,
@@ -1093,8 +1101,10 @@ pub(super) fn compile_closure(
         &mut shadow_slot_map,
         native_facts.number_by_construction_locals(),
     );
-    // A facts-proven Number `let` never holds a pointer either.
-    shadow_slot_map.retain(|id, _| !facts_number_lets.contains(id));
+    // A facts-proven Number `let` never holds a pointer either, nor does a
+    // Number-or-`undefined` one (R-NUM-UNDEF-LOCAL).
+    shadow_slot_map
+        .retain(|id, _| !facts_number_lets.contains(id) && !number_or_undefined_lets.contains(id));
     let shadow_slot_clears_after_stmt = crate::collectors::collect_shadow_slot_clear_points(
         body,
         &shadow_slot_map,

@@ -48,7 +48,8 @@ pub(crate) enum Operand {
     /// A field read holding Number, Boolean, null or undefined only.
     Prim,
     /// An element read the facts prove a Number or `undefined`
-    /// (`facts_canonical::Num::NumberOrUndefined`).
+    /// (`facts_canonical::Num::NumberOrUndefined`), or a plain local whose
+    /// facts node holds only those two (`local_operand`).
     NumOrUndef,
     /// A local whose ToNumber its binding computed once
     /// (`number_shadow`). Its value may still be `undefined`; only its
@@ -76,6 +77,38 @@ fn element_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     );
     crate::facts_consumed::used();
     Some(k)
+}
+
+/// R-NUM-UNDEF-LOCAL: the read `e` of a plain local (a parameter or `let` of
+/// this body: not boxed, not captured, not a module global, not a TDZ box)
+/// whose facts node holds only Number and `undefined`
+/// (`ElisionFacts::undef_number_inputs`). wpfacts' node takes every write the
+/// program can make into the binding (`codegen/facts_number_locals.rs`), so
+/// the read yields a plain double or `undefined`: the class of an element
+/// read (`element_operand`), converted the same way. ToNumber(undefined) is
+/// NaN (7.1.4), so an IEEE tree over it is exact. Any other use of the read
+/// keeps its lowering.
+fn local_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
+    let Expr::LocalGet(id) = e else {
+        return None;
+    };
+    if ctx.wpfacts_off
+        || !crate::codegen::facts_number_locals::undef_locals_enabled()
+        || !ctx.wpfacts.undef_number_inputs.contains(id)
+        || !ctx.locals.contains_key(id)
+        || ctx.boxed_vars.contains(id)
+        || ctx.closure_captures.contains_key(id)
+        || ctx.module_globals.contains_key(id)
+        || ctx.tdz_boxes.contains(id)
+    {
+        return None;
+    }
+    crate::verify_facts::consumed(
+        crate::verify_facts::Fact::CanonicalNumber,
+        || serde_json::json!({ "arith": "number-or-undefined local", "local": id }),
+    );
+    crate::facts_consumed::used();
+    Some(Operand::NumOrUndef)
 }
 
 /// `e` is an element read the facts prove a Number or `undefined`: not a
@@ -147,7 +180,10 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
             return Some(Operand::Number);
         }
     }
-    crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e).then_some(Operand::Number)
+    if crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e) {
+        return Some(Operand::Number);
+    }
+    local_operand(ctx, e)
 }
 
 /// `left + right` is a Number by the facts: both operands are Numbers or
