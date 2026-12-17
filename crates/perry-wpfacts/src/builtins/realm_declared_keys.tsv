@@ -788,7 +788,6 @@ accessor	node:stream.Readable.prototype	readableFlowing	node:stream.Readable.pro
 accessor	node:stream.Readable.prototype	readableHighWaterMark	node:stream.Readable.prototype.readableHighWaterMark.<get>
 accessor	node:stream.Readable.prototype	readableLength	node:stream.Readable.prototype.readableLength.<get>
 accessor	node:stream.Readable.prototype	readableObjectMode	node:stream.Readable.prototype.readableObjectMode.<get>
-accessor	node:stream.Stream.promises	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:stream.Writable.prototype	closed	node:stream.Writable.prototype.closed.<get>
 accessor	node:stream.Writable.prototype	destroyed	node:stream.Writable.prototype.destroyed.<get>	node:stream.Writable.prototype.destroyed.<set>
 accessor	node:stream.Writable.prototype	errored	node:stream.Writable.prototype.errored.<get>
@@ -6743,17 +6742,6 @@ native	node:stream.Readable.prototype	toArray	node:stream.Readable.prototype.toA
 native	node:stream.Readable.prototype	unpipe	node:stream.Readable.prototype.unpipe
 native	node:stream.Readable.prototype	unshift	node:stream.Readable.prototype.unshift
 native	node:stream.Readable.prototype	wrap	node:stream.Readable.prototype.wrap
-native	node:stream.Stream.promises	__defineGetter__	Object.prototype.__defineGetter__
-native	node:stream.Stream.promises	__defineSetter__	Object.prototype.__defineSetter__
-native	node:stream.Stream.promises	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:stream.Stream.promises	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:stream.Stream.promises	constructor	Object
-native	node:stream.Stream.promises	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:stream.Stream.promises	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:stream.Stream.promises	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:stream.Stream.promises	toLocaleString	Object.prototype.toLocaleString
-native	node:stream.Stream.promises	toString	Object.prototype.toString
-native	node:stream.Stream.promises	valueOf	Object.prototype.valueOf
 native	node:stream.Stream.prototype	constructor	node:stream.Stream
 native	node:stream.Stream.prototype	eventNames	node:stream.Stream.prototype.eventNames
 native	node:stream.Stream.prototype	pipe	node:stream.Stream.prototype.pipe
