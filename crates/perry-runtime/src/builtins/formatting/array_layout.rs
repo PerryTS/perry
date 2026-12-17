@@ -232,16 +232,20 @@ pub(crate) fn quote_inspect_string(s: &str) -> String {
 /// a string longer than 16 that does not fit the line is printed as one
 /// quoted piece per source line, joined with ` +`.
 pub(crate) fn inspect_string_value(s: &str, depth: usize) -> String {
+    inspect_string_pieces(s, depth, BREAK_LENGTH as f64).join(STRING_PIECE_SEPARATOR)
+}
+
+pub(super) const STRING_PIECE_SEPARATOR: &str = " +\n  ";
+
+/// The quoted pieces of [`inspect_string_value`] under a given `breakLength`;
+/// node styles each one on its own.
+pub(super) fn inspect_string_pieces(s: &str, depth: usize, break_length: f64) -> Vec<String> {
     let len = utf16_len(s);
     let indentation = indentation_for_depth(depth);
-    if len > MIN_LINE_LENGTH && len + indentation + 4 > BREAK_LENGTH {
-        return s
-            .split_inclusive('\n')
-            .map(quote_inspect_string)
-            .collect::<Vec<_>>()
-            .join(" +\n  ");
+    if len > MIN_LINE_LENGTH && (len + indentation + 4) as f64 > break_length {
+        return s.split_inclusive('\n').map(quote_inspect_string).collect();
     }
-    quote_inspect_string(s)
+    vec![quote_inspect_string(s)]
 }
 
 #[cfg(test)]

@@ -1156,9 +1156,9 @@ pub(crate) extern "C" fn usp_proto_inspect_custom(
     let Some(params) = search_params_of(this.as_f64()) else {
         throw_invalid_search_params_this();
     };
-    let pairs = crate::url_hooks::try_read_as_search_params(params).unwrap_or_default();
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this.as_f64());
+    let params = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(params as i64));
     let ctx = scope.root_nanbox_f64(ctx);
     let get = |object: f64, key: &str| unsafe {
         crate::value::js_get_property(object, key.as_ptr() as i64, key.len() as i64)
@@ -1166,9 +1166,23 @@ pub(crate) extern "C" fn usp_proto_inspect_custom(
     let string = |text: &str| {
         crate::value::js_nanbox_string(js_string_from_bytes(text.as_ptr(), text.len() as u32) as i64)
     };
+    let jsvalue = |value: f64| crate::value::JSValue::from_bits(value.to_bits());
+    let too_deep = jsvalue(recurse_times).is_number() && recurse_times < 0.0;
+    let context = jsvalue(ctx.get_nanbox_f64());
+    if context.is_undefined() || context.is_null() {
+        let read = if too_deep { "stylize" } else { "breakLength" };
+        crate::error::js_throw_type_error_property_access(
+            context.is_null() as u32,
+            read.as_ptr(),
+            read.len(),
+        );
+    }
     let stylize = scope.root_nanbox_f64(get(ctx.get_nanbox_f64(), "stylize"));
     let call_stylize = |text: &str, style: &str| {
-        let args = [string(text), string(style)];
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let text = scope.root_nanbox_f64(string(text));
+        let style = string(style);
+        let args = [text.get_nanbox_f64(), style];
         unsafe {
             crate::closure::js_native_call_value(
                 stylize.get_nanbox_f64(),
@@ -1178,35 +1192,35 @@ pub(crate) extern "C" fn usp_proto_inspect_custom(
             )
         }
     };
-    let jsvalue = |value: f64| crate::value::JSValue::from_bits(value.to_bits());
     let text_of = |value: f64| {
         let text = crate::value::js_jsvalue_to_string(value);
         crate::builtins::jsvalue_string_content(crate::value::js_nanbox_string(text as i64))
             .unwrap_or_default()
     };
-    if jsvalue(recurse_times).is_number() && recurse_times < 0.0 {
+    let has_stylize = !jsvalue(stylize.get_nanbox_f64()).is_undefined();
+    if too_deep {
+        if !has_stylize {
+            crate::closure::throw_not_callable_named(c"ctx.stylize".as_ptr());
+        }
         return call_stylize("[Object]", "special");
     }
     let colors = crate::value::js_is_truthy(get(ctx.get_nanbox_f64(), "colors")) != 0;
-    let has_stylize = !jsvalue(stylize.get_nanbox_f64()).is_undefined();
     let render = |quoted: String| {
-        if has_stylize {
-            text_of(call_stylize(&quoted, "string"))
-        } else if colors {
+        // `inspect` replaces a caller's `stylize` when `colors` is on.
+        if colors {
             format!("\x1b[32m{quoted}\x1b[39m")
+        } else if has_stylize {
+            text_of(call_stylize(&quoted, "string"))
         } else {
             quoted
         }
     };
-    let break_length = get(ctx.get_nanbox_f64(), "breakLength");
-    let break_length = if jsvalue(break_length).is_number() {
-        break_length
-    } else {
-        f64::NAN
-    };
-    let constructor = get(this.get_nanbox_f64(), "constructor");
-    let name = text_of(get(constructor, "name"));
-    let text = crate::builtins::custom_inspect_params(&name, &pairs, break_length, render);
+    let break_length = crate::builtins::js_number_coerce(get(ctx.get_nanbox_f64(), "breakLength"));
+    // The option getters above can edit the list.
+    let params = crate::value::js_nanbox_get_pointer(params.get_nanbox_f64()) as *mut ObjectHeader;
+    let pairs = crate::url_hooks::try_read_as_search_params(params).unwrap_or_default();
+    let name = || text_of(get(get(this.get_nanbox_f64(), "constructor"), "name"));
+    let text = crate::builtins::custom_inspect_params(name, &pairs, break_length, render);
     string(&text)
 }
 
