@@ -82,8 +82,16 @@ pub(super) fn match_packed_f64_versioned_loop(
     let (clone_body_is_proven, numbers) = {
         let arrays = std::collections::BTreeSet::from([hoist.arr_id]);
         // `assert_tested_as_judged` holds the lowering to this set.
-        let numbers =
-            clone_body::clone_numbers(ctx, body, &arrays, hoist.counter_id, false, false, false);
+        let numbers = clone_body::clone_numbers(
+            ctx,
+            body,
+            &arrays,
+            hoist.counter_id,
+            false,
+            false,
+            false,
+            true,
+        );
         let proven = clone_body::statements_are_proven(
             ctx,
             body,
