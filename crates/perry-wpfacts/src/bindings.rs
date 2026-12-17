@@ -523,6 +523,10 @@ pub struct BindingFacts {
     /// It holds only sync generator objects whose for-of protocol is the
     /// intrinsic one (`gen_sources`): for-of over it resumes their bodies.
     pub generator_source: bool,
+    /// Rule R-TYPEOF-SET (`typeof_kinds`): every object it holds is a
+    /// plain program object (a `POINTER_TAG` word without [[Call]]); its
+    /// primitive kinds (`model::prim`). `None`: no such proof.
+    pub typeof_kinds: Option<u16>,
 }
 
 /// Storage proof over all values a binding can hold. Allocation identities
@@ -1127,6 +1131,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.class_object = class_object_of(m, nodes);
     out.booleans = crate::booleans::holds(m, nodes);
     out.nullish_booleans = crate::booleans::holds_or_nullish(m, nodes);
+    out.typeof_kinds = crate::typeof_kinds::of(m, nodes);
     out.rep = match arr_rep(m, nodes) {
         Some(r) => Rep::Arr(r),
         None => match record_rep(m, nodes) {

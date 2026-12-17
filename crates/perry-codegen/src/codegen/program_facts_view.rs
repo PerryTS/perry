@@ -483,6 +483,11 @@ pub struct ElisionFacts {
     /// (wpfacts `BindingFacts::nullish_booleans`): the truthiness of a read
     /// is one compare (`expr::booleans`).
     pub nullish_boolean_locals: std::collections::BTreeSet<u32>,
+    /// Rule R-TYPEOF-SET (wpfacts `BindingFacts::typeof_kinds`): locals
+    /// whose every object is a plain program object (a `POINTER_TAG` word
+    /// without [[Call]]), with their primitive kinds (wpfacts `model::prim`
+    /// bits): `typeof` of a read is a tag test (`expr::typeof_set`).
+    pub typeof_locals: std::collections::BTreeMap<u32, u16>,
     /// Locals whose Arrays keep their length while the function that
     /// declares them runs (wpfacts `BindingFacts::stable_length`), with
     /// `stable_front` (`expr::held_len`).
@@ -820,6 +825,7 @@ impl ElisionFacts {
             && self.immutable_arrays.is_empty()
             && self.boolean_locals.is_empty()
             && self.nullish_boolean_locals.is_empty()
+            && self.typeof_locals.is_empty()
             && self.stable_length_locals.is_empty()
             && self.named_length_locals.is_empty()
             && self.generator_sources.is_empty()

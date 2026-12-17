@@ -63,6 +63,9 @@ pub(crate) enum Fact {
     /// A local or a field holds only Booleans (wpfacts `booleans`).
     AwaitSite,
     Boolean,
+    /// A local holds plain objects only (wpfacts `typeof_kinds`): its
+    /// `typeof` is a tag test.
+    TypeofSet,
     /// A loop holds a local Array's length across its calls (wpfacts
     /// `held_lengths`).
     HeldLength,
@@ -144,6 +147,7 @@ impl Fact {
             Self::CallKinds => "call kinds",
             Self::AwaitSite => "awaitsite",
             Self::Boolean => "boolean",
+            Self::TypeofSet => "typeof set",
             Self::HeldLength => "held length",
             Self::NamedLength => "named length",
             Self::QuietSites => "quiet sites",
