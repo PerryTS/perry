@@ -512,7 +512,7 @@ fn lower_module(
     let mut strings = StringPool::with_prefix(module_prefix.clone());
     strings.set_thread_literal_callback_prefix(thread_literal_callback_prefix.clone());
     strings.set_image_literals(permanent_image);
-    strings.tdz_binding_names = tdz_names::collect(hir);
+    (strings.tdz_binding_names, strings.tdz_seeded) = tdz_names::collect(hir);
     // #5247: install per-module source-location context for the dynamic
     // call-dispatch throw path, but only under `--debug-symbols` (which sets
     // `opts.debug_locations` + `opts.module_source`). Off by default — no

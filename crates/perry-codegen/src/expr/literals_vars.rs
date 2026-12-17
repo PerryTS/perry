@@ -99,12 +99,19 @@ fn emit_local_box_read(ctx: &mut FnCtx<'_>, id: u32, box_ptr: &str) -> String {
         blk.cond_br(&is_box, &value_label, &slow_label);
     }
     ctx.current_block = value_idx;
+    // A cell no `PreallocateTdzBoxes` seeds never holds the dead-zone
+    // sentinel (`codegen::tdz_names`): its value needs no test.
+    let may_tdz = ctx.strings.tdz_seeded.contains(&id);
     let bits = {
         let blk = ctx.block();
         let value_ptr = emit_field_ptr(blk, &biased, 0);
         let bits = blk.load(I64, &value_ptr);
-        let is_tdz = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_TDZ_I64);
-        blk.cond_br(&is_tdz, &slow_label, &merge_label);
+        if may_tdz {
+            let is_tdz = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_TDZ_I64);
+            blk.cond_br(&is_tdz, &slow_label, &merge_label);
+        } else {
+            blk.br(&merge_label);
+        }
         bits
     };
     let value_end = ctx.block().label.clone();
@@ -124,12 +131,19 @@ fn emit_local_box_read(ctx: &mut FnCtx<'_>, id: u32, box_ptr: &str) -> String {
 /// to the existing trusted accessor only for the reserved sentinel; that
 /// helper owns both ReferenceError construction and Perry's internal TDZ
 /// suppression window semantics.
+///
+/// A binding no `PreallocateTdzBoxes` seeds (a `var`, a function
+/// declaration, a lexical binding no hoisted closure can read early) has no
+/// dead zone in its cell: the read is the load alone.
 fn load_trusted_box_capture_bits(
     ctx: &mut FnCtx<'_>,
     id: u32,
     capture: &TrustedBoxCapturePtr,
 ) -> String {
     let bits = ctx.block().load(I64, &capture.ptr);
+    if !ctx.strings.tdz_seeded.contains(&id) {
+        return bits;
+    }
     let is_tdz = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TDZ_I64);
     let slow_idx = ctx.new_block("trusted_box.tdz");
     let merge_idx = ctx.new_block("trusted_box.read");
