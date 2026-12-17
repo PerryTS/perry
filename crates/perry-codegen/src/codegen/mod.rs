@@ -1532,6 +1532,24 @@ fn lower_module(
     // globals. Every capture layout below is computed through this map.
     cross_module.scope_map =
         crate::scope_env::ScopeMap::build(hir, &module_boxed_vars, &module_globals);
+    // R-INT-CELL: one decision per binding for the whole module, before any
+    // body is lowered (`scope_env::int_cell`). The int word never leaves its
+    // cell: never into a global, field, element, capture slot, argument or
+    // return value (it is not a JS value; 0x7FFE_0000_B0B0_0B0B, the word of
+    // -1330639093, is REALM_UNBOUND_POISON).
+    {
+        let i32_controls = &cross_module.compiler_private_async_i32_control_locals;
+        let i1_controls = &cross_module.compiler_private_async_i1_control_locals;
+        let cells = crate::scope_env::int_cell::admit(
+            hir,
+            &cross_module.scope_map,
+            &cross_module.wpfacts,
+            &cross_module.local_generator_funcs,
+            &cross_module.async_step_closures,
+            &|id| i32_controls.contains(&id) || i1_controls.contains(&id),
+        );
+        cross_module.scope_map.admit_int_cells(cells);
+    }
     cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
     cross_module.loop_pushed_arrays = crate::collectors::loop_pushed_arrays(hir);

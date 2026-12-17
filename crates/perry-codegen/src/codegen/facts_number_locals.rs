@@ -237,13 +237,19 @@ pub(crate) fn facts_number_cells(
     facts: &super::ElisionFacts,
     cells: impl IntoIterator<Item = u32>,
     module_globals: &HashMap<u32, String>,
+    scope_map: &crate::scope_env::ScopeMap,
 ) -> HashSet<u32> {
     if !cells_enabled() || facts.undef_number_inputs.is_empty() {
         return HashSet::new();
     }
+    // An int cell (R-INT-CELL) holds its i32 word, not a raw double.
     cells
         .into_iter()
-        .filter(|id| facts.undef_number_inputs.contains(id) && !module_globals.contains_key(id))
+        .filter(|id| {
+            facts.undef_number_inputs.contains(id)
+                && !module_globals.contains_key(id)
+                && !scope_map.slot(*id).is_some_and(|s| s.int32)
+        })
         .collect()
 }
 

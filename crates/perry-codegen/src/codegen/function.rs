@@ -1452,6 +1452,7 @@ pub(super) fn compile_function(
             &cross_module.wpfacts,
             boxed_vars.iter().copied(),
             module_globals,
+            &cross_module.scope_map,
         )
     };
     let mut ctx = FnCtx {

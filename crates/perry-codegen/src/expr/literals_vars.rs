@@ -616,6 +616,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             if let Some(value) = facts_const_number::read(ctx, *id) {
                 return Ok(value);
             }
+            // R-INT-CELL: before every capture arm (the trusted-capture arm
+            // included), so an int cell's word is never read as a value.
+            if crate::scope_env::int_cell::is_int_cell(ctx, *id) {
+                return crate::scope_env::int_cell::lower_get_double(ctx, *id);
+            }
             if let Some(value) = crate::array_record_stack::read_local(ctx, *id) {
                 return Ok(value);
             }
@@ -766,6 +771,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // iteration `str = str + "a"` build loop, this turns O(n²) total
         // work into O(n) and is the difference between 700 ms and 200 ms
         // on bench_string_ops.
+        Expr::LocalSet(id, value) if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            // R-INT-CELL: before every capture arm (see `LocalGet`).
+            let lowered = crate::scope_env::int_cell::lower_set(ctx, *id, value)?;
+            Ok(crate::native_value::materialize_js_value(
+                ctx,
+                lowered,
+                crate::native_value::MaterializationReason::RuntimeApi,
+            ))
+        }
         Expr::LocalSet(id, value) => {
             super::invalidate_local_write_facts(ctx, *id);
             super::record_local_value_alias_for_write(ctx, *id, value.as_ref());
@@ -963,6 +977,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // `i++` / `++i` / `i--` / `--i`. Postfix returns the OLD value,
         // prefix returns the NEW value. Closure captures, locals, then
         // module globals.
+        Expr::Update { id, op, prefix } if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            // R-INT-CELL: an i32 step, before every capture arm.
+            crate::scope_env::int_cell::lower_update(ctx, *id, op, *prefix)
+        }
         Expr::Update { id, op, prefix } => {
             super::invalidate_local_write_facts(ctx, *id);
             // Spec ToNumeric: `x++`/`++x` coerce the operand (ToNumber on
@@ -1592,6 +1610,10 @@ pub(crate) fn bind_lowered_value_to_local(
     v: &str,
     value: &Expr,
 ) -> Result<()> {
+    // R-INT-CELL: before every capture arm (the trusted-capture arm included).
+    if crate::scope_env::int_cell::is_int_cell(ctx, id) {
+        return crate::scope_env::int_cell::bind_double(ctx, id, v, value);
+    }
     let v = &crate::codegen::facts_number_locals::accept_let_value(ctx, id, value, v.to_string());
     // R-NUM-CELL: a store into a Number cell consumes the proof (the HIR's
     // `undefined` release of a destructuring temp is not a value; see

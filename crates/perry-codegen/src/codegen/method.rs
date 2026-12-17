@@ -699,6 +699,7 @@ pub(super) fn compile_method(
             &cross_module.wpfacts,
             method_boxed_vars.iter().copied(),
             module_globals,
+            &cross_module.scope_map,
         )
     };
     let mut ctx = FnCtx {

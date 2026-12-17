@@ -290,6 +290,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::LocalGet(id) => {
             local_is_number(ctx, *id)
                 || crate::codegen::facts_number_locals::cell_is_number(ctx, *id)
+                || crate::scope_env::int_cell::is_int_cell(ctx, *id)
                 || ctx.integer_locals.contains(id)
                 || ctx.unsigned_i32_locals.contains(id)
                 || ctx.int_valued_i64_locals.contains_key(id)

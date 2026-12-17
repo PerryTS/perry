@@ -60,6 +60,7 @@
 
 pub(crate) mod access;
 mod analysis;
+pub(crate) mod int_cell;
 pub mod pass;
 
 use std::collections::{HashMap, HashSet};
@@ -90,6 +91,9 @@ pub struct ScopeSlot {
     /// The binding is a parameter: the statement that allocates the object
     /// seeds this slot from the parameter's incoming value.
     pub param: bool,
+    /// R-INT-CELL (`int_cell`): the slot holds the binding's int32 as the
+    /// I32-at-rest word, never a NaN-boxed value. Decided once per module.
+    pub int32: bool,
 }
 
 /// `id` is a parameter that joins a scope group: its entry binding is a plain
@@ -142,6 +146,8 @@ pub(crate) fn seed_params(
 pub struct ScopeMap {
     slots: HashMap<u32, ScopeSlot>,
     members: HashMap<u32, Vec<u32>>,
+    /// R-INT-CELL: the int cells' source names (check-mode messages).
+    int_cell_names: HashMap<u32, String>,
 }
 
 impl ScopeMap {
@@ -163,6 +169,22 @@ impl ScopeMap {
 
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
+    }
+
+    /// R-INT-CELL: mark the module's int cells (`int_cell::admit`), once,
+    /// before any body is lowered, so every body sees the same set.
+    pub(crate) fn admit_int_cells(&mut self, cells: HashMap<u32, String>) {
+        for id in cells.keys() {
+            if let Some(slot) = self.slots.get_mut(id) {
+                slot.int32 = true;
+            }
+        }
+        self.int_cell_names = cells;
+    }
+
+    /// The source name of int cell `id`.
+    pub(crate) fn int_cell_name(&self, id: u32) -> Option<&str> {
+        self.int_cell_names.get(&id).map(String::as_str)
     }
 
     pub fn group_count(&self) -> usize {
@@ -257,6 +279,7 @@ impl ScopeMap {
                             len,
                             tdz: prealloc.tdz,
                             param: index >= first_params,
+                            int32: false,
                         },
                     );
                 }
