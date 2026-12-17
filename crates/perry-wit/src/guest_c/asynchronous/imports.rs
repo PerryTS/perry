@@ -16,7 +16,7 @@ impl Generator<'_> {
         let mut emitter = values::Emitter::new(self.resolve, &self.names, &self.resources, &snake);
         let indirect = self
             .resolve
-            .wasm_signature(AbiVariant::GuestImportAsync, function)
+            .wasm_signature(self.id, AbiVariant::GuestImportAsync, function)
             .indirect_params;
         let aggregate = indirect && function.params.len() > 1;
         writeln!(

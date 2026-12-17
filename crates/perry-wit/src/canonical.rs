@@ -64,7 +64,19 @@ pub fn layout(world: &World, ty: &Type) -> Result<Arc<Layout>> {
     };
     let ty = graph.value(ty, 0)?;
     let mut sizes = SizeAlign::default();
-    sizes.fill(&graph.resolve)?;
+    // The world only tells `fill` which borrows are pointer-sized reps; on
+    // wasm32 a rep and an `i32` handle have the same layout, so it stays empty.
+    let empty = graph.resolve.worlds.alloc(wit_parser::World {
+        name: String::new(),
+        imports: Default::default(),
+        exports: Default::default(),
+        package: None,
+        docs: Default::default(),
+        stability: Default::default(),
+        includes: Default::default(),
+        span: Default::default(),
+    });
+    sizes.fill(&graph.resolve, empty)?;
     describe(&graph.resolve, &sizes, ty, 0)
 }
 
