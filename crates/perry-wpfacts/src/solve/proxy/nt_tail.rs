@@ -574,7 +574,7 @@ impl Model {
             // ToObject of an object (7.1.18). None runs a trap: the Proxy is
             // an object token there like any other, and the ordinary rule
             // decides.
-            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
             | Cons::Guard { .. }
             | Cons::Defined { .. }

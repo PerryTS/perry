@@ -190,7 +190,9 @@ impl<'a> Gen<'a> {
             Expr::TypeOf(x) => {
                 let v = self.expr_zs(fx, x);
                 self.typeof_operand = Some(v);
-                self.prim_node(prim::STR)
+                let out = self.tmp("typeof");
+                self.m.cons(v, Cons::TypeofValue { dst: out });
+                out
             }
             Expr::Void(x) => {
                 let _ = self.expr_zs(fx, x);
