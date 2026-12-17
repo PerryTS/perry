@@ -860,10 +860,26 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
         branch_guard(ctx, &plain, slow);
     }
     let ptr = ctx.block().inttoptr(I64, &raw);
-    let len = owner_proof(ctx, id, kind)
-        .and_then(|o| o.exact_len)
-        .map(|n| n.to_string())
-        .unwrap_or_else(|| ctx.block().load(I32, &ptr));
+    let live = ctx.block().load(I32, &ptr);
+    // The facts' extents (`min_len`, `exact_len`) are birth lengths. A
+    // detach clears the live length to 0 and frees out-of-line bytes, and
+    // the facts do not see every detach route (a `buffer` getter called
+    // through its descriptor, a byte stream). A proven owner is never
+    // resizable, so its birth extents hold exactly while the live length
+    // still reaches the proven minimum: test that once at entry.
+    let len = match owner_proof(ctx, id, kind).map(|o| (o.min_len, o.exact_len)) {
+        Some((min_len, exact_len)) => {
+            if min_len > 0 {
+                let attached = ctx.block().icmp_uge(I32, &live, &min_len.to_string());
+                let next = ctx.new_block("indexed.owner.attached");
+                let next_l = ctx.block_label(next);
+                ctx.block().cond_br(&attached, &next_l, slow);
+                ctx.current_block = next;
+            }
+            exact_len.map(|n| n.to_string()).unwrap_or(live)
+        }
+        None => live,
+    };
     let data = crate::expr::byte_cell::owner_data(ctx, &raw, &word, "indexed.owner.data");
     Storage {
         raw,
@@ -1963,7 +1979,10 @@ pub(super) fn lower(
     let admission_idx = ctx.current_block;
     let dynamic_entry_guards = ctx.func.blocks()[entry_blocks_start..]
         .iter()
-        .filter(|b| b.label.starts_with("indexed.owner.admitted"))
+        .filter(|b| {
+            b.label.starts_with("indexed.owner.admitted")
+                || b.label.starts_with("indexed.owner.attached")
+        })
         .count();
     let scan_start = ctx.func.num_blocks();
     ctx.current_block = fast_idx;
