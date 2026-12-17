@@ -2907,6 +2907,10 @@ pub struct Model {
     /// where only a node's constants or interval grew skips the rules
     /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
     pub rerun_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeq`): rule
+    /// R-PRIM-EQ never finds a String equal to a String literal
+    /// (`prim_equal`), so an arm such a compare opens is declared dead.
+    pub prim_eq_sabotage: bool,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
