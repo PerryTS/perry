@@ -34,7 +34,7 @@ pub(crate) fn emit_bind_call(
     let closure_kind = crate::runtime_abi::GC_TYPE_CLOSURE.to_string();
     let kind_idx = ctx.new_block("bind.kind");
     let hit_idx = ctx.new_block("bind.builtin");
-    let miss_idx = ctx.new_block("bind.generic");
+    let miss_idx = ctx.new_cold_block("bind.generic");
     let merge_idx = ctx.new_block("bind.merge");
     let kind_l = ctx.block_label(kind_idx);
     let hit_l = ctx.block_label(hit_idx);

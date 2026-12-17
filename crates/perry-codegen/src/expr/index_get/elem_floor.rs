@@ -45,7 +45,7 @@ pub(crate) fn witness(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<()> {
     );
     let key = super::lower_expr(ctx, index)?;
     let integral = ctx.new_block("elem_floor.integral");
-    let miss = ctx.new_block("elem_floor.verify_miss");
+    let miss = ctx.new_cold_block("elem_floor.verify_miss");
     let next = ctx.new_block("elem_floor.admitted");
     let (integral_l, miss_l, next_l) = (
         ctx.block_label(integral),

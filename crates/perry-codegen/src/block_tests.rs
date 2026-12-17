@@ -356,3 +356,48 @@ fn widened_i32_source_stops_at_the_definition_of_the_value() {
     block.toint32_fast(&sum);
     assert!(block.insts().len() > before);
 }
+
+#[test]
+fn a_branch_into_an_emitter_cold_arm_is_weighted_unlikely() {
+    use crate::types::{I1, VOID};
+    let mut f = crate::function::LlFunction::new("f", VOID, vec![(I1, "%c".to_string())]);
+    let entry = f.create_block("entry").label.clone();
+    let fast = f.create_block("x.fast").label.clone();
+    let slow = f.create_cold_block("x.slow").label.clone();
+    let other = f.create_block("x.other").label.clone();
+    let rendered = |b: &super::LlBlock| {
+        b.insts()
+            .iter()
+            .map(|i| {
+                let mut line = String::new();
+                i.render_into(&mut line);
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let block = f.block_mut(0).unwrap();
+    assert_eq!(block.label, entry);
+    block.cond_br("%c", &fast, &slow);
+    let text = rendered(block);
+    assert!(
+        text.ends_with(&format!(
+            "br i1 %c, label %{fast}, label %{slow}, !prof !{{!\"branch_weights\", i32 2000, i32 1}}"
+        )),
+        "{text}"
+    );
+    let block = f.block_mut(1).unwrap();
+    block.cond_br("%c", &slow, &other);
+    assert!(
+        rendered(block).ends_with("i32 1, i32 2000}"),
+        "{}",
+        rendered(block)
+    );
+    // Neither side, or both sides, cold: no weights.
+    let block = f.block_mut(3).unwrap();
+    block.cond_br("%c", &fast, &other);
+    assert!(!rendered(block).contains("!prof"));
+    let block = f.block_mut(2).unwrap();
+    block.cond_br("%c", &slow, &slow);
+    assert!(!rendered(block).contains("!prof"));
+}

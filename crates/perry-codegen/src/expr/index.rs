@@ -135,7 +135,7 @@ pub(crate) fn lower_index_set_fast(
     let idx_i32 = blk.fptosi(DOUBLE, idx_double, I32);
 
     let guarded_idx = ctx.new_block("idxset.guarded");
-    let guard_fallback_idx = ctx.new_block("idxset.guard_fallback");
+    let guard_fallback_idx = ctx.new_cold_block("idxset.guard_fallback");
     let inbounds_idx = ctx.new_block("idxset.inbounds");
     let check_cap_idx = ctx.new_block("idxset.check_cap");
     let extend_inline_idx = ctx.new_block("idxset.extend_inline");
@@ -195,7 +195,7 @@ pub(crate) fn lower_index_set_fast(
     // call tier for its whole run.
     let inline_write_tier = !super::typed_feedback_emission_enabled();
     let cold_guard_idx = if inline_write_tier {
-        Some(ctx.new_block("idxset.guard.cold"))
+        Some(ctx.new_cold_block("idxset.guard.cold"))
     } else {
         None
     };

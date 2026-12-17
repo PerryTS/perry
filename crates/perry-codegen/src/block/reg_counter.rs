@@ -99,6 +99,11 @@ pub struct RegCounter {
     /// module (tests): [`Self::gc_effects`] then reads
     /// `GcEffects::outside_compilation`.
     gc_effects: RefCell<Option<Arc<crate::gc_call_effects::GcEffects>>>,
+    /// Labels of the blocks the emitter created as its own slow arm
+    /// (`FnCtx::new_cold_block`): a guard miss, a generic fallback, a cold
+    /// path. A conditional branch with exactly one such successor carries
+    /// [`crate::inst::COLD_ARM_WEIGHTS`] (`LlBlock::cond_br`).
+    cold_arm_labels: RefCell<HashSet<String>>,
 }
 
 impl RegCounter {
@@ -112,6 +117,7 @@ impl RegCounter {
         *self.byte_access_dirty_slots.borrow_mut() = Vec::new();
         *self.ta_holds.borrow_mut() = Vec::new();
         *self.guard_memo_slots.borrow_mut() = Vec::new();
+        *self.cold_arm_labels.borrow_mut() = HashSet::new();
     }
 
     pub fn new() -> Self {
@@ -132,7 +138,17 @@ impl RegCounter {
             guard_memo_slots: RefCell::new(Vec::new()),
             map_entry_slots: RefCell::new(Vec::new()),
             gc_effects: RefCell::new(None),
+            cold_arm_labels: RefCell::new(HashSet::new()),
         }
+    }
+
+    /// The block `label` is a slow arm the emitter created itself.
+    pub(crate) fn mark_cold_arm(&self, label: &str) {
+        self.cold_arm_labels.borrow_mut().insert(label.to_string());
+    }
+
+    pub(crate) fn is_cold_arm(&self, label: &str) -> bool {
+        self.cold_arm_labels.borrow().contains(label)
     }
 
     /// Install the compilation's call-effect table on this function.

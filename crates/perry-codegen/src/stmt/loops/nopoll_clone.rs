@@ -114,7 +114,7 @@ pub(super) fn lower(
         return rest(ctx, init, condition, update, body);
     }
     let entry = ctx.current_block;
-    let generic = ctx.new_block("nopoll.generic");
+    let generic = ctx.new_cold_block("nopoll.generic");
     let fast = ctx.new_block("nopoll.fast");
     let join = ctx.new_block("nopoll.join");
     let generic_l = ctx.block_label(generic);

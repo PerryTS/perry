@@ -139,7 +139,7 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     let fwd_check_label = ctx.block_label(fwd_check_idx);
     let fwd_follow_label = ctx.block_label(fwd_follow_idx);
     let fwd_header_label = ctx.block_label(fwd_header_idx);
-    let object_miss_idx = ctx.new_block("arrlike.ic.miss");
+    let object_miss_idx = ctx.new_cold_block("arrlike.ic.miss");
     let merge_idx = ctx.new_block("arrlike.ic.merge");
     let object_header_label = ctx.block_label(object_header_idx);
     let object_brand_label = ctx.block_label(object_brand_idx);
@@ -798,7 +798,7 @@ fn lower_resolved_byte_param_get(
     let index_idx = ctx.new_block("u8p.index");
     let bounds_idx = ctx.new_block("u8p.bounds");
     let load_idx = ctx.new_block("u8p.load");
-    let slow_idx = ctx.new_block("u8p.slow");
+    let slow_idx = ctx.new_cold_block("u8p.slow");
     let done_idx = ctx.new_block("u8p.done");
     let index_label = ctx.block_label(index_idx);
     let bounds_label = ctx.block_label(bounds_idx);

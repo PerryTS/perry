@@ -345,7 +345,7 @@ pub(super) fn lower(
     let length = ctx.block().load(I32, &access.length_slot);
 
     let fast_idx = ctx.new_block("for.byte_view.fast.preheader");
-    let slow_idx = ctx.new_block("for.byte_view.slow.preheader");
+    let slow_idx = ctx.new_cold_block("for.byte_view.slow.preheader");
     let merge_idx = ctx.new_block("for.byte_view.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

@@ -294,7 +294,7 @@ fn witness(
         .call(I64, "js_array_forwarded_head", &[(I64, &handle)]);
     let held = ctx.block().load(I64, &base.base_slot);
     let same = ctx.block().icmp_eq(I64, &live, &held);
-    let miss = ctx.new_block("abase.verify_miss");
+    let miss = ctx.new_cold_block("abase.verify_miss");
     let next = ctx.new_block("abase.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);

@@ -498,7 +498,7 @@ fn lower_proven_super_call(
         let f = if ok == "true" {
             None
         } else {
-            let slow = ctx.new_block("super.get.slow");
+            let slow = ctx.new_cold_block("super.get.slow");
             let done = ctx.new_block("super.get.done");
             let slow_l = ctx.block_label(slow);
             let done_l = ctx.block_label(done);
@@ -570,7 +570,7 @@ fn lower_proven_super_call(
             return Ok(direct(ctx));
         };
         let fast = ctx.new_block("super.direct");
-        let generic = ctx.new_block("super.generic");
+        let generic = ctx.new_cold_block("super.generic");
         let merge = ctx.new_block("super.merge");
         let fast_l = ctx.block_label(fast);
         let generic_l = ctx.block_label(generic);

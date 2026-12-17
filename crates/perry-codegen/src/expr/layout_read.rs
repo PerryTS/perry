@@ -693,7 +693,7 @@ pub(crate) fn begin(
     let follow = receiver.and_then(|r| live_run(ctx, r));
     let load_idx = ctx.new_block("l2c.load");
     let hit_idx = ctx.new_block("l2c.hit");
-    let miss_idx = ctx.new_block("l2c.miss");
+    let miss_idx = ctx.new_cold_block("l2c.miss");
     let merge_idx = ctx.new_block("l2c.merge");
     let load_label = ctx.block_label(load_idx);
     let hit_label = ctx.block_label(hit_idx);
@@ -830,7 +830,7 @@ pub(crate) fn begin_global(ctx: &mut FnCtx<'_>, property: &str) -> Option<Layout
     let word_idx = ctx.new_block("l2g.word");
     let load_idx = ctx.new_block("l2g.load");
     let hit_idx = ctx.new_block("l2g.hit");
-    let miss_idx = ctx.new_block("l2g.miss");
+    let miss_idx = ctx.new_cold_block("l2g.miss");
     let merge_idx = ctx.new_block("l2g.merge");
     let word_label = ctx.block_label(word_idx);
     let load_label = ctx.block_label(load_idx);
@@ -908,7 +908,7 @@ pub(crate) fn begin_global_accessor(ctx: &mut FnCtx<'_>, property: &str) -> Opti
     let key_idx = ctx.strings.intern(property);
     let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
     let hit_idx = ctx.new_block("gacc.hit");
-    let miss_idx = ctx.new_block("gacc.miss");
+    let miss_idx = ctx.new_cold_block("gacc.miss");
     let merge_idx = ctx.new_block("gacc.merge");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
@@ -981,7 +981,7 @@ pub(crate) fn begin_global_unbuilt(ctx: &mut FnCtx<'_>, property: &str) -> Optio
     let position = perry_abi::realm_data_global(property)?;
     crate::expr::note_site("global-unbuilt");
     let hit_idx = ctx.new_block("gunb.hit");
-    let miss_idx = ctx.new_block("gunb.miss");
+    let miss_idx = ctx.new_cold_block("gunb.miss");
     let merge_idx = ctx.new_block("gunb.merge");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
@@ -1062,7 +1062,7 @@ pub(crate) fn begin_store(
     let follow = receiver.and_then(|r| live_run(ctx, r));
     let load_idx = ctx.new_block("l2s.load");
     let hit_idx = ctx.new_block("l2s.hit");
-    let miss_idx = ctx.new_block("l2s.miss");
+    let miss_idx = ctx.new_cold_block("l2s.miss");
     let merge_idx = ctx.new_block("l2s.merge");
     let load_label = ctx.block_label(load_idx);
     let hit_label = ctx.block_label(hit_idx);
@@ -1804,7 +1804,7 @@ pub(crate) fn begin_family_init_store(
     let word_idx = ctx.new_block("l2i.word");
     let load_idx = ctx.new_block("l2i.load");
     let hit_idx = ctx.new_block("l2i.hit");
-    let miss_idx = ctx.new_block("l2i.miss");
+    let miss_idx = ctx.new_cold_block("l2i.miss");
     let merge_idx = ctx.new_block("l2i.merge");
     let word_label = ctx.block_label(word_idx);
     let load_label = ctx.block_label(load_idx);

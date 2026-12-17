@@ -751,7 +751,7 @@ pub(crate) fn lower_known_holder_read(
             return crate::expr::property_get::lower(ctx, &holder_read);
         }
         let fast = ctx.new_block("pconst.holder.read");
-        let slow = ctx.new_block("pconst.holder.generic");
+        let slow = ctx.new_cold_block("pconst.holder.generic");
         let merge = ctx.new_block("pconst.holder.merge");
         let fl = ctx.block_label(fast);
         let sl = ctx.block_label(slow);
@@ -991,7 +991,7 @@ pub(crate) fn lower_class_holder_read(
         ) as i64;
         let recv = crate::expr::lower_expr(ctx, object)?;
         let check = ctx.new_block("cholder.layout");
-        let slow = ctx.new_block("cholder.generic");
+        let slow = ctx.new_cold_block("cholder.generic");
         let merge = ctx.new_block("cholder.merge");
         let check_l = ctx.block_label(check);
         let slow_l = ctx.block_label(slow);

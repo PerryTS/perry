@@ -344,7 +344,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let has_bool = ctx.block().icmp_ne(I32, &has, "0");
 
             let hit_idx = ctx.new_block("with.get.hit");
-            let miss_idx = ctx.new_block("with.get.miss");
+            let miss_idx = ctx.new_cold_block("with.get.miss");
             let merge_idx = ctx.new_block("with.get.merge");
             let hit_label = ctx.block_label(hit_idx);
             let miss_label = ctx.block_label(miss_idx);
@@ -401,7 +401,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let had_bool = ctx.block().icmp_ne(I32, &had, "0");
 
                 let hit_idx = ctx.new_block("with.set.hit");
-                let miss_idx = ctx.new_block("with.set.miss");
+                let miss_idx = ctx.new_cold_block("with.set.miss");
                 let merge_idx = ctx.new_block("with.set.merge");
                 let hit_label = ctx.block_label(hit_idx);
                 let miss_label = ctx.block_label(miss_idx);
@@ -810,7 +810,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     let has_bool = ctx.block().icmp_ne(I32, &has, "0");
 
                     let hit_idx = ctx.new_block("with.delete.hit");
-                    let miss_idx = ctx.new_block("with.delete.miss");
+                    let miss_idx = ctx.new_cold_block("with.delete.miss");
                     let merge_idx = ctx.new_block("with.delete.merge");
                     let hit_label = ctx.block_label(hit_idx);
                     let miss_label = ctx.block_label(miss_idx);

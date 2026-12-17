@@ -286,7 +286,7 @@ pub(crate) fn witness(ctx: &mut FnCtx<'_>) {
     blk.store(I64, &n1, &slot);
     let inside = blk.icmp_ule(I64, &n1, &t.bound.to_string());
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("loop_trip.verify_miss");
+    let miss = ctx.new_cold_block("loop_trip.verify_miss");
     let next = ctx.new_block("loop_trip.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&inside, &next_l, &miss_l);

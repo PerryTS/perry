@@ -42,7 +42,7 @@ pub(crate) fn try_lower(
     let method_id = crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch);
     let shape_idx = ctx.new_block("completed.layout");
     let slot_idx = ctx.new_block("completed.slot");
-    let lookup_idx = ctx.new_block("completed.generic_lookup");
+    let lookup_idx = ctx.new_cold_block("completed.generic_lookup");
     let selected_idx = ctx.new_block("completed.selected");
     let shape_l = ctx.block_label(shape_idx);
     let slot_l = ctx.block_label(slot_idx);
@@ -133,7 +133,7 @@ pub(crate) fn try_lower(
     let value = roots.reread_emitted(ctx, callee);
     let identity_idx = ctx.new_block("completed.identity");
     let direct_idx = ctx.new_block("completed.direct");
-    let generic_idx = ctx.new_block("completed.generic_call");
+    let generic_idx = ctx.new_cold_block("completed.generic_call");
     let merge_idx = ctx.new_block("completed.merge");
     let identity_l = ctx.block_label(identity_idx);
     let direct_l = ctx.block_label(direct_idx);

@@ -476,7 +476,7 @@ fn emit_call_witness(ctx: &mut FnCtx<'_>, symbols: &[String], callee_box: &str, 
         });
     }
     let Some(hit) = hit else { return };
-    let miss_idx = ctx.new_block("proven_call.witness_miss");
+    let miss_idx = ctx.new_cold_block("proven_call.witness_miss");
     let ok_idx = ctx.new_block("proven_call.witness_ok");
     let miss_label = ctx.block_label(miss_idx);
     let ok_label = ctx.block_label(ok_idx);

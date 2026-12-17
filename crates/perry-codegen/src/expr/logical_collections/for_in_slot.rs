@@ -276,7 +276,7 @@ pub(crate) fn lower_slot_read(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option
     let word_b = ctx.new_block("forin.slot.word");
     let hit_b = ctx.new_block("forin.slot.hit");
     let tbl_b = ctx.new_block("forin.slot.table");
-    let gen_b = ctx.new_block("forin.slot.generic");
+    let gen_b = ctx.new_cold_block("forin.slot.generic");
     let join_b = ctx.new_block("forin.slot.join");
     let word_l = ctx.block_label(word_b);
     let hit_l = ctx.block_label(hit_b);

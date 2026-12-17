@@ -727,7 +727,7 @@ pub(crate) fn witness_value(
     };
     crate::verify_facts::covered(Fact::Signature, || serde_json::json!({ "what": what }));
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("signature.verify_miss");
+    let miss = ctx.new_cold_block("signature.verify_miss");
     let next = ctx.new_block("signature.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);
@@ -765,7 +765,7 @@ pub(crate) fn witness_field_rep(
     };
     crate::verify_facts::covered(Fact::FieldRep, || serde_json::json!({ "field": what }));
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("field_rep.verify_miss");
+    let miss = ctx.new_cold_block("field_rep.verify_miss");
     let next = ctx.new_block("field_rep.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);

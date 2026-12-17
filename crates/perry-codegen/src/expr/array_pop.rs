@@ -57,7 +57,7 @@ pub(crate) fn lower_array_pop_inline(ctx: &mut FnCtx<'_>, recv_box: &str) -> Str
     let len_idx = ctx.new_block("apop.len");
     let read_idx = ctx.new_block("apop.read");
     let take_idx = ctx.new_block("apop.take");
-    let slow_idx = ctx.new_block("apop.slow");
+    let slow_idx = ctx.new_cold_block("apop.slow");
     let merge_idx = ctx.new_block("apop.merge");
     let hdr_label = ctx.block_label(hdr_idx);
     let elem_label = ctx.block_label(elem_idx);

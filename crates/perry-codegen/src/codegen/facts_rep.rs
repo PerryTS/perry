@@ -140,7 +140,7 @@ pub(crate) fn witness_number_call(
     );
     let plain = super::typed_entry::emit_plain_number_test(ctx.block(), value);
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("number.call.verify_miss");
+    let miss = ctx.new_cold_block("number.call.verify_miss");
     let next = ctx.new_block("number.call.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);

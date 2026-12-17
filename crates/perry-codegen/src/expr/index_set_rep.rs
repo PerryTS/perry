@@ -241,7 +241,7 @@ pub(super) fn emit(
         blk.store(DOUBLE, val_double, &slot);
         return Ok(());
     }
-    let cold_idx = ctx.new_block("arep.set.cold");
+    let cold_idx = ctx.new_cold_block("arep.set.cold");
     let merge_idx = ctx.new_block("arep.set.merge");
     let cold_label = ctx.block_label(cold_idx);
     let merge_label = ctx.block_label(merge_idx);
@@ -274,7 +274,7 @@ pub(super) fn emit(
                 // this store is the exact store, every later one the live
                 // path.
                 let on = ctx.new_block("arep.set.live");
-                let healing = ctx.new_block("arep.set.heal");
+                let healing = ctx.new_cold_block("arep.set.heal");
                 let (on_l, heal_l) = (ctx.block_label(on), ctx.block_label(healing));
                 ctx.block().cond_br(&live, &on_l, &heal_l);
                 ctx.current_block = healing;

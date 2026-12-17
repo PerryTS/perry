@@ -233,7 +233,7 @@ pub(crate) fn lower_set(
             anyhow::bail!("family slot store without a Ptr<Shape> class");
         };
         let fast_idx = ctx.new_block("family_set.slot");
-        let slow_idx = ctx.new_block("family_set.generic");
+        let slow_idx = ctx.new_cold_block("family_set.generic");
         let merge_idx = ctx.new_block("family_set.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);
@@ -326,7 +326,7 @@ pub(crate) fn lower_get(
         Some(ok)
     };
     let fast_idx = ctx.new_block("family_get.slot");
-    let slow_idx = ctx.new_block("family_get.generic");
+    let slow_idx = ctx.new_cold_block("family_get.generic");
     let merge_idx = ctx.new_block("family_get.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
