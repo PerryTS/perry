@@ -77,3 +77,6 @@ pub use stmt_ref::{stmt_any_expr, stmt_for_each_child};
 
 mod module_ref;
 pub use module_ref::module_for_each_expr;
+
+mod writes;
+pub use writes::{expr_writes_local_itself, let_stored_value, stmt_writes_local_itself};

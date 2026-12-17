@@ -420,6 +420,7 @@ pub(super) fn collect_numeric_element_lets(
     }
     let mut writes = std::collections::BTreeMap::new();
     collect_local_writes(body, &mut writes);
+    let declared = declared_locals(body);
     for stmt in body {
         let Stmt::Let {
             id,
@@ -429,9 +430,16 @@ pub(super) fn collect_numeric_element_lets(
         else {
             break;
         };
+        // An element binding is a NEW binding of each iteration: its own
+        // `Let` is its only write, and the local is not bound before the
+        // loop. A `var x = a[i]` declarator stores into the function's one
+        // binding of `x`, which a read after the loop (or before it in the
+        // next iteration) sees, so it is no element binding.
         let admitted = matches!(object.as_ref(), Expr::LocalGet(a) if array_ids.contains(a))
             && matches!(index.as_ref(), Expr::LocalGet(i) if *i == counter_id)
             && !writes.contains_key(id)
+            && declared.get(id) == Some(&1)
+            && !crate::stmt::let_stmt::local_is_bound(ctx, *id)
             && !ctx.boxed_vars.contains(id)
             && !ctx.closure_captures.contains_key(id)
             && !ctx.module_globals.contains_key(id);
@@ -463,10 +471,15 @@ pub(super) fn collect_numeric_accumulators_over(
     }
     let mut writes = std::collections::BTreeMap::new();
     collect_local_writes(body, &mut writes);
+    let declared = declared_locals(body);
     let mut candidates: std::collections::BTreeSet<u32> = writes
         .keys()
         .copied()
         .filter(|id| {
+            // A declaration in the body writes the local too (a `var`
+            // declarator stores into the binding the loop carries); such a
+            // local is no accumulator.
+            !declared.contains_key(id) &&
             !array_ids.contains(id)
                 && *id != counter_id
                 && ctx.locals.contains_key(id)
@@ -510,4 +523,21 @@ pub(super) fn collect_numeric_accumulators_over(
         }
     }
     candidates.into_iter().collect()
+}
+
+/// How many times each local is declared (`Stmt::Let`) in `stmts`, nested
+/// statements included, closure bodies not. A declaration writes its local
+/// (`perry_hir::walker::stmt_writes_local_itself`): the write sets above
+/// hold assignments and updates only, so a scan that needs every write of a
+/// local reads both.
+pub(crate) fn declared_locals(stmts: &[Stmt]) -> std::collections::BTreeMap<u32, u32> {
+    fn walk(s: &Stmt, out: &mut std::collections::BTreeMap<u32, u32>) {
+        if let Stmt::Let { id, .. } = s {
+            *out.entry(*id).or_default() += 1;
+        }
+        perry_hir::walker::stmt_for_each_child(s, &mut |c| walk(c, out));
+    }
+    let mut out = std::collections::BTreeMap::new();
+    stmts.iter().for_each(|s| walk(s, &mut out));
+    out
 }

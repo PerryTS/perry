@@ -468,10 +468,7 @@ pub(crate) fn lower_let(
     // `LocalSet` would heap-allocate into the dummy while the reads kept
     // loading the field slots, which only the first copy wrote, so they read
     // `undefined`. The scalar paths below reuse the existing slots.
-    if (ctx.locals.contains_key(&id)
-        || ctx.local_slot_reps.contains_key(&id)
-        || ctx.closure_captures.contains_key(&id))
-        && !scalar_rebind(ctx, id, init)
+    if local_is_bound(ctx, id) && !scalar_rebind(ctx, id, init)
     {
         // A birth table already bore this declaration's closure and stored it
         // in the binding's scope slot (`closure_births`). Record what the
@@ -1766,4 +1763,13 @@ pub(crate) fn lower_let(
         ctx.block().store(DOUBLE, &lit, &slot);
     }
     Ok(())
+}
+
+/// Whether local `id` already has its binding in this function (a slot, an
+/// i32 representation or a closure cell), so a `Stmt::Let` of it stores into
+/// that binding (a hoisted `var`'s declarator, #1803) instead of making one.
+pub(crate) fn local_is_bound(ctx: &FnCtx<'_>, id: u32) -> bool {
+    ctx.locals.contains_key(&id)
+        || ctx.local_slot_reps.contains_key(&id)
+        || ctx.closure_captures.contains_key(&id)
 }
