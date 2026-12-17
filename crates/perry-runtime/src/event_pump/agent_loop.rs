@@ -1240,10 +1240,9 @@ fn staged_for_dispatch() -> bool {
 /// libuv's `uv_tcp_connect` calls `connect(2)` before it returns, so by the
 /// poll phase of the same iteration a loopback handshake has completed and the
 /// connect callback runs there, ahead of the close phase. turnloop issues a
-/// submitted operation at its next turn; without this one it would issue the
-/// connect in the poll phase's own turn, immediately before the OS wait, and
-/// the connect would complete an iteration late. What the turn collects waits
-/// in STAGED for the poll phase, as if the poll's own turn had collected it.
+/// submitted operation at its next turn, and the poll phase's own turn comes
+/// immediately before the OS wait: too late for that iteration. What this turn
+/// collects waits in STAGED for the poll phase, as if its turn had collected it.
 pub(super) fn issue_turn() {
     if STATE.with(Cell::get) != LoopState::Owner {
         return;

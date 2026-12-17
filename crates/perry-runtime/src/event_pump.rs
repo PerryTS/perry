@@ -179,9 +179,9 @@ pub(crate) fn with_net_driver<R>(f: impl FnOnce(&mut turnloop::Loop) -> R) -> Op
 }
 
 /// Issue the operations just submitted to this agent's driver; see
-/// `agent_loop::issue_turn`.
-#[cfg(not(target_arch = "wasm32"))]
+/// `agent_loop::issue_turn`. The WebAssembly transports have no driver.
 pub(crate) fn issue_submitted() {
+    #[cfg(not(target_arch = "wasm32"))]
     agent_loop::issue_turn();
 }
 

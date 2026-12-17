@@ -1,8 +1,9 @@
 // A socket destroyed while its custom `lookup` is pending emits 'close' from
 // the close-callbacks phase. A literal-address connect started in the same
-// timer callback issues connect(2) at once, so once the loopback handshake is
-// done (the busy wait gives it time) it completes in that iteration's poll
-// phase, and its connect callback runs before the 'close' (#16222).
+// timer callback issues connect(2) on the next tick, so once the loopback
+// handshake is done (the busy wait in a later tick gives it time) it completes
+// in that iteration's poll phase, and its connect callback runs before the
+// 'close' (#16222).
 import * as net from "node:net";
 
 const server = net.createServer((socket) => {
@@ -32,6 +33,8 @@ setTimeout(() => {
     console.log("literal closed");
     server.close();
   });
-  const until = Date.now() + 20;
-  while (Date.now() < until) {}
+  process.nextTick(() => {
+    const until = Date.now() + 20;
+    while (Date.now() < until) {}
+  });
 }, 20);
