@@ -73,7 +73,7 @@ pub(in crate::builtins) fn realm_accessor(
 /// The getter (its realm identity, `RegExp.prototype.flags.<get>`) of the
 /// accessor `name` where a builtin object of family `fam` (`what`) reads it
 /// (`realm_accessor`).
-fn realm_getter(
+pub(in crate::builtins) fn realm_getter(
     m: &Model,
     fam: Family,
     what: Option<&'static str>,

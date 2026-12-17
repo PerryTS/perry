@@ -509,6 +509,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
         "identity" => tagged("identity", slot(inner()?)?),
         "async_resource" => tagged("async_resource", slot(inner()?)?),
         "stores_bytes" => tagged("stores_bytes", slot(inner()?)?),
+        "detaches" => tagged("detaches", slot(inner()?)?),
         "coerce" => {
             let parts = info::split(inner()?, ",");
 
