@@ -459,7 +459,9 @@ pub struct BindingFacts {
     pub zero_tol: bool,
     /// One of its values can reach an int consumer (`demand`).
     pub int_demand: bool,
-    /// Diagnostic-only TOP provenance; never consumed by emitted-code decisions.
+    /// A logical await result whose verification reads these facts.
+    pub await_site: bool,
+    /// TOP admits any value at a verification point. Its provenance is diagnostic only.
     pub top: bool,
     pub top_cause: Option<String>,
     /// Class ids of the class templates (fact units) it can hold, sorted.
@@ -1026,7 +1028,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
         .copied()
         .find(|&n| m.nodes[n as usize].pts.contains_tok(TOP));
     let mut out = BindingFacts {
-        top: m.explain && top_at.is_some(),
+        top: top_at.is_some(),
         top_cause: top_at.filter(|_| m.explain).map(|n| m.top_origin(n)),
         ..Default::default()
     };
@@ -1543,7 +1545,7 @@ fn class_object_of(m: &Model, nodes: &[NodeId]) -> Option<u32> {
     one
 }
 
-pub(crate) fn collect(g: &Gen) -> Vec<ModuleBindings> {
+pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
     let mut out: Vec<ModuleBindings> = (0..g.mods.len()).map(|_| Default::default()).collect();
     let nodes = BindingNodes::new(&g.m);
     for (mi, info) in g.mods.iter().enumerate() {
@@ -1553,6 +1555,17 @@ pub(crate) fn collect(g: &Gen) -> Vec<ModuleBindings> {
             .map(|(&id, &n)| (id, facts_of_binding(g, &nodes, n)))
             .collect();
         v.sort_by_key(|(id, _)| *id);
+        if verify {
+            perry_hir::walker::module_for_each_expr(g.modules[mi].1, &mut |expr| {
+                if let perry_hir::Expr::AwaitSite {
+                    site, resume: true, ..
+                } = expr
+                    && let Ok(i) = v.binary_search_by_key(site, |(id, _)| *id)
+                {
+                    v[i].1.await_site = true;
+                }
+            });
+        }
         out[mi].locals = v;
     }
     for f in &g.m.funcs {

@@ -163,7 +163,8 @@ pub use program_facts_view::{
     AccessorKind, DirectAbi, ElisionFacts, FactsArrRep, FactsBody, FactsClass, FactsElemRep,
     FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
     FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
-    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsSignature, ProgramFactsView,
+    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
+    ProgramFactsView,
 };
 #[cfg(test)]
 mod ordinary_param_guard_tests;

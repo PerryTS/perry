@@ -121,6 +121,13 @@ pub(crate) enum ParamGuard {
     Keys(Vec<String>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum StepSlot {
+    Value(bool),
+    Fulfilled,
+    Rejected,
+}
+
 pub(crate) struct ModInfo {
     pub path: String,
     pub locals: FxHashMap<u32, NodeId>,
@@ -135,9 +142,8 @@ pub(crate) struct ModInfo {
     pub scope: FxHashMap<String, NodeId>,
     pub ns_tok: Tok,
     pub site_counter: u32,
-    /// A plain-async step's iter-result slot, per function and `done` flag
-    /// of its writes (`Gen::iter_res_node`).
-    pub iterres: FxHashMap<(FnIdx, bool), NodeId>,
+    /// Shared step driver inputs. Each continuation has its own local.
+    pub iterres: FxHashMap<(FnIdx, StepSlot), NodeId>,
     pub iterout: FxHashMap<FnIdx, NodeId>,
     /// Per for-of loop (its value local): what its step yields
     /// (`Gen::step_yield_node`).

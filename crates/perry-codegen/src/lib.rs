@@ -186,10 +186,10 @@ pub use codegen::{
     ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass,
     FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
     FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
-    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsSignature, FpContractMode,
-    ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry,
-    NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
-    ResolvedConstructorContracts, TypedMasks, STATIC_SEED_FORMAT, TARGET_NAMES,
+    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
+    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod, ModuleBirth,
+    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds,
+    ProgramFactsView, ResolvedConstructorContracts, TypedMasks, STATIC_SEED_FORMAT, TARGET_NAMES,
 };
 // The `.next/server/**` predicate the driver and the entry seed share.
 pub use codegen::is_nextjs_runtime_module;

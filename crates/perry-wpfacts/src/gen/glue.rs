@@ -3,7 +3,7 @@
 //! runtime glue, CommonJS factory slots).
 
 use crate::model::*;
-use crate::r#gen::{Fx, Gen};
+use crate::r#gen::{Fx, Gen, StepSlot};
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -13,7 +13,11 @@ impl<'a> Gen<'a> {
     /// `return` (done), after that arm an await's operand (not done), so
     /// each read takes the writes of its own flag only.
     pub(crate) fn iter_res_node(&mut self, fx: &Fx, done: bool) -> NodeId {
-        let key = (fx.f, done);
+        self.step_slot(fx, StepSlot::Value(done))
+    }
+
+    pub(crate) fn step_slot(&mut self, fx: &Fx, slot: StepSlot) -> NodeId {
+        let key = (fx.f, slot);
         if let Some(&n) = self.mods[fx.module as usize].iterres.get(&key) {
             return n;
         }

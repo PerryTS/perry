@@ -61,6 +61,7 @@ pub(crate) enum Fact {
     /// A call's result kinds (wpfacts `call_kinds`): a string operand.
     CallKinds,
     /// A local or a field holds only Booleans (wpfacts `booleans`).
+    AwaitSite,
     Boolean,
     /// A loop holds a local Array's length across its calls (wpfacts
     /// `held_lengths`).
@@ -134,6 +135,7 @@ impl Fact {
             Self::KeySign => "key sign",
             Self::WideKey => "wide key",
             Self::CallKinds => "call kinds",
+            Self::AwaitSite => "awaitsite",
             Self::Boolean => "boolean",
             Self::HeldLength => "held length",
             Self::NamedLength => "named length",

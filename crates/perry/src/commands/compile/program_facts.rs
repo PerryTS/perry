@@ -1167,6 +1167,23 @@ fn elision_for(
         out.ta_elements.extend(mb.ta_elements.iter().copied());
     }
     for (id, b) in &mb.locals {
+        if b.await_site {
+            let sabotage = pf.sabotage.as_deref() == Some("awaitsite");
+            if sabotage || !b.top {
+                let claim = if sabotage {
+                    perry_codegen::FactsResume::default()
+                } else {
+                    perry_codegen::FactsResume {
+                        primitives: b.prims,
+                        classes: b.class_ids.clone(),
+                        other: b.other,
+                        interval: b.int_range,
+                        zero_tol: b.zero_tol,
+                    }
+                };
+                out.resume_inputs.insert(*id, claim);
+            }
+        }
         if let Some(o) = &b.indexed_owner {
             out.indexed_owners.insert(
                 *id,

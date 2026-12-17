@@ -1,0 +1,1 @@
+- Keep the fulfillment of each plain async `await` separate during whole-program analysis. Serializing one result no longer makes the solver visit getters on unrelated results from the same function.

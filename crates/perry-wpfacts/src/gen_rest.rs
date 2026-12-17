@@ -1338,6 +1338,7 @@ impl<'a> Gen<'a> {
             | Expr::AsyncStepChain { .. }
             | Expr::AsyncStepResumeNow { .. }
             | Expr::AsyncStepDeclined { .. }
+            | Expr::AwaitSite { .. }
             | Expr::AsyncStepAdmitted { .. }
             | Expr::AsyncStepDone { .. }
             | Expr::CurrentStepClosure { .. }

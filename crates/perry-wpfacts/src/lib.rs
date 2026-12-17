@@ -1483,7 +1483,7 @@ fn compute_act<'a>(
         (g.m.rest_tmpls, g.m.rest_refused) = (rest, refused);
         rest_elems::mark_fields(&g.m, &mut templates);
     }
-    let mut bindings = bindings::collect(&g);
+    let mut bindings = bindings::collect(&g, cfg.verify_facts);
     // NXETAG1: TRUNC-ONLY locals take the facts of the program whose
     // writes of them are `| 0` (`trunc_locals`); before every pass that
     // reads a binding's representation.

@@ -1435,6 +1435,15 @@ pub enum Expr {
     /// `AsyncStepResumeNow`. Only emitted by `build_async_step_driver_direct`.
     AsyncStepDeclined(Box<Expr>),
 
+    /// Identity at runtime. Both ends of a plain-async suspension name the
+    /// same fresh logical local. The operand runs at suspension only, and
+    /// the continuation reads the shared sent slot only on normal resume.
+    AwaitSite {
+        site: LocalId,
+        resume: bool,
+        value: Box<Expr>,
+    },
+
     /// The await result of an admitted `AsyncStepResumeNow`: `resumed` (the
     /// probe's result, which `AsyncStepDeclined` found no decline) as itself.
     /// `awaited` is the probe's operand; no lowering reads it. It names the
