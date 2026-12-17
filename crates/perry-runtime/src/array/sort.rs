@@ -42,19 +42,32 @@ impl ComparatorCall {
     /// `direct` is a static code address and remains valid across relocation.
     #[inline(always)]
     pub(crate) fn less_equal_at(&self, comparator: *const ClosureHeader, a: f64, b: f64) -> bool {
-        let r = self
+        let mut r = self
             .direct
             .call(comparator, crate::closure::plain_call_receiver(), a, b);
-        // One predictable branch for every number; the answer itself is data.
-        let less_equal = r <= 0.0;
-        if less_equal | (r > 0.0) {
-            return less_equal;
+        // One predictable branch for every number. The answer itself must
+        // stay data: when both outcomes were separate returns, LLVM turned
+        // the sort's branch-free choice into a branch on the answer, which
+        // random input mispredicts every other time.
+        if r.is_nan() {
+            r = order_of_non_number(r);
         }
-        // Unary plus implements abstract ToNumber, including rejection of
-        // BigInt returned directly or by an object's coercion hook. Number()
-        // deliberately accepts BigInt and is not the sort coercion contract.
-        let n = unsafe { crate::value::js_dynamic_pos(r) };
-        n <= 0.0 || n.is_nan()
+        r <= 0.0
+    }
+}
+
+/// -1 or 1 for a comparator result that is not an ordered number. Unary plus
+/// implements abstract ToNumber, including rejection of BigInt returned
+/// directly or by an object's coercion hook. Number() deliberately accepts
+/// BigInt and is not the sort coercion contract. NaN counts as equal.
+#[cold]
+#[inline(never)]
+fn order_of_non_number(r: f64) -> f64 {
+    let n = unsafe { crate::value::js_dynamic_pos(r) };
+    if n > 0.0 {
+        1.0
+    } else {
+        -1.0
     }
 }
 
