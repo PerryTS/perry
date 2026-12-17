@@ -76,6 +76,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 pub mod topstop;
+mod toint_uses;
 mod trunc_locals;
 mod units;
 pub mod unknown_seeds;
@@ -1484,6 +1485,11 @@ fn compute_act<'a>(
             &mut bindings,
             cfg.diagnostics.then_some(&mut trunc_probe),
         );
+    }
+    // R-TOINT-USES: the locals no use can tell from their ToInt32.
+    if !g.m.aborted && g.int_ranges {
+        let sabotage = cfg.sabotage.as_deref() == Some("toint");
+        toint_uses::collect(&g.modules, &mut bindings, sabotage);
     }
     rest_elems::export(&g, &mut bindings);
     records::export(&g, &mut bindings);

@@ -1219,6 +1219,8 @@ fn elision_for(
     if perry_wpfacts::ta_elements_enabled() {
         out.ta_elements.extend(mb.ta_elements.iter().copied());
     }
+    // R-TOINT-USES (wpfacts `toint_uses`).
+    out.toint32_inputs.extend(mb.toint_locals.iter().copied());
     for (id, b) in &mb.locals {
         if b.await_site {
             let sabotage = pf.sabotage.as_deref() == Some("awaitsite");

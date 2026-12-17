@@ -3,7 +3,11 @@
 //! A binding that lives in a scope object (`access::slot`: captured and
 //! written) is an **int cell** when the whole-program facts prove that every
 //! value it holds is an int32 Number with no observable `-0`
-//! (`ElisionFacts::int32_inputs`), and it is not excluded below. Its slot
+//! (`ElisionFacts::int32_inputs`), or that it holds such Numbers, `undefined`
+//! or `null` and every read of it is a use ToInt32 of the value answers alike
+//! (R-TOINT-USES, `ElisionFacts::toint32_inputs`: the slot then holds the
+//! ToInt32, `undefined` and `null` entering as 0), and it is not excluded
+//! below. Its slot
 //! then holds the I32-at-rest word `INT32_TAG | zext(v)`
 //! (`0x7FFE_0000_xxxx_xxxx`, representation.md §7), never a NaN-boxed value:
 //! a read is `load i64` + `trunc`, a write one full `store i64` of the tagged
@@ -84,12 +88,13 @@ pub(crate) fn admit(
     step_closures: &HashSet<u32>,
     private_controls: &dyn Fn(u32) -> bool,
 ) -> HashMap<u32, String> {
-    if !enabled() || map.is_empty() || facts.int32_inputs.is_empty() {
+    if !enabled() || map.is_empty() {
         return HashMap::new();
     }
     let candidates: HashSet<u32> = facts
         .int32_inputs
         .iter()
+        .chain(&facts.toint32_inputs)
         .copied()
         .filter(|id| {
             map.slot(*id).is_some_and(|s| !s.tdz)
@@ -338,6 +343,24 @@ fn witness(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
     ctx.current_block = next;
 }
 
+/// The cell is admitted by R-TOINT-USES alone (not an int32 Number binding).
+fn is_toint(ctx: &FnCtx<'_>, id: u32) -> bool {
+    !ctx.wpfacts.int32_inputs.contains(&id) && ctx.wpfacts.toint32_inputs.contains(&id)
+}
+
+/// Check mode, R-TOINT-USES: `value` stored into toint cell `id` is
+/// `undefined`, `null` or an exact int32 Number.
+fn witness_toint(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
+    let bits = ctx.block().bitcast_double_to_i64(value);
+    let undef = ctx
+        .block()
+        .icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    let null = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_NULL_I64);
+    let nullish = ctx.block().or(I1, &undef, &null);
+    let checked = ctx.block().select(I1, &nullish, DOUBLE, "0.0", value);
+    crate::codegen::facts_int32_locals::witness_exact(ctx, &checked, id);
+}
+
 fn witness_i32(ctx: &mut FnCtx<'_>, id: u32, v: &str) {
     if crate::verify_facts::enabled() {
         let d = ctx.block().sitofp(I32, v, DOUBLE);
@@ -399,6 +422,14 @@ pub(crate) fn i32_of_stored_double(
         witness_i32(ctx, id, &int);
         return int;
     }
+    if is_toint(ctx, id) {
+        // R-TOINT-USES: `undefined` and `null` (NaN-boxed words, NaNs as
+        // doubles) enter as 0, an int32 Number as itself.
+        if crate::verify_facts::enabled() {
+            witness_toint(ctx, id, value);
+        }
+        return ctx.toint32_wrap(value);
+    }
     witness(ctx, id, value);
     let int = ctx.block().fptosi(DOUBLE, value, I32);
     ctx.block().freeze(I32, &int)
@@ -412,7 +443,9 @@ pub(crate) fn i32_of_stored_bits(ctx: &mut FnCtx<'_>, id: u32, bits: &str) -> St
         return "0".to_string();
     }
     let d = ctx.block().bitcast_i64_to_double(bits);
-    if crate::verify_facts::enabled() {
+    if crate::verify_facts::enabled() && is_toint(ctx, id) {
+        witness_toint(ctx, id, &d);
+    } else if crate::verify_facts::enabled() {
         // A NaN-boxed `undefined` is the one non-Number the slot doors may
         // carry (a hoisted placeholder no read observes).
         let undef = ctx
