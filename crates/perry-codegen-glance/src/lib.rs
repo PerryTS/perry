@@ -3,6 +3,8 @@
 //! Compiles WidgetDecl HIR nodes to Kotlin/Glance source code for Android App Widgets.
 //! Produces Kotlin files + widget_info XML that can be compiled with Gradle.
 
+#![forbid(unsafe_code)]
+
 mod emit;
 mod emit_glue;
 

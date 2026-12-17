@@ -11,6 +11,8 @@
 //! completion/error. Work is shared with the caller, including initial byte
 //! validation and every retry; initial validation/compilation is synchronous.
 
+#![forbid(unsafe_code)]
+
 use perex::binding::{
     BoundProgram, BoundProgramError, BoundResources, BoundSubject, ImmutableProgram, PairError,
     SubjectError,
