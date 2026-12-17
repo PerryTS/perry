@@ -430,8 +430,10 @@ fn returned_capture(
     if !ctx.boxed_vars.contains(id) {
         return Some(crate::fn_info::ReturnedCapture { index, cell: 0 });
     }
+    // R-INT-CELL: an int cell's word is not a value; no fact hands it out.
     if crate::expr::is_compiler_private_async_i32_control_local(ctx, *id)
         || crate::expr::is_compiler_private_async_i1_control_local(ctx, *id)
+        || crate::scope_env::int_cell::is_int_cell(ctx, *id)
     {
         return None;
     }
@@ -1346,6 +1348,7 @@ pub(super) fn compile_closure(
                 .chain(closure_captures.keys())
                 .copied(),
             module_globals,
+            &cross_module.scope_map,
         )
     };
     let mut ctx = FnCtx {

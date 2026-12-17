@@ -80,6 +80,10 @@ pub(crate) fn cell_addr(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str) -> Str
 pub(crate) fn read_bits(ctx: &mut FnCtx<'_>, id: u32, slot: ScopeSlot, base: &str) -> String {
     let addr = cell_addr(ctx, slot, base);
     let ptr = ctx.block().inttoptr(I64, &addr);
+    if slot.int32 {
+        // R-INT-CELL: the i32 word, read as the Number it is.
+        return super::int_cell::read_bits(ctx, id, &ptr);
+    }
     let bits = ctx.block().load(I64, &ptr);
     if !slot.tdz {
         return bits;
@@ -118,8 +122,13 @@ pub(crate) fn read_bits(ctx: &mut FnCtx<'_>, id: u32, slot: ScopeSlot, base: &st
 }
 
 /// Store `bits` into the slot and shade the edge with the scope object as the
-/// barrier parent.
-pub(crate) fn write_bits(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str, bits: &str) {
+/// barrier parent. Reached only through [`write_cell_bits`], which takes an
+/// int cell's own arm first: a NaN-boxed word never lands in an int cell.
+fn write_bits(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str, bits: &str) {
+    assert!(
+        !slot.int32,
+        "R-INT-CELL: a value word stored into an int cell"
+    );
     // Abrupt RHS completion performed no store. Preserve the opaque emitter's
     // terminated-path guard before creating the precise barrier diamond.
     if ctx.block().is_terminated() {
@@ -166,7 +175,24 @@ pub(crate) fn write_scoped(ctx: &mut FnCtx<'_>, id: u32, bits: &str) -> Result<b
 /// `FnCtx::facts_number_cells`) takes a plain store: the word it drops and
 /// the word it writes are both Numbers, never heap pointers, so neither the
 /// generational nor the snapshot barrier has an edge to record.
-pub(crate) fn write_cell_bits(ctx: &mut FnCtx<'_>, id: u32, slot: ScopeSlot, base: &str, bits: &str) {
+pub(crate) fn write_cell_bits(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    slot: ScopeSlot,
+    base: &str,
+    bits: &str,
+) {
+    if slot.int32 {
+        // R-INT-CELL: ToInt32 of the stored value as the i32 word; no
+        // barrier (both words are in the 0x7FFE band).
+        if ctx.block().is_terminated() {
+            return;
+        }
+        let addr = cell_addr(ctx, slot, base);
+        let ptr = ctx.block().inttoptr(I64, &addr);
+        super::int_cell::write_bits(ctx, id, &ptr, bits);
+        return;
+    }
     if !ctx.facts_number_cells.contains(&id) {
         write_bits(ctx, slot, base, bits);
         return;

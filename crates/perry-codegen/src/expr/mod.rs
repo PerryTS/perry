@@ -3978,6 +3978,14 @@ pub(crate) fn is_compiler_private_async_i1_control_local(ctx: &FnCtx<'_>, id: u3
 }
 
 pub(crate) fn load_boxed_local_pointer(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option<String>> {
+    // R-INT-CELL: an int cell's address is never handed out. Its word is not
+    // a JS value, so a `js_box_get/set` caller would read or write garbage.
+    if crate::scope_env::int_cell::is_int_cell(ctx, id) {
+        anyhow::bail!(
+            "R-INT-CELL: raw cell pointer requested for int cell {id} in {}",
+            ctx.func.name
+        );
+    }
     if generator_control_slots::is_fixed(ctx, id) {
         return generator_control_slots::address(ctx, id).map(Some);
     }
@@ -4095,14 +4103,19 @@ fn lower_async_i32_control_const_compare(
     left: &Expr,
     right: &Expr,
 ) -> Result<Option<LoweredValue>> {
+    // R-INT-CELL: an int cell against an int32 literal is the same `icmp`.
+    let i32_cell = |ctx: &FnCtx<'_>, id: u32| {
+        is_compiler_private_async_i32_control_local(ctx, id)
+            || crate::scope_env::int_cell::is_int_cell(ctx, id)
+    };
     let (id, constant, local_on_left) = match (left, right) {
-        (Expr::LocalGet(id), other) if is_compiler_private_async_i32_control_local(ctx, *id) => {
+        (Expr::LocalGet(id), other) if i32_cell(ctx, *id) => {
             let Some(constant) = i32_constant_expr(other) else {
                 return Ok(None);
             };
             (*id, constant, true)
         }
-        (other, Expr::LocalGet(id)) if is_compiler_private_async_i32_control_local(ctx, *id) => {
+        (other, Expr::LocalGet(id)) if i32_cell(ctx, *id) => {
             let Some(constant) = i32_constant_expr(other) else {
                 return Ok(None);
             };
@@ -4110,10 +4123,14 @@ fn lower_async_i32_control_const_compare(
         }
         _ => return Ok(None),
     };
-    let Some(ptr) = load_boxed_local_pointer(ctx, id)? else {
-        return Ok(None);
+    let value = if crate::scope_env::int_cell::is_int_cell(ctx, id) {
+        crate::scope_env::int_cell::load_i32(ctx, id)?
+    } else {
+        let Some(ptr) = load_boxed_local_pointer(ctx, id)? else {
+            return Ok(None);
+        };
+        generator_control_slots::load_i32(ctx, id, &ptr)
     };
-    let value = generator_control_slots::load_i32(ctx, id, &ptr);
     let constant_s = constant.to_string();
     let (lhs, rhs) = if local_on_left {
         (value.as_str(), constant_s.as_str())
@@ -4995,6 +5012,14 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             // `i32_fast_path`) request a native rep explicitly via
             // `lower_expr_native`, which keeps its own raw-f64/i32/i1 reads.
             Ok(None)
+        }
+        // R-INT-CELL (`scope_env::int_cell`): an int cell's read is its i32,
+        // its store the stored value's i32 (the expression yields the value).
+        Expr::LocalGet(id) if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            crate::scope_env::int_cell::lower_get(ctx, *id).map(Some)
+        }
+        Expr::LocalSet(id, value) if crate::scope_env::int_cell::is_int_cell(ctx, *id) => {
+            crate::scope_env::int_cell::lower_set(ctx, *id, value).map(Some)
         }
         Expr::LocalGet(id) if is_compiler_private_async_i32_control_local(ctx, *id) => {
             let Some(ptr) = load_boxed_local_pointer(ctx, *id)? else {
