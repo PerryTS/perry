@@ -287,6 +287,9 @@ pub(crate) fn build_and_run_link(
                     android_exports_map(&android_companion_imports),
                 )?;
                 cmd.arg(format!("-Wl,--version-script={}", script.display()));
+                // Only `dlsym` refers to the hook, so nothing else extracts its archive
+                // member. Without a definition, lld ignores the option.
+                cmd.arg(format!("-Wl,-u,{ANDROID_DEVICE_CHECK_HOOK}"));
                 android_exports_script = Some(script);
             }
         } else if is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos {
@@ -1905,12 +1908,17 @@ pub(crate) fn build_and_run_link(
 /// `-Zbuild-std` / `-Zbuild-std-features` exactly as the workspace's
 /// `.cargo/config.toml` `[unstable]` table sets them for every perry archive.
 /// A native crate built outside the workspace gets them on its command line.
-/// The Android version script: the JNI entry points (patterns: lld rejects
-/// a named global the program doesn't define) plus, by name, the Perry
-/// symbols that bundled companion `.so` files import.
+/// The optional device check of a native library, which `perry-ui-android`'s
+/// `device_check` finds with `dlsym`.
+const ANDROID_DEVICE_CHECK_HOOK: &str = "perry_device_unsupported_reason";
+
+/// The Android version script: the JNI entry points and the device check hook
+/// (patterns: lld rejects a named global the program doesn't define) plus, by
+/// name, the Perry symbols that bundled companion `.so` files import.
 fn android_exports_map(companion_imports: &std::collections::BTreeSet<String>) -> String {
-    let mut map =
-        String::from("{\n  global:\n    Java_*;\n    JNI_On*;\n    ANativeActivity_on*;\n");
+    let mut map = format!(
+        "{{\n  global:\n    Java_*;\n    JNI_On*;\n    ANativeActivity_on*;\n    {ANDROID_DEVICE_CHECK_HOOK}*;\n"
+    );
     for symbol in companion_imports {
         map.push_str(&format!("    {symbol};\n"));
     }
@@ -1995,6 +2003,18 @@ mod native_glibc_link_tests {
             false,
             Some("aarch64-linux-android")
         ));
+    }
+}
+
+#[cfg(test)]
+mod android_exports_tests {
+    /// A pattern, because most apps have no hook and lld rejects an undefined exact name.
+    #[test]
+    fn the_optional_device_check_hook_is_exported() {
+        let map = super::android_exports_map(&Default::default());
+        let (global, local) = map.split_once("local:").expect("a local section");
+        assert!(global.contains("perry_device_unsupported_reason*;"));
+        assert!(local.contains("*;"));
     }
 }
 
