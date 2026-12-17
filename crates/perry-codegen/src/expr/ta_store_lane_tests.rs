@@ -115,9 +115,11 @@ fn a_discarded_int_chain_store_takes_the_lane() {
             lane,
             "{name}: lane store expected={lane}:\n{put}"
         );
+        // R-TA-OOB-QUIET: `v | 0` is a Number, so past the end of the proven
+        // owner it is stored nowhere, inline, for every kind with an inline arm.
         assert!(
-            put.contains("call double @js_dyn_index_set_strict("),
-            "{name}: out of bounds keeps the one exit"
+            !put.contains("call double @js_dyn_index_set_strict("),
+            "{name}: a Number past the end of a proven owner needs no exit:\n{put}"
         );
     }
 }

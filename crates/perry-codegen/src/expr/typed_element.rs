@@ -379,6 +379,40 @@ fn inbounds_mode() -> LaneMode {
     })
 }
 
+/// R-TA-OOB-QUIET: the miss of an access whose receiver the facts prove an
+/// owner of the kind (`Proof::Owner`: never `null`, `undefined`, a view or
+/// another object, so no receiver test is emitted) and whose key is proven an
+/// integer Number in `[0, 2^31)` (`integer_index`) has one cause: the key is
+/// not below the live length (a detached owner has length 0). For that key
+/// the TypedArray `[[Get]]` (TypedArrayGetElement) returns `undefined`, and
+/// `[[Set]]` of a Number (TypedArraySetElement: ToNumber of a Number, then
+/// nothing; `[[Set]]` returns true, so strict mode does not throw) does
+/// nothing. Neither walks the prototype chain, runs code or allocates, so the
+/// miss is emitted inline and makes no call: a loop whose only calls were
+/// these exits is call-free (`bounded_poll`). Check mode keeps the exit (its
+/// witnesses run there); `PERRY_TA_OOB_QUIET=0` keeps it too (A/B).
+fn quiet_miss(kind: u8, proven: Proof, integer_index: bool) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_TA_OOB_QUIET").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    });
+    on && proven == Proof::Owner
+        && integer_index
+        && !is_bigint(kind)
+        && !crate::verify_facts::enabled()
+}
+
+/// `undefined` as a double literal.
+fn undefined_literal() -> String {
+    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+}
+
+/// `ToNumber(undefined)`: the canonical quiet NaN.
+const NAN_LITERAL: &str = "0x7FF8000000000000";
+
 /// R-TA-INBOUNDS: the key of an in-bounds site as an i64 index. Check mode
 /// first tests it against the live length `len` and aborts on a miss.
 fn emit_inbounds_index(ctx: &mut FnCtx<'_>, key: &str, len: Option<&str>) -> String {
@@ -904,15 +938,21 @@ fn emit_read(
         ctx.block().br(&slow_l);
     }
     ctx.current_block = slow;
-    let _fallback_decision = crate::fallback_diag::decision(
-        "typed element guard declined; complete dynamic indexed semantics required",
-        "receiver brand/index/value admissibility",
-    );
-    let fallback = ctx.block().call(
-        DOUBLE,
-        "js_dyn_index_get",
-        &[(DOUBLE, boxed), (DOUBLE, key)],
-    );
+    let quiet = quiet_miss(kind, proven, integer_index);
+    let fallback = if quiet {
+        // R-TA-OOB-QUIET: the key is past the end.
+        undefined_literal()
+    } else {
+        let _fallback_decision = crate::fallback_diag::decision(
+            "typed element guard declined; complete dynamic indexed semantics required",
+            "receiver brand/index/value admissibility",
+        );
+        ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_get",
+            &[(DOUBLE, boxed), (DOUBLE, key)],
+        )
+    };
     // The hot arm (when there is one) is the element itself: a Number.
     let mut raws = incoming.clone();
     let mut exotics: Vec<(String, String)> = incoming
@@ -921,7 +961,9 @@ fn emit_read(
         .collect();
     let fallback_raw = fallback.clone();
     let (fallback, fallback_exotic) = match want {
+        Want::NumberRead if quiet => (NAN_LITERAL.to_owned(), "false".to_owned()),
         Want::NumberRead => super::ta_element_read::cold_number_read(ctx, &fallback),
+        Want::Number if quiet => (NAN_LITERAL.to_owned(), "false".to_owned()),
         Want::Number => (
             ctx.block()
                 .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]),
@@ -1095,6 +1137,7 @@ fn emit_store(
     let done = ctx.new_block("tael.set.done");
     let slow_l = ctx.block_label(slow);
     let done_l = ctx.block_label(done);
+    let mut quiet = false;
     if !is_bigint(kind) && kind != KIND_FLOAT16 {
         let store = ctx.new_block("tael.set.store");
         let store_l = ctx.block_label(store);
@@ -1131,6 +1174,10 @@ fn emit_store(
             None if proven_number && is_modular_kind(kind) => ("true".to_string(), None),
             None => emit_number_lane_admit(ctx.block(), value, kind, !proven_number),
         };
+        // R-TA-OOB-QUIET: a Number past the end is stored nowhere.
+        if number == "true" && quiet_miss(kind, proven, integer_index) {
+            quiet = true;
+        }
         let blk = ctx.block();
         let ok = blk.and(I1, &ok, &number);
         blk.cond_br(&ok, &store_l, &slow_l);
@@ -1157,6 +1204,11 @@ fn emit_store(
         ctx.block().br(&slow_l);
     }
     ctx.current_block = slow;
+    if quiet {
+        ctx.block().br(&done_l);
+        ctx.current_block = done;
+        return;
+    }
     let _fallback_decision = crate::fallback_diag::decision(
         "typed element guard declined; complete dynamic indexed semantics required",
         "receiver brand/index/value admissibility",
@@ -1675,25 +1727,30 @@ pub(crate) fn try_lower_read_i32(
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = slow;
-        let _fallback_decision = crate::fallback_diag::decision(
-            "typed element guard declined; complete dynamic indexed semantics required",
-            "receiver brand/index/value admissibility",
-        );
-        let fallback = ctx.block().call(
-            DOUBLE,
-            "js_dyn_index_get",
-            &[(DOUBLE, boxed), (DOUBLE, key)],
-        );
-        // Check mode: a read the facts prove a Number (never `undefined`)
-        // may be an i32 chain leaf under `+ - *` (R-TA-KIND-READ); the
-        // complete read must then give a plain Number.
-        if let Some(fact) = super::facts_canonical::element(ctx, element_offset) {
-            super::facts_canonical::witness(ctx, &fallback, fact, "typed i32 read")?;
-        }
-        let number = ctx
-            .block()
-            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]);
-        let wrapped = ctx.block().toint32(&number);
+        let wrapped = if quiet_miss(kind, proven, integer_index) {
+            // R-TA-OOB-QUIET: ToInt32(ToNumber(undefined)) = 0.
+            "0".to_string()
+        } else {
+            let _fallback_decision = crate::fallback_diag::decision(
+                "typed element guard declined; complete dynamic indexed semantics required",
+                "receiver brand/index/value admissibility",
+            );
+            let fallback = ctx.block().call(
+                DOUBLE,
+                "js_dyn_index_get",
+                &[(DOUBLE, boxed), (DOUBLE, key)],
+            );
+            // Check mode: a read the facts prove a Number (never `undefined`)
+            // may be an i32 chain leaf under `+ - *` (R-TA-KIND-READ); the
+            // complete read must then give a plain Number.
+            if let Some(fact) = super::facts_canonical::element(ctx, element_offset) {
+                super::facts_canonical::witness(ctx, &fallback, fact, "typed i32 read")?;
+            }
+            let number = ctx
+                .block()
+                .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]);
+            ctx.block().toint32(&number)
+        };
         let slow_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = done;
