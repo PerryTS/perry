@@ -599,9 +599,12 @@ pub(crate) fn lower_ident_assignment(
         if ctx.is_local_immutable(id) {
             // `const c = 1; c = 9` (and every wrapped spelling of the same
             // target) evaluates the RHS for side effects, then throws
-            // `TypeError: Assignment to constant variable.`
+            // `TypeError: Assignment to constant variable.` The read between
+            // them is what the TDZ pass guards, so a `c` still uninitialized
+            // throws its `ReferenceError` first, as SetMutableBinding does.
             return Ok(Expr::Sequence(vec![
                 *value,
+                Expr::LocalGet(id),
                 throw_type_error_const_assignment(&name, byte_offset),
             ]));
         }
@@ -1195,12 +1198,7 @@ fn lower_assignment_target(
                 })
             }
         }
-        ast::AssignTarget::Pat(pat @ ast::AssignTargetPat::Array(_)) if !suspends(pat) => {
-            assignment_iife(ctx, pat, value)
-        }
-        ast::AssignTarget::Pat(pat @ ast::AssignTargetPat::Object(_)) if !suspends(pat) => {
-            assignment_iife(ctx, pat, value)
-        }
+        ast::AssignTarget::Pat(pat) if !suspends(pat) => assignment_iife(ctx, pat, value),
         ast::AssignTarget::Pat(pat) => lower_destructuring_assignment(ctx, pat, value),
         // Unwrap TypeScript type annotations and parentheses for assignment
         ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren)) => {
@@ -1222,12 +1220,14 @@ fn lower_assignment_target(
     }
 }
 
-const DESTRUCT_SOURCE: &str = "__perry_destruct_source";
+/// Not spellable in source, so no target of the pattern can resolve to it.
+const DESTRUCT_SOURCE: &str = "#destruct_source";
 
-/// Array destructuring in expression position needs the iterator protocol,
-/// and an object rest beside a computed key needs the key in a temp; only the
-/// statement lowering emits either (it needs `try`, `if` and `let`). It runs
-/// as `((s) => { <pat> = s; return s; })(value)`: the arrow keeps `this`,
+/// A destructuring assignment whose value is used reads its source once per
+/// target, array destructuring needs the iterator protocol, and an object rest
+/// beside a computed key needs the key in a temp; only the statement lowering
+/// emits these (it needs `try`, `if` and `let`). It runs as
+/// `((s) => { <pat> = s; return s; })(value)`: the arrow keeps `this`,
 /// `arguments` and `super` lexical, and the source is evaluated once.
 fn assignment_iife(
     ctx: &mut LoweringContext,
