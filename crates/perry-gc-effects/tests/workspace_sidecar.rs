@@ -147,9 +147,6 @@ const PINNED_LEAF: &[&str] = &[
     // #9480's own-field dispatch probe; it walks a shape's keys array the
     // same way.
     "js_object_get_own_field_or_undef",
-    // EFFECTS2. The no-collect push grow answers null where it would need a
-    // collection or the RangeError: it has no edge to either.
-    "js_array_grow_for_push",
     // Rooting an SSO argument's bytes for a native call: const thread-local
     // storage, no lazy initialiser.
     "js_ffi_arg_ptr",
@@ -198,6 +195,20 @@ fn workspace_sidecar_pins_the_runtime_facts_codegen_relies_on() {
     for name in PINNED_LEAF {
         assert_eq!(class(&t, name), Class::Leaf, "{name} is no longer Leaf");
     }
+
+    // EFFECTS2's no-collect push grow answers null where it would need a
+    // collection or the RangeError, so it has no edge to either and never
+    // throws (the inline push calls it with no landing pad). It is not a
+    // leaf: a large grow births young-large storage, and that birth arms the
+    // loop poll (`arm_young_after_large_birth`), which a Leaf call must never
+    // do. AllocOnly is its class.
+    let grow = "js_array_grow_for_push";
+    assert!(
+        class(&t, grow) <= Class::AllocOnly && !throws(&t, grow),
+        "{grow}: {:?}, throws={}: it must neither collect nor throw",
+        class(&t, grow),
+        throws(&t, grow)
+    );
 
     // Leaf and AllocOnly reach no throw seed, so they can never throw.
     for (sym, e) in &t {

@@ -266,10 +266,12 @@ impl<'a> LoopFacts<'a> {
             | Expr::Uint8ArrayGet {
                 array: object,
                 index,
+                ..
             }
             | Expr::BufferIndexGet {
                 buffer: object,
                 index,
+                ..
             } => {
                 if matches!(expr, Expr::IndexGet { .. } | Expr::RegionOut { .. })
                     && crate::expr::ta_element_read::receiver_kind(ctx, object) != Some(1)

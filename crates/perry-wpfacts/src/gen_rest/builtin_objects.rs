@@ -458,7 +458,15 @@ impl<'a> Gen<'a> {
                     }
                     self.m.add_tok(ctx, t);
                 }
-                let ret = self.call_value(rv, ThisArg::Node(holder), vec![s, vals, ctx], vec![]);
+                // InternalizeJSONProperty on the tree's object values
+                // (`json_reviver_walk`): each walked object is a holder too.
+                let revived = self.tmp("json-revived");
+                let walked = crate::builtins::json_reviver_walk(&mut self.m, vals, revived);
+                let this = self.tmp("json-holder");
+                self.m.edge(holder, this);
+                self.m.edge(walked, this);
+                let ret = self.call_value(rv, ThisArg::Node(this), vec![s, vals, ctx], vec![]);
+                self.m.edge(ret, revived);
                 // Stored under its key (`json_reviver_calls`).
                 self.json_reviver_calls(v, ret, born);
                 // The reviver's results replace values in the parsed tree.
@@ -867,13 +875,19 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, awaited);
                 self.settled_now(v)
             }
+            // `Promise.resolve(value)` where the step ends (the HIR's
+            // definition): the activation's result promise settles with the
+            // iterator result. An async generator's `next()` returns it (the
+            // generator object is its step closure), so a `.then` handler
+            // receives `{ value, done }`; a plain async function's first
+            // call adopts it (`AsyncFirstCall`).
             Expr::AsyncStepDone {
                 value,
                 step_closure,
             } => {
                 let v = self.expr(fx, value);
                 let _ = self.expr(fx, step_closure);
-                v
+                self.promise_of(mi, v)
             }
             Expr::CurrentStepClosure => {
                 let t = self.m.funcs[fx.f as usize].token;
@@ -929,7 +943,6 @@ impl<'a> Gen<'a> {
             | Expr::ChildProcessExecFile { .. }
             | Expr::ChildProcessExecFileSync { .. }
             | Expr::ChildProcessSpawnBackground { .. }
-            | Expr::FetchWithOptions { .. }
             | Expr::FetchGetWithAuth { .. }
             | Expr::FetchPostWithAuth { .. }
             | Expr::NetCreateServer { .. }
@@ -1118,6 +1131,16 @@ impl<'a> Gen<'a> {
                 );
                 let o = self.expr(fx, options);
                 let ca = self.m.atom("cause");
+                // InstallErrorCause (20.5.8.1): HasProperty(options,
+                // "cause") (a Proxy's `has` trap), then Get when present.
+                self.m.cons(
+                    o,
+                    Cons::HasProp {
+                        key: Key::Named(ca),
+                        idx: NO_NODE,
+                        dst: NO_NODE,
+                    },
+                );
                 let c = self.load(o, Key::Named(ca));
                 self.error_obj(mi, Some(c))
             }
@@ -1139,6 +1162,15 @@ impl<'a> Gen<'a> {
                 let c = options.as_ref().map(|o| {
                     let on = self.expr(fx, o);
                     let ca = self.m.atom("cause");
+                    // InstallErrorCause (20.5.8.1): HasProperty, then Get.
+                    self.m.cons(
+                        on,
+                        Cons::HasProp {
+                            key: Key::Named(ca),
+                            idx: NO_NODE,
+                            dst: NO_NODE,
+                        },
+                    );
                     self.load(on, Key::Named(ca))
                 });
                 let n = self.error_obj(mi, c);

@@ -91,13 +91,7 @@ pub fn set_max_width(handle: i64, max_width: f64) {
     let Some(view) = super::get_layout_widget(handle) else {
         return;
     };
-    super::WIDTH_CONSTRAINTS.with(|constraints| {
-        if let Some(old) = constraints.borrow_mut().remove(&handle) {
-            unsafe {
-                let _: () = msg_send![&*old, setActive: false];
-            }
-        }
-    });
+    super::size::release_width(handle);
     if let Some(slot) = view.downcast_ref::<MaxWidthView>() {
         slot.ivars().cap.setConstant(max_width);
         slot.ivars().cap.setActive(true);

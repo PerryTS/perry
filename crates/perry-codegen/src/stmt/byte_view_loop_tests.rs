@@ -10,10 +10,12 @@ fn ir(extra: Vec<Stmt>) -> String {
 fn ir_labelled(extra: Vec<Stmt>, label: Option<&str>) -> String {
     let mut m = Module::new("byte_view_loop");
     let element = || Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(1)),
         index: Box::new(Expr::LocalGet(2)),
     };
     let mut body = vec![Stmt::Expr(Expr::Uint8ArraySet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(1)),
         index: Box::new(Expr::LocalGet(2)),
         value: Box::new(Expr::Binary {
@@ -174,6 +176,7 @@ fn a_call_in_the_body_keeps_the_ordinary_loop() {
 #[test]
 fn a_non_counter_key_keeps_the_ordinary_loop() {
     let ir = ir(vec![Stmt::Expr(Expr::Uint8ArraySet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(1)),
         index: Box::new(Expr::Integer(0)),
         value: Box::new(Expr::Integer(1)),

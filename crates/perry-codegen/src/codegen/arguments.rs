@@ -967,7 +967,7 @@ pub(crate) fn local_length_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
             .is_some_and(|binding| binding.deferred.is_none())
 }
 
-fn mapped_arguments_params(params: &[Param]) -> Vec<(u32, u32)> {
+pub(crate) fn mapped_arguments_params(params: &[Param]) -> Vec<(u32, u32)> {
     params
         .iter()
         .filter_map(|p| p.arguments_object.as_ref())

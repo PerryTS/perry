@@ -193,7 +193,7 @@ pub(crate) fn try_match_channel_reduction(
             // narrow avoids false positives on `k * src[i]` shapes that
             // would need a different operand ordering.
             let (arr_id, idx_expr) = match mul_left {
-                Expr::Uint8ArrayGet { array, index } => match array.as_ref() {
+                Expr::Uint8ArrayGet { array, index, .. } => match array.as_ref() {
                     Expr::LocalGet(id) => (*id, index.as_ref()),
                     _ => {
                         all_match = false;

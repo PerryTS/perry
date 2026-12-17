@@ -8,16 +8,11 @@
     "perry-wasm-host",
     "perry-ext-ads",
     "perry-ext-argon2",
-    "perry-ext-bcrypt",
     "perry-ext-better-sqlite3",
-    "perry-ext-http",
-    "perry-ext-net",
     "perry-ext-parcel-watcher",
     "perry-ext-pdf",
     "perry-ext-sharp",
-    "perry-ext-bun",
-    "perry-ext-ws",
-    "perry-ext-zlib"
+    "perry-ext-bun"
   ],
   "allowed_binding_runtime_dependencies": [],
   "ci": {

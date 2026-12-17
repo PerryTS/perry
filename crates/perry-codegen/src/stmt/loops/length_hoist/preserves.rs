@@ -419,17 +419,19 @@ pub(super) fn expr_preserves_array_length(
         // image_convolution's FNV-1a checksum loop is the canonical
         // example, ~24M iterations through `fcmp olt double` instead of
         // `icmp slt i32`.
-        Expr::Uint8ArrayGet { array, index } => walk(array) && walk(index),
+        Expr::Uint8ArrayGet { array, index, .. } => walk(array) && walk(index),
         Expr::Uint8ArraySet {
             array,
             index,
             value,
+            ..
         } => walk(array) && walk(index) && walk(value),
-        Expr::BufferIndexGet { buffer, index } => walk(buffer) && walk(index),
+        Expr::BufferIndexGet { buffer, index, .. } => walk(buffer) && walk(index),
         Expr::BufferIndexSet {
             buffer,
             index,
             value,
+            ..
         } => walk(buffer) && walk(index) && walk(value),
         // Pure arithmetic intrinsics — `Math.imul(a, b)` lowers to
         // `Expr::MathImul`, `Math.abs/sqrt/pow/floor/ceil/round` etc. all

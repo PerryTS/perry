@@ -1,4 +1,4 @@
-//! Issue #553 follow-up exports — bottom navigation, image gallery,
+//! Issue #553 follow-up exports — image gallery,
 //! scroll-end callbacks, webview stubs, attributed text, and in-app
 //! screen capture. Originally `lib.rs` lines 2549-2837.
 
@@ -6,10 +6,6 @@ use crate::widgets;
 
 // =============================================================================
 // Issue #553 — Real Android implementations.
-//
-// BottomNavigation: horizontal LinearLayout of (ImageView + TextView) tabs
-// with optional badge TextView, plain android.widget.* (no Material/AndroidX
-// dependency, matching the existing tabbar.rs convention).
 //
 // ImageGallery: HorizontalScrollView containing a LinearLayout of equal-page
 // ImageViews. `set_index` calls smoothScrollTo for animated paging; user
@@ -23,41 +19,6 @@ use crate::widgets;
 // Pull-to-refresh on LazyVStack: stays no-op — SwipeRefreshLayout requires
 // AndroidX, same constraint that limits the existing scrollview impl.
 // =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_create(on_select: f64) -> i64 {
-    widgets::bottom_nav::create(on_select)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_add_item(handle: i64, icon_ptr: i64, label_ptr: i64) {
-    widgets::bottom_nav::add_item(handle, icon_ptr as *const u8, label_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_badge(handle: i64, index: i64, badge_ptr: i64) {
-    widgets::bottom_nav::set_badge(handle, index, badge_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_selected(handle: i64, index: i64) {
-    widgets::bottom_nav::set_selected(handle, index)
-}
-/// Issue #706 — Android bottom-nav active-tab tint. Stored on
-/// BottomNavState; applied via setColorFilter + setTextColor in
-/// apply_styling.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    widgets::bottom_nav::set_tint_color(handle, r, g, b, a)
-}
-/// Issue #706 — Android bottom-nav inactive-tabs tint.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
-    widgets::bottom_nav::set_unselected_tint_color(handle, r, g, b, a)
-}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
@@ -95,17 +56,6 @@ pub extern "C" fn perry_ui_image_gallery_set_index(handle: i64, index: i64) {
 }
 
 // --- WebView (issue #658) — stub on this platform; link-stability shape
-/// Create a BloomView render-surface host (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
-    widgets::bloomview::create(width, height)
-}
-
-/// Return the BloomView's native handle token (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
-    widgets::bloomview::get_native_handle(handle)
-}
 // AttributedText (Issue #710) — Android SpannableStringBuilder-backed.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_attributed_text_create() -> i64 {
@@ -143,38 +93,7 @@ pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
 }
 
 // ---- In-app screen capture (issue #918) ----
-/// Capture the root View as a PNG and return a base64-encoded string.
-/// Returns an empty string if capture is unavailable (e.g. the geisterhand
-/// feature is OFF, the Activity is not attached, or the JNI call fails).
-#[cfg(feature = "geisterhand")]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    }
-    use perry_base64::Engine as _;
-    unsafe {
-        let mut len: usize = 0;
-        let ptr = crate::screenshot::perry_ui_screenshot_capture(&mut len as *mut usize);
-        if ptr.is_null() || len == 0 {
-            return js_string_from_bytes(std::ptr::null(), 0) as i64;
-        }
-        let bytes = std::slice::from_raw_parts(ptr, len);
-        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(bytes);
-        libc::free(ptr as *mut libc::c_void);
-        js_string_from_bytes(encoded.as_ptr(), encoded.len() as i64) as i64
-    }
-}
-
 // Screenshot capture lives in the geisterhand renderer. Under the default
 // Android Views (JNI) backend that module is configured out, so honor the
 // documented contract and return an empty string instead of referencing
 // the absent `crate::screenshot` (which broke the default Android build).
-#[cfg(not(feature = "geisterhand"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
-}

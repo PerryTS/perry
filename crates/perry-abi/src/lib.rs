@@ -8,6 +8,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod array_type;
+mod async_module;
+pub use async_module::*;
 pub mod function_metadata;
 mod object_type;
 pub use function_metadata::*;
@@ -29,6 +31,7 @@ pub use set_cells::*;
 mod realm_cells;
 pub use realm_cells::*;
 pub mod builtin_records;
+pub mod shape_record;
 pub mod facts;
 pub mod layouts;
 pub use layouts::*;

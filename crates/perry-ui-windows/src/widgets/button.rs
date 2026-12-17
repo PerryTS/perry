@@ -1,33 +1,21 @@
 //! Button widget — Win32 BUTTON control (BS_PUSHBUTTON)
 
+use crate::wide::{to_wide, window_text};
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{
     DrawTextW, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CALCRECT,
     DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, TRANSPARENT,
 };
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 #[derive(Clone)]
 struct ButtonContent {
@@ -48,8 +36,6 @@ impl ButtonContent {
 }
 
 thread_local! {
-    // Map from widget handle -> callback pointer
-    static BUTTON_CALLBACKS: RefCell<HashMap<i64, *const u8>> = RefCell::new(HashMap::new());
     // Separate title/icon state lets image-position changes preserve both.
     static BUTTON_CONTENT: RefCell<HashMap<i64, ButtonContent>> = RefCell::new(HashMap::new());
     // Map from widget handle -> text COLORREF
@@ -58,147 +44,84 @@ thread_local! {
     // DT_CENTER 1, DT_RIGHT 2); absent = centred.
     static BUTTON_ALIGN: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
     // Map from button HWND -> widget handle (for WM_DRAWITEM lookup)
-    #[cfg(target_os = "windows")]
     static BTN_HWND_TO_HANDLE: RefCell<HashMap<isize, i64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_windows_button_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    BUTTON_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_raw_const_ptr_slot(callback);
-        }
-    });
 }
 
 /// Create a Button. Returns widget handle.
 pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
     let label = unsafe { str_from_header(label_ptr) };
-    let callback_ptr = unsafe { js_nanbox_get_pointer(on_press) } as *const u8;
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        let wide = to_wide(&label);
-        let class_name = to_wide("BUTTON");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            // Use owner-draw for all buttons so we control rendering (no 3D borders)
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(wide.as_ptr()),
-                WINDOW_STYLE(BS_OWNERDRAW as u32 | WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0),
-                0,
-                0,
-                100,
-                34,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let wide = to_wide(&label);
+    let class_name = to_wide("BUTTON");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        // Use owner-draw for all buttons so we control rendering (no 3D borders)
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(wide.as_ptr()),
+            WINDOW_STYLE(BS_OWNERDRAW as u32 | WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0),
+            0,
+            0,
+            100,
+            34,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle = register_widget(hwnd, WidgetKind::Button, control_id);
-            // Same face as Text (Segoe UI). Without it the owner-drawn label
-            // uses the dialog font, which looks foreign next to Text and lacks
-            // glyphs such as "‹".
-            let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
-            if !font.is_invalid() {
-                SendMessageW(
-                    hwnd,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(0)),
-                );
-            }
-            BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
-            BUTTON_CALLBACKS.with(|cb| {
-                cb.borrow_mut().insert(handle, callback_ptr);
-            });
-            BUTTON_CONTENT.with(|content| {
-                content
-                    .borrow_mut()
-                    .insert(handle, ButtonContent::new(&label));
-            });
-            #[cfg(feature = "geisterhand")]
-            {
-                unsafe extern "C" {
-                    fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-                }
-                unsafe {
-                    perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);
-                }
-            }
-            handle
+        let handle = register_widget(hwnd, WidgetKind::Button, control_id);
+        // Same face as Text (Segoe UI). Without it the owner-drawn label
+        // uses the dialog font, which looks foreign next to Text and lacks
+        // glyphs such as "‹".
+        let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
+        if !font.is_invalid() {
+            SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(0)),
+            );
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = label;
-        let handle = register_widget(0, WidgetKind::Button, control_id);
-        BUTTON_CALLBACKS.with(|cb| {
-            cb.borrow_mut().insert(handle, callback_ptr);
-        });
+        BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
+        action::set(handle, on_press);
         BUTTON_CONTENT.with(|content| {
             content
                 .borrow_mut()
-                .insert(handle, ButtonContent::new(label));
+                .insert(handle, ButtonContent::new(&label));
         });
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 0, 0, on_press, label_ptr);
-            }
-        }
+        geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);
         handle
     }
 }
 
 /// Handle button click (BN_CLICKED).
 pub fn handle_click(handle: i64) {
-    // Extract the callback pointer first, then drop the borrow before calling it.
-    // The closure may create new buttons (borrowing BUTTON_CALLBACKS mutably).
-    let ptr = BUTTON_CALLBACKS.with(|cb| {
-        let callbacks = cb.borrow();
-        callbacks.get(&handle).copied()
-    });
-    if let Some(ptr) = ptr {
-        unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
-    }
+    action::run(handle);
 }
 
 /// Set whether a Button has a visible border.
 /// When bordered=false, switches to owner-draw mode so we fully control
 /// rendering (BS_FLAT still shows borders on Windows).
 pub fn set_bordered(handle: i64, bordered: bool) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-                let new_style = if bordered {
-                    (style & !0x0F) | BS_PUSHBUTTON as u32
-                } else {
-                    // Switch to owner-draw so we fully control rendering (no border)
-                    (style & !0x0F) | BS_OWNERDRAW as u32
-                };
-                SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
-                if !bordered {
-                    BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
-                }
-                let _ = InvalidateRect(Some(hwnd), None, true);
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let new_style = if bordered {
+                (style & !0x0F) | BS_PUSHBUTTON as u32
+            } else {
+                // Switch to owner-draw so we fully control rendering (no border)
+                (style & !0x0F) | BS_OWNERDRAW as u32
+            };
+            SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
+            if !bordered {
+                BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
             }
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, bordered);
     }
 }
 
@@ -225,7 +148,6 @@ fn composed_button_text(content: &ButtonContent) -> String {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn update_button_content(handle: i64) {
     let Some((text, position)) = BUTTON_CONTENT.with(|content| {
         content
@@ -263,15 +185,7 @@ pub fn set_title(handle: i64, title_ptr: *const u8) {
             .title = title.to_owned();
     });
 
-    #[cfg(target_os = "windows")]
-    {
-        update_button_content(handle);
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, title);
-    }
+    update_button_content(handle);
 }
 
 fn symbol_fallback(name: &str) -> &str {
@@ -319,8 +233,11 @@ fn symbol_fallback(name: &str) -> &str {
     }
 }
 
+/// The icons are text.
+pub use set_text_color as set_content_tint_color;
+
 /// Set button image by SF Symbol name. On Windows, maps known names to Unicode/text fallbacks.
-pub fn set_image(handle: i64, name_ptr: *const u8) {
+pub fn set_image(handle: i64, name_ptr: *const u8, _point_size: f64) {
     let name = unsafe { str_from_header(name_ptr) };
     let fallback = symbol_fallback(&name);
     BUTTON_CONTENT.with(|content| {
@@ -331,29 +248,20 @@ pub fn set_image(handle: i64, name_ptr: *const u8) {
             .image = Some(fallback.to_owned());
     });
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            // Set font to "Segoe UI Symbol" so Unicode glyphs render at the correct
-            // size. The default "Segoe UI" doesn't contain these symbols and Win32
-            // falls back to a tiny glyph from another font.
-            let font =
-                crate::widgets::text::create_font_with_family_pub(20, 400, "Segoe UI Symbol");
-            unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
-            update_button_content(handle);
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        // Set font to "Segoe UI Symbol" so Unicode glyphs render at the correct
+        // size. The default "Segoe UI" doesn't contain these symbols and Win32
+        // falls back to a tiny glyph from another font.
+        let font = crate::widgets::text::create_font_with_family_pub(20, 400, "Segoe UI Symbol");
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, fallback);
+        update_button_content(handle);
     }
 }
 
@@ -371,32 +279,23 @@ pub fn set_image_position(handle: i64, position: i64) {
             .position = position;
     });
 
-    #[cfg(target_os = "windows")]
-    {
-        update_button_content(handle);
-    }
+    update_button_content(handle);
 }
 
 /// Set the text color of a button. Switches to owner-draw mode.
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
-    let r_byte = (r * 255.0).round().min(255.0).max(0.0) as u32;
-    let g_byte = (g * 255.0).round().min(255.0).max(0.0) as u32;
-    let b_byte = (b * 255.0).round().min(255.0).max(0.0) as u32;
-    let color = r_byte | (g_byte << 8) | (b_byte << 16);
+    let color = perry_ui::color::colorref([r, g, b, 1.0]);
 
     BUTTON_TEXT_COLORS.with(|c| c.borrow_mut().insert(handle, color));
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
-            unsafe {
-                // Switch to owner-draw so we control text rendering
-                let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-                let new_style = (style & !0x0F) | BS_OWNERDRAW as u32;
-                SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
-                let _ = InvalidateRect(Some(hwnd), None, true);
-            }
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        BTN_HWND_TO_HANDLE.with(|m| m.borrow_mut().insert(hwnd.0 as isize, handle));
+        unsafe {
+            // Switch to owner-draw so we control text rendering
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            let new_style = (style & !0x0F) | BS_OWNERDRAW as u32;
+            SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
     }
 }
@@ -406,8 +305,7 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
 /// (the STATIC alignment bits Text uses would change the BUTTON's type).
 /// Returns false when `handle` is not a button.
 pub fn set_alignment(handle: i64, alignment: i64) -> bool {
-    let is_button = BUTTON_CONTENT.with(|c| c.borrow().contains_key(&handle))
-        || BUTTON_CALLBACKS.with(|c| c.borrow().contains_key(&handle));
+    let is_button = BUTTON_CONTENT.with(|c| c.borrow().contains_key(&handle));
     if !is_button {
         return false;
     }
@@ -417,7 +315,6 @@ pub fn set_alignment(handle: i64, alignment: i64) -> bool {
         _ => 0, // DT_LEFT
     };
     BUTTON_ALIGN.with(|a| a.borrow_mut().insert(handle, flag));
-    #[cfg(target_os = "windows")]
     if let Some(hwnd) = super::get_hwnd(handle) {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, true);
@@ -426,13 +323,11 @@ pub fn set_alignment(handle: i64, alignment: i64) -> bool {
     true
 }
 
-#[cfg(target_os = "windows")]
 thread_local! {
     /// Horizontal alignment for the button being drawn (see `handle_draw_item`).
     static DRAW_ALIGN: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn draw_centered_text(hdc: HDC, rect: RECT, text: &str) {
     if text.is_empty() {
         return;
@@ -469,7 +364,6 @@ unsafe fn draw_centered_text(hdc: HDC, rect: RECT, text: &str) {
 }
 
 /// Handle WM_DRAWITEM for owner-draw buttons. Returns true if handled.
-#[cfg(target_os = "windows")]
 pub fn handle_draw_item(lparam: LPARAM) -> bool {
     let dis = unsafe { &*(lparam.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT) };
     let btn_hwnd_val = dis.hwndItem.0 as isize;
@@ -542,11 +436,8 @@ pub fn handle_draw_item(lparam: LPARAM) -> bool {
                 draw_centered_text(hdc, rect, &composed_button_text(&content));
             }
         } else {
-            let text_len = GetWindowTextLengthW(dis.hwndItem);
-            if text_len > 0 {
-                let mut buf = vec![0u16; (text_len + 1) as usize];
-                GetWindowTextW(dis.hwndItem, &mut buf);
-                let text = String::from_utf16_lossy(&buf[..text_len as usize]);
+            let text = window_text(dis.hwndItem);
+            if !text.is_empty() {
                 draw_centered_text(hdc, rect, &text);
             }
         }

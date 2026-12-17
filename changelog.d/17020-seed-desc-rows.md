@@ -1,0 +1,1 @@
+- The primary agent copies the band descriptor rows' records whole from the image instead of building them field by field. Freehand --version runs 7.4k fewer instructions. (#17020).

@@ -331,11 +331,7 @@ pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
 
-            let ai = (a * 255.0) as u32;
-            let ri = (r * 255.0) as u32;
-            let gi = (g * 255.0) as u32;
-            let bi = (b * 255.0) as u32;
-            let color = ((ai << 24) | (ri << 16) | (gi << 8) | bi) as i32;
+            let color = super::argb([r, g, b, a]);
 
             // Symbol views are TextViews: tint = text colour.
             let bridge_class =

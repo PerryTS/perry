@@ -12,6 +12,7 @@ mod compare;
 mod define_keys;
 mod export;
 pub(crate) use export::UNDESCRIBED;
+mod exports_key;
 mod for_in;
 mod glue;
 pub(crate) mod in_bounds;
@@ -203,6 +204,8 @@ pub struct Gen<'a> {
     /// NDISP2: every HIR-specialized member op (`member_ops`).
     pub(crate) member_ops: Vec<crate::member_ops::MemberOp>,
     pub(crate) element_sites: Vec<ElementSite>,
+    /// Check mode: every `+`, `-`, `*` operation (`zero_absorbs`).
+    pub(crate) binary_sites: Vec<crate::zero_absorbs::BinarySite>,
     /// `(module, element_offset, value node)` of every `IndexGet` copy
     /// (`canonical_numbers`, P3 B1).
     pub(crate) element_values: Vec<(u32, u32, NodeId)>,
@@ -492,6 +495,9 @@ pub struct Gen<'a> {
     /// handle-free hash call is read as a member of the `crypto` namespace
     /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
     pub chain_call_sabotage: bool,
+    /// Negative control `nativeexport`: an import of a body-less extern
+    /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
+    pub native_export_sabotage: bool,
     /// Integer intervals are generated (`FactsConfig::no_int_ranges`).
     pub int_ranges: bool,
     /// Array literals record their birth length (`solve::arr_len`;
@@ -562,6 +568,10 @@ pub struct Gen<'a> {
     /// branch's writes are dropped from the reads after it, also a branch
     /// that falls through to them.
     pub leaving_write_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=vardeclwrite`): a loop's
+    /// `var` declarators are not writes of the local
+    /// (`Gen::narrow_enter_loop`).
+    pub var_decl_write_sabotage: bool,
     /// The loops and `switch`es (`jumps`) and `try` statements (`tries`)
     /// the walk is inside: where an unlabeled `break`/`continue` lands, and
     /// whether a `throw` or a `finally` stays inside a narrowing's code.
@@ -582,6 +592,11 @@ pub struct Gen<'a> {
     /// `Model::once_fns`, every at-most-once body (rule ONCE) to
     /// `FuncInfo::at_most_once`.
     pub(crate) once_ids: Vec<FxHashMap<u32, once::Once>>,
+    /// Rule R-EXPORTS-KEY: per module, the reads tied to one `require_x()`
+    /// (`exports_key::module_exports`), emitted as `Cons::ExportsLoad`.
+    pub(crate) exports_keys: Vec<exports_key::ModuleExports>,
+    /// Sabotage `exportskey-guard`: R-EXPORTS-KEY skips its cycle guard (G).
+    pub exportskey_sabotage: bool,
     /// RPG1b: the walk is at a statement of a function body (`order_ok`),
     /// inside that many loops of it (`StoreSite::in_loop`).
     pub order_ok: bool,
@@ -933,6 +948,7 @@ impl<'a> Gen<'a> {
             folded_sites: Vec::new(),
             member_ops: Vec::new(),
             element_sites: Vec::new(),
+            binary_sites: Vec::new(),
             element_values: Vec::new(),
             field_reads: Vec::new(),
             load_sites: Vec::new(),
@@ -1042,6 +1058,7 @@ impl<'a> Gen<'a> {
             export_sources: Default::default(),
             dynimport_sabotage: false,
             chain_call_sabotage: false,
+            native_export_sabotage: false,
             int_ranges: true,
             arr_lengths: true,
             new_array_site: None,
@@ -1061,6 +1078,7 @@ impl<'a> Gen<'a> {
             last_if_test: None,
             compound_get: None,
             leaving_write_sabotage: false,
+            var_decl_write_sabotage: false,
             jumps: 0,
             tries: 0,
             dynimport_seen: Default::default(),
@@ -1068,6 +1086,8 @@ impl<'a> Gen<'a> {
             roots: Vec::new(),
             init_fn_of: FxHashMap::default(),
             once_ids: Vec::new(),
+            exports_keys: Vec::new(),
+            exportskey_sabotage: false,
             order_ok: false,
             loop_depth: 0,
             at_most_once_pos: false,
@@ -1133,6 +1153,7 @@ impl<'a> Gen<'a> {
                 iterout: FxHashMap::default(),
                 stepyield: FxHashMap::default(),
             });
+            self.register_shared_captures(mi);
             for f in self.functions_of(mi as usize) {
                 let kind = Some(perry_hir::fn_proto::FnProtoKind::of_function(
                     self.modules[mi as usize].1,

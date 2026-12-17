@@ -14,15 +14,4 @@ pub fn ensure_gc_scanner_registered() {
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::media::scan_gc_roots(visitor);
-    crate::system::scan_gc_roots(visitor);
-    #[cfg(not(target_os = "watchos"))]
-    crate::callbacks::scan_gc_roots(visitor);
-    #[cfg(not(any(target_os = "tvos", target_os = "watchos")))]
-    crate::widgets::scan_gc_roots(visitor);
-    #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
-    {
-        crate::app::scan_gc_roots(visitor);
-        crate::input::scan_gc_roots(visitor);
-        crate::uikit::scan_gc_roots(visitor);
-    }
 }

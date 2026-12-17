@@ -1,493 +1,170 @@
-//! iOS Tree view widget (issue #480).
-//!
-//! UIKit has no `NSOutlineView`, so we approximate one with
-//! `UITableView` over a depth-flattened tree. Tree topology mirrors
-//! the macOS impl in `perry-ui-macos`: standalone
-//! `TreeNode(id, label)` + `treeNodeAddChild(parent, child)` calls
-//! build the tree; `TreeView(rootNode, onSelect)` mounts the result.
-//!
-//! Each visible row is rendered as a `UITableViewCell` whose
-//! `imageView` (the leading slot) holds a chevron button toggling
-//! expand/collapse for parent nodes, and whose `textLabel` shows the
-//! node label. `indentationLevel` is set proportional to depth so the
-//! built-in left padding handles the visual hierarchy.
-//!
-//! Selection (`tableView:didSelectRowAtIndexPath:`) fires `on_select`
-//! with the node id as a NaN-boxed string.
-//!
-//! Out of scope: drag-and-drop, lazy loading, multi-select, inline
-//! rename, icons. Filed back into #480 for follow-up.
+//! Tree view. UIKit has no outline view, so a `UITableView` draws the open nodes of
+//! `perry_ui::tree` as indented rows. A node with children has a button that opens and closes it.
 
-use objc2::msg_send;
-use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, AnyThread, DefinedClass};
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2::rc::{Allocated, Retained};
+use objc2::runtime::AnyObject;
+use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSObject, NSString};
 use objc2_ui_kit::UIView;
+use perry_ui::js;
+use perry_ui::tree::{self, Outline, Row};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
-use perry_ffi::copy_string_from_raw as str_from_header;
-
-struct TreeNode {
-    id: String,
-    label: String,
-    children: Vec<i64>,
-}
-
-/// A row in the depth-flattened render list.
-#[derive(Clone, Copy)]
-struct FlatRow {
-    node_id: i64,
-    depth: i32,
-}
-
-struct TreeEntry {
-    /// The widget handle of the UITableView itself.
-    handle: i64,
-    /// Root node id (1-based into NODES).
-    root_node: i64,
-    on_select: f64,
-    /// Per-node expanded state — absent = collapsed.
-    expanded: std::collections::HashSet<i64>,
-    /// Flattened list cached for the data source.
-    flat: Vec<FlatRow>,
-    /// Last selected node id (0 = none).
-    selected_node: i64,
-    /// Strong reference to the delegate; UITableView holds it weakly.
-    _delegate: Retained<PerryTreeDelegate>,
-}
+use perry_ui::callback::Callback;
 
 thread_local! {
-    static NODES: RefCell<Vec<TreeNode>> = const { RefCell::new(Vec::new()) };
-    static TREES: RefCell<Vec<TreeEntry>> = const { RefCell::new(Vec::new()) };
+    /// The table view holds its source weakly.
+    static TREES: RefCell<HashMap<i64, Retained<PerryTreeSource>>> = RefCell::new(HashMap::new());
 }
 
-pub fn scan_tree_view_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TREES.with(|trees| {
-        for tree in trees.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_f64_slot(&mut tree.on_select);
-        }
-    });
-}
-
-fn rebuild_flat(entry_idx: usize) {
-    let (root, expanded_snapshot) = TREES.with(|t| {
-        let trees = t.borrow();
-        let Some(e) = trees.get(entry_idx) else {
-            return (0, std::collections::HashSet::new());
-        };
-        (e.root_node, e.expanded.clone())
-    });
-    if root == 0 {
-        return;
-    }
-    let mut out: Vec<FlatRow> = Vec::new();
-    NODES.with(|n| {
-        let nodes = n.borrow();
-        fn walk(
-            nodes: &[TreeNode],
-            expanded: &std::collections::HashSet<i64>,
-            node_id: i64,
-            depth: i32,
-            out: &mut Vec<FlatRow>,
-        ) {
-            let Some(node) = nodes.get((node_id - 1) as usize) else {
-                return;
-            };
-            out.push(FlatRow { node_id, depth });
-            if expanded.contains(&node_id) {
-                for &child in &node.children {
-                    walk(nodes, expanded, child, depth + 1, out);
-                }
-            }
-        }
-        walk(&nodes, &expanded_snapshot, root, 0, &mut out);
-    });
-    TREES.with(|t| {
-        if let Some(e) = t.borrow_mut().get_mut(entry_idx) {
-            e.flat = out;
-        }
-    });
-}
-
-fn reload_table(entry_idx: usize) {
-    let handle = TREES.with(|t| t.borrow().get(entry_idx).map(|e| e.handle).unwrap_or(0));
-    if handle == 0 {
-        return;
-    }
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let _: () = msg_send![&*view, reloadData];
-        }
-    }
-}
-
-fn has_children(node_id: i64) -> bool {
-    NODES.with(|n| {
-        n.borrow()
-            .get((node_id - 1) as usize)
-            .map(|node| !node.children.is_empty())
-            .unwrap_or(false)
-    })
-}
-
-fn toggle_expanded(entry_idx: usize, node_id: i64) {
-    TREES.with(|t| {
-        if let Some(e) = t.borrow_mut().get_mut(entry_idx) {
-            if e.expanded.contains(&node_id) {
-                e.expanded.remove(&node_id);
-            } else {
-                e.expanded.insert(node_id);
-            }
-        }
-    });
-    rebuild_flat(entry_idx);
-    reload_table(entry_idx);
-}
-
-// ===========================================================================
-// PerryTreeDelegate — UITableViewDataSource + UITableViewDelegate + the
-// disclosure-button target action. One object plays all three roles.
-// ===========================================================================
-
-pub struct PerryTreeDelegateIvars {
-    entry_idx: Cell<usize>,
+struct Tree {
+    outline: RefCell<Outline>,
+    rows: RefCell<Vec<Row>>,
+    selected: Cell<i64>,
+    on_select: Callback,
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "PerryTreeDelegateIOS"]
-    #[ivars = PerryTreeDelegateIvars]
-    pub struct PerryTreeDelegate;
+    #[name = "PerryTreeSource"]
+    #[ivars = Tree]
+    struct PerryTreeSource;
 
-    impl PerryTreeDelegate {
-        // UITableViewDataSource: section count (single section).
-        #[unsafe(method(numberOfSectionsInTableView:))]
-        fn number_of_sections(&self, _tv: &AnyObject) -> i64 {
-            1
-        }
-
-        // UITableViewDataSource: row count.
+    impl PerryTreeSource {
         #[unsafe(method(tableView:numberOfRowsInSection:))]
-        fn number_of_rows(&self, _tv: &AnyObject, _section: i64) -> i64 {
-            let idx = self.ivars().entry_idx.get();
-            TREES.with(|t| t.borrow().get(idx).map(|e| e.flat.len() as i64).unwrap_or(0))
+        fn number_of_rows(&self, _table: &AnyObject, _section: isize) -> isize {
+            self.ivars().rows.borrow().len() as isize
         }
 
-        // UITableViewDataSource: cellForRow — build a fresh cell each
-        // time (we're not aiming for scroll perf in v1; the tree is
-        // typically small).
         #[unsafe(method(tableView:cellForRowAtIndexPath:))]
-        fn cell_for_row(
-            &self,
-            tv: &AnyObject,
-            index_path: &AnyObject,
-        ) -> *mut AnyObject {
-            let idx = self.ivars().entry_idx.get();
-            let row: i64 = unsafe { msg_send![index_path, row] };
-            let flat_row = TREES.with(|t| {
-                t.borrow()
-                    .get(idx)
-                    .and_then(|e| e.flat.get(row as usize).copied())
-            });
-            let Some(flat_row) = flat_row else {
-                return std::ptr::null_mut();
-            };
-            let (label, parent) = NODES.with(|n| {
-                n.borrow()
-                    .get((flat_row.node_id - 1) as usize)
-                    .map(|node| (node.label.clone(), !node.children.is_empty()))
-                    .unwrap_or((String::new(), false))
-            });
-            let is_expanded = TREES.with(|t| {
-                t.borrow()
-                    .get(idx)
-                    .map(|e| e.expanded.contains(&flat_row.node_id))
-                    .unwrap_or(false)
-            });
-            // Try dequeue, otherwise create. We use a constant reuse
-            // identifier — UIKit auto-creates cells via the class
-            // registration below.
-            unsafe {
-                let reuse_id = NSString::from_str("perry_tree_cell");
-                let cell_cls = AnyClass::get(c"UITableViewCell").unwrap();
-                let alloc: *mut AnyObject = msg_send![cell_cls, alloc];
-                // UITableViewCellStyleDefault = 0
-                let cell: *mut AnyObject = msg_send![
-                    alloc,
-                    initWithStyle: 0i64,
-                    reuseIdentifier: &*reuse_id
-                ];
-
-                // Indentation per depth — UITableViewCell honours this
-                // via its built-in `indentationLevel`/`indentationWidth`.
-                let _: () = msg_send![cell, setIndentationLevel: flat_row.depth as i64];
-                let _: () = msg_send![cell, setIndentationWidth: 20.0_f64];
-
-                let text_label: *mut AnyObject = msg_send![cell, textLabel];
-                if !text_label.is_null() {
-                    let ns = NSString::from_str(&label);
-                    let _: () = msg_send![text_label, setText: &*ns];
-                }
-
-                // Disclosure chevron for parents — `accessoryView` =
-                // UIButton whose action toggles expand/collapse on the
-                // node. Leaf rows get a transparent placeholder so the
-                // label alignment stays consistent.
-                if parent {
-                    let btn_cls = AnyClass::get(c"UIButton").unwrap();
-                    // UIButtonType.system = 1
-                    let chevron: *mut AnyObject = msg_send![btn_cls, buttonWithType: 1i64];
-                    let title = if is_expanded { "▾" } else { "▸" };
-                    let ns_title = NSString::from_str(title);
-                    // UIControlState.normal = 0
-                    let _: () = msg_send![chevron, setTitle: &*ns_title, forState: 0i64];
-                    let frame = objc2_core_foundation::CGRect::new(
-                        objc2_core_foundation::CGPoint::new(0.0, 0.0),
-                        objc2_core_foundation::CGSize::new(28.0, 28.0),
-                    );
-                    let _: () = msg_send![chevron, setFrame: frame];
-                    // Tag = node id so the handler can recover it from
-                    // the button without a per-cell delegate.
-                    let _: () = msg_send![chevron, setTag: flat_row.node_id];
-                    let sel = Sel::register(c"handleChevronTap:");
-                    // UIControlEventTouchUpInside = 1 << 6 = 64
-                    let _: () =
-                        msg_send![chevron, addTarget: self, action: sel, forControlEvents: 64u64];
-                    let _: () = msg_send![cell, setAccessoryView: chevron];
-                } else {
-                    let _: () = msg_send![cell, setAccessoryView: std::ptr::null::<AnyObject>()];
-                }
-
-                let _ = tv;
-                cell
-            }
+        fn cell_for_row(&self, _table: &AnyObject, path: &AnyObject) -> *mut AnyObject {
+            Retained::autorelease_ptr(unsafe { self.cell(self.row(path)) })
         }
 
-        // UITableViewDelegate: selection — fire on_select(node.id).
         #[unsafe(method(tableView:didSelectRowAtIndexPath:))]
-        fn did_select_row(&self, _tv: &AnyObject, index_path: &AnyObject) {
-            let idx = self.ivars().entry_idx.get();
-            let row: i64 = unsafe { msg_send![index_path, row] };
-            let node_id = TREES.with(|t| {
-                t.borrow()
-                    .get(idx)
-                    .and_then(|e| e.flat.get(row as usize).map(|r| r.node_id))
-                    .unwrap_or(0)
-            });
-            if node_id == 0 {
-                return;
+        fn did_select_row(&self, _table: &AnyObject, path: &AnyObject) {
+            let Some(row) = self.row(path) else { return };
+            self.ivars().selected.set(row.node);
+            if let Some(id) = tree::id(row.node) {
+                let on_select = &self.ivars().on_select;
+                on_select.call(|| js::string(&id));
             }
-            TREES.with(|t| {
-                if let Some(e) = t.borrow_mut().get_mut(idx) {
-                    e.selected_node = node_id;
-                }
-            });
-            let (id, on_select) = NODES.with(|n| {
-                let nodes = n.borrow();
-                let id = nodes
-                    .get((node_id - 1) as usize)
-                    .map(|node| node.id.clone())
-                    .unwrap_or_default();
-                let on_select = TREES.with(|t| {
-                    t.borrow().get(idx).map(|e| e.on_select).unwrap_or(0.0)
-                });
-                (id, on_select)
-            });
-            if on_select == 0.0 || id.is_empty() {
-                return;
-            }
-            crate::crash_log::catch_callback_panic(
-                "tree select",
-                std::panic::AssertUnwindSafe(|| unsafe {
-                    let bytes = id.as_bytes();
-                    let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                    let arg = js_nanbox_string(header as i64);
-                    let closure_ptr = js_nanbox_get_pointer(on_select) as *const u8;
-                    js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-                }),
-            );
         }
 
-        // Disclosure-button target action — tag = node id.
-        #[unsafe(method(handleChevronTap:))]
-        fn handle_chevron(&self, sender: &AnyObject) {
-            let node_id: i64 = unsafe { msg_send![sender, tag] };
-            if node_id <= 0 {
-                return;
+        #[unsafe(method(toggleNode:))]
+        fn toggle_node(&self, button: &AnyObject) {
+            let node: isize = unsafe { msg_send![button, tag] };
+            let table = std::iter::successors(
+                unsafe { msg_send![button, superview] },
+                |view: &Retained<UIView>| unsafe { msg_send![&**view, superview] },
+            )
+            .find(|view| unsafe { msg_send![&**view, isKindOfClass: class!(UITableView)] });
+            if let Some(table) = table {
+                self.change(&table, |outline| outline.toggle(node as i64));
             }
-            toggle_expanded(self.ivars().entry_idx.get(), node_id);
         }
     }
 );
 
-impl PerryTreeDelegate {
-    fn new(entry_idx: usize) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryTreeDelegateIvars {
-            entry_idx: Cell::new(entry_idx),
-        });
-        unsafe { msg_send![super(this), init] }
+impl PerryTreeSource {
+    fn row(&self, path: &AnyObject) -> Option<Row> {
+        let row: isize = unsafe { msg_send![path, row] };
+        self.ivars().rows.borrow().get(row as usize).copied()
     }
-}
 
-// ===========================================================================
-// Public API
-// ===========================================================================
-
-/// Register a tree node with `id` and `label`. Returns the 1-based
-/// node handle for use with `node_add_child` / `create`.
-pub fn node_create(id_ptr: *const u8, label_ptr: *const u8) -> i64 {
-    let id = unsafe { str_from_header(id_ptr) }.to_string();
-    let label = unsafe { str_from_header(label_ptr) }.to_string();
-    NODES.with(|n| {
-        let mut nodes = n.borrow_mut();
-        nodes.push(TreeNode {
-            id,
-            label,
-            children: Vec::new(),
-        });
-        nodes.len() as i64
-    })
-}
-
-/// Append `child` as the last child of `parent`.
-pub fn node_add_child(parent: i64, child: i64) {
-    if parent <= 0 || child <= 0 {
-        return;
+    fn change(&self, table: &UIView, change: impl FnOnce(&mut Outline)) {
+        let mut outline = self.ivars().outline.borrow_mut();
+        change(&mut outline);
+        self.ivars().rows.replace(outline.rows());
+        drop(outline);
+        let _: () = unsafe { msg_send![table, reloadData] };
     }
-    NODES.with(|n| {
-        let mut nodes = n.borrow_mut();
-        if let Some(parent_node) = nodes.get_mut((parent - 1) as usize) {
-            parent_node.children.push(child);
+
+    unsafe fn cell(&self, row: Option<Row>) -> Retained<AnyObject> {
+        unsafe {
+            let cell: Allocated<AnyObject> = msg_send![class!(UITableViewCell), alloc];
+            // UITableViewCellStyleDefault = 0
+            let cell: Retained<AnyObject> =
+                msg_send![cell, initWithStyle: 0isize, reuseIdentifier: None::<&NSString>];
+            let Some(Row { node, depth }) = row else {
+                return cell;
+            };
+            let _: () = msg_send![&*cell, setIndentationLevel: depth as isize];
+            let _: () = msg_send![&*cell, setIndentationWidth: 20.0f64];
+            let label: Retained<AnyObject> = msg_send![&*cell, textLabel];
+            let text = NSString::from_str(&tree::label(node).unwrap_or_default());
+            let _: () = msg_send![&*label, setText: &*text];
+
+            if tree::is_branch(node) {
+                // UIButtonTypeSystem = 1
+                let button: Retained<AnyObject> =
+                    msg_send![class!(UIButton), buttonWithType: 1isize];
+                let open = self.ivars().outline.borrow().is_open(node);
+                let title = NSString::from_str(if open { "▾" } else { "▸" });
+                // UIControlStateNormal = 0
+                let _: () = msg_send![&*button, setTitle: &*title, forState: 0usize];
+                let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(28.0, 28.0));
+                let _: () = msg_send![&*button, setFrame: frame];
+                let _: () = msg_send![&*button, setTag: node as isize];
+                // UIControlEventTouchUpInside = 1 << 6
+                let _: () = msg_send![
+                    &*button, addTarget: self, action: sel!(toggleNode:), forControlEvents: 1usize << 6
+                ];
+                let _: () = msg_send![&*cell, setAccessoryView: &*button];
+            }
+            cell
         }
-    });
+    }
 }
 
-/// Mount `root_node` in a `UITableView`. Returns 1-based widget handle.
-pub fn create(root_node: i64, on_select: f64) -> i64 {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
+pub fn create(root: i64, on_select: f64) -> i64 {
     unsafe {
-        let tv_cls = AnyClass::get(c"UITableView").unwrap();
-        let tv_alloc: *mut AnyObject = msg_send![tv_cls, alloc];
+        let table: Allocated<UIView> = msg_send![class!(UITableView), alloc];
+        let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(240.0, 320.0));
         // UITableViewStylePlain = 0
-        let frame = objc2_core_foundation::CGRect::new(
-            objc2_core_foundation::CGPoint::new(0.0, 0.0),
-            objc2_core_foundation::CGSize::new(240.0, 320.0),
-        );
-        let tv: *mut AnyObject = msg_send![tv_alloc, initWithFrame: frame, style: 0i64];
-        let _: () = msg_send![tv, setTranslatesAutoresizingMaskIntoConstraints: false];
+        let table: Retained<UIView> = msg_send![table, initWithFrame: frame, style: 0isize];
+        let _: () = msg_send![&*table, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        let view: Retained<UIView> =
-            Retained::retain(tv as *mut UIView).expect("UITableView retain");
-        let handle = super::register_widget(view);
-
-        // Allocate the entry first so the delegate can find its slot.
-        let entry_idx = TREES.with(|t| t.borrow().len());
-        let delegate = PerryTreeDelegate::new(entry_idx);
-        let _: () = msg_send![tv, setDataSource: &*delegate];
-        let _: () = msg_send![tv, setDelegate: &*delegate];
-
-        // Root starts expanded — matches macOS NSOutlineView's
-        // "root visible" semantics (you always see the root).
-        let mut expanded: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        if has_children(root_node) {
-            expanded.insert(root_node);
-        }
-
-        TREES.with(|t| {
-            t.borrow_mut().push(TreeEntry {
-                handle,
-                root_node,
-                on_select,
-                expanded,
-                flat: Vec::new(),
-                selected_node: 0,
-                _delegate: delegate,
-            });
+        let outline = Outline::new(root);
+        let source = PerryTreeSource::alloc().set_ivars(Tree {
+            rows: RefCell::new(outline.rows()),
+            outline: RefCell::new(outline),
+            selected: Cell::new(0),
+            on_select: Callback::new(on_select),
         });
+        let source: Retained<PerryTreeSource> = msg_send![super(source), init];
+        let _: () = msg_send![&*table, setDataSource: &*source];
+        let _: () = msg_send![&*table, setDelegate: &*source];
+        let _: () = msg_send![&*table, reloadData];
 
-        rebuild_flat(entry_idx);
-        reload_table(entry_idx);
-
+        let handle = super::register_widget(table);
+        TREES.with_borrow_mut(|trees| trees.insert(handle, source));
         handle
     }
 }
 
-fn entry_idx_for_handle(handle: i64) -> Option<usize> {
-    TREES.with(|t| t.borrow().iter().position(|e| e.handle == handle))
+fn source(handle: i64) -> Option<Retained<PerryTreeSource>> {
+    TREES.with_borrow(|trees| trees.get(&handle).cloned())
 }
 
-/// Expand every parent node in the tree.
+fn change(handle: i64, change: impl FnOnce(&mut Outline)) {
+    if let (Some(source), Some(table)) = (source(handle), super::get_widget(handle)) {
+        source.change(&table, change);
+    }
+}
+
 pub fn expand_all(handle: i64) {
-    let Some(idx) = entry_idx_for_handle(handle) else {
-        return;
-    };
-    let to_expand = NODES.with(|n| {
-        n.borrow()
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| !node.children.is_empty())
-            .map(|(i, _)| (i + 1) as i64)
-            .collect::<Vec<i64>>()
-    });
-    TREES.with(|t| {
-        if let Some(e) = t.borrow_mut().get_mut(idx) {
-            for id in to_expand {
-                e.expanded.insert(id);
-            }
-        }
-    });
-    rebuild_flat(idx);
-    reload_table(idx);
+    change(handle, Outline::expand_all);
 }
 
-/// Collapse every parent node in the tree. The root stays expanded so
-/// at least the first level remains visible.
 pub fn collapse_all(handle: i64) {
-    let Some(idx) = entry_idx_for_handle(handle) else {
-        return;
-    };
-    let root = TREES.with(|t| t.borrow().get(idx).map(|e| e.root_node).unwrap_or(0));
-    TREES.with(|t| {
-        if let Some(e) = t.borrow_mut().get_mut(idx) {
-            e.expanded.clear();
-            if root != 0 && has_children(root) {
-                e.expanded.insert(root);
-            }
-        }
-    });
-    rebuild_flat(idx);
-    reload_table(idx);
+    change(handle, Outline::collapse_all);
 }
 
-/// Get the id string of the currently-selected tree node, NaN-boxed
-/// STRING. Returns undefined sentinel when nothing is selected.
+/// The id of the last node the user selected, or `undefined` without one.
 pub fn get_selected_id(handle: i64) -> f64 {
-    let Some(idx) = entry_idx_for_handle(handle) else {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    };
-    let node_id = TREES.with(|t| t.borrow().get(idx).map(|e| e.selected_node).unwrap_or(0));
-    if node_id == 0 {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    }
-    let id = NODES.with(|n| {
-        n.borrow()
-            .get((node_id - 1) as usize)
-            .map(|node| node.id.clone())
-    });
-    let Some(id) = id else {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    };
-    unsafe {
-        let bytes = id.as_bytes();
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    let id = source(handle).and_then(|source| tree::id(source.ivars().selected.get()));
+    js::optional_string(id.as_deref())
 }

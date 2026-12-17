@@ -1,5 +1,5 @@
 use jni::JValue;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::jni_bridge;
 use crate::widgets;
@@ -12,6 +12,7 @@ unsafe extern "C" {
 thread_local! {
     static PENDING_CONFIG: RefCell<Option<AppConfig>> = RefCell::new(None);
     static PENDING_BODY: RefCell<Option<i64>> = RefCell::new(None);
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
 struct AppConfig {
@@ -73,9 +74,16 @@ pub fn app_set_body(_app_handle: i64, root_handle: i64) {
         GLOBAL_BODY.store(root_handle, std::sync::atomic::Ordering::Relaxed);
     }
     APP_INITIALIZED.store(true, std::sync::atomic::Ordering::Relaxed);
-    PENDING_BODY.with(|b| {
-        *b.borrow_mut() = Some(root_handle);
-    });
+    crate::toolbar::set_body(None, root_handle);
+}
+
+/// Show a widget as the whole content of the activity, at once if it runs.
+pub(crate) fn show_body(widget: i64) {
+    PENDING_BODY.set(Some(widget));
+    if RUNNING.get() {
+        widgets::leave_parent(widget);
+        attach_root_to_activity();
+    }
 }
 
 /// Called from widgetClearChildren to track which handle is the root.
@@ -150,14 +158,6 @@ fn attach_root_to_activity() {
 
 unsafe extern "C" {
     fn js_set_event_loop_host_driven(v: i32);
-    fn js_callback_timer_tick() -> i32;
-    fn js_interval_timer_tick() -> i32;
-    fn js_promise_run_microtasks() -> i32;
-    fn js_frame_pump_default() -> i32;
-    // perry-runtime's embedder GC stepper: spends up to `budget_us`
-    // advancing an ACTIVE budgeted collection in bounded work units; a
-    // cheap status probe when no cycle is active (out=null is allowed).
-    fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
 }
 
 /// Start the timer pump that drives setInterval/setTimeout/Promise callbacks.
@@ -216,42 +216,9 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
             );
         }
     }
-    unsafe {
-        // One non-blocking turn of the native event loop: fetch / net / http
-        // complete on turnloop NET completions that only a loop turn
-        // collects. CLI programs turn it in `js_wait_for_event`; this pump
-        // owns the UI thread instead, so without this no network I/O ever
-        // finishes and `await fetch(...)` hangs (same fix as iOS / macOS).
-        {
-            unsafe extern "C" {
-                fn js_loop_settle_once();
-            }
-            js_loop_settle_once();
-        }
-        js_stdlib_process_pending();
-        crate::ws::js_ws_process_pending();
-        // Turn this thread's turnloop: fetch / node:http progress only on a turn.
-        {
-            unsafe extern "C" {
-                fn js_loop_turn_nonblocking();
-            }
-            js_loop_turn_nonblocking();
-        }
-        js_callback_timer_tick();
-        js_interval_timer_tick();
-        // Issue #1865: perry/ui `onFrame` display-link callbacks. Real
-        // Choreographer.postFrameCallback wiring is a follow-up; for now
-        // the same 8ms pump drives one-shot frame callbacks.
-        js_frame_pump_default();
-        js_promise_run_microtasks();
-        // #6183 (2026-07-09 GC audit): spend a bounded idle budget on any
-        // active budgeted GC cycle at the pump boundary — the JS stack is
-        // fully unwound here, so this is a precise-root safepoint. A 2 ms
-        // slice per 8 ms tick drains collection debt incrementally instead of
-        // letting an alloc-point collection land unbounded on this (UI)
-        // thread mid-interaction.
-        js_gc_step_us(2_000, std::ptr::null_mut());
-    }
+    unsafe { js_stdlib_process_pending() };
+    crate::ws::js_ws_process_pending();
+    perry_ui::pump::turn(perry_ui::pump::frames);
     // Render each canvas that received draw calls during this tick once —
     // all canvas calls between two pump ticks form one frame.
     crate::widgets::canvas::flush_dirty();
@@ -259,15 +226,6 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
     // PLAYERS thread_local stays consistent with where create_player
     // stored entries. Internally throttled to ~10 Hz.
     crate::media_playback::pump_tick();
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_pump();
-        }
-        unsafe {
-            perry_geisterhand_pump();
-        }
-    }
 }
 
 /// Run the app event loop.
@@ -287,10 +245,7 @@ pub fn app_run(_app_handle: i64) {
     // its Map/Set storage while the app keeps running.
     perry_runtime::event_pump::js_set_event_loop_host_driven(1);
 
-    // Phase 2 v3.3: register cross-platform showToast / setText handlers.
-    // Forwards perry_arkts_show_toast → PerryBridge.showToast (UI-thread
-    // Toast.makeText) and perry_arkts_set_text → TextView.setText via JNI.
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
 
     // main() runs on the UI thread (PerryActivity.startNative), and the 8 ms
     // pump below drives timers / promise jobs from the Looper. Like watchOS,
@@ -301,34 +256,14 @@ pub fn app_run(_app_handle: i64) {
 
     // Attach the root widget to the Activity
     attach_root_to_activity();
+    RUNNING.set(true);
 
     // Start the timer pump for setInterval/setTimeout/Promise callbacks.
     // Timer state is now global (Mutex), so the UI thread pump can see
     // timers registered by the perry-native thread.
     start_timer_pump();
 
-    // Register UI function pointers for geisterhand dispatch
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register_state_set(f: extern "C" fn(i64, f64));
-            fn perry_geisterhand_register_screenshot_capture(
-                f: extern "C" fn(*mut usize) -> *mut u8,
-            );
-            fn perry_geisterhand_register_textfield_set_string(f: extern "C" fn(i64, i64));
-            fn perry_geisterhand_register_apply_style(
-                f: extern "C" fn(i64, u32, f64, f64, f64, f64),
-            );
-        }
-        unsafe {
-            perry_geisterhand_register_state_set(crate::state::perry_ui_state_set);
-            perry_geisterhand_register_screenshot_capture(
-                crate::screenshot::perry_ui_screenshot_capture,
-            );
-            perry_geisterhand_register_textfield_set_string(crate::perry_ui_textfield_set_string);
-            perry_geisterhand_register_apply_style(crate::geisterhand_style::apply_style);
-        }
-    }
+    perry_ui::geisterhand::install(None);
 
     // On Android we must NOT block — the Activity lifecycle IS the event loop.
 }

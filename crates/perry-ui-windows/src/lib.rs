@@ -3,10 +3,8 @@
 pub mod app;
 pub mod audio;
 pub mod audio_playback;
-#[cfg(target_os = "windows")]
 pub mod dpi_compat;
 pub mod drag_drop;
-#[cfg(target_os = "windows")]
 pub mod dwm;
 pub mod frame_persistence;
 // `pub` so the opt-in WinUI backend (`perry-ui-windows-winui`) can chain this
@@ -15,14 +13,12 @@ pub mod frame_persistence;
 // leaving the Win32 tables this crate still owns (menu/tray/toolbar/window/
 // drag_drop/media_playback/pointer/widgets) unscanned.
 pub mod gc;
-#[cfg(target_os = "windows")]
 pub mod keyboard;
 pub mod media_playback;
 pub mod pointer;
 pub mod unsupported;
 
 // Install a vectored exception handler that prints crash info to stderr.
-#[cfg(target_os = "windows")]
 mod crash_handler {
     #[repr(C)]
     struct ExceptionRecord {
@@ -147,25 +143,25 @@ mod crash_handler {
 }
 pub mod clipboard;
 pub mod dialog;
+mod dpapi;
 pub mod file_dialog;
-pub mod folder_dialog;
 pub mod keychain;
 pub mod layout;
+pub mod locale;
 pub mod menu;
+pub mod preferences;
 pub mod sheet;
 pub mod state;
+mod storage;
 pub mod system;
-#[cfg(target_os = "windows")]
 pub mod theme;
 pub mod toolbar;
 pub mod tray;
+mod wide;
 pub mod widgets;
 pub mod window;
 
 pub mod screenshot;
-
-#[cfg(feature = "geisterhand")]
-pub mod geisterhand_style;
 
 // FFI exports — split topically into `ffi/*` sub-modules. Each `#[unsafe(no_mangle)]
 // pub extern "C" fn perry_ui_<...>` symbol is preserved exactly so codegen-

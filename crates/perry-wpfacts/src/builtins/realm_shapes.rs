@@ -54,6 +54,7 @@ impl GlobalIdentity {
 }
 
 pub(crate) struct Shape {
+    pub string_array: bool,
     pub name: &'static str,
     pub properties: Vec<Property>,
     pub native: Option<Coordinates>,
@@ -203,6 +204,10 @@ impl Declarations {
                 }
             }
         }
+        let string_arrays: BTreeSet<_> = holders
+            .values()
+            .flat_map(|props| props.values().filter_map(|p| p.strings))
+            .collect();
         for &identity in &identities {
             holders.entry(identity).or_default();
         }
@@ -220,6 +225,7 @@ impl Declarations {
                     Some(coordinates(owner, key))
                 });
                 Shape {
+                    string_array: string_arrays.contains(name),
                     name,
                     properties: properties.into_values().collect(),
                     native,
@@ -249,6 +255,7 @@ impl Declarations {
             });
             let family = loads::proto_family(ns).map(|(f, w, _)| (f, w));
             shapes.push(Shape {
+                string_array: string_arrays.contains(name),
                 name,
                 properties: properties.into_values().collect(),
                 native: None,

@@ -261,9 +261,8 @@ unsafe fn sort_default_rooted(vals: &RootedArrayElems<'_>, n: usize) {
     for i in 0..n {
         keys.push(sort_key_string(vals.get(i)));
     }
-    let mut order: Vec<u32> = (0..n as u32).collect();
-    order.sort_by(|&a, &b| {
-        crate::string::utf16_cmp_bytes(keys[a as usize].as_bytes(), keys[b as usize].as_bytes())
+    let order = crate::cold_sort::stable_order(n, &mut |a, b| {
+        crate::string::utf16_cmp_bytes(keys[a].as_bytes(), keys[b].as_bytes())
     });
     // No user code below — a plain snapshot Vec is safe for the permutation.
     let snapshot: Vec<f64> = (0..n).map(|i| vals.get(i)).collect();

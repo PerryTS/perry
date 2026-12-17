@@ -1,69 +1,6 @@
-//! Sharing, app groups, scheduled notifications, the location, the image picker, deep links
-//! and the locale.
+//! Haptics, notifications, the location, the image picker and deep links.
 
-use crate::{deeplinks, image_picker, jni_bridge, location, system};
-
-// =============================================================================
-// System API (new)
-// =============================================================================
-
-/// #917 — system share sheet stub on Android. Native impl will use
-/// `Intent.ACTION_SEND` with `Intent.EXTRA_TEXT` + `Intent.EXTRA_TITLE`
-/// wrapped via `Intent.createChooser`, dispatched through JNI. MVP
-/// stub + first-call warning.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_share_text",
-        "Android Intent.ACTION_SEND not yet implemented (#917 follow-up)",
-        Some("#917"),
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_share_url",
-        "Android Intent.ACTION_SEND not yet implemented (#917 follow-up)",
-        Some("#917"),
-    );
-}
-
-// #675 — App Group stubs on Android. The iOS side was wired to
-// `UserDefaults(suiteName:)` under #1178; the Android equivalent is
-// `context.getSharedPreferences("perry_shared", MODE_PRIVATE)` —
-// matching the read path the Glance widget bridge already uses in
-// `perry-codegen-glance/src/emit_glue.rs` (`sharedStorageGet`). The
-// JNI plumbing for the WRITE path needs a Kotlin-side helper on
-// `PerryBridge` plus a JNI call here; tracked as #1178 Android
-// follow-up (separate PR).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_set(_key_ptr: i64, _value_ptr: i64) {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_app_group_set",
-        "Android SharedPreferences write path not yet implemented (#1178 Android follow-up). The Glance widget already reads `perry_shared` SharedPreferences; wiring the write side needs a Kotlin helper on PerryBridge.",
-        Some("#1178"),
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_get(_key_ptr: i64) -> i64 {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_app_group_get",
-        "Android SharedPreferences read path not yet implemented (#1178 Android follow-up).",
-        Some("#1178"),
-    );
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_delete(_key_ptr: i64) {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_app_group_delete",
-        "Android SharedPreferences delete path not yet implemented (#1178 Android follow-up).",
-        Some("#1178"),
-    );
-}
+use crate::{deeplinks, image_picker, location, system};
 
 /// Play a haptic feedback effect (perry/system hapticPlay) —
 /// VibrationEffect.createPredefined on API 29+, vibrate(long) before.
@@ -191,52 +128,7 @@ pub extern "C" fn perry_system_app_on_open_url(callback: f64) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
-    let s = deeplinks::launch_url();
-    let bytes = s.as_bytes();
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    }
-    unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) as i64 }
+    perry_ui::js::raw_string(&deeplinks::launch_url())
 }
 
 // ---- perry/background (issue #538) — WorkManager ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_locale() -> i64 {
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 8);
-        let locale_class = env
-            .find_class(jni::jni_str!("java/util/Locale"))
-            .expect("Locale class");
-        let default_locale = env
-            .call_static_method(
-                locale_class,
-                jni::jni_str!("getDefault"),
-                jni::jni_sig!("()Ljava/util/Locale;"),
-                &[],
-            )
-            .expect("getDefault")
-            .l()
-            .expect("locale obj");
-        let lang = env
-            .call_method(
-                &default_locale,
-                jni::jni_str!("getLanguage"),
-                jni::jni_sig!("()Ljava/lang/String;"),
-                &[],
-            )
-            .expect("getLanguage")
-            .l()
-            .expect("lang string");
-        let jstr: jni::objects::JString =
-            unsafe { jni::objects::JString::from_raw(env, lang.into_raw()) };
-        let s: String = jstr.try_to_string(env).expect("get string").into();
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
-        }
-        let bytes = s.as_bytes();
-        unsafe extern "C" {
-            fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-        }
-        unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) as i64 }
-    })
-}

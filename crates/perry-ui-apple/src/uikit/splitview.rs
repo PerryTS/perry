@@ -175,17 +175,21 @@ pub fn create() -> i64 {
 
 /// The first child of a split view. A background gradient is also a subview, below it.
 fn left_panel(parent: &UIView) -> Option<Retained<UIView>> {
-    use objc2_foundation::NSObjectProtocol;
-    let background = super::gradient_bg_class();
-    parent
-        .subviews()
-        .iter()
-        .find(|view| !view.isKindOfClass(background))
+    use super::gradient::GradientView;
+    let is_child = |view: &Retained<UIView>| view.downcast_ref::<GradientView>().is_none();
+    parent.subviews().iter().find(is_child)
 }
 
 /// Add a child to a split view container. The first child becomes the left panel
 /// (`LEFT_PANEL_WIDTH`), the second becomes the right panel (fills remaining).
-pub fn add_child(parent: &UIView, child: &UIView) {
+pub fn add_child(parent_handle: i64, child_handle: i64) {
+    let (Some(parent), Some(child)) = (
+        super::get_widget(parent_handle),
+        super::get_widget(child_handle),
+    ) else {
+        return;
+    };
+    let (parent, child) = (&*parent, &*child);
     unsafe {
         let left_panel = left_panel(parent);
         let _: () = msg_send![child, setTranslatesAutoresizingMaskIntoConstraints: false];

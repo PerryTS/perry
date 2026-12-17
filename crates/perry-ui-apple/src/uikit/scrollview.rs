@@ -1,66 +1,22 @@
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::action::{event, on_event};
+use crate::callbacks::call_later;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
-use objc2_core_foundation::CGPoint;
+use objc2::runtime::AnyObject;
+use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{UIScrollView, UIView};
+use perry_ui::callback::Callback;
+use perry_ui::geisterhand::{self, Event, Widget};
+use perry_ui::scroll_view;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use super::scroll_mutation_gate::ScrollMutationGate;
 
-/// Drop the callbacks of a scroll view that goes away. UIKit may not report the end of its
+/// End the touch scroll of a scroll view that goes away. UIKit may not report the end of its
 /// scroll, and an open one holds the runtime pump.
 pub(super) fn release(scroll_handle: i64) {
     end_touch_scroll(scroll_handle);
-    REFRESH_CALLBACKS.with_borrow_mut(|c| c.remove(&scroll_handle));
-    SCROLL_END_STATES.with_borrow_mut(|s| s.remove(&scroll_handle));
-}
-
-thread_local! {
-    static REFRESH_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
-pub fn scan_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    REFRESH_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-    SCROLL_END_STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.closure);
-        }
-    });
-}
-
-pub struct PerryRefreshTargetIvars {
-    scroll_handle: i64,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryRefreshTarget"]
-    #[ivars = PerryRefreshTargetIvars]
-    pub struct PerryRefreshTarget;
-
-    impl PerryRefreshTarget {
-        #[unsafe(method(handleRefresh:))]
-        fn handle_refresh(&self, _sender: &AnyObject) {
-            let handle = self.ivars().scroll_handle;
-            if let Some(callback) = REFRESH_CALLBACKS.with_borrow(|c| c.get(&handle).copied()) {
-                call_later("onRefresh", HeldCallback::new(callback), None);
-            }
-        }
-    }
-);
-
-impl PerryRefreshTarget {
-    fn new(scroll_handle: i64) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryRefreshTargetIvars { scroll_handle });
-        unsafe { msg_send![super(this), init] }
-    }
 }
 
 /// Create a UIScrollView. Returns widget handle.
@@ -81,22 +37,18 @@ pub fn create() -> i64 {
         let view: Retained<UIView> = Retained::cast_unchecked(scroll);
         let handle = super::register_widget(view);
         install_scroll_delegate(handle);
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            unsafe {
-                perry_geisterhand_register(handle, 8, 0, 0.0, std::ptr::null());
-            }
-        }
+        geisterhand::register(
+            handle,
+            Widget::ScrollView,
+            Event::Click,
+            0.0,
+            std::ptr::null(),
+        );
         handle
     }
 }
 
-/// Set both x and y scroll offsets. Used by geisterhand for programmatic scrolling.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scroll_set_offset(scroll_handle: i64, x: f64, y: f64) {
+pub fn scroll_to(scroll_handle: i64, x: f64, y: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
             use objc2_core_foundation::CGPoint;
@@ -187,23 +139,12 @@ pub fn set_offset(scroll_handle: i64, x: f64, y: f64) {
 pub fn set_refresh_control(scroll_handle: i64, callback: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
-            let target = PerryRefreshTarget::new(scroll_handle);
-            REFRESH_CALLBACKS.with_borrow_mut(|c| c.insert(scroll_handle, callback));
-
-            let sel = Sel::register(c"handleRefresh:");
-            let rc_cls = objc2::runtime::AnyClass::get(c"UIRefreshControl").unwrap();
-            let rc: Retained<AnyObject> = msg_send![rc_cls, new];
-            let _: () =
-                msg_send![&*rc, addTarget: &*target, action: sel, forControlEvents: 1u64 << 12]; // UIControlEventValueChanged
-            let _: () = msg_send![&*scroll_view, setRefreshControl: &*rc];
-
-            // A control does not retain its targets.
-            objc2::ffi::objc_setAssociatedObject(
-                Retained::as_ptr(&rc) as *mut AnyObject,
-                &REFRESH_TARGET_ASSOCIATION_KEY as *const u8 as *const std::ffi::c_void,
-                Retained::as_ptr(&target) as *mut AnyObject,
-                objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
-            );
+            let refresh: Retained<AnyObject> = msg_send![class!(UIRefreshControl), new];
+            let callback = Callback::new(callback);
+            on_event(&refresh, event::VALUE_CHANGED, move |_| {
+                call_later(callback.clone(), None);
+            });
+            let _: () = msg_send![&*scroll_view, setRefreshControl: &*refresh];
         }
     }
 }
@@ -230,19 +171,9 @@ pub fn end_refreshing(scroll_handle: i64) {
 // resumes for deceleration. Keep the JS/UI pump paused through the complete
 // touch interaction and two subsequent pump turns so UIKit can commit the
 // final scroll/layout transaction before another widget mutation.
-struct ScrollEndState {
-    closure: f64,
-    threshold_px: f64,
-    armed: bool,
-}
-
 thread_local! {
-    static SCROLL_END_STATES: RefCell<HashMap<i64, ScrollEndState>> = RefCell::new(HashMap::new());
     static SCROLL_MUTATION_GATE: RefCell<ScrollMutationGate> = RefCell::new(ScrollMutationGate::default());
 }
-
-static SCROLL_DELEGATE_ASSOCIATION_KEY: u8 = 0;
-static REFRESH_TARGET_ASSOCIATION_KEY: u8 = 0;
 
 fn begin_touch_scroll(handle: i64) {
     if handle != 0 {
@@ -292,36 +223,16 @@ define_class!(
 
         #[unsafe(method(scrollViewDidScroll:))]
         fn scroll_view_did_scroll(&self, scroll: &AnyObject) {
-            let handle = self.ivars().handle.get();
-            if handle == 0 { return; }
-            unsafe {
-                let offset: CGPoint = msg_send![scroll, contentOffset];
-                let size: objc2_core_foundation::CGSize = msg_send![scroll, contentSize];
-                let frame: objc2_core_foundation::CGRect = msg_send![scroll, bounds];
-                let visible_bottom = offset.y + frame.size.height;
-                let (closure, threshold_px) = SCROLL_END_STATES.with(|s| {
-                    s.borrow().get(&handle)
-                        .map(|st| (st.closure, st.threshold_px))
-                        .unwrap_or((0.0, 0.0))
-                });
-                if closure == 0.0 { return; }
-                let in_zone = visible_bottom >= size.height - threshold_px;
-                let should_fire = SCROLL_END_STATES.with(|s| {
-                    let mut states = s.borrow_mut();
-                    let Some(state) = states.get_mut(&handle) else { return false };
-                    if in_zone && state.armed {
-                        state.armed = false;
-                        true
-                    } else if !in_zone && !state.armed {
-                        state.armed = true;
-                        false
-                    } else {
-                        false
-                    }
-                });
-                if should_fire {
-                    call_later("onScrollEnd", HeldCallback::new(closure), None);
-                }
+            let (offset, size, bounds): (CGPoint, CGSize, CGRect) = unsafe {
+                (
+                    msg_send![scroll, contentOffset],
+                    msg_send![scroll, contentSize],
+                    msg_send![scroll, bounds],
+                )
+            };
+            let below = size.height - offset.y - bounds.size.height;
+            if let Some(callback) = scroll_view::scrolled(self.ivars().handle.get(), below) {
+                call_later(callback, None);
             }
         }
     }
@@ -344,34 +255,12 @@ fn install_scroll_delegate(scroll_handle: i64) {
         let delegate = PerryScrollEndDelegate::new();
         delegate.ivars().handle.set(scroll_handle);
         let _: () = msg_send![&*scroll_view, setDelegate: &*delegate];
-        // UIScrollView.delegate is weak. Associate the delegate with its view
-        // so it lives exactly as long as the scroll view instead of leaking a
-        // delegate for every created ScrollView.
-        objc2::ffi::objc_setAssociatedObject(
-            Retained::as_ptr(&scroll_view) as *mut AnyObject,
-            &SCROLL_DELEGATE_ASSOCIATION_KEY as *const u8 as *const std::ffi::c_void,
-            Retained::as_ptr(&delegate) as *mut AnyObject,
-            objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
-        );
+        crate::widgets::keep_alive(&scroll_view, &delegate);
     }
 }
 
 pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: f64) {
-    if super::get_widget(scroll_handle).is_none() {
-        return;
+    if super::get_widget(scroll_handle).is_some() {
+        scroll_view::on_end(scroll_handle, callback, threshold_px);
     }
-    SCROLL_END_STATES.with(|s| {
-        s.borrow_mut().insert(
-            scroll_handle,
-            ScrollEndState {
-                closure: callback,
-                threshold_px: if threshold_px > 0.0 {
-                    threshold_px
-                } else {
-                    200.0
-                },
-                armed: true,
-            },
-        );
-    });
 }

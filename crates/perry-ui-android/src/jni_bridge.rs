@@ -242,6 +242,41 @@ pub unsafe fn pop_local_frame<'local>(
     Ok(unsafe { JObject::from_raw(env, promoted) })
 }
 
+/// Run `work` in a local frame of its own. A pending exception aborts the next JNI call, so none
+/// remains after it.
+pub fn in_frame<R>(
+    capacity: i32,
+    work: impl FnOnce(&mut Env) -> jni::errors::Result<R>,
+) -> Option<R> {
+    with_env(|env| {
+        let framed = push_local_frame(env, capacity).is_ok();
+        let result = if framed { work(env).ok() } else { None };
+        if env.exception_check() {
+            env.exception_describe();
+            env.exception_clear();
+        }
+        if framed {
+            unsafe {
+                let _ = pop_local_frame(env, &JObject::null());
+            }
+        }
+        result
+    })
+}
+
+/// Call a method for its effect: `call!(env, object, "name", "(signature)", arguments...)`.
+macro_rules! call {
+    ($env:expr, $object:expr, $name:literal, $signature:literal $(, $argument:expr)*) => {
+        $env.call_method(
+            $object,
+            jni::jni_str!($name),
+            jni::jni_sig!($signature),
+            &[$($argument),*],
+        )?
+    };
+}
+pub(crate) use call;
+
 /// `extern "C"` accessor used by external `perry.nativeLibrary`
 /// crates that need to make JNI calls back into the host app
 /// (`@perryts/google-auth`, future Android bindings). Returns

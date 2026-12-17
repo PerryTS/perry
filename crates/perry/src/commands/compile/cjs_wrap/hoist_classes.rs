@@ -524,6 +524,12 @@ pub fn extract_top_level_class_decls_with_exports(
         .map(|c| {
             class_body_references_any(c.body_text, &iife_locals)
                 || class_body_references_any(c.extends_head, &iife_locals)
+                // A hoisted subclass would read its parent before any
+                // reassignment in the wrapper, even one preceding the class.
+                || c.extends_parent.as_deref().is_some_and(|parent| {
+                    cand_names.contains(parent)
+                        && super::extract_requires::identifier_is_reassigned(source, parent)
+                })
         })
         .collect();
     loop {

@@ -35,15 +35,19 @@ menuAddItem(context, "Copy", () => console.log("context copy"))
 widgetSetContextMenu(target, context)
 
 const tools = toolbarCreate()
-toolbarAddItem(tools, "Run", "play", () => console.log("tool run"))
+toolbarAddItem(tools, "play", "Run", () => console.log("tool run"))
+toolbarAddItem(tools, "play", "Twice", () => console.log("tool twice"))
 
 const win = Window("Tools", 300, 200)
 win.setBody(Text("window body"))
 win.onFocusLost(() => console.log("focus lost"))
 const inner = toolbarCreate()
-toolbarAddItem(inner, "Inner", "", () => console.log("tool inner"))
+toolbarAddItem(inner, "inner", "Inner", () => console.log("tool inner"))
+const replaced = toolbarCreate()
+toolbarAddItem(replaced, "replaced", "Replaced", () => console.log("tool replaced"))
+toolbarAttach(replaced, win)
 toolbarAttach(inner, win)
-toolbarAttach(tools, 0 as any)
+toolbarAttach(tools, 0)
 
 let sheet: any
 const sheetBody = VStack(8, [Text("sheet body"), Button("dismiss", () => sheetDismiss(sheet))])

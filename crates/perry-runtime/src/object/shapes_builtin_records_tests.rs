@@ -62,3 +62,62 @@ fn a_wrong_builtin_row_trips_verify() {
     let table = fresh_table_from(&BUILTIN_RECORDS);
     assert_eq!(table.builtin_records_differ(&BUILTIN_RECORDS), None);
 }
+
+/// R-KEYED-BUILTINS: a family record the band buckets under its keyed facts
+/// passes the verify comparison; the sabotage twin (the band left it in its
+/// keyless bucket, or keyed it with a wrong summary) trips it.
+#[test]
+fn a_band_keyed_family_record_is_verified_and_a_wrong_key_trips() {
+    use perry_abi::builtin_records::{builtin_keyed_facts, family_keys_summary};
+    let table = fresh_table_from(&BUILTIN_RECORDS);
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    // SAFETY: the table exists; collection is suppressed.
+    let keys = unsafe { crate::object::static_shapes::function_family_keys(false) }
+        .expect("the family key list");
+    // Family index 1 lists no `prototype`.
+    let row = &BUILTIN_RECORDS[1];
+    assert_ne!(row.keys, perry_abi::builtin_records::BUILTIN_KEYS_FAMILY_CTOR);
+    let word = LayoutWord(row.word);
+    let keyed = row.summary | family_keys_summary(false);
+    let facts = builtin_keyed_facts(row, keys.node(), keys.arr() as u64, keys.count(), keyed);
+    let rebucket = |from: u64, to: u64| {
+        let mut inner = table.inner.borrow_mut();
+        inner.facts_remove(from, word);
+        inner.facts_append_fresh(to, word);
+    };
+    // As the band buckets it.
+    rebucket(row.facts, facts);
+    assert_eq!(
+        keyed_family_differs(&table.inner.borrow(), row, keys, keyed),
+        None
+    );
+    // Sabotage: a wrong keyed summary.
+    let what = keyed_family_differs(&table.inner.borrow(), row, keys, keyed ^ 0x01)
+        .expect("a wrong keyed summary trips verify");
+    assert!(what.contains("keyed summary"), "{what}");
+    // Sabotage: the band left the record in its keyless bucket.
+    rebucket(facts, row.facts);
+    let what = keyed_family_differs(&table.inner.borrow(), row, keys, keyed)
+        .expect("a keyless bucket trips verify");
+    assert!(what.contains("keyed bucket"), "{what}");
+}
+
+/// R-KEYED-BUILTINS: the keyed summary the driver folds for a family list is
+/// the one the runtime's `keys_summary` reads from the list.
+#[test]
+fn family_keys_summary_is_the_list_summary() {
+    let _table = fresh_table_from(&BUILTIN_RECORDS);
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    for ctor in [false, true] {
+        // SAFETY: the table exists; collection is suppressed.
+        let keys = unsafe { crate::object::static_shapes::function_family_keys(ctor) }
+            .expect("the family key list");
+        // SAFETY: a published canonical list.
+        let summary = unsafe { crate::object::key_attrs::keys_summary(keys.arr(), keys.count()) };
+        assert_eq!(
+            summary,
+            perry_abi::builtin_records::family_keys_summary(ctor),
+            "constructing {ctor}"
+        );
+    }
+}

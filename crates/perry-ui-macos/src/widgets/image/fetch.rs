@@ -5,6 +5,7 @@ use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
+use perry_ui_apple::queue::{later_on_main, Carried};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -26,9 +27,7 @@ impl Pool {
             std::thread::spawn(move || loop {
                 let job = rx.lock().unwrap().recv();
                 match job {
-                    Ok(job) => {
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-                    }
+                    Ok(job) => job(),
                     Err(_) => break,
                 }
             });
@@ -41,34 +40,6 @@ impl Pool {
     }
 }
 
-struct SendBox<T>(T);
-// The wrapped Objective-C objects are only touched by one thread at a time.
-unsafe impl<T> Send for SendBox<T> {}
-
-unsafe extern "C" {
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
-fn run_on_main(f: impl FnOnce() + Send + 'static) {
-    unsafe extern "C" fn trampoline(ctx: *mut std::ffi::c_void) {
-        let f = unsafe { Box::from_raw(ctx as *mut Job) };
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    }
-    let job: Box<Job> = Box::new(Box::new(f));
-    unsafe {
-        dispatch_async_f(
-            &_dispatch_main_q as *const _,
-            Box::into_raw(job) as *mut std::ffi::c_void,
-            trampoline,
-        );
-    }
-}
-
 /// Fetch and decode `url` on a pool worker (30 s timeout), then call `apply`
 /// on the main thread with the decoded `NSImage`. Failures call nothing.
 pub(in crate::widgets) fn load(url: String, apply: impl FnOnce(*mut AnyObject) + Send + 'static) {
@@ -77,24 +48,24 @@ pub(in crate::widgets) fn load(url: String, apply: impl FnOnce(*mut AnyObject) +
         let Some((data, rep)) = autoreleasepool(|_| unsafe { fetch_decode(&url) }) else {
             return;
         };
-        let (data, rep) = (SendBox(data), rep.map(SendBox));
-        run_on_main(move || unsafe {
-            let (data, rep) = (data, rep);
+        let fetched = unsafe { Carried::new((data, rep)) };
+        later_on_main(move || unsafe {
+            let (data, rep) = fetched.open();
             let Some(img_cls) = AnyClass::get(c"NSImage") else {
                 return;
             };
             let img: *mut AnyObject = msg_send![img_cls, alloc];
             let img: *mut AnyObject = match &rep {
                 Some(rep) => {
-                    let size: objc2_core_foundation::CGSize = msg_send![&*rep.0, size];
+                    let size: objc2_core_foundation::CGSize = msg_send![&**rep, size];
                     let img: *mut AnyObject = msg_send![img, initWithSize: size];
                     if !img.is_null() {
-                        let _: () = msg_send![img, addRepresentation: &*rep.0];
+                        let _: () = msg_send![img, addRepresentation: &**rep];
                     }
                     img
                 }
                 // Vector and multi-rep data (PDF, EPS, SVG, ICNS) has no single bitmap rep; NSImage decodes it here.
-                None => msg_send![img, initWithData: &*data.0],
+                None => msg_send![img, initWithData: &*data],
             };
             if img.is_null() {
                 return;

@@ -1,0 +1,1 @@
+`showToast`: macOS, iOS, Linux and Windows share one queue. Toasts of a program that still starts are no longer lost on macOS and iOS, and macOS shows them while another application is active or without a window.

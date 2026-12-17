@@ -11,7 +11,9 @@ impl Model {
             Cons::OwnProp { key, idx } => format!("ownprop {n} {key:?} {idx}"),
             Cons::DeleteIdx { idx, .. } => format!("deleteidx {n} {idx}"),
             Cons::Meta { op, .. } => format!("meta {n} {op:?}"),
-            Cons::Load { key, dst, .. } => format!("load {n} {} {dst}", self.key_name(*key)),
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
+                format!("load {n} {} {dst}", self.key_name(*key))
+            }
             Cons::ProtoKey { key, dst } => {
                 format!("protokey {n} {} {dst}", self.key_name(Key::Named(*key)))
             }
@@ -94,6 +96,8 @@ impl Model {
             } => format!("sameobject {left} {right} {dst} {same_binding} {primitives}"),
             Cons::GreaterThan { left, right, dst } => format!("greaterthan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
+            Cons::PrimEqual { lit, ne, dst } => format!("primequal {n} {lit} {ne} {dst}"),
+            Cons::TypeofValue { dst } => format!("typeofvalue {n} {dst}"),
             Cons::ProxyArmTarget {
                 owner,
                 index,

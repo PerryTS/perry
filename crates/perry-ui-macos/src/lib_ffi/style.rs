@@ -4,31 +4,6 @@ use crate::*;
 // Weather App Extensions
 // =============================================================================
 
-/// Set a recurring timer on the UI event loop.
-/// Calls js_stdlib_process_pending() before each callback invocation.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_timer(_app_handle: i64, interval_ms: f64, callback: f64) {
-    app::set_timer(interval_ms, callback);
-}
-
-/// Set drop shadow on any widget via its CALayer (issue #185 Phase B).
-/// (r,g,b,a) is shadow color; alpha lands in `shadowOpacity`. `blur` is
-/// `shadowRadius`; `(offset_x, offset_y)` is `shadowOffset` (positive y =
-/// downward, matching HTML `box-shadow`).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_shadow(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-    blur: f64,
-    offset_x: f64,
-    offset_y: f64,
-) {
-    widgets::set_shadow(handle, r, g, b, a, blur, offset_x, offset_y);
-}
-
 /// Set light/dark RGBA variants, resolved using the widget's macOS appearance.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_dynamic_background_color(

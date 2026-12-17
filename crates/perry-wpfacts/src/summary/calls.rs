@@ -165,6 +165,8 @@ impl Model {
                     disc,
                     cs.args.len() as u32,
                     cs.spread.len() as u32,
+                    cs.arg_list,
+                    self.chain_root.contains_key(&by),
                     undef,
                     target,
                 );
@@ -187,6 +189,8 @@ impl Model {
             disc,
             cs.args.len() as u32,
             cs.spread.len() as u32,
+            cs.arg_list,
+            self.chain_root.contains_key(&by),
             undef,
             crate::model::NO_NODE,
         );
@@ -218,6 +222,7 @@ impl Model {
                 self.solver_call_raw(
                     by,
                     CallSite {
+                        arg_list: cs.arg_list,
                         ordered_spreads: Vec::new(),
                         first_arg_fixed: cs.first_arg_fixed,
                         spread_pos: None,
@@ -251,6 +256,7 @@ impl Model {
     /// and throw node into the caller's.
     fn chain_join(&mut self, c: CallId, tg: NodeId, target: NodeId, cs: &CallSite) {
         let sc = self.calls[c as usize].clone();
+        debug_assert_eq!(sc.arg_list, cs.arg_list);
         if let crate::model::ThisArg::Node(th) = sc.this {
             match cs.this {
                 crate::model::ThisArg::Node(n) => self.edge(n, th),
@@ -529,6 +535,10 @@ impl Model {
             key.2,
             cs.args.len() as u32,
             cs.spread.len() as u32,
+            cs.arg_list,
+            // A made root can reach the same maker with and without a
+            // chain. The latter does not get R-UNSTATED at bind time.
+            self.chain_root.contains_key(&by),
         );
         if let Some(&(m, tgt)) = self.solver_keyed.get(&k) {
             let mc = self.calls[m as usize].clone();
@@ -615,6 +625,7 @@ impl Model {
             }
             self.add_tok(joined, list);
         }
+        cs.arg_list = crate::model::ArgList::Projected;
         cs.spread = vec![joined];
         cs.ordered_spreads.clear();
         cs.spread_pos = None;

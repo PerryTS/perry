@@ -12,6 +12,13 @@ impl<'a> Gen<'a> {
             return tt;
         }
         let tt = self.new_lit_tmpl(mi, keys);
+        if self
+            .exports_keys
+            .get(mi as usize)
+            .is_some_and(|x| x.literals.contains(&at))
+        {
+            self.m.exports_tmpls.insert(tt.0);
+        }
         self.lit_births.insert(at, tt);
         tt
     }

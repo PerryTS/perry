@@ -458,6 +458,7 @@ fn token_receiver_remains_an_explicit_call_input() {
         let callee = m.node_l("callee");
         let ret = m.funcs[0].ret;
         m.calls.push(crate::model::CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,

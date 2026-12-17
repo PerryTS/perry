@@ -2,55 +2,26 @@
 //! while the app runs. The application delegate of each backend feeds them in.
 
 use std::cell::RefCell;
-use std::ffi::{c_void, CStr};
+use std::ffi::CStr;
 
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
-use perry_ffi::TransientRootScope;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 
 use super::request_authorization;
-use crate::ffi::{
-    js_nanbox_get_pointer, js_promise_run_microtasks, js_run_stdlib_pump, js_string,
-    js_string_from_bytes,
-};
 
 #[cfg(target_os = "macos")]
 const APPLICATION_CLASS: &CStr = c"NSApplication";
 #[cfg(target_os = "ios")]
 const APPLICATION_CLASS: &CStr = c"UIApplication";
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg0: f64) -> f64;
-    fn js_json_parse(text: *const c_void) -> u64;
-}
+unsafe extern "C" {}
 
 thread_local! {
-    static ON_REMOTE_TOKEN_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
-    static ON_REMOTE_RECEIVE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
-}
-
-pub(super) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for slot in [&ON_REMOTE_TOKEN_CALLBACK, &ON_REMOTE_RECEIVE_CALLBACK] {
-        slot.with(|slot| {
-            if let Some(callback) = slot.borrow_mut().as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-}
-
-/// Call `callback` with the value `make_arg` allocates, if there is one.
-unsafe fn call_with(callback: f64, make_arg: impl FnOnce() -> Option<f64>) {
-    let scope = TransientRootScope::enter();
-    let callback = scope.root_nanbox(callback);
-    let Some(arg) = make_arg() else {
-        return;
-    };
-    let ptr = js_nanbox_get_pointer(callback.get()) as *const u8;
-    if !ptr.is_null() {
-        js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, arg);
-    }
+    static ON_REMOTE_TOKEN_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    static ON_REMOTE_RECEIVE_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
 }
 
 /// Store the token callback and ask the application object to negotiate an APNs
@@ -60,7 +31,7 @@ unsafe fn call_with(callback: f64, make_arg: impl FnOnce() -> Option<f64>) {
 /// fires (logged to stderr).
 pub fn register_remote(callback: f64) {
     request_authorization();
-    ON_REMOTE_TOKEN_CALLBACK.with(|c| *c.borrow_mut() = Some(callback));
+    ON_REMOTE_TOKEN_CALLBACK.with(|c| *c.borrow_mut() = Some(Callback::new(callback)));
     unsafe {
         let Some(app_cls) = AnyClass::get(APPLICATION_CLASS) else {
             return;
@@ -77,7 +48,7 @@ pub fn register_remote(callback: f64) {
 /// `application:didReceiveRemoteNotification:` with the payload converted
 /// from NSDictionary → JSON → Perry object.
 pub fn on_receive(callback: f64) {
-    ON_REMOTE_RECEIVE_CALLBACK.with(|c| *c.borrow_mut() = Some(callback));
+    ON_REMOTE_RECEIVE_CALLBACK.with(|c| *c.borrow_mut() = Some(Callback::new(callback)));
 }
 
 /// Hex-format an APNs device token and invoke the stored closure.
@@ -98,13 +69,10 @@ pub unsafe fn dispatch_device_token(device_token: *mut AnyObject) {
         hex.push_str(&format!("{:02X}", b));
     }
 
-    js_run_stdlib_pump();
-    js_promise_run_microtasks();
-
-    let Some(callback) = ON_REMOTE_TOKEN_CALLBACK.with(|c| *c.borrow()) else {
-        return;
-    };
-    call_with(callback, || Some(js_string(&hex)));
+    js::pump();
+    if let Some(callback) = ON_REMOTE_TOKEN_CALLBACK.with_borrow(|callback| callback.clone()) {
+        callback.call(|| js::string(&hex));
+    }
 }
 
 /// Log an APNs registration failure.
@@ -142,16 +110,17 @@ pub unsafe fn payload_to_js(user_info: *mut AnyObject) -> Option<f64> {
     if bytes.is_null() || length == 0 {
         return None;
     }
-    let text = js_string_from_bytes(bytes, length as u32);
-    Some(f64::from_bits(js_json_parse(text)))
+    let text = std::str::from_utf8(std::slice::from_raw_parts(bytes, length)).ok()?;
+    Some(js::json(text))
 }
 
 /// Call the `notificationOnReceive` callback with a payload.
 pub unsafe fn dispatch_remote_payload(user_info: *mut AnyObject) {
-    js_run_stdlib_pump();
-    js_promise_run_microtasks();
-    let Some(callback) = ON_REMOTE_RECEIVE_CALLBACK.with(|c| *c.borrow()) else {
+    js::pump();
+    let Some(callback) = ON_REMOTE_RECEIVE_CALLBACK.with_borrow(|callback| callback.clone()) else {
         return;
     };
-    call_with(callback, || payload_to_js(user_info));
+    if let Some(payload) = payload_to_js(user_info) {
+        callback.call(|| payload);
+    }
 }

@@ -1198,7 +1198,6 @@ impl WasmModuleEmitter {
             }
             Expr::NumberCoerce(e)
             | Expr::IsNaN(e)
-            | Expr::IsUndefinedOrBareNan(e)
             | Expr::IsFinite(e)
             | Expr::NumberIsNaN(e)
             | Expr::NumberIsFinite(e)
@@ -1245,32 +1244,6 @@ impl WasmModuleEmitter {
                 self.collect_strings_in_expr(callee);
                 for a in args {
                     self.collect_strings_in_expr(a);
-                }
-            }
-            Expr::FetchWithOptions {
-                url,
-                method,
-                body,
-                headers,
-                headers_dynamic,
-                signal,
-                redirect,
-            } => {
-                self.collect_strings_in_expr(url);
-                self.collect_strings_in_expr(method);
-                self.collect_strings_in_expr(body);
-                for (key, val) in headers {
-                    self.intern_string(key);
-                    self.collect_strings_in_expr(val);
-                }
-                if let Some(hd) = headers_dynamic {
-                    self.collect_strings_in_expr(hd);
-                }
-                if let Some(s) = signal {
-                    self.collect_strings_in_expr(s);
-                }
-                if let Some(r) = redirect {
-                    self.collect_strings_in_expr(r);
                 }
             }
             Expr::FetchGetWithAuth { url, auth_header } => {

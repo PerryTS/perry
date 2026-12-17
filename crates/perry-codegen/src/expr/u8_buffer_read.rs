@@ -625,6 +625,7 @@ mod byte_loop_proof_tests {
         assert!(!byte_view_param_is_used(&[init_only], 1));
         // The HIR specializes `bytes[i]` to Uint8ArrayGet before codegen.
         let native_read = Stmt::Expr(Expr::Uint8ArrayGet {
+            element_offset: 0,
             array: Box::new(Expr::LocalGet(1)),
             index: Box::new(Expr::Integer(0)),
         });

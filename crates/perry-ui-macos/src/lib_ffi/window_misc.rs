@@ -1,4 +1,3 @@
-use crate::ffi::js_string_from_bytes;
 use crate::*;
 
 /// Create a LazyVStack with row count and render closure. Returns handle.
@@ -18,23 +17,6 @@ pub extern "C" fn perry_ui_lazyvstack_update(handle: i64, count: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
     widgets::lazyvstack::set_row_height(handle, height);
-}
-
-// =============================================================================
-// SplitView — NSSplitView with a draggable vertical divider.
-// The dispatch table calls `SplitView()` with no arguments and
-// `splitViewAddChild(parent, child)` with two, so `_left_width` / `_index`
-// carry whatever is left in those registers and are ignored.
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create() -> i64 {
-    widgets::splitview::create()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64) {
-    widgets::splitview::add_child(parent, child);
 }
 
 // =============================================================================
@@ -65,29 +47,15 @@ pub extern "C" fn perry_get_orientation() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_on_layout_change(_callback: f64) {}
 
-/// perry_get_device_idiom() → "mac" — the device form-factor string for
-/// macOS per the perry/system contract ("phone" / "pad" / "mac" / "tv" /
-/// "watch" / "vision" / "desktop"). Returns a raw `*mut StringHeader`
-/// (i64); the dispatch row is `ReturnKind::Str`, so codegen NaN-boxes it
-/// with STRING_TAG. Not a screen-detection stub: this used to return the
-/// numeric phone code (0.0) here, which both violated the string contract
-/// and misreported a Mac as a phone.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_get_device_idiom() -> i64 {
-    unsafe { js_string_from_bytes(b"mac".as_ptr(), 3) as i64 }
-}
-
 // --- Issue #553: ScrollView + LazyVStack onScrollEnd, LazyVStack pull-to-refresh ---
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(handle: i64, callback: f64) {
-    widgets::lazyvstack::set_refresh_control(handle, callback);
+pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {
+    // AppKit has no pull to refresh.
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
-    widgets::lazyvstack::end_refreshing(handle);
-}
+pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
@@ -104,7 +72,3 @@ pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
 // preview-layer plumbing isn't wired through perry-ui-macos yet — these
 // no-ops let cross-platform user code link cleanly today and can be
 // replaced incrementally.
-
-/// `showToast` compiles to the runtime's `perry_arkts_show_toast`, not to this.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}

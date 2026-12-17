@@ -9,29 +9,15 @@ use objc2::msg_send;
 use objc2::runtime::{AnyObject, Sel};
 use objc2_core_foundation::CGRect;
 use objc2_ui_kit::UIEdgeInsets;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 unsafe extern "C" {
-    fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
-    fn js_object_set_field_by_name(
-        obj: *mut c_void,
-        key: *const perry_runtime::string::StringHeader,
-        value: f64,
-    );
-    fn js_string_from_bytes(data: *const u8, len: u32) -> *mut perry_runtime::string::StringHeader;
     fn js_nanbox_pointer(ptr: i64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
 }
-
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
 fn zero_insets() -> UIEdgeInsets {
     UIEdgeInsets {
@@ -64,16 +50,8 @@ struct LayoutSnapshot {
 }
 
 thread_local! {
-    static LISTENERS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
+    static LISTENERS: RefCell<HashMap<i64, Callback>> = RefCell::new(HashMap::new());
     static LAST_SNAPSHOT: RefCell<Option<LayoutSnapshot>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn scan_adaptive_layout_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    LISTENERS.with(|listeners| {
-        for listener in listeners.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(listener);
-        }
-    });
 }
 
 static NEXT_LISTENER_ID: AtomicI64 = AtomicI64::new(1);
@@ -229,15 +207,6 @@ fn current_snapshot() -> Option<LayoutSnapshot> {
     }
 }
 
-unsafe fn string_value(value: &str) -> f64 {
-    let ptr = js_string_from_bytes(value.as_ptr(), value.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
-
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value { TAG_TRUE } else { TAG_FALSE })
-}
-
 unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     let record_roots = perry_ffi::TransientRootScope::enter();
     let object = perry_ffi::runtime_layouts::RECORD_U613::rooted_record(&record_roots);
@@ -259,27 +228,31 @@ unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     );
     object.set(
         4,
-        perry_ffi::JsValue::from_bits((string_value(snapshot.horizontal_size_class)).to_bits()),
+        perry_ffi::JsValue::from_bits(
+            (perry_ui::js::string(snapshot.horizontal_size_class)).to_bits(),
+        ),
     );
     object.set(
         5,
-        perry_ffi::JsValue::from_bits((string_value(snapshot.vertical_size_class)).to_bits()),
+        perry_ffi::JsValue::from_bits(
+            (perry_ui::js::string(snapshot.vertical_size_class)).to_bits(),
+        ),
     );
     object.set(
         6,
-        perry_ffi::JsValue::from_bits((string_value(snapshot.orientation)).to_bits()),
+        perry_ffi::JsValue::from_bits((perry_ui::js::string(snapshot.orientation)).to_bits()),
     );
     object.set(
         7,
-        perry_ffi::JsValue::from_bits((string_value(snapshot.window_mode)).to_bits()),
+        perry_ffi::JsValue::from_bits((perry_ui::js::string(snapshot.window_mode)).to_bits()),
     );
     object.set(
         8,
-        perry_ffi::JsValue::from_bits((bool_value(snapshot.is_multitasking)).to_bits()),
+        perry_ffi::JsValue::from_bits((perry_ui::js::boolean(snapshot.is_multitasking)).to_bits()),
     );
     object.set(
         9,
-        perry_ffi::JsValue::from_bits((bool_value(snapshot.is_four_by_three)).to_bits()),
+        perry_ffi::JsValue::from_bits((perry_ui::js::boolean(snapshot.is_four_by_three)).to_bits()),
     );
     object.set(
         10,
@@ -299,12 +272,14 @@ unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     );
     object.set(
         14,
-        perry_ffi::JsValue::from_bits((bool_value(snapshot.is_interactively_resizing)).to_bits()),
+        perry_ffi::JsValue::from_bits(
+            (perry_ui::js::boolean(snapshot.is_interactively_resizing)).to_bits(),
+        ),
     );
     object.set(
         15,
         perry_ffi::JsValue::from_bits(
-            (bool_value(snapshot.is_interface_orientation_locked)).to_bits(),
+            (perry_ui::js::boolean(snapshot.is_interface_orientation_locked)).to_bits(),
         ),
     );
     object.set(
@@ -326,22 +301,10 @@ unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     (object.get() as *mut perry_ffi::ObjectHeader) as i64
 }
 
-unsafe fn invoke_listener(callback: f64, snapshot: &LayoutSnapshot) {
-    let closure = js_nanbox_get_pointer(callback) as *const u8;
-    if closure.is_null() {
-        return;
-    }
-    let object = snapshot_object(snapshot);
-    if object == 0 {
-        return;
-    }
-    js_run_stdlib_pump();
-    js_closure_call1(
-        closure,
-        perry_ffi::JsThis::UNDEFINED,
-        js_nanbox_pointer(object),
-    );
-    js_promise_run_microtasks();
+fn invoke_listener(callback: &Callback, snapshot: &LayoutSnapshot) {
+    perry_ui::js::pump();
+    callback.call(|| unsafe { js_nanbox_pointer(snapshot_object(snapshot)) });
+    unsafe { js_promise_run_microtasks() };
 }
 
 /// Called after UIKit lays out the root controller and after scene creation.
@@ -362,10 +325,10 @@ pub(crate) fn notify_if_changed() {
     if !changed {
         return;
     }
-    let callbacks =
-        LISTENERS.with(|listeners| listeners.borrow().values().copied().collect::<Vec<_>>());
-    for callback in callbacks {
-        unsafe { invoke_listener(callback, &snapshot) };
+    let callbacks: Vec<Callback> =
+        LISTENERS.with_borrow(|listeners| listeners.values().cloned().collect());
+    for callback in &callbacks {
+        invoke_listener(callback, &snapshot);
     }
 }
 
@@ -395,12 +358,13 @@ pub extern "C" fn perry_ios_get_layout_environment() -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_on_layout_change(callback: f64) -> i64 {
+    let callback = Callback::new(callback);
     let id = NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed);
     LISTENERS.with(|listeners| {
-        listeners.borrow_mut().insert(id, callback);
+        listeners.borrow_mut().insert(id, callback.clone());
     });
     if let Some(snapshot) = current_snapshot() {
-        unsafe { invoke_listener(callback, &snapshot) };
+        invoke_listener(&callback, &snapshot);
     }
     id
 }

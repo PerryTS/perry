@@ -62,6 +62,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: true,
         im: false,
         at_rest: false,
+        noptr: true,
     }),
     Rep::Arr(ArrRep {
         elem: ElemRep::F64,
@@ -70,6 +71,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: true,
         im: false,
         at_rest: false,
+        noptr: true,
     }),
     Rep::Arr(ArrRep {
         elem: ElemRep::Boxed,
@@ -78,6 +80,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: false,
     }),
     Rep::Arr(ArrRep {
         elem: ElemRep::I32,
@@ -86,6 +89,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: true,
     }),
 ];
 
@@ -127,6 +131,7 @@ fn two_arrays_join_to_what_both_have() {
             fixed: false,
             im: false,
             at_rest: false,
+            noptr: true,
         })
     );
     let j = Rep::join(SAMPLES[3], SAMPLES[4]);
@@ -139,6 +144,7 @@ fn two_arrays_join_to_what_both_have() {
             fixed: true,
             im: false,
             at_rest: false,
+            noptr: true,
         })
     );
 }

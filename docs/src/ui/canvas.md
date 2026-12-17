@@ -2,15 +2,9 @@
 
 The `Canvas` widget provides a 2D drawing surface for custom graphics.
 
-> **Availability**: the `Canvas` handle and method-dispatch surface compile and
-> link on every backend, which was the scope closed by
-> [#190](https://github.com/PerryTS/perry/issues/190). Full stateful 2D
-> rasterization is currently supported by the web backend only. Native
-> backends have canvas creation plus lower-level path/gradient/image
-> infrastructure, but the HTML-style state setters and drawing calls used in
-> the examples below are still classified `Unsupported` in
-> `crates/perry-ui-test` and are stubbed or incomplete. The snippets are
-> compile-link verified by the doc-tests harness against
+> **Availability**: every backend but watchOS draws the whole API; see
+> [Platform Notes](#platform-notes). The snippets are compile-link verified by
+> the doc-tests harness against
 > [`docs/examples/ui/canvas/snippets.ts`](https://github.com/PerryTS/perry/blob/main/docs/examples/ui/canvas/snippets.ts);
 > that proves API routing, not visible native pixels. See that file for the
 > full standalone program.
@@ -76,7 +70,7 @@ unchanged afterwards.
 | Platform | Implementation | Status |
 |----------|---------------|--------|
 | Web | HTML5 Canvas | Wired |
-| Web (`--target web`) | HTML5 Canvas; round path caps and joins as on macOS and Linux; `loadImage` suspends until the image decodes | Wired |
+| Web (`--target web`) | HTML5 Canvas; round path caps and joins as on every native backend; `loadImage` suspends until the image decodes | Wired |
 | WASM | HTML5 Canvas via JS bridge | Wired |
 | macOS | Core Graphics (CGContext) | Wired |
 | iOS, tvOS, visionOS | Core Graphics (CGContext) | Wired |
@@ -89,7 +83,8 @@ The stateful API (`setFillColor`, `setStrokeColor`, `setLineWidth`,
 `fillRect`, `strokeRect`, `beginPath`, `moveTo`, `lineTo`, `arc`, `closePath`,
 `fill` and `stroke`) follows HTML canvas: fill and stroke start black with a
 line width of 1, `arc` takes radians and runs clockwise, and `fill` uses the
-nonzero rule. watchOS ignores the whole API. Windows draws opaque, because GDI
+nonzero rule. `drawImage` without a size draws one unit for each pixel of the
+image. watchOS ignores the whole API. Windows draws opaque, because GDI
 has no alpha; Windows flattens arcs to short line segments.
 `setFont` and `fillText` draw text natively on
 macOS, iOS, tvOS, visionOS, Android, Linux and Windows, in the current fill

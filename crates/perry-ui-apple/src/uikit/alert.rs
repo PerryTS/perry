@@ -1,138 +1,21 @@
-//! Issue #708 — `alertWithButtons` modal dialog for iOS via UIAlertController.
+//! Alerts.
 
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
+use crate::queue::{later_on_main, Carried};
+use crate::uikit::window::topmost_view_controller;
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
+use perry_ui::callback::Callback;
 
-unsafe extern "C" {
-    fn js_array_get_length(arr: i64) -> i64;
-    fn js_array_get_element(arr: i64, index: i64) -> f64;
-    fn js_get_string_pointer_unified(val: f64) -> i64;
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
+/// UIKit shows it in a later turn of the main queue, from whatever thread the program runs on.
+pub fn alert(title: &str, message: &str, buttons: &[String], callback: f64) {
+    let (title, message, buttons) = (title.to_string(), message.to_string(), buttons.to_vec());
+    let callback = unsafe { Carried::new(Callback::new(callback)) };
+    later_on_main(move || unsafe { present_alert(&title, &message, &buttons, &callback.open()) });
 }
 
-use perry_ffi::copy_string_from_raw as str_from_header;
-
-/// Locate the topmost view controller for presenting modals. Walks up from
-/// the keyWindow's rootViewController past any already-presented modals so
-/// we can stack alerts.
-pub unsafe fn topmost_view_controller() -> *mut AnyObject {
-    let app_cls = match AnyClass::get(c"UIApplication") {
-        Some(c) => c,
-        None => return std::ptr::null_mut(),
-    };
-    let app: *mut AnyObject = msg_send![app_cls, sharedApplication];
-    if app.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    // Scene-based lookup (iOS 13+).
-    let mut root_vc: *mut AnyObject = std::ptr::null_mut();
-    let scenes: *mut AnyObject = msg_send![app, connectedScenes];
-    if !scenes.is_null() {
-        let enumerator: *mut AnyObject = msg_send![scenes, objectEnumerator];
-        if !enumerator.is_null() {
-            loop {
-                let scene: *mut AnyObject = msg_send![enumerator, nextObject];
-                if scene.is_null() {
-                    break;
-                }
-                if let Some(ws_cls) = AnyClass::get(c"UIWindowScene") {
-                    let is_ws: bool = msg_send![scene, isKindOfClass: ws_cls];
-                    if !is_ws {
-                        continue;
-                    }
-                }
-                let windows: *mut AnyObject = msg_send![scene, windows];
-                if windows.is_null() {
-                    continue;
-                }
-                let count: i64 = msg_send![windows, count];
-                for i in 0..count {
-                    let w: *mut AnyObject = msg_send![windows, objectAtIndex: i as u64];
-                    if w.is_null() {
-                        continue;
-                    }
-                    let is_key: bool = msg_send![w, isKeyWindow];
-                    if is_key {
-                        root_vc = msg_send![w, rootViewController];
-                        break;
-                    }
-                }
-                if !root_vc.is_null() {
-                    break;
-                }
-            }
-        }
-    }
-
-    if root_vc.is_null() {
-        // Deprecated fallback for very old contexts.
-        let key_window: *mut AnyObject = msg_send![app, keyWindow];
-        if !key_window.is_null() {
-            root_vc = msg_send![key_window, rootViewController];
-        }
-    }
-
-    while !root_vc.is_null() {
-        let presented: *mut AnyObject = msg_send![root_vc, presentedViewController];
-        if presented.is_null() {
-            break;
-        }
-        root_vc = presented;
-    }
-    root_vc
-}
-
-/// Show a UIAlertController (.alert style) with the given buttons.
-/// `arr_ptr` is the raw (already-unboxed) pointer to a JS array of strings.
-/// `callback` is a NaN-boxed closure receiving the 0-based button index.
-pub fn show(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback: f64) {
-    let title = unsafe { str_from_header(title_ptr) }.to_string();
-    let message = unsafe { str_from_header(message_ptr) }.to_string();
-
-    // Collect labels up-front so the dispatch closure owns them.
-    let mut labels: Vec<String> = Vec::new();
-    if arr_ptr != 0 {
-        let len = unsafe { js_array_get_length(arr_ptr) };
-        for i in 0..len {
-            let elem = unsafe { js_array_get_element(arr_ptr, i) };
-            let str_ptr = unsafe { js_get_string_pointer_unified(elem) } as *const u8;
-            labels.push(unsafe { str_from_header(str_ptr) }.to_string());
-        }
-    }
-    if labels.is_empty() {
-        labels.push("OK".to_string());
-    }
-
-    // Dispatch presentation onto the main queue. The runtime call site
-    // may not already be on the main thread, and UIAlertController must
-    // be created + presented from the main thread.
-    let pkg = Box::new((title, message, labels, HeldCallback::new(callback)));
-    unsafe {
-        dispatch_async_f(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            Box::into_raw(pkg) as *mut std::ffi::c_void,
-            present_alert_trampoline,
-        );
-    }
-}
-
-unsafe extern "C" fn present_alert_trampoline(ctx: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let pkg = Box::from_raw(ctx as *mut (String, String, Vec<String>, HeldCallback));
-        let (title, message, labels, callback) = *pkg;
-        present_alert(&title, &message, &labels, &callback);
-    });
-}
-
-unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback: &HeldCallback) {
+unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback: &Callback) {
     let alert_cls = match AnyClass::get(c"UIAlertController") {
         Some(c) => c,
         None => return,
@@ -181,7 +64,7 @@ unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback:
         };
         let callback = callback.clone();
         let handler = block2::RcBlock::new(move |_action: *mut AnyObject| {
-            call_later("alert onButton", callback.clone(), Some(index as f64));
+            call_later(callback.clone(), Some(index as f64));
         });
         let action: *mut AnyObject = msg_send![
             action_cls,
@@ -194,19 +77,13 @@ unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback:
         }
     }
 
-    let host_vc = topmost_view_controller();
-    if host_vc.is_null() {
+    let Some(host_vc) = topmost_view_controller() else {
         return;
-    }
+    };
     // UIAlertController is autoreleased (Apple convention: factory methods
     // other than alloc/new/copy/mutableCopy return +0). presentViewController
     // synchronously retains the controller for its presented-VC tracking, so
     // we don't need to retain it ourselves.
     let nil: *mut AnyObject = std::ptr::null_mut();
-    let _: () = msg_send![host_vc, presentViewController: alert, animated: true, completion: nil];
-}
-
-/// Simple OK-only alert. Mirrors macOS `alert(title, message)`.
-pub fn show_simple(title_ptr: *const u8, message_ptr: *const u8) {
-    show(title_ptr, message_ptr, 0, 0.0);
+    let _: () = msg_send![&*host_vc, presentViewController: alert, animated: true, completion: nil];
 }

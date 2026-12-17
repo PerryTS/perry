@@ -12,19 +12,12 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, Encode, Encoding, RefEncode};
 use objc2_core_foundation::CGRect;
 use objc2_ui_kit::UIView;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use crate::uikit as widgets;
-
-unsafe extern "C" {
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    static _dispatch_main_q: c_void;
-}
 
 // Core Video / Core Media C API
 type CVPixelBufferRef = *mut c_void;
@@ -57,16 +50,8 @@ thread_local! {
     static CAMERA_VIEW: RefCell<Option<Retained<UIView>>> = RefCell::new(None);
     static DELEGATE_INSTANCE: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
     static DELEGATE_REGISTERED: RefCell<bool> = RefCell::new(false);
-    static TAP_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
+    static TAP_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
     static TAP_TARGET: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-}
-
-pub(crate) fn scan_camera_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TAP_CALLBACK.with(|slot| {
-        if let Some(callback) = slot.borrow_mut().as_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
 }
 
 // =============================================================================
@@ -228,20 +213,12 @@ fn register_tap_handler_class() -> *const c_void {
                         0.5
                     };
 
-                    // Dispatch callback on main queue
-                    TAP_CALLBACK.with(|cb| {
-                        if let Some(closure_f64) = *cb.borrow() {
-                            js_run_stdlib_pump();
-                            js_promise_run_microtasks();
-                            let closure_ptr = js_nanbox_get_pointer(closure_f64);
-                            js_closure_call2(
-                                closure_ptr as *const u8,
-                                perry_ffi::JsThis::UNDEFINED,
-                                norm_x,
-                                norm_y,
-                            );
-                        }
-                    });
+                    // The program can set another callback here, so it is read after.
+                    perry_ui::js::pump();
+                    let callback = TAP_CALLBACK.with_borrow(|callback| callback.clone());
+                    if let Some(callback) = callback {
+                        callback.call_with(|| [norm_x, norm_y]);
+                    }
                 }
             }
 
@@ -404,21 +381,11 @@ pub fn start(_handle: i64) {
             }
         });
 
-        // Start session on a background thread to avoid blocking UI
-        let session_ptr = Retained::as_ptr(&session) as usize;
-        let start_block = block2::RcBlock::new(move || {
-            let session = session_ptr as *mut AnyObject;
-            let _: () = msg_send![session, startRunning];
+        // Starting blocks its thread until the camera runs.
+        let starting = crate::queue::Carried::new(session.clone());
+        crate::queue::in_background(move || {
+            let _: () = msg_send![&*starting.open(), startRunning];
         });
-
-        unsafe extern "C" {
-            fn dispatch_async(queue: *mut c_void, block: *const c_void);
-        }
-        unsafe extern "C" {
-            fn dispatch_get_global_queue(identifier: i64, flags: u64) -> *mut c_void;
-        }
-        let global_queue = dispatch_get_global_queue(0, 0); // QOS_CLASS_DEFAULT
-        dispatch_async(global_queue, &*start_block as *const _ as *const c_void);
 
         // Store session, preview layer, and delegate
         CAPTURE_SESSION.with(|s| {
@@ -623,7 +590,7 @@ pub fn sample_color(x: f64, y: f64) -> f64 {
 /// Set a tap handler that receives normalized (x, y) coordinates.
 pub fn set_on_tap(handle: i64, callback: f64) {
     TAP_CALLBACK.with(|cb| {
-        *cb.borrow_mut() = Some(callback);
+        *cb.borrow_mut() = Some(Callback::new(callback));
     });
 
     if let Some(view) = widgets::get_widget(handle) {

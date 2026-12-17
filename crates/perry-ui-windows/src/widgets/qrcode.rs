@@ -13,30 +13,21 @@
 //! textarea / chart manage their per-handle metadata. The QR matrix
 //! is regenerated on `set_data` and the control is invalidated.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::COLORREF;
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect, PAINTSTRUCT,
 };
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 /// Per-handle QR code matrix. Stored as `Vec<bool>` row-major + side
 /// length so the paint subclass can recompute pixel rects from the
@@ -55,7 +46,6 @@ thread_local! {
         RefCell::new(std::collections::HashSet::new());
 }
 
-#[cfg(target_os = "windows")]
 const QR_SUBCLASS_ID: usize = 0x71_72_63_64; // 'q','r','c','d'
 
 fn generate_matrix(text: &str) -> Option<QrMatrix> {
@@ -77,46 +67,37 @@ pub fn create(data_ptr: *const u8, size: f64) -> i64 {
     let display = if size > 0.0 { size as i32 } else { 200 };
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        let class_name = to_wide("STATIC");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
-                0,
-                0,
-                display,
-                display,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let class_name = to_wide("STATIC");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
+            0,
+            0,
+            display,
+            display,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle = register_widget(hwnd, WidgetKind::Image, control_id);
-            if !data.is_empty() {
-                if let Some(matrix) = generate_matrix(&data) {
-                    QR_MATRIX.with(|m| {
-                        m.borrow_mut().insert(handle, matrix);
-                    });
-                }
+        let handle = register_widget(hwnd, WidgetKind::Image, control_id);
+        if !data.is_empty() {
+            if let Some(matrix) = generate_matrix(&data) {
+                QR_MATRIX.with(|m| {
+                    m.borrow_mut().insert(handle, matrix);
+                });
             }
-            ensure_subclass(hwnd);
-            let _ = InvalidateRect(Some(hwnd), None, true);
-            handle
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (data, display);
-        register_widget(0, WidgetKind::Image, control_id)
+        ensure_subclass(hwnd);
+        let _ = InvalidateRect(Some(hwnd), None, true);
+        handle
     }
 }
 
@@ -124,34 +105,25 @@ pub fn create(data_ptr: *const u8, size: f64) -> i64 {
 pub fn set_data(handle: i64, data_ptr: *const u8) {
     let data = unsafe { str_from_header(data_ptr) };
 
-    #[cfg(target_os = "windows")]
-    {
-        let matrix = generate_matrix(&data);
-        QR_MATRIX.with(|m| {
-            let mut map = m.borrow_mut();
-            match matrix {
-                Some(matrix) => {
-                    map.insert(handle, matrix);
-                }
-                None => {
-                    map.remove(&handle);
-                }
+    let matrix = generate_matrix(&data);
+    QR_MATRIX.with(|m| {
+        let mut map = m.borrow_mut();
+        match matrix {
+            Some(matrix) => {
+                map.insert(handle, matrix);
             }
-        });
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, true);
+            None => {
+                map.remove(&handle);
             }
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, data);
+    });
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
     }
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_subclass(hwnd: HWND) {
     use windows::Win32::UI::Shell::SetWindowSubclass;
     let key = hwnd.0 as isize;
@@ -171,7 +143,6 @@ fn ensure_subclass(hwnd: HWND) {
 /// control's current client area. We pre-fill an 8-module quiet zone
 /// (matches the QR spec; otherwise scanners reject the code on dense
 /// backgrounds).
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn qrcode_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -206,7 +177,6 @@ unsafe extern "system" fn qrcode_subclass_proc(
     DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn paint_matrix(hdc: windows::Win32::Graphics::Gdi::HDC, rect: &RECT, matrix: &QrMatrix) {
     let cw = (rect.right - rect.left) as i32;
     let ch = (rect.bottom - rect.top) as i32;

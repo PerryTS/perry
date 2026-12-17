@@ -1,10 +1,10 @@
 //! Replays a frame into a CoreGraphics context whose origin is the top left corner.
 
-use super::command::{Area, DrawCommand};
 use super::{image, text};
 use crate::widgets::graphics::{color_space, set_fill_color, set_stroke_color};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use perry_ui::canvas_font::CanvasFont;
+use perry_ui::canvas::path::{clockwise_sweep, Point};
+use perry_ui::canvas::{Area, DrawCommand, DrawState};
 use std::ffi::c_void;
 
 unsafe extern "C" {
@@ -48,35 +48,24 @@ unsafe extern "C" {
     fn CGGradientRelease(gradient: *mut c_void);
 }
 
-impl From<Area> for CGRect {
-    fn from(area: Area) -> Self {
-        CGRect::new(CGPoint::new(area.x, area.y), CGSize::new(area.w, area.h))
-    }
+pub(super) fn rect(area: Area) -> CGRect {
+    CGRect::new(CGPoint::new(area.x, area.y), CGSize::new(area.w, area.h))
 }
 
 /// # Safety
 /// `ctx` must be the current graphics context.
 pub(super) unsafe fn draw(ctx: *mut c_void, commands: &[DrawCommand], size: CGSize) {
-    const BLACK: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
-    let (mut stroke, mut fill, mut line_width) = (BLACK, BLACK, 1.0);
-    let mut font = CanvasFont::default();
-    let mut path: Vec<&DrawCommand> = Vec::new();
-
+    let mut state = DrawState::default();
     for command in commands {
-        // Each command starts from the same context; what outlives one is in the locals above.
+        if state.apply(command) {
+            continue;
+        }
+        // Each command starts from the same context; what outlives one is in `state`.
         CGContextSaveGState(ctx);
         match command {
-            DrawCommand::BeginPath => path.clear(),
-            DrawCommand::MoveTo(..)
-            | DrawCommand::LineTo(..)
-            | DrawCommand::Arc { .. }
-            | DrawCommand::ClosePath => path.push(command),
-            DrawCommand::SetStrokeColor(color) => stroke = *color,
-            DrawCommand::SetFillColor(color) => fill = *color,
-            DrawCommand::SetLineWidth(width) => line_width = *width,
-            DrawCommand::SetFont(new) => font = new.clone(),
             DrawCommand::Stroke { color, line_width } => {
-                if add_points(ctx, &path).is_some() {
+                if let Some(line) = state.line() {
+                    add_line(ctx, &line);
                     set_pen(ctx, *color, *line_width);
                     CGContextStrokePath(ctx);
                 }
@@ -86,10 +75,8 @@ pub(super) unsafe fn draw(ctx: *mut c_void, commands: &[DrawCommand], size: CGSi
                 to,
                 horizontal,
             } => {
-                if let Some((first, last)) = add_points(ctx, &path) {
-                    CGContextAddLineToPoint(ctx, last.0, size.height);
-                    CGContextAddLineToPoint(ctx, first.0, size.height);
-                    CGContextClosePath(ctx);
+                if let Some(outline) = state.area_above(size.height) {
+                    add_line(ctx, &outline);
                     CGContextClip(ctx);
                     let end = if *horizontal {
                         CGPoint::new(size.width, 0.0)
@@ -107,33 +94,41 @@ pub(super) unsafe fn draw(ctx: *mut c_void, commands: &[DrawCommand], size: CGSi
                 }
             }
             DrawCommand::StrokePath => {
-                set_pen(ctx, stroke, line_width);
-                add_path(ctx, &path);
+                set_pen(ctx, state.stroke, state.line_width);
+                add_path(ctx, &state.path);
                 CGContextStrokePath(ctx);
             }
             DrawCommand::FillPath => {
-                set_fill_color(ctx, fill);
-                add_path(ctx, &path);
+                set_fill_color(ctx, state.fill);
+                add_path(ctx, &state.path);
                 CGContextFillPath(ctx);
             }
             DrawCommand::FillRect(area) => {
-                set_fill_color(ctx, fill);
-                CGContextFillRect(ctx, (*area).into());
+                set_fill_color(ctx, state.fill);
+                CGContextFillRect(ctx, rect(*area));
             }
             DrawCommand::StrokeRect(area) => {
-                set_stroke_color(ctx, stroke);
-                CGContextSetLineWidth(ctx, line_width);
-                CGContextStrokeRect(ctx, (*area).into());
+                set_stroke_color(ctx, state.stroke);
+                CGContextSetLineWidth(ctx, state.line_width);
+                CGContextStrokeRect(ctx, rect(*area));
             }
-            DrawCommand::ClearRect(area) => CGContextClearRect(ctx, (*area).into()),
-            DrawCommand::FillText { text, x, y } => {
-                text::draw(text, &font, fill, CGPoint::new(*x, *y))
+            DrawCommand::ClearRect(area) => CGContextClearRect(ctx, rect(*area)),
+            DrawCommand::FillText {
+                text,
+                x,
+                y,
+                centered,
+            } => {
+                let origin = CGPoint::new(*x, *y);
+                text::draw(text, &state.font, state.fill, origin, *centered)
             }
             DrawCommand::DrawImage {
                 image,
                 source,
                 target,
             } => image::draw(ctx, *image, *source, *target),
+            // The view starts every frame blank, and `state` took the rest.
+            _ => {}
         }
         CGContextRestoreGState(ctx);
     }
@@ -165,7 +160,10 @@ unsafe fn add_path(ctx: *mut c_void, path: &[&DrawCommand]) {
                 r,
                 start,
                 end,
-            } => CGContextAddArc(ctx, x, y, r, start, clockwise_end(start, end), 0),
+            } => {
+                let (start, sweep) = clockwise_sweep(start, end);
+                CGContextAddArc(ctx, x, y, r, start, start + sweep, 0);
+            }
             DrawCommand::ClosePath if has_point => CGContextClosePath(ctx),
             _ => continue,
         }
@@ -173,80 +171,14 @@ unsafe fn add_path(ctx: *mut c_void, path: &[&DrawCommand]) {
     }
 }
 
-type Point = (f64, f64);
-
-/// Makes one line through every point of `path` the current path and returns its ends, or
-/// `None` when there is no line to draw.
-unsafe fn add_points(ctx: *mut c_void, path: &[&DrawCommand]) -> Option<(Point, Point)> {
-    let points = points(path);
-    let [first, rest @ .., last] = points.as_slice() else {
-        return None;
-    };
+/// Makes one line through `points` the current path.
+unsafe fn add_line(ctx: *mut c_void, points: &[Point]) {
     CGContextBeginPath(ctx);
-    CGContextMoveToPoint(ctx, first.0, first.1);
-    for (x, y) in rest.iter().chain([last]) {
-        CGContextAddLineToPoint(ctx, *x, *y);
-    }
-    Some((*first, *last))
-}
-
-fn points(path: &[&DrawCommand]) -> Vec<Point> {
-    let mut points = Vec::new();
-    for command in path {
-        match **command {
-            DrawCommand::MoveTo(x, y) | DrawCommand::LineTo(x, y) => points.push((x, y)),
-            DrawCommand::Arc {
-                x,
-                y,
-                r,
-                start,
-                end,
-            } => points.extend(arc_chords(x, y, r, start, end)),
-            _ => {}
+    for (i, &(x, y)) in points.iter().enumerate() {
+        if i == 0 {
+            CGContextMoveToPoint(ctx, x, y);
+        } else {
+            CGContextAddLineToPoint(ctx, x, y);
         }
-    }
-    points
-}
-
-/// The end angle HTML canvas `arc` reaches from `start` going clockwise: a span of 2π or
-/// more is the whole circle, any other span is taken modulo 2π.
-fn clockwise_end(start: f64, end: f64) -> f64 {
-    let tau = std::f64::consts::TAU;
-    if end - start >= tau {
-        start + tau
-    } else {
-        start + (end - start).rem_euclid(tau)
-    }
-}
-
-/// The points of an HTML canvas `arc`, as chords of about two units, at least 8 per full turn.
-fn arc_chords(x: f64, y: f64, r: f64, start: f64, end: f64) -> impl Iterator<Item = Point> {
-    let sweep = clockwise_end(start, end) - start;
-    let min_steps = (8.0 * sweep / std::f64::consts::TAU).ceil().max(1.0) as usize;
-    let steps = ((sweep * r / 2.0).ceil() as usize).clamp(min_steps, 4096);
-    (0..=steps).map(move |i| {
-        let angle = start + sweep * i as f64 / steps as f64;
-        (x + r * angle.cos(), y + r * angle.sin())
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn arc_chords_run_clockwise_from_start_to_end() {
-        let points: Vec<_> =
-            arc_chords(50.0, 50.0, 10.0, 0.0, std::f64::consts::FRAC_PI_2).collect();
-        let close = |(x, y): Point, (ex, ey): Point| (x - ex).abs() < 1e-9 && (y - ey).abs() < 1e-9;
-        assert!(close(points[0], (60.0, 50.0)), "{:?}", points[0]);
-        assert!(
-            close(*points.last().unwrap(), (50.0, 60.0)),
-            "ends a quarter turn clockwise on screen (y down)"
-        );
-        assert!(points.len() >= 9, "a quarter circle is several chords");
-        assert!(points
-            .iter()
-            .all(|&(x, y)| ((x - 50.0).hypot(y - 50.0) - 10.0).abs() < 1e-9));
     }
 }

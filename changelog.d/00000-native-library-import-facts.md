@@ -1,0 +1,1 @@
+Model a call of an imported native-library function (`export declare function` in the package entry) as foreign code in the wpfacts solver: its result is unknown, the callbacks it is handed run and what it is handed may be written (was: no result and no callback, a false fact).

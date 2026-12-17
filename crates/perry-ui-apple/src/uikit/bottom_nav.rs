@@ -1,229 +1,114 @@
-//! Issue #553 — `BottomNavigation` on iOS using UITabBar.
-//!
-//! Distinct from the existing `tabbar.rs` (legacy, simpler API) — this
-//! widget exposes the BottomNavigation surface from the issue: items
-//! described as `{icon, label, badge?}` with a reactive selectedIndex
-//! and an onSelect callback. Both can coexist.
+//! `BottomNavigation` on UIKit: a UITabBar. `tabbar` is one whose icons come from
+//! the labels.
 
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
+use crate::widgets::{graphics, keep_alive};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
-use objc2_ui_kit::UIView;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
+use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
+use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSString};
+use objc2_ui_kit::{UITabBar, UITabBarItem, UIView};
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-struct BottomNavState {
-    items: Vec<*mut AnyObject>,
-    on_select: f64,
-}
-
-thread_local! {
-    static STATES: RefCell<HashMap<i64, BottomNavState>> = RefCell::new(HashMap::new());
-    static DELEGATE_TO_HANDLE: RefCell<HashMap<usize, i64>> = RefCell::new(HashMap::new());
-}
-
-pub fn scan_bottom_nav_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_select);
-        }
-    });
-}
-
-pub struct PerryBottomNavDelegateIvars {
-    key: std::cell::Cell<usize>,
-}
+use perry_ui::callback::Callback;
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "PerryBottomNavDelegate"]
-    #[ivars = PerryBottomNavDelegateIvars]
-    pub struct PerryBottomNavDelegate;
+    #[name = "PerryTabBarDelegate"]
+    #[ivars = Callback]
+    struct PerryTabBarDelegate;
 
-    impl PerryBottomNavDelegate {
+    impl PerryTabBarDelegate {
         #[unsafe(method(tabBar:didSelectItem:))]
-        fn tab_bar_did_select_item(&self, _tab_bar: &AnyObject, item: &AnyObject) {
-            let tag: i64 = unsafe { msg_send![item, tag] };
-            let key = self.ivars().key.get();
-            let handle = DELEGATE_TO_HANDLE.with(|m| m.borrow().get(&key).copied().unwrap_or(0));
-            if handle == 0 { return; }
-            let on_select = STATES.with(|s| {
-                s.borrow().get(&handle).map(|st| st.on_select).unwrap_or(0.0)
-            });
-            if on_select != 0.0 {
-                call_later("bottom navigation onSelect", HeldCallback::new(on_select), Some(tag as f64));
-            }
+        fn did_select_item(&self, _bar: &AnyObject, item: &UITabBarItem) {
+            let callback = self.ivars().clone();
+            call_later(callback, Some(item.tag() as f64));
         }
     }
 );
 
-impl PerryBottomNavDelegate {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryBottomNavDelegateIvars {
-            key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-/// Create a BottomNavigation bar (UITabBar). Items added via `add_item`.
+/// Create a UITabBar. Items are added with `add_item`.
 pub fn create(on_select: f64) -> i64 {
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
-        let cls = objc2::runtime::AnyClass::get(c"UITabBar").unwrap();
-        let bar: *mut AnyObject = msg_send![cls, alloc];
-        let bar: *mut AnyObject = msg_send![bar, init];
-
-        let delegate = PerryBottomNavDelegate::new();
-        let key = Retained::as_ptr(&delegate) as usize;
-        delegate.ivars().key.set(key);
-        let _: () = msg_send![bar, setDelegate: &*delegate];
-        std::mem::forget(delegate);
-
-        let view: Retained<UIView> = Retained::retain(bar as *mut UIView).unwrap();
-        let handle = super::register_widget(view);
-
-        DELEGATE_TO_HANDLE.with(|m| {
-            m.borrow_mut().insert(key, handle);
-        });
-        STATES.with(|s| {
-            s.borrow_mut().insert(
-                handle,
-                BottomNavState {
-                    items: Vec::new(),
-                    on_select,
-                },
-            );
-        });
-        handle
+        let delegate = PerryTabBarDelegate::alloc().set_ivars(Callback::new(on_select));
+        let delegate: Retained<PerryTabBarDelegate> = msg_send![super(delegate), init];
+        let bar: Retained<UIView> = msg_send![class!(UITabBar), new];
+        let _: () = msg_send![&*bar, setDelegate: &*delegate];
+        keep_alive(&bar, &delegate);
+        super::register_widget(bar)
     }
+}
+
+/// The bar of a handle and its items, in order.
+fn items(handle: i64) -> Option<(Retained<UITabBar>, Vec<Retained<UITabBarItem>>)> {
+    let bar = super::get_widget(handle)?.downcast::<UITabBar>().ok()?;
+    let items = bar.items().map_or_else(Vec::new, |items| items.to_vec());
+    Some((bar, items))
+}
+
+fn item(handle: i64, index: i64) -> Option<(Retained<UITabBar>, Retained<UITabBarItem>)> {
+    let (bar, items) = items(handle)?;
+    let item = items.into_iter().nth(usize::try_from(index).ok()?)?;
+    Some((bar, item))
 }
 
 /// Add an item with an SF Symbol icon and a label.
 pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
     let icon = unsafe { str_from_header(icon_ptr) };
     let label = unsafe { str_from_header(label_ptr) };
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
+    add(handle, &icon, &label);
+}
 
-    let tab_index = STATES.with(|s| {
-        s.borrow()
-            .get(&handle)
-            .map(|st| st.items.len() as i64)
-            .unwrap_or(0)
-    });
-
-    unsafe {
-        let img_cls = objc2::runtime::AnyClass::get(c"UIImage").unwrap();
-        let ns_icon = NSString::from_str(&icon);
-        let image: *mut AnyObject = msg_send![img_cls, systemImageNamed: &*ns_icon];
-
-        let item_cls = objc2::runtime::AnyClass::get(c"UITabBarItem").unwrap();
-        let item: *mut AnyObject = msg_send![item_cls, alloc];
-        let ns_title = NSString::from_str(&label);
-        let item: *mut AnyObject = msg_send![
-            item,
-            initWithTitle: &*ns_title,
-            image: image,
-            tag: tab_index
-        ];
-
-        STATES.with(|s| {
-            if let Some(state) = s.borrow_mut().get_mut(&handle) {
-                state.items.push(item);
-                if let Some(bar) = super::get_widget(handle) {
-                    let arr_cls = objc2::runtime::AnyClass::get(c"NSMutableArray").unwrap();
-                    let arr: *mut AnyObject =
-                        msg_send![arr_cls, arrayWithCapacity: state.items.len()];
-                    for &it in &state.items {
-                        let _: () = msg_send![arr, addObject: it];
-                    }
-                    let _: () = msg_send![&*bar, setItems: arr, animated: false];
-                }
-            }
-        });
+pub(super) fn add(handle: i64, icon: &str, label: &str) {
+    let Some((bar, mut items)) = items(handle) else {
+        return;
+    };
+    let icon = NSString::from_str(icon);
+    let label = NSString::from_str(label);
+    let item = unsafe {
+        let image: Option<Retained<AnyObject>> =
+            msg_send![class!(UIImage), systemImageNamed: &*icon];
+        msg_send![
+            msg_send![class!(UITabBarItem), alloc],
+            initWithTitle: &*label,
+            image: image.as_deref(),
+            tag: items.len() as isize
+        ]
+    };
+    items.push(item);
+    bar.setItems_animated(Some(&NSArray::from_retained_slice(&items)), false);
+    // The first one, as on the other platforms.
+    if let [only] = &items[..] {
+        bar.setSelectedItem(Some(only));
     }
 }
 
 /// Set or clear the badge string on an item. Empty string clears.
 pub fn set_badge(handle: i64, index: i64, badge_ptr: *const u8) {
     let badge = unsafe { str_from_header(badge_ptr) };
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    STATES.with(|s| {
-        let state_ref = s.borrow();
-        let Some(state) = state_ref.get(&handle) else {
-            return;
-        };
-        let Some(&item) = state.items.get(index as usize) else {
-            return;
-        };
-        unsafe {
-            let badge_value: *const AnyObject = if badge.is_empty() {
-                std::ptr::null()
-            } else {
-                let ns_badge = NSString::from_str(&badge);
-                Retained::into_raw(ns_badge) as *const AnyObject
-            };
-            let _: () = msg_send![item, setBadgeValue: badge_value];
-        }
-    });
-}
-
-/// Issue #706 — override the active tab's icon/label tint.
-/// Maps to UITabBar.tintColor (RGBA 0.0-1.0).
-pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    let Some(bar) = super::get_widget(handle) else {
-        return;
-    };
-    unsafe {
-        let color: Retained<AnyObject> = msg_send![
-            objc2::runtime::AnyClass::get(c"UIColor").unwrap(),
-            colorWithRed: r as objc2_core_foundation::CGFloat,
-            green: g as objc2_core_foundation::CGFloat,
-            blue: b as objc2_core_foundation::CGFloat,
-            alpha: a as objc2_core_foundation::CGFloat
-        ];
-        let _: () = msg_send![&*bar, setTintColor: &*color];
+    if let Some((_, item)) = item(handle, index) {
+        let badge = (!badge.is_empty()).then(|| NSString::from_str(&badge));
+        item.setBadgeValue(badge.as_deref());
     }
 }
 
-/// Issue #706 — override the unselected items' tint.
-/// Maps to UITabBar.unselectedItemTintColor (RGBA 0.0-1.0).
+pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+    if let Some(bar) = super::get_widget(handle) {
+        let color = graphics::color([r, g, b, a]);
+        let _: () = unsafe { msg_send![&*bar, setTintColor: &*color] };
+    }
+}
+
 pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    let Some(bar) = super::get_widget(handle) else {
-        return;
-    };
-    unsafe {
-        let color: Retained<AnyObject> = msg_send![
-            objc2::runtime::AnyClass::get(c"UIColor").unwrap(),
-            colorWithRed: r as objc2_core_foundation::CGFloat,
-            green: g as objc2_core_foundation::CGFloat,
-            blue: b as objc2_core_foundation::CGFloat,
-            alpha: a as objc2_core_foundation::CGFloat
-        ];
-        let _: () = msg_send![&*bar, setUnselectedItemTintColor: &*color];
+    if let Some(bar) = super::get_widget(handle) {
+        let color = graphics::color([r, g, b, a]);
+        let _: () = unsafe { msg_send![&*bar, setUnselectedItemTintColor: &*color] };
     }
 }
 
 /// Programmatically select a tab. Does NOT fire the on-select callback.
 pub fn set_selected(handle: i64, index: i64) {
-    STATES.with(|s| {
-        let state_ref = s.borrow();
-        let Some(state) = state_ref.get(&handle) else {
-            return;
-        };
-        let Some(&item) = state.items.get(index as usize) else {
-            return;
-        };
-        if let Some(bar) = super::get_widget(handle) {
-            unsafe {
-                let _: () = msg_send![&*bar, setSelectedItem: item];
-            }
-        }
-    });
+    if let Some((bar, item)) = item(handle, index) {
+        bar.setSelectedItem(Some(&item));
+    }
 }

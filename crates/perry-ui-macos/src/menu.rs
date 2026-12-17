@@ -1,74 +1,20 @@
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadOnly};
+use objc2::runtime::Sel;
+use objc2::{msg_send, MainThreadOnly};
 use objc2_app_kit::{NSEventModifierFlags, NSMenu, NSMenuItem};
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::callback::Callback;
+use perry_ui::menu::Shortcut;
+use perry_ui_apple::callbacks::action::on_action;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 thread_local! {
     static MENUS: RefCell<Vec<Retained<NSMenu>>> = const { RefCell::new(Vec::new()) };
-    static MENU_ITEM_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
     static MENUBARS: RefCell<Vec<Retained<NSMenu>>> = const { RefCell::new(Vec::new()) };
     /// Pending user menu bar to install during app_run (set by menubar_attach).
     pub(crate) static PENDING_USER_MENUBAR: RefCell<Option<Retained<NSMenu>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn scan_macos_menu_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    MENU_ITEM_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
-pub struct PerryMenuItemTargetIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryMenuItemTarget"]
-    #[ivars = PerryMenuItemTargetIvars]
-    pub struct PerryMenuItemTarget;
-
-    impl PerryMenuItemTarget {
-        #[unsafe(method(menuItemClicked:))]
-        fn menu_item_clicked(&self, _sender: &AnyObject) {
-            crate::catch_callback_panic("menu callback", std::panic::AssertUnwindSafe(|| {
-                let key = self.ivars().callback_key.get();
-                // Extract callback BEFORE calling it — the JS callback may re-enter
-                // menuAddItem (e.g. building context menus), which needs borrow_mut().
-                // Holding the borrow across js_closure_call0 would panic.
-                let closure_f64 = MENU_ITEM_CALLBACKS.with(|cbs| {
-                    cbs.borrow().get(&key).copied()
-                });
-                if let Some(cf) = closure_f64 {
-                    let closure_ptr = unsafe { js_nanbox_get_pointer(cf) };
-                    unsafe {
-                        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-                    }
-                }
-            }));
-        }
-    }
-);
-
-impl PerryMenuItemTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryMenuItemTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-/// Extract a &str from a *const StringHeader pointer.
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Create a new context menu. Returns menu handle (1-based).
@@ -100,41 +46,7 @@ fn get_menu(handle: i64) -> Option<Retained<NSMenu>> {
 
 /// Add an item to a menu with a title and callback.
 pub fn add_item(menu_handle: i64, title_ptr: *const u8, callback: f64) {
-    let title = unsafe { str_from_header(title_ptr) };
-    if let Some(menu) = get_menu(menu_handle) {
-        let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-        let ns_title = NSString::from_str(&title);
-        let empty_key = NSString::from_str("");
-        unsafe {
-            let item = NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &ns_title,
-                Some(Sel::register(c"menuItemClicked:")),
-                &empty_key,
-            );
-
-            let target = PerryMenuItemTarget::new();
-            let target_addr = Retained::as_ptr(&target) as usize;
-            target.ivars().callback_key.set(target_addr);
-
-            MENU_ITEM_CALLBACKS.with(|cbs| {
-                cbs.borrow_mut().insert(target_addr, callback);
-            });
-
-            item.setTarget(Some(&target));
-            std::mem::forget(target);
-
-            #[cfg(feature = "geisterhand")]
-            {
-                unsafe extern "C" {
-                    fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-                }
-                perry_geisterhand_register(menu_handle, 5, 0, callback, title_ptr);
-            }
-
-            menu.addItem(&item);
-        }
-    }
+    append_item(menu_handle, title_ptr, callback, "");
 }
 
 /// Add an item to a menu with a title, callback, and keyboard shortcut.
@@ -144,62 +56,30 @@ pub fn add_item_with_shortcut(
     callback: f64,
     shortcut_ptr: *const u8,
 ) {
-    let title = unsafe { str_from_header(title_ptr) };
-    let shortcut_str = unsafe { str_from_header(shortcut_ptr) };
-    let (key, flags) = parse_shortcut(&shortcut_str);
+    let shortcut = unsafe { str_from_header(shortcut_ptr) };
+    append_item(menu_handle, title_ptr, callback, &shortcut);
+}
 
-    if let Some(menu) = get_menu(menu_handle) {
-        let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-        let ns_title = NSString::from_str(&title);
-        let ns_key = NSString::from_str(&key);
-        unsafe {
-            let item = NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &ns_title,
-                Some(Sel::register(c"menuItemClicked:")),
-                &ns_key,
-            );
-            item.setKeyEquivalentModifierMask(flags);
-
-            let target = PerryMenuItemTarget::new();
-            let target_addr = Retained::as_ptr(&target) as usize;
-            target.ivars().callback_key.set(target_addr);
-
-            MENU_ITEM_CALLBACKS.with(|cbs| {
-                cbs.borrow_mut().insert(target_addr, callback);
-            });
-
-            item.setTarget(Some(&target));
-            std::mem::forget(target);
-
-            #[cfg(feature = "geisterhand")]
-            {
-                unsafe extern "C" {
-                    fn perry_geisterhand_register_with_shortcut(
-                        h: i64,
-                        wt: u8,
-                        ck: u8,
-                        cb: f64,
-                        lbl: *const u8,
-                        shortcut_ptr: *const u8,
-                        shortcut_len: usize,
-                    );
-                }
-                let shortcut_bytes = shortcut_str.as_bytes();
-                perry_geisterhand_register_with_shortcut(
-                    menu_handle,
-                    5,
-                    0,
-                    callback,
-                    title_ptr,
-                    shortcut_bytes.as_ptr(),
-                    shortcut_bytes.len(),
-                );
-            }
-
-            menu.addItem(&item);
-        }
+fn append_item(menu_handle: i64, title_ptr: *const u8, callback: f64, shortcut: &str) {
+    let Some(menu) = get_menu(menu_handle) else {
+        return;
+    };
+    let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
+    let title = NSString::from_str(&unsafe { str_from_header(title_ptr) });
+    let (key, modifiers) = key_equivalent(shortcut);
+    let clicked = Callback::new(callback);
+    unsafe {
+        let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &title,
+            None,
+            &key,
+        );
+        item.setKeyEquivalentModifierMask(modifiers);
+        on_action(&item, move |_| clicked.run());
+        menu.addItem(&item);
     }
+    perry_ui::geisterhand::register_menu_item(menu_handle, callback, title_ptr, shortcut);
 }
 
 /// Remove all items from a menu.
@@ -304,12 +184,11 @@ pub fn add_standard_action(
     let title = unsafe { str_from_header(title_ptr) };
     let selector_name = unsafe { str_from_header(selector_ptr) };
     let shortcut_str = unsafe { str_from_header(shortcut_ptr) };
-    let (key, flags) = parse_shortcut(&shortcut_str);
+    let (key, flags) = key_equivalent(&shortcut_str);
 
     if let Some(menu) = get_menu(menu_handle) {
         let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
         let ns_title = NSString::from_str(&title);
-        let ns_key = NSString::from_str(&key);
         // Create a CString for the selector name
         let sel_cstr = std::ffi::CString::new(selector_name).expect("invalid selector");
         unsafe {
@@ -317,7 +196,7 @@ pub fn add_standard_action(
                 NSMenuItem::alloc(mtm),
                 &ns_title,
                 Some(Sel::register(&sel_cstr)),
-                &ns_key,
+                &key,
             );
             item.setKeyEquivalentModifierMask(flags);
             // target = nil → macOS sends action to first responder
@@ -338,50 +217,17 @@ pub fn set_context_menu(widget_handle: i64, menu_handle: i64) {
     }
 }
 
-/// Parse a shortcut string like "Cmd+Shift+N" into (key, NSEventModifierFlags).
-/// If only a key is given (e.g. "n"), defaults to Cmd modifier.
-/// Uppercase single char (e.g. "S") means Cmd+Shift.
-fn parse_shortcut(s: &str) -> (String, NSEventModifierFlags) {
-    let mut flags = NSEventModifierFlags::empty();
-    let parts: Vec<&str> = s.split('+').collect();
-    let mut key = String::new();
-    let mut has_explicit_modifier = false;
-
-    for part in &parts {
-        let trimmed = part.trim();
-        match trimmed.to_lowercase().as_str() {
-            "cmd" | "command" => {
-                flags |= NSEventModifierFlags::Command;
-                has_explicit_modifier = true;
-            }
-            "shift" => {
-                flags |= NSEventModifierFlags::Shift;
-                has_explicit_modifier = true;
-            }
-            "option" | "alt" => {
-                flags |= NSEventModifierFlags::Option;
-                has_explicit_modifier = true;
-            }
-            "ctrl" | "control" => {
-                flags |= NSEventModifierFlags::Control;
-                has_explicit_modifier = true;
-            }
-            _ => key = trimmed.to_string(),
-        }
-    }
-
-    // If just a key with no explicit modifiers, default to Cmd
-    // Uppercase single char (e.g. "S") means Cmd+Shift
-    if !has_explicit_modifier && !key.is_empty() {
-        flags |= NSEventModifierFlags::Command;
-        if key.len() == 1 {
-            let ch = key.chars().next().unwrap();
-            if ch.is_ascii_uppercase() {
-                flags |= NSEventModifierFlags::Shift;
-                key = ch.to_lowercase().to_string();
-            }
-        }
-    }
-
-    (key.to_lowercase(), flags)
+/// The key and the modifiers of a shortcut, both empty when there is none.
+fn key_equivalent(shortcut: &str) -> (Retained<NSString>, NSEventModifierFlags) {
+    let shortcut = Shortcut::parse(shortcut).unwrap_or_default();
+    let flags = [
+        (shortcut.command, NSEventModifierFlags::Command),
+        (shortcut.shift, NSEventModifierFlags::Shift),
+        (shortcut.option, NSEventModifierFlags::Option),
+        (shortcut.control, NSEventModifierFlags::Control),
+    ];
+    let held = flags
+        .into_iter()
+        .filter_map(|(held, flag)| held.then_some(flag));
+    (NSString::from_str(&shortcut.key), held.collect())
 }

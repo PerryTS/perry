@@ -620,6 +620,8 @@ pub extern "C" fn js_shape_run_static_seed() {
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
     let walk_skipped;
+    // R-KEYED-BUILTINS: the band this agent adopted, if any.
+    let adopted_band;
     {
         // SEEDLINK S3 order (GC review): trace and evacuation decode an
         // object's slots from its record, so no collection runs in this agent
@@ -641,6 +643,7 @@ pub extern "C" fn js_shape_run_static_seed() {
         // (birth copies them from the image), so they go in before any other
         // list.
         let adopted = install_image_seeds(program, band);
+        adopted_band = band.filter(|_| adopted);
         #[cfg(debug_assertions)]
         STATIC_RECORDS_BORN.with(|born| born.set(true));
         // R-STATIC-BAND S3 (R-DESC-ROW): the adopted band's descriptor rows
@@ -657,7 +660,9 @@ pub extern "C" fn js_shape_run_static_seed() {
     }
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
-    crate::state::state().shapes.key_function_families();
+    crate::state::state()
+        .shapes
+        .key_function_families(adopted_band);
     run_startup_walk(program, walk_skipped);
     crate::object::layout_probe::report_row_colours_verified();
 }
@@ -808,7 +813,14 @@ fn install_image_seeds(
                     band_adopted = adopted;
                     let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
                     let records = if born {
-                        shapes::birth_seed_records(seeds, entries, &mut born_rows, adopted)
+                        shapes::birth_seed_records(
+                            seeds,
+                            entries,
+                            &mut born_rows,
+                            adopted,
+                            band.filter(|_| adopted)
+                                .and_then(|band| shapes::BandRows::of(band, seeds.len())),
+                        )
                     } else {
                         0
                     };
@@ -831,7 +843,7 @@ fn install_image_seeds(
                 // whole seed install runs with collection suppressed.
                 if born
                     && entry.flags & unbanded == unbanded
-                    && unsafe { shapes::birth_unbanded_row(seed, entry) }
+                    && unsafe { shapes::birth_unbanded_row(seed, entry, band_adopted) }
                 {
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
@@ -850,7 +862,17 @@ fn install_image_seeds(
                     "perry-static-band: records verified (edges {edges}/{edge_slots} probe {edge_dist}, facts {facts}/{facts_slots} probe {facts_dist} image={facts_image})"
                 );
             }
+            #[cfg(debug_assertions)]
+            shapes::verify_extras_owners();
             if verify {
+                let (extended, image) = shapes::verify_extras_owners();
+                crate::raw_stderr::Line::new()
+                    .str("perry-seed-image: extension owners verified (")
+                    .dec(u64::from(extended))
+                    .str(" records, ")
+                    .dec(u64::from(image))
+                    .str(" in the image)")
+                    .emit();
                 eprintln!(
                     "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
@@ -956,7 +978,14 @@ pub(super) fn is_program_band_facts(rows: *const u8) -> bool {
     !rows.is_null() && rows == facts.cast_const().cast::<u8>()
 }
 
-/// The band has been claimed (by the primary agent, once).
+/// The band has been claimed (by the primary agent, once). Never reset, not
+/// by `perry_image_restart_v1` either: the band's tables and the ConstFn
+/// headers of its rows (`ShapeRecord::with_image_extras`) are the claiming
+/// agent's writable state and keep what it learned. The seeds of the next
+/// run find the first run's records present ([`install_seed`] returns on
+/// `published_static_request`); one that is gone is published with a heap
+/// extension. So no header ever gets a second record, and the order of
+/// retirement and re-seeding does not matter.
 static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// R-STATIC-BAND S1: the program's static band for THIS agent to adopt, or

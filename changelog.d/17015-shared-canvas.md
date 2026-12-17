@@ -1,0 +1,1 @@
+Native UI: `Canvas.drawImage` draws on Android, `loadImage` reports the real size and rejects for a missing file on Windows, an image rectangle outside the image no longer aborts on Linux, and `stroke()` has round caps and joins on Linux and Android.

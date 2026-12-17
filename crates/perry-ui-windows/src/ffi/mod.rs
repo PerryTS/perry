@@ -2,9 +2,7 @@
 // Split topically across sub-modules; every `#[unsafe(no_mangle)] pub extern "C" fn
 // perry_ui_<...>` symbol below is what the linker resolves.
 
-pub mod app_window;
-pub mod clipboard_dialog;
-pub mod events_anim_nav;
+pub mod app_files;
 pub mod image_sheet_toolbar_tab;
 // `js_interop` removed: it defined `js_create_callback` / `js_call_function`
 // / `js_await_js_promise` / `js_load_module` / `js_new_from_handle` /
@@ -24,10 +22,8 @@ pub mod image_sheet_toolbar_tab;
 pub mod lsp_camera_misc;
 pub mod screen_audio;
 pub mod shared;
-pub mod splitview_app_textarea;
 pub mod styling;
 pub mod system;
-pub mod text_button;
 pub mod textfield_scroll;
 pub mod widget_create;
 pub mod widget_layout_extras;

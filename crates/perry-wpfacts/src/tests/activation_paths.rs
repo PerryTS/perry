@@ -205,6 +205,30 @@ console.log(live());
 }
 
 #[test]
+fn apply_reads_and_converts_length_before_passing_elements() {
+    for target in ["function f(x: any) {}", "function f(...xs: any[]) {}"] {
+        let src = format!(
+            r#"
+function hit() {{ return 1; }}
+function unrelated() {{ return 2; }}
+{target}
+const list = {{
+  get length() {{ return {{ valueOf() {{ return hit(); }} }}; }},
+  get extra() {{ return unrelated(); }},
+  0: 42
+}};
+f.apply(null, list as any);
+"#
+        );
+        assert!(hit_runs(&src, None), "{src}");
+        let control = src
+            .replace("return hit();", "return 1;")
+            .replace("return unrelated();", "return hit();");
+        assert!(!hit_runs(&control, None), "{control}");
+    }
+}
+
+#[test]
 fn each_fixture_runs_its_body() {
     for (name, src, _, _) in FIXTURES {
         assert!(hit_runs(src, None), "{name}: hit inactive without sabotage");
@@ -470,4 +494,29 @@ console.log(live(), box.f());
         hit_runs(src, None),
         "hit inactive through a live closure's store"
     );
+}
+
+#[test]
+fn a_specialized_creator_feeds_the_shared_executor_without_running_the_generic() {
+    let src = r#"
+function hit() { console.log("called"); }
+function wrap<T>(p: Promise<T>): Promise<T> {
+  return new Promise<T>(resolve => {
+    p.then(value => { hit(); resolve(value); });
+  });
+}
+wrap<boolean>(Promise.resolve(true));
+"#;
+    let module = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+    perry_hir::monomorphize_module(&mut hir);
+    let pf = crate::compute(&[("t.ts".into(), &hir)], &FactsConfig::default());
+    assert!(pf.body_reach.complete);
+    let active = |name: &str| {
+        let f = hir.functions.iter().find(|f| f.name == name).expect(name);
+        pf.body_reach.bodies.iter().any(|(_, id, _)| *id == f.id)
+    };
+    assert!(active("wrap$bool"));
+    assert!(!active("wrap"));
+    assert!(active("hit"));
 }
