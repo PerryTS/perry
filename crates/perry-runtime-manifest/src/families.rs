@@ -622,7 +622,7 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
             "turnloop",
             "typedarray",
         ],
-        holders: &[],
+        holders: &["%ProcessIPC%"],
         members: &[
             "process.channel",
             "process.connected",

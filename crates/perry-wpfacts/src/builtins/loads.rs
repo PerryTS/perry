@@ -2080,6 +2080,11 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             }
         },
         TokKind::Builtin(BuiltinNs::Process) => {
+            // IPC bootstrap may supply a native closure. Keep the ordinary
+            // lookup below too: a process without a channel lacks the key.
+            if !m.unit_mode && !m.process_ipc_sabotage {
+                process_ipc_load(m, key, dst);
+            }
             // `process.mainModule` is the CommonJS main record the support
             // module installed (or `undefined`); a computed key may name it.
             if m.key_may_name_str(key, "mainModule") {

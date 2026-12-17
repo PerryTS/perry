@@ -432,6 +432,26 @@ pub(super) fn hostval_member(
     true
 }
 
+/// The conditional function values of process_ipc_property_impl. The
+/// declaration on each closure owns the call effects, including detached calls.
+pub(super) fn process_ipc_load(m: &mut Model, key: Key, dst: NodeId) {
+    const PREFIX: &str = "%ProcessIPC%.";
+    let realm = crate::native_effects::realm();
+    let first = realm.partition_point(|entry| entry.name < PREFIX);
+    for entry in &realm[first..] {
+        let Some(name) = entry.name.strip_prefix(PREFIX) else {
+            break;
+        };
+        if m.key_may_name_str(key, name) {
+            let f = m.tok(TokKind::BuiltinFn(Native::Member {
+                identity: entry.name,
+                holder: None,
+            }));
+            m.add_tok(dst, f);
+        }
+    }
+}
+
 /// The realm's name of a member the Worker global holds beside the main
 /// realm's global members (`%WorkerGlobal%.<name>`, perry-stdlib
 /// worker_threads/worker_surface.rs `install_web_worker_globals`).
