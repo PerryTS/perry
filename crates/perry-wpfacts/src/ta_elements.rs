@@ -38,7 +38,7 @@
 //! R-TA-SITE-NULLISH site) or `refused=<why>`.
 
 use crate::bindings::ModuleBindings;
-use crate::model::{prim, Model, NodeId, TokKind, TOP};
+use crate::model::{prim, Model, NodeId, TmplKind, TokKind, TOP};
 use crate::r#gen::Gen;
 use std::collections::BTreeMap;
 
@@ -58,19 +58,58 @@ const KIND_FLOAT64: u8 = 7;
 const KIND_BIGINT64: u8 = 9;
 const KIND_BIGUINT64: u8 = 10;
 
-/// The owner kind of template `tm`: a program `new K(n)` or
-/// `Buffer.alloc(n)` (R-TA-OWNER-BUFFER: its own zero-filled buffer, never
-/// the pool) whose length argument holds Numbers alone.
+/// The owner kind of template `tm`: a program birth that allocates its own
+/// fixed-length buffer.
+///
+/// - `new K(n)` and `Buffer.alloc(n)` whose length argument holds Numbers
+///   alone (AllocateTypedArray with a length; lib/buffer.js `alloc` is
+///   `new FastBuffer(size)` over its own ArrayBuffer, never the pool).
+/// - R-TA-OWNER-COPY: `new K(src)` whose argument holds Numbers and/or a
+///   typed array, a Buffer or an Array of the program (23.2.5.1
+///   TypedArray(...args): InitializeTypedArrayFromTypedArray and
+///   InitializeTypedArrayFromList / FromArrayLike allocate a fresh buffer
+///   of the source's length). Only an ArrayBuffer or SharedArrayBuffer
+///   argument makes a view; ⊤, a marker whose values are not beside it,
+///   any other object and any other primitive are refused.
 fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     let kind = *m.ta_elem.get(&tm)?;
     let input = &m.nodes[*m.ta_birth_input.get(&tm)? as usize];
-    let numeric = input.prim == prim::NUM
+    let copies = matches!(
+        m.tmpls[tm as usize].kind,
+        TmplKind::BObj {
+            what: "TypedArray",
+            ..
+        }
+    );
+    let source = |v: u32| {
+        copies
+            && !m.is_marker(v)
+            && match m.toks[v as usize] {
+                TokKind::Obj(src, _) => {
+                    m.is_arr(v)
+                        || matches!(
+                            m.tmpls[src as usize].kind,
+                            TmplKind::BObj {
+                                what: "TypedArray" | "Buffer",
+                                ..
+                            }
+                        )
+                }
+                _ => false,
+            }
+    };
+    let prims = if copies {
+        input.prim & !prim::NUM == 0 && (input.prim != 0 || !input.pts.is_empty())
+    } else {
+        input.prim == prim::NUM
+    };
+    let admitted = prims
         && input
             .pts
             .to_sorted()
             .into_iter()
-            .all(|v| v != TOP && m.beside_values(v));
-    (numeric && !m.foreign.contains_key(&tm)).then_some(kind)
+            .all(|v| v != TOP && (m.beside_values(v) || source(v)));
+    (admitted && !m.foreign.contains_key(&tm)).then_some(kind)
 }
 
 /// The kind every object value of node `n` has and whether the node also

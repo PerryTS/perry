@@ -120,6 +120,17 @@ const ba: any = N > 100 ? new Uint8Array(N) : Buffer.alloc(N);
 ba[1] = 4;
 const bu: any = Buffer.allocUnsafe(8);
 bu[0] = 1;
+// R-TA-OWNER-COPY: `new K(src)` over a typed array, a Buffer or an Array
+// allocates its own buffer; an argument that may be an ArrayBuffer is a view.
+const cpa: any = new Uint8Array(ca);
+cpa[2] = 1;
+const cpl: any = new Int16Array([1, 2, 3]);
+cpl[1] = 5;
+const cpb: any = new Uint16Array(Buffer.from("ab"));
+cpb[0] = 6;
+function anySrc(x: any): any { const rs: any = new Uint8Array(x); rs[0] = 1; return rs; }
+anySrc(ca);
+anySrc(new ArrayBuffer(4));
 console.log(unionLet(N), rebuild(N), param(new Uint8ClampedArray(2)),
   mixed(new Float64Array(2)), mixed(new Int32Array(2)), nullable(),
   declRead(new Uint8Array(4)), declView(dvo.subarray(2)),
@@ -140,6 +151,9 @@ fn accepted_sites_carry_the_owner_kind() {
         ("dp[1] = 7", 1),
         ("dp[2]", 1),
         ("ba[1]", 1),
+        ("cpa[2]", 1),
+        ("cpl[1]", 2),
+        ("cpb[0]", 3),
     ] {
         assert_eq!(kind(&pf, text), Some(k), "{text}: {}", line(&pf, text));
     }
@@ -179,6 +193,7 @@ fn refused_sites_name_why() {
         ("dv[0] = 1", "refused=receiver:not-"),
         ("dv[1]", "refused=receiver:not-"),
         ("bu[0]", "refused=receiver:not-"),
+        ("rs[0]", "refused=receiver:not-owner"),
     ] {
         assert_eq!(kind(&pf, text), None, "{text}: {}", line(&pf, text));
         assert!(
