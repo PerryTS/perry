@@ -281,6 +281,7 @@ unsafe fn stamp(
     t: *const ShapeRecord,
 ) {
     let previous = (*obj).parent_class_id;
+    crate::object::layout_desc::debug_assert_word_admits(obj, previous, target);
     let any_member = (*obj).class_id == 0
         || (*obj).class_id >= crate::object::class_registry::SYNTHETIC_CLASS_ID_BASE;
     let clear = if any_member {

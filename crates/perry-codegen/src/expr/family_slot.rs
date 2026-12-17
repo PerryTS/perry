@@ -19,6 +19,12 @@
 //! key (`AddPresence::Hole`): adding the key is the slot store alone, the
 //! object keeps the word every other reader admits, and a read tells an
 //! absent key by the hole in the slot.
+//! What the store takes from that word alone (the slot is inside the object
+//! and holds the hole while the key is absent) is checked in debug builds at
+//! every runtime store of a layout word
+//! (perry-runtime `layout_desc::debug_assert_word_admits`). The word does not
+//! say that another object inherits from this one; the receiver's
+//! `Ptr<Shape>` proof does, as nothing else has ever reached the object.
 
 use anyhow::Result;
 use perry_hir::Expr;
