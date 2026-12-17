@@ -17,6 +17,9 @@ mod short_string;
 
 #[path = "compare_typeof_literal.rs"]
 mod typeof_literal;
+
+#[path = "compare_null_test.rs"]
+mod null_test;
 use typeof_literal::lower_typeof_literal_inline;
 
 #[cfg(all(test, feature = "llvm-inprocess"))]
@@ -1529,6 +1532,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
         Expr::Compare {
             op, left, right, ..
         } => {
+            // R-DEAD-NULLTEST: a proven Number against `null`/`undefined`.
+            if let Some(value) = null_test::try_lower(ctx, *op, left, right)? {
+                return Ok(value);
+            }
             // An integer product, sum or difference the intervals bound is
             // compared as integers (`int_product`).
             if let Some(bit) = crate::try_lower!(
