@@ -3484,6 +3484,7 @@ mod fs_await;
 mod hit_path_tests;
 pub(crate) mod index_get;
 pub(crate) use index_get::guarded_array::emit_spread_stack_admission;
+mod await_site;
 pub(crate) mod booleans;
 pub(crate) mod heal_holder;
 pub(crate) mod held_len;

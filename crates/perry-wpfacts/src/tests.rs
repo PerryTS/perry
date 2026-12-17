@@ -52,6 +52,7 @@ mod at_rest;
 mod atomics_rw_decl;
 mod audit1;
 mod audit2;
+mod await_site;
 mod binding_write_gap;
 mod birth_elements;
 mod birth_site;

@@ -586,7 +586,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::AsyncGenResume { .. }
         | Expr::AsyncStepChain { .. }
         | Expr::AsyncStepDeclined { .. }
-        | Expr::AsyncStepAdmitted { .. }
+        | Expr::AwaitSite { .. } | Expr::AsyncStepAdmitted { .. }
         | Expr::AsyncStepDone { .. }
         | Expr::AsyncStepResumeNow { .. }
         | Expr::Await { .. }

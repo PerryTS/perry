@@ -1203,6 +1203,7 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             f(value);
             f(step_closure);
         }
+        Expr::AwaitSite { value, .. } => f(value),
         Expr::AsyncStepAdmitted { resumed, awaited } => {
             f(resumed);
             f(awaited);
