@@ -207,6 +207,71 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
     out
 }
 
+/// Apply mode options before probing the build cache. Even a cache hit
+/// must run a requested seed diagnostic.
+pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<()> {
+    use super::types::FactsMode;
+    let mode = match args.facts {
+        Some(mode) => Some(mode),
+        None => match std::env::var("PERRY_FACTS_MODE").as_deref() {
+            Ok("dev") => Some(FactsMode::Dev),
+            Ok("production") => Some(FactsMode::Production),
+            Ok("off") => Some(FactsMode::Off),
+            Ok("") | Err(_) => None,
+            Ok(other) => anyhow::bail!("unknown PERRY_FACTS_MODE {other:?}"),
+        },
+    };
+    let dev = mode == Some(FactsMode::Dev);
+    if !dev && (args.facts_stop_at.is_some() || args.facts_list_unknown) {
+        anyhow::bail!("--facts-stop-at and --facts-list-unknown need --facts dev");
+    }
+    if dev && args.facts_budget.is_some() {
+        anyhow::bail!("--facts dev has no budget. Leave out --facts-budget.");
+    }
+    if let Some(mode) = mode {
+        // Set process knobs before starting compilation workers, like the
+        // other session knobs. The CLI takes precedence over inherited flags.
+        unsafe {
+            std::env::set_var("PERRY_PROGRAM_FACTS", if mode == FactsMode::Off { "0" } else { "1" });
+            if args.facts.is_some() || !dev || args.facts_list_unknown || args.facts_stop_at.is_some() {
+                std::env::remove_var("PERRY_FACTS_STOP_AT_UNKNOWN");
+                std::env::remove_var("PERRY_FACTS_UNKNOWN_SEEDS");
+            }
+        }
+    }
+    let seed = std::env::var("PERRY_FACTS_STOP_AT_UNKNOWN").ok().filter(|v| !v.is_empty());
+    let list = args.facts_list_unknown || std::env::var("PERRY_FACTS_UNKNOWN_SEEDS").as_deref() == Ok("1");
+    if dev || seed.is_some() || list {
+        if args.facts_budget.is_some() {
+            anyhow::bail!("unknown-value diagnostics have no budget. Leave out --facts-budget.");
+        }
+        args.no_cache = true;
+        unsafe {
+            std::env::set_var("PERRY_FACTS_MAX_WORK", "0");
+            std::env::remove_var("PERRY_DYNAMIC_REACH_MAX_WORK");
+            std::env::remove_var("PERRY_FACTS_MAX_PTS");
+            std::env::remove_var("PERRY_FACTS_BUDGET_SECS");
+            if list {
+                std::env::set_var("PERRY_FACTS_UNKNOWN_SEEDS", "1");
+            }
+            if !list || seed.is_some() {
+                let n = seed.unwrap_or_else(|| args.facts_stop_at.unwrap_or(1).to_string());
+                std::env::set_var("PERRY_FACTS_STOP_AT_UNKNOWN", &n);
+                eprintln!("perry: dev mode: stopping at unknown value #{n} (exit 88).");
+            } else {
+                eprintln!("perry: dev mode: listing unknown values in discovery order.");
+            }
+        }
+    }
+    if let Some(budget) = args.facts_budget.as_deref() {
+        let units = parse_budget(budget).ok_or_else(|| {
+            anyhow::anyhow!("--facts-budget {budget}: expected a number of work units or unlimited")
+        })?;
+        unsafe { std::env::set_var("PERRY_FACTS_MAX_WORK", units.to_string()) };
+    }
+    Ok(())
+}
+
 /// The facts phase's default work budget (owner 2026-12-17: about three
 /// minutes of analysis on a build machine). Work units, not seconds, so the
 /// same source gives the same binary on every machine.

@@ -33,6 +33,10 @@ pub enum FactsMode {
     Production,
     /// No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
     Off,
+    /// For perry's developers: no budget, and the analysis stops at the
+    /// first value it cannot know (`--facts-stop-at`), naming it; with
+    /// `--facts-list-unknown` it lists every such value instead.
+    Dev,
 }
 
 /// Browser parser/evaluation goal, explicit and independent of path syntax.
@@ -477,7 +481,7 @@ pub struct CompileArgs {
     /// it runs within its work budget (`--facts-budget`); past the budget the
     /// program is compiled without whole-program optimization (correct,
     /// slower) and the build still finishes. `off`: no whole-program
-    /// analysis. Also `PERRY_PROGRAM_FACTS=0` for `off`. See
+    /// analysis. `dev` runs without limits and stops at the first unknown value. See
     /// `docs/src/cli/whole-program-analysis.md`.
     #[arg(long, value_enum, value_name = "MODE")]
     pub facts: Option<FactsMode>,
@@ -488,6 +492,16 @@ pub struct CompileArgs {
     /// binary on every machine. Also `PERRY_FACTS_MAX_WORK` (0 = unlimited).
     #[arg(long, value_name = "UNITS|unlimited")]
     pub facts_budget: Option<String>,
+
+    /// With `--facts dev`: stop at the n-th value the analysis cannot know
+    /// (default 1). Also `PERRY_FACTS_STOP_AT_UNKNOWN`.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "facts_list_unknown")]
+    pub facts_stop_at: Option<u64>,
+
+    /// With `--facts dev`: do not stop; list every value the analysis cannot
+    /// know, in the order it met them. Also `PERRY_FACTS_UNKNOWN_SEEDS=1`.
+    #[arg(long)]
+    pub facts_list_unknown: bool,
 
     /// Turn off the prototype-pollution assumption (DECISIONS 217): by
     /// default perry assumes that a property write whose key is not the

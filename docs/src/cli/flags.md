@@ -565,8 +565,10 @@ silently regressing to zero.
 | `--features <LIST>` | Define comma-separated compile-time `__feature_NAME__` constants for dead-code elimination. |
 | `--no-auto-optimize` | Use the prebuilt full runtime/stdlib instead of rebuilding the smallest reachable feature set. |
 | `--fast-math` | Permit floating-point reassociation; see [Fast-math](fast-math.md). |
-| `--facts production\|off` | How the whole-program analysis is used. `production` (default): it runs within its budget; past it the program is compiled without whole-program optimization and the build still finishes. `off`: no analysis. See [Whole-program Analysis](whole-program-analysis.md). |
-| `--facts-budget <UNITS\|unlimited>` | The whole-program analysis's work budget (default 1000000000, about three minutes); also `PERRY_FACTS_MAX_WORK` (0 = unlimited). See [Whole-program Analysis](whole-program-analysis.md). |
+| `--facts production\|off\|dev` | Choose budgeted analysis (default), skip analysis or stop at the first unknown value. See [Whole-program analysis](whole-program-analysis.md). |
+| `--facts-budget <UNITS\|unlimited>` | Set the work budget (default 1,000,000,000). Zero also means unlimited. |
+| `--facts-stop-at <N>` | In dev mode, stop at unknown number N (default 1). |
+| `--facts-list-unknown` | In dev mode, list all unknown values and continue. |
 | `--fp-contract off\|on\|fast` | Control fused multiply-add contraction separately from reassociation. |
 | `--record-function-order` | Build a binary that appends each compiled function's name to `$PERRY_FUNCTION_ORDER_OUT` the first time it runs; see [Function Order](function-order.md). |
 | `--function-order <FILE>` | Place the functions a recording listed first and together, in list order, so startup code shares pages; unknown names are ignored. See [Function Order](function-order.md). |
@@ -627,6 +629,7 @@ shrink less, proportionally.
 | `PERRY_UPDATE_SERVER` | Custom update server URL |
 | `CI=true` | Auto-skip update checks (set by most CI systems) |
 | `RUST_LOG` | Debug logging level (`debug`, `info`, `trace`) |
+| `PERRY_FACTS_MODE` | Same modes as `--facts`. The flag takes precedence. |
 | `PERRY_FACTS_MAX_WORK` | The whole-program analysis's work budget, same as `--facts-budget` (0 = unlimited; the flag wins) |
 | `PERRY_PROGRAM_FACTS=0` | No whole-program analysis, same as `--facts off` |
 | `PERRY_OPT_REPORT` | `1`/`text` or `json` — same as `--opt-report[=json]`, for driving the report from an environment where adding a flag is awkward |

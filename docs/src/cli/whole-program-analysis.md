@@ -9,6 +9,7 @@ the compiler can replace a property lookup with a direct load.
 | Compile option | What happens |
 | --- | --- |
 | `--facts production` (default) | Perry uses the analysis only if it finishes within the budget. |
+| `--facts dev` | Run without a budget and stop at the first unknown value. |
 | `--facts off` | Skip analysis entirely. You can also set `PERRY_PROGRAM_FACTS=0`. |
 
 ## Setting the budget
@@ -43,3 +44,24 @@ PERRY_FACTS_MAX_WORK=0 perry compile app.ts -o app
 
 Set `PERRY_FACTS_REPORT=1` to see how much work the analysis used and
 how long it took.
+
+## Finding unknown values in the compiler
+
+Use dev mode to locate the first value that Perry cannot determine.
+Perry prints `UNKNOWN SEED #1`, the reason, and the available source location
+and receiver details. It exits with code 88 at that point. If it finds no
+unknown value, the build can finish normally.
+
+```bash
+perry compile app.ts --facts dev
+perry compile app.ts --facts dev --facts-stop-at 3
+perry compile app.ts --facts dev --facts-list-unknown
+```
+
+The second command stops at the third unknown. The last lists all unknown
+values in discovery order and continues compiling. These options bypass
+the build cache and run without work, size or time limits. Omit
+`--facts-budget` in dev mode.
+
+The environment equivalents are `PERRY_FACTS_MODE=dev`,
+`PERRY_FACTS_STOP_AT_UNKNOWN=3` and `PERRY_FACTS_UNKNOWN_SEEDS=1`.
