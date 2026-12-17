@@ -192,7 +192,7 @@ pub(in crate::derive) fn template_facts(
     };
     for (i, &a) in keys.iter().enumerate() {
         let birth = i < tpl.birth_keys.len();
-        let is_accessor = accessor_keys.contains(&a);
+        let is_accessor = m.accessor_key_in(&accessor_keys, a);
         // A class evaluated more than once (`Expr::ClassExprFresh`) is
         // constructed through its class object: the runtime allocates the
         // declared width empty and appends each key when it is stored, so
@@ -437,10 +437,14 @@ pub(in crate::derive) fn template_facts(
 /// layout claim of the template survives it. (An accessor on a birth key is
 /// E5 HARD at the definition already: `Cons::DefineKey`.)
 pub(in crate::derive) fn layout_exit(m: &Model, tm: TmplId, t: Tok) -> Option<Atom> {
+    // R-MAP-KEYS: an accessor of the numeric class may be under any
+    // numeric name the layout holds: no layout claim survives it.
+    let num = m.atom_index.get(crate::model::NUM_KEY).copied();
     m.accessor_keys.get(&t)?.iter().copied().find(|&a| {
-        m.writers
-            .get(&(tm, a))
-            .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty())
+        Some(a) == num
+            || m.writers
+                .get(&(tm, a))
+                .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty())
     })
 }
 

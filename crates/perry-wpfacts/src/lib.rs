@@ -658,6 +658,8 @@ fn generate<'a>(
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
+    g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
     g.m.spread_key_sabotage = cfg.sabotage.as_deref() == Some("spreadkey");
     g.m.rfam_off = cfg.sabotage.as_deref() == Some("fam")

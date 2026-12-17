@@ -176,6 +176,12 @@ impl Model {
                         .atom_index
                         .get(crate::STAR_KEY)
                         .is_some_and(|a| self.accessor_atoms.contains(a))
+                    // R-MAP-KEYS: the numeric class answers a numeric name.
+                    || self
+                        .atom_index
+                        .get(NUM_KEY)
+                        .is_some_and(|n| self.accessor_atoms.contains(n))
+                        && crate::solve::numeric_key(&self.atoms[a as usize])
             }
             Key::Any(_) => !self.accessor_atoms.is_empty(),
         }

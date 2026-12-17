@@ -2587,6 +2587,13 @@ pub struct Model {
     /// verify-facts must stop): `defineProperty` under a Number names a
     /// non-numeric key.
     pub numkey_wrong: bool,
+    /// Negative control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys`):
+    /// a descriptor map that gained a key after birth defines under a
+    /// computed key, as before the rule.
+    pub mapkeys_sabotage: bool,
+    /// Wrong-fact control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys-wrong`,
+    /// verify-facts must stop): a map's named keys are not defined.
+    pub mapkeys_wrong: bool,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
@@ -2863,6 +2870,11 @@ pub struct Model {
     /// against the settled birth keys (`derive`), where an inherited birth key
     /// is no add.
     pub adds_named: FxHashMap<(TmplId, Atom), u32>,
+    /// The part of `adds_keys` that came from a store whose key is known:
+    /// a named store (`adds_named`) or a store under a Number key (rule
+    /// NUMAPP: a numeric name). Rule R-MAP-KEYS: a descriptor map whose
+    /// every add is one of these holds the keys those stores name.
+    pub adds_by_key: FxHashMap<TmplId, u32>,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,
@@ -3931,6 +3943,9 @@ pub struct Model {
     /// site, reason) of the `DefineAll`, checked again once the worklist is
     /// empty (`settle_define`).
     pub define_runs: Vec<(Tok, NodeId, NodeId, NodeId, SiteId, u32)>,
+    /// (map, target node, site, key) a descriptor map defined key by key
+    /// has defined (rule R-MAP-KEYS, `define_map_keys`).
+    pub define_map_done: crate::pts::FxHashSet<(Tok, NodeId, SiteId, Atom)>,
     /// (runtime object or ⊤, prototype node) of each `setPrototypeOf` that
     /// may give a runtime object a new prototype: its lookups may now reach
     /// the keys of that prototype's chain (`settle_native_given`).
