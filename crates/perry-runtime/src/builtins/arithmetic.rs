@@ -774,8 +774,13 @@ pub(crate) fn classify_value_typeof(value: f64) -> ValueTypeofTag {
     } else if jsval.is_any_string() {
         // String pointer (STRING_TAG) OR inline SSO (SHORT_STRING_TAG).
         // `typeof` doesn't distinguish between representations — both
-        // are observed as "string" from user code.
-        ValueTypeofTag::String
+        // are observed as "string" from user code. An asymmetric KeyObject is
+        // a marked heap string, and node's KeyObject is an object.
+        if crate::string::asymmetric_key_meta(value).is_some() {
+            ValueTypeofTag::Object
+        } else {
+            ValueTypeofTag::String
+        }
     } else if crate::value::is_js_handle(value) {
         // JS handle from V8 runtime — ask V8 whether it's a callable, otherwise default
         // to "object". Issue #258: pre-fix this always returned "object" even for
@@ -948,6 +953,28 @@ mod rel_numeric_fastpath_tests {
             assert_eq!(classify_value_typeof(value), expected);
             assert_eq!(js_value_typeof_tag(value), expected as u32);
         }
+    }
+
+    #[test]
+    fn typeof_an_asymmetric_key_object_string_is_object() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let text = "-----BEGIN PUBLIC KEY-----";
+        let make = || {
+            let ptr = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+            scope.root_nanbox_f64(crate::value::js_nanbox_string(ptr as i64))
+        };
+        let plain = make();
+        let key = make();
+        let key_ptr = JSValue::from_bits(key.get_nanbox_f64().to_bits()).as_string_ptr();
+        unsafe { crate::string::mark_as_asymmetric_key(key_ptr as *mut _, 1, 1) };
+        assert_eq!(
+            classify_value_typeof(plain.get_nanbox_f64()),
+            ValueTypeofTag::String
+        );
+        assert_eq!(
+            classify_value_typeof(key.get_nanbox_f64()),
+            ValueTypeofTag::Object
+        );
     }
 
     /// #10956 (successor): a cell is a function only if its GC header says
