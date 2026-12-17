@@ -1306,33 +1306,16 @@ pub(crate) fn emit_module_layouts(
         ));
         n += 1;
     }
-    'family: for (ordinal, keys) in module_literals(hir).into_iter().enumerate() {
-        let mut atom_names = Vec::with_capacity(keys.len());
+    // A module literal's own key list registers its atoms (other descriptors
+    // and the seed name them), but gets no descriptor: its layout id would be
+    // 0, which the startup walk skips (`walk_skips_row`), so the descriptor
+    // would be unused data and a static row.
+    for keys in module_literals(hir) {
         for k in &keys {
-            match atom(llmod, strings, &mut atoms, k) {
-                Some(a) => atom_names.push(a),
-                None => continue 'family,
+            if atom(llmod, strings, &mut atoms, k).is_none() {
+                break;
             }
         }
-        let family = (fnv1a(format!("{}#{ordinal}", hir.name).as_bytes()) as u32) & 0x7FFF_FFFF;
-        let desc_name = format!("perry_layout_{module_prefix}_{n}");
-        let count = keys.len() as u32;
-        emit_descriptor(
-            llmod,
-            &sect,
-            &desc_name,
-            &format!("{module_prefix}_{n}"),
-            &keys,
-            &atom_names,
-            family,
-            count,
-            0,
-            0,
-            None,
-            "0",
-            false,
-        );
-        n += 1;
     }
     // Completed literal facts were emitted by the compiler and installed by
     // the static seed before descriptor registration. This descriptor names
