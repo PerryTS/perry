@@ -427,6 +427,37 @@ pub(crate) fn closure_sig_name(public: &str) -> String {
     format!("{public}$sig")
 }
 
+/// The call being lowered is a typed call of closure `func_id` with `argc`
+/// arguments: its site offset and the closure's signature.
+fn typed_closure_call(
+    ctx: &FnCtx<'_>,
+    func_id: u32,
+    argc: usize,
+) -> Option<(u32, super::FactsSignature)> {
+    let offset = direct_call_offset()?;
+    if ctx.wpfacts_off || ctx.wpfacts.typed_calls.get(&offset) != Some(&func_id) {
+        return None;
+    }
+    let sig = ctx.closure_signatures.get(&func_id)?;
+    (argc == sig.params.len()).then(|| (offset, sig.clone()))
+}
+
+/// The symbol a direct call of closure `func_id` (body `closure_fn`) with
+/// `argc` arguments enters when it takes no typed clone: `C$sig` for a typed
+/// call, else the public body.
+pub(crate) fn closure_call_target(
+    ctx: &FnCtx<'_>,
+    func_id: u32,
+    closure_fn: &str,
+    argc: usize,
+) -> String {
+    if typed_closure_call(ctx, func_id, argc).is_some() {
+        closure_sig_name(closure_fn)
+    } else {
+        closure_fn.to_string()
+    }
+}
+
 /// R-CLOSURE-SIG at a direct call of closure `func_id` (body symbol
 /// `closure_fn`): when the facts name this call a typed call of that body and
 /// the body has `C$sig`, enter it with the closure handle, `this` and the
@@ -440,14 +471,7 @@ pub(crate) fn try_emit_typed_closure_call(
     this_bits: &str,
     lowered_args: &[String],
 ) -> Option<String> {
-    let offset = direct_call_offset()?;
-    if ctx.wpfacts_off || ctx.wpfacts.typed_calls.get(&offset) != Some(&func_id) {
-        return None;
-    }
-    let sig = ctx.closure_signatures.get(&func_id)?.clone();
-    if lowered_args.len() != sig.params.len() {
-        return None;
-    }
+    let (offset, sig) = typed_closure_call(ctx, func_id, lowered_args.len())?;
     crate::verify_facts::consumed(Fact::Signature, || serde_json::json!({ "call": offset }));
     crate::facts_consumed::used();
     let mut call_args: Vec<(LlvmType, String)> = vec![
