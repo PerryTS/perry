@@ -1119,6 +1119,7 @@ pub(crate) fn lower(
                     value,
                     *element_offset,
                     strict,
+                    value_discarded,
                 )? {
                     if value_discarded {
                         return Ok(double_literal(0.0));
@@ -1326,6 +1327,7 @@ pub(crate) fn lower(
                     value,
                     *element_offset,
                     strict,
+                    value_discarded,
                 )? {
                     if value_discarded {
                         return Ok(double_literal(0.0));

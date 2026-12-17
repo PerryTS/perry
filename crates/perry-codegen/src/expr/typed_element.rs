@@ -440,6 +440,7 @@ pub(crate) fn try_lower_store(
     value: &Expr,
     element_offset: u32,
     strict: bool,
+    value_discarded: bool,
 ) -> Result<Option<String>> {
     let Some((kind, proven)) = selected_kind(ctx, object, element_offset)
         .or_else(|| binding_store_kind(ctx, object, element_offset))
@@ -451,12 +452,23 @@ pub(crate) fn try_lower_store(
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let held = held_for(ctx, object, kind, proven);
+    let lane = value_discarded
+        && (integer_index || key_is_number(ctx, index))
+        && store_lane_admitted(ctx, value, kind, proven);
     crate::rooting::with_operands_rooted_across(
         ctx,
         &[object, index],
         &[value],
-        |ctx| super::lower_expr(ctx, value),
-        |ctx, values, stored| {
+        |ctx| {
+            if lane {
+                let int = super::lower_expr_as_i32(ctx, value)?;
+                let number = ctx.block().sitofp(I32, &int, DOUBLE);
+                Ok((number, Some(int)))
+            } else {
+                Ok((super::lower_expr(ctx, value)?, None))
+            }
+        },
+        |ctx, values, (stored, int)| {
             if ctx.block().is_terminated() {
                 return Ok(Some(stored));
             }
@@ -465,6 +477,7 @@ pub(crate) fn try_lower_store(
                 &values[0],
                 &values[1],
                 &stored,
+                int.as_deref(),
                 kind,
                 integer_index,
                 strict,
@@ -486,6 +499,75 @@ pub(crate) fn try_lower_store(
             Ok(Some(stored))
         },
     )
+}
+
+/// R-TA-STORE-LANE: whether an element store whose value is discarded takes
+/// the value as an i32 lane (`lower_expr_as_i32`, which is ToInt32 of the
+/// value: the region i32 chain contract) and stores the element from it,
+/// with no Number test and no double round trip.
+///
+/// Exact by the element conversions (ECMA-262 7.1.6-7.1.11): ToIntN and
+/// ToUintN for N <= 32 are the value truncated modulo 2^N, and 2^N divides
+/// 2^32, so each equals the same conversion of ToInt32 of the value
+/// (`undefined` and NaN give 0 both ways). ToUint8Clamp (7.1.12) is not
+/// modular: the lane is admitted for Uint8Clamped only when the chain bounds
+/// the exact value below 2^31, where ToInt32 is the value itself or the value
+/// is NaN (0 both ways). The float and BigInt kinds keep the Number store.
+///
+/// Only a facts-proven owner (`Proof::Owner`, or `OwnerOrNullish`, whose
+/// nullish receiver throws in the runtime exit) and a key proven a Number
+/// (the caller: an integer-index proof or `is_numeric_expr`). A Number key
+/// is a canonical numeric index (7.1.21: ToString of a Number round-trips),
+/// so the exit is reached only with an index that is out of range,
+/// fractional, negative, NaN or infinite, or on a detached owner, where the
+/// typed array's `[[Set]]` (10.4.5.5, TypedArraySetElement) stores nothing
+/// after ToNumber, which a Number answers with no effect; so the exit may
+/// take the lane's Number. A key that may be a string or a symbol at run time
+/// is refused: its exit stores an ordinary property, which must get the
+/// value itself, not ToInt32 of it. A brand-checked
+/// receiver keeps the Number path: its exit may store the value into any
+/// object. The assignment's own value is not the lane, so only a discarded
+/// one is admitted.
+fn store_lane_admitted(ctx: &FnCtx<'_>, value: &Expr, kind: u8, proven: Proof) -> bool {
+    if is_bigint(kind) || matches!(kind, 6 | 7 | KIND_FLOAT16) {
+        return false;
+    }
+    let mode = store_lane_mode();
+    if !matches!(proven, Proof::Owner | Proof::OwnerOrNullish) || mode == LaneMode::Off {
+        return false;
+    }
+    match super::i32_fast_path::region_i32_chain_bits(ctx, value) {
+        Some(bits) => kind != KIND_UINT8_CLAMPED || bits <= 31 || mode == LaneMode::Sabotage,
+        None => false,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaneMode {
+    On,
+    Off,
+    Sabotage,
+}
+
+/// `PERRY_TA_STORE_LANE=0` keeps every element store on the Number path (A/B).
+/// Negative control `PERRY_TA_STORE_LANE=sabotage`: Uint8Clamped takes any
+/// chain and stores its low byte (no clamp), so the parity fixture differs.
+fn store_lane_mode() -> LaneMode {
+    static MODE: std::sync::OnceLock<LaneMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("PERRY_TA_STORE_LANE").as_deref() {
+        Ok("0") | Ok("off") => LaneMode::Off,
+        Ok("sabotage") => LaneMode::Sabotage,
+        _ => LaneMode::On,
+    })
+}
+
+/// The store's key is proven a Number (`store_lane_admitted`): a numeric
+/// expression, or `x++` / `--x` of a local whose every value is a Number
+/// (`local_is_number`: the facts' Number-only binding, ...), whose result is
+/// then ToNumeric of a Number, a Number.
+fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    crate::type_analysis::is_numeric_expr(ctx, index)
+        || matches!(index, Expr::Update { id, .. } if crate::type_analysis::local_is_number(ctx, *id))
 }
 
 fn proof_note(proven: Proof) -> &'static str {
@@ -871,6 +953,7 @@ fn emit_store(
     boxed: &str,
     key: &str,
     value: &str,
+    lane: Option<&str>,
     kind: u8,
     integer_index: bool,
     strict: bool,
@@ -897,7 +980,11 @@ fn emit_store(
         };
         // Only a plain double is stored inline: ToNumber of anything else may
         // run user code, which the runtime orders before the index check.
-        let (number, clamped) = emit_number_lane_admit(ctx.block(), value, kind, true);
+        // An i32 lane (`store_lane_admitted`) is a Number already.
+        let (number, clamped) = match lane {
+            Some(_) => ("true".to_string(), None),
+            None => emit_number_lane_admit(ctx.block(), value, kind, true),
+        };
         let blk = ctx.block();
         let ok = blk.and(I1, &ok, &number);
         blk.cond_br(&ok, &store_l, &slow_l);
@@ -911,7 +998,10 @@ fn emit_store(
             }
             (None, None) => unreachable!(),
         };
-        emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped);
+        match lane {
+            Some(int) => emit_int_lane_store(ctx.block(), &ptr, int, kind),
+            None => emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped),
+        }
         ctx.block().br(&done_l);
     } else {
         ctx.block().br(&slow_l);
@@ -1272,6 +1362,24 @@ fn emit_number_lane_admit(
         clamped = Some(blk.fptosi(DOUBLE, &even, I32));
     }
     (ok, clamped)
+}
+
+/// Store an i32 lane that is ToInt32 of the value (`store_lane_admitted`) as
+/// integer `kind`'s element: its low bits, or for Uint8Clamped (a lane that
+/// is the exact value) the value clamped to [0, 255]. Elements are raw
+/// bytes: no barrier.
+fn emit_int_lane_store(blk: &mut crate::block::LlBlock, ptr: &str, int: &str, kind: u8) {
+    let ty = lane_ty(kind);
+    let narrowed = if kind == KIND_UINT8_CLAMPED && store_lane_mode() != LaneMode::Sabotage {
+        let wide = blk.sext(I32, int, I64);
+        emit_clamp_i64(blk, &wide)
+    } else if ty == I32 {
+        int.to_string()
+    } else {
+        blk.trunc(I32, int, ty)
+    };
+    // GC_STORE_AUDIT(POINTER_FREE): typed-array element bytes.
+    blk.store(ty, &narrowed, ptr);
 }
 
 /// Store an admitted Number (`emit_number_lane_admit`) as `kind`'s element.
