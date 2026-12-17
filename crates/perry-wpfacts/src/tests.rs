@@ -275,6 +275,7 @@ mod locked_top_define;
 mod locked_top_store;
 mod logical_and;
 mod loop_condition_write;
+mod var_read_first;
 mod obs_in_test;
 mod obs_superset_test;
 mod made_root_calls;
