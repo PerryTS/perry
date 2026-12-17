@@ -561,6 +561,9 @@ pub struct Gen<'a> {
     /// (`gen::narrow`, "Writes on a leaving path";
     /// `FactsConfig::no_leaving_writes`).
     pub leaving_writes: bool,
+    /// R-WEB-DERIVED: the start of a version (`narrow::push_version`) is a
+    /// relay (`FactsConfig::no_version_relay`).
+    pub version_relay: bool,
     /// −0 tolerance (`zero_sign`): the expression `expr` evaluates next is
     /// an operand whose parent classifies its use (a compare, an integer
     /// rule, a copy, a store, a call argument); any other is a
@@ -1125,6 +1128,7 @@ impl<'a> Gen<'a> {
             exit_narrow_sabotage: false,
             name_folds: true,
             leaving_writes: true,
+            version_relay: true,
             zs_ok: false,
             conv_operand: false,
             set_checked: false,

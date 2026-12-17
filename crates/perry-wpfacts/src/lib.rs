@@ -173,6 +173,10 @@ pub struct FactsConfig {
     /// the narrowed reads after the branch again (`PERRY_FACTS_LEAVING_WRITES=0`;
     /// `gen::narrow`, "Writes on a leaving path").
     pub no_leaving_writes: bool,
+    /// R-WEB-DERIVED off (`PERRY_FACTS_VERSION_RELAY=0`): the start of an
+    /// R-ASSIGNED version (`gen::narrow::push_version`) is a plain copy
+    /// target again and widens after `WIDEN_STEPS` growths.
+    pub no_version_relay: bool,
     /// An element read's past-the-end `undefined` is unconditional again
     /// (`PERRY_FACTS_ELEM_UNDEF=0`, PR-C1: `Cons::ElemUndef`).
     pub no_elem_undef: bool,
@@ -760,6 +764,7 @@ fn generate<'a>(
     g.m.zero_sign_nz_sabotage = cfg.sabotage.as_deref() == Some("zerosign-nz");
     g.m.zs_record = cfg.verify_facts;
     g.leaving_writes = !cfg.no_leaving_writes;
+    g.version_relay = !cfg.no_version_relay;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
     g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.exit_narrow_sabotage = cfg.sabotage.as_deref() == Some("exitnarrow");
