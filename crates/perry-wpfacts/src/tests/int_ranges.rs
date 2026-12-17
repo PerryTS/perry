@@ -597,3 +597,96 @@ fn an_offset_comparison_past_2_53_does_not_clip() {
     );
     assert!(covers(&r, "d", 0, 9_007_199_252_643_840), "d: {:?}", r["d"]);
 }
+
+/// R-TRIP-BOUND: a counter reset to a literal and stepped only inside a
+/// constant-trip nest is capped by the steps the nest can run; refusals
+/// (no reset beside the nest, a closure step, a retry around the nest, a
+/// reset in a branch) stay unbounded or cover what they reach.
+#[test]
+fn a_counter_stepped_in_a_constant_trip_nest_is_capped() {
+    let r = ranges(
+        "function copy(src: Uint8Array, out: Uint8Array, n: number): number {\n\
+           let last = 0;\n\
+           for (let b = 0; b < n; b++) {\n\
+             let offset = 0;\n\
+             for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) out[j * 8 + i] = src[offset++];\n\
+             last = offset;\n\
+           }\n\
+           return last;\n\
+         }\n\
+         function two(src: Uint8Array): number { let o2 = 0, s = 0; for (let i = 0; i < 32; i++) { s += src[o2]; o2 += 2; } return s + o2; }\n\
+         function noReset(src: Uint8Array, n: number): number {\n\
+           let o3 = 0, s = 0;\n\
+           for (let b = 0; b < n; b++) for (let i = 0; i < 8; i++) s += src[o3++] ?? 1;\n\
+           return o3 + s;\n\
+         }\n\
+         function closureStep(): number {\n\
+           let o4 = 0; const bump = () => { o4 += 100; };\n\
+           for (let j = 0; j < 8; j++) { for (let i = 0; i < 8; i++) o4++; bump(); }\n\
+           return o4;\n\
+         }\n\
+         function retry(): number {\n\
+           let o5 = 0, tries = 0;\n\
+           while (tries < 3) { try { for (let i = 0; i < 64; i++) { o5++; if (i === 50 && tries < 2) throw 0; } break; } catch (e) { tries++; } }\n\
+           return o5;\n\
+         }\n\
+         function inBranch(c: boolean): number {\n\
+           let o6 = 0;\n\
+           for (let t = 0; t < 3; t++) { if (c && t === 0) o6 = 0; for (let i = 0; i < 40; i++) o6++; }\n\
+           return o6;\n\
+         }\n\
+         const u = new Uint8Array(64);\n\
+         console.log(copy(u, new Uint8Array(64), 3), two(u), noReset(u, 3), closureStep(), retry(), inBranch(true));",
+    );
+    // The local's node joins the reset and the capped writes ([0,64]) and
+    // widens to the next rung, 127: still an int32 slot.
+    assert!(
+        within(&r, "offset", 0, 127) && covers(&r, "offset", 0, 64),
+        "{:?}",
+        r["offset"]
+    );
+    assert!(
+        within(&r, "o2", 0, 127) && covers(&r, "o2", 0, 64),
+        "{:?}",
+        r["o2"]
+    );
+    assert!(
+        covers(&r, "o3", 0, 24) && unbounded(&r, "o3"),
+        "o3: {:?}",
+        r["o3"]
+    );
+    assert!(
+        covers(&r, "o4", 0, 864) && unbounded(&r, "o4"),
+        "o4: {:?}",
+        r["o4"]
+    );
+    assert!(
+        covers(&r, "o5", 0, 166) && unbounded(&r, "o5"),
+        "o5: {:?}",
+        r["o5"]
+    );
+    assert!(covers(&r, "o6", 0, 120), "o6: {:?}", r["o6"]);
+}
+
+/// R-TRIP-BOUND's read-point clip: `o++` reads the old value, at most the
+/// cap less the step: an 8x16 nest caps `o` at 128, so `kp` holds at most
+/// 127 (its rung), while the prefix `++o2` reaches 128 (rung 255).
+#[test]
+fn a_postfix_step_in_a_capped_nest_reads_below_the_cap() {
+    let r = ranges(
+        "function post(u: Uint8Array): number { let s = 0; let o = 0; for (let a = 0; a < 8; a++) for (let b = 0; b < 16; b++) { const kp = o++; s += u[kp] ?? 1; } return s; }\n\
+         function pre(u: Uint8Array): number { let s = 0; let o2 = 0; for (let c = 0; c < 8; c++) for (let d = 0; d < 16; d++) { const kq = ++o2; s += u[kq] ?? 1; } return s; }\n\
+         const u = new Uint8Array(128);\n\
+         console.log(post(u), pre(u));",
+    );
+    assert!(
+        within(&r, "kp", 0, 127) && covers(&r, "kp", 0, 127),
+        "kp: {:?}",
+        r["kp"]
+    );
+    assert!(
+        covers(&r, "kq", 1, 128) && within(&r, "kq", 0, 255),
+        "kq: {:?}",
+        r["kq"]
+    );
+}

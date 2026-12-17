@@ -21,7 +21,7 @@ impl<'a> Gen<'a> {
     pub(in crate::gen_expr) fn expr_arithmetic(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let mi = fx.module;
         match e {
-            Expr::Update { id, op, .. } => {
+            Expr::Update { id, op, prefix } => {
                 let site = crate::r#gen::webs::Site::expr(e);
                 let l = self.local_read(mi, site, *id);
                 let r = self.m.reason("ToNumeric");
@@ -47,11 +47,24 @@ impl<'a> Gen<'a> {
                         other: crate::model::NO_NODE,
                     },
                 );
-                for w in self.local_def(mi, site, *id) {
-                    self.m.edge(out, w);
+                // R-TRIP-BOUND: a capped increment writes at most its
+                // nest's cap; a postfix one reads at most the cap less its
+                // step (`gen::trip_bound`). `out` holds both values (the
+                // `Step` hull), so each is a clip of it.
+                let cap = self.trip_cap(e);
+                let w = match cap {
+                    Some((hi, _)) => self.clip_at_most(out, hi),
+                    None => out,
+                };
+                for d in self.local_def(mi, site, *id) {
+                    self.m.edge(w, d);
                 }
-                self.narrowed_write(mi, *id, out);
-                out
+                self.narrowed_write(mi, *id, w);
+                match cap {
+                    Some((hi, k)) if !*prefix => self.clip_at_most(out, hi - k),
+                    Some(_) => w,
+                    None => out,
+                }
             }
             Expr::Binary {
                 op, left, right, ..

@@ -177,6 +177,9 @@ pub struct FactsConfig {
     /// R-ASSIGNED version (`gen::narrow::push_version`) is a plain copy
     /// target again and widens after `WIDEN_STEPS` growths.
     pub no_version_relay: bool,
+    /// R-TRIP-BOUND off (`PERRY_FACTS_TRIP_BOUND=0`): a counter stepped in a
+    /// constant-trip nest is not capped (`gen::trip_bound`).
+    pub no_trip_bound: bool,
     /// An element read's past-the-end `undefined` is unconditional again
     /// (`PERRY_FACTS_ELEM_UNDEF=0`, PR-C1: `Cons::ElemUndef`).
     pub no_elem_undef: bool,
@@ -758,6 +761,7 @@ fn generate<'a>(
     g.m.zs_record = cfg.verify_facts;
     g.leaving_writes = !cfg.no_leaving_writes;
     g.version_relay = !cfg.no_version_relay;
+    g.trip_bound = !cfg.no_trip_bound;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
     g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.exit_narrow_sabotage = cfg.sabotage.as_deref() == Some("exitnarrow");

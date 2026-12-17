@@ -73,6 +73,12 @@ impl<'a> Gen<'a> {
                 let vn = self.expr_zs(fx, v);
                 self.direct_arr = None;
                 let vn = self.live_gate(fx, vn);
+                // R-TRIP-BOUND: `x += k` at a capped site stores at most the
+                // cap, and the assignment's value is the stored value.
+                let vn = match self.trip_cap(e) {
+                    Some((hi, _)) => self.clip_at_most(vn, hi),
+                    None => vn,
+                };
                 for l in self.local_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
                     match fx.guard {
                         Some((t, test)) => self.m.cons(
