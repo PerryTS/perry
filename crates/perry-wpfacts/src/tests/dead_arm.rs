@@ -238,3 +238,46 @@ dispatch(b, new Ev());
         g.m.sum.stats
     );
 }
+
+fn bare_return_src(calls: &str) -> String {
+    format!(
+        r#"
+const out: any = {{ bareRet: 0 }};
+function inc(x: any) {{
+  if (x === null) return;
+  return x + 1;
+}}
+{calls}
+console.log(out.bareRet);
+"#
+    )
+}
+
+/// RED (R-BARE-RETURN): `return;` in an arm whose test is never true
+/// returns nothing, exactly as `return undefined;` there.
+#[test]
+fn deadarm_bare_return_in_a_dead_arm_returns_nothing() {
+    let pf = facts(&bare_return_src("out.bareRet = inc(2);"));
+    let k = kind(&pf, "bareRet");
+    assert!(
+        k.prims & crate::model::prim::UNDEF == 0,
+        "bareRet holds no undefined: {}\n{}",
+        k.desc(),
+        pf.dump_text()
+    );
+}
+
+/// Guard: a bare return in an arm that runs returns `undefined`.
+#[test]
+fn deadarm_bare_return_in_a_live_arm_returns_undefined() {
+    let pf = facts(&bare_return_src(
+        "out.bareRet = inc(2); out.bareRet = inc(null);",
+    ));
+    let k = kind(&pf, "bareRet");
+    assert!(
+        k.prims & crate::model::prim::UNDEF != 0,
+        "bareRet holds undefined: {}\n{}",
+        k.desc(),
+        pf.dump_text()
+    );
+}
