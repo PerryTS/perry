@@ -645,6 +645,7 @@ fn generate<'a>(
     }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
+    g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
     g.m.typeof_str_sabotage = cfg.sabotage.as_deref() == Some("typeofstr");
     g.m.process_ipc_sabotage = cfg.sabotage.as_deref() == Some("processipc");

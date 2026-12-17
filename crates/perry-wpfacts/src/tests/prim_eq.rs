@@ -444,3 +444,91 @@ f("y"); f("x");
         "the sabotage declares the arm dead"
     );
 }
+
+#[test]
+fn strict_presence_distinguishes_a_missing_field_from_a_number() {
+    never(
+        r#"
+class Background { color = 1; }
+const mode = 302;
+function build(b: any) {
+    if (b.mapping === mode) holder.hit = { h: 1 };
+}
+build(new Background());
+"#,
+    );
+    never(
+        r#"
+const mode = 302;
+function build(b: any) {
+    if (mode !== b.mapping) { holder.a = { ok: 1 }; }
+    else { holder.hit = { h: 1 }; }
+}
+build({mapping: null});
+"#,
+    );
+}
+
+#[test]
+fn strict_presence_accepts_both_pairs_and_late_fields() {
+    runs(
+        r#"
+const mode = 302;
+function build(b: any) {
+    if (b.mapping === mode) holder.hit = { h: 1 };
+}
+const b: any = { mapping: null };
+build(b);
+b.mapping = mode;
+build(b);
+"#,
+    );
+    runs(
+        r#"
+function build(b: any, other: any) {
+    if (b.mapping === other.mapping) holder.hit = { h: 1 };
+}
+build({}, {});
+"#,
+    );
+    runs(
+        r#"
+function build(b: any, other: any) {
+    if (b.mapping !== other.mapping) holder.hit = { h: 1 };
+}
+build({mapping: 2}, {mapping: 3});
+"#,
+    );
+}
+
+#[test]
+fn strict_presence_does_not_decide_loose_equality() {
+    runs(
+        r#"
+function build(b: any, other: any) {
+    if (b.mapping == other.mapping) holder.hit = { h: 1 };
+}
+build({}, {mapping: null});
+"#,
+    );
+}
+
+#[test]
+fn strict_presence_sabotage_loses_a_real_match() {
+    let code = src(r#"
+const mode = 302;
+function build(b: any) {
+    if (b.mapping === mode) holder.hit = { h: 1 };
+}
+build({mapping: 302});
+"#);
+    assert_ne!(hit_of(&facts(&code)), (false, 0));
+    let broken = facts_with(
+        &code,
+        FactsConfig {
+            sabotage: Some("eqpresence".into()),
+            ..FactsConfig::default()
+        },
+    );
+    assert_eq!(hit_of(&broken), (false, 0));
+}
