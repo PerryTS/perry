@@ -93,10 +93,10 @@ pub use registry::{
 
 // value_util.rs — NaN-box value helpers.
 pub(crate) use value_util::{
-    cp_args_from_value, cp_array_ptr, cp_box_ptr, cp_box_string, cp_box_string_bytes,
-    cp_coerce_string, cp_get_field, cp_make_buffer, cp_object_ptr, cp_options_from_args,
-    cp_options_value, cp_read_string_header, cp_set_field, cp_this, cp_undefined,
-    cp_value_to_bytes, cp_value_to_string,
+    cp_args_from_value, cp_array_ptr, cp_box_ptr, cp_box_string, cp_box_string_array,
+    cp_box_string_bytes, cp_coerce_string, cp_get_field, cp_make_buffer, cp_object_ptr,
+    cp_options_from_args, cp_options_value, cp_read_string_header, cp_set_field, cp_this,
+    cp_undefined, cp_value_to_bytes, cp_value_to_string,
 };
 
 // signals.rs — signal name/number mapping + kill/timeout reads.
@@ -141,8 +141,8 @@ pub(crate) use options::{
 pub(crate) use output::{
     cp_abort_error, cp_box_output, cp_box_run_output, cp_decode_status, cp_errno_number,
     cp_exec_callback_args, cp_exec_callback_output_bytes, cp_file_cmd_display, cp_io_error_code,
-    cp_make_error, cp_output_array, cp_read_output_mode, cp_sync_error, cp_sync_settle,
-    cp_try_box_output, CpExit, CpOutput, CpSyncThrow,
+    cp_make_error, cp_make_launch_error, cp_output_array, cp_read_output_mode, cp_sync_error,
+    cp_sync_settle, cp_try_box_output, CpExit, CpOutput, CpSyncThrow,
 };
 
 // exec.rs — exec / execFile / spawnSync / execSync FFI + promisify wrappers.

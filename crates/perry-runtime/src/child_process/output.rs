@@ -172,11 +172,23 @@ fn cp_make_error_with_class(
     message: &str,
     extra: &[(&str, f64)],
 ) -> f64 {
+    // Every key and string value allocates and may collect: the extras the
+    // caller made, the error object and each value are rooted, and the object
+    // is read back for every store.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let extra_values: Vec<_> = extra
+        .iter()
+        .map(|(_, value)| scope.root_nanbox_f64(*value))
+        .collect();
     crate::object::js_register_class_extends_error(class_id);
-    let obj = crate::object::js_object_alloc(class_id, (extra.len() + 2) as u32);
+    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(
+        class_id,
+        (extra.len() + 2) as u32,
+    ));
     let set = |key: &str, value: f64| {
+        let value = scope.root_nanbox_f64(value);
         let kp = js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        js_object_set_field_by_name(obj, kp, value);
+        js_object_set_field_by_name(obj.get_raw_mut_ptr(), kp, value.get_nanbox_f64());
     };
     set("name", cp_box_string(name));
     set("message", cp_box_string(message));
@@ -186,17 +198,42 @@ fn cp_make_error_with_class(
     // `name`/`message` are non-enumerable on a Node Error (only the diagnostic
     // props are enumerable), so keep them out of `Object.keys(err)`.
     let attrs = crate::object::PropertyAttrs::new(true, false, true);
-    crate::object::set_property_attrs(obj as usize, "name".to_string(), attrs);
-    crate::object::set_property_attrs(obj as usize, "message".to_string(), attrs);
-    crate::object::set_property_attrs(obj as usize, "constructor".to_string(), attrs);
-    for (k, v) in extra {
-        set(k, *v);
+    for key in ["name", "message", "constructor"] {
+        let addr = obj.get_raw_mut_ptr::<u8>() as usize;
+        crate::object::set_property_attrs(addr, key.to_string(), attrs);
     }
-    cp_box_ptr(obj as *const u8)
+    for ((k, _), value) in extra.iter().zip(&extra_values) {
+        set(k, value.get_nanbox_f64());
+    }
+    cp_box_ptr(obj.get_raw_mut_ptr::<u8>())
 }
 
 pub(crate) fn cp_make_error(message: &str, extra: &[(&str, f64)]) -> f64 {
     cp_make_error_with_class(crate::error::CLASS_ID_ERROR, "Error", message, extra)
+}
+
+/// A launch failure's error, `{errno, code, syscall, path[, spawnargs]}` in
+/// Node's key order. Each value is made right before it is stored, with the
+/// error rooted, so no made value waits across another allocation.
+pub(crate) fn cp_make_launch_error(
+    message: &str,
+    code: &str,
+    syscall: &str,
+    path: &str,
+    spawnargs: Option<&[String]>,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let err = scope.root_nanbox_f64(cp_make_error(message, &[("errno", cp_errno_number(code))]));
+    for (key, text) in [("code", code), ("syscall", syscall), ("path", path)] {
+        let value = cp_box_string(text);
+        cp_set_field(err.get_nanbox_f64(), key.as_bytes(), value);
+    }
+    if let Some(args) = spawnargs {
+        let items: Vec<&str> = args.iter().map(String::as_str).collect();
+        let value = cp_box_string_array(&items);
+        cp_set_field(err.get_nanbox_f64(), b"spawnargs", value);
+    }
+    err.get_nanbox_f64()
 }
 
 fn cp_make_range_error(message: &str, extra: &[(&str, f64)]) -> f64 {
@@ -209,11 +246,15 @@ fn cp_make_range_error(message: &str, extra: &[(&str, f64)]) -> f64 {
 }
 
 pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
+    // Each key and value string allocates: the error object and each value
+    // are rooted across them (see `cp_make_error_with_class`).
+    let scope = crate::gc::RuntimeHandleScope::new();
     crate::object::js_register_class_extends_error(CP_ABORT_ERROR_CLASS_ID);
-    let obj = crate::object::js_object_alloc(CP_ABORT_ERROR_CLASS_ID, 4);
+    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CP_ABORT_ERROR_CLASS_ID, 4));
     let set = |key: &str, value: f64| {
+        let value = scope.root_nanbox_f64(value);
         let kp = js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        js_object_set_field_by_name(obj, kp, value);
+        js_object_set_field_by_name(obj.get_raw_mut_ptr(), kp, value.get_nanbox_f64());
     };
     set("code", cp_box_string("ABORT_ERR"));
     set("name", cp_box_string("AbortError"));
@@ -222,8 +263,9 @@ pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
         set("cmd", cp_box_string(cmd));
     }
     let hidden = crate::object::PropertyAttrs::new(true, false, true);
-    crate::object::set_property_attrs(obj as usize, "message".to_string(), hidden);
-    cp_box_ptr(obj as *const u8)
+    let addr = obj.get_raw_mut_ptr::<u8>() as usize;
+    crate::object::set_property_attrs(addr, "message".to_string(), hidden);
+    cp_box_ptr(obj.get_raw_mut_ptr::<u8>())
 }
 
 /// `[null, stdout, stderr]` — the Node `output` array shared by spawnSync and
