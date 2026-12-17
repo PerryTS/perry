@@ -3255,6 +3255,9 @@ pub struct Model {
     /// Fact units whose keys can disappear (delete, defineProperty, with):
     /// no key of theirs is sure.
     pub keys_unsure: crate::pts::FxHashSet<TmplId>,
+    /// DEL-KEY: the keys a named `delete` removes from objects of a literal
+    /// template (`Model::laid_out_delete`), in first-seen order.
+    pub deleted_keys: crate::pts::FxHashMap<TmplId, Vec<Atom>>,
     /// Built-in object templates of a realm prototype that a declared birth
     /// makes (`effects::Run::fresh`, `fresh(PerformanceMark.prototype,
     /// fields = {..})`): their `definite` keys are the own data fields every
