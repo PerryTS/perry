@@ -385,7 +385,29 @@ impl Model {
                 if !self.proxy_made(p, ProxyOp::DelIdx(idx)) {
                     let t = self.proxies[p as usize].target;
                     let ret = self.node_l("proxy-delete-ret");
-                    self.proxy_trap(p, "deleteProperty", Some(Key::any()), vec![t, idx], ret);
+                    // The trap's key is ToPropertyKey of the value (13.5.1.2
+                    // via 13.3.3; 7.1.19): a String or a Symbol is itself,
+                    // any other value (a Number, an object whose
+                    // ToPrimitive runs) some String or Symbol, never the
+                    // Number the program wrote (rule R-NUM-KEY).
+                    let k = self.node_l("proxy-delete-key");
+                    self.cons(
+                        idx,
+                        Cons::TypeIs {
+                            mask: prim::STR | prim::SYMBOL,
+                            dst: k,
+                        },
+                    );
+                    let other = self.proxy_key_arg(Key::any(), idx);
+                    self.cons(
+                        idx,
+                        Cons::Guard {
+                            test: crate::model::guard::NOT_STR,
+                            from: other,
+                            dst: k,
+                        },
+                    );
+                    self.proxy_trap(p, "deleteProperty", Some(Key::any()), vec![t, k], ret);
                     self.proxy_inv(p, Some((Key::any(), idx)), true);
                     self.cons(t, Cons::DeleteIdx { idx, reason });
                 }
