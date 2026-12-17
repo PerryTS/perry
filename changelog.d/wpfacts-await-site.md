@@ -1,1 +1,2 @@
 - Keep the fulfillment of each plain async `await` separate during whole-program analysis. Serializing one result no longer makes the solver visit getters on unrelated results from the same function.
+- Pass `undefined` when `Promise.resolve()` or `Promise.reject()` is called without an argument, including a direct `.then()` on the resolved promise.

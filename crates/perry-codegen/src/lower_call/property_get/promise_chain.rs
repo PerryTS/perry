@@ -82,7 +82,7 @@ pub(crate) fn try_lower_promise_chain_method(
                                     |ctx, vals| {
                                         let mut it = vals.iter().cloned();
                                         let inner_value = if inner_args.is_empty() {
-                                            double_literal(0.0)
+                                            undefined_arg()
                                         } else {
                                             it.next().expect("inner value operand")
                                         };
