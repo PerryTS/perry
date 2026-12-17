@@ -1896,13 +1896,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let li = blk.fptosi(DOUBLE, &l_raw, I64);
                 let ri = blk.fptosi(DOUBLE, &r_raw, I64);
                 let m = blk.srem(I64, &li, &ri);
-                // IEEE 754: when the integer remainder is 0 and the
-                // dividend was negative, the result must be -0.0.
-                // srem gives 0i64 → sitofp always produces +0.0,
-                // so correct: if m==0 && l<0 → fneg(0.0) = -0.0.
+                // Number::remainder: a zero result takes the sign of the
+                // dividend, so a negative dividend and a `-0` dividend (an
+                // integral Number too) both give -0. srem gives 0i64, and
+                // sitofp of it is +0.0: negate it when the dividend's sign
+                // bit is set (`l < 0.0` misses `-0`).
                 let result_f = blk.sitofp(I64, &m, DOUBLE);
                 let m_is_zero = blk.icmp_eq(I64, &m, "0");
-                let l_neg = blk.fcmp("olt", &l_raw, "0.0");
+                let l_bits = blk.bitcast_double_to_i64(&l_raw);
+                let l_neg = blk.icmp_slt(I64, &l_bits, "0");
                 let need_neg = blk.and(I1, &m_is_zero, &l_neg);
                 let neg_result = blk.fneg(&result_f);
                 return Ok(blk.select(I1, &need_neg, DOUBLE, &neg_result, &result_f));
