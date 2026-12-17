@@ -20,7 +20,7 @@ pub use compare::*;
 pub(crate) use compare::{bigint_cmp_f64, string_to_bigint};
 pub use convert::*;
 
-use num_bigint::BigInt;
+use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{FromPrimitive, Signed, ToPrimitive, Zero};
 
 /// Inline limb capacity. This is a minimum allocation size, not a precision limit.
@@ -126,28 +126,92 @@ fn bigint_small_pair(a: *const BigIntHeader, b: *const BigIntHeader) -> Option<(
     Some((bigint_small(a)?, bigint_small(b)?))
 }
 
+/// The value of limbs whose words above the second only repeat its sign bit.
+#[inline]
+fn fits_in_i128(limbs: &[u64]) -> Option<i128> {
+    let [lo, hi, rest @ ..] = limbs else {
+        return None;
+    };
+    let fill = ((*hi as i64) >> 63) as u64;
+    let differs = rest.iter().fold(0, |bits, word| bits | (word ^ fill));
+    (differs == 0).then_some((u128::from(*lo) | u128::from(*hi) << 64) as i128)
+}
+
+/// `a` as an `i128` when it fits two limbs of the inline prefix.
+#[inline]
+fn bigint_small128(a: *const BigIntHeader) -> Option<i128> {
+    let a = clean_bigint_ptr(a);
+    if a.is_null() {
+        return Some(0);
+    }
+    unsafe {
+        if (*a).limb_count != BIGINT_LIMBS {
+            return None;
+        }
+        fits_in_i128(&(*a).limbs)
+    }
+}
+
+/// Both operands as `i128`, read before the result allocation can collect.
+#[inline]
+fn bigint_small128_pair(a: *const BigIntHeader, b: *const BigIntHeader) -> Option<(i128, i128)> {
+    Some((bigint_small128(a)?, bigint_small128(b)?))
+}
+
 fn write_i128(value: i128, limbs: &mut [u64; BIGINT_LIMBS]) {
     *limbs = [if value < 0 { u64::MAX } else { 0 }; BIGINT_LIMBS];
     limbs[0] = value as u64;
     limbs[1] = (value >> 64) as u64;
 }
 
+/// Two's-complement limbs to sign and magnitude, 32 bits per digit.
 fn integer_from_limbs(limbs: &[u64]) -> BigInt {
-    let bytes: Vec<u8> = limbs.iter().flat_map(|word| word.to_le_bytes()).collect();
-    BigInt::from_signed_bytes_le(&bytes)
+    let negative = is_negative(limbs);
+    let mut digits = Vec::with_capacity(limbs.len() * 2);
+    // A negative magnitude is `!limbs + 1`; `carry` holds the `+ 1`.
+    let mut carry = negative;
+    for &word in limbs {
+        let word = if negative {
+            let (sum, overflow) = (!word).overflowing_add(u64::from(carry));
+            carry = overflow;
+            sum
+        } else {
+            word
+        };
+        digits.extend([word as u32, (word >> 32) as u32]);
+    }
+    let sign = if negative { Sign::Minus } else { Sign::Plus };
+    BigInt::from_biguint(sign, BigUint::new(digits))
 }
 
+/// The shortest two's-complement limbs of `value`, at least the inline prefix.
 fn integer_limbs(value: &BigInt) -> Vec<u64> {
     if value.bits() > MAX_BIGINT_BITS {
         throw_bigint_overflow();
     }
-    let mut bytes = value.to_signed_bytes_le();
-    let count = bytes.len().div_ceil(8).max(BIGINT_LIMBS);
-    bytes.resize(count * 8, if value.is_negative() { 0xff } else { 0 });
-    bytes
-        .chunks_exact(8)
-        .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
-        .collect()
+    let (sign, mut limbs) = value.to_u64_digits();
+    let negative = sign == Sign::Minus;
+    // One more word than the magnitude always has room for the sign bit.
+    limbs.push(0);
+    if negative {
+        let mut carry = true;
+        for word in &mut limbs {
+            let (sum, overflow) = (!*word).overflowing_add(u64::from(carry));
+            *word = sum;
+            carry = overflow;
+        }
+    }
+    let fill = if negative { u64::MAX } else { 0 };
+    while limbs.len() > 1
+        && limbs[limbs.len() - 1] == fill
+        && (limbs[limbs.len() - 2] >> 63 != 0) == negative
+    {
+        limbs.pop();
+    }
+    if limbs.len() < BIGINT_LIMBS {
+        limbs.resize(BIGINT_LIMBS, fill);
+    }
+    limbs
 }
 
 pub(crate) fn bigint_alloc_with_limbs(limbs: impl AsRef<[u64]>) -> *mut BigIntHeader {

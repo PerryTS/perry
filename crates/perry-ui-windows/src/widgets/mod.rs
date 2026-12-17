@@ -1587,48 +1587,60 @@ unsafe extern "system" fn border_subclass_proc(
     result
 }
 
-/// Set the fixed width of a widget (in pixels).
-pub fn set_fixed_width(handle: i64, width: i32) {
+/// Set the fixed width of a widget (in pixels). Returns whether it changed.
+pub fn set_fixed_width(handle: i64, width: i32) -> bool {
     WIDGETS.with(|w| {
         let mut widgets = w.borrow_mut();
         let idx = (handle - 1) as usize;
-        if idx < widgets.len() {
+        if idx < widgets.len() && widgets[idx].fixed_width != Some(width) {
             widgets[idx].fixed_width = Some(width);
+            true
+        } else {
+            false
         }
-    });
+    })
 }
 
-/// Set the fixed height of a widget (in pixels).
-pub fn set_fixed_height(handle: i64, height: i32) {
+/// Set the fixed height of a widget (in pixels). Returns whether it changed.
+pub fn set_fixed_height(handle: i64, height: i32) -> bool {
     WIDGETS.with(|w| {
         let mut widgets = w.borrow_mut();
         let idx = (handle - 1) as usize;
-        if idx < widgets.len() {
+        if idx < widgets.len() && widgets[idx].fixed_height != Some(height) {
             widgets[idx].fixed_height = Some(height);
+            true
+        } else {
+            false
         }
-    });
+    })
 }
 
-/// Set whether this widget should stretch to match its parent's width.
-pub fn set_match_parent_width(handle: i64, value: bool) {
+/// Set whether this widget should stretch to match its parent's width. Returns whether it changed.
+pub fn set_match_parent_width(handle: i64, value: bool) -> bool {
     WIDGETS.with(|w| {
         let mut widgets = w.borrow_mut();
         let idx = (handle - 1) as usize;
-        if idx < widgets.len() {
+        if idx < widgets.len() && widgets[idx].match_parent_width != value {
             widgets[idx].match_parent_width = value;
+            true
+        } else {
+            false
         }
-    });
+    })
 }
 
-/// Set whether this widget should stretch to match its parent's height.
-pub fn set_match_parent_height(handle: i64, value: bool) {
+/// Set whether this widget should stretch to match its parent's height. Returns whether it changed.
+pub fn set_match_parent_height(handle: i64, value: bool) -> bool {
     WIDGETS.with(|w| {
         let mut widgets = w.borrow_mut();
         let idx = (handle - 1) as usize;
-        if idx < widgets.len() {
+        if idx < widgets.len() && widgets[idx].match_parent_height != value {
             widgets[idx].match_parent_height = value;
+            true
+        } else {
+            false
         }
-    });
+    })
 }
 
 /// Set whether a stack should detach (exclude) hidden children from layout.

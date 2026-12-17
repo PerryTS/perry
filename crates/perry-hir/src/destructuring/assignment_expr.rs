@@ -160,8 +160,8 @@ pub(crate) fn lower_destructuring_assignment(
             // Computed keys destructured here (`{ [k]: t }`), for the rest
             // exclusion below. A pure-expression Sequence has no statement slot
             // to spill a key to, so the key is lowered again for the exclusion.
-            // Only a pattern holding an `await` or `yield` reaches this with a
-            // rest; every other one runs the statement lowering
+            // Only a pattern holding an `await` or `yield` reaches this; every
+            // other one runs the statement lowering
             // (`expr_assign::assignment_iife`), which evaluates each key once.
             let mut computed_excl_keys: Vec<Expr> = Vec::new();
 

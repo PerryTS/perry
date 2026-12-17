@@ -126,11 +126,9 @@ pub use dynamic_arith::{
     js_dynamic_ushr, js_numeric_step, js_to_numeric, js_to_primitive_default_for_add,
 };
 
-// ----- Dynamic index get/set + bare-NaN check -----
+// ----- Dynamic index get/set -----
 pub(crate) use dyn_index::{finite_nonnegative_i32_index, finite_nonnegative_u32_index};
-pub use dyn_index::{
-    js_dyn_index_get, js_dyn_index_set, js_dyn_index_set_strict, js_is_undefined_or_bare_nan,
-};
+pub use dyn_index::{js_dyn_index_get, js_dyn_index_set, js_dyn_index_set_strict};
 
 // ----- to-string conversion helpers -----
 pub use to_string::{

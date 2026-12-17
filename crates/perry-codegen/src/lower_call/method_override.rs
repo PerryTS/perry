@@ -59,7 +59,6 @@ fn expr_constructs_boolean(expr: &perry_hir::Expr) -> bool {
         | Expr::NumberIsNaN(_)
         | Expr::NumberIsFinite(_)
         | Expr::NumberIsInteger(_)
-        | Expr::IsUndefinedOrBareNan(_)
         | Expr::SetHas { .. }
         | Expr::SetDelete { .. }
         | Expr::MapHas { .. }

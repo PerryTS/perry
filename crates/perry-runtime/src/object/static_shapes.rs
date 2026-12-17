@@ -843,7 +843,7 @@ fn install_image_seeds(
                 // whole seed install runs with collection suppressed.
                 if born
                     && entry.flags & unbanded == unbanded
-                    && unsafe { shapes::birth_unbanded_row(seed, entry) }
+                    && unsafe { shapes::birth_unbanded_row(seed, entry, band_adopted) }
                 {
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
@@ -862,7 +862,17 @@ fn install_image_seeds(
                     "perry-static-band: records verified (edges {edges}/{edge_slots} probe {edge_dist}, facts {facts}/{facts_slots} probe {facts_dist} image={facts_image})"
                 );
             }
+            #[cfg(debug_assertions)]
+            shapes::verify_extras_owners();
             if verify {
+                let (extended, image) = shapes::verify_extras_owners();
+                crate::raw_stderr::Line::new()
+                    .str("perry-seed-image: extension owners verified (")
+                    .dec(u64::from(extended))
+                    .str(" records, ")
+                    .dec(u64::from(image))
+                    .str(" in the image)")
+                    .emit();
                 eprintln!(
                     "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
@@ -968,7 +978,14 @@ pub(super) fn is_program_band_facts(rows: *const u8) -> bool {
     !rows.is_null() && rows == facts.cast_const().cast::<u8>()
 }
 
-/// The band has been claimed (by the primary agent, once).
+/// The band has been claimed (by the primary agent, once). Never reset, not
+/// by `perry_image_restart_v1` either: the band's tables and the ConstFn
+/// headers of its rows (`ShapeRecord::with_image_extras`) are the claiming
+/// agent's writable state and keep what it learned. The seeds of the next
+/// run find the first run's records present ([`install_seed`] returns on
+/// `published_static_request`); one that is gone is published with a heap
+/// extension. So no header ever gets a second record, and the order of
+/// retirement and re-seeding does not matter.
 static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// R-STATIC-BAND S1: the program's static band for THIS agent to adopt, or

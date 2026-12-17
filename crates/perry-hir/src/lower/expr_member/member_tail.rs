@@ -914,6 +914,7 @@ pub(crate) fn lower_member_tail(
                         return Ok(Expr::Uint8ArrayGet {
                             array: object,
                             index,
+                            element_offset: member.span.lo.0,
                         });
                     }
                 }

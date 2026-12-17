@@ -1092,9 +1092,6 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
             Expr::ObjectCoerce(Box::new(substitute_expr(value, substitutions)))
         }
         Expr::IsNaN(value) => Expr::IsNaN(Box::new(substitute_expr(value, substitutions))),
-        Expr::IsUndefinedOrBareNan(value) => {
-            Expr::IsUndefinedOrBareNan(Box::new(substitute_expr(value, substitutions)))
-        }
         Expr::IsFinite(value) => Expr::IsFinite(Box::new(substitute_expr(value, substitutions))),
         Expr::StaticPluginResolve(value) => {
             Expr::StaticPluginResolve(Box::new(substitute_expr(value, substitutions)))

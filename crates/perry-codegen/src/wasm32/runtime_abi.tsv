@@ -1553,7 +1553,6 @@ js_fetch_get	ptr	ptr
 js_fetch_get_with_auth	ptr	ptr,ptr
 js_fetch_handle_kind	i8u	usize
 js_fetch_headers_prototype	ptr	
-js_fetch_headers_to_json	i64	f64
 js_fetch_input_ptr	i64	f64
 js_fetch_is_userland_object	i32s	f64
 js_fetch_notify_signal_aborted	void	i64
@@ -1579,7 +1578,7 @@ js_fetch_stream_status	f64	f64
 js_fetch_take_pending_redirect	i32s	
 js_fetch_take_pending_signal	f64	
 js_fetch_unwrap_handle	f64	f64
-js_fetch_with_options	ptr	ptr,ptr,ptr,ptr
+js_fetch_with_options	ptr	ptr,ptr,ptr
 js_ffi_arg_ptr	i64	f64
 js_ffi_root_get_heap_addr	i64	usize
 js_ffi_root_get_nanbox	i64	usize
@@ -1854,7 +1853,6 @@ js_has_path_module	f64	f64
 js_headers_append	f64	f64,f64,f64
 js_headers_delete	f64	f64,f64
 js_headers_entries	f64	f64
-js_headers_fetch_object_json	ptr	f64
 js_headers_for_each	f64	f64,f64
 js_headers_from_value	f64	f64
 js_headers_get	f64	f64,f64
@@ -2030,7 +2028,6 @@ js_is_registered_ffi_handle	i32s	i64
 js_is_registered_net_socket_handle	i32s	i64
 js_is_symbol	i32s	f64
 js_is_truthy	i32s	f64
-js_is_undefined_or_bare_nan	i32s	f64
 js_iter_result_get_done	f64	
 js_iter_result_get_value	f64	
 js_iter_result_get_value_f64	f64	
@@ -3692,7 +3689,6 @@ js_register_global_fetch_constructors	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr
 js_register_global_fetch_notify_abort	void	ptr
 js_register_global_fetch_with_options	void	ptr
 js_register_global_headers_entries_json	void	ptr
-js_register_global_headers_object_json	void	ptr
 js_register_global_headers_prototype	void	ptr
 js_register_handle_method_dispatch	void	ptr
 js_register_handle_method_dispatch_extension	void	ptr
