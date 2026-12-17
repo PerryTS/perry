@@ -344,6 +344,14 @@ fn changes_from_notify(event: Event) -> Vec<Change> {
     }
 }
 
+/// Whether `error` only names descendants of `root` that the recursive walk could
+/// not watch. The rest of the tree stays covered unless the OS watch limit was hit.
+fn is_skipped_descendant(root: &Path, error: &notify::Error) -> bool {
+    !matches!(error.kind, notify::ErrorKind::MaxFilesWatch)
+        && !error.paths.is_empty()
+        && error.paths.iter().all(|path| path != root)
+}
+
 fn snapshot_entry(path: &Path) -> Option<SnapshotEntry> {
     let metadata = fs::symlink_metadata(path).ok()?;
     let modified_ns = metadata
@@ -740,6 +748,7 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let active = Arc::new(AtomicBool::new(true));
         let callback_active = active.clone();
+        let watched_root = root.clone();
         let mut watcher = match notify::recommended_watcher(move |result: notify::Result<Event>| {
             if !callback_active.load(Ordering::Acquire) {
                 return;
@@ -752,6 +761,7 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
                         queue_pending(Pending::Changes(id, changes));
                     }
                 }
+                Err(error) if is_skipped_descendant(&watched_root, &error) => {}
                 Err(error) => queue_pending(Pending::Error(id, error.to_string())),
             }
         }) {
@@ -1041,6 +1051,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn skipped_descendants_are_not_subscription_errors() {
+        let root = Path::new("/w/root");
+        let at = |error: notify::Error, path: &str| error.add_path(PathBuf::from(path));
+        let looped = || notify::Error::generic("symbolic link loop");
+        assert!(is_skipped_descendant(root, &at(looped(), "/w/root/link")));
+        assert!(!is_skipped_descendant(root, &at(looped(), "/w/root")));
+        assert!(!is_skipped_descendant(root, &looped()));
+        let limit = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+        assert!(!is_skipped_descendant(root, &at(limit, "/w/root/sub")));
     }
 
     #[test]
