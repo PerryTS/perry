@@ -1136,6 +1136,128 @@ mod tests {
         }
     }
 
+    /// Birth the class rows of class `cid` on the path an agent that did not
+    /// adopt the program's proto pages takes (its own identity cell): one
+    /// keyed image row and one keyless one, at fixture contents `first` and
+    /// `first + 1`. Returns their words and the keyed row's key list (a
+    /// program's is an immortal image cell; a test roots this one).
+    unsafe fn birth_unadopted_class_rows(cid: u32, first: u32) -> ([LayoutWord; 2], u64) {
+        let table = &crate::state::state().shapes;
+        let keys = crate::object::static_shapes::canonical_keys_for_names(&[b"k0", b"k1"]);
+        let (list, node) = (keys.arr() as u64, keys.node());
+        let mut words = [LayoutWord(0); 2];
+        for (i, keyed) in [true, false].into_iter().enumerate() {
+            let word = LayoutWord(crate::object::static_shapes::fixtures::fixture_word(
+                first + i as u32,
+            ));
+            let id = ShapeId(word.0.wrapping_add(0x10000));
+            use perry_abi::shape_record as row;
+            let mut record = ShapeRecord::from_abi(if keyed {
+                row::on_class(
+                    row::plain_seed_row(list, 2, 2, 0, node, id, word, [0; 2], [0; 2]),
+                    cid,
+                )
+            } else {
+                row::keyless_class_row(cid, 3, id, word)
+            });
+            let slab = table.slab_mut();
+            record.proto_cell = slab.identity_cell(record.proto_id);
+            assert!(slab.birth_static(id, word, record).is_ok(), "row {i} born");
+            words[i] = word;
+        }
+        (words, list)
+    }
+
+    /// Each class row's cell is its class's identity word, and reads it.
+    fn assert_rows_agree(words: &[LayoutWord; 2], pid: u64, what: &str) {
+        let slot = crate::object::shapes::identity_word_slot(pid).expect("a class word");
+        for word in words {
+            // SAFETY: a static row of this agent (row 0 absent = the empty record).
+            let record = unsafe { &*ShapeSlab::agent_record_for_word(*word) };
+            assert_eq!(record.proto_id, pid, "{what}: row {word:?} on its class");
+            assert_eq!(record.proto_cell, slot as usize as u64, "{what}: row {word:?} cell");
+            assert_eq!(
+                crate::object::shapes::shape_prototype_word(*word),
+                crate::object::shapes::identity_prototype_word(pid),
+                "{what}: row {word:?} reads its class word"
+            );
+        }
+    }
+
+    fn prototype_bits() -> u64 {
+        let proto = crate::object::js_object_alloc(0, 0);
+        crate::value::js_nanbox_pointer(proto as i64).to_bits()
+    }
+
+    /// R-CLASS-ROW (gc ask): an image restart (`perry_image_restart_v1`) and
+    /// the collection after it leave a keyed and a keyless class row on the
+    /// class's word: the rows stay (static rows are never retired), their
+    /// cells are still the class word, and the next run's class word is what
+    /// they read.
+    #[test]
+    fn a_restart_leaves_class_rows_on_their_class_word() {
+        crate::test_support::bootstrap_test_thread();
+        const CID: u32 = 0x5134;
+        let pid = PROTO_ID_CLASS | u64::from(CID);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        let (words, list) = unsafe { birth_unadopted_class_rows(CID, 0x3b2) };
+        let _keys = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(list as i64));
+        crate::object::shapes::write_identity_word(pid, prototype_bits());
+        drop(_no_gc);
+        assert_rows_agree(&words, pid, "first run");
+        crate::image_restart::perry_image_restart_v1();
+        assert_rows_agree(&words, pid, "after restart");
+        crate::gc::js_gc_collect();
+        assert_rows_agree(&words, pid, "after restart and collection");
+        let next = prototype_bits();
+        crate::object::shapes::write_identity_word(pid, next);
+        assert_eq!(crate::object::shapes::identity_prototype_word(pid), next);
+        assert_rows_agree(&words, pid, "next run");
+    }
+
+    /// R-CLASS-ROW (gc ask): an agent with a class page already allocated
+    /// refuses the program's proto pages (nothing adopted, the fixture pages
+    /// untouched), and its class rows are still born on its own class word.
+    #[test]
+    fn an_allocated_class_page_refuses_the_proto_pages_and_the_class_still_builds() {
+        crate::test_support::bootstrap_test_thread();
+        // A class id on the first page, the one the fixture's pages cover.
+        const CID: u32 = 7;
+        let pid = PROTO_ID_CLASS | u64::from(CID);
+        // An unbuilt holder published before the claim allocates the page.
+        crate::object::shapes::write_identity_word(pid, crate::value::TAG_UNDEFINED);
+        let page: &'static mut perry_abi::PerryProtoWordPageV1 =
+            Box::leak(unsafe { Box::new_zeroed().assume_init() });
+        let page_ptr: *mut perry_abi::PerryProtoWordPageV1 = page;
+        let pages = perry_abi::PerryProtoPagesV1 {
+            page_count: 1,
+            _pad: 0,
+            pages: page_ptr,
+        };
+        assert!(
+            !unsafe { crate::object::shapes::adopt_program_proto_pages(&pages) },
+            "an allocated class page refuses the proto pages"
+        );
+        let slot = crate::object::shapes::identity_word_slot(pid).unwrap() as usize;
+        let start = page_ptr as usize;
+        assert!(
+            !(start..start + std::mem::size_of::<perry_abi::PerryProtoWordPageV1>())
+                .contains(&slot),
+            "the class word stays in the agent's own page"
+        );
+        let words = {
+            let _no_gc = crate::gc::GcSuppressScope::new();
+            let (words, _) = unsafe { birth_unadopted_class_rows(CID, 0x3b4) };
+            crate::object::shapes::write_identity_word(pid, prototype_bits());
+            words
+        };
+        assert_rows_agree(&words, pid, "refused pages");
+        // SAFETY: the leaked fixture page, never adopted.
+        let untouched = unsafe { (*page_ptr).words.iter().all(|&w| w == 0) };
+        assert!(untouched, "nothing was written into the refused pages");
+    }
+
     /// R-ROW-IMAGE: the driver's templates are the runtime's, field by field.
     #[test]
     fn the_image_row_templates_are_the_plain_seed_templates() {
