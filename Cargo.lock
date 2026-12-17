@@ -3476,7 +3476,7 @@ dependencies = [
  "bitflags 2.13.2",
  "inkwell_internals",
  "libc",
- "llvm-sys",
+ "llvm-sys 221.1.3",
  "thiserror 2.0.21",
 ]
 
@@ -3993,9 +3993,23 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "llvm-sys"
-version = "221.1.2"
+version = "221.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e94aa5b03c11c1ba1815bb79083ac0a3490b7b20cd7e2654502c0c39987ff14"
+checksum = "d9e9601c284001a01513c866b656d5fe2e569779189fe5812696e56bf9665c95"
+dependencies = [
+ "anyhow",
+ "cc",
+ "lazy_static",
+ "libc",
+ "regex-lite",
+ "semver",
+]
+
+[[package]]
+name = "llvm-sys"
+version = "231.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2e9bcc908583d3ceaa3b4859444c619113d5b70587b98774a20fd6c56fb5bc0"
 dependencies = [
  "anyhow",
  "cc",
@@ -5124,7 +5138,7 @@ dependencies = [
  "cc",
  "flate2",
  "inkwell",
- "llvm-sys",
+ "llvm-sys 231.0.4",
  "log",
  "memchr",
  "perry-abi",
@@ -5483,7 +5497,7 @@ dependencies = [
  "clap",
  "gimli 0.34.0",
  "iced-x86",
- "llvm-sys",
+ "llvm-sys 231.0.4",
  "object 0.41.0",
  "perry-abi",
  "perry-dispatch",
