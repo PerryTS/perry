@@ -453,13 +453,16 @@ impl<'a> Gen<'a> {
                 let _ = self.expr_zs(fx, e);
             }
             Stmt::Return(e, _) => {
-                if let Some(e) = e {
-                    let v = self.expr_zs(fx, e);
-                    let v = self.live_gate(fx, v);
-                    self.m.edge(v, fx.ret);
-                } else {
-                    self.m.add_prim(fx.ret, prim::UNDEF);
-                }
+                // Rule R-BARE-RETURN (ECMA-262 14.10.1): `return;` returns
+                // `undefined` exactly as `return undefined;` does, so it
+                // passes the same DEADARM gate: a bare return in an arm that
+                // never runs adds nothing to the result.
+                let v = match e {
+                    Some(e) => self.expr_zs(fx, e),
+                    None => self.prim_node(prim::UNDEF),
+                };
+                let v = self.live_gate(fx, v);
+                self.m.edge(v, fx.ret);
             }
             Stmt::If {
                 condition,
