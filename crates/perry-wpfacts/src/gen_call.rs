@@ -681,6 +681,7 @@ impl<'a> Gen<'a> {
         let cfx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f,
             this: info.this,
