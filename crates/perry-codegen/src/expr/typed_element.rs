@@ -469,6 +469,9 @@ fn is_int_kind(kind: u8) -> bool {
 pub(crate) enum Lane {
     Num(String),
     Int(String),
+    /// INTSUM1 R-EXACT-SUM: an exact integer key past int32 (an i64 of an
+    /// exact chain, `|k| < 2^53`); keys only.
+    Wide(String),
 }
 
 impl Lane {
@@ -477,6 +480,7 @@ impl Lane {
         match self {
             Lane::Num(v) => v.clone(),
             Lane::Int(i) => ctx.block().sitofp(I32, i, DOUBLE),
+            Lane::Wide(k) => ctx.block().sitofp(I64, k, DOUBLE),
         }
     }
 }
@@ -573,13 +577,34 @@ fn never_negative_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
 }
 
-/// Lowers `index` in the form [`int_key`] chose.
+/// INTSUM1 R-EXACT-SUM, key: `index` is an exact integer chain past int32
+/// (`exact::sum_bits`, at most 53 bits) where [`int_key`] does not hold. The
+/// bounds test is one unsigned i64 compare; a miss takes the exit with
+/// `sitofp` of the key, the exact Number.
+fn wide_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    int_lane_enabled()
+        && !int_key(ctx, index)
+        && super::i32_fast_path::exact::sum_bits(ctx, index).is_some()
+}
+
+/// Whether `index` is lowered as an integer ([`int_key`] or [`wide_key`]).
+fn integer_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    int_key(ctx, index) || wide_key(ctx, index)
+}
+
+/// Lowers `index` in the form [`int_key`] / [`wide_key`] chose (`int`: one
+/// of them holds).
 fn lower_key(ctx: &mut FnCtx<'_>, index: &Expr, int: bool) -> Result<Lane> {
-    Ok(if int {
-        Lane::Int(super::lower_expr_as_i32(ctx, index)?)
-    } else {
-        Lane::Num(super::lower_expr(ctx, index)?)
-    })
+    if !int {
+        return Ok(Lane::Num(super::lower_expr(ctx, index)?));
+    }
+    if int_key(ctx, index) {
+        return Ok(Lane::Int(super::lower_expr_as_i32(ctx, index)?));
+    }
+    match super::i32_fast_path::exact::try_lower_i64(ctx, index, "ta-key")? {
+        Some(k) => Ok(Lane::Wide(k)),
+        None => Ok(Lane::Num(super::lower_expr(ctx, index)?)),
+    }
 }
 
 /// Lowers the object (rooted) and the key (in its [`int_key`] form), in
@@ -591,7 +616,7 @@ fn with_receiver_and_key<'f, R>(
     index: &Expr,
     body: impl FnOnce(&mut FnCtx<'f>, &str, &Lane) -> Result<R>,
 ) -> Result<R> {
-    if int_key(ctx, index) {
+    if integer_key(ctx, index) {
         crate::rooting::with_operands_rooted_across(
             ctx,
             &[object],
@@ -725,7 +750,7 @@ pub(crate) fn try_lower_store(
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let held = held_for(ctx, object, kind, proven);
     let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
-    let key_int = int_key(ctx, index);
+    let key_int = integer_key(ctx, index);
     // R-TA-INT-LANE: an exact int32 value into kinds 0-5. Else
     // R-TA-STORE-LANE: a discarded value whose ToInt32 the element takes.
     let value_int = int_value(ctx, kind, value);
@@ -733,8 +758,7 @@ pub(crate) fn try_lower_store(
         && value_discarded
         && (integer_index || key_int || key_is_number(ctx, index))
         && store_lane_admitted(ctx, value, kind, proven);
-    let number =
-        !value_int && !lane && super::dispatch::math_operand_is_proven_number(ctx, value);
+    let number = !value_int && !lane && super::dispatch::math_operand_is_proven_number(ctx, value);
     // Object, key, value in order. An int key holds no reference, so it is
     // lowered inside the window with the value; a Number key is rooted
     // across the value like the object.
@@ -767,7 +791,7 @@ pub(crate) fn try_lower_store(
             if ctx.block().is_terminated() {
                 return Ok(Some(match stored {
                     Lane::Num(v) => v,
-                    Lane::Int(_) => undefined_literal(),
+                    Lane::Int(_) | Lane::Wide(_) => undefined_literal(),
                 }));
             }
             let key = key.unwrap_or_else(|| Lane::Num(values[1].clone()));
@@ -1024,6 +1048,13 @@ fn emit_index_below(
             let ok = blk.icmp_ult(I32, index, len);
             let wide = blk.zext(I32, index, I64);
             return (wide, ok);
+        }
+        Lane::Wide(k) => {
+            // INTSUM1: an exact integer; unsigned, a negative key is above
+            // every length.
+            let len = blk.zext(I32, len, I64);
+            let ok = blk.icmp_ult(I64, k, &len);
+            return (k.clone(), ok);
         }
         Lane::Num(key) => key,
     };
@@ -1282,6 +1313,7 @@ fn emit_admitted_address(
 fn in_range_index(blk: &mut crate::block::LlBlock, key: &Lane) -> String {
     let index = match key {
         Lane::Int(index) => index.clone(),
+        Lane::Wide(k) => return k.clone(),
         Lane::Num(key) => blk.fptosi(DOUBLE, key, I32),
     };
     blk.zext(I32, &index, I64)
@@ -1360,7 +1392,7 @@ fn emit_store(
         // run user code, which the runtime orders before the index check.
         // An i32 lane (`store_lane_admitted`) is a Number already.
         let (number, clamped) = match value {
-            Lane::Int(_) => ("true".to_string(), None),
+            Lane::Int(_) | Lane::Wide(_) => ("true".to_string(), None),
             // R-TA-STORE-NUMBER: a proven Number converts inline for every
             // value (ToInt32 below), so it never needs the exit.
             Lane::Num(_) if proven_number && is_modular_kind(kind) => ("true".to_string(), None),
@@ -1385,6 +1417,7 @@ fn emit_store(
         };
         match value {
             Lane::Int(int) => emit_int_lane_store(ctx.block(), &ptr, int, kind),
+            Lane::Wide(_) => unreachable!("a store value is never a wide key"),
             Lane::Num(value) if proven_number && is_modular_kind(kind) => {
                 let int = ctx.toint32_wrap(value);
                 emit_int_lane_store(ctx.block(), &ptr, &int, kind);
@@ -2092,7 +2125,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                 let (hoisted, in_range) = hoisted_for(ctx, object, index, *kind);
                 let held = held_for(ctx, object, *kind, *proven);
                 let boxed = super::lower_expr(ctx, object)?;
-                let key = lower_key(ctx, index, int_key(ctx, index))?;
+                let key = lower_key(ctx, index, integer_key(ctx, index))?;
                 let admit = Admit {
                     kind: *kind,
                     integer_index,

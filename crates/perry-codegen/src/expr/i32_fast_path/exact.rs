@@ -1,0 +1,383 @@
+//! INTSUM1 R-EXACT-SUM: an Add/Sub chain (and a multiply by an integer
+//! literal) whose leaves are *exactly* integers, by value, and whose
+//! magnitude stays below 2^53, is computed in integers, never in doubles.
+//!
+//! Exact leaves (the JS value equals the machine integer):
+//! - an integer literal with |n| <= 2^53 - 1;
+//! - an exact int32 ([`super::temps::exact`]: a canonical signed-i32 local, a
+//!   range-proven expression, a bitwise result `& | ^ << >>` with an operand
+//!   that is not a BigInt, a selection of those);
+//! - `x >>> k`: a uint32 (a BigInt operand throws), zero-extended.
+//!
+//! A bare `integer_locals` local is no leaf (#7232: its i32 is only the low
+//! 32 bits of its value).
+//!
+//! With magnitude bits `b` (`combine_i32_chain_bits`: Add/Sub +1, Mul sums,
+//! capped at 53) every intermediate JS value is an integer a double holds
+//! exactly, so the JS result is the mathematical one, which `i64` (or `i32`
+//! when `b <= 31`) computes without overflow. The leaves are lowered by
+//! their own lowering, in order, so effects are unchanged.
+//!
+//! Consumers: a double context gets `sitofp` of the integer (exact, and
+//! [`source_of`] gives the integer back to a key normalizer); typed-array
+//! keys take the integer directly (`typed_element`); a compare of two exact
+//! chains is one `icmp`.
+//!
+//! `PERRY_EXACT_SUM=0` restores the double lowering. Negative control
+//! `PERRY_FACTS_SABOTAGE=isum`: the cap is one bit higher (54), so a chain
+//! that passes 2^53 is wrongly taken as exact.
+
+use anyhow::Result;
+use perry_hir::{BinaryOp, CompareOp, Expr};
+
+use super::{integer_magnitude_bits, FnCtx, F64_EXACT_INTEGER_BITS, I32_CHAIN_LEAF_BITS};
+use crate::types::{LlvmType, DOUBLE, I32, I64};
+
+pub(crate) fn enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_EXACT_SUM").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+fn cap() -> u32 {
+    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        let sabotage = std::env::var("PERRY_FACTS_SABOTAGE")
+            .is_ok_and(|v| v.split(',').any(|r| r.trim() == "isum"));
+        F64_EXACT_INTEGER_BITS + u32::from(sabotage)
+    })
+}
+
+/// `PERRY_ISUM_DUMP=1` (or `PERRY_FACTS_DUMP`): one `# isum` line per site
+/// that switches; `PERRY_ISUM_DUMP=2` also prints the sum sites that do not,
+/// with the first leaf that is not exact.
+fn dump_level() -> u8 {
+    static L: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *L.get_or_init(|| match std::env::var("PERRY_ISUM_DUMP").as_deref() {
+        Ok("2") => 2,
+        Ok(_) => 1,
+        Err(_) if std::env::var_os("PERRY_FACTS_DUMP").is_some() => 1,
+        Err(_) => 0,
+    })
+}
+
+/// The width an exact chain is computed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Width {
+    I32,
+    I64,
+}
+
+impl Width {
+    pub(crate) fn ty(self) -> LlvmType {
+        match self {
+            Width::I32 => I32,
+            Width::I64 => I64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    /// A literal.
+    Lit(i64),
+    /// An exact int32.
+    I32,
+    /// An exact uint32 (`>>>`).
+    U32,
+}
+
+fn leaf(ctx: &FnCtx<'_>, e: &Expr) -> Option<(Leaf, u32)> {
+    match e {
+        Expr::Integer(n) => {
+            (n.unsigned_abs() < (1u64 << 53)).then(|| (Leaf::Lit(*n), integer_magnitude_bits(*n)))
+        }
+        Expr::Binary {
+            op: BinaryOp::UShr, ..
+        } => Some((Leaf::U32, I32_CHAIN_LEAF_BITS)),
+        _ if super::temps::exact(ctx, e) => Some((Leaf::I32, I32_CHAIN_LEAF_BITS)),
+        _ => None,
+    }
+}
+
+fn is_sum_op(op: BinaryOp) -> bool {
+    matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+}
+
+/// `|v| < 2^bits` for an exact chain or leaf `e`.
+fn bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    chain_bits(ctx, e).or_else(|| leaf(ctx, e).map(|(_, b)| b))
+}
+
+/// [`bits`] of an operation node. A multiply needs a positive integer
+/// literal operand: `0 * -1` is -0, which no integer holds, and a positive
+/// factor makes 0 only from +0.
+fn chain_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    let Expr::Binary {
+        op, left, right, ..
+    } = e
+    else {
+        return None;
+    };
+    if !is_sum_op(*op) {
+        return None;
+    }
+    if *op == BinaryOp::Mul
+        && !matches!(left.as_ref(), Expr::Integer(n) if *n > 0)
+        && !matches!(right.as_ref(), Expr::Integer(n) if *n > 0)
+    {
+        return None;
+    }
+    let l = bits(ctx, left)?;
+    let r = bits(ctx, right)?;
+    let b = if *op == BinaryOp::Mul {
+        l + r
+    } else {
+        l.max(r) + 1
+    };
+    (b <= cap()).then_some(b)
+}
+
+/// The magnitude bits of `e` when it is an exact chain with at least one
+/// operation (a bare leaf is its own consumer's business).
+pub(crate) fn sum_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    if !enabled() {
+        return None;
+    }
+    match e {
+        Expr::Binary { op, .. } if is_sum_op(*op) => chain_bits(ctx, e),
+        _ => None,
+    }
+}
+
+/// `e` (an exact chain or leaf) as an integer of `width`. The caller checked
+/// [`bits`] fits `width`.
+pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<String> {
+    let ty = width.ty();
+    if let Expr::Binary {
+        op, left, right, ..
+    } = e
+    {
+        if chain_bits(ctx, e).is_some() {
+            let l = lower(ctx, left, width)?;
+            let r = lower(ctx, right, width)?;
+            let name = match op {
+                BinaryOp::Add => "add",
+                BinaryOp::Sub => "sub",
+                _ => "mul",
+            };
+            let blk = ctx.block();
+            let dst = blk.fresh_reg();
+            blk.emit_raw(format!("{dst} = {name} nsw {ty} {l}, {r}"));
+            return Ok(dst);
+        }
+    }
+    let Some((kind, _)) = leaf(ctx, e) else {
+        anyhow::bail!("exact_sum: not an exact leaf");
+    };
+    match kind {
+        Leaf::Lit(n) => Ok(n.to_string()),
+        Leaf::I32 => {
+            let int = if super::can_lower_expr_as_i32_in_current_region(ctx, e) {
+                super::lower_expr_as_i32(ctx, e)?
+            } else {
+                let d = crate::expr::lower_expr(ctx, e)?;
+                let blk = ctx.block();
+                match blk.widened_i32_source(&d) {
+                    Some(i) => i,
+                    // An exact int32 Number: `fptosi` is exact.
+                    None => blk.fptosi(DOUBLE, &d, I32),
+                }
+            };
+            Ok(match width {
+                Width::I32 => int,
+                Width::I64 => ctx.block().sext(I32, &int, I64),
+            })
+        }
+        Leaf::U32 => {
+            // A uint32 is 32 bits wide, so its chain is i64.
+            let d = crate::expr::lower_expr(ctx, e)?;
+            Ok(ctx.block().fptosi(DOUBLE, &d, I64))
+        }
+    }
+}
+
+/// The exact chain `e` as an i64, when it is one ([`sum_bits`]), with a
+/// `# isum` dump line for `consumer`.
+pub(crate) fn try_lower_i64(
+    ctx: &mut FnCtx<'_>,
+    e: &Expr,
+    consumer: &str,
+) -> Result<Option<String>> {
+    let Some(b) = sum_bits(ctx, e) else {
+        miss(ctx, e, consumer);
+        return Ok(None);
+    };
+    note(ctx, e, b, consumer, Width::I64);
+    Ok(Some(lower(ctx, e, Width::I64)?))
+}
+
+/// `e`'s Number (as the double lowering makes it) is never -0, so the
+/// integer (which has no -0) is its value. A range-proven leaf may be a -0
+/// the interval tolerates; an i32-slot local reads as `sitofp` of its slot.
+/// `a + b` is -0 only for -0 + -0, `a - b` only for -0 - (+0), `a * k`
+/// (k > 0) only for -0 * k.
+fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        Expr::Integer(_) => true,
+        Expr::LocalGet(id) => {
+            matches!(ctx.local_slot_reps.get(id), Some(crate::expr::SlotRep::I32))
+                || (ctx.i32_counter_slots.contains_key(id)
+                    && !ctx.numeric_accumulator_f64_slots.contains_key(id)
+                    && ctx.receiver_descriptors.rooted_box_slot(*id).is_none())
+        }
+        Expr::Binary {
+            op, left, right, ..
+        } => match op {
+            BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::Shr
+            | BinaryOp::UShr => true,
+            BinaryOp::Add => never_neg_zero(ctx, left) || never_neg_zero(ctx, right),
+            BinaryOp::Sub => never_neg_zero(ctx, left),
+            BinaryOp::Mul if matches!(left.as_ref(), Expr::Integer(_)) => {
+                never_neg_zero(ctx, right)
+            }
+            BinaryOp::Mul => never_neg_zero(ctx, left),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Double context: an exact chain past int32 (bits 32..=53) that is never
+/// -0, as `sitofp` of its i64. The double is recorded with its i64 source
+/// ([`source_of`]).
+pub(crate) fn try_lower_double(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
+    let Some(b) = sum_bits(ctx, e) else {
+        if dump_level() >= 2 {
+            miss(ctx, e, "dbl");
+        }
+        return Ok(None);
+    };
+    if !never_neg_zero(ctx, e) {
+        if dump_level() >= 1 {
+            eprintln!(
+                "# isum-miss {} {} consumer=dbl leaf=negzero",
+                ctx.func.name,
+                render(e)
+            );
+        }
+        return Ok(None);
+    }
+    if b <= 31 {
+        return Ok(None);
+    }
+    note(ctx, e, b, "dbl", Width::I64);
+    let k = lower(ctx, e, Width::I64)?;
+    let d = ctx.block().sitofp(I64, &k, DOUBLE);
+    ctx.exact_i64_doubles.insert(d.clone(), k);
+    Ok(Some(d))
+}
+
+/// The i64 an exact-chain double was made from ([`try_lower_double`]), when
+/// `d` is that double. The i64 dominates every use of `d` (same block).
+pub(crate) fn source_of(ctx: &FnCtx<'_>, d: &str) -> Option<String> {
+    ctx.exact_i64_doubles.get(d).cloned()
+}
+
+/// `left <op> right` as one `icmp` of two exact chains, at least one of them
+/// past int32 (narrower ones are `temps::try_lower_compare`'s).
+pub(crate) fn try_lower_compare(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
+    if !enabled() {
+        return Ok(None);
+    }
+    let Expr::Compare {
+        op, left, right, ..
+    } = e
+    else {
+        return Ok(None);
+    };
+    let pred = match op {
+        CompareOp::Lt => "slt",
+        CompareOp::Le => "sle",
+        CompareOp::Gt => "sgt",
+        CompareOp::Ge => "sge",
+        CompareOp::Eq => "eq",
+        CompareOp::Ne => "ne",
+        _ => return Ok(None),
+    };
+    let (Some(l), Some(r)) = (bits(ctx, left), bits(ctx, right)) else {
+        return Ok(None);
+    };
+    if sum_bits(ctx, left).max(sum_bits(ctx, right)).unwrap_or(0) <= 31 {
+        return Ok(None);
+    }
+    note(ctx, e, l.max(r), "cmp", Width::I64);
+    let a = lower(ctx, left, Width::I64)?;
+    let b = lower(ctx, right, Width::I64)?;
+    let blk = ctx.block();
+    let dst = blk.fresh_reg();
+    blk.emit_raw(format!("{dst} = icmp {pred} i64 {a}, {b}"));
+    Ok(Some(dst))
+}
+
+fn render(e: &Expr) -> String {
+    match e {
+        Expr::Integer(n) => n.to_string(),
+        Expr::LocalGet(id) => format!("l{id}"),
+        Expr::Binary {
+            op, left, right, ..
+        } => format!("({} {op:?} {})", render(left), render(right)),
+        Expr::Compare {
+            op, left, right, ..
+        } => format!("({} {op:?} {})", render(left), render(right)),
+        Expr::IndexGet { object, index, .. } => format!("{}[{}]", render(object), render(index)),
+        Expr::Call { .. } => "call".to_string(),
+        _ => "?".to_string(),
+    }
+}
+
+fn note(ctx: &FnCtx<'_>, e: &Expr, bits: u32, consumer: &str, width: Width) {
+    if dump_level() >= 1 {
+        eprintln!(
+            "# isum {} {} bits={bits} consumer={consumer} width={width:?}",
+            ctx.func.name,
+            render(e)
+        );
+    }
+}
+
+/// A sum site that does not switch: the first leaf that is not exact.
+fn miss(ctx: &FnCtx<'_>, e: &Expr, consumer: &str) {
+    if dump_level() < 1 || !enabled() {
+        return;
+    }
+    let Expr::Binary { op, .. } = e else {
+        return;
+    };
+    if !matches!(op, BinaryOp::Add | BinaryOp::Sub) {
+        return;
+    }
+    fn first_bad<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<&'e Expr> {
+        match e {
+            Expr::Binary {
+                op, left, right, ..
+            } if is_sum_op(*op) => first_bad(ctx, left).or_else(|| first_bad(ctx, right)),
+            _ if leaf(ctx, e).is_some() => None,
+            _ => Some(e),
+        }
+    }
+    let why = first_bad(ctx, e).map_or_else(|| "bits".to_string(), render);
+    eprintln!(
+        "# isum-miss {} {} consumer={consumer} leaf={why}",
+        ctx.func.name,
+        render(e)
+    );
+}

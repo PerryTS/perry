@@ -275,6 +275,9 @@ pub(crate) fn lower_test(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
     }
     // N1: a test of two exact int32 chains is one integer compare.
+    if let Some(bit) = crate::expr::exact_sum::try_lower_compare(ctx, expr)? {
+        return Ok(bit);
+    }
     if let Some(bit) = crate::expr::i32_temps::try_lower_compare(ctx, expr)? {
         return Ok(bit);
     }
