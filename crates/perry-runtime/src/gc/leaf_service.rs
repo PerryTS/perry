@@ -358,6 +358,22 @@ pub(crate) unsafe fn remember_promoted_large_container_into<const DIAGNOSTICS: b
 
 /// [`remember_promoted_large_container_into`] for a cycle that keeps the
 /// remembered set (a sweep): the entries are published at once.
+/// R-STUB-SLOT, the mutator's half: array chain compression
+/// (`array::forwarding`) rewrites the first stub's forwarding word to the
+/// live head. An in-place promotion leaves the stubs of an Eden chain old and
+/// a young-large head young, so an old stub's word can come to name a young
+/// head it did not name before: remember that word exactly as the promotion
+/// rebuild does for a forwarded header (`repair_promoted_leaf_edges`). A
+/// young stub owes nothing; an old head needs no bit.
+pub(crate) unsafe fn remember_rewritten_growth_stub(h: *mut GcHeader) {
+    if !crate::arena::pointer_in_old_gen(h as usize + GC_HEADER_SIZE) {
+        return;
+    }
+    let mut sticky = StickyRememberedSet::default();
+    remember_evacuated_old_to_young_slot(&mut sticky, h, (h as *mut u8).add(GC_HEADER_SIZE).cast());
+    sticky.restore();
+}
+
 pub(crate) unsafe fn remember_promoted_large_container(h: *mut GcHeader) {
     let mut sticky = StickyRememberedSet::default();
     remember_promoted_large_container_into::<false>(&mut sticky, h);
