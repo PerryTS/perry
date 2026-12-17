@@ -318,6 +318,10 @@ fn static_allocation_range_and_numeric_proofs_remove_all_admission_checks() {
         "static proof must remove the guards themselves"
     );
     assert!(
+        text.contains("indexed.owner.attached"),
+        "a birth extent holds only while the buffer is attached: one live-length test"
+    );
+    assert!(
         ir("Float64Array", rmw()).contains("indexed.owner.admitted"),
         "unproven annotations still need guards"
     );
@@ -978,6 +982,10 @@ fn a_proven_owner_selects_the_kind_of_an_unannotated_binding() {
     assert!(
         !proven.contains("indexed.owner.admitted"),
         "owner, extent and number input are all proven: no entry test"
+    );
+    assert!(
+        proven.contains("indexed.owner.attached"),
+        "the birth extent still needs the live length (a detach clears it)"
     );
     // A lying annotation loses to the fact: the fact's width is used.
     let mut facts = u8_owner(1, 4);
