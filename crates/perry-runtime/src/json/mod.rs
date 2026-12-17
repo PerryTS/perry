@@ -112,7 +112,7 @@ pub(crate) use simd::find_string_terminator;
 pub(crate) use stringify::{
     arm_to_json_result_guard, check_stringify_nesting_depth, estimate_json_size, is_closure_value,
     is_object_pointer, is_symbol_value, object_get_to_json, stringify_value, write_escaped_string,
-    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string,
+    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string, ToJson,
 };
 pub(crate) use stringify_api::try_stringify_lazy_array;
 pub(crate) use stringify_buffer::{
