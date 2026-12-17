@@ -58,8 +58,9 @@ const KIND_FLOAT64: u8 = 7;
 const KIND_BIGINT64: u8 = 9;
 const KIND_BIGUINT64: u8 = 10;
 
-/// The owner kind of template `tm`: a program `new K(n)` whose argument
-/// holds Numbers alone.
+/// The owner kind of template `tm`: a program `new K(n)` or
+/// `Buffer.alloc(n)` (R-TA-OWNER-BUFFER: its own zero-filled buffer, never
+/// the pool) whose length argument holds Numbers alone.
 fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     let kind = *m.ta_elem.get(&tm)?;
     let input = &m.nodes[*m.ta_birth_input.get(&tm)? as usize];
