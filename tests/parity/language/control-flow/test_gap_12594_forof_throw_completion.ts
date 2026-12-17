@@ -1,8 +1,7 @@
-// #12594: a throw out of a for-of body must reach the enclosing catch with
-// the thrown value. Hono's RegExpRouter rethrows an UnsupportedPathError out
-// of two nested for-of loops, and SmartRouter's catch received `undefined`,
-// so its fallback to TrieRouter never ran and every request failed.
-// #12594: 從 for-of 迴圈本體拋出的值,必須原樣抵達外層的 catch。
+// A throw out of a for-of body reaches the enclosing catch with the thrown
+// value. Hono needs it: RegExpRouter throws UnsupportedPathError out of nested
+// for-of loops, and SmartRouter tests its class to fall back to TrieRouter
+// (#12594).
 
 class PathError extends Error {}
 const MARK = Symbol("mark");
