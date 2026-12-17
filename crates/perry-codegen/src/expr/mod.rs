@@ -3550,6 +3550,7 @@ mod toint32;
 #[cfg(test)]
 mod toint32_tests;
 pub(crate) mod typed_element;
+pub(crate) mod u8_arith;
 pub(crate) mod u8_buffer_read;
 #[cfg(test)]
 mod unary_bigint_tests;
