@@ -1753,6 +1753,54 @@ unsafe fn check_word_admits(obj: *const ObjectHeader, previous: u32, target: u32
     }
 }
 
+/// R-LATE-SLOTS / DEL-KEY (debug builds only): a read the facts prove on a
+/// family object loads a layout key's fixed slot and takes any word but the
+/// hole as the key's value. So on a family object every layout key's fixed
+/// slot holds the hole or that key's own data value: with an overflow
+/// Table, a non-hole slot is the slot the key's live entry references (not
+/// an entry that holds its own value or accessor pair, not a deleted key);
+/// without one, the layout's key is a data key there. Checked after a
+/// delete, the operation that installs the Table and writes the hole.
+pub(crate) unsafe fn debug_assert_family_slots(obj: *const ObjectHeader) {
+    if cfg!(debug_assertions) {
+        check_family_slots(obj);
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn check_family_slots(obj: *const ObjectHeader) {
+    use super::key_attrs;
+    if !is_family_object(obj) {
+        return;
+    }
+    let Some(record) = super::shapes::object_shape_record(obj) else {
+        return;
+    };
+    let keys = record.keys() as usize as *const crate::array::ArrayHeader;
+    let table = super::overflow::home::ObjHome::table(obj as usize);
+    for pos in 0..record.logical_key_count() {
+        let slot = key_attrs::key_storage_slot(keys, pos);
+        let word = store::family_slot_word(obj, slot);
+        if word == crate::value::TAG_HOLE || word == 0 {
+            continue;
+        }
+        let key = key_attrs::key_word(keys, pos);
+        if table.is_null() {
+            assert!(
+                !key_attrs::key_is_accessor_at(keys, pos),
+                "family object {obj:p}: accessor key at position {pos} holds a value in slot {slot}"
+            );
+        } else {
+            let entry = super::overflow::entry_fixed_slot(table, key);
+            assert!(
+                entry == Some(Some(slot)),
+                "family object {obj:p}: slot {slot} of layout position {pos} holds a value its key does not own ({entry:?})"
+            );
+        }
+    }
+}
+
 /// Is `word` the layout word of class `class_id`'s own family descriptor
 /// (the layout its births are stamped with)? A literal family names class 0
 /// in its descriptor, so its objects are told by this word, not their class
