@@ -376,6 +376,17 @@ pub struct Gen<'a> {
     /// The function body being walked and its locals a guard may narrow
     /// (`narrow::scope_locals`).
     pub(crate) narrow_scope: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    /// Rule R-CELL-GUARD (`gen/narrow.rs`): the body being walked and its
+    /// cells (bindings it captures, or declares and a closure writes) a
+    /// guard may narrow up to the first interleaving point.
+    pub(crate) narrow_cells: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    /// The cell the guard test being applied may narrow (`cell_test`).
+    pub(crate) cell_guard: Option<u32>,
+    /// `PERRY_FACTS_CELL_GUARD=0` turns rule R-CELL-GUARD off.
+    pub cell_guard_on: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=cellguard`): a cell
+    /// narrowing never ends (it narrows past calls).
+    pub cell_guard_sabotage: bool,
     /// The parameters of the body being walked that a sloppy mapped
     /// `arguments` aliases (ECMA-262 10.4.4.7): a write of `arguments[i]`
     /// writes one at no write of it in the text (rule FOR-ASSIGN).
@@ -1046,6 +1057,10 @@ impl<'a> Gen<'a> {
             new_array_elem: false,
             in_bounds: Default::default(),
             narrow_scope: None,
+            narrow_cells: None,
+            cell_guard: None,
+            cell_guard_on: false,
+            cell_guard_sabotage: false,
             mapped_params: None,
             webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),
