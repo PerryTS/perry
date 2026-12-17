@@ -1,4 +1,4 @@
-//! The one-limb arms against `num_bigint`, limb for limb. Operands lie on both
+//! The one- and two-limb arms against `num_bigint`, limb for limb. Operands lie on both
 //! sides of every boundary an arm tests, so each pair also checks that the arm
 //! declines what it cannot hold.
 use super::*;
@@ -80,6 +80,43 @@ fn small_means_exactly_one_signed_limb() {
         }
     }
     assert_eq!(bigint_small(std::ptr::null()), Some(0));
+}
+
+/// The signed-byte encoding, as a reference independent of the limb code.
+fn byte_limbs(value: &BigInt) -> Vec<u64> {
+    let mut bytes = value.to_signed_bytes_le();
+    let count = bytes.len().div_ceil(8).max(BIGINT_LIMBS);
+    bytes.resize(count * 8, if value.is_negative() { 0xff } else { 0 });
+    bytes
+        .chunks_exact(8)
+        .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+        .collect()
+}
+
+#[test]
+fn limb_conversions_match_the_byte_encoding() {
+    let mut values = operands();
+    for exponent in [4095, 4096, 4097] {
+        values.extend([two_to(exponent) - 1, two_to(exponent), -two_to(exponent)]);
+        values.push(-two_to(exponent) + 1);
+    }
+    for value in values {
+        let limbs = byte_limbs(&value);
+        assert_eq!(integer_limbs(&value), limbs, "{value}");
+        assert_eq!(integer_from_limbs(&limbs), value, "{value}");
+        // Redundant sign words read as the same value.
+        let mut longer = limbs.clone();
+        longer.push(if value.is_negative() { u64::MAX } else { 0 });
+        assert_eq!(integer_from_limbs(&longer), value, "{value}");
+    }
+}
+
+#[test]
+fn two_limb_values_read_as_i128() {
+    for value in operands() {
+        assert_eq!(bigint_small128(header(&value)), value.to_i128(), "{value}");
+    }
+    assert_eq!(bigint_small128(std::ptr::null()), Some(0));
 }
 
 #[test]
