@@ -267,7 +267,6 @@ pub(crate) fn class(e: &Expr) -> Op {
         Expr::EncodeURIComponent { .. } => Op::Static("globalThis", "encodeURIComponent"),
         Expr::FetchGetWithAuth { .. } => Op::Static("globalThis", "fetch"),
         Expr::FetchPostWithAuth { .. } => Op::Static("globalThis", "fetch"),
-        Expr::FetchWithOptions { .. } => Op::Static("globalThis", "fetch"),
         Expr::FileURLToPath { .. } => Op::Static("url", "fileURLToPath"),
         Expr::FsAppendFileSync { .. } => Op::Static("fs", "appendFileSync"),
         Expr::FsExistsSync { .. } => Op::Static("fs", "existsSync"),
@@ -646,7 +645,6 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::IndexUpdate { .. }
         | Expr::InstanceOf { .. }
         | Expr::Integer { .. }
-        | Expr::IsUndefinedOrBareNan { .. }
         | Expr::IteratorToArray { .. }
         | Expr::IterResultGetDone { .. }
         | Expr::IterResultGetValue { .. }

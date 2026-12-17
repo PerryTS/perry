@@ -108,6 +108,21 @@ core::arch::global_asm!(
     ".cfi_def_cfa rsp, 8",
     "ret",
     ".cfi_endproc",
+    // A frame that calls and has no FDE: what a leaf verdict on the wrong
+    // function would leave in the image.
+    ".p2align 4",
+    ".globl perry_frame_walk_probe_hole",
+    "perry_frame_walk_probe_hole:",
+    "push rbp",
+    "mov rbp, rsp",
+    "mov rax, rdi",
+    "mov rdi, rsp",
+    "lea rsi, [rip + 5f]",
+    "mov rdx, rbp",
+    "call rax",
+    "5:",
+    "pop rbp",
+    "ret",
 );
 
 type Callback = extern "C" fn(body_sp: usize, return_address: usize, rbp: usize);
@@ -116,6 +131,7 @@ unsafe extern "C" {
     fn perry_frame_walk_probe_outer(callback: Callback);
     fn perry_frame_walk_probe_inner(callback: Callback);
     fn perry_frame_walk_probe_rbx_cfa(callback: Callback);
+    fn perry_frame_walk_probe_hole(callback: Callback);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,6 +166,8 @@ enum Scenario {
     TwoJsFrames,
     /// outer probe -> Rust -> rbx-CFA frame -> walk.
     UnreadableRow,
+    /// outer probe -> Rust -> frame without an FDE -> walk.
+    Hole,
 }
 
 #[derive(Default)]
@@ -265,6 +283,7 @@ extern "C" fn outer_body(body_sp: usize, return_address: usize, rbp: usize) {
     match SCENARIO.with(Cell::get) {
         Scenario::TwoJsFrames => unsafe { perry_frame_walk_probe_inner(walk_here) },
         Scenario::UnreadableRow => unsafe { perry_frame_walk_probe_rbx_cfa(walk_here) },
+        Scenario::Hole => unsafe { perry_frame_walk_probe_hole(walk_here) },
     }
     std::hint::black_box(());
 }
@@ -398,4 +417,71 @@ fn a_pc_past_every_record_matches_nothing_in_one_search() {
     );
     assert!(index.match_records(at + 17).is_none(), "past the window");
     assert!(index.match_records(inner_fn + 200).is_none());
+}
+
+const HOLE_CHILD: &str = "PERRY_TEST_STACK_WALK_HOLE";
+
+/// A frame without an FDE between the walk and a root. The owned walk
+/// declines it, and libgcc calls it the end of the stack: without the check on
+/// where the walk ended, the outer probe's roots would go unvisited and the
+/// collection would go on. The same stack with a row there
+/// ([`an_unreadable_row_fails_closed_and_the_unwinder_answers`]) finds them.
+#[test]
+fn a_hole_in_the_images_tables_aborts_the_walk() {
+    if std::env::var_os(HOLE_CHILD).is_some() {
+        drive(Scenario::Hole, false, false);
+        eprintln!("the walk returned");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+            "gc::roots::stack_maps::frame_walk_tests::a_hole_in_the_images_tables_aborts_the_walk",
+        ])
+        .env(HOLE_CHILD, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // With `panic-abort-tests` the harness runs the test in a process of its
+    // own, so the abort reaches us as a failed run, not as a signal.
+    assert!(!output.status.success(), "{stderr}");
+    assert!(!stderr.contains("the walk returned"), "{stderr}");
+    assert!(
+        stderr.contains("cannot walk this thread's stack past the frame"),
+        "{stderr}"
+    );
+}
+
+/// A hole outward of a root frame ends nothing: no JS runs there.
+#[test]
+fn a_hole_beyond_the_root_frame_is_not_reached() {
+    extern "C" fn below(_body_sp: usize, _return_address: usize, _rbp: usize) {
+        unsafe { perry_frame_walk_probe_outer(outer_body) };
+    }
+    SCENARIO.with(|cell| cell.set(Scenario::TwoJsFrames));
+    STATE.with(|cell| *cell.borrow_mut() = State::default());
+    unsafe { perry_frame_walk_probe_hole(below) };
+    let state = STATE.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+    assert!(state.ran);
+    let expected = [state.inner.roots(), state.outer.roots()].concat();
+    agreement(&state, &expected).unwrap();
+}
+
+/// A root frame's range is tested with the call, not the return address: a
+/// function's end and its first byte belong to its neighbours' calls.
+#[test]
+fn a_root_frame_is_known_by_its_call() {
+    let roots = frame_walk::RootFrames::of([(0x1000, 0x1010), (0, 0)]);
+    for (pc, inside) in [
+        (0x1000, false),
+        (0x1001, true),
+        (0x1010, true),
+        (0x1011, false),
+        (0, false),
+        (1, false),
+    ] {
+        assert_eq!(roots.contains(pc), inside, "{pc:#x}");
+    }
 }

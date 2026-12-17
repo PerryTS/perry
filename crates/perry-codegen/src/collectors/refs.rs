@@ -265,7 +265,6 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
         | Expr::NumberIsNaN(operand)
         | Expr::NumberIsFinite(operand)
         | Expr::NumberIsInteger(operand)
-        | Expr::IsUndefinedOrBareNan(operand)
         | Expr::ParseFloat(operand)
         | Expr::ObjectKeys(operand)
         | Expr::ForInKeys(operand)

@@ -180,6 +180,7 @@ mod trigger_watermark;
 mod triggers;
 mod u8_inline_cache;
 mod weak_canonical_keys_read_barrier;
+mod weak_dead;
 mod weak_name_satb;
 mod weak_read_barrier;
 mod young_large;

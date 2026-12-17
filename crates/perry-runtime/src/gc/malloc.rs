@@ -174,9 +174,8 @@ impl MallocState {
                 // Parsed-function cells own only a native Rc<AST>. Like the
                 // native-handle teardown above, its basic cleanup never uses
                 // TLS, collector bookkeeping, allocation or JS callbacks.
-                #[cfg(feature = "dyn-eval")]
                 if (*header).obj_type == GC_TYPE_INTERP_FUNCTION {
-                    crate::dyn_eval::function_cell::finalize(
+                    crate::dyn_eval_hook_roots::finalize_function(
                         header.cast::<u8>().add(GC_HEADER_SIZE),
                     );
                 }

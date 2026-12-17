@@ -666,7 +666,7 @@ mod nested_namespace_members {
     /// empty stub. Slicing the stub is its own way of asserting nothing, which
     /// is the mistake this helper exists to avoid making twice.
     fn entry_body(ir: &str) -> String {
-        let start = ir.find("define i32 @main()").expect("main must be emitted");
+        let start = ir.find("define i32 @main(").expect("main must be emitted");
         let end = ir[start..].find("\n}").expect("main must terminate") + start;
         ir[start..end].to_string()
     }

@@ -759,7 +759,7 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
                 "source length: {info}"
             );
             assert!(
-                info.contains("{ ptr, i32 } { ptr @__perry_function_metadata_"),
+                info.contains("{ ptr, i32, i32 } { ptr @__perry_function_metadata_"),
                 "explicit owner and ordinal: {info}"
             );
             let source_pool =

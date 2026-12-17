@@ -1213,6 +1213,15 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                         && crate::object::own_descriptors_skip_key(addr, key)
                     {
                         let class_id = (*(addr as *const crate::ObjectHeader)).class_id;
+                        if class_id == crate::object::NATIVE_MODULE_CLASS_ID
+                            && crate::object::nm_namespace_hooks::nm_readonly_constant(
+                                addr as *const crate::ObjectHeader,
+                                key,
+                            )
+                            .is_some()
+                        {
+                            return false;
+                        }
                         // #6943: BOTH arms below reach a GC-capable
                         // `js_string_coerce` on `key` — the class arm calls it
                         // directly for the store-plan key, and the plain-object
@@ -1426,6 +1435,11 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
             let obj = extract_pointer(target.to_bits()) as *const crate::object::ObjectHeader;
             if !obj.is_null() && unsafe { (*obj).class_id } == crate::object::NATIVE_MODULE_CLASS_ID
             {
+                if unsafe { crate::object::nm_namespace_hooks::nm_readonly_constant(obj, key) }
+                    .is_some()
+                {
+                    return false;
+                }
                 let module_name = unsafe { crate::object::get_module_name_from_namespace(target) };
                 if let (false, Some(prop)) =
                     (module_name.is_empty(), property_key_to_rust_string(key))

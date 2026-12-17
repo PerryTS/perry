@@ -1555,15 +1555,22 @@ mod interp_proto_guard;
 mod family_never;
 pub(crate) mod proto_key_guard;
 
-/// The Rust stack for a diagnostic report. wasm32 has no unwinder, and naming
-/// `Backtrace` there still links the symbol demangler into every module; the
-/// wasm arm is the text std prints for a backtrace it cannot capture.
-#[cfg(not(target_family = "wasm"))]
+/// The native stack for a diagnostic report. std's `Backtrace` has no
+/// symbolizer in this workspace's std on unix (`.cargo/config.toml`), so it
+/// prints `<unknown>` for every frame there, and its capture and formatting
+/// code is linked into every program.
+#[cfg(unix)]
+pub(crate) use error::native_stack as diagnostic_backtrace;
+
+/// Windows: std symbolizes through dbghelp.
+#[cfg(not(any(unix, target_family = "wasm")))]
 #[inline(always)]
 pub(crate) fn diagnostic_backtrace() -> std::backtrace::Backtrace {
     std::backtrace::Backtrace::force_capture()
 }
 
+/// wasm32 has no unwinder; this is the text std prints for a backtrace it
+/// cannot capture.
 #[cfg(target_family = "wasm")]
 pub(crate) fn diagnostic_backtrace() -> &'static str {
     "unsupported backtrace"

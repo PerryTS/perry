@@ -31,6 +31,8 @@
 //! `NATIVE_MODULE_TABLE` (a different shape — has `module`,
 //! `has_receiver`, `class_filter`) lives in `perry-codegen`.
 
+#![forbid(unsafe_code)]
+
 /// How a perry/ui FFI function expects each argument to be passed.
 /// Used by the LLVM backend for ABI-correct call emission. The JS and
 /// WASM backends ignore this — they pass arguments through their own

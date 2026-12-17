@@ -983,23 +983,20 @@ impl WeakLiveness for CopiedMinorLiveness<'_> {
 }
 
 /// Copied-minor twin of `weak_target_should_clear`. A weak target is collected
-/// iff it is a REAL, NURSERY heap object the classifier can attribute and that
-/// object is not live (MARKED|PINNED). Two correctness rules, both replicating
-/// the `weak_target_should_clear(.., minor_only = true)` semantics:
+/// iff the classifier attributes it to this heap and it died in this minor
+/// (`gc::died_in_this_minor`), or it is a malloc object this minor's malloc
+/// sweep frees.
 ///
 /// * A classifier miss (`None`) means "not a collectible heap object" — a
 ///   handle-band id (Proxy / node:http / fetch / Web-Stream) or any non-heap
 ///   pointer — so KEEP it: treating "not in valid_ptrs" as dead would FALSE-tombstone live
 ///   handle-band weak keys ≥0x1000 on the first GC.
-/// * A copied minor IS a MINOR, so it does NOT mark the old generation (old
-///   objects are black leaves, not re-traced). An old-gen / longlived / malloc
-///   target is therefore live-but-unmarked here — its mark bit proves nothing —
-///   so it must be conservatively KEPT (a full GC tombstones it properly once it
-///   traces old-gen). This mirrors the original `minor_only && !pointer_in_nursery`
-///   guard: without it a WeakMap key that survived enough minors to be PROMOTED
-///   to old-gen would be silently dropped from the map on the next copied minor.
-///   Only nursery/survivor targets — which this minor DID trace — may be judged
-///   dead by their mark bit.
+/// * A copied minor does not mark the old generation, so an old or longlived
+///   target is kept whatever its mark bit says (a full collection judges it).
+///   The young set the minor traces is judged by its mark bit: from-space and
+///   the blocks a traced minor promotes in place. A dead object there is not
+///   handed back: the same minor frees the young-large and malloc objects only
+///   it held.
 pub(crate) fn weak_target_should_clear_copied(
     target_bits: u64,
     ptrs: &crate::gc::CopyingPointerSet,
@@ -1018,18 +1015,14 @@ pub(crate) fn weak_target_should_clear_copied(
         // Band-id handle / non-heap pointer → not collectible → keep.
         None => false,
         Some(cp) => {
-            // Old / longlived target in a minor: unmarked ≠ dead → keep. A
-            // malloc target is judged by the malloc sweep's rule when this
+            // A malloc target is judged by the malloc sweep's rule when this
             // minor sweeps malloc: the sweep frees it (WEAKKEY2).
-            if !crate::arena::pointer_in_nursery(ptr) {
-                return ptrs.sweeps_malloc()
+            ptrs.died_in_this_minor(cp)
+                || ptrs.sweeps_malloc()
                     && unsafe {
                         (*cp.header).gc_flags & crate::gc::GC_FLAG_ARENA == 0
                             && crate::gc::malloc_sweep_frees(cp.header)
-                    };
-            }
-            // Nursery/survivor target this minor traced: dead iff not MARKED|PINNED.
-            unsafe { !header_is_live(cp.header) }
+                    }
         }
     }
 }
@@ -1079,12 +1072,12 @@ enum HolderDisposition {
 /// only: it reads pre-flip from-space headers, so the FORWARDED bit and the
 /// forwarding address are still valid.
 ///
-/// A copied minor is a MINOR — it authoritatively traces only the nursery and
-/// does NOT mark or scan the old generation. So:
-/// * a live young holder is EVACUATED (FORWARDED); its to-space copy carries
-///   MARKED and had its weak slots repaired this cycle → `Process`;
-/// * an unmarked NURSERY holder is genuinely dead (an eligible copied minor has
-///   no pinned young survivors) → `Drop`;
+/// A copied minor traces its young set only (`gc::died_in_this_minor`), not
+/// the old generation. So:
+/// * a live young holder is evacuated (FORWARDED) or marked in place; the
+///   copy or the object carries MARKED and had its weak slots repaired this
+///   cycle → `Process`;
+/// * a holder that died in this minor → `Drop`;
 /// * an unmarked OLD/longlived holder is live-but-unmarked and its weak slots
 ///   were neither repaired nor remembered, so it can be neither proven dead nor
 ///   safely processed here → `Keep` (a full GC handles it).
@@ -1095,20 +1088,20 @@ unsafe fn resolve_weak_holder_copied(
     let Some(cp) = ptrs.classify(addr) else {
         return HolderDisposition::Drop;
     };
-    let (cur_addr, cur_header) = if (*cp.header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+    let (cur_addr, cur) = if (*cp.header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
         let fwd = crate::gc::forwarding_address(cp.header) as usize;
         match ptrs.classify(fwd) {
-            Some(cp2) => (fwd, cp2.header),
+            Some(cp2) => (fwd, cp2),
             None => return HolderDisposition::Drop,
         }
     } else {
-        (addr, cp.header)
+        (addr, cp)
     };
-    if header_is_live(cur_header) {
+    if header_is_live(cur.header) {
         // MARKED|PINNED ⇒ scanned this cycle ⇒ weak slots repaired ⇒ processable.
         return HolderDisposition::Process(cur_addr);
     }
-    if crate::arena::pointer_in_nursery(cur_addr) {
+    if ptrs.died_in_this_minor(cur) {
         HolderDisposition::Drop
     } else {
         HolderDisposition::Keep
