@@ -761,6 +761,8 @@ fn generate<'a>(
     g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.exit_narrow_sabotage = cfg.sabotage.as_deref() == Some("exitnarrow");
     g.arg_write_sabotage = cfg.sabotage.as_deref() == Some("assertw");
+    g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
+    g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
     g.int_ranges = !cfg.no_int_ranges;
     g.m.len_u32 =
         !cfg.no_int_ranges && std::env::var("PERRY_FACTS_LEN_U32").as_deref() != Ok("0");

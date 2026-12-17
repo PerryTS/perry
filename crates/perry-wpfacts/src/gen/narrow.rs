@@ -21,7 +21,25 @@
 //! sound for the interval: a Number in a proper interval is an integer, never
 //! NaN, so `!(x < b)` is `x >= b` for it; a ⊤ host or bound clips nothing.
 //! Only a local of the body being walked that no closure captures mutably
-//! (and no hoisted box holds) is narrowed (`scope_locals`).
+//! (and no hoisted box holds) is narrowed (`scope_locals`), and the cells of
+//! rule R-CELL-GUARD below.
+//!
+//! Rule R-CELL-GUARD: a cell of the body being walked (a binding it
+//! captures, or one it declares that a closure writes or a hoisted box
+//! holds) is narrowed by a test `x OP literal` alone (under any `!`), as a
+//! local is, **up to the first interleaving point**: the first expression
+//! whose own step may run code outside the body's text (a call, `new`, a
+//! property read or write, `await`/`yield`, a ToPrimitive of a value that may
+//! be an object, every kind `pure_step` does not list), and the entry of a
+//! nested loop (a later run follows the calls of the one before). Until
+//! then no code but the body's own has run since the test (one thread: a
+//! scope object reaches a worker as a copy), so only the body's own writes
+//! can change the cell, and they join the end node as a local's do. The
+//! test runs no code between its read and the branch but the cell's own
+//! ToPrimitive, and a cell that may hold an object has a ⊤ interval (no
+//! clip, `range_input`). A module's top-level body has no cells.
+//! `PERRY_FACTS_CELL_GUARD=0` turns it off; `PERRY_FACTS_SABOTAGE=cellguard`
+//! narrows past every interleaving point.
 //!
 //! The same conditions narrow a local by presence (`Implied::Present`): a
 //! truthy test of it (`x`, `!x` false), `x != null` true or `x == null`
@@ -173,6 +191,12 @@ pub(crate) struct Narrow {
     /// read of another web reads that web's node, which holds every def
     /// reaching the read (a def of another web does not reach it).
     web: Option<u32>,
+    /// Rule R-CELL-GUARD: the narrowed binding is a cell (captured, or
+    /// declared here and written by a closure); the narrowing ends at the
+    /// first interleaving point (`dead`).
+    cell: bool,
+    /// A cell narrowing past an interleaving point: it narrows nothing more.
+    dead: bool,
 }
 
 impl Narrow {
@@ -183,7 +207,7 @@ impl Narrow {
 
     /// The local still holds the value the test saw.
     pub(crate) fn unwritten(&self) -> bool {
-        !self.written && !self.assigned
+        !self.written && !self.assigned && !self.dead
     }
 
     pub(crate) fn below_length_of(&self) -> Option<u32> {
@@ -472,6 +496,8 @@ impl<'a> Gen<'a> {
             assigned: false,
             head,
             web,
+            cell: false,
+            dead: false,
         });
         Some(id)
     }
@@ -519,7 +545,11 @@ impl<'a> Gen<'a> {
             .iter()
             .rev()
             .find(|n| {
-                n.mi == mi && n.id == id && fs.contains(&n.f) && (web.is_none() || n.web == web)
+                !n.dead
+                    && n.mi == mi
+                    && n.id == id
+                    && fs.contains(&n.f)
+                    && (web.is_none() || n.web == web)
             })
             .map(|n| if n.written { n.end } else { n.start })?;
         if cur != NO_FN && self.m.node_fn[n as usize] != cur {
@@ -725,6 +755,9 @@ impl<'a> Gen<'a> {
         if self.narrow.is_empty() {
             return;
         }
+        // R-CELL-GUARD: a later run of the loop body follows whatever the
+        // run before it called, so a cell narrowing ends at the loop.
+        self.cell_kill();
         let fs = self.loop_fns(self.m.cur_fn);
         let sabotage = self.var_decl_write_sabotage;
         for i in 0..self.narrow.len() {
@@ -979,6 +1012,7 @@ fn own_consts(ss: &[Stmt], out: &mut Vec<u32>) {
 /// captures (`Gen::narrow_consts`). `exit` restores the walk's state.
 pub(crate) struct Scope {
     saved: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    saved_cells: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     saved_mapped: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     mi: u32,
     own: Vec<u32>,
@@ -1056,6 +1090,23 @@ impl<'a> Gen<'a> {
             (f, ls)
         });
         let in_bounds = self.in_bounds_enter_body(f, params, body);
+        // Rule R-CELL-GUARD: the cells of the body (a module's top-level
+        // body has none: its bindings are the module's).
+        let cells = (self.cell_guard_on && outside.is_none() && scope.is_some()).then(|| {
+            let ls = &scope.as_ref().expect("scope").1;
+            let mut cs: crate::pts::FxHashSet<u32> = captures.iter().copied().collect();
+            let mut decl = crate::pts::FxHashSet::default();
+            let mut excl = crate::pts::FxHashSet::default();
+            scan_stmts(body, &mut decl, &mut excl);
+            cs.extend(decl);
+            cs.extend(params.iter().map(|p| p.id));
+            for id in mapped_params(params) {
+                cs.remove(&id);
+            }
+            cs.retain(|id| !ls.contains(id) && *id != THIS_LOCAL && *id != GLOBAL_LOCAL);
+            (f, cs)
+        });
+        let saved_cells = std::mem::replace(&mut self.narrow_cells, cells);
         let saved = std::mem::replace(&mut self.narrow_scope, scope);
         let mapped: crate::pts::FxHashSet<u32> = if params
             .iter()
@@ -1089,6 +1140,7 @@ impl<'a> Gen<'a> {
         }
         Scope {
             saved,
+            saved_cells,
             saved_mapped,
             mi,
             own,
@@ -1104,6 +1156,7 @@ impl<'a> Gen<'a> {
             self.narrow_consts.remove(&(s.mi, id));
         }
         self.narrow_scope = s.saved;
+        self.narrow_cells = s.saved_cells;
         self.mapped_params = s.saved_mapped;
     }
 }
@@ -2145,7 +2198,13 @@ impl<'a> Gen<'a> {
             k += 1;
         }
         let webs = self.webs_read_in(fx.module, cond);
-        self.narrow_facts_apply(fx, facts, skip, &webs)
+        let prev = std::mem::replace(
+            &mut self.cell_guard,
+            self.cell_guard_on.then(|| cell_test(cond)).flatten(),
+        );
+        let pushed = self.narrow_facts_apply(fx, facts, skip, &webs);
+        self.cell_guard = prev;
+        pushed
     }
 
     /// Push the narrowings of `facts` (`narrow_guard`, `narrow_asserts`)
@@ -2195,11 +2254,20 @@ impl<'a> Gen<'a> {
             let id = match &fact {
                 Implied::Clip(id, ..) | Implied::Present(id, _) => *id,
             };
-            if id != GLOBAL_LOCAL
+            // Rule R-CELL-GUARD: a cell of this body, narrowed by a test
+            // `x OP literal` alone (`Gen::cell_guard`).
+            let cell = id != GLOBAL_LOCAL
                 && !self
                     .narrow_scope
                     .as_ref()
-                    .is_some_and(|(_, ls)| ls.contains(&id))
+                    .is_some_and(|(_, ls)| ls.contains(&id));
+            if cell
+                && !(self.cell_guard == Some(id)
+                    && matches!(&fact, Implied::Clip(_, _, Bound::Lit(_)))
+                    && self
+                        .narrow_cells
+                        .as_ref()
+                        .is_some_and(|(cf, cs)| *cf == f && cs.contains(&id)))
             {
                 continue;
             }
@@ -2437,6 +2505,8 @@ impl<'a> Gen<'a> {
                 assigned: false,
                 head: NO_NODE,
                 web,
+                cell,
+                dead: false,
             });
             pushed += 1;
         }
@@ -2634,6 +2704,8 @@ impl<'a> Gen<'a> {
             assigned: true,
             head: NO_NODE,
             web,
+            cell: false,
+            dead: false,
         });
         1
     }
@@ -2642,5 +2714,115 @@ impl<'a> Gen<'a> {
         for _ in 0..k {
             self.narrow.pop();
         }
+    }
+
+    /// Rule R-CELL-GUARD: every live cell narrowing ends here.
+    pub(crate) fn cell_kill(&mut self) {
+        if self.cell_guard_sabotage {
+            return;
+        }
+        for n in &mut self.narrow {
+            if n.cell {
+                n.dead = true;
+            }
+        }
+    }
+
+    /// Rule R-CELL-GUARD: after `e` is walked (its operands first), end the
+    /// live cell narrowings unless `e`'s own step runs no code outside the
+    /// body's text (`pure_step`). Fail-closed: every kind not listed there
+    /// is an interleaving point.
+    pub(crate) fn cell_step(&mut self, e: &Expr) {
+        let mut live = self
+            .narrow
+            .iter()
+            .filter(|n| n.cell && !n.dead)
+            .map(|n| n.id);
+        let Some(first) = live.next() else {
+            return;
+        };
+        let only = live.all(|id| id == first).then_some(first);
+        if !pure_step(e, only) {
+            self.cell_kill();
+        }
+    }
+}
+
+/// Rule R-CELL-GUARD: the local `x` a test `x OP literal` (or `literal OP
+/// x`, under any `!`) reads, a Number literal on the other side: such a test
+/// runs no code between its read of `x` and the branch but `x`'s own
+/// ToPrimitive, and an `x` that may hold an object is not clipped (its
+/// interval is ⊤, `range_input`).
+fn cell_test(cond: &Expr) -> Option<u32> {
+    match cond {
+        Expr::Unary {
+            op: perry_hir::UnaryOp::Not,
+            operand,
+        } => cell_test(operand),
+        Expr::Compare { left, right, .. } => match (left.as_ref(), right.as_ref()) {
+            (Expr::LocalGet(id), Expr::Integer(_) | Expr::Number(_))
+            | (Expr::Integer(_) | Expr::Number(_), Expr::LocalGet(id)) => Some(*id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Rule R-CELL-GUARD: `e`'s own step (its operands already evaluated) runs
+/// no code outside the body's text. `only`: the one cell every live cell
+/// narrowing is of, if they are all of one: its own ToNumeric (`x--`,
+/// `x >> 1`) may run an object's `valueOf`, which can write only cells, and
+/// a cell that may hold an object has no clip to lose.
+fn pure_step(e: &Expr, only: Option<u32>) -> bool {
+    match e {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::LocalGet(_)
+        | Expr::LocalSet(..)
+        | Expr::TypeOf(_)
+        | Expr::Void(_)
+        | Expr::Logical { .. }
+        | Expr::Conditional { .. }
+        | Expr::Unary {
+            op: perry_hir::UnaryOp::Not,
+            ..
+        } => true,
+        Expr::Update { id, .. } => only == Some(*id),
+        Expr::Unary { operand, .. } => prim_valued(operand, only),
+        Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
+            prim_valued(left, only) && prim_valued(right, only)
+        }
+        _ => false,
+    }
+}
+
+/// `e`'s value is never an object (so its ToPrimitive runs no code), or it
+/// is a read of cell `only` (see `pure_step`).
+fn prim_valued(e: &Expr, only: Option<u32>) -> bool {
+    match e {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::Binary { .. }
+        | Expr::Compare { .. }
+        | Expr::Unary { .. }
+        | Expr::Update { .. }
+        | Expr::TypeOf(_)
+        | Expr::Void(_) => true,
+        Expr::LocalGet(id) => only == Some(*id),
+        Expr::Logical { left, right, .. } => prim_valued(left, only) && prim_valued(right, only),
+        Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        } => prim_valued(then_expr, only) && prim_valued(else_expr, only),
+        _ => false,
     }
 }

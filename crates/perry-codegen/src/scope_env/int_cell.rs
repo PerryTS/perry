@@ -299,6 +299,52 @@ fn verify_word(ctx: &mut FnCtx<'_>, id: u32, word: &str) {
     ctx.current_block = next;
 }
 
+/// Check mode: `value` (a double stored into int cell `id`) is an exact
+/// int32 (`witness_exact`) inside the binding's whole-program interval.
+fn witness(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
+    if !crate::verify_facts::enabled() {
+        return;
+    }
+    crate::codegen::facts_int32_locals::witness_exact(ctx, value, id);
+    let Some(&(min, max)) = ctx.wpfacts.int32_ranges.get(&id) else {
+        return;
+    };
+    let blk = ctx.block();
+    let ge = blk.fcmp("oge", value, &crate::nanbox::double_literal(min as f64));
+    let le = blk.fcmp("ole", value, &crate::nanbox::double_literal(max as f64));
+    let inside = blk.and(I1, &ge, &le);
+    crate::verify_facts::tick(ctx);
+    let miss = ctx.new_block("int_cell.range_miss");
+    let next = ctx.new_block("int_cell.range_ok");
+    let miss_l = ctx.block_label(miss);
+    let next_l = ctx.block_label(next);
+    ctx.block().cond_br(&inside, &next_l, &miss_l);
+    ctx.current_block = miss;
+    let name = ctx.scope_map.int_cell_name(id).unwrap_or("").to_string();
+    let site = crate::verify_facts::site_arg(
+        ctx,
+        &format!("int cell local {id} `{name}` stores a value outside [{min}, {max}]"),
+        crate::verify_facts::Fact::Int32Input,
+        &[],
+    );
+    let _ = crate::verify_facts::check(
+        ctx,
+        I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, value)],
+        &site,
+    );
+    ctx.block().unreachable();
+    ctx.current_block = next;
+}
+
+fn witness_i32(ctx: &mut FnCtx<'_>, id: u32, v: &str) {
+    if crate::verify_facts::enabled() {
+        let d = ctx.block().sitofp(I32, v, DOUBLE);
+        witness(ctx, id, &d);
+    }
+}
+
 /// The int word of `v` (an i32).
 fn word_of(ctx: &mut FnCtx<'_>, v: &str) -> String {
     let wide = ctx.block().zext(I32, v, I64);
@@ -350,9 +396,10 @@ pub(crate) fn i32_of_stored_double(
         return "0".to_string();
     }
     if let Some(int) = ctx.block().widened_i32_source(value) {
+        witness_i32(ctx, id, &int);
         return int;
     }
-    crate::codegen::facts_int32_locals::witness_exact(ctx, value, id);
+    witness(ctx, id, value);
     let int = ctx.block().fptosi(DOUBLE, value, I32);
     ctx.block().freeze(I32, &int)
 }
@@ -372,7 +419,7 @@ pub(crate) fn i32_of_stored_bits(ctx: &mut FnCtx<'_>, id: u32, bits: &str) -> St
             .block()
             .icmp_eq(I64, bits, crate::nanbox::TAG_UNDEFINED_I64);
         let checked = ctx.block().select(I1, &undef, DOUBLE, "0.0", &d);
-        crate::codegen::facts_int32_locals::witness_exact(ctx, &checked, id);
+        witness(ctx, id, &checked);
     }
     ctx.toint32_wrap(&d)
 }
@@ -398,7 +445,10 @@ fn store_value(ctx: &mut FnCtx<'_>, id: u32, value: &Expr) -> Result<(String, Lo
     }
     if let Some(lowered) = crate::expr::lower_expr_value(ctx, value)? {
         let v = match lowered.rep {
-            NativeRep::I32 => lowered.value.clone(),
+            NativeRep::I32 => {
+                witness_i32(ctx, id, &lowered.value);
+                lowered.value.clone()
+            }
             NativeRep::F64 => i32_of_stored_double(ctx, id, &lowered.value, Some(value)),
             _ => {
                 let d = crate::native_value::materialize_js_value(
@@ -476,7 +526,7 @@ pub(crate) fn lower_update(
             UpdateOp::Increment => ctx.block().fadd(&old_d, "1.0"),
             UpdateOp::Decrement => ctx.block().fsub(&old_d, "1.0"),
         };
-        crate::codegen::facts_int32_locals::witness_exact(ctx, &stepped, id);
+        witness(ctx, id, &stepped);
     }
     store_i32(ctx, id, &new)?;
     let r = if prefix { new } else { old };

@@ -630,6 +630,8 @@ impl<'a> Gen<'a> {
                 assigned: true,
                 head: NO_NODE,
                 web,
+                cell: false,
+                dead: false,
             });
         }
         self.m.cur_fn = prev;
