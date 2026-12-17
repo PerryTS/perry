@@ -1424,6 +1424,17 @@ pub(super) fn compile_function(
         None
     };
 
+    // R-NUM-CELL: generator and async bodies keep their cells generic
+    // (their locals may live in resumable state).
+    let facts_number_cells = if f.is_async || f.is_generator {
+        HashSet::new()
+    } else {
+        super::facts_number_locals::facts_number_cells(
+            &cross_module.wpfacts,
+            boxed_vars.iter().copied(),
+            module_globals,
+        )
+    };
     let mut ctx = FnCtx {
         compound_get: None,
         for_in_facts: Default::default(),
@@ -1604,6 +1615,7 @@ pub(super) fn compile_function(
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
         facts_number_locals: &facts_number_lets,
+        facts_number_cells: &facts_number_cells,
         facts_int32_locals: &facts_int32_lets,
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         shadow_slot_map,

@@ -684,6 +684,16 @@ pub(super) fn compile_method(
         // invalidate the wrapper's exact-value proof.
         reassigned_locals.remove(&method.params[index].id);
     }
+    // R-NUM-CELL (`codegen/facts_number_locals.rs`).
+    let facts_number_cells = if method.is_async || method.is_generator {
+        HashSet::new()
+    } else {
+        super::facts_number_locals::facts_number_cells(
+            &cross_module.wpfacts,
+            method_boxed_vars.iter().copied(),
+            module_globals,
+        )
+    };
     let mut ctx = FnCtx {
         compound_get: None,
         for_in_facts: Default::default(),
@@ -865,6 +875,7 @@ pub(super) fn compile_method(
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
         facts_number_locals: &facts_number_lets,
+        facts_number_cells: &facts_number_cells,
         facts_int32_locals: &facts_int32_lets,
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         // Conservative: treat every slot as possibly-bound (param binds are

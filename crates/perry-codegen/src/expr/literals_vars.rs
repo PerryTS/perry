@@ -971,10 +971,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // identity this inline arm computes: `js_to_numeric` routes a
             // non-BigInt through `js_number_coerce` (identity on a Number) and
             // `js_numeric_step`'s non-BigInt arm is exactly `numeric ± 1.0`.
-            // Boxed and captured locals are never in the set, so the capture
-            // arms below keep their calls.
+            // Boxed and captured locals are never in that set. A boxed or
+            // captured binding the facts prove Number (R-NUM-CELL,
+            // `ctx.facts_number_cells`) skips both calls the same way, in
+            // every capture arm below, and its store takes no write barrier:
+            // the dropped and the stored word are both Numbers.
+            let number_cell = ctx.facts_number_cells.contains(id);
             let needs_numeric_coerce = !ctx.integer_locals.contains(id)
                 && !ctx.unsigned_i32_locals.contains(id)
+                && !number_cell
                 && !crate::type_analysis::local_is_number(ctx, *id);
             let is_increment_arg = match op {
                 UpdateOp::Increment => "1",
@@ -998,11 +1003,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         keep_old,
                     )
                 } else {
-                    let new = match op {
-                        UpdateOp::Increment => ctx.block().fadd(old_num, "1.0"),
-                        UpdateOp::Decrement => ctx.block().fsub(old_num, "1.0"),
+                    let old_num = if number_cell {
+                        // The read is where the cell proof is consumed.
+                        crate::codegen::facts_number_locals::accept_cell_value(ctx, *id, old_num);
+                        crate::codegen::facts_number_locals::cell_to_number(ctx, *id, old_num)
+                    } else {
+                        old_num.to_string()
                     };
-                    (old_num.to_string(), new)
+                    let new = match op {
+                        UpdateOp::Increment => ctx.block().fadd(&old_num, "1.0"),
+                        UpdateOp::Decrement => ctx.block().fsub(&old_num, "1.0"),
+                    };
+                    (old_num, new)
                 }
             };
             // Closure capture path: runtime get + add/sub + runtime set.
@@ -1062,6 +1074,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         }
                         let old = coerce_old(ctx.block(), &old);
                         let (old, new) = step_update(ctx, &old);
+                        if number_cell {
+                            // A Number replaces a Number: a load, an add and
+                            // a store, kept in the double domain.
+                            ctx.block().store(DOUBLE, &new, &capture.ptr);
+                            return Ok(if *prefix { new } else { old });
+                        }
                         let new_bits = ctx.block().bitcast_double_to_i64(&new);
                         ctx.block().store(I64, &new_bits, &capture.ptr);
                         // Gen-GC Phase C2: `++`/`--` on a BigInt yields a heap
@@ -1079,7 +1097,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         // The coercion can collect: reload the base.
                         let (slot, base) = crate::scope_env::access::load_base(ctx, *id)?
                             .expect("scoped base reloads");
-                        crate::scope_env::access::write_bits(ctx, slot, &base, &new_bits);
+                        crate::scope_env::access::write_cell_bits(ctx, *id, slot, &base, &new_bits);
                         return Ok(if *prefix { new } else { old });
                     }
                     let closure_ptr =
@@ -1184,7 +1202,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     // The coercion can collect: reload the base.
                     let (slot, base) = crate::scope_env::access::load_base(ctx, *id)?
                         .expect("scoped base reloads");
-                    crate::scope_env::access::write_bits(ctx, slot, &base, &new_bits);
+                    crate::scope_env::access::write_cell_bits(ctx, *id, slot, &base, &new_bits);
                     return Ok(if *prefix { new } else { old });
                 }
                 if let Some(slot) = ctx.locals.get(id).cloned() {
@@ -1561,6 +1579,12 @@ pub(crate) fn bind_lowered_value_to_local(
     value: &Expr,
 ) -> Result<()> {
     let v = &crate::codegen::facts_number_locals::accept_let_value(ctx, id, value, v.to_string());
+    // R-NUM-CELL: a store into a Number cell consumes the proof (the HIR's
+    // `undefined` release of a destructuring temp is not a value; see
+    // `accept_let_value`).
+    if ctx.facts_number_cells.contains(&id) && !matches!(value, Expr::Undefined) {
+        crate::codegen::facts_number_locals::accept_cell_value(ctx, id, v);
+    }
     crate::codegen::arguments::note_arguments_assignment(ctx, id);
     if crate::array_record_stack::write_local(ctx, id, v, value) {
         return Ok(());
@@ -1575,10 +1599,15 @@ pub(crate) fn bind_lowered_value_to_local(
         // the box pointer, not the value.
         if ctx.boxed_vars.contains(&id) {
             if let Some(capture) = ctx.trusted_box_capture_ptrs.get(&id).cloned() {
-                let v_bits = ctx.block().bitcast_double_to_i64(v);
-                ctx.block().store(I64, &v_bits, &capture.ptr);
-                // Gen-GC Phase C2: barrier — box is the parent.
-                emit_write_barrier(ctx, &capture.bits, &v_bits);
+                if ctx.facts_number_cells.contains(&id) {
+                    // R-NUM-CELL: a Number replaces a Number; no barrier.
+                    ctx.block().store(DOUBLE, v, &capture.ptr);
+                } else {
+                    let v_bits = ctx.block().bitcast_double_to_i64(v);
+                    ctx.block().store(I64, &v_bits, &capture.ptr);
+                    // Gen-GC Phase C2: barrier — box is the parent.
+                    emit_write_barrier(ctx, &capture.bits, &v_bits);
+                }
             } else if crate::scope_env::access::slot(ctx, id).is_some() {
                 let v_bits = ctx.block().bitcast_double_to_i64(v);
                 crate::scope_env::access::write_scoped(ctx, id, &v_bits)?;
