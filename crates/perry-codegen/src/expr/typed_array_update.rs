@@ -242,7 +242,7 @@ fn lower_kind(
     strict: bool,
     result_may_be_heap: bool,
     kind: u8,
-    proven: bool,
+    proven: super::typed_element::Proof,
 ) -> Result<String> {
     let strict_i32 = if strict { "1" } else { "0" };
     let decrement = matches!(op, BinaryOp::Sub);

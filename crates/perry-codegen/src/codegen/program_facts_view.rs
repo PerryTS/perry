@@ -500,7 +500,8 @@ pub struct ElisionFacts {
     pub quiet_elements: std::collections::BTreeSet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
-    /// has (`expr::typed_element`).
+    /// has, with bit 0x80 when it may also be `null` or `undefined`
+    /// (R-TA-SITE-NULLISH; `expr::typed_element::site_proof`).
     pub ta_elements: std::collections::BTreeMap<u32, u8>,
     /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
     /// `subarray` view of an owner of the site's kind

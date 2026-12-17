@@ -16,6 +16,14 @@
 //! copy: `TokKind::Obj(tm, ctx)`), carries the template `tm`, and the
 //! contract is keyed on `tm`, so all of them qualify alike.
 //!
+//! R-TA-SITE-NULLISH: the receiver may also hold `null` and/or `undefined`
+//! (a hole or an out-of-bounds read of an array of owners adds `undefined`).
+//! Element get, set and update on either is a TypeError (7.1.18 ToObject,
+//! in GetValue / PutValue), so the site keeps kind `K` with the bit
+//! [`NULLISH`]: codegen tests the receiver for a heap pointer (any pointer
+//! is such an owner) and sends `null` and `undefined` to the site's runtime
+//! exit, which throws. No other primitive is admitted.
+//!
 //! What the fact does not cover stays with codegen's run-time tests: the key
 //! (an integral Number below the cell's live length; a detached owner has
 //! length 0) and the stored value (a Number; anything else goes to the
@@ -26,10 +34,11 @@
 //! `PERRY_FACTS_SABOTAGE=taelement` publishes every refused site (with the
 //! first typed-array kind its receiver holds, else Float64). The dump
 //! (`PERRY_FACTS_DUMP`) prints one line per site:
-//! `# ta_element module= offset= kind=` or `refused=<why>`.
+//! `# ta_element module= offset= kind=` (then ` nullish` for a
+//! R-TA-SITE-NULLISH site) or `refused=<why>`.
 
 use crate::bindings::ModuleBindings;
-use crate::model::{Model, NodeId, TokKind, TOP};
+use crate::model::{prim, Model, NodeId, TokKind, TOP};
 use crate::r#gen::Gen;
 use std::collections::BTreeMap;
 
@@ -41,6 +50,10 @@ pub fn enabled() -> bool {
     )
 }
 
+/// The bit of a published kind whose site's receiver may also be `null` or
+/// `undefined` (R-TA-SITE-NULLISH).
+pub const NULLISH: u8 = 0x80;
+
 const KIND_FLOAT64: u8 = 7;
 const KIND_BIGINT64: u8 = 9;
 const KIND_BIGUINT64: u8 = 10;
@@ -50,7 +63,7 @@ const KIND_BIGUINT64: u8 = 10;
 fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     let kind = *m.ta_elem.get(&tm)?;
     let input = &m.nodes[*m.ta_birth_input.get(&tm)? as usize];
-    let numeric = input.prim == crate::model::prim::NUM
+    let numeric = input.prim == prim::NUM
         && input
             .pts
             .to_sorted()
@@ -59,14 +72,21 @@ fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     (numeric && !m.foreign.contains_key(&tm)).then_some(kind)
 }
 
-/// The kind every value of node `n` has, or why not.
-fn node_kind(m: &Model, n: NodeId) -> Result<u8, &'static str> {
+/// The kind every object value of node `n` has and whether the node also
+/// holds `null` or `undefined` (and no other primitive), or why not.
+fn node_kind(m: &Model, n: NodeId) -> Result<(u8, bool), &'static str> {
     let node = &m.nodes[n as usize];
-    if node.prim != 0 {
+    if node.prim & !(prim::NULL | prim::UNDEF) != 0 {
         return Err("receiver:primitive");
     }
+    let nullish = node.prim != 0;
     if node.pts.is_empty() {
-        return Err("receiver:empty");
+        // `null` / `undefined` alone: every access throws.
+        return Err(if nullish {
+            "receiver:primitive"
+        } else {
+            "receiver:empty"
+        });
     }
     if node.pts.contains_tok(TOP) {
         return Err("receiver:top");
@@ -95,7 +115,7 @@ fn node_kind(m: &Model, n: NodeId) -> Result<u8, &'static str> {
             Some(_) => return Err("receiver:mixed-kinds"),
         }
     }
-    kind.ok_or("receiver:empty")
+    kind.map(|k| (k, nullish)).ok_or("receiver:empty")
 }
 
 /// A typed-array kind node `n` holds (the sabotage control only).
@@ -145,7 +165,7 @@ pub(crate) fn collect(
     // A copy whose receiver holds nothing never runs (`Model::holds_nothing`)
     // and constrains nothing; a site all of whose copies hold nothing is dead
     // and stays refused (`receiver:empty`).
-    let mut sites: BTreeMap<(u32, u32), Result<u8, &'static str>> = BTreeMap::new();
+    let mut sites: BTreeMap<(u32, u32), Result<(u8, bool), &'static str>> = BTreeMap::new();
     let mut seen: BTreeMap<(u32, u32), u8> = BTreeMap::new();
     for (key, copies) in recvs {
         for n in m.dead_copies_dropped(copies) {
@@ -158,24 +178,31 @@ pub(crate) fn collect(
             let slot = sites.entry(key).or_insert(here);
             *slot = match (*slot, here) {
                 (Err(why), _) | (Ok(_), Err(why)) => Err(why),
-                (Ok(a), Ok(b)) if a == b => Ok(a),
+                (Ok((a, x)), Ok((b, y))) if a == b => Ok((a, x || y)),
                 (Ok(_), Ok(_)) => Err("receiver:mixed-kinds"),
             };
         }
     }
     for ((mi, offset), verdict) in sites {
         let verdict = match verdict {
-            Err(_) if sabotage => Ok(seen.get(&(mi, offset)).copied().unwrap_or(KIND_FLOAT64)),
+            Err(_) if sabotage => Ok((
+                seen.get(&(mi, offset)).copied().unwrap_or(KIND_FLOAT64),
+                false,
+            )),
             v => v,
         };
         if let Some(p) = probe.as_deref_mut() {
             p.push(match verdict {
-                Ok(k) => format!("# ta_element module={mi} offset={offset} kind={k}"),
+                Ok((k, false)) => format!("# ta_element module={mi} offset={offset} kind={k}"),
+                Ok((k, true)) => {
+                    format!("# ta_element module={mi} offset={offset} kind={k} nullish")
+                }
                 Err(why) => format!("# ta_element module={mi} offset={offset} refused={why}"),
             });
         }
-        if let (Ok(k), Some(mb)) = (verdict, bindings.get_mut(mi as usize)) {
-            mb.ta_elements.push((offset, k));
+        if let (Ok((k, nullish)), Some(mb)) = (verdict, bindings.get_mut(mi as usize)) {
+            mb.ta_elements
+                .push((offset, if nullish { k | NULLISH } else { k }));
         }
     }
 }

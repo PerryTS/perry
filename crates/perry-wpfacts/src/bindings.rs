@@ -850,7 +850,8 @@ pub struct ModuleBindings {
     pub quiet_elements: Vec<u32>,
     /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
     /// `element_offset`, the one owner kind every receiver value has at
-    /// every copy. Sorted.
+    /// every copy, with bit `ta_elements::NULLISH` when the receiver may
+    /// also be `null` or `undefined` (R-TA-SITE-NULLISH). Sorted.
     pub ta_elements: Vec<(u32, u8)>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
