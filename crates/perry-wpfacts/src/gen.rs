@@ -1266,6 +1266,15 @@ impl<'a> Gen<'a> {
                 for spec in &imp.specifiers {
                     let (local, node) = match (spec, target) {
                         (ImportSpecifier::Named { imported, local }, Some(t)) => {
+                            if self.native_import(imp, t, imported).is_some()
+                                && !self.native_export_sabotage
+                            {
+                                // A direct call needs only the ABI. Materialize
+                                // the foreign function on a value use.
+                                self.unnamed_imports
+                                    .insert((mi, local.clone()), (imp, Some(imported.clone())));
+                                continue;
+                            }
                             let a = self.m.atom(imported);
                             (local.clone(), self.export_node(t, a))
                         }

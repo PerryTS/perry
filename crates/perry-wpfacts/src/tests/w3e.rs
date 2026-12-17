@@ -11,13 +11,34 @@ use super::*;
 use crate::NativeResult;
 
 fn facts_of(src: &str, externs: &[(&str, NativeResult)]) -> ProgramFacts {
+    solve_signature(src, externs, &[crate::NativeParam::Checked])
+}
+
+fn solve_signature(
+    src: &str,
+    externs: &[(&str, NativeResult)],
+    params: &[crate::NativeParam],
+) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
     let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
-    cfg.native_externs = externs.iter().map(|(n, r)| (n.to_string(), *r)).collect();
+    cfg.native_externs = externs
+        .iter()
+        .map(|(n, r)| {
+            let symbol = n.to_string();
+            (
+                (String::new(), symbol.clone()),
+                crate::NativeSignature {
+                    symbol,
+                    params: params.to_vec(),
+                    result: *r,
+                },
+            )
+        })
+        .collect();
     crate::compute(&list, &cfg)
 }
 

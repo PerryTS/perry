@@ -111,17 +111,9 @@ pub(crate) const STAR_KEY: &str = "\u{1}*";
 /// `builtins::interpreted_code_runs`).
 pub(crate) const PROGRAM_GLOBAL_KEY: &str = "\u{1}prog";
 
-/// The JS kind of a native-library extern's result as perry's lowering makes
-/// it from the manifest descriptor (perry-codegen `lower_call/extern_func.rs`):
-/// `void` is `undefined`, `string` / `i64_str` a string, `bool` a boolean,
-/// every numeric descriptor a number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NativeResult {
-    Number,
-    String,
-    Boolean,
-    Undefined,
-}
+mod native_abi;
+pub use native_abi::NativeExterns;
+pub use perry_api_manifest::{NativeParam, NativeResult, NativeSignature};
 
 #[derive(Clone, Debug, Default)]
 pub struct FactsConfig {
@@ -201,13 +193,9 @@ pub struct FactsConfig {
     /// (the Node treatment, no runtime guard). Off (default): only the source
     /// literal `__proto__` stores under it; codegen guards the rest.
     pub computed_proto_writes: bool,
-    /// ASSUMED (owner 2026-11-16, "Assume it for now", interim until an
-    /// exact link-time check of the library's imports): a native-library
-    /// extern whose manifest signature (`perry.nativeLibrary.functions`) has
-    /// only primitive parameters and result reaches no program object. By
-    /// symbol, the externs the driver found so, with their result kind
-    /// (`Gen::native_extern_call`); empty: every extern call is unknown code.
-    pub native_externs: std::collections::BTreeMap<String, NativeResult>,
+    /// Manifest contracts. As for primitive externs, a native function can
+    /// access program objects only through values delivered to foreign code.
+    pub native_externs: NativeExterns,
     /// JSON position classes (`solve::json_pos`), default OFF
     /// (`PERRY_FACTS_JSON_POSITIONS=1`): off, a parse's objects are one
     /// token (BATCHB28: on, the three.js skin solve runs past its bound).
@@ -465,11 +453,8 @@ pub struct ProgramFacts {
     /// aborted solve answers `Some`). Interpreted code writes none (owner
     /// rule 2026-11-29).
     pub fnproto_bind_written: Option<String>,
-    /// ASSUMED (`FactsConfig::native_externs`): the extern call sites
-    /// (module path, the call's byte offset; `None`: a spread call) modeled
-    /// by the native-extern assumption; every fact of the program rests on
-    /// it when this is non-empty.
-    pub native_extern_sites: Vec<(String, Option<u32>)>,
+    /// Direct native calls and their claimed ABI, by module and source offset.
+    pub native_extern_sites: Vec<(String, Option<u32>, NativeSignature)>,
     /// #13645: an array's `@@iterator` may not be the builtin, and why
     /// (`Model::array_iteration_writes`); `None`: compiled code never
     /// changes it. Interpreted code writes none (owner rule 2026-11-29).
@@ -768,6 +753,14 @@ fn generate<'a>(
     g.m.optimistic_json_key = cfg.optimistic_json_key;
     g.m.computed_proto_writes = cfg.computed_proto_writes;
     g.m.native_externs = cfg.native_externs.clone();
+    if cfg.verify_facts && cfg.sabotage.as_deref() == Some("nativeabi") {
+        for sig in g.m.native_externs.values_mut() {
+            sig.result = match sig.result {
+                NativeResult::Number => NativeResult::String,
+                _ => NativeResult::Number,
+            };
+        }
+    }
     g.m.json_positions = cfg.json_positions;
     g.m.node_addons = cfg.node_addons;
     g.name_folds = reach::name_folds() && cfg.sabotage.as_deref() != Some("noreachfolds");
@@ -1693,15 +1686,16 @@ fn compute_act<'a>(
     } else {
         g.m.array_iteration_writes()
     };
-    let native_extern_sites: Vec<(String, Option<u32>)> =
+    let native_extern_sites =
         g.m.native_extern_fired
             .iter()
-            .map(|&(mi, off)| {
+            .map(|(mi, off, sig)| {
                 (
                     sorted
-                        .get(mi as usize)
+                        .get(*mi as usize)
                         .map_or(String::new(), |s| s.0.to_owned()),
-                    off,
+                    *off,
+                    sig.clone(),
                 )
             })
             .collect();

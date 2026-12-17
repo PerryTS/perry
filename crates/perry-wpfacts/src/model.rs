@@ -2098,11 +2098,11 @@ pub struct Model {
     /// solve profile.
     pub json_key_fired: Vec<(bool, NodeId)>,
     /// `FactsConfig::native_externs` (ASSUMED, owner 2026-11-16).
-    pub native_externs: std::collections::BTreeMap<String, crate::NativeResult>,
+    pub native_externs: crate::NativeExterns,
     /// The extern calls the native-extern assumption modeled: (module,
     /// the call's site; `None`: a spread call, which has none), reported as
     /// `ProgramFacts::native_extern_sites`.
-    pub native_extern_fired: Vec<(u32, Option<u32>)>,
+    pub native_extern_fired: Vec<(u32, Option<u32>, crate::NativeSignature)>,
     /// −0 tolerance (`internals/representation.md` §3, PR D; `zero_sign`): the interval
     /// rules give `0 * negative`, `-x` and `%` their integer hull with the
     /// `-0` bit, and a node may keep an integer interval while it may hold
