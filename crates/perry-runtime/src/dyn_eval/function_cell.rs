@@ -7,6 +7,7 @@ struct FunctionCell {
     function: *const InterpFn,
 }
 pub(super) fn new(function: Rc<InterpFn>) -> f64 {
+    crate::dyn_eval_hook_roots::set_function_finalizer(finalize);
     let _publication = crate::gc::GcSuppressScope::new();
     unsafe {
         let cell = crate::gc::gc_malloc(
@@ -44,7 +45,7 @@ pub(super) fn get(value: f64) -> Option<Rc<InterpFn>> {
     }
 }
 /// Basic native cleanup only; no GC allocation, JS callbacks or TLS access.
-pub(crate) unsafe fn finalize(user: *mut u8) {
+unsafe fn finalize(user: *mut u8) {
     let cell = user.cast::<FunctionCell>();
     let function = std::mem::replace(&mut (*cell).function, std::ptr::null());
     if !function.is_null() {

@@ -77,7 +77,7 @@ pub(in crate::stmt::loops) fn lower_object_array_write_versioned_for(
     // un-peeled rounds.
     let init = peeled_init_stmt.as_ref().or(init);
 
-    let slow_pre_idx = ctx.new_block("object_array_write.loop.slow.preheader");
+    let slow_pre_idx = ctx.new_cold_block("object_array_write.loop.slow.preheader");
     let merge_idx = ctx.new_block("object_array_write.loop.merge");
     let slow_pre_label = ctx.block_label(slow_pre_idx);
     let merge_label = ctx.block_label(merge_idx);

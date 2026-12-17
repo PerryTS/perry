@@ -5,6 +5,7 @@
 //! mutex: Pending and Retiring slots cannot be acquired or reused. No callback,
 //! payload destructor, JavaScript value, or collector slot lives in this module.
 
+#![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 use std::collections::{HashMap, VecDeque};

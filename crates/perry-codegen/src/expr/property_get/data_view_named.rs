@@ -71,7 +71,7 @@ pub(crate) fn try_lower(
     }
     let recv = lower_expr(ctx, object)?;
     crate::expr::calls::emit_call_location_at(ctx, byte_offset);
-    let slow = ctx.new_block("dvnamed.slow");
+    let slow = ctx.new_cold_block("dvnamed.slow");
     let hit = ctx.new_block("dvnamed.hit");
     let done = ctx.new_block("dvnamed.done");
     let slow_l = ctx.block_label(slow);

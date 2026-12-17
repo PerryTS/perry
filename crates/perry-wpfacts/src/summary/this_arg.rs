@@ -216,7 +216,9 @@ impl Model {
             if !contract_only {
                 // The receivers its callers hand: as its parameters.
                 let bound = crate::family_reach::param_bound(self, reason);
+                let sv = self.seed_fn_enter(f);
                 self.add_top_bounded(d, bound, why);
+                self.seed_fn_leave(sv);
                 self.add_prim(d, prim::ALL);
             }
             // DECISIONS 107: the receivers the running units published.

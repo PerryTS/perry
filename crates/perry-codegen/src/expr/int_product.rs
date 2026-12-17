@@ -264,7 +264,7 @@ fn witness(ctx: &mut FnCtx<'_>, value: &str, iv: Iv) {
     let hi = blk.icmp_sle(I32, value, &iv.1.to_string());
     let ok = blk.and(I1, &lo, &hi);
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("intprod.verify_miss");
+    let miss = ctx.new_cold_block("intprod.verify_miss");
     let next = ctx.new_block("intprod.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&ok, &next_l, &miss_l);

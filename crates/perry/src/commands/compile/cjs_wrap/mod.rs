@@ -45,6 +45,7 @@ mod end_exports;
 mod extract_exports;
 mod extract_requires;
 pub(super) mod family_syntax;
+mod flat;
 mod hoist_classes;
 mod package_patches;
 pub(super) mod run_once_syntax;

@@ -3,6 +3,7 @@ mod all_pointer_elements_7469;
 mod constructor_identity;
 mod deferred_finalize_7635;
 mod fabricated_map_rejection;
+mod key_object_brand;
 mod latch;
 mod malloc_weak_owners;
 mod nursery_parent_probe;

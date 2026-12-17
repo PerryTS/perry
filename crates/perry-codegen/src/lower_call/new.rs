@@ -785,7 +785,7 @@ fn lower_new_impl_inner<'a>(
             // Every slow allocation uses the existing constructor symbol; do
             // not duplicate its guarded stores and barriers at this site.
             let fast_idx = ctx.new_block("ctor_prologue.fast");
-            let slow_idx = ctx.new_block("ctor_prologue.slow");
+            let slow_idx = ctx.new_cold_block("ctor_prologue.slow");
             let merge_idx = ctx.new_block("ctor_prologue.merge");
             let fast_label = ctx.block_label(fast_idx);
             let slow_label = ctx.block_label(slow_idx);
@@ -833,7 +833,7 @@ fn lower_new_impl_inner<'a>(
                 prologue_values.push(value);
             }
             let fast_idx = ctx.new_block("ctor_prologue.fast");
-            let slow_idx = ctx.new_block("ctor_prologue.slow");
+            let slow_idx = ctx.new_cold_block("ctor_prologue.slow");
             let merge_idx = ctx.new_block("ctor_prologue.merge");
             let fast_label = ctx.block_label(fast_idx);
             let slow_label = ctx.block_label(slow_idx);

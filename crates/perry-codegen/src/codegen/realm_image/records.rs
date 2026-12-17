@@ -130,6 +130,7 @@ pub(crate) fn emit_accessor_pair(
         name,
         &ArrayCell {
             exported: false,
+            coalesced: false,
             shared: false,
             reserved: if get.is_none() && set.is_none() {
                 GC_LAYOUT_POINTER_FREE

@@ -125,7 +125,7 @@ fn witness_typed_array(ctx: &mut FnCtx<'_>, object: &Expr, name: &str) -> anyhow
         .call(DOUBLE, "js_util_types_is_typed_array", &[(DOUBLE, &recv)]);
     let bits = ctx.block().bitcast_double_to_i64(&answer);
     let holds = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
-    let miss = ctx.new_block("methodsite.verify_miss");
+    let miss = ctx.new_cold_block("methodsite.verify_miss");
     let next = ctx.new_block("methodsite.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -297,7 +297,7 @@ pub(crate) fn witness_array_member(ctx: &mut FnCtx<'_>, recv: &str, name: &str) 
         &[(DOUBLE, recv), (DOUBLE, &key)],
     );
     let holds = blk.icmp_ne(I32, &member, "0");
-    let miss = ctx.new_block("methodsite.verify_miss");
+    let miss = ctx.new_cold_block("methodsite.verify_miss");
     let next = ctx.new_block("methodsite.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);

@@ -62,10 +62,33 @@ pub enum LoadFlavor {
 /// `byte_view_version` marks the admission branch of `stmt/byte_view_loop.rs`
 /// (`!perry.byte_view.version !{}`): the one branch that chooses between the
 /// native fast copy and the original copy of the loop.
+///
+/// `cold_arm` names the successor that is a slow arm the emitter created
+/// itself (`Some(true)`: the true side, `Some(false)`: the false side); the
+/// branch carries `!prof` [`COLD_ARM_WEIGHTS`] marking that side unlikely.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BranchMeta {
     pub loop_tag: Option<LoopTag>,
     pub byte_view_version: bool,
+    pub cold_arm: Option<bool>,
+}
+
+/// The branch weights of a branch into an emitter-created slow arm, as
+/// (likely side, unlikely side): LLVM's own `llvm.expect` weights
+/// (`-likely-branch-weight`, `-unlikely-branch-weight`). One ratio for every
+/// such branch.
+pub const COLD_ARM_WEIGHTS: (u32, u32) = (2000, 1);
+
+/// The `!prof` node of a branch whose true side (`cold_true`) or false side
+/// is the cold arm.
+pub fn cold_arm_prof(cold_true: bool) -> String {
+    let (likely, unlikely) = COLD_ARM_WEIGHTS;
+    let (t, f) = if cold_true {
+        (unlikely, likely)
+    } else {
+        (likely, unlikely)
+    };
+    format!("!prof !{{!\"branch_weights\", i32 {t}, i32 {f}}}")
 }
 
 /// The loop ID of one latch (see [`BranchMeta`]).
@@ -101,6 +124,10 @@ impl BranchMeta {
         }
         if self.byte_view_version {
             out.push_str(", !perry.byte_view.version !{}");
+        }
+        if let Some(cold_true) = self.cold_arm {
+            out.push_str(", ");
+            out.push_str(&cold_arm_prof(cold_true));
         }
     }
 }
@@ -251,6 +278,32 @@ pub enum LlInst {
 }
 
 impl LlInst {
+    /// Whether this instruction defines the register `reg` (`%rN`). A variant
+    /// not listed here answers false: callers only use it to stop a scan
+    /// early, so a miss costs time and changes no result.
+    pub fn defines(&self, reg: &str) -> bool {
+        use LlInst::*;
+        match self {
+            Bin { dst, .. }
+            | FNeg { dst, .. }
+            | Freeze { dst, .. }
+            | FCmp { dst, .. }
+            | ICmp { dst, .. }
+            | Alloca { dst, .. }
+            | Load { dst, .. }
+            | Cast { dst, .. }
+            | Select { dst, .. }
+            | Gep { dst, .. }
+            | Phi { dst, .. } => dst == reg,
+            Call { dst, .. } => dst.as_deref() == Some(reg),
+            Raw(line) => line
+                .trim_start()
+                .strip_prefix(reg)
+                .is_some_and(|rest| rest.starts_with(" =")),
+            _ => false,
+        }
+    }
+
     /// Append the rendered line (no trailing newline) to `out`. Must stay
     /// byte-identical to the `format!` the emitting method used — the unit
     /// suite pins this.

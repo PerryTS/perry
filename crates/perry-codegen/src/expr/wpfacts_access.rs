@@ -1414,7 +1414,7 @@ pub(crate) fn emit_nullish_throw_test(
     // path sees an object without testing again.
     crate::expr::calls::emit_call_location_at(ctx, byte_offset);
     let hit_idx = ctx.new_block("wpf.get.obj");
-    let miss_idx = ctx.new_block("wpf.get.nullish");
+    let miss_idx = ctx.new_cold_block("wpf.get.nullish");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
     let obj_bits = ctx.block().bitcast_double_to_i64(recv_box);
@@ -1637,7 +1637,7 @@ fn lower_guarded_get(
         None
     };
     let hit_idx = ctx.new_block("wpf.gget.hit");
-    let miss_idx = ctx.new_block("wpf.gget.miss");
+    let miss_idx = ctx.new_cold_block("wpf.gget.miss");
     let done_idx = ctx.new_block("wpf.gget.done");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);

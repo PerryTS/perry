@@ -421,7 +421,7 @@ pub(super) fn emit_negative_exit(ctx: &mut FnCtx<'_>, idx_i32: &str, negative_ex
         || serde_json::json!({ "bound": "unsigned" }),
     );
     if !super::field_base::sabotaged("unsignedbound") {
-        let cold = ctx.new_block("ubound.cold");
+        let cold = ctx.new_cold_block("ubound.cold");
         let cold_l = ctx.block_label(cold);
         let negative = ctx.block().icmp_slt(I32, idx_i32, "0");
         ctx.block().cond_br(&negative, exit, &cold_l);
@@ -434,7 +434,7 @@ pub(super) fn emit_negative_exit(ctx: &mut FnCtx<'_>, idx_i32: &str, negative_ex
         crate::verify_facts::Fact::UnsignedBound,
         || serde_json::json!({ "bound": "unsigned" }),
     );
-    let miss = ctx.new_block("ubound.verify_miss");
+    let miss = ctx.new_cold_block("ubound.verify_miss");
     let next = ctx.new_block("ubound.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -1032,7 +1032,7 @@ pub(crate) fn lower_record_index(
     let load = ctx.new_block("record.read.load");
     let hole_check = ctx.new_block("record.read.hole");
     let absent = ctx.new_block("record.read.absent");
-    let cold = ctx.new_block("record.read.cold");
+    let cold = ctx.new_cold_block("record.read.cold");
     let merge = ctx.new_block("record.read.merge");
     let pl = ctx.block_label(prefix);
     let hl = ctx.block_label(hit);
@@ -1133,7 +1133,7 @@ pub(crate) fn lower_record_next(
     let unloadable = ctx.new_block("record.next.unloadable");
     let load = ctx.new_block("record.next.load");
     let exhausted = ctx.new_block("record.next.exhausted");
-    let cold = ctx.new_block("record.next.cold");
+    let cold = ctx.new_cold_block("record.next.cold");
     let merge = ctx.new_block("record.next.merge");
     let gl = ctx.block_label(guard);
     let bl = ctx.block_label(bounds);

@@ -45,7 +45,6 @@ fn unregistered_address_misses_every_probe() {
     assert!(!crate::buffer::is_secret_key(addr));
     assert!(!crate::buffer::is_detached_buffer(addr));
     assert_eq!(crate::buffer::crypto_key_meta(addr), None);
-    assert_eq!(crate::buffer::asymmetric_key_meta(addr), None);
     assert!(!crate::symbol::is_registered_symbol(addr));
     assert!(!crate::shared_sab::is_shared_sab(addr));
     assert!(

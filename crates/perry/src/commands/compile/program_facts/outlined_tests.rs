@@ -18,6 +18,7 @@ fn cjs(path: &str, source: &str) -> String {
         None,
         None,
         None,
+        false,
         &mut Vec::new(),
         None,
     )

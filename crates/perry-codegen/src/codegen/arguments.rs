@@ -782,7 +782,7 @@ pub(crate) fn try_lower_elided_arguments_index_get(
         let not_own = ctx
             .block()
             .icmp_eq(I64, &own_bits, crate::nanbox::TAG_HOLE_I64);
-        let slow_idx = ctx.new_block("arguments_bundle.slow");
+        let slow_idx = ctx.new_cold_block("arguments_bundle.slow");
         let merge_idx = ctx.new_block("arguments_bundle.merge");
         let slow_label = ctx.block_label(slow_idx);
         let merge_label = ctx.block_label(merge_idx);

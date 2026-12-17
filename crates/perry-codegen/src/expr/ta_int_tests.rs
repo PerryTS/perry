@@ -66,7 +66,11 @@ fn reached(f: &str, label: &str) -> String {
         let targets: Vec<&str> = br
             .split("label %")
             .skip(1)
-            .map(|t| t.trim_end_matches(|c: char| c == ',' || c.is_whitespace()))
+            .map(|t| {
+                t.split(|c: char| c == ',' || c.is_whitespace())
+                    .next()
+                    .unwrap_or("")
+            })
             .collect();
         // A guard's branch: overflow (unreachable) or ok; follow ok.
         let Some(next) = targets
@@ -90,7 +94,11 @@ fn guarded_edges(f: &str, then: &str, miss: &str) -> usize {
             let targets: Vec<&str> = l
                 .split("label %")
                 .skip(1)
-                .map(|t| t.trim_end_matches(|c: char| c == ',' || c.is_whitespace()))
+                .map(|t| {
+                    t.split(|c: char| c == ',' || c.is_whitespace())
+                        .next()
+                        .unwrap_or("")
+                })
                 .collect();
             targets.len() == 2
                 && targets[0].starts_with(&format!("{then}."))

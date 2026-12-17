@@ -634,20 +634,14 @@ pub(super) fn dispatch(
             let mut values: Vec<f64> = (0..len)
                 .map(|i| element(owner.get_nanbox_f64(), i))
                 .collect();
-            values.sort_by(|a, b| {
-                let order = if comparator.get_nanbox_u64() == TAG_UNDEFINED {
-                    a - b
-                } else {
-                    number(invoke(comparator.get_nanbox_f64(), undefined(), &[*a, *b]))
-                };
-                if order.is_nan() || order == 0.0 {
-                    std::cmp::Ordering::Equal
-                } else if order < 0.0 {
-                    std::cmp::Ordering::Less
-                } else {
-                    std::cmp::Ordering::Greater
-                }
-            });
+            if comparator.get_nanbox_u64() == TAG_UNDEFINED {
+                values.sort_by(crate::typedarray::typed_array_default_number_cmp);
+            } else {
+                crate::cold_sort::sort_by_dyn(&mut values, &mut |a, b| {
+                    let order = number(invoke(comparator.get_nanbox_f64(), undefined(), &[*a, *b]));
+                    order.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
+                });
+            }
             let out = if method == "sort" {
                 owner.get_nanbox_f64()
             } else {

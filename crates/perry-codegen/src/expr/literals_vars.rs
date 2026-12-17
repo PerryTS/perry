@@ -1289,7 +1289,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 // double, so its root store needs no barrier.
                 let plain = crate::codegen::emit_plain_number_test(ctx.block(), &raw_old);
                 let fast_idx = ctx.new_block("update.num.fast");
-                let slow_idx = ctx.new_block("update.num.slow");
+                let slow_idx = ctx.new_cold_block("update.num.slow");
                 let merge_idx = ctx.new_block("update.num.merge");
                 let fast_label = ctx.block_label(fast_idx);
                 let slow_label = ctx.block_label(slow_idx);

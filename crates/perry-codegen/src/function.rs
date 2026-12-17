@@ -995,6 +995,15 @@ impl LlFunction {
         self.blocks.last_mut().unwrap()
     }
 
+    /// [`Self::create_block`] for a slow arm the emitter creates itself (a
+    /// guard miss, a generic fallback, a cold path): branches into it are
+    /// weighted unlikely (`LlBlock::cond_br`).
+    pub fn create_cold_block(&mut self, name: &str) -> &mut LlBlock {
+        let block = self.create_block(name);
+        block.mark_cold_arm();
+        block
+    }
+
     /// Accessor for an earlier block by index — needed when codegen has to
     /// come back and append to a predecessor (e.g. patching an unreachable
     /// fallthrough).

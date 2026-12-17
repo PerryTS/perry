@@ -79,12 +79,11 @@ pub(crate) use access::{
 };
 // #10694: the brand is the cell's GC type byte; see `header`'s module note.
 pub use header::{
-    asymmetric_key_meta, buffer_alloc, buffer_backing_array_buffer, buffer_byte_offset,
-    buffer_data, buffer_data_mut, crypto_key_meta, ensure_buffer_ab_alias,
-    external_registries_hold_for_test, is_any_array_buffer, is_array_buffer, is_data_view,
-    is_registered_buffer, is_secret_key, is_shared_array_buffer, is_uint8array_buffer,
-    js_set_crypto_key_death_hook, mark_as_asymmetric_key, register_buffer, set_crypto_key_meta,
-    CryptoKeyDeathHookFn,
+    buffer_alloc, buffer_backing_array_buffer, buffer_byte_offset, buffer_data, buffer_data_mut,
+    crypto_key_meta, ensure_buffer_ab_alias, external_registries_hold_for_test,
+    is_any_array_buffer, is_array_buffer, is_data_view, is_registered_buffer, is_secret_key,
+    is_shared_array_buffer, is_uint8array_buffer, js_set_crypto_key_death_hook, register_buffer,
+    set_crypto_key_meta, CryptoKeyDeathHookFn,
 };
 pub(crate) use header::{buffer_family_type_owned, header_is_owned};
 pub(crate) use header::{

@@ -1545,7 +1545,7 @@ pub(super) fn lower_element_shape_versioned_for(
     }
 
     let fast_pre_idx = ctx.new_block("element_shape.loop.fast.preheader");
-    let slow_pre_idx = ctx.new_block("element_shape.loop.slow.preheader");
+    let slow_pre_idx = ctx.new_cold_block("element_shape.loop.slow.preheader");
     let merge_idx = ctx.new_block("element_shape.loop.merge");
     let fast_pre_label = ctx.block_label(fast_pre_idx);
     let slow_pre_label = ctx.block_label(slow_pre_idx);

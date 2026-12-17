@@ -35,6 +35,7 @@ pub use abort_bridge::*;
 // bridge's module note).
 mod headers;
 mod request_handle;
+mod scheme_fetch;
 mod transport_error;
 #[path = "turnloop_bridge.rs"]
 mod turnloop_bridge;
@@ -222,14 +223,15 @@ pub(crate) fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 /// rejected with a message naming the body rather than the header.
 ///
 /// So the same program gave three different answers depending on transport, and
-/// none of them was Node's. Deciding it here, before dispatch, is what makes the
+/// none of them was Node's. Deciding it before the request is built is what makes the
 /// answer transport-independent.
-fn forbidden_header_failure(
-    headers: &HashMap<String, String>,
-) -> Option<transport_error::FetchFailure> {
+///
+/// It is the HTTP dispatcher that refuses it, so a `blob:` or `data:` fetch,
+/// which never reaches one, carries the header without complaint.
+fn forbidden_header_failure(headers: &[(String, String)]) -> Option<transport_error::FetchFailure> {
     headers
-        .keys()
-        .find(|name| name.eq_ignore_ascii_case("expect"))
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("expect"))
         .map(|_| transport_error::FetchFailure::forbidden_header("expect"))
 }
 
@@ -276,9 +278,6 @@ pub(crate) fn handle_band_test_lock() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
-
-#[cfg(test)]
-mod headers_json_test;
 
 #[cfg(test)]
 mod tests;
@@ -729,14 +728,14 @@ pub unsafe extern "C" fn js_fetch_post(
     promise
 }
 
-/// Perform a fetch request with full options (method, headers, body)
-/// This is the most flexible fetch function
+/// Perform a fetch request with full options. `url_ptr` is a URL string or a
+/// `Request` handle; the request headers are the list of that `Request`, whose
+/// constructor converted `init.headers`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_with_options(
     url_ptr: *const StringHeader,
     method_ptr: *const StringHeader,
     body_ptr: *const StringHeader,
-    headers_json_ptr: *const StringHeader,
 ) -> *mut perry_runtime::Promise {
     // Consume the pending `AbortSignal` (stashed by the fetch thunk / codegen)
     // on the main thread BEFORE allocating the promise, so a GC during the
@@ -760,7 +759,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
     // registry so the request is dispatched (`init` members override).
     let url = string_from_header(url_ptr);
     let method = string_from_header(method_ptr);
-    let headers_json = string_from_header(headers_json_ptr);
     let form_data_body = body_metadata::serialize_form_data(body_ptr as usize);
     let form_data_content_type = form_data_body
         .as_ref()
@@ -781,7 +779,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
         // registry first) so a Buffer/Uint8Array body isn't corrupted by a lossy
         // StringHeader read (#5757).
         body_bytes,
-        headers_json,
         url_ptr as usize,
         pending_redirect,
     ) {
@@ -792,18 +789,7 @@ pub unsafe extern "C" fn js_fetch_with_options(
         }
     };
     if let Some(content_type) = form_data_content_type {
-        inputs
-            .custom_headers
-            .entry("content-type".to_string())
-            .or_insert(content_type);
-    }
-
-    // Refused before either transport is chosen, so the answer does not depend
-    // on which one would have carried it — which was the bug. See
-    // `forbidden_header_failure`.
-    if let Some(failure) = forbidden_header_failure(&inputs.custom_headers) {
-        queue_promise_resolution(promise_ptr, false, failure.into_js_bits());
-        return promise;
+        inputs.default_header("content-type", &content_type);
     }
 
     // The watch's only job from here on is its key: the engine owns

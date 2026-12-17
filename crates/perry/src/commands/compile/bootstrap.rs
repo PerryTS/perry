@@ -329,12 +329,20 @@ pub(super) fn rerun_collect_with_class_field_types(
     let demand = named_exports::opaque_cjs_demand(ctx);
     let demand_rerun = demand != ctx.cjs_demanded_exports;
     ctx.cjs_demanded_exports = demand;
+    // R-CJS-FLAT: the first walk wrapped each CommonJS module before the
+    // graph was known. When the graph is closed, the second walk wraps every
+    // eligible one flat (`cjs_wrap::wrap`), so a closed program with a
+    // wrapped module takes the second walk even without a class.
+    ctx.cjs_wrap_closed = perry_hir::program_is_cjs_closed(ctx.native_modules.values());
+    let flat_rerun =
+        ctx.cjs_wrap_closed && ctx.native_modules.values().any(|m| m.is_commonjs_wrap());
     if field_map.is_empty()
         && !export_prunes
         && accessor_map.is_empty()
         && !ctx.solid_client_recollect
         && !patched_builtins_rerun
         && !demand_rerun
+        && !flat_rerun
     {
         return Ok(());
     }

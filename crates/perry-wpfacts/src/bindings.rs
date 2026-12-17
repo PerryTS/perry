@@ -46,8 +46,9 @@ pub(crate) struct BindingNodes<'m> {
 
 /// Every node a per-binding fact reads through `BindingNodes::of`: each
 /// module's locals, each function's `this`, the arguments of the calls
-/// `collect` gives ranges for, and the receiver and index of each element
-/// site. `Model::binding_reads` holds them while the summaries are built.
+/// `collect` gives ranges for, the callee of each `new f(..)` site
+/// (R-NEW-CLASS), and the receiver and index of each element site.
+/// `Model::binding_reads` holds them while the summaries are built.
 pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
     let mut s: FxHashSet<NodeId> = FxHashSet::default();
     for info in &g.mods {
@@ -62,6 +63,7 @@ pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
     for (_, _, args) in &g.call_args_at {
         s.extend(args.iter().copied());
     }
+    s.extend(g.new_callees_at.iter().map(|&(_, _, c)| c));
     for site in &g.element_sites {
         s.extend([site.recv, site.idx]);
     }
@@ -813,6 +815,10 @@ pub struct ModuleBindings {
     /// PR-C1), with the least length lower bound of their receivers; sorted
     /// (`element_floors`).
     pub element_floors: Vec<(u32, u32)>,
+    /// Check mode (VFZERO1): the `+`/`-`/`*` sites whose result the
+    /// zero-sign solve claimed never `-0` over a tolerated operand,
+    /// `(byte offset, operator, nest, side mask)` (`zero_absorbs`).
+    pub zero_absorbs: Vec<(u32, u8, u8, u8)>,
     /// Module-scope bindings (by local id) whose every value is this one
     /// integer Number, sorted (`const_numbers`, N6).
     pub const_numbers: Vec<(u32, i64)>,

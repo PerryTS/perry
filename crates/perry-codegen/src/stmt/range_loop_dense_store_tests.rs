@@ -287,6 +287,98 @@ fn a_store_of_a_proven_int32_parameter_takes_the_dense_tier() {
     );
 }
 
+const CLASSIC_GUARD: &str = "@js_typed_feedback_packed_f64_range_loop_guard(";
+
+/// The classic tier (one statement) under an operand that may be an object:
+/// its `valueOf` can freeze, shorten or refill the array between two
+/// elements, and the copy's entry test is not repeated. The public body
+/// leaves `x: any` unproven, so it has no copy; the clone whose entry contract
+/// proves `x` an int32 keeps it.
+#[test]
+fn a_classic_copy_needs_every_converted_operand_proven() {
+    let x = || Box::new(Expr::LocalGet(X));
+    let two = || Expr::Integer(2);
+    let bodies: Vec<(&str, Stmt)> = vec![
+        (
+            "x * 2",
+            set(A, I, bin(BinaryOp::Mul, Expr::LocalGet(X), two())),
+        ),
+        (
+            "a[i] + x",
+            set(A, I, bin(BinaryOp::Add, get(A, I), Expr::LocalGet(X))),
+        ),
+        (
+            "x | 0",
+            set(
+                A,
+                I,
+                bin(BinaryOp::BitOr, Expr::LocalGet(X), Expr::Integer(0)),
+            ),
+        ),
+        ("+x", set(A, I, Expr::NumberCoerce(x()))),
+        ("Math.floor(x)", set(A, I, Expr::MathFloor(x()))),
+        (
+            "x > 2 ? 1 : 2",
+            set(
+                A,
+                I,
+                Expr::Conditional {
+                    byte_offset: 0,
+                    condition: Box::new(Expr::Compare {
+                        byte_offset: 0,
+                        op: CompareOp::Gt,
+                        left: x(),
+                        right: Box::new(two()),
+                    }),
+                    then_expr: Box::new(Expr::Integer(1)),
+                    else_expr: Box::new(two()),
+                },
+            ),
+        ),
+        (
+            "s + x * a[i]",
+            Stmt::Expr(Expr::LocalSet(
+                S,
+                Box::new(bin(
+                    BinaryOp::Add,
+                    Expr::LocalGet(S),
+                    bin(BinaryOp::Mul, Expr::LocalGet(X), get(A, I)),
+                )),
+            )),
+        ),
+    ];
+    for (name, body) in bodies {
+        let ir = module_ir(vec![body]);
+        let (public, rest): (Vec<&str>, Vec<&str>) = ir
+            .split("\ndefine ")
+            .partition(|f| f.starts_with("double @perry_fn_dense_rmw__f("));
+        assert_eq!(public.len(), 1, "the public body of f is emitted");
+        assert!(
+            !calls(public[0], CLASSIC_GUARD),
+            "`{name}` converts an unproven `x`: no packed copy\n{}",
+            public[0]
+        );
+        assert!(
+            rest.iter().any(|f| calls(f, CLASSIC_GUARD)),
+            "`{name}` with `x` proven int32 keeps its packed copy\n{ir}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_unproven_operand_converts_nothing() {
+    // a[i] = x;  reads `x` and converts nothing; the store tests the value
+    // and leaves the copy when it is no Number.
+    let ir = module_ir_with_x(
+        vec![set(A, I, Expr::LocalGet(X))],
+        Expr::String("x".to_string()),
+    );
+    assert!(
+        calls(&ir, CLASSIC_GUARD),
+        "a bare read of `x` runs no program code\n{ir}"
+    );
+}
+
 #[test]
 fn fold_all_declines_an_alias_read_by_a_later_statement() {
     // The alias must be read only by the statement it was minted for: a later

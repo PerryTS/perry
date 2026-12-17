@@ -498,7 +498,6 @@ pub fn check_escapes_in_expr(
         | Expr::NumberIsNaN(operand)
         | Expr::NumberIsFinite(operand)
         | Expr::NumberIsInteger(operand)
-        | Expr::IsUndefinedOrBareNan(operand)
         | Expr::ParseFloat(operand)
         | Expr::ObjectKeys(operand)
         | Expr::ForInKeys(operand)
@@ -813,31 +812,6 @@ pub fn check_escapes_in_expr(
             check_escapes_in_expr(callee, candidates, classes, escaped);
             for a in args {
                 check_escapes_in_expr(a, candidates, classes, escaped);
-            }
-        }
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            check_escapes_in_expr(url, candidates, classes, escaped);
-            check_escapes_in_expr(method, candidates, classes, escaped);
-            check_escapes_in_expr(body, candidates, classes, escaped);
-            for (_, v) in headers {
-                check_escapes_in_expr(v, candidates, classes, escaped);
-            }
-            if let Some(hd) = headers_dynamic {
-                check_escapes_in_expr(hd, candidates, classes, escaped);
-            }
-            if let Some(s) = signal {
-                check_escapes_in_expr(s, candidates, classes, escaped);
-            }
-            if let Some(r) = redirect {
-                check_escapes_in_expr(r, candidates, classes, escaped);
             }
         }
         Expr::SuperCall(args, _)

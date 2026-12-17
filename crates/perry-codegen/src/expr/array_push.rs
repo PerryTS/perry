@@ -932,7 +932,7 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                     // guard rejects a named layout), and exits here.
                     let mut own = OwnPushJoin::with_receiver_test(ctx, &arr_box, receiver_test);
                     let fast_idx = ctx.new_block("apush.numeric_fast");
-                    let fallback_idx = ctx.new_block("apush.numeric_fallback");
+                    let fallback_idx = ctx.new_cold_block("apush.numeric_fallback");
                     let merge_idx = ctx.new_block("apush.numeric_merge");
                     let fast_label = ctx.block_label(fast_idx);
                     let fallback_label = ctx.block_label(fallback_idx);
@@ -1138,7 +1138,7 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                 // ordinary `Get` + `Call` (`OwnPushJoin::with_receiver_test`).
                 let pointer_miss_idx = receiver_test.then(|| {
                     let hdr_idx = ctx.new_block("apush.recv.hdr");
-                    let miss_idx = ctx.new_block("apush.recv.miss");
+                    let miss_idx = ctx.new_cold_block("apush.recv.miss");
                     let hdr_label = ctx.block_label(hdr_idx);
                     let miss_label = ctx.block_label(miss_idx);
                     super::array_push_own::emit_heap_pointer_branch(

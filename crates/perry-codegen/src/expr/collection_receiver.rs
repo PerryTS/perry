@@ -61,7 +61,7 @@ pub(crate) fn unbox_collection_receiver(
         let is_object = blk.icmp_eq(I64, &top16, POINTER_TAG_TOP16_I64);
         (bits, top16, is_object)
     };
-    let miss_idx = ctx.new_block("collection_recv.miss");
+    let miss_idx = ctx.new_cold_block("collection_recv.miss");
     let throw_idx = ctx.new_block("collection_recv.throw");
     let ok_idx = ctx.new_block("collection_recv.ok");
     let miss_label = ctx.block_label(miss_idx);
@@ -236,7 +236,7 @@ fn brand_guarded(
         return fast(ctx);
     };
     let ok_idx = ctx.new_block("collguard.ok");
-    let miss_idx = ctx.new_block("collguard.miss");
+    let miss_idx = ctx.new_cold_block("collguard.miss");
     let merge_idx = ctx.new_block("collguard.merge");
     let ok_label = ctx.block_label(ok_idx);
     let miss_label = ctx.block_label(miss_idx);

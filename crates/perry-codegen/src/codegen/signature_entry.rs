@@ -709,23 +709,25 @@ fn emit_rep_test(
 }
 
 /// Check mode: `value` is in `rep`/`range` at a lowered site; a miss exits 86.
+/// `zero_ok`: the slot is tolerated (wpfacts PR D), an I32 value may be `-0`
+/// there; every other I32 slot is claimed never `-0` (VFZERO1).
 pub(crate) fn witness_value(
     ctx: &mut FnCtx<'_>,
     rep: FactsRep,
     range: Option<(i64, i64)>,
     value: &str,
     what: &str,
+    zero_ok: bool,
 ) {
     if !crate::verify_facts::enabled() {
         return;
     }
-    let zero_ok = ctx.wpfacts.zero_sign_tolerated;
     let Some(ok) = emit_rep_test(ctx.block(), rep, range, value, zero_ok) else {
         return;
     };
     crate::verify_facts::covered(Fact::Signature, || serde_json::json!({ "what": what }));
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("signature.verify_miss");
+    let miss = ctx.new_cold_block("signature.verify_miss");
     let next = ctx.new_block("signature.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);
@@ -763,7 +765,7 @@ pub(crate) fn witness_field_rep(
     };
     crate::verify_facts::covered(Fact::FieldRep, || serde_json::json!({ "field": what }));
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("field_rep.verify_miss");
+    let miss = ctx.new_cold_block("field_rep.verify_miss");
     let next = ctx.new_block("field_rep.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);
@@ -788,7 +790,8 @@ pub(crate) fn witness_field_rep(
 
 /// Check mode: a value `F$sig` returns is in its `ret` (§5).
 pub(crate) fn witness_return(ctx: &mut FnCtx<'_>, rep: FactsRep, value: &str) {
-    witness_value(ctx, rep, None, value, "signature return");
+    let zero_ok = ctx.sig_return_zero_tol;
+    witness_value(ctx, rep, None, value, "signature return", zero_ok);
 }
 
 /// The LLVM type of a signature slot in `F$sig`.
@@ -847,6 +850,7 @@ pub(crate) fn try_emit_typed_call(
             sig.ranges[i],
             &value,
             &format!("signature argument {i} @{offset}"),
+            sig.zero_ok(i),
         );
         raw.push(match rep.encoding() {
             FactsEnc::I32 => (I32, ctx.block().fptosi(DOUBLE, &value, I32)),
@@ -944,6 +948,7 @@ pub(crate) fn try_lower_typed_method_call(
             sig.ranges[i],
             &value,
             &format!("signature argument {i} @{offset}"),
+            sig.zero_ok(i),
         );
         raw.push(match rep.encoding() {
             FactsEnc::I32 => (I32, ctx.block().fptosi(DOUBLE, &value, I32)),
@@ -1211,7 +1216,7 @@ fn emit_entry(
             continue;
         }
         if let Some(site) = &sites[i] {
-            let ok = emit_rep_test(blk, rep, sig.ranges[i], &value, sig.zero_ok).unwrap();
+            let ok = emit_rep_test(blk, rep, sig.ranges[i], &value, sig.zero_ok(i)).unwrap();
             blk.call_void("perry_verify_facts_tick", &[]);
             let miss = wf.blocks().len();
             let miss_l = wf.create_block("signature.entry_miss").label.clone();

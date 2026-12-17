@@ -426,7 +426,7 @@ fn emit_get(
     let load = ctx.new_block("ta.read.load");
     let oob = ctx.new_block("ta.read.oob");
     let other_kind = ctx.new_block("ta.read.other_kind");
-    let slow = ctx.new_block("ta.read.slow");
+    let slow = ctx.new_cold_block("ta.read.slow");
     let done = ctx.new_block("ta.read.done");
     let guard_l = ctx.block_label(guard);
     let index_l = ctx.block_label(index);

@@ -334,7 +334,7 @@ pub(crate) fn lower_length(ctx: &mut FnCtx<'_>, object: &Expr) -> anyhow::Result
     let moved = ctx.block().and(I32, &word, FORWARDED_I32);
     let live = ctx.block().icmp_eq(I32, &moved, "0");
     let live_idx = ctx.new_block("alen.live");
-    let cold_idx = ctx.new_block("alen.cold");
+    let cold_idx = ctx.new_cold_block("alen.cold");
     let merge_idx = ctx.new_block("alen.merge");
     let live_l = ctx.block_label(live_idx);
     let cold_l = ctx.block_label(cold_idx);
@@ -355,7 +355,7 @@ pub(crate) fn lower_length(ctx: &mut FnCtx<'_>, object: &Expr) -> anyhow::Result
         let head = crate::expr::heal_holder::heal(ctx, &home, &handle)?;
         let live = ctx.block().icmp_ne(I64, &head, "0");
         let healed_idx = ctx.new_block("alen.healed");
-        let generic_idx = ctx.new_block("alen.generic");
+        let generic_idx = ctx.new_cold_block("alen.generic");
         let healed_l = ctx.block_label(healed_idx);
         let generic_l = ctx.block_label(generic_idx);
         ctx.block().cond_br(&live, &healed_l, &generic_l);
@@ -593,7 +593,7 @@ fn lower_rep(
         // `undefined` (its own claim, or a present slot of Number elements).
         super::array_rep::witness_read(ctx, arr_box, idx_i32, read, numeric, read.number);
     }
-    let cold_idx = (!read.total(numeric)).then(|| ctx.new_block("arep.cold"));
+    let cold_idx = (!read.total(numeric)).then(|| ctx.new_cold_block("arep.cold"));
     let cold_label = cold_idx.map(|i| ctx.block_label(i));
     // `cond` continues in a new block `name`; a miss takes the cold read.
     let step = |ctx: &mut FnCtx<'_>, cond: &str, name: &str| {
@@ -618,7 +618,7 @@ fn lower_rep(
                 // R-HEAL-HOLDER: a forwarded holder takes the live head once;
                 // this read is the cold read, every later one the live path.
                 let on = ctx.new_block("arep.live");
-                let healing = ctx.new_block("arep.heal");
+                let healing = ctx.new_cold_block("arep.heal");
                 let (on_l, heal_l) = (ctx.block_label(on), ctx.block_label(healing));
                 ctx.block().cond_br(&live, &on_l, &heal_l);
                 ctx.current_block = healing;
@@ -737,7 +737,7 @@ fn rest_cold(ctx: &mut FnCtx<'_>, arr_box: &str, idx_i32: &str, numeric: bool) -
     let length = blk.load(I32, &ptr);
     let element = blk.icmp_ult(I32, idx_i32, &length);
     let acc = ctx.new_block("arep.rest_elem");
-    let miss = ctx.new_block("arep.rest_miss");
+    let miss = ctx.new_cold_block("arep.rest_miss");
     let done = ctx.new_block("arep.rest_done");
     let (acc_l, miss_l, done_l) = (
         ctx.block_label(acc),
@@ -780,7 +780,7 @@ fn lower_fixed(
         witness(ctx, arr_box, idx_i32, fact);
     }
     let load_idx = ctx.new_block("parr.load");
-    let cold_idx = ctx.new_block("parr.cold");
+    let cold_idx = ctx.new_cold_block("parr.cold");
     let merge_idx = ctx.new_block("parr.merge");
     let load_label = ctx.block_label(load_idx);
     let cold_label = ctx.block_label(cold_idx);
@@ -838,7 +838,7 @@ fn witness(ctx: &mut FnCtx<'_>, arr_box: &str, idx_i32: &str, fact: FactsElement
         HEAP_POINTER_BAND_SPAN_I64,
     };
     let deref = ctx.new_block("parr.verify_deref");
-    let miss = ctx.new_block("parr.verify_miss");
+    let miss = ctx.new_cold_block("parr.verify_miss");
     let next = ctx.new_block("parr.verify_admitted");
     let (deref_l, miss_l, next_l) = (
         ctx.block_label(deref),

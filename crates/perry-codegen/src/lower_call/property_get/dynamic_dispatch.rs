@@ -731,7 +731,7 @@ fn lower_instance_method_call(
                 static_user_args.push(roots.reread(ctx, idx)?);
             }
             let undefined_lit = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-            let generic_idx = ctx.new_block("idispatch.generic");
+            let generic_idx = ctx.new_cold_block("idispatch.generic");
             let merge_idx = ctx.new_block("idispatch.merge");
             let generic_label = ctx.block_label(generic_idx);
             let merge_label = ctx.block_label(merge_idx);
@@ -1905,7 +1905,7 @@ fn lower_instance_method_call(
                         }
                         let shape_idx = ctx.new_block("ptr_shape_method.shape");
                         let typed_idx = ctx.new_block("ptr_shape_method.typed");
-                        let generic_idx = ctx.new_block("ptr_shape_method.generic");
+                        let generic_idx = ctx.new_cold_block("ptr_shape_method.generic");
                         let merge_idx = ctx.new_block("ptr_shape_method.merge");
                         let shape_label = ctx.block_label(shape_idx);
                         let typed_label = ctx.block_label(typed_idx);
@@ -2240,7 +2240,7 @@ fn lower_instance_method_call(
             if overrides.is_empty() {
                 ctx.block().br(&known_label);
             }
-            let generic_idx = ctx.new_block("vdispatch.generic");
+            let generic_idx = ctx.new_cold_block("vdispatch.generic");
             let generic_label = ctx.block_label(generic_idx);
             ctx.current_block = known_idx;
             for (i, known_cid) in fallback_ids.iter().enumerate() {

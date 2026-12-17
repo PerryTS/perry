@@ -31,7 +31,28 @@ pub(crate) fn native_module_namespace_default_prototype() -> f64 {
 pub(crate) unsafe fn native_module_namespace_prototype_bits(obj: *const ObjectHeader) -> u64 {
     match crate::object::prototype_chain::object_static_prototype(obj as usize) {
         Some(bits) => bits,
-        None => native_module_namespace_default_prototype().to_bits(),
+        None => native_module_namespace_initial_prototype(obj).to_bits(),
+    }
+}
+
+/// The `[[Prototype]]` namespace `obj` starts with: `null` for the tables
+/// Node creates with a null prototype in `node_constants.cc`, else the default.
+///
+/// # Safety
+/// `obj` must point to a live namespace `ObjectHeader`.
+pub(crate) unsafe fn native_module_namespace_initial_prototype(obj: *const ObjectHeader) -> f64 {
+    match read_native_module_name(obj).as_deref() {
+        Some(
+            "fs.constants"
+            | "os.constants"
+            | "os.constants.signals"
+            | "os.constants.errno"
+            | "os.constants.priority"
+            | "os.constants.dlopen"
+            | "zlib.constants"
+            | "crypto.constants",
+        ) => f64::from_bits(crate::value::TAG_NULL),
+        _ => native_module_namespace_default_prototype(),
     }
 }
 

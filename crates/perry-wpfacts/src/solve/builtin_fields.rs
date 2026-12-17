@@ -374,6 +374,14 @@ impl Model {
             return;
         }
         self.realm_held = true;
+        if self.stop_top.is_some() {
+            let w = self
+                .reasons
+                .get(reason as usize)
+                .cloned()
+                .unwrap_or_default();
+            self.seed_realm(&w);
+        }
         self.hold_reason = Some(reason);
         self.realm_widen_strs();
         let mut hs: Vec<Tok> = self.r1_holders.iter().copied().collect();
@@ -455,6 +463,9 @@ impl Model {
             self.why_realm("interp");
         }
         self.realm_held = true;
+        if self.stop_top.is_some() {
+            self.seed_realm("interpreted code runs");
+        }
         self.realm_widen_strs();
         let mut hs: Vec<Tok> = self.r1_holders.iter().copied().collect();
         hs.extend((0..self.toks.len() as Tok).filter(|&t| {

@@ -674,6 +674,27 @@ mod tests {
     }
 
     #[test]
+    fn a_filehandle_reaches_the_streams_its_methods_mint() {
+        // FileHandle.createReadStream/createWriteStream mint fs.ReadStream and
+        // fs.WriteStream, whose constructor chains end at EventEmitter.
+        let plan = RealmPlan::from_reach(&reach(
+            "import * as fsp from 'node:fs/promises'; fsp.open('f', 'r').then((h) => h.createReadStream());",
+        ))
+        .unwrap();
+        for layout in [
+            "NATIVE_CTOR_EVENT_EMITTER",
+            "NATIVE_CTOR_READABLE",
+            "NATIVE_CTOR_WRITABLE",
+        ] {
+            assert!(
+                plan.runtime_layouts
+                    .contains_key(&format!("%Layout:{layout}%")),
+                "missing {layout}"
+            );
+        }
+    }
+
+    #[test]
     fn worker_diagnostic_capabilities_own_only_their_shared_result_layouts() {
         let worker_reach =
             reach("import { Worker } from 'node:worker_threads'; new Worker('', { eval: true });");

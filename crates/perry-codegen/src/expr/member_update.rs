@@ -820,7 +820,7 @@ fn update_scalar_slot(ctx: &mut FnCtx<'_>, slot: &str, op: &BinaryOp, prefix: bo
     let old = ctx.block().load(DOUBLE, slot);
     let plain = crate::codegen::emit_plain_number_test(ctx.block(), &old);
     let fast_idx = ctx.new_block("scalar_update.num.fast");
-    let slow_idx = ctx.new_block("scalar_update.num.slow");
+    let slow_idx = ctx.new_cold_block("scalar_update.num.slow");
     let merge_idx = ctx.new_block("scalar_update.num.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

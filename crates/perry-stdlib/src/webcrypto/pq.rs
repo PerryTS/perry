@@ -253,7 +253,7 @@ impl PqAlgorithm {
     }
 
     /// The `asym_type` tag of a KeyObject string
-    /// (`perry_runtime::buffer::mark_as_asymmetric_key`).
+    /// (`perry_runtime::string::mark_as_asymmetric_key`).
     pub(crate) fn asym_type(self) -> u8 {
         match self.0 {
             KeyAlgo::MlKem512 => 7,

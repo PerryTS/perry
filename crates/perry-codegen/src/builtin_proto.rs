@@ -299,7 +299,7 @@ pub(crate) fn lower_namespace_guard(
         }
     }
     let patched = emit_namespace_patched(ctx, ns);
-    let generic_idx = ctx.new_block("ns_guard.generic");
+    let generic_idx = ctx.new_cold_block("ns_guard.generic");
     let fast_idx = ctx.new_block("ns_guard.intrinsic");
     let merge_idx = ctx.new_block("ns_guard.merge");
     let generic_label = ctx.block_label(generic_idx);
@@ -732,7 +732,7 @@ pub(crate) fn emit_guarded_direct(
 ) -> anyhow::Result<String> {
     use crate::types::DOUBLE;
     let direct_idx = ctx.new_block("pristine.direct");
-    let generic_idx = ctx.new_block("pristine.generic");
+    let generic_idx = ctx.new_cold_block("pristine.generic");
     let merge_idx = ctx.new_block("pristine.merge");
     let direct_label = ctx.block_label(direct_idx);
     let generic_label = ctx.block_label(generic_idx);

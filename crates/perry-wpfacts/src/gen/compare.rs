@@ -42,7 +42,9 @@ impl<'a> Gen<'a> {
                 self.equality_demand(left, right, l, r);
                 match self.typeof_decided_value(op, left, right, lo.or(ro)) {
                     Some(b) => b,
-                    None => self.prim_node(prim::BOOL),
+                    None => self
+                        .prim_eq_value(op, left, right, l, r)
+                        .unwrap_or_else(|| self.prim_node(prim::BOOL)),
                 }
             }
             // `==` / `!=` (IsLooselyEqual): ToPrimitive on an object
@@ -73,6 +75,54 @@ impl<'a> Gen<'a> {
                 ),
             ),
         }
+    }
+
+    /// Rule R-PRIM-EQ: `x === lit` / `x !== lit` (either order) with
+    /// `lit` a String, Boolean, `null` or `undefined` literal: the Boolean
+    /// is decided by the values of `x` (`Cons::PrimEqual`). `None`: another
+    /// compare (a Number or BigInt literal, two non-literals, two
+    /// literals), left to the program-wide Boolean.
+    fn prim_eq_value(
+        &mut self,
+        op: &CompareOp,
+        left: &Expr,
+        right: &Expr,
+        l: NodeId,
+        r: NodeId,
+    ) -> Option<NodeId> {
+        use crate::model::prim_lit;
+        if !matches!(op, CompareOp::Eq | CompareOp::Ne) {
+            return None;
+        }
+        let is_lit = |e: &Expr| {
+            matches!(
+                e,
+                Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::String(_)
+            )
+        };
+        let (x, lit) = match (is_lit(left), is_lit(right)) {
+            (false, true) => (l, right),
+            (true, false) => (r, left),
+            _ => return None,
+        };
+        let lit = match lit {
+            Expr::Undefined => prim_lit::UNDEF,
+            Expr::Null => prim_lit::NULL,
+            Expr::Bool(true) => prim_lit::TRUE,
+            Expr::Bool(false) => prim_lit::FALSE,
+            Expr::String(s) => prim_lit::STR0 + self.m.str_const_atom(s)?,
+            _ => return None,
+        };
+        let out = self.tmp("primeq");
+        self.m.cons(
+            x,
+            Cons::PrimEqual {
+                lit,
+                ne: matches!(op, CompareOp::Ne),
+                dst: out,
+            },
+        );
+        Some(out)
     }
 
     /// `prim_op` with ToPrimitive whose operands are also compared by

@@ -16,6 +16,7 @@
 //! will declare entries with the same shape, just `source: External`
 //! instead of `Stdlib`.
 
+#![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 mod emit;

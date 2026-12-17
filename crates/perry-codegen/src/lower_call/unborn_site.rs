@@ -100,7 +100,7 @@ fn lower_performance_now(
         .push(format!("@{memo} = private {tls}global i64 0, align 8"));
     let memo = format!("@{memo}");
     let hit_idx = ctx.new_block("pnow.hit");
-    let miss_idx = ctx.new_block("pnow.miss");
+    let miss_idx = ctx.new_cold_block("pnow.miss");
     let merge_idx = ctx.new_block("pnow.merge");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);

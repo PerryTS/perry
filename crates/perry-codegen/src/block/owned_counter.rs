@@ -16,6 +16,7 @@ pub(crate) struct OwnedCounter {
     ta_hold_depth: Cell<u32>,
     guard_memo_slots: RefCell<Vec<String>>,
     gc_effects: RefCell<Option<Arc<crate::gc_call_effects::GcEffects>>>,
+    cold_arm_labels: RefCell<HashSet<String>>,
 }
 impl RegCounter {
     pub(crate) fn into_owned(self) -> OwnedCounter {
@@ -36,6 +37,7 @@ impl RegCounter {
             ta_hold_depth,
             guard_memo_slots,
             gc_effects,
+            cold_arm_labels,
         } = self;
         drop((preserve_none_fns, fn_infos));
         OwnedCounter {
@@ -53,6 +55,7 @@ impl RegCounter {
             ta_hold_depth,
             guard_memo_slots,
             gc_effects,
+            cold_arm_labels,
         }
     }
 }
@@ -73,6 +76,7 @@ impl OwnedCounter {
             ta_hold_depth,
             guard_memo_slots,
             gc_effects,
+            cold_arm_labels,
         } = self;
         RegCounter {
             value,
@@ -89,6 +93,7 @@ impl OwnedCounter {
             ta_hold_depth,
             guard_memo_slots,
             gc_effects,
+            cold_arm_labels,
             preserve_none_fns: RefCell::new(None),
             fn_infos: RefCell::new(None),
         }

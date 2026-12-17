@@ -91,9 +91,10 @@ pub(super) fn runtime_iterator_call(method: &str, args: Vec<Expr>, byte_offset: 
 }
 
 /// `value === undefined` — the spec check that gates a destructuring default
-/// (`[a = d]`, `{a = d}`). Distinct from `IsUndefinedOrBareNan`: a genuine NaN
-/// element/property must NOT trigger the default (`let [a = 1] = [NaN]` → NaN).
-pub(super) fn is_strictly_undefined(value: Expr, byte_offset: u32) -> Expr {
+/// (`[a = d]`, `{a = d}`) in declarations, parameters and assignments: only
+/// `undefined` takes the initializer, a NaN element/property keeps its value
+/// (`let [a = 1] = [NaN]` → NaN).
+pub(crate) fn is_strictly_undefined(value: Expr, byte_offset: u32) -> Expr {
     Expr::Compare {
         byte_offset,
         op: CompareOp::Eq,

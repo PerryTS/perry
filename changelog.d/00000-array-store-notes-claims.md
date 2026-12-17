@@ -1,0 +1,1 @@
+- fix(codegen, runtime): storing a number, string, `true`, `null` or `undefined` into an array of objects no longer crashes a later read. Three stores changed an element without updating what the array header claims about its elements: the inline append `a[a.length] = x`, a store over a hole, and loops that fill every k-th element with a constant.
