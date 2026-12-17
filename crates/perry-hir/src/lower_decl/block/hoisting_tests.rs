@@ -113,3 +113,176 @@ fn block_function_shadows_a_parameter_in_both_strictness_modes() {
         )));
     }
 }
+
+/// The ids every `Stmt::Let` named `name` binds, anywhere in `stmts` (nested
+/// statements included; closure bodies are other functions).
+fn let_ids(stmts: &[Stmt], name: &str) -> std::collections::BTreeSet<crate::types::LocalId> {
+    fn walk(s: &Stmt, name: &str, out: &mut std::collections::BTreeSet<crate::types::LocalId>) {
+        if let Stmt::Let { id, name: n, .. } = s {
+            if n == name {
+                out.insert(*id);
+            }
+        }
+        crate::walker::stmt_for_each_child(s, &mut |c| walk(c, name, out));
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for s in stmts {
+        walk(s, name, &mut out);
+    }
+    out
+}
+
+fn function_body<'m>(module: &'m crate::Module, name: &str) -> &'m crate::Function {
+    module.functions.iter().find(|f| f.name == name).unwrap()
+}
+
+/// A `var` is ONE binding of its function (ECMA-262 VarDeclaredNames,
+/// 10.2.11): every declarator of it, in whatever block, loop head or pattern,
+/// binds the id the body's entry slot holds, so a read before the declarator
+/// (in an earlier iteration, outside the block, in a closure) sees its writes.
+#[test]
+fn every_var_declarator_binds_the_one_function_binding() {
+    let cases = [
+        ("j", "function f(a) { let s = 0; for (let r = 0; r < 3; r++) { s = s + (j ?? 0); for (var j = 0.5; j < 2; j++) {} } return s; }"),
+        ("v", "function f(a) { let s = 0; for (let r = 0; r < 3; r++) { s = s + (v ?? 0); for (var v of a) {} } return s; }"),
+        ("p", "function f(a) { let s = ''; for (let r = 0; r < 3; r++) { s = s + (p ?? '-'); for (var p in a) {} } return s; }"),
+        ("x", "function f(a) { let s = 0; for (let r = 0; r < a.length; r++) { s = s + (x ?? 0); for (var x = a[r]; x < 0; x++) {} } return s; }"),
+        ("x", "function f(a) { let s = 0; s = s + (x ?? 0); for (let k = 0; k < a.length; k++) { var x = a[k]; } return s + (x ?? 0); }"),
+        ("c", "function f(xs) { let s = 0; for (let r = 0; r < 2; r++) { s = s + (c ?? 0); for (var { a, b: [c] } of xs) {} } return s + c; }"),
+        ("y", "function f(z) { const g = () => y; if (z) { var [x, ...y] = z; } return g(); }"),
+        ("k", "function f() { const fs = []; for (let r = 0; r < 3; r++) { fs.push(() => k); for (var k = r; k < r + 1; k++) {} } return fs; }"),
+        ("w", "function f(i) { switch (i) { case 1: { var w = 1; break; } default: var w = 2; } return w; }"),
+        ("t", "function f() { try { var t = 1; } catch (e) { var t = 2; } finally { var t = 3; } return t; }"),
+        ("q", "function f() { lab: { for (const z of [1]) { var q = z; break lab; } } return q; }"),
+        ("j", "function* f(n) { for (let r = 0; r < n; r++) { yield j; for (var j = 5; j < 6; j++) {} } return j; }"),
+        ("j", "async function f(n) { for (let r = 0; r < n; r++) { await null; for (var j = 2; j < 3; j++) {} } return j; }"),
+        ("u", "function f() { for (let r = 0; r < 2; r++) { for (var u of (function* () { yield 1; })()) {} } return u; }"),
+    ];
+    for (name, src) in cases {
+        let module = lower(src);
+        let f = function_body(&module, "f");
+        let ids = let_ids(&f.body, name);
+        assert_eq!(ids.len(), 1, "`var {name}` has {} bindings in {src}: {:#?}", ids.len(), f.body);
+    }
+}
+
+/// A loop-head `var` of a parameter's name is the parameter (10.2.11 step 27:
+/// no new binding for a name already in parameterNames).
+#[test]
+fn a_loop_head_var_of_a_parameter_name_is_the_parameter() {
+    for src in [
+        "function f(p) { const before = p; for (var p of [4, 5]) {} return before + p; }",
+        "function f(p) { const before = p; for (var p = 0; p < 2; p++) {} return before + p; }",
+        "function f(p) { const before = p; for (var p in { a: 1 }) {} return before + p; }",
+    ] {
+        let module = lower(src);
+        let f = function_body(&module, "f");
+        let param = f.params[0].id;
+        let ids = let_ids(&f.body, "p");
+        assert!(ids.iter().all(|id| *id == param), "{src}: {ids:?} vs param {param}");
+    }
+}
+
+/// Annex B.3.4: a `var` of a simple catch parameter's name inside the catch
+/// block writes the catch parameter; the function's `var` binding keeps its
+/// value (undefined here).
+#[test]
+fn a_var_of_the_catch_parameter_name_writes_the_catch_parameter() {
+    let module = lower(
+        "function f() { try { throw 1; } catch (e) { var e = 2; for (var e of [3]) {} } return e; }",
+    );
+    let f = function_body(&module, "f");
+    let catch = f
+        .body
+        .iter()
+        .find_map(|s| match s {
+            Stmt::Try { catch, .. } => catch.as_ref(),
+            _ => None,
+        })
+        .unwrap();
+    let (param, _) = catch.param.clone().unwrap();
+    let inner = let_ids(&catch.body, "e");
+    assert_eq!(inner.into_iter().collect::<Vec<_>>(), vec![param]);
+    let returned = f.body.iter().find_map(|s| match s {
+        Stmt::Return(Some(Expr::LocalGet(id)), _) => Some(*id),
+        _ => None,
+    });
+    assert_ne!(returned, Some(param));
+}
+
+/// Script and module top level: a `var` in a nested loop head is the one
+/// top-level binding too.
+#[test]
+fn a_top_level_var_in_a_nested_loop_head_is_one_binding() {
+    let module = lower(
+        "const out = []; for (let r = 0; r < 3; r++) { out.push(j); for (var j = 1; j < 2; j++) {} } for (var v of [7, 8]) {} out.push(j, v);",
+    );
+    assert_eq!(let_ids(&module.init, "j").len(), 1, "{:#?}", module.init);
+    assert_eq!(let_ids(&module.init, "v").len(), 1, "{:#?}", module.init);
+}
+
+/// The ids `PreallocateBoxes` gives a cell at the entry of function `name`.
+fn entry_cells(module: &crate::Module, name: &str) -> Vec<u32> {
+    let function = module.functions.iter().find(|f| f.name == name).unwrap();
+    function
+        .body
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::PreallocateBoxes(ids) => Some(ids.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn var_id(module: &crate::Module, function: &str, name: &str) -> u32 {
+    let function = module.functions.iter().find(|f| f.name == function).unwrap();
+    function
+        .body
+        .iter()
+        .find_map(|s| match s {
+            Stmt::Let { id, name: n, .. } if n == name => Some(*id),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_loop_head_var_captured_before_a_head_write_lives_in_one_cell() {
+    // Each function: a closure that can run before a later write of the head
+    // binding (created before the loop, inside it, inside an enclosing loop,
+    // or a hoisted function declaration). Its snapshot would miss the write.
+    for (function, name) in [
+        ("before", "v"),
+        ("inside", "k"),
+        ("outer", "w"),
+        ("hoisted", "j"),
+    ] {
+        let module = lower(
+            r#"
+            function before(a) { const g = () => v; for (var v of a) {} return g(); }
+            function inside(o) { const fs = []; for (var k in o) fs.push(() => k); return fs; }
+            function outer(a) { const fs = []; for (let r = 0; r < 2; r++) { for (var w of a) {} fs.push(() => w); } return fs; }
+            function hoisted(n) { for (var j = 0; j < n; j++) {} return read; function read() { return j; } }
+        "#,
+        );
+        let id = var_id(&module, function, name);
+        assert!(
+            entry_cells(&module, function).contains(&id),
+            "{function}: `{name}` gets its cell at entry"
+        );
+    }
+}
+
+#[test]
+fn a_loop_head_var_captured_only_after_its_loop_keeps_no_cell() {
+    // Every head write runs before the closure is created: the snapshot is
+    // the final value.
+    let module = lower(
+        r#"
+        function after(a) { for (var v of a) {} const g = () => v; return g(); }
+    "#,
+    );
+    let id = var_id(&module, "after", "v");
+    assert!(!entry_cells(&module, "after").contains(&id));
+}

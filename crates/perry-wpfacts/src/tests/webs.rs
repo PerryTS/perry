@@ -583,11 +583,12 @@ fn rds_suspense_list_rows_counter_apart_from_rows() {
             assert_eq!(defs.trim(), "=rows[]", "{got}");
         }
     }
+    // `for (var n = 0; ...)` binds the function's one `n` (its entry
+    // `undefined` is a dead def of that binding, not a second local).
     check(
         got,
         "i: [=… | u0 u1 u2 u3 u4 u5] [=rows[] | u6] [=… ++ | u7 u8 u9 u10 u11 u12] dead(=undefined)\n\
-         n: dead(=undefined)\n\
-         n: [=0 ++ | u0 u1 u2 u3] [=… | u4 u5 u6] [=….length | u7]\n\
+         n: [=0 ++ | u0 u1 u2 u3] [=… | u4 u5 u6] [=….length | u7] dead(=undefined)\n\
          resumeSlots: [=….slots | u0 u1 u2 u3] [=0 ++ | u4 u5 u6 u7] [=rows[] | u8] [=….length | u9] dead(=undefined)",
     );
 }

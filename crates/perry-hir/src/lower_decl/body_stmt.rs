@@ -466,8 +466,26 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     None
                 };
 
+                // Annex B.3.4: a `var <name>` declarator in the catch block
+                // writes a simple catch parameter of that name, not the
+                // function's `var` binding (`var_declarator_target`). The
+                // same scope the module-level `try` lowering keeps.
+                let catch_scope = match (&param, &catch_clause.param) {
+                    (Some((_, pname)), Some(ast::Pat::Ident(_))) => {
+                        Some(std::collections::HashSet::from([pname.clone()]))
+                    }
+                    _ => None,
+                };
+                let pushed_catch_scope = catch_scope.is_some();
+                if let Some(set) = catch_scope {
+                    ctx.catch_param_scopes.push(set);
+                }
                 // Lower catch body
-                let mut catch_body = lower_block_stmt(ctx, &catch_clause.body)?;
+                let catch_body = lower_block_stmt(ctx, &catch_clause.body);
+                if pushed_catch_scope {
+                    ctx.catch_param_scopes.pop();
+                }
+                let mut catch_body = catch_body?;
                 for (i, stmt) in binding_stmts.into_iter().enumerate() {
                     catch_body.insert(i, stmt);
                 }

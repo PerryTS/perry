@@ -588,19 +588,7 @@ pub(crate) fn lower_pattern_binding_into(
                     // this exact name qualifies, so a shadowing `let`/`const` or
                     // catch param (never in `var_hoisted_ids`) still gets a fresh
                     // binding.
-                    let reuse = {
-                        let hoisted = &ctx.var_hoisted_ids;
-                        ctx.locals
-                            .iter_named(&name)
-                            .find(|(_, (_, lid, _))| hoisted.contains(lid))
-                            .map(|(pos, (_, lid, _))| (pos, *lid))
-                    };
-                    if let Some((reuse_pos, lid)) = reuse {
-                        *ctx.locals.type_mut_at(reuse_pos) = ty.clone();
-                        lid
-                    } else {
-                        ctx.define_local(name.clone(), ty.clone())
-                    }
+                    ctx.var_declarator_target(&name, ty.clone())
                 }
                 // `let`/`const` destructuring leaf: always a fresh lexical
                 // binding so it shadows (never aliases) an outer hoisted `var`.

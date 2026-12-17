@@ -282,6 +282,17 @@ pub(super) fn cic_expr(e: &ast::Expr, in_cl: bool, out: &mut HashSet<String>) {
     });
 }
 
+/// The names the closures in pattern `p` (its defaults and computed keys)
+/// reference, the pattern being a declaration.
+pub(super) fn cic_pat(p: &ast::Pat, out: &mut HashSet<String>) {
+    p.visit_with(&mut ClosureRefs {
+        in_cl: false,
+        targets: false,
+        hidden_members: false,
+        out,
+    });
+}
+
 /// The names a function's parameter list (defaults, patterns' computed names)
 /// and body reference: everything that runs when the function is called.
 pub(crate) fn cic_function(f: &ast::Function, out: &mut HashSet<String>) {
