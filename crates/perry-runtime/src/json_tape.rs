@@ -1170,16 +1170,10 @@ impl LazyArrayHeader {
     }
 }
 
-/// Keep the small lazy header old-gen, born tenured and immovable (#7539).
-/// Its tape is a separate native allocation, so tape size no longer contributes
-/// dead arena capacity. The registry keys ownership by the header address.
-///
-/// Before the tape moved out of line, the large-object allocator made every
-/// header old-gen. Callers therefore hold raw header pointers across allocation
-/// (`try_stringify_lazy_array`, lazy access and materialization). Making the
-/// smaller header movable broke those contracts: copied minors left stale
-/// `blob_str` reads and stringify emitted NUL bytes. Preserve its generation;
-/// ownership transfer changes only the pointer-free tape backing allocation.
+/// The header's generation follows the cluster's size (below), so a nursery header moves.
+/// Its tape is a separate native allocation the registry keys by the header address, and
+/// `json_tape_store::owner_moved` rekeys it. A caller that allocates while it uses the
+/// header must root it and re-read the pointer, or its `blob_str` read is stale.
 #[inline]
 /// Does this lazy array's cluster belong in the old generation?
 ///
@@ -1601,23 +1595,21 @@ pub(crate) unsafe fn lazy_get_rooted_impl(hdr: *mut LazyArrayHeader, i: u32) -> 
     // 1. Cumulative walk steps past 2× the array length. Random access
     //    averages n/2 steps per read, so this trips after ~4 reads on a
     //    10k array. Sequential access costs 1 step per element and
-    //    provably never trips it — which is the #7478 hole.
+    //    provably never trips it (#7478).
     // 2. A consecutive-ascending streak past `scan_flip_threshold`. This
     //    is the scan-shaped signal the first one cannot see. It fires
     //    while the sparse cache is still nearly empty, which is what
     //    makes `force_materialize_lazy` take #7499's batch reparse
     //    (gated on `cached_count * 2 < cached_length`) instead of the
     //    element-wise merge walk. Firing it late — after the scan has
-    //    already filled the bitmap — is a no-op, which is exactly why
-    //    #7499 alone did not move this benchmark.
+    //    already filled the bitmap — is a no-op.
     //
     // The second signal carries the SAME "is the batch producer even going
     // to be picked?" test that `force_materialize_lazy` applies, read from
-    // the same `lazy_cached_count` helper. It used to approximate the cache
-    // count as `i + 1`, which is only true for a scan that starts at zero
-    // and touches nothing else: any earlier cold read outside the prefix
-    // made the trigger UNDERcount, so it could fire on an array the callee
-    // then declined to reparse — materializing the whole thing early
+    // the same `lazy_cached_count` helper. The count is not approximated as `i + 1`, which is
+    // only true for a scan that starts at zero and touches nothing else: any earlier cold read
+    // outside the prefix would make the trigger UNDERcount, so it could fire on an array the
+    // callee then declines to reparse, materializing the whole thing early
     // through the element-wise merge walk, the exact path this is meant to
     // avoid. The popcount is O(n/64) and only runs once the streak has
     // already reached the threshold, which for a scan happens once.

@@ -76,6 +76,18 @@ enum Command {
         #[arg(long = "archive", required = true)]
         archives: Vec<PathBuf>,
     },
+    /// R-HELD (ii): every realm body that can run a dispatch helper
+    /// (`realm_decl! { dispatch = { .. } }`) declares a call of its keys.
+    Held {
+        #[arg(long)]
+        manifest: PathBuf,
+        /// `Realm.path`: read this declaration as stating no effects
+        /// (sabotage runs: the check must then fail for it).
+        #[arg(long = "undeclare")]
+        undeclared: Vec<String>,
+        #[arg(long = "archive", required = true)]
+        archives: Vec<PathBuf>,
+    },
     /// Check the effect declarations of realm natives (`realm-v1.json`)
     /// against the call graph; print the census of all realm natives.
     Effects {
@@ -99,7 +111,7 @@ fn stats(res: &Classification) {
         *classes.entry(e.class.to_string()).or_insert(0) += 1;
         *throws.entry(e.throws_name()).or_insert(0) += 1;
     }
-    eprintln!("[gc-call-effects] nodes={} edges={} indirect_call_nodes={} indirect_jump_nodes={} exempted_indirect={} trusted_indirect={} named_seeds={:?}",s.nodes,s.edges,s.indirect_call_nodes,s.indirect_jump_nodes,s.exempted_indirect_nodes,s.trusted_indirect_nodes,s.named_seed_nodes);
+    eprintln!("[gc-call-effects] nodes={} edges={} indirect_call_nodes={} indirect_jump_nodes={} exempted_indirect={} trusted_indirect={} local_key={} named_seeds={:?}",s.nodes,s.edges,s.indirect_call_nodes,s.indirect_jump_nodes,s.exempted_indirect_nodes,s.trusted_indirect_nodes,s.local_key_nodes,s.named_seed_nodes);
     eprintln!("[gc-call-effects] classes={classes:?} throws={throws:?} unresolved_externs={} shadowed_demoted={}",s.unresolved_externs.len(),s.shadowed_demoted.len());
     if !s.unused_exemptions.is_empty() {
         eprintln!(
@@ -148,6 +160,13 @@ fn run() -> Result<()> {
             min_symbols,
             lib_dir,
         } => {
+            // The archive key must describe exactly what the linker reads.
+            if matches!(
+                lib_dir.file_name().and_then(|s| s.to_str()),
+                Some("release" | "prod" | "dist")
+            ) {
+                perry_gc_effects::callsite_cfi::compact_archives(&lib_dir)?;
+            }
             let commit = std::process::Command::new("git")
                 .arg("-C")
                 .arg(&root)
@@ -220,6 +239,29 @@ fn run() -> Result<()> {
             if report.failures != 0 {
                 bail!(
                     "{} effect declaration(s) contradict the call graph",
+                    report.failures
+                );
+            }
+        }
+        Command::Held {
+            manifest,
+            undeclared,
+            archives,
+        } => {
+            let (g, res) = analyze(&archives, &rules, &root)?;
+            let report = perry_gc_effects::held::check(
+                &g,
+                &res.indirect_pred,
+                &res.effect_reach.js_cut,
+                &std::fs::read_to_string(&manifest)?,
+                &undeclared,
+            )?;
+            for line in &report.lines {
+                println!("{line}");
+            }
+            if report.failures != 0 {
+                bail!(
+                    "{} realm bod(ies) run held state's members without declaring the call",
                     report.failures
                 );
             }

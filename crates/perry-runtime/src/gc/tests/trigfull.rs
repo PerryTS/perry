@@ -1082,7 +1082,7 @@ fn paced_open_full(sabotage: PaceSabotage) -> Paced {
         // One birth past the goal: no assist in between can finish the full
         // in slices first (small births are paced and complete it).
         let past = goal.saturating_sub(policy::test_mature_reading()) + (2 << 20);
-        let born = vec![crate::buffer::js_buffer_alloc(past as i32, 1) as usize];
+        crate::buffer::js_buffer_alloc(past as i32, 1);
         let drains = limit_drains();
         policy::pace_open_full_after_minor();
         let limit_drained = !gc_budgeted_cycle_active() && limit_drains() == drains + 1;
@@ -1390,6 +1390,7 @@ struct ArmOwns {
     /// Growth past the arm's own threshold: the next pace was the `by=limit` drain.
     limit_drained: bool,
     /// Diagnostics: the reading at the pace, objects born, active after the pace, drains counted.
+    #[allow(dead_code)] // shown by the assertion messages
     at_pace: (usize, usize, bool, u64),
 }
 
@@ -1409,7 +1410,7 @@ enum Owes {
 /// sits at the current reading, so the band is not what owes the burst. When
 /// a budgeted full opened: old growth past the goal and one pace.
 fn arm_owns(owes: Owes, goal_from_band: bool) -> ArmOwns {
-    std::thread::spawn(move || unsafe {
+    std::thread::spawn(move || {
         const MIB: usize = 1024 * 1024;
         // CopyingNurseryTestGuard holds the isolation lock.
         let _placement = policy::ByteStorePolicyTestGuard::new(usize::MAX);
@@ -1670,6 +1671,7 @@ struct Escalated {
     /// A budgeted cycle was open after the minor.
     active: bool,
     /// Bytes freed by the collection, and the unreachable old bytes planted.
+    #[allow(dead_code)] // shown by the assertion messages
     freed: u64,
     planted: u64,
     /// The old reading before and after it.
@@ -1835,6 +1837,7 @@ struct LimitAsked {
     /// The next precise safepoint was the `by=limit` drain.
     safepoint_drained: bool,
     /// Reading, goal, active, pending, drains at the birth (diagnostic).
+    #[allow(dead_code)] // shown by the assertion messages
     at_birth: (usize, usize, bool, bool, u64),
     limit_drains: u64,
 }
@@ -2135,6 +2138,7 @@ fn a_minor_whose_promotion_fits_under_the_goal_runs_inside_the_full() {
 #[derive(Debug)]
 struct OneReading {
     /// `U_rem` when the young allocation started (bytes per unit = 1).
+    #[allow(dead_code)] // shown by the assertion messages
     remaining: usize,
     /// Growth of the `old` and `promote` parts of `R*` across the young allocation.
     old_grew: usize,
@@ -2362,6 +2366,7 @@ struct AssistQuantum {
     room: usize,
     /// Young bytes allocated (no minor) until the full completed or `R*`
     /// reached the goal; assists the full took; the largest assist budget.
+    #[allow(dead_code)] // shown by the assertion messages
     allocated: usize,
     assists: usize,
     max_assist_units: usize,
@@ -2370,9 +2375,12 @@ struct AssistQuantum {
     /// the previous step, the quantum the bump limit was set from). The
     /// widest interval relative to its `q`, how many intervals passed
     /// `max(q, 4096)` plus one birth, and the largest single birth.
+    #[allow(dead_code)] // shown by the assertion messages
     worst_interval: usize,
+    #[allow(dead_code)] // shown by the assertion messages
     worst_q: usize,
     over_q: usize,
+    #[allow(dead_code)] // shown by the assertion messages
     max_birth: usize,
     completed: bool,
     reading_at_end: usize,
@@ -2576,6 +2584,7 @@ fn sabotaged_no_quantum_leaves_the_full_to_the_limit_drain() {
 struct ThroughSweep {
     /// Listed hole bytes before the full opened, and the full's headroom.
     listed: usize,
+    #[allow(dead_code)] // shown by the assertion messages
     headroom: usize,
     goal: usize,
     /// `R*` on the last step before the sweep, and on the step it started.
@@ -2775,7 +2784,7 @@ struct ParkAtThreshold {
 /// before its timer wake, then reaches a precise safepoint (where an open full at
 /// `R* = goal` drains `by=limit`).
 fn park_at_threshold(sabotaged: bool) -> ParkAtThreshold {
-    std::thread::spawn(move || unsafe {
+    std::thread::spawn(move || {
         use super::super::allocation_pacing::BurstBoundaryGuard;
         use super::super::idle_reclaim::test_support::*;
         let _isolation = GcTestIsolationGuard::new();

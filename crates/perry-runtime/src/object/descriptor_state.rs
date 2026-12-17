@@ -834,14 +834,9 @@ pub(crate) fn owner_may_have_descriptor_entries(owner: usize, accessor: bool) ->
 /// inherited setter / non-writable data property), so the dynamic-write
 /// transition-cache fast path must be skipped for THIS write?
 ///
-/// Replaces the process-global `GLOBAL_DESCRIPTORS_IN_USE` latch that used to
-/// gate both dynamic-write fast paths. That latch flips on *any* descriptor
-/// install anywhere — so a single `Object.freeze` on a completely unrelated
-/// object (or any library that freezes one config object at import time)
-/// permanently pushed EVERY dynamic property write in the process onto the
-/// O(own-key-count) slow walk. Measured: 1M objects × 3 new props = 5281 ms;
-/// the identical loop after one unrelated `Object.freeze` = 6807 ms (+29%,
-/// and it never recovers).
+/// This is per write, not a process-global descriptors-in-use latch: one `Object.freeze`
+/// on an unrelated object would push EVERY dynamic property write in the process onto
+/// the O(own-key-count) slow walk.
 ///
 /// The vetting here is the same predicate `ordinary_set`'s #5054 fast path
 /// (`proxy.rs`) already applies per receiver, and the same receiver-level /

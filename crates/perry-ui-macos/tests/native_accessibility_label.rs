@@ -48,6 +48,18 @@ fn main() {
     let text_view: Retained<NSView> = unsafe { msg_send![&*view(area), documentView] };
     assert_eq!(name(&text_view).as_deref(), Some("Notes"));
 
+    // The other properties reach the same inner control.
+    for (handle, control) in [(toggle, &*switch), (area, &*text_view)] {
+        widgets::accessibility::set_hint(handle, "Sends email");
+        widgets::accessibility::set_identifier(handle, "inner");
+        let help: Option<Retained<NSString>> = unsafe { msg_send![control, accessibilityHelp] };
+        assert_eq!(help.expect("hint is set").to_string(), "Sends email");
+        let id: Option<Retained<NSString>> = unsafe { msg_send![control, accessibilityIdentifier] };
+        assert_eq!(id.expect("identifier is set").to_string(), "inner");
+    }
+    // AppKit raises, which aborts here, when the announcement's user info is malformed.
+    widgets::accessibility::announce("Saved");
+
     let caption = perry_ui_label_create(string("Phone number"), field);
     let shown: Retained<NSString> = unsafe { msg_send![&*view(caption), stringValue] };
     assert_eq!(shown.to_string(), "Phone number");

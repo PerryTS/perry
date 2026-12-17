@@ -16,12 +16,11 @@ use crate::type_analysis_net::{net_result_class, net_result_type};
 /// `Array`)? Recognises both shapes that the HIR lowers bare global
 /// idents into:
 ///
-/// - Legacy: `Expr::GlobalGet(_)` directly. Pre-#973 codepath.
-/// - Post-#973: `Expr::PropertyGet { object: GlobalGet(0), property:
-///   <name> }`. After PR #973, bare built-in idents lower as a
-///   property access on `globalThis` so they route through the
-///   globalThis singleton closure path. Old call sites that only
-///   matched the legacy shape silently lost specialization.
+/// - Legacy: `Expr::GlobalGet(_)` directly.
+/// - `Expr::PropertyGet { object: GlobalGet(0), property: <name> }`: bare built-in
+///   idents (#973) lower as a property access on `globalThis`, so they route through the
+///   globalThis singleton closure path. A caller that matches only the legacy shape
+///   silently loses specialization.
 ///
 /// Pass `name = "Promise"` (etc.) to require the property-access form
 /// to actually name that built-in; the legacy `GlobalGet(_)` arm

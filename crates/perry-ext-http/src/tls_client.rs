@@ -174,8 +174,7 @@ impl TlsOptions {
 
     /// The rustls client config these options describe.
     ///
-    /// One verifier stack covers every combination the reqwest transport
-    /// used to split between its builder flags and a preconfigured config:
+    /// One verifier stack covers every combination:
     /// an explicit `ca` replaces the public roots and environment CAs
     /// (`NODE_EXTRA_CA_CERTS`) extend them; `servername` selects the name the
     /// chain is verified against; a `checkServerIdentity` callback (run on the

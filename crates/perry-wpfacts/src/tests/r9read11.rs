@@ -226,9 +226,7 @@ fn r9read11_c2_chain_has_key_kept() {
 /// the own data property, whose values are every store of `ci` on the
 /// token (A, B, and the stored function), or nothing: the callee set
 /// {T::A, T::B, the stored function} is closed, beside the TypeError
-/// arm. (Before the owner rule the unknown key might be `__proto__`, so
-/// the instance was relinked and the site refused.) c3b guards that the
-/// stored value is in the set.
+/// arm. c3b guards that the stored value is in the set.
 #[test]
 fn r9read11_c3_computed_store_known_fn() {
     let pf = facts(&format!(

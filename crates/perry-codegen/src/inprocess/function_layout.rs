@@ -20,6 +20,73 @@ pub(crate) fn apply(module: &Module<'_>, layout: &FunctionLayout, effective_targ
     if crate::codegen::target_os_of(effective_target) == Some("windows") {
         tie_coff_records(module);
     }
+    if effective_target.starts_with("wasm32") {
+        tie_wasm_records(module);
+    }
+}
+
+/// wasm: make each function that has a metadata record (`crate::fn_record`)
+/// name it, and give the record a segment of its own.
+///
+/// wasm-ld keeps what a kept chunk's relocations name, and nothing else ties
+/// two chunks: a COMDAT only folds duplicates, and there is no linked-to
+/// section. So the edge from body to record has to be a relocation inside the
+/// body. `i32.const <record>; drop` is the smallest instruction pair that
+/// carries one; it has no effect, engines compile it to nothing and
+/// `wasm-opt` deletes it. Placed here, on the final module, it is never
+/// inlined into a caller, which would tie this record to that caller too.
+///
+/// The segment of its own is what a COMDAT is for here: globals that name one
+/// section otherwise share one segment of the object, so one live record
+/// would keep every other, and through their infos every body.
+fn tie_wasm_records(module: &Module<'_>) {
+    use inkwell::comdat::ComdatSelectionKind;
+    let context = module.get_context();
+    let builder = context.create_builder();
+    let pointer = context.ptr_type(AddressSpace::default());
+    let names_record = context.void_type().fn_type(&[pointer.into()], false);
+    let mut global = module.get_first_global();
+    while let Some(record) = global {
+        global = record.get_next_global();
+        let name = record.get_name().to_string_lossy().into_owned();
+        let Some(function) =
+            crate::fn_record::body_of_record_name(&name).and_then(|body| module.get_function(body))
+        else {
+            continue;
+        };
+        let Some(entry) = function.get_first_basic_block() else {
+            continue;
+        };
+        // A body that folds with its copies in other objects takes its record
+        // along; any other body's name is unique in the program, so its
+        // record's is too.
+        let comdat = function.as_global_value().get_comdat().unwrap_or_else(|| {
+            let comdat = module.get_or_insert_comdat(&name);
+            comdat.set_selection_kind(ComdatSelectionKind::Any);
+            comdat
+        });
+        record.set_comdat(comdat);
+        let mut at = entry.get_first_instruction();
+        while let Some(alloca) = at.filter(|i| i.get_opcode() == InstructionOpcode::Alloca) {
+            at = alloca.get_next_instruction();
+        }
+        match at {
+            Some(instruction) => builder.position_before(&instruction),
+            None => builder.position_at_end(entry),
+        }
+        let asm = context.create_inline_asm(
+            names_record,
+            "i32.const ${0:c}\ndrop".to_string(),
+            "i".to_string(),
+            true,
+            false,
+            None,
+            false,
+        );
+        builder
+            .build_indirect_call(names_record, asm, &[record.as_pointer_value().into()], "")
+            .expect("the builder is positioned in the entry block");
+    }
 }
 
 /// COFF: put each function that has a metadata record (`crate::fn_record`)
@@ -566,6 +633,49 @@ mod tests {
                 assert!(ir.contains("@__perry_hot_text_limit"));
             }
         }
+    }
+
+    /// On wasm a body names its own record once, after its allocas, and the
+    /// record has a COMDAT (a segment of its own): the body's, if it has one.
+    /// No other target changes.
+    #[test]
+    fn a_wasm_body_names_its_record() {
+        let ir = [
+            "$folded = comdat any",
+            "@plain$fnrec = private constant i32 1, section \"perry_fnrec\", align 4",
+            "@folded$fnrec = private constant i32 2, section \"perry_fnrec\", align 4",
+            "define void @plain() {\nentry:\n  %slot = alloca i32\n  store i32 0, ptr %slot\n  ret void\n}",
+            "define linkonce_odr void @folded() comdat {\nentry:\n  ret void\n}",
+            "define void @bare() {\nentry:\n  ret void\n}",
+            "",
+        ]
+        .join("\n");
+        let ctx = Context::create();
+        let m = crate::inprocess::parse_ir_text(&ctx, &ir, "records").expect("parses");
+        let before = m.print_to_string().to_string();
+        apply(&m, &FunctionLayout::Default, "aarch64-apple-macosx14.0.0");
+        assert_eq!(before, m.print_to_string().to_string());
+
+        apply(&m, &FunctionLayout::Default, "wasm32-unknown-wasip1");
+        m.verify().expect("verifies");
+        let after = m.print_to_string().to_string().replace('"', "");
+        let body = |name: &str| {
+            let start = after.find(&format!("@{name}()")).unwrap();
+            after[start..].split_once("\n}").unwrap().0.to_string()
+        };
+        let plain = body("plain");
+        assert_eq!(plain.matches("(ptr @plain$fnrec)").count(), 1, "{after}");
+        assert!(plain.find("alloca").unwrap() < plain.find("asm").unwrap());
+        assert!(plain.find("asm").unwrap() < plain.find("store").unwrap());
+        assert_eq!(body("folded").matches("(ptr @folded$fnrec)").count(), 1);
+        assert!(!body("bare").contains("asm"));
+        let record = |name: &str| {
+            let start = after.find(&format!("@{name}$fnrec = ")).unwrap();
+            after[start..].lines().next().unwrap().to_string()
+        };
+        assert!(record("plain").contains(", comdat,"), "{after}");
+        assert!(after.contains("$plain$fnrec = comdat any"), "{after}");
+        assert!(record("folded").contains(", comdat($folded),"), "{after}");
     }
 
     #[test]

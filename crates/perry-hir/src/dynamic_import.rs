@@ -282,9 +282,8 @@ where
 /// body, every function / method / constructor body, and (descending) nested
 /// closure bodies.
 ///
-/// Pre-#1725 this collected ONLY top-level module consts, on the assumption that
-/// a dynamic `import()` argument is always evaluated in module-init scope. That
-/// is wrong: `import()` can sit inside a function. hono's
+/// Consts of every scope are collected, not only top-level module consts, because
+/// `import()` can sit inside a function. hono's
 /// `hono/dist/utils/color.js` does
 /// ```js
 /// async function getColorEnabledAsync() {

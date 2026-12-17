@@ -39,41 +39,28 @@ pub(super) fn install_loop_access(
         return access.clone();
     }
     let receiver_root_slot = ctx.func.alloca_entry(DOUBLE);
-    let owner_root_slot = ctx.func.alloca_entry(DOUBLE);
     let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-    for slot in [&receiver_root_slot, &owner_root_slot] {
-        ctx.func.entry_allocas_push_store(DOUBLE, &undef, slot);
-    }
+    ctx.func
+        .entry_allocas_push_store(DOUBLE, &undef, &receiver_root_slot);
     super::scalar_slot_root::root_entry_alloca(ctx, &receiver_root_slot);
-    #[cfg(test)]
-    let omit_owner = std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("hoist_owner");
-    #[cfg(not(test))]
-    let omit_owner = false;
-    if !omit_owner {
-        super::scalar_slot_root::root_entry_alloca(ctx, &owner_root_slot);
-    }
-    // A hoisted data address points into the owner's store, never into a
-    // view cell, so only the owner must stay live across each call edge.
-    ctx.block().retain_byte_owner_root_slot(&owner_root_slot);
-    let state_slot = ctx.func.alloca_entry(I8);
-    ctx.block().emit_raw(format!(
-        "; bytes.hoist.roots receiver={} owner={} state={}",
-        receiver_root_slot.trim_start_matches('%'),
-        owner_root_slot.trim_start_matches('%'),
-        state_slot.trim_start_matches('%')
-    ));
     let access = crate::collectors::ByteViewParamAccess {
         valid_i1: "false".into(),
         data_i64: "0".into(),
         receiver_root_slot,
-        owner_root_slot,
         owner_raw_slot: ctx.func.alloca_entry(I64),
         data_slot: ctx.func.alloca_entry(I64),
         length_slot: ctx.func.alloca_entry(I32),
-        valid_slot: state_slot,
+        valid_slot: ctx.func.alloca_entry(I8),
         fixed_receiver: false,
         brands: brands.to_vec(),
     };
+    ctx.block().emit_raw(format!(
+        "; bytes.hoist.roots receiver={} owner_raw={} data={} state={}",
+        access.receiver_root_slot.trim_start_matches('%'),
+        access.owner_raw_slot.trim_start_matches('%'),
+        access.data_slot.trim_start_matches('%'),
+        access.valid_slot.trim_start_matches('%')
+    ));
     ctx.func
         .entry_allocas_push_store(I64, "0", &access.owner_raw_slot);
     ctx.func
@@ -108,6 +95,19 @@ fn refresh_param(
     let done = ctx.new_block("bytes.hoist.done");
     let miss_l = ctx.block_label(miss);
     let done_l = ctx.block_label(done);
+    let data_view = crate::lower_call::dataview_intrinsic::is_data_view_proof(&access.brands);
+    // A DataView proof also holds only while `%DataView.prototype%` carries
+    // no shadow bit. Only the runtime sets it (`object::shadow`; compiled
+    // code writes layout words only on births and literal-family states), so
+    // a clean proof stays pristine until a call dirties it: the accessors
+    // test the prototype once per refresh, not once per access.
+    let pristine = data_view.then(|| {
+        let word = crate::expr::agent_ptr::emit_intrinsic_shadow_word(
+            ctx,
+            crate::runtime_abi::INTRINSIC_DATA_VIEW_PROTO,
+        );
+        crate::proto_constants::emit_word_unshadowed(ctx.block(), &word)
+    });
     ctx.block().store(DOUBLE, boxed, &access.receiver_root_slot);
     let resolved = resolve(ctx, boxed, &access.brands, &miss_l);
     // Writes need no per-store frozen test while the proof is clean: freezing
@@ -115,10 +115,23 @@ fn refresh_param(
     let own = header_word(ctx.block(), &resolved.raw);
     let frozen = ctx.block().and(I64, &own, &(1u64 << 16).to_string());
     let writable = ctx.block().icmp_eq(I64, &frozen, "0");
-    let owner_bits = ctx
-        .block()
-        .or(I64, &resolved.owner, crate::nanbox::POINTER_TAG_I64);
-    let owner = ctx.block().bitcast_i64_to_double(&owner_bits);
+    // A DataView proof admits only a view that links its owner directly (no
+    // bag) under a pristine prototype: its accessors then skip both
+    // per-access tests.
+    let writable = if let Some(pristine) = pristine {
+        let link_addr = ctx.block().add(
+            I64,
+            &resolved.raw,
+            &crate::runtime_abi::BYTES_LINK.to_string(),
+        );
+        let link_ptr = ctx.block().inttoptr(I64, &link_addr);
+        let link = ctx.block().load(I64, &link_ptr);
+        let unbagged = ctx.block().icmp_eq(I64, &link, &resolved.owner);
+        let unbagged = ctx.block().and(I1, &unbagged, &pristine);
+        ctx.block().and(I1, &writable, &unbagged)
+    } else {
+        writable
+    };
     let hit_l = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = miss;
@@ -136,11 +149,6 @@ fn refresh_param(
     let valid = ctx
         .block()
         .phi(I1, &[(&writable, &hit_l), ("false", &miss_l)]);
-    let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-    let owner = ctx
-        .block()
-        .phi(DOUBLE, &[(&owner, &hit_l), (&undef, &miss_l)]);
-    ctx.block().store(DOUBLE, &owner, &access.owner_root_slot);
     ctx.block().store(I64, &owner_raw, &access.owner_raw_slot);
     ctx.block().store(I64, &data, &access.data_slot);
     ctx.block().store(I32, &len, &access.length_slot);
@@ -711,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn buffer_parameter_numeric_read_retains_owner_and_uses_common_header() {
+    fn buffer_parameter_numeric_read_uses_common_header() {
         use perry_hir::{Function, Module, Param};
         crate::temp_root_coverage::under_both_lowerings(|mode| {
             let mut module = Module::new("buffer_param_owner.ts");
@@ -802,40 +810,22 @@ mod tests {
                 .find(|line| line.contains("; bytes.hoist.roots "))
                 .unwrap();
             let roots = crate::testing::root_slots::bound_slots(body);
-            for field in ["receiver=", "owner="] {
-                let slot = format!(
-                    "%{}",
-                    marker
-                        .split(field)
-                        .nth(1)
-                        .unwrap()
-                        .split_whitespace()
-                        .next()
-                        .unwrap()
-                );
-                assert!(
-                    roots.contains_key(&slot)
-                        || body.contains(&format!("{slot} = alloca ptr addrspace(1)")),
-                    "{mode}: {field}{slot} must be a statepoint root"
-                );
-            }
+            let slot = format!(
+                "%{}",
+                marker
+                    .split("receiver=")
+                    .nth(1)
+                    .unwrap()
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+            );
             assert!(
-                ir.contains("asm sideeffect"),
-                "{mode}: keep owner live after collection"
+                roots.contains_key(&slot)
+                    || body.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+                "{mode}: receiver {slot} must be a statepoint root"
             );
         });
-    }
-
-    #[test]
-    fn dropping_buffer_parameter_owner_root_turns_the_invariant_red() {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "expr::byte_cell::tests::buffer_parameter_numeric_read_retains_owner_and_uses_common_header", "--nocapture"])
-            .env("PERRY_B4_SABOTAGE", "hoist_owner").output().unwrap();
-        assert!(String::from_utf8_lossy(&child.stdout).contains("running 1 test"));
-        assert!(
-            !child.status.success(),
-            "missing Buffer owner root must be detected"
-        );
     }
 
     #[test]

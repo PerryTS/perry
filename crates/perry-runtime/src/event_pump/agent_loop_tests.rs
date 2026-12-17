@@ -924,10 +924,9 @@ fn a_full_postbox_hands_the_payload_back_so_the_caller_can_retry() {
 /// perry#10395 step 2: the posted **host job** — the shape a binding crate can
 /// reach across the C ABI, where `post_to_agent`'s `Payload` cannot go.
 ///
-/// This is the end of the decline. A thread acting for an agent another thread
-/// owns used to have exactly one answer — keep a tokio driver — and now has
-/// this: hand the work to the owner, which is a thread serving the *same JS
-/// heap*, so the result is built where that agent's values live.
+/// A thread acting for an agent another thread owns hands the work to the owner, which is
+/// a thread serving the *same JS heap*, so the result is built where that agent's values
+/// live.
 ///
 /// Asserts the mechanism rather than the absence of a panic: the callback runs
 /// **on the owner and not on the poster**, exactly once, with its context

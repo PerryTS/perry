@@ -203,7 +203,9 @@ pub(crate) fn string_pool_image_pointer(entry: &crate::strings::StringEntry) -> 
 }
 #[cfg(test)]
 pub(crate) use string_pool::class_keys_cell_in;
-pub(crate) use string_pool::{emit_image_record, image_record_symbol, image_record_symbol_of};
+pub(crate) use string_pool::{
+    emit_image_record, image_record_symbol, image_record_symbol_of, KEY_MAX_BYTE_LEN,
+};
 pub(crate) mod numeric_remainder;
 #[cfg(test)]
 mod testing_feature_gate_tests;
@@ -227,10 +229,11 @@ pub(crate) use helpers::{
 };
 pub use helpers::{resolve_target_triple, target_os_of, TARGET_NAMES};
 pub use opts::{
-    is_nextjs_runtime_module, namespace_member_class_key, namespace_member_func_key,
-    namespace_member_var_key, AppMetadata, CompileOptions, ExportReceiver,
-    ExportedObjectLiteralCapability, FpContractMode, ImportedClass, ImportedObjectLiteral,
-    ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate,
+    cjs_class_ref_key, cjs_class_ref_namespace, is_nextjs_runtime_module,
+    namespace_member_class_key, namespace_member_func_key, namespace_member_var_key, AppMetadata,
+    CompileOptions, ExportReceiver, ExportedObjectLiteralCapability, FpContractMode, ImportedClass,
+    ImportedObjectLiteral, ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind,
+    ObjectLiteralMethodCandidate,
 };
 pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
 pub(crate) use param_guard::scalar_descriptor_rep;
@@ -326,10 +329,12 @@ fn ensure_layout_plan(hir: &HirModule, opts: &mut CompileOptions) -> Result<()> 
             .iter()
             .map(|(s, id)| crate::layout_ordinals::identity_input(s, *id)),
     );
-    opts.program_layout_ordinals = std::sync::Arc::new(
+    let plan =
         crate::ProgramLayoutOrdinals::assign(crate::layout_ordinals::native_inputs(), inputs)
-            .map_err(|e| anyhow::anyhow!(e))?,
-    );
+            .map_err(|e| anyhow::anyhow!(e))?;
+    plan.check_static_rows(opts.target.as_deref())
+        .map_err(|e| anyhow::anyhow!(e))?;
+    opts.program_layout_ordinals = std::sync::Arc::new(plan);
     Ok(())
 }
 

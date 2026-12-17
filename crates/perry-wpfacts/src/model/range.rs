@@ -347,6 +347,15 @@ pub enum RangeOp {
     /// one-unit String literal (`CLIP_LT` ...): its code interval clipped.
     /// The result's code interval is the rule's (`Node::cruled`).
     SClip(u8),
+    /// Rule R-OFFSET-CLIP (`gen::narrow`, `Bound::Offset`): the left
+    /// operand while the right one (the sum the test computed) lies inside
+    /// ±2^53, where an integer sum is exact; ⊤ past it.
+    Gate,
+    /// Rule R-LEN: an Array's `length` (its length node): `[0, 2^32 - 1]`
+    /// where the node knows no more (ECMA-262 10.4.2: an Array's `length`
+    /// is a uint32; perry's `ArrayHeader.length` is a `u32`, and every
+    /// store or allocation of a longer length throws a RangeError).
+    ULen,
 }
 
 pub const CLIP_LT: u8 = 0;
@@ -389,6 +398,8 @@ impl RangeOp {
             RangeOp::Imul => "imul",
             RangeOp::ToNumber => "tonumber",
             RangeOp::SClip(_) => "sclip",
+            RangeOp::Gate => "gate",
+            RangeOp::ULen => "ulen",
         }
     }
 
@@ -464,7 +475,7 @@ pub fn eval(op: RangeOp, l: Iv, r: Iv) -> Iv {
 /// it may be `-0` (`0 * negative`, `-x` of an interval holding 0, `%` of a
 /// possibly negative dividend) is the integer hull with [`Iv::nz`], and the
 /// bit propagates: `-0 + -0`, `-0 - 0`, `-0 * x`, `++`/`--`, a loop test's
-/// clip, `Math.sign`/`min`/`max`/the roundings keep it; `Math.abs`, the
+/// clip or gate, `Math.sign`/`min`/`max`/the roundings keep it; `Math.abs`, the
 /// bitwise operators and `Math.imul`/`clz32` clear it (their results are
 /// never `-0`). Without `tol` no operand carries the bit and this is
 /// [`eval`].
@@ -481,6 +492,7 @@ pub fn eval_with(op: RangeOp, l: Iv, r: Iv, tol: bool) -> Iv {
             | RangeOp::Integral
             | RangeOp::Sign
             | RangeOp::Clz32
+            | RangeOp::ULen
     );
     if l.is_empty() || (!unary && r.is_empty()) {
         return Iv::EMPTY;
@@ -513,7 +525,13 @@ pub fn eval_with(op: RangeOp, l: Iv, r: Iv, tol: bool) -> Iv {
             let nz = match op {
                 RangeOp::Add => l.nz && r.nz,
                 RangeOp::Sub => l.nz && r.has_zero(),
-                RangeOp::Step(_) | RangeOp::Clip(_) | RangeOp::Integral | RangeOp::Sign => l.nz,
+                // A gate (R-OFFSET-CLIP) holds the left operand's values,
+                // its `-0` included.
+                RangeOp::Step(_)
+                | RangeOp::Clip(_)
+                | RangeOp::Gate
+                | RangeOp::Integral
+                | RangeOp::Sign => l.nz,
                 RangeOp::Min | RangeOp::Max => l.nz || r.nz,
                 _ => false,
             };
@@ -533,6 +551,7 @@ fn eval_strict(op: RangeOp, l: Iv, r: Iv) -> Iv {
             | RangeOp::Integral
             | RangeOp::Sign
             | RangeOp::Clz32
+            | RangeOp::ULen
     );
     if l.is_empty() || (!unary && r.is_empty()) {
         return Iv::EMPTY;
@@ -653,6 +672,10 @@ fn eval_strict(op: RangeOp, l: Iv, r: Iv) -> Iv {
         RangeOp::Integral if !l.is_top() => l,
         RangeOp::Sign if !l.is_top() => Iv::int(l.lo.signum(), l.hi.signum()),
         RangeOp::Clz32 => Iv::int(0, 32),
+        RangeOp::Gate if r.is_top() || r.big() => Iv::TOP,
+        RangeOp::Gate => l,
+        RangeOp::ULen if l.within(Iv::U32) => l,
+        RangeOp::ULen => Iv::U32,
         RangeOp::Imul => Iv::I32,
         RangeOp::Shl => Iv::I32,
         RangeOp::BitNot => {
@@ -846,6 +869,7 @@ mod tests {
                 };
                 return if pass { vec![a] } else { vec![] };
             }
+            RangeOp::Gate | RangeOp::ULen => a,
             RangeOp::ToNumber | RangeOp::SClip(_) => unreachable!(),
         }]
     }

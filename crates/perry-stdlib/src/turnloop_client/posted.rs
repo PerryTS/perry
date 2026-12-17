@@ -109,8 +109,7 @@ pub(super) fn try_submit(spec: RequestSpec, sink: Sink) -> Result<(), Declined> 
         Ok(()) => Ok(()),
         // `Again` is the owner between claiming its route and publishing its
         // loop, or a full postbox. Both read to the caller the same way
-        // `NoRoute` does. They used to fall back to a reqwest future for this
-        // one request; with no second transport they now reject it.
+        // `NoRoute` does: with no second transport, the request is rejected.
         Err(_) => Err(Declined::NoLoop),
     }
 }

@@ -1,9 +1,7 @@
 //! #9831: the tiny-parse pressure guard prices the collections it forces.
 //!
-//! The guard used to be an absolute `arena_in_use_bytes() >= 48 MB` test, so
-//! on a program whose live set never drops below that it forced a collection
-//! after EVERY tiny `JSON.parse` — the adaptive step's backoff was computed
-//! by each of those collections and consulted by none of them. These tests
+//! An absolute `arena_in_use_bytes()` threshold would force a collection after EVERY tiny
+//! `JSON.parse` on a program whose live set never drops below it. These tests
 //! pin the pricing: the headroom the guard demands between collections is the
 //! part of the step the `ArenaBytes` arm's ceiling clamp discards, and the
 //! guard is not due until the arena has grown that much since the last
@@ -254,10 +252,9 @@ fn a_due_nursery_cap_schedules_the_boundary_collection_below_the_in_use_guard() 
         !tiny_parse_pressure_due(in_use, 48 * MB),
         "fixture: the priced in-use guard must not be due, or this proves nothing"
     );
-    // Medium-parse pacing (2026-09-14) added a third arm to the same
-    // predicate. Pin it quiet for the duration, so a side-allocation band that
-    // happened to be due could not make this test's negative half pass for the
-    // wrong reason.
+    // The predicate has a third arm, medium-parse pacing (2026-09-14). Pin it quiet for the
+    // duration, so a side-allocation band that happened to be due could not make this test's
+    // negative half pass for the wrong reason.
     let _external_base = ExternalBaseGuard::set(
         crate::gc::policy::external_side_live_bytes() + gc_trigger_headroom_floor_bytes(),
     );
@@ -288,7 +285,7 @@ fn a_due_nursery_cap_schedules_the_boundary_collection_below_the_in_use_guard() 
 // ───────────────────────────────────────────────────────────────────────────
 // Medium-parse pacing (2026-09-14): the side-allocation arm.
 //
-// Both pre-existing arms are denominated in ARENA bytes, and a lazily-parsed
+// The other two arms are denominated in ARENA bytes, and a lazily-parsed
 // document's bytes are not in the arena. The readings below are the measured
 // ones from `records_array_16k:parse` at `origin/main` (`PERRY_GC_DIAG=1`,
 // 11 284 iterations of a 13 197-byte fixture): every one of the eight

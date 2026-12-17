@@ -67,8 +67,7 @@ pub(crate) extern "C" fn regexp_constructor_call_thunk(
 
 // #4569: Map/Set/WeakMap/WeakSet/WeakRef are constructors — calling them
 // without `new` is a TypeError (ECMA-262: an undefined newTarget throws). The
-// bare-call form previously fell through to `global_this_builtin_noop_thunk`
-// and silently returned `undefined`. (`new Map()` uses the separate
+// bare-call form must throw, not return `undefined`. (`new Map()` uses the separate
 // construct-expression path and is unaffected.)
 pub(crate) extern "C" fn map_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
@@ -225,19 +224,16 @@ pub(crate) extern "C" fn aggregate_error_constructor_call_thunk(
 ///
 /// #10497: answered by comparing against THIS realm's memoized intrinsic
 /// address (`array::prototype_addr`'s `Function` row) — one TLS load, a header
-/// probe for forwarding, and a compare. It used to re-resolve
-/// `globalThis.Function` BY NAME and read its `prototype` dynamic property on
-/// every call ("safer than holding a raw pointer across GC cycles"), and the
-/// universal method dispatcher's own-override check reaches this through
-/// `js_object_has_own` on every dispatched call: 5.4% of Perry's excess
-/// instructions over Node across 14 packages (#11464). The raw-pointer
+/// probe for forwarding, and a compare; no by-name lookup of `globalThis.Function`.
+/// The universal method dispatcher's own-override check reaches this through
+/// `js_object_has_own` on every dispatched call (#11464). The raw-pointer
 /// concern is what the memo's registered root scanner and forwarding-chain
 /// healing already answer for `Array.prototype` / `Object.prototype` (#6981),
 /// per thread so each `perry/thread` agent compares against its own realm
 /// (#7988).
 ///
 /// #10602: `js_new_function_construct` and `is_constructor_value` also ask on
-/// every `new F()`; they now pay the compare instead of the lookup.
+/// every `new F()`.
 pub(crate) fn is_function_prototype_object_value(value: f64) -> bool {
     let jv = JSValue::from_bits(value.to_bits());
     if !jv.is_pointer() {

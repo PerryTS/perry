@@ -615,21 +615,9 @@ fn number_coerce_non_plain<const BIGINT_CONVERTS: bool>(value: f64) -> f64 {
         if crate::date::is_date_cell_addr(id as usize) {
             return crate::date::date_cell_timestamp(value);
         }
-        // Timer handles coerce numerically to their internal id (matches
-        // Node's `+timeout` shape — Node returns `_idleTimeout`, Perry
-        // returns the handle id; both are numbers and both are stable
-        // identifiers, so test assertions like `typeof x === "number"`
-        // hold). Gate on the timer registry so unrelated small handles
-        // (UI widgets, drizzle, etc.) still fall through to toPrimitive.
-        // #10542: only a Timeout (setTimeout/setInterval) converts to its
-        // id this way -- an Immediate (setImmediate) has no numeric
-        // conversion in Node and must fall through to the generic
-        // toPrimitive/toString path below (which yields NaN, matching
-        // `+setImmediate(...)`).
-        // #340/#341: `+timeout` no longer needs an arm here. A Timeout is an
-        // ordinary object whose prototype carries `Symbol.toPrimitive`, so the
-        // generic ToPrimitive path below converts it — and an Immediate, whose
-        // prototype deliberately carries none, still yields `NaN` (#10542).
+        // A Timeout is an ordinary object whose prototype carries `Symbol.toPrimitive`, so the
+        // generic ToPrimitive path below converts it (#340/#341). An Immediate, whose prototype
+        // deliberately carries none, yields `NaN`, matching `+setImmediate(...)` in Node (#10542).
         // Array → ToPrimitive(number) finds no `valueOf` override, so it
         // falls to `Array.prototype.toString` = `join(",")`, then ToNumber on
         // that string: `Number([]) === 0`, `Number([5]) === 5`,
@@ -663,9 +651,8 @@ fn number_coerce_non_plain<const BIGINT_CONVERTS: bool>(value: f64) -> f64 {
             return to_number::<BIGINT_CONVERTS>(primitive);
         }
         // No custom [Symbol.toPrimitive]: OrdinaryToPrimitive(O, "number") =
-        // try `valueOf` THEN `toString` (ES2024 §7.1.1.1). Previously this
-        // jumped straight to stringifying, so `Number({valueOf(){return 42}})`,
-        // `+obj`, `obj * 2` etc. wrongly gave NaN. Reuse the shared
+        // try `valueOf` THEN `toString` (ES2024 §7.1.1.1), so `Number({valueOf(){return 42}})`,
+        // `+obj`, `obj * 2` etc. give 42. Reuse the shared
         // valueOf-first helper (the same one `+`/addition uses): a primitive
         // result re-coerces; DefaultString/TypeError fall through to the
         // stringify path (so `Number([5])` → "5" → 5, `Number({})` →
@@ -757,10 +744,7 @@ pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
     } else {
         // Regular number — delegate to `js_number_to_string`: its small-int
         // cache answers `String(i)` for 0..255 with an interned longlived
-        // string and NO allocation (the `format!` machinery this arm used to
-        // run per call was ~15% of the string-ops profile), and its fallback
-        // is the same shared `js_format_f64` (#3987 scientific-notation
-        // semantics), so the output is bit-identical on every input.
+        // string and NO allocation, and its fallback is `format_number_into`.
         return crate::string::js_number_to_string(value);
     };
 

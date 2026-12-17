@@ -8,11 +8,9 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
     //   - `net.connect({ host, port }, cb?)` — options object (issue #770)
     // Both args are passed through as `NA_F64` so the runtime sees the
     // raw NaN-boxed bits and can discriminate the overload by tag.
-    // Pre-#770 the second arg was `NA_STR`, which silently corrupted the
-    // options-object call site: codegen tried to coerce the callback
-    // function to a string pointer, the runtime read garbage bytes as
-    // the host name, and `getaddrinfo`'s internal `CString::new()`
-    // panicked with "file name contained an unexpected NUL byte".
+    // The second arg must not be `NA_STR`: it would coerce the options-object call site's
+    // callback function to a string pointer and the runtime would read garbage as the host
+    // name (#770).
     //
     // HIR lowering at crates/perry-hir/src/lower.rs registers the
     // return value as class "Socket" so subsequent methods dispatch via
@@ -167,47 +165,36 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
     // TCP connection on a `new net.Socket()`-allocated handle. Twin of
     // the `createConnection` factory above — both end up in the same
     // tokio task body via `run_socket_task`.
-    // #10441 — front-inserting variants of `on`. Absent entirely pre-fix:
-    // a typed `net.Socket` receiver fell through to a plain property read
-    // for `prependListener`/`prependOnceListener` and got `undefined`,
-    // matching the untyped-dispatch gap fixed in `dispatch.rs`'s
-    // `socket_method_name`.
-    // #10444 — `net.Socket` is a `stream.Duplex`; `pipe`/`unpipe` had no
-    // typed-receiver row at all (nor an untyped one — see
-    // `dispatch.rs`'s `socket_method_name`). `js_net_socket_pipe` returns
-    // `dest` (an arbitrary JSValue, NOT a socket handle — hence NR_F64, the
-    // same return kind the generic `stream` table's own `pipe` row uses)
+    // #10441 — front-inserting variants of `on`. Without these rows a typed `net.Socket`
+    // receiver reads `prependListener`/`prependOnceListener` as a plain property and gets
+    // `undefined`.
+    // #10444 — `net.Socket` is a `stream.Duplex`; `pipe`/`unpipe` need a typed-receiver row
+    // (the untyped one is in `dispatch.rs`'s `socket_method_name`).
+    // `js_net_socket_pipe` returns `dest` (an arbitrary JSValue, NOT a socket handle — hence
+    // NR_F64, the same return kind the generic `stream` table's own `pipe` row uses)
     // for chaining, matching Node.
     // Issue #1852 — chainable no-op `net.Socket` option setters. Perry's
     // TCP transport doesn't model Nagle/keep-alive/idle-timeout or read
-    // back-pressure yet, but the methods must exist + be callable (pre-fix
-    // they threw "x is not a function" — the radar's "value() missing"
-    // cluster). Each returns the socket handle so chained forms keep
-    // dispatching. `args: &[]` ignores the option arguments.
+    // back-pressure, but the methods must exist + be callable. Each returns the socket
+    // handle so chained forms keep dispatching. `args: &[]` ignores the option arguments.
     // Issue #2131 — `socket.address()` returns the local bind address
     // (`{ address, family, port }`). Captured at connect/accept time and
     // emitted as JSON through `NR_OBJ_FROM_JSON_STR` so user code reads
-    // a real object whose `.port` is a number — closes the "undefined.address"
-    // cluster on the radar.
+    // a real object whose `.port` is a number.
     // #2549 — `net.Socket` state / counter / metadata property getters.
     // Socket rows remain generic so they still match in the fallback pass when
     // the HIR preserves a more specific net class filter for nearby accessors
     // such as `Server.listening` and `SocketAddress.address`.
     // #10465 — `writable`/`readable`/`writableEnded`/`readableEnded`/
-    // `_writableState`/`_readableState` were entirely absent from this
-    // table (a typed `net.Socket` read `undefined` for all six; pg's
-    // `Connection._send` gates every protocol write on `this.stream.writable`
-    // being truthy, so the audit's client silently dropped its startup
-    // message and hung until the connection timeout).
+    // `_writableState`/`_readableState` need rows here: without them a typed `net.Socket`
+    // reads `undefined` for all six, and pg's `Connection._send` gates every protocol write
+    // on `this.stream.writable` being truthy.
     // Issue #2131 — EventEmitter surface beyond `on`/`addListener`.
     // `once` flags the listener in a side-table so the pump removes it
     // after the next event fires. `off`/`removeListener` delete a
     // specific callback; `removeAllListeners(event?)` drains the event
     // (or every event when called bare). `listenerCount` and
-    // `eventNames` round out the introspection surface — Perry
-    // pre-#2131 returned "x is not a function" for all of these
-    // (radar's "function should not have been called" + "undefined.on"
-    // clusters).
+    // `eventNames` round out the introspection surface.
     // Issue #2211 — `socket.listeners(event)` / `socket.rawListeners(event)`.
     // Returns a real JS array of registered callbacks; consumers do
     // `socket.listeners('timeout').length` etc. Returned as NR_PTR so
@@ -217,9 +204,8 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
     // distinction is unobservable to callers that read the array before
     // any event has fired (which is the shape the radar tests use).
     // Issue #2131 — `socket.resetAndDestroy()` is the "send RST then
-    // destroy" variant; we alias to `destroy()` (FIN-then-close) for
-    // now since the connected peer treats both as an abrupt close in
-    // the cases the parity radar exercises.
+    // destroy" variant; we alias to `destroy()` (FIN-then-close): the connected peer
+    // treats both as an abrupt close in the cases the parity radar exercises.
     // upgradeToTLS returns a Promise (handle pointer) — await it to wait
     // for the TLS handshake before sending anything over the upgraded stream.
     // upgradeToTLS(servername, verify): verify is 0/1 (number, not bool).
@@ -232,8 +218,8 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
     // NaN-boxed values so the runtime can resolve Node's overloads —
     // `connect(options[, cb])`, `connect(port[, host][, options][, cb])` —
     // plus Perry's legacy positional `connect(host, port, servername, verify)`
-    // (#4971: the old NA_STR first arg string-coerced the options object, so
-    // `tls.connect({ port })` returned a null handle).
+    // (#4971: a `NA_STR` first arg would string-coerce the options object, so
+    // `tls.connect({ port })` would return a null handle).
     NativeModSig {
         module: "tls",
         has_receiver: false,

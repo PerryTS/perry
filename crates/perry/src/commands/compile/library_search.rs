@@ -162,6 +162,20 @@ fn lib_name_variants(lib_name: &str, target: Option<&str>) -> Vec<String> {
     out
 }
 
+/// The directory of the LLVM tools of `rustc` on `PATH`. Asking starts two
+/// processes, so `find_llvm_tool` asks once.
+fn rust_sysroot_tools() -> Option<PathBuf> {
+    let rustc = |args: &[&str]| {
+        let output = Command::new("rustc").args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let sysroot = rustc(&["--print", "sysroot"])?;
+    let version = rustc(&["-vV"])?;
+    let host = version.lines().find_map(|l| l.strip_prefix("host:"))?;
+    let rustlib = Path::new(sysroot.trim()).join("lib").join("rustlib");
+    Some(rustlib.join(host.trim()).join("bin"))
+}
+
 pub(super) fn find_llvm_tool(tool_name: &str) -> Option<PathBuf> {
     // 1. Env var override (e.g. PERRY_LLD_LINK for "lld-link")
     let env_key = format!("PERRY_{}", tool_name.to_uppercase().replace('-', "_"));
@@ -173,29 +187,11 @@ pub(super) fn find_llvm_tool(tool_name: &str) -> Option<PathBuf> {
     }
 
     // 2. Rust sysroot: lib/rustlib/<host-triple>/bin/<tool>
-    if let Ok(output) = Command::new("rustc").arg("--print").arg("sysroot").output() {
-        let sysroot = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !sysroot.is_empty() {
-            if let Ok(vv) = Command::new("rustc").arg("-vV").output() {
-                let vv_str = String::from_utf8_lossy(&vv.stdout);
-                if let Some(host_line) = vv_str.lines().find(|l| l.starts_with("host:")) {
-                    let host_triple = host_line.trim_start_matches("host:").trim();
-                    let exe_suffix = if cfg!(target_os = "windows") {
-                        ".exe"
-                    } else {
-                        ""
-                    };
-                    let tool_path = PathBuf::from(&sysroot)
-                        .join("lib")
-                        .join("rustlib")
-                        .join(host_triple)
-                        .join("bin")
-                        .join(format!("{}{}", tool_name, exe_suffix));
-                    if tool_path.exists() {
-                        return Some(tool_path);
-                    }
-                }
-            }
+    static RUST_TOOLS: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    if let Some(dir) = RUST_TOOLS.get_or_init(rust_sysroot_tools) {
+        let tool = dir.join(format!("{tool_name}{}", std::env::consts::EXE_SUFFIX));
+        if tool.exists() {
+            return Some(tool);
         }
     }
 
@@ -533,8 +529,8 @@ pub(super) fn find_perry_windows_sdk() -> Option<PathBuf> {
 /// CLI programs must use `CONSOLE` (3) so the OS loader attaches stdin/stdout/stderr
 /// before `main()` runs. GUI programs use `WINDOWS` (2) to suppress the console
 /// window that would otherwise flash alongside the app window. Passing neither
-/// flag lets the linker pick a default, which historically resolved to `WINDOWS`
-/// for Perry builds and silently discarded all `console.log` output (issue #120).
+/// flag lets the linker pick a default, which resolves to `WINDOWS` for Perry builds
+/// and silently discards all `console.log` output (issue #120).
 ///
 /// `min_windows_version` accepts `"7"`, `"8"`, or `"10"` (default). Per the
 /// PE subsystem ABI: `,5.1` = Win7-compatible, `,6.02` = Win8-compatible,
@@ -685,12 +681,10 @@ pub(super) fn find_msvc_lib_paths(target: Option<&str>) -> Option<String> {
 
     // Find Windows SDK lib paths.
     //
-    // Issue #300: pre-fix this hardcoded `C:\Program Files (x86)\Windows
-    // Kits\10\Lib` and silently returned only the MSVC CRT path (so `LIB`
-    // was missing `um\x64` → `LNK1181: cannot open user32.lib`) when the
-    // user had Windows SDK installed elsewhere — typical for non-default
-    // VS installs (D: drive, custom paths). We now probe a list of
-    // candidate roots in priority order:
+    // Issue #300: a hardcoded `C:\Program Files (x86)\Windows Kits\10\Lib` misses an SDK
+    // installed elsewhere (D: drive, custom VS installs) and returns only the MSVC CRT
+    // path, so `LIB` lacks `um\x64` and the link fails with `LNK1181: cannot open
+    // user32.lib`. Probe a list of candidate roots in priority order:
     //
     //   1. Registry: HKLM\SOFTWARE\Microsoft\Windows Kits\Installed Roots
     //      value KitsRoot10 — this is what `vcvars64.bat` consults and
@@ -1378,8 +1372,8 @@ pub(super) fn collect_library_candidates_from(
 
                 // npm installs place `perry` in `bin/` and the compressed
                 // archives in the sibling `lib/`. The target=None host path
-                // probes that layout, but the explicit `--target linux` path
-                // used to omit it and lose every bundled archive (#9953).
+                // probes that layout, and the explicit `--target linux` path must too, or it loses
+                // every bundled archive (#9953).
                 #[cfg(target_os = "linux")]
                 if is_native_linux_target(target) {
                     push_executable_relative_host_candidates(&mut candidates, exe, name);
@@ -1752,8 +1746,7 @@ pub(super) fn android_cross_env(ndk_home: &Path, target: Option<&str>) -> Vec<(S
     let clang_target = android.clang_target;
 
     // NDK ships per-host prebuilt toolchains. Tag must match the build
-    // machine, NOT the target — Windows-host builds were falling through
-    // to `linux-x86_64` and erroring out before this fix landed.
+    // machine, NOT the target; a Windows host must not fall through to `linux-x86_64`.
     let host_tag = if cfg!(target_os = "macos") {
         "darwin-x86_64"
     } else if cfg!(target_os = "windows") {

@@ -122,15 +122,14 @@ fn prologue_assigned_field<'a>(
 ///
 /// The whole prologue guarantee is "this statement cannot throw, allocate, or
 /// **observe `this`**" — see [`ctor_prologue_param_assigned_fields`]. A plain
-/// parameter read was the original (and only) admitted form; #7469's widening
-/// adds the two other expression families that satisfy it by construction:
+/// parameter read is admitted, and so are two other expression families that satisfy it
+/// by construction (#7469):
 ///
 /// * **Literals** (`null`, `undefined`, a number, a string, a bool). `this.next
 ///   = null` is the single most common opening statement of a linked-structure
-///   constructor, and refusing it truncated the prologue at statement 0 —
-///   which, since #7510 consults the same set, also denied the class an
-///   at-allocation layout declaration and left every store in its constructor
-///   on the by-name fallback.
+///   constructor, and refusing it would truncate the prologue at statement 0 — which,
+///   since #7510 consults the same set, would also deny the class an at-allocation
+///   layout declaration and leave every store in its constructor on the by-name fallback.
 /// * **Pure operator trees over those two** (`s + 1`, `-n`, `a * b + 1`). Every
 ///   leaf is a parameter read or a literal, and `Binary`/`Unary`/`Compare`/
 ///   `Logical` evaluate their operands and combine them — no member access, no
@@ -185,15 +184,14 @@ fn prologue_rhs_cannot_observe_this(
 /// `constructor(v, w) { this.v = v; this.w = w }` — opens with a run of plain
 /// `this.f = <param>` statements. For those fields the `undefined` write is a
 /// dead store: it is overwritten before any code that could read `this.f`
-/// runs. On `churn.ts` that dead store was 2 of the 4 guarded field-store
-/// sequences per object literal — a set-guard FFI call, a string addref, and a
-/// layout note per field, 20M times, all storing a compile-time constant that
-/// the very next statements overwrite. (On the `js_object_alloc_class_inline_keys`
+/// runs. The set feeds the at-allocation layout (`typed_shape_init.rs`) and the keys
+/// defined at birth (`new_alloc.rs`); the field definitions themselves are still emitted,
+/// since declaration order can differ from assignment order. (On the `js_object_alloc_class_inline_keys`
 /// allocation path the slots are ALREADY `undefined`-prefilled (#4717), making
-/// the write doubly dead — but this elision does not rely on that: the
+/// the write doubly dead — but this set does not rely on that: the
 /// prologue overwrite guarantee is allocator-independent.)
 ///
-/// Returns the empty set — i.e. elides nothing — unless every condition holds:
+/// Returns the empty set unless every condition holds:
 ///
 /// - **The class extends nothing** (`extends`/`extends_name`/`native_extends`/
 ///   `extends_expr` all `None`). A base class is still fine to *be* extended:
@@ -223,13 +221,6 @@ fn prologue_rhs_cannot_observe_this(
 /// three and nothing else). None of them can reach the half-built instance, so
 /// every field they assign is written before anything can read it — which is
 /// exactly the guarantee that makes the earlier `undefined` write dead.
-///
-/// Admitting literals is not a cosmetic widening. `constructor(v) { this.next
-/// = null; this.v = v; }` is the canonical linked-structure constructor, and
-/// under the param-only rule its prologue truncated at statement 0 and came
-/// back EMPTY — so neither field's dead `undefined` write was elided and, since
-/// #7510 consults the same set, the class was also refused an at-allocation
-/// layout declaration.
 pub(crate) fn ctor_prologue_param_assigned_fields(
     class: &perry_hir::Class,
 ) -> std::collections::HashSet<String> {
@@ -290,9 +281,8 @@ fn stmt_is_safe_super_call(stmt: &Stmt, param_ids: &std::collections::HashSet<u3
 /// cannot be bounded). `Some(set)` = qualified, and `set` is the field names
 /// its prologue unconditionally assigns — possibly EMPTY, which is a real and
 /// useful answer for a fieldless subclass like `Marker` whose whole body is
-/// `super(x, y)`. The two are different facts and the pre-#7512-followup code
-/// conflated them into one empty set, which is why a chain could not be
-/// analysed a class at a time.
+/// `super(x, y)`. The two are different facts, so a disqualified class must not be
+/// reported as an empty set.
 fn ctor_prologue_assigned_fields_inner(
     class: &perry_hir::Class,
     allow_heritage: bool,
@@ -687,14 +677,11 @@ pub(crate) fn apply_field_initializers_recursive(
             // state, e.g. drizzle's `class SQLiteBaseInteger extends
             // SQLiteColumn { autoIncrement = this.config.autoIncrement }`
             // — `this.config` is set by Column's body two levels up).
-            // Pre-#631 this kept all-ancestors-but-leaf which incorrectly
-            // ran SQLiteBaseInteger's init before Column's body.
             //
             // Each intermediate class's fields are applied via the
             // SuperCall site (`expr.rs::Expr::SuperCall`'s post-body
-            // intermediate-walk added in this commit). Root's fields
-            // need to be applied here because root has no super() and
-            // its body may reference its own fields directly — unless the
+            // intermediate-walk). Root's fields need to be applied here because root has no
+            // super() and its body may reference its own fields directly — unless the
             // root's own constructor calls `super()` into a non-user parent,
             // which installs them itself (#10443, see
             // `root_fields_run_at_own_super`), or unless the leaf's

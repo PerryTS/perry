@@ -414,11 +414,9 @@ pub fn try_lower_closure_typed_local_call(
                 .resolved_plain_callback_targets
                 .contains_key(&(*id, args.len()))
         {
-            // #7803: the callee outlives the arguments here too, and this is
-            // the arm on the failing stack — `core/schemas.ts` closure 138,
-            // whose callee is a mutable-capture box read (`js_box_get_bits`)
-            // held across the argument lowering below and then unmasked into
-            // `closure_handle`. root_reload.rs's #7664 note is about exactly
+            // #7803: the callee outlives the arguments here too: it is a mutable-capture box
+            // read (`js_box_get_bits`) held across the argument lowering below and then
+            // unmasked into `closure_handle`. root_reload.rs's #7664 note is about exactly
             // that unmask: it is where the value leaves the tracked domain, so
             // a stale `recv_box` produces a stale handle no relocation fixes,
             // and the sink is `js_closure_call1` — "value is not a function".
@@ -434,15 +432,14 @@ pub fn try_lower_closure_typed_local_call(
             // is a different exposure, which rooting the box cannot repair
             // either way. So the flag is the same question every other
             // combinator in `rooting/` asks its caller, and answering it
-            // truthfully puts `stage(rec)` — `pipeline`'s inner loop, three of
-            // these per record — back on the IR it had before #8084, while
-            // `stage(mk())` still roots.
+            // truthfully leaves `stage(rec)` (`pipeline`'s inner loop, three of these per record)
+            // unrooted, while `stage(mk())` still roots.
             //
             // #11789: the ARGUMENTS outlive each other the same way. They are
             // evaluated left to right, and each one is held while the ones
-            // after it are lowered, so `show(String(x), work(3))` kept
-            // `String(x)`'s string in a bare register across `work`'s loop
-            // polls and handed the closure its retired from-space address.
+            // after it are lowered: in `show(String(x), work(3))`, `String(x)`'s string in a bare
+            // register across `work`'s loop polls would reach the closure as its retired from-space
+            // address.
             // Every argument joins the callee's group, rooted across exactly
             // the arguments that follow it: `lower_call_args_rooted`'s window,
             // which a call to a `function` declaration already had.

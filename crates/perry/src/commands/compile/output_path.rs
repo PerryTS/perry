@@ -3,9 +3,8 @@
 //!
 //! One source of truth, shared by the compile pipeline (`run_pipeline`, which
 //! links to this path) and the build cache (`build_cache`, which fingerprints
-//! it to decide whether a rebuild is needed). These used to be two independent
-//! `default_output_path` functions that had already drifted apart; keeping them
-//! in one place is what makes the Android arm below correct in both.
+//! it to decide whether a rebuild is needed). Two independent copies would drift apart;
+//! one place is what keeps the Android arm below correct in both.
 
 use std::path::PathBuf;
 
@@ -25,9 +24,8 @@ pub(super) fn default_output_path(
         // #4771 — keyed on the target like the rest of this file (host is
         // only the fallback when no `--target` was given), not on host cfg
         // alone: `--target windows` must yield `.dll` regardless of host.
-        // Same by-output-type table as `windows_default_output_extension`,
-        // which already covered the `-o NAME` path; this covers the
-        // no-`-o` default, which used to fall through to `.so` on Windows.
+        // Same by-output-type table as `windows_default_output_extension`, which
+        // covers the `-o NAME` path; this covers the no-`-o` default.
         if is_windows_target(target) {
             PathBuf::from(format!("{}.dll", stem))
         } else if is_apple_target(target) {
@@ -93,9 +91,9 @@ mod tests {
         default_output_path(false, false, target, stem)
     }
 
-    /// #5740 bug 4 — `--target android` used to fall through to the bare stem,
-    /// so the link ran with `-o app` inside an Android project where `app/` is
-    /// a directory: `ld.lld: cannot open output file app: Is a directory`.
+    /// #5740 bug 4: `--target android` must not yield the bare stem, or the link runs with
+    /// `-o app` inside an Android project where `app/` is a directory:
+    /// `ld.lld: cannot open output file app: Is a directory`.
     #[test]
     fn android_defaults_to_shared_library() {
         assert_eq!(exe(Some("android"), "app"), PathBuf::from("libapp.so"));
@@ -155,8 +153,8 @@ mod tests {
     }
 
     /// #4771 finish — an extension-less `--output-type dylib` build keys the
-    /// extension on the target: `.dll` for Windows (used to fall through to
-    /// `.so`), `.dylib` for the Apple family, `.so` elsewhere.
+    /// extension on the target: `.dll` for Windows, `.dylib` for the Apple family, `.so`
+    /// elsewhere.
     #[test]
     fn dylib_extension_keys_on_target() {
         let dylib = |target| default_output_path(true, false, target, "app");

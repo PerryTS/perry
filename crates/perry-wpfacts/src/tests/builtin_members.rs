@@ -515,9 +515,8 @@ fn a_store_into_top_replaces_a_described_member_under_its_key() {
         // sets `global_in_top`), but it is never a reason to weaken a fact
         // (owner rule 2026-11-29): the global object it hands back is no
         // target of the program's store into ⊤, and it rebinds no
-        // realm-declared global itself. (Was: the open control.) A direct
-        // eval stays open: it runs in the module's scope (ECMA-262 19.2.1.1
-        // PerformEval, `js_eval_in_scope`) and reaches `mp` itself.
+        // realm-declared global itself. A direct eval stays open: it runs in the module's scope
+        // (ECMA-262 19.2.1.1 PerformEval, `js_eval_in_scope`) and reaches `mp` itself.
         [
             ("eval(process.argv[4]);", true),
             ("new Function(process.argv[4])();", false),

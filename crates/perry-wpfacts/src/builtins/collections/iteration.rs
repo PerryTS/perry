@@ -27,6 +27,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
             (crate::summary::MK_ITERATE, step, 0),
             Some(this),
             CallSite {
+                arg_list: crate::model::ArgList::Complete,
                 ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
@@ -271,7 +272,14 @@ pub(in crate::builtins) fn iterator_method(
             let Some(&cb) = c.arg(0) else {
                 return;
             };
-            let r = cb_call(m, call, cb, ThisArg::Undef, vec![elems, num]);
+            let r = cb_call(
+                m,
+                call,
+                cb,
+                ThisArg::Undef,
+                vec![elems, num],
+                ArgList::Complete,
+            );
             match name {
                 Some("forEach") => ret_prim(m, call, prim::UNDEF),
                 Some("some" | "every") => ret_prim(m, call, prim::BOOL),
@@ -313,7 +321,14 @@ pub(in crate::builtins) fn iterator_method(
             if !c.spread.is_empty() {
                 m.edge(elems, acc);
             }
-            let r = cb_call(m, call, cb, ThisArg::Undef, vec![acc, elems, num]);
+            let r = cb_call(
+                m,
+                call,
+                cb,
+                ThisArg::Undef,
+                vec![acc, elems, num],
+                ArgList::Complete,
+            );
             m.edge(r, acc);
             m.edge(acc, c.ret);
         }

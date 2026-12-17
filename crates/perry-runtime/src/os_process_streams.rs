@@ -210,15 +210,8 @@ extern "C" fn process_stream_on_once_stub(
 /// the stdin reader, letting the process quiesce after teardown without an
 /// explicit `process.exit()`.
 ///
-/// #9676: this used to cover `.unref()` too, and that was the TUI-input-death
-/// bug. `unref()` set this latch, the fd-0 reader below breaks its loop on it
-/// and EXITS — and `ref()` was wired to a no-op stub, so nothing ever cleared
-/// the latch or restarted the reader. One `unref()`/`ref()` pair (ink performs
-/// exactly that pair every time its raw-mode refcount drops to zero and comes
-/// back, i.e. whenever the last `useInput` component unmounts and a new one
-/// mounts around a tool call) therefore left the process with NO reader on fd 0
-/// for the rest of its life: the terminal stayed in raw mode, the loop kept
-/// ticking, and not one further keystroke ever reached JS.
+/// `unref()` does not set this latch: the fd-0 reader below breaks its loop and exits on
+/// it. `unref()` sets `STDIN_UNREFED` instead (#9676).
 static STDIN_DETACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// #9676: set by `process.stdin.unref()`, cleared by `.ref()`.
@@ -415,9 +408,7 @@ pub fn mark_process_stdin_destroyed() {
 // Node TUIs read the keyboard via `process.stdin` — real `ink` uses
 // `setRawMode(true)` + `on("data", …)`, and the bundle uses
 // `setRawMode(!0); on("readable", () => { let c = stdin.read(); while (c !==
-// null) { …; c = stdin.read() } })`. Previously `on`/`read`/`resume` were
-// no-op stubs ("encoding-aware reads remain future work"), so input was dead
-// even though `perry/tui` had its own working reader. The runtime-owned reader
+// null) { …; c = stdin.read() } })`. The runtime-owned reader
 // thread reads fd 0, routes the bytes and wakes the event loop; the loop
 // pump (`pump_process_stdin`, called each tick from `js_callback_timer_tick`)
 // drains the buffer and fires the registered `data`/`readable` listeners.
@@ -526,10 +517,8 @@ static STDIN_READER_STARTED: std::sync::atomic::AtomicBool =
 
 /// Optional consumer installed by perry-stdlib's readline implementation.
 ///
-/// fd 0 must have exactly one physical reader. Historically this module and
-/// `perry-stdlib::readline` each spawned a thread that held
-/// `std::io::StdinLock` for its whole lifetime; whichever thread won the lock
-/// consumed every byte and the other parked forever. The runtime now owns the
+/// fd 0 must have exactly one physical reader: two threads holding `StdinLock` leave the
+/// winner every byte and the other parked forever. The runtime owns the
 /// sole reader and forwards each read (and EOF) through these callbacks when
 /// readline is linked. The callbacks only enqueue Rust-owned bytes/flags; JS
 /// dispatch remains on the main-thread pumps.
@@ -596,8 +585,7 @@ pub extern "C" fn js_register_stdin_reader_consumer(
 /// `pause()` sets `STDIN_DETACHED`; the reader notices at the top of its loop
 /// and exits, and `resume()` clears the latch and calls `ensure_stdin_reader`,
 /// which spawns a reader only when `STDIN_READER_STARTED` is false. Those two
-/// flags used to be read and written independently, so this interleaving lost
-/// the restart for good:
+/// flags are separate, so without the lock this interleaving loses the restart for good:
 ///
 ///   reader: sees `STDIN_DETACHED == true`, decides to exit
 ///   main:   `resume()` → `STDIN_DETACHED = false`; CAS(STARTED: false→true)
@@ -1669,12 +1657,10 @@ fn pump_stdin_data_chunks() {
         let Some(arg) = stdin_chunk_jsvalue_opt(&bytes) else {
             return;
         };
-        // The value is built ONCE now, so it must survive every listener call:
+        // The value is built ONCE, so it must survive every listener call:
         // a GC inside listener N can move the string listener N+1 still has to
         // receive, and a bare `f64` local would then be stale. Root it in a
         // scope that outlives the loop and re-read the handle each iteration.
-        // (Before #9490 this was safe by accident — the arg was rebuilt inside
-        // the loop, which a stateful decoder can no longer do.)
         let arg_scope = crate::gc::RuntimeHandleScope::new();
         let arg_handle = arg_scope.root_nanbox_f64(arg);
         emit_stdin_listeners(&STDIN_DATA_LISTENERS, |closure, this| {

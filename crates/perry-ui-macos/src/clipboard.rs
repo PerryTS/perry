@@ -1,12 +1,7 @@
-use crate::ffi::js_string_from_bytes;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_app_kit::NSPasteboard;
 use objc2_foundation::NSString;
-
-unsafe extern "C" {
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
 
 /// Read the current text from the system clipboard.
 /// Returns a NaN-boxed string (f64) or TAG_UNDEFINED if empty.
@@ -15,15 +10,7 @@ pub fn read() -> f64 {
         let pasteboard = NSPasteboard::generalPasteboard();
         let ns_type = NSString::from_str("public.utf8-plain-text");
         let result: Option<Retained<NSString>> = msg_send![&*pasteboard, stringForType: &*ns_type];
-        if let Some(text) = result {
-            let rust_str = text.to_string();
-            let bytes = rust_str.as_bytes();
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-            js_nanbox_string(str_ptr as i64)
-        } else {
-            // Return TAG_UNDEFINED
-            f64::from_bits(0x7FFC_0000_0000_0001)
-        }
+        perry_ui::js::optional_string(result.map(|text| text.to_string()).as_deref())
     }
 }
 

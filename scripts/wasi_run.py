@@ -31,9 +31,9 @@ GAP_SAMPLES = [
 ]
 CORE_ACCEPTANCE = {"bytes", "date", "filesystem", "gc", "tagged_values", "timer"}
 # The two output flavours. `p2` is a component (`--target wasi`); `p1` is a core
-# module that imports only `wasi_snapshot_preview1` (`--target wasip1`) and
+# module that imports only `wasi_snapshot_preview1` (`--target wasi --wasi-preview 1`) and
 # needs wasmtime's exception-handling proposal switched on.
-TARGETS = {"p2": "wasi", "p1": "wasip1"}
+TARGETS = {"p2": ["wasi"], "p1": ["wasi", "--wasi-preview", "1"]}
 WASMTIME_FLAGS = {"p2": [], "p1": ["-W", "exceptions=y"]}
 
 
@@ -92,7 +92,7 @@ def run_case(perry: Path, wasmtime: str, source: Path, output: Path,
     config = json.loads(config_path.read_text()) if config_path.exists() else {}
     result = {"name": name, "stage": "compile", "passed": False}
     env = dict(os.environ, PERRY_NO_AUTO_OPTIMIZE="1", PERRY_NO_CACHE="1")
-    command = [str(perry), "compile", str(source), "--target", TARGETS[flavour], "-o", str(wasm)]
+    command = [str(perry), "compile", str(source), "--target", *TARGETS[flavour], "-o", str(wasm)]
     if keep_intermediates:
         # Keep all diagnostic inputs inside this case's retained output tree.
         # PERRY_SAVE_LL does not switch away from the in-process LLVM backend.
@@ -127,6 +127,11 @@ def run_case(perry: Path, wasmtime: str, source: Path, output: Path,
             peer = subprocess.Popen([sys.executable, str(source.parent / "_helpers" / config["peer"])],
                                     stdout=subprocess.PIPE, text=True)
             peer_args = peer.stdout.readline().split()
+            if not peer_args:
+                peer.kill()
+                peer.wait()
+                result["detail"] = f"peer {config['peer']} exited with {peer.returncode} before printing its ports"
+                return result
         try:
             executed = subprocess.run(
                 [wasmtime, "run", *WASMTIME_FLAGS[flavour], *config.get("wasmtime_args", []), str(wasm),
@@ -163,7 +168,7 @@ def main() -> int:
     parser.add_argument("perry", type=Path)
     parser.add_argument("--wasmtime", default=os.environ.get("WASMTIME", "wasmtime"))
     parser.add_argument("--flavour", choices=sorted(TARGETS), default="p2",
-                        help="p2: component via --target wasi; p1: core module via --target wasip1")
+                        help="p2: component via --target wasi; p1: core module via --target wasi --wasi-preview 1")
     parser.add_argument("--suite", choices=["smoke", "core", "acceptance", "gap"], default="smoke")
     parser.add_argument("--node", default="node", help="pinned Node oracle for --suite gap")
     parser.add_argument("--filter", action="append", default=[], help="name substring; repeat to select a union")

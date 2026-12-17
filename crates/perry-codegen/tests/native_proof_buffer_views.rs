@@ -489,6 +489,7 @@ fn length(local_id: u32) -> Expr {
 
 fn buffer_set(buffer_id: u32, index: Expr) -> Stmt {
     Stmt::Expr(Expr::BufferIndexSet {
+        element_offset: 0,
         buffer: Box::new(local(buffer_id)),
         index: Box::new(index),
         value: Box::new(int(1)),
@@ -686,8 +687,7 @@ fn for_loop(counter_id: u32, bound: Expr, body: Vec<Stmt>) -> Stmt {
     for_loop_with_start_and_update(counter_id, int(0), bound, Some(increment(counter_id)), body)
 }
 
-// This file's second copy of `assert_buffer_store_uses_dynamic_fallback` is
-// gone rather than re-fixed: since #7505 it lives in `native_proof_support`,
+// `assert_buffer_store_uses_dynamic_fallback` lives in `native_proof_support` (#7505),
 // where the one reader both suites share cannot drift between them.
 
 #[test]
@@ -750,13 +750,10 @@ fn artifact_records_buffer_read_u32_and_unsigned_materialization() {
 /// `i < buf.length` proves a ONE-byte access; a `readUInt32BE` at the same
 /// index reads four. The four-byte read must therefore stay checked.
 ///
-/// LOWERING (#7505): unpinned. This used to prove "no native GEP" with a
-/// module-wide `!ir.contains("getelementptr inbounds i8")`, which the
-/// shadow-stack lowering's own inline slot addressing satisfied for reasons
-/// unrelated to any buffer — so under `PERRY_RS4GC=0` it reported a proof leak
-/// that was not there, and #7493 pinned it to native roots to stop the false
-/// alarm. It now asks the question it means: is there an `inbounds` GEP off
-/// this function's Buffer DATA slot? Asserted under both lowerings, and the
+/// LOWERING (#7505): unpinned. A module-wide `!ir.contains("getelementptr inbounds i8")`
+/// would be satisfied by the shadow-stack lowering's own inline slot addressing for
+/// reasons unrelated to any buffer, so this asks: is there an `inbounds` GEP off this
+/// function's Buffer DATA slot? Asserted under both lowerings, and the
 /// reader's ability to answer "yes" is proved in
 /// `native_proof_regressions::invalidation::the_native_buffer_gep_detector_fires_on_a_proven_store`
 /// plus this file's own `native_proof_support` self-tests.
@@ -1259,7 +1256,9 @@ fn artifact_records_native_owned_typed_array_facts() {
         }),
         "expected native-owned f64 typed-array store record:\n{artifact:#}"
     );
-    assert_eq!(artifact["summary"]["native_owned_view_count"], 4);
+    // Each access records its view and its element: the store once, the read
+    // once in each copy of its loop (generic and poll-free).
+    assert_eq!(artifact["summary"]["native_owned_view_count"], 2 * (1 + 2));
 }
 
 #[test]
@@ -1839,6 +1838,7 @@ fn native_owned_uint8array_get_fallback_uses_uint8array_helper() {
             Stmt::Expr(Expr::NativeArenaDispose(Box::new(local(1)))),
             Stmt::Return(
                 Some(Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: Box::new(local(2)),
                     index: Box::new(int(0)),
                 }),
@@ -1880,6 +1880,7 @@ fn native_owned_uint8array_set_fallback_uses_uint8array_helper() {
             ),
             Stmt::Expr(Expr::NativeArenaDispose(Box::new(local(1)))),
             Stmt::Expr(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(local(2)),
                 index: Box::new(int(0)),
                 value: Box::new(int(7)),
@@ -1916,6 +1917,7 @@ fn uint8array_const_local_length_uses_inline_byte_get_set() {
                 3,
                 local(1),
                 vec![Stmt::Expr(Expr::Uint8ArraySet {
+                    element_offset: 0,
                     array: Box::new(local(2)),
                     index: Box::new(local(3)),
                     value: Box::new(local(3)),
@@ -1923,6 +1925,7 @@ fn uint8array_const_local_length_uses_inline_byte_get_set() {
             ),
             Stmt::Return(
                 Some(Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: Box::new(local(2)),
                     index: Box::new(int(0)),
                 }),
@@ -1958,6 +1961,7 @@ fn uint8array_const_local_length_uses_inline_byte_get_set() {
 #[test]
 fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
     let read = Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(local(1)),
         index: Box::new(local(2)),
     };
@@ -1978,6 +1982,7 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
                     2,
                     length(1),
                     vec![Stmt::Expr(Expr::Uint8ArraySet {
+                        element_offset: 0,
                         array: Box::new(local(1)),
                         index: Box::new(local(2)),
                         value: Box::new(value),
@@ -1999,15 +2004,27 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
     assert!(ir.contains("bytes.hoist.roots"), "{ir}");
     assert!(!ir.contains("call ptr @js_native_buffer_data_ptr"), "{ir}");
     assert!(ir.contains("bytes.hoisted.read"), "{ir}");
-    for label in ["u8c.get.load.", "u8c.set.store."] {
-        let line = ir
-            .lines()
-            .find(|line| line.starts_with(label) && line.ends_with(':'))
-            .unwrap_or_else(|| panic!("missing admitted {label}:\n{ir}"));
-        let block = ir[ir.find(line).unwrap() + line.len()..]
+    // The loop has two copies. In the fast one, entered with the view
+    // admitted, the read and the store are each one bounds test and one byte
+    // access; the slow one admits per access.
+    let fast_at = ir
+        .find("\nfor.byte_view_fast.body.")
+        .unwrap_or_else(|| panic!("missing the admitted loop copy:\n{ir}"));
+    let slow_at = ir
+        .find("\nfor.byte_view_slow.body.")
+        .unwrap_or_else(|| panic!("missing the per-access loop copy:\n{ir}"));
+    assert!(fast_at < slow_at, "{ir}");
+    for (copy, label, access) in [
+        (&ir[fast_at..slow_at], "bufacc.inbounds.", " = load i8, "),
+        (&ir[fast_at..slow_at], "bufacc.inbounds.", "  store i8 "),
+        (&ir[slow_at..], "u8c.getv.load.", " = load i8, "),
+        (&ir[slow_at..], "u8c.set.store.", "  store i8 "),
+    ] {
+        let block = copy
             .split("\n\n")
-            .next()
-            .unwrap();
+            .map(str::trim_start)
+            .find(|block| block.starts_with(label) && block.contains(access))
+            .unwrap_or_else(|| panic!("missing admitted {label} with {access:?}:\n{ir}"));
         assert!(
             !block.contains("call "),
             "admitted byte access calls a helper: {block}"
@@ -2027,6 +2044,7 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
 #[test]
 fn any_key_byte_read_in_int_context_takes_the_keyed_get() {
     let read = Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(local(1)),
         index: Box::new(local(2)),
     };
@@ -2044,8 +2062,8 @@ fn any_key_byte_read_in_int_context_takes_the_keyed_get() {
         empty_opts(),
     );
     assert!(
-        ir.contains("call double @js_typed_array_index_get_dynamic("),
-        "an unproven key must take the integer-indexed [[Get]]:\n{ir}"
+        ir.contains("call double @js_dyn_index_get("),
+        "an unproven key must take the keyed [[Get]]:\n{ir}"
     );
     assert!(
         !ir.contains("call double @js_object_get_index_polymorphic("),

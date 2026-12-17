@@ -73,10 +73,9 @@ fn get_errors_on_regular_object_reads_real_property_not_fixed_slot() {
     // Codegen lowers EVERY `obj.errors` read to `js_error_get_errors` and
     // then OR-s POINTER_TAG onto the result. For a *regular* object (not a
     // native error), the `ErrorHeader.errors` byte offset (+48) is an
-    // unrelated slot — historically this returned NaN-boxed garbage that
-    // the caller's re-tag turned into a handle-band id (e.g.
-    // `0x7FFD_0000_0000_0001`), crashing `for…of`. The fix resolves the
-    // `errors` property generically for non-errors.
+    // unrelated slot, so the `errors` property is resolved generically for non-errors;
+    // otherwise the caller's re-tag turns NaN-boxed garbage into a handle-band id (e.g.
+    // `0x7FFD_0000_0000_0001`), crashing `for…of`.
     let arr = crate::array::js_array_alloc(2);
     crate::array::js_array_push_f64(arr, 11.0);
     crate::array::js_array_push_f64(arr, 22.0);

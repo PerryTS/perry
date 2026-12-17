@@ -614,8 +614,8 @@ pub(crate) fn rebind_explicit_this_allocates(target: f64, this_arg: f64) -> bool
     }
     let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
     let header = ptr as *const ClosureHeader;
-    // Use the same live-header/info proof as value-call dispatch. The old
-    // shape + page-ownership probe duplicated that dispatch's validation.
+    // Use the same live-header/info proof as value-call dispatch; a separate shape +
+    // page-ownership probe would duplicate its validation.
     let info = crate::closure::get_valid_info(header);
     if info.is_null() {
         return false;
@@ -734,8 +734,8 @@ pub(crate) unsafe fn bound_function_name_value(ptr: usize) -> (f64, usize) {
         let name_ptr = if JSValue::from_bits(name_hint.to_bits()).is_any_string() {
             // ECMA-262 SetFunctionName(F, targetName, "bound"): the prefix is
             // joined to the target name's code units. A name holding a lone
-            // surrogate (WTF-8) or other text that is not a Rust `&str` used
-            // to read as "" here, so `.name` became just "bound ".
+            // surrogate (WTF-8) or other text that is not a Rust `&str` must not read as "" here,
+            // or `.name` would be just "bound ".
             let target = scope.root_string_ptr(crate::builtins::js_string_coerce(name_hint));
             let prefix =
                 scope.root_string_ptr(crate::string::js_string_from_bytes(b"bound ".as_ptr(), 6));

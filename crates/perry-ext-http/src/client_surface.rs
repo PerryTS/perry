@@ -1,8 +1,6 @@
 //! ClientRequest metadata and client IncomingMessage FFI surface.
 
 use super::*;
-use perry_base64::Engine as _;
-use std::fmt::Write as _;
 
 /// `IncomingMessage.setEncoding(encoding)` for client responses. The same
 /// static `IncomingMessage` class tag is used for server requests, so a client
@@ -398,43 +396,81 @@ fn server_incoming_property(handle: Handle, property_name: &str) -> Option<f64> 
     }
 }
 
-pub(crate) fn body_chunk_value(body: &[u8], encoding: Option<&str>) -> f64 {
-    match encoding {
-        Some(encoding) => {
-            let normalized = encoding.to_ascii_lowercase().replace(['-', '_'], "");
-            let s = match normalized.as_str() {
-                "base64" => perry_base64::engine::general_purpose::STANDARD.encode(body),
-                "base64url" => perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(body),
-                "hex" => {
-                    let mut encoded = String::with_capacity(body.len() * 2);
-                    for byte in body {
-                        let _ = write!(&mut encoded, "{byte:02x}");
+/// The runtime's Buffer encoding tag; an unknown name decodes as utf8.
+fn encoding_tag(name: &str) -> i32 {
+    let normalized = name.to_ascii_lowercase().replace(['-', '_'], "");
+    match normalized.as_str() {
+        "hex" => 1,
+        "base64" => 2,
+        "base64url" => 3,
+        "latin1" | "binary" => 4,
+        "ascii" => 5,
+        "utf16le" | "ucs2" => 6,
+        _ => 0,
+    }
+}
+
+/// How many leading bytes decode to `units` characters, a partial character or
+/// group counting whole; more than there are when the bytes fall short.
+pub(crate) fn bytes_of_text(bytes: &[u8], encoding: &str, units: usize) -> usize {
+    match encoding_tag(encoding) {
+        0 => {
+            let (mut at, mut seen) = (0, 0);
+            for chunk in bytes.utf8_chunks() {
+                for c in chunk.valid().chars() {
+                    if seen >= units {
+                        return at;
                     }
-                    encoded
+                    at += c.len_utf8();
+                    seen += c.len_utf16();
                 }
-                "latin1" | "binary" => body.iter().map(|byte| char::from(*byte)).collect(),
-                "ascii" => body.iter().map(|byte| char::from(*byte & 0x7f)).collect(),
-                "utf16le" | "ucs2" => {
-                    let words = body
-                        .chunks_exact(2)
-                        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                        .collect::<Vec<_>>();
-                    String::from_utf16_lossy(&words)
+                if seen >= units {
+                    return at;
                 }
-                _ => String::from_utf8_lossy(body).into_owned(),
-            };
-            let header = alloc_string(&s);
-            f64::from_bits(STRING_TAG | (header.as_raw() as u64 & PTR_MASK))
+                let invalid = chunk.invalid();
+                let unfinished = at + invalid.len() == bytes.len()
+                    && std::str::from_utf8(invalid).is_err_and(|e| e.error_len().is_none());
+                if !invalid.is_empty() && !unfinished {
+                    at += invalid.len();
+                    seen += 1;
+                }
+            }
+            if seen >= units {
+                at
+            } else {
+                bytes.len() + 1
+            }
         }
+        1 => units.div_ceil(2),
+        2 | 3 => units.div_ceil(4).saturating_mul(3),
+        6 => units.saturating_mul(2),
+        _ => units,
+    }
+}
+
+/// [`perry_ffi::take_decodable`] by encoding name.
+pub(crate) fn take_decodable<'a>(
+    pending: &mut Vec<u8>,
+    chunk: &'a [u8],
+    encoding: &str,
+    end: bool,
+) -> std::borrow::Cow<'a, [u8]> {
+    perry_ffi::take_decodable(pending, chunk, encoding_tag(encoding), end)
+}
+
+pub(crate) fn body_chunk_value(body: &[u8], encoding: Option<&str>) -> f64 {
+    let value = match encoding {
+        Some(encoding) => perry_ffi::decode_bytes(body, encoding_tag(encoding)),
         None => {
             let buf = perry_ffi::alloc_buffer(body);
             if buf.is_null() {
-                f64::from_bits(TAG_UNDEFINED)
+                perry_ffi::JsValue::UNDEFINED
             } else {
-                f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
+                perry_ffi::JsValue::from_object_ptr(buf)
             }
         }
-    }
+    };
+    f64::from_bits(value.bits())
 }
 
 /// Decode one streamed fragment while retaining bytes that need the next
@@ -445,39 +481,9 @@ pub(crate) fn streaming_body_chunk_value(
     pending: &mut Vec<u8>,
     end: bool,
 ) -> Option<f64> {
-    let Some(encoding) = encoding else {
-        return (!body.is_empty()).then(|| body_chunk_value(body, None));
+    let ready = match encoding {
+        Some(name) => take_decodable(pending, body, name, end),
+        None => body.into(),
     };
-    let normalized = encoding.to_ascii_lowercase().replace(['-', '_'], "");
-    if !matches!(
-        normalized.as_str(),
-        "base64" | "base64url" | "utf16le" | "ucs2"
-    ) {
-        return (!body.is_empty()).then(|| body_chunk_value(body, Some(encoding)));
-    }
-
-    pending.extend_from_slice(body);
-    let mut emit_len = match normalized.as_str() {
-        "base64" | "base64url" if end => pending.len(),
-        "base64" | "base64url" => pending.len() / 3 * 3,
-        _ => pending.len() / 2 * 2,
-    };
-    if !end && matches!(normalized.as_str(), "utf16le" | "ucs2") && emit_len >= 2 {
-        let last = u16::from_le_bytes([pending[emit_len - 2], pending[emit_len - 1]]);
-        if (0xd800..=0xdbff).contains(&last) {
-            emit_len -= 2;
-        }
-    }
-    if emit_len == 0 {
-        if end {
-            pending.clear();
-        }
-        return None;
-    }
-    let decoded = pending.drain(..emit_len).collect::<Vec<_>>();
-    if end {
-        // Node's utf16le StringDecoder ignores a final unmatched byte.
-        pending.clear();
-    }
-    Some(body_chunk_value(&decoded, Some(encoding)))
+    (!ready.is_empty()).then(|| body_chunk_value(&ready, encoding))
 }

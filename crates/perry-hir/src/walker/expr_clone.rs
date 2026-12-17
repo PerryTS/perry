@@ -564,12 +564,14 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             byte_offset,
             byte_end,
             callee_text,
+            cjs_class_ref,
         } => Expr::NewDynamic {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
             byte_offset: byte_offset.clone(),
             byte_end: byte_end.clone(),
             callee_text: callee_text.clone(),
+            cjs_class_ref: cjs_class_ref.clone(),
         },
         Expr::NewDynamicSpread {
             callee,
@@ -1147,8 +1149,7 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ChildProcessSpawnBackground { .. }
         | Expr::ChildProcessGetProcessStatus { .. }
         | Expr::ChildProcessKillProcess { .. } => shallow_host::shallow(e, n),
-        Expr::FetchWithOptions { .. }
-        | Expr::FetchGetWithAuth { .. }
+        Expr::FetchGetWithAuth { .. }
         | Expr::FetchPostWithAuth { .. }
         | Expr::NetCreateServer { .. }
         | Expr::NetCreateConnection { .. }
@@ -1357,7 +1358,6 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ObjectCoerce { .. }
         | Expr::BooleanCoerce { .. }
         | Expr::IsNaN { .. }
-        | Expr::IsUndefinedOrBareNan { .. }
         | Expr::IsFinite { .. }
         | Expr::NumberIsNaN { .. }
         | Expr::NumberIsFinite { .. }

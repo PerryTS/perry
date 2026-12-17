@@ -601,11 +601,8 @@ fn issue_408_match_parent_size_emits_100pct_modifiers() {
 
 #[test]
 fn issue_408_stack_distribution_and_alignment_emit_flexalign_modifiers() {
-    // Uses HStack, so post-#413 the alignment enum is VerticalAlign
-    // (Row's cross-axis is vertical). Pre-#413 this test asserted
-    // HorizontalAlign.Center — which ArkTS strict-mode rejected at
-    // assembleHap with "type 'HorizontalAlign' not assignable to
-    // 'VerticalAlign'".
+    // Uses HStack: Row's cross-axis is vertical, so the alignment enum is
+    // VerticalAlign (#413). ArkTS strict mode rejects HorizontalAlign here.
     let mut m = empty_module();
     let id: LocalId = 90;
     m.init.push(let_widget(
@@ -707,17 +704,9 @@ fn text_styling_mutators_emit_arkui_modifiers() {
 
 #[test]
 fn unrecognized_mutator_comment_does_not_swallow_following_modifier() {
-    // #408 follow-up — `Mutation::Comment` previously emitted as
-    // `\n// X`, which is a line comment runs to EOL. Modifier
-    // mutations chain on the same physical line in the emitted
-    // ArkTS (e.g. `}.padding(...).visibility(...)`); a `\n// X`
-    // splice between two modifiers caused the second modifier to
-    // be eaten by the comment:
-    //   `}.padding(...)\n// X.visibility(...)`
-    // ArkTS parses `// X.visibility(...)` as one comment line and
-    // the `.visibility` modifier silently disappears. Fix: emit
-    // unrecognized-mutator diagnostics as inline `/* X */` block
-    // comments instead.
+    // #408: modifier mutations chain on one physical line of the emitted
+    // ArkTS (`}.padding(...).visibility(...)`), so `Mutation::Comment` must
+    // be an inline `/* X */`: a `\n// X` would swallow the next modifier.
     let mut m = empty_module();
     let id: LocalId = 60;
     m.init.push(let_widget(

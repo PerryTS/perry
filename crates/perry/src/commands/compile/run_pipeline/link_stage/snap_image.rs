@@ -59,6 +59,8 @@ pub(super) fn prepare(
     target: &Option<String>,
     verbose: u8,
     wasm_host_lib: &Option<PathBuf>,
+    // `link::lazy_imports`: B0 binds lazily exactly as the program's link.
+    lazy_import_candidates: &std::collections::BTreeSet<String>,
 ) -> Result<(
     Vec<PathBuf>,
     Vec<Option<String>>,
@@ -103,6 +105,7 @@ pub(super) fn prepare(
             format,
             args.debug_symbols,
             verbose,
+            lazy_import_candidates,
         );
         drop(b0_args);
         b0_link?;

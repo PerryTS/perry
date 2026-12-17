@@ -662,9 +662,8 @@ entry:
 }
 
 /// #9050: Apple arm64's hot-TLS reader is value-returning inline asm, not the
-/// void-only loop barrier that originally defined this parser branch. Keep
-/// both forms live, plus an operand-bearing form that proves the constructed
-/// function signature follows the inline-asm argument list.
+/// void-only loop barrier. Keep both forms live, plus an operand-bearing form that proves the
+/// constructed function signature follows the inline-asm argument list.
 #[test]
 fn typed_and_void_inline_asm_round_trip_with_gc_leaf_attributes() {
     let ir = r#"

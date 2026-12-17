@@ -167,8 +167,8 @@ pub(super) fn accept_write(
     // Between two attempts of a connect plan the failed attempt's entry is
     // still there, closing, until its `Closed` starts the next address. A
     // write in that window belongs to the attempt that follows, not to the
-    // handle being torn down (it used to be refused, which reported
-    // `'error'` and destroyed a socket that was about to connect).
+    // handle being torn down (refusing it would report `'error'` and destroy a socket that
+    // was about to connect).
     let retrying = plans.get(&id).is_some_and(|p| p.retrying);
     match entries.get_mut(&id) {
         Some(entry) if !retrying => {

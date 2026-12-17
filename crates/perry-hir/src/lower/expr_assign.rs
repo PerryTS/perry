@@ -1099,6 +1099,7 @@ fn lower_assignment_target(
                                         array: object,
                                         index,
                                         value,
+                                        element_offset: member.span.lo.0,
                                     },
                                 ));
                             }
@@ -1197,9 +1198,7 @@ fn lower_assignment_target(
         ast::AssignTarget::Pat(pat @ ast::AssignTargetPat::Array(_)) if !suspends(pat) => {
             assignment_iife(ctx, pat, value)
         }
-        ast::AssignTarget::Pat(pat @ ast::AssignTargetPat::Object(_))
-            if !suspends(pat) && rest_excludes_computed_key(pat) =>
-        {
+        ast::AssignTarget::Pat(pat @ ast::AssignTargetPat::Object(_)) if !suspends(pat) => {
             assignment_iife(ctx, pat, value)
         }
         ast::AssignTarget::Pat(pat) => lower_destructuring_assignment(ctx, pat, value),
@@ -1266,26 +1265,6 @@ fn assignment_iife(
         byte_end: 0,
         callee_text: None,
     })
-}
-
-/// Some object pattern in `pat` has both a `...rest` and a computed key.
-fn rest_excludes_computed_key(pat: &ast::AssignTargetPat) -> bool {
-    use swc_ecma_visit::{Visit, VisitWith};
-    struct Scan(bool);
-    impl Visit for Scan {
-        fn visit_object_pat(&mut self, pat: &ast::ObjectPat) {
-            let has = |f: fn(&ast::ObjectPatProp) -> bool| pat.props.iter().any(f);
-            self.0 |= has(|p| matches!(p, ast::ObjectPatProp::Rest(_)))
-                && has(|p| {
-                    matches!(p, ast::ObjectPatProp::KeyValue(kv)
-                        if matches!(kv.key, ast::PropName::Computed(_)))
-                });
-            pat.visit_children_with(self);
-        }
-    }
-    let mut scan = Scan(false);
-    pat.visit_with(&mut scan);
-    scan.0
 }
 
 /// `node` holds an `await` or `yield` of the function being lowered (not of

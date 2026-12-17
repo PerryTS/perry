@@ -3,10 +3,10 @@
 
 /// #8447: the ambient-typing idiom `declare function require(name: string): any`
 /// names the global require intrinsic — it must NOT be registered as an
-/// external FFI function. That registration made every require-shadowing guard
+/// external FFI function. That registration would make every require-shadowing guard
 /// (`require_is_shadowed_by_local`, `try_require_literal`) treat the global as
-/// shadowed since #8343, so `require("node:fs")` lowered to a call to a
-/// `require` symbol no archive defines, and every consumer failed at link
+/// shadowed, so `require("node:fs")` would lower to a call to a
+/// `require` symbol no archive defines, and every consumer would fail at link
 /// (`Undefined symbols: "_require"`).
 #[test]
 fn test_ambient_require_declare_does_not_shadow_the_intrinsic() {
@@ -55,10 +55,9 @@ fn test_user_require_function_with_body_still_shadows_the_intrinsic() {
 
 /// #8465: `const require = createRequire(import.meta.url)` binds the REAL
 /// module-scoped require — `const net = require("net")` must still take the
-/// static native-namespace fast path (as it did before #8343's shadow guard),
-/// not flow to the runtime createRequire surface, where `net.connect` reached
-/// as a bound value dispatches through a null-by-default function pointer and
-/// silently returns undefined.
+/// static native-namespace fast path, not flow to the runtime createRequire surface, where
+/// `net.connect` reached as a bound value dispatches through a null-by-default function pointer
+/// and silently returns undefined.
 #[test]
 fn test_create_require_local_keeps_the_native_namespace_fast_path() {
     let source = r#"
@@ -131,11 +130,3 @@ fn test_function_require_with_body_still_shadows_the_namespace_fast_path() {
     );
 }
 
-// `test_cjs_wrapper_lru_cache_destructure_uses_static_constructor` removed
-// here -- it asserted `const { LRUCache } = require("lru-cache"); new
-// LRUCache(...)` lowers to the static native constructor
-// (`cjs_wrapper_static_native_destructure` in `var_decl_sources.rs`), which
-// no longer exists now that lru-cache's native binding is gone (#10685).
-// The same CJS-destructure shape now goes through the ordinary
-// resolvable-native-module path (any Node-builtin or well-known module,
-// not lru-cache specifically), unaffected by this removal.

@@ -143,6 +143,8 @@ fn view_step(backing: f64, idx: u32) -> Option<f64> {
 /// the cursor is seen; no copy of the elements is made.
 /// `which`: 0 values, 1 keys, 2 entries.
 pub(crate) fn typed_view_iter(view: f64, which: u8) -> f64 {
+    let addr = JSValue::from_bits(view.to_bits()).as_pointer::<u8>() as usize;
+    unsafe { crate::buffer::store::validated_length(addr) };
     let kind = match which {
         1 => KIND_PROXY_KEYS,
         2 => KIND_PROXY_ENTRIES,
@@ -283,10 +285,8 @@ unsafe fn array_iter_obj_raw(arr: *const ArrayHeader, kind: i32) -> i64 {
 /// non-`GC_TYPE_ARRAY` allocation, and `buffer_alloc` stamps `GC_TYPE_BUFFER`
 /// through `arena_alloc_gc_old` — so a Buffer receiver is nulled exactly as a
 /// `GC_TYPE_TYPED_ARRAY` one is, and every branch below that funnel (including
-/// its own Map/Set arm) is unreachable for it. The observable was an EMPTY
-/// iterator: `u8.values()`, `.keys()` and `.entries()` all yielded nothing.
-/// `keys` in particular was *correct* before #8041 — it only ever reads
-/// `length` — so this is a regression, not a standing gap.
+/// its own Map/Set arm) is unreachable for it: `u8.values()`, `.keys()` and `.entries()`
+/// would all yield nothing.
 ///
 /// Perry's `new Uint8Array([…])` is a `BufferHeader`, not a
 /// `TypedArrayHeader` (`buffer::js_uint8array_new`), so it is absent from the
@@ -303,9 +303,8 @@ unsafe fn array_iter_obj_raw(arr: *const ArrayHeader, kind: i32) -> i64 {
 ///
 /// Receiver-tag gated with the #7765 idiom (`js_array_get_f64`, and #8130's
 /// `collection_foreach_reroute`): an ordinary array is excluded by one
-/// already-warm GC-header byte and reaches NEITHER registry — strictly fewer
-/// probes than before this change, which asked `lookup_typed_array_kind`
-/// unconditionally. The registries remain the layout proof for everything else.
+/// already-warm GC-header byte and reaches NEITHER registry, so `lookup_typed_array_kind`
+/// is not asked for it. The registries remain the layout proof for everything else.
 #[inline]
 fn typed_array_iter_arr(arr: *const ArrayHeader) -> *const ArrayHeader {
     if crate::gc_type_is_array!(crate::array::array_receiver_gc_tag(arr).0) {
@@ -553,9 +552,7 @@ unsafe fn route_iter_obj_receiver(arr: *const ArrayHeader, kind: u8) -> IterRece
     if top16 == 0x7FFC {
         // undefined (1) / null (2): keep the small payload so
         // `guard_coercible_this` renders its coercibility TypeError.
-        // Booleans (3/4) are ordinary non-iterable primitives — they used
-        // to fall through to the junk-pointer deref path; route them to
-        // the TypeError below instead (#6599 review).
+        // Booleans (3/4) are ordinary non-iterable primitives and take the TypeError below (#6599).
         let payload = masked as usize;
         if payload == 1 || payload == 2 {
             return IterReceiver::Ptr(masked);
@@ -761,6 +758,14 @@ unsafe fn dispatch_array_iterator_method_inner(
             };
 
             if idx >= len {
+                // A failed indexed read can also mean the view became invalid
+                // since iterator creation. Only a live view is exhausted.
+                if reads_generic_backing(kind)
+                    && JSValue::from_bits(backing_f64.to_bits()).is_pointer()
+                    && crate::buffer::header::ByteCell::admit(backing_ptr as usize).is_some()
+                {
+                    crate::buffer::store::validated_length(backing_ptr as usize);
+                }
                 js_object_set_field(iter_obj(), 0, JSValue::undefined());
                 return crate::iter_result::emit_iter_result(
                     target,

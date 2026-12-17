@@ -52,7 +52,7 @@ pub(super) fn run_security_audit_step(
             | Some(Platform::Macos)
             | Some(Platform::Tvos)
             | Some(Platform::Watchos)
-            | Some(Platform::Web)
+            | Some(Platform::Web | Platform::WebRuntime | Platform::Wasm)
             | Some(Platform::Windows) => "gui",
             _ => "server",
         };

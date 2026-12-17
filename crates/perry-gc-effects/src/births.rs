@@ -276,6 +276,74 @@ pub fn bodies(manifest: &str) -> Result<Vec<Body>> {
     Ok(out)
 }
 
+/// The graph nodes a call of each native runs (`Body::symbols` resolved);
+/// `None`: one of its symbols is in no archive.
+pub fn body_nodes(g: &Graph, natives: &[Body]) -> Vec<Option<Vec<usize>>> {
+    let nn = g.nodes.len();
+    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+    for i in 0..nn {
+        for s in g.spellings(i) {
+            by_name.entry(s).or_default().push(i);
+        }
+    }
+    // A symbol given as the end of a path (`::nm_dispatch_fs`).
+    let tails: Vec<(&str, usize)> = (0..nn)
+        .flat_map(|i| g.spellings(i).into_iter().map(move |s| (s, i)))
+        .filter(|(s, _)| s.contains("nm_dispatch_"))
+        .collect();
+    // The functions whose address an export's getter takes.
+    let getters: HashMap<usize, &str> = natives
+        .iter()
+        .flat_map(|n| &n.symbols)
+        .filter_map(|s| s.strip_prefix('&'))
+        .flat_map(|s| by_name.get(s).into_iter().flatten().map(move |&i| (i, s)))
+        .collect();
+    let mut taken_from: HashMap<&str, Vec<usize>> = HashMap::new();
+    for t in 0..nn {
+        for c in &g.taken_by[t] {
+            if let Some(getter) = getters.get(c) {
+                taken_from.entry(getter).or_default().push(t);
+            }
+        }
+    }
+    let find = |symbol: &str| -> Vec<usize> {
+        if let Some(getter) = symbol.strip_prefix('&') {
+            taken_from.get(getter).cloned().unwrap_or_default()
+        } else if symbol.starts_with("::") {
+            tails
+                .iter()
+                .filter(|(s, _)| s.ends_with(symbol))
+                .map(|&(_, i)| i)
+                .collect()
+        } else {
+            by_name.get(symbol).cloned().unwrap_or_default()
+        }
+    };
+    // Per native: the nodes of its symbols; `None`: one is in no archive.
+    natives
+        .iter()
+        .map(|n| {
+            let per: Vec<Vec<usize>> = n
+                .symbols
+                .iter()
+                .map(|s| {
+                    let mut nodes = find(s);
+                    if nodes.is_empty() && s.starts_with('&') {
+                        nodes = n.bucket.as_deref().map(&find).unwrap_or_default();
+                    }
+                    if nodes.is_empty() {
+                        let info = n.info.as_ref().and_then(|i| g.held_by_symbol.get(i));
+                        nodes = info.cloned().unwrap_or_default();
+                    }
+                    nodes
+                })
+                .collect();
+            (!per.is_empty() && per.iter().all(|p| !p.is_empty()))
+                .then(|| per.into_iter().flatten().collect())
+        })
+        .collect()
+}
+
 /// The families observing entry `name` makes live: its own and what they
 /// require. A name the table does not classify is every family.
 fn observed(name: &str) -> FamilySet {
@@ -382,68 +450,7 @@ pub fn check(
     if !seed.iter().any(|&s| s) {
         bail!("no birth rule: the check would be vacuous");
     }
-    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-    for i in 0..nn {
-        for s in g.spellings(i) {
-            by_name.entry(s).or_default().push(i);
-        }
-    }
-    // A symbol given as the end of a path (`::nm_dispatch_fs`).
-    let tails: Vec<(&str, usize)> = (0..nn)
-        .flat_map(|i| g.spellings(i).into_iter().map(move |s| (s, i)))
-        .filter(|(s, _)| s.contains("nm_dispatch_"))
-        .collect();
-    // The functions whose address an export's getter takes.
-    let getters: HashMap<usize, &str> = natives
-        .iter()
-        .flat_map(|n| &n.symbols)
-        .filter_map(|s| s.strip_prefix('&'))
-        .flat_map(|s| by_name.get(s).into_iter().flatten().map(move |&i| (i, s)))
-        .collect();
-    let mut taken_from: HashMap<&str, Vec<usize>> = HashMap::new();
-    for t in 0..nn {
-        for c in &g.taken_by[t] {
-            if let Some(getter) = getters.get(c) {
-                taken_from.entry(getter).or_default().push(t);
-            }
-        }
-    }
-    let find = |symbol: &str| -> Vec<usize> {
-        if let Some(getter) = symbol.strip_prefix('&') {
-            taken_from.get(getter).cloned().unwrap_or_default()
-        } else if symbol.starts_with("::") {
-            tails
-                .iter()
-                .filter(|(s, _)| s.ends_with(symbol))
-                .map(|&(_, i)| i)
-                .collect()
-        } else {
-            by_name.get(symbol).cloned().unwrap_or_default()
-        }
-    };
-    // Per native: the nodes of its symbols; `None`: one is in no archive.
-    let found: Vec<Option<Vec<usize>>> = natives
-        .iter()
-        .map(|n| {
-            let per: Vec<Vec<usize>> = n
-                .symbols
-                .iter()
-                .map(|s| {
-                    let mut nodes = find(s);
-                    if nodes.is_empty() && s.starts_with('&') {
-                        nodes = n.bucket.as_deref().map(&find).unwrap_or_default();
-                    }
-                    if nodes.is_empty() {
-                        let info = n.info.as_ref().and_then(|i| g.held_by_symbol.get(i));
-                        nodes = info.cloned().unwrap_or_default();
-                    }
-                    nodes
-                })
-                .collect();
-            (!per.is_empty() && per.iter().all(|p| !p.is_empty()))
-                .then(|| per.into_iter().flatten().collect())
-        })
-        .collect();
+    let found = body_nodes(g, natives);
     let mut native_node = vec![false; nn];
     for &i in found.iter().flatten().flatten() {
         native_node[i] = true;

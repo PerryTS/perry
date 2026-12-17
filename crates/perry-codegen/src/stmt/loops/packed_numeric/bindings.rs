@@ -144,10 +144,7 @@ pub(in crate::stmt::loops) fn local_is_guardable_untyped_array(
 /// `const a = new Array(n)` records `Generic { base: "Array", type_args: [] }`
 /// — an `Array` with no type argument, i.e. `Array<any>`. `[]`, `any[]`,
 /// `unknown[]`, `Array<any>` and `Array<unknown>` land here too. These are the
-/// ordinary untyped-JavaScript array bindings; before #10718 every one of them
-/// missed the hoisted element tiers, which is why `const a = new Array(400)`
-/// cost 87 instructions per element and `const a: number[] = new Array(400)`
-/// cost 13.4 on the identical program.
+/// ordinary untyped-JavaScript array bindings; they get the hoisted element tiers.
 ///
 /// This reads `local_type_hint` rather than `stable_local_type_proof` on
 /// purpose, and the read is a DISPATCH HINT ONLY: it selects which loops are

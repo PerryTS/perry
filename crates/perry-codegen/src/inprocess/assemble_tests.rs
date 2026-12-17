@@ -53,6 +53,30 @@ fn mach_o_and_elf_text_assemble_in_process() {
     assert_eq!(&elf[..4], b"\x7fELF");
 }
 
+/// The carrier module prints a `.file` of its own, so the text's must replace
+/// it, not join it.
+#[test]
+fn elf_text_keeps_one_file_symbol() {
+    let text = "\t.file\t\"a.ts\"\n\t.text\n\t.globl\tf\nf:\n\tret\n";
+    let elf = assemble_text(text, "aarch64-unknown-linux-gnu", &[]).expect("ELF");
+    let u16_at = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap()) as usize;
+    let u64_at = |at: usize| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap()) as usize;
+    let (headers, header_size, count) = (u64_at(0x28), u16_at(0x3a), u16_at(0x3c));
+    const SHT_SYMTAB: u8 = 2;
+    const STT_FILE: u8 = 4;
+    let symtab = (0..count)
+        .map(|i| headers + i * header_size)
+        .find(|&h| elf[h + 4] == SHT_SYMTAB)
+        .expect("symbol table");
+    let (offset, size) = (u64_at(symtab + 0x18), u64_at(symtab + 0x20));
+    let files = elf[offset..offset + size]
+        .chunks(24)
+        .filter(|symbol| symbol[4] & 0xf == STT_FILE)
+        .count();
+    assert_eq!(files, 1);
+    assert!(contains(&elf, b"a.ts\0"));
+}
+
 /// An error is returned, not printed with the process exiting: LLVM's
 /// default handler for an inline-asm error calls `exit(1)`.
 #[test]

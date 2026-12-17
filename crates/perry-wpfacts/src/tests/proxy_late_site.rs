@@ -1,10 +1,8 @@
 //! PERFNOW38/39 (2026-11-20): every `new Proxy` site is its own Proxy, also
 //! in a body the activation pass walks only once it is reached
 //! (`Gen::walk_activated`). Such a body's calls count past the summaries'
-//! `n_prog`; `origin_of` gave them no program site, so `birth_ctx` gave
-//! every one the shared `BORN` context and all their Proxies one record:
-//! one Proxy's [[GetOwnProperty]] ran another's `getOwnPropertyDescriptor`
-//! trap (web tokens.ts: the style Proxy reached the dataset trap).
+//! `n_prog`. Their Proxies must not share the one `BORN` context, or one Proxy's
+//! [[GetOwnProperty]] would run another's `getOwnPropertyDescriptor` trap.
 //! The Proxy-making functions here are reached only through a value the
 //! first solve resolves (a property, a getter, an import), so their bodies
 //! are walked after the summaries.

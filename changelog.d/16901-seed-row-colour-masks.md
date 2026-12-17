@@ -1,0 +1,1 @@
+- Static seed rows carry their final colour masks from the link stage; under the driver's colouring, startup no longer recomputes per-row colours. Freehand --version runs 45.7k fewer instructions, TUI first frame 56.3k fewer. (#16901).

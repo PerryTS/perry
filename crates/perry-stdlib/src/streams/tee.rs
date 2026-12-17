@@ -114,9 +114,9 @@ pub(super) unsafe fn tee_error_branches(source: usize, reason_bits: u64) {
     let Some((a, b)) = tee_branches_of(source) else {
         return;
     };
-    // #6602: stamp the source itself terminal. It used to stay `Readable`
-    // forever, leaking its registry entry, queued chunks and id once the tee
-    // links were gone; nothing can drive it after the unlink below.
+    // #6602: stamp the source itself terminal: nothing can drive it after the
+    // unlink below, and a `Readable` source would leak its registry entry,
+    // queued chunks and id.
     {
         if let Some(s) = rs_rec(RsRef(source)).as_deref_mut() {
             if s.state == ReadableState::Readable {
@@ -215,11 +215,8 @@ pub(super) unsafe fn tee_source_enqueue(
 /// Schedule ONE tee pull cycle as a microtask job. Spec/Node tick parity
 /// (streamhops.js): every chunk — including chunks already buffered in the
 /// source at `tee()` time — travels `sourceReader.read().then(fanout)`, a real
-/// promise-reaction cycle, before a branch read resolves. The old shape
-/// (branch queues pre-filled at tee() time / synchronous source pops) resolved
-/// branch reads a tick early and delivered `done` immediately after the last
-/// chunk, which reordered promise chains racing the stream (Next.js cold-start
-/// head reorder: the flight read loop overtook the module-dep unblock chain).
+/// promise-reaction cycle, before a branch read resolves. Resolving branch
+/// reads synchronously, a tick early, reorders promise chains racing the stream.
 /// Mark a pull cycle of tee `source` as queued; false when one already is
 /// (one job per source at a time).
 fn tee_begin_pull(source: usize) -> bool {

@@ -28,13 +28,6 @@ pub fn monomorphize_modules<'a>(modules: impl IntoIterator<Item = &'a mut Module
 }
 
 fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationContext) {
-    for c in &mut module.classes {
-        if c.is_literal_shape() {
-            if let Some(f) = &mut c.constructor {
-                crate::lexical_frames::literal_constructor(f, &mut ctx.frame_ids);
-            }
-        }
-    }
     let idx = ModuleIndex::new(module);
 
     // First pass: collect all generic instantiations from the code
@@ -73,7 +66,7 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                             original.name, err
                         );
                     }
-                    // Continue with specialization even on constraint errors (for now)
+                    // Continue with specialization even on constraint errors
                 }
                 let mut specialized =
                     specialize_function(original, &request.type_args, request.new_id);
@@ -127,7 +120,7 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                             original.name, err
                         );
                     }
-                    // Continue with specialization even on constraint errors (for now)
+                    // Continue with specialization even on constraint errors
                 }
                 let new_id = ctx.fresh_class_id();
                 // #7632: `new Gen<number>()` constructs `Gen$num`, and the

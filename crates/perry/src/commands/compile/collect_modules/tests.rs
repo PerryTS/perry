@@ -9,7 +9,7 @@ use super::{
 use crate::commands::compile::{CompilationContext, DefineValue};
 use crate::commands::progress::VerboseProgress;
 use crate::OutputFormat;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[test]
 fn approved_node_addon_is_recorded_as_a_relocatable_graph_member() {
@@ -678,8 +678,8 @@ fn statically_reachable_trusted_js_package_is_aot_compiled_without_route_entry()
     .expect("write package entry");
 
     // Model a host that retains a small explicit compilePackages list while
-    // trusting the reachable dependency graph. Before #8518, the wildcard
-    // allow was ignored for routing and reachable-js landed in js_modules.
+    // trusting the reachable dependency graph. The wildcard allow must apply to
+    // routing: reachable-js is compiled, not placed in js_modules.
     let ctx = collect_with_package_policy(root, &entry, &["some-eager-package"], &["*"])
         .expect("collect trusted reachable JS");
     let canonical_entry = package_entry.canonicalize().unwrap();
@@ -1357,6 +1357,7 @@ fn generated_native_namespaces_compile_without_package_opt_ins() {
         let entry = dir.path().join("main.ts");
         let cache = dir.path().join("node_modules/.cache/perry");
         std::fs::create_dir_all(&cache).unwrap();
+        let cache = cache.canonicalize().unwrap();
         std::fs::write(&entry, source).unwrap();
         let ctx = collect_with_package_policy(&cache, &entry, &[], &[]).unwrap();
         assert!(ctx.js_runtime_importers.is_empty(), "{:?}", ctx.js_runtime_importers);
@@ -1776,4 +1777,80 @@ fn package_aliases_propagate_reexport_demand_through_the_second_walk() {
         !exports.contains("unused"),
         "the second walk must actually apply pruning"
     );
+}
+
+/// The functions a module emits, by id: a declared function, a class member,
+/// or the one closure body its copies share.
+fn function_owners(module: &perry_hir::Module) -> BTreeMap<u32, Vec<String>> {
+    let mut owners: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for f in &module.functions {
+        owners.entry(f.id).or_default().push(f.name.clone());
+    }
+    for c in &module.classes {
+        for f in c
+            .constructor
+            .iter()
+            .chain(&c.methods)
+            .chain(&c.static_methods)
+            .chain(c.getters.iter().chain(&c.setters).map(|(_, f)| f))
+            .chain(c.computed_members.iter().map(|m| &m.function))
+        {
+            let name = format!("{}.{}", c.name, f.name);
+            owners.entry(f.id).or_default().push(name);
+        }
+    }
+    let mut closures = std::collections::BTreeSet::new();
+    perry_hir::for_each_module_expr(module, &mut |e| {
+        if let perry_hir::Expr::Closure { func_id, .. } = e {
+            closures.insert(*func_id);
+        }
+    });
+    for id in closures {
+        owners.entry(id).or_default().push("closure".into());
+    }
+    owners
+}
+
+#[test]
+fn a_function_id_names_one_function_of_its_module_in_the_collected_program() {
+    let (ctx, dir) = package_aliases_collect_pruning_case(
+        &[
+            (
+                "entry.ts",
+                "import { literal, built } from './shapes.ts';
+                 let hits = 0;
+                 function f0(x: number) { hits += x; return x + 1; }
+                 function f1(x: number) { hits += x; return () => x; }
+                 function f2(x: number) { hits += x; return [x]; }
+                 const opts = { a: () => f0(1), b: () => f1(2), c: () => f2(3), d: () => hits };
+                 class Own { #v = 1; get v() { return this.#v; } static s() { return 2; } }
+                 console.log(literal(1), built(2), opts.a(), opts.b(), opts.c());
+                 console.log(opts.d(), new Own().v, Own.s());",
+            ),
+            (
+                "shapes.ts",
+                "export function literal(v: any) { return { key: v, n: 1 }; }
+                 export function built(v: any) {
+                   const o: any = {}; for (let k = 0; k < 4; k++) o['p' + k] = v; return o;
+                 }",
+            ),
+        ],
+        false,
+    );
+    let module = &ctx.native_modules[&dir.path().join("entry.ts").canonicalize().unwrap()];
+    let copied: Vec<_> = module
+        .classes
+        .iter()
+        .filter(|c| c.name.starts_with("__AnonShape_"))
+        .collect();
+    assert!(
+        copied.iter().any(|c| c.alloc_width_hint != 0)
+            && copied.iter().any(|c| c.fields.len() == 2),
+        "the shapes of both helpers are copied here: {copied:?}"
+    );
+    let shared: Vec<_> = function_owners(module)
+        .into_iter()
+        .filter(|(_, owners)| owners.len() > 1)
+        .collect();
+    assert!(shared.is_empty(), "one id, several functions: {shared:?}");
 }

@@ -65,6 +65,18 @@ On macOS and Linux, leaving `run()` cancels and joins its input reader before re
 
 Enabling input again starts a fresh reader after shutdown or EOF and saves that session's terminal settings. This guarantees the reader's lifecycle only: repeated `run()` calls still require separate reset semantics for the exit flag, hooks, focus and handlers. Windows reader cancellation and uncaught-exception/process-abort recovery are unchanged.
 
+## Headless mode
+
+Set `PERRY_TUI_HEADLESS=<cols>x<rows>` and `run()` never touches the terminal: no alternate screen, no raw mode, no input reader, no ANSI output. The program paints into a grid of that size, and when it stops it prints the final grid to stdout as plain text, one line per row with trailing blanks trimmed. Wide glyphs print once. Styles and colors are not part of the dump.
+
+`PERRY_TUI_INPUT` scripts the keys. The value is decoded with `\n`, `\r`, `\t`, `\e` (ESC), `\\` and `\xHH`; any other byte is literal. Each key (an arrow such as `\e[A` counts as one) is delivered to `useInput` on its own frame, so a handler sees the state the previous key produced.
+
+```bash
+PERRY_TUI_HEADLESS=20x3 PERRY_TUI_INPUT='++\e[Aq' ./app
+```
+
+The run ends when `exit()` is called, or when the script is exhausted and no state is dirty. Headless mode does not wait for timers or I/O that are still pending at that point. A malformed `PERRY_TUI_HEADLESS` value is ignored and the normal terminal path runs. Only the compiled program reads either variable; the compiler never does, so they are not build-cache inputs.
+
 ## What's next
 
 - [Widgets](widgets.md) — `Box`, `Text`, `Input`, `List`, `Select`, `Spinner`, `ProgressBar`, `Table`, `Tabs`, and the per-widget style props.

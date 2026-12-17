@@ -23,6 +23,7 @@ pub unsafe extern "C" fn js_wasm_eh_checkpoint_save(out: *mut WasmEhCheckpoint) 
         private_member_access_hints: stacks.private_member_access_hints as u64,
         namespace_override: stacks.namespace_override as u64,
         to_primitive: stacks.to_primitive as u64,
+        ui_owner: crate::ui_text_registry::ui_owners_depth() as u64,
     });
 }
 
@@ -54,6 +55,7 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     crate::object::private_member_access_hints_restore_depth(depth(s.private_member_access_hints));
     crate::object::namespace_override_restore_depth(depth(s.namespace_override));
     crate::value::to_primitive_levels_restore_depth(depth(s.to_primitive));
+    crate::ui_text_registry::ui_owners_restore_depth(depth(s.ui_owner));
     let now = crate::gc::frame_root_savepoint();
     debug_assert!(
         depth(s.shadow_len) <= now.len,

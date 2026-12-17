@@ -41,6 +41,7 @@
 //! against a Number tests the ordered case inline (`ucomisd`) and gives the
 //! unordered case (NaN, `undefined`, anything a lying annotation produced) to
 //! the runtime's relational helper. That is exact for every value.
+use super::ta_element_read::{NumberRead, Want};
 use super::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 use anyhow::Result;
@@ -154,13 +155,18 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<
         // A binding the declaration names but that tier refuses (reassigned,
         // nullable) takes the site's fact.
         Expr::LocalGet(id) => {
-            if ctx.wpfacts_off || super::ta_element_read::receiver_kind(ctx, object).is_some() {
+            if ctx.wpfacts_off {
                 return None;
             }
             // A proven owner needs no view tracking: the arm reads the cell's
-            // live length and storage at each access.
+            // live length and storage at each access (R-TA-SITE). It also
+            // takes a declared binding's site (R-TA-SITE-DECL): the facts'
+            // single path replaces the declaration's checked tier.
             if let Some(kind) = site_kind(ctx, element_offset) {
                 return Some((kind, true));
+            }
+            if super::ta_element_read::receiver_kind(ctx, object).is_some() {
+                return None;
             }
             if ctx.receiver_descriptors.contains_buffer_view(id)
                 || ctx.local_type_hint(id).and_then(type_kind).is_some()
@@ -270,6 +276,17 @@ fn hoisted_for(
     (hoisted, in_range)
 }
 
+/// R-TA-HOLD: the held length/base slots of a PROVEN site's binding.
+fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: bool) -> Option<(String, String)> {
+    if !proven {
+        return None;
+    }
+    match object {
+        Expr::LocalGet(id) => super::ta_hold::live_slots(ctx, *id, kind),
+        _ => None,
+    }
+}
+
 /// The integer element kinds: every element is an exact int32 or uint32.
 fn is_int_kind(kind: u8) -> bool {
     matches!(kind, 0..=5 | KIND_UINT8_CLAMPED)
@@ -306,6 +323,33 @@ pub(crate) fn try_lower_read(
     element_offset: u32,
     number_context: bool,
 ) -> Result<Option<String>> {
+    let want = if number_context {
+        Want::Number
+    } else {
+        Want::Value
+    };
+    Ok(try_lower_read_want(ctx, object, index, element_offset, want)?.map(|read| read.num))
+}
+
+/// Can [`try_lower_read_want`] lower this read? (Pure; R-OOB-NAN.)
+pub(crate) fn read_applies(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> bool {
+    selected_kind(ctx, object, element_offset).is_some_and(|(kind, _)| !is_bigint(kind))
+        && key_is_element_candidate(ctx, index)
+}
+
+/// [`try_lower_read`] in any [`Want`] form.
+pub(crate) fn try_lower_read_want(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+    want: Want,
+) -> Result<Option<NumberRead>> {
     let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
         return Ok(None);
     };
@@ -314,6 +358,7 @@ pub(crate) fn try_lower_read(
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    let held = held_for(ctx, object, kind, proven);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let value = emit_read(
             ctx,
@@ -321,16 +366,17 @@ pub(crate) fn try_lower_read(
             &values[1],
             kind,
             integer_index,
-            number_context,
+            want,
             proven,
             hoisted.as_ref(),
             in_range,
+            held.clone(),
         );
         ctx.record_lowered_value(
             "TypedArrayGet",
             None,
             "TypedArrayGet.declared_kind_inline",
-            &crate::native_value::LoweredValue::js_value(value.clone()),
+            &crate::native_value::LoweredValue::js_value(value.num.clone()),
             None,
             None,
             None,
@@ -360,6 +406,7 @@ pub(crate) fn try_lower_store(
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let held = held_for(ctx, object, kind, proven);
     crate::rooting::with_operands_rooted_across(
         ctx,
         &[object, index],
@@ -378,6 +425,7 @@ pub(crate) fn try_lower_store(
                 integer_index,
                 strict,
                 proven,
+                held.clone(),
             );
             ctx.record_lowered_value(
                 "TypedArraySet",
@@ -555,7 +603,7 @@ fn emit_element_address(ctx: &mut FnCtx<'_>, biased: &str, index: &str, kind: u8
 
 /// The element base: out-of-line storage or the inline words after the
 /// store word. Needs length >= 1 (see [`emit_element_address`]).
-fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> String {
+pub(crate) fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> String {
     let store = crate::runtime_abi::BYTES_STORE as i64;
     let slot = super::receiver_range::emit_field_ptr(blk, biased, store);
     let external = blk.load(I64, &slot);
@@ -582,11 +630,12 @@ fn emit_read(
     key: &str,
     kind: u8,
     integer_index: bool,
-    number_context: bool,
+    want: Want,
     proven: bool,
     hoisted: Option<&HoistedOwner>,
     in_range: bool,
-) -> String {
+    held: Option<(String, String)>,
+) -> NumberRead {
     let slow = ctx.new_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
     let slow_l = ctx.block_label(slow);
@@ -600,6 +649,7 @@ fn emit_read(
             hoisted,
             in_range,
             drop_bounds: false,
+            held,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let value = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
@@ -618,20 +668,43 @@ fn emit_read(
         "js_dyn_index_get",
         &[(DOUBLE, boxed), (DOUBLE, key)],
     );
-    let fallback = if number_context {
-        ctx.block()
-            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)])
-    } else {
-        fallback
+    // The hot arm (when there is one) is the element itself: a Number.
+    let mut raws = incoming.clone();
+    let mut exotics: Vec<(String, String)> = incoming
+        .iter()
+        .map(|(_, l)| ("false".to_owned(), l.clone()))
+        .collect();
+    let fallback_raw = fallback.clone();
+    let (fallback, fallback_exotic) = match want {
+        Want::NumberRead => super::ta_element_read::cold_number_read(ctx, &fallback),
+        Want::Number => (
+            ctx.block()
+                .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]),
+            "false".to_owned(),
+        ),
+        Want::Value => (fallback, "false".to_owned()),
     };
-    incoming.push((fallback, ctx.block().label.clone()));
+    let slow_end = ctx.block().label.clone();
+    incoming.push((fallback, slow_end.clone()));
+    raws.push((fallback_raw, slow_end.clone()));
+    exotics.push((fallback_exotic, slow_end));
     ctx.block().br(&done_l);
     ctx.current_block = done;
-    let incoming: Vec<(&str, &str)> = incoming
-        .iter()
-        .map(|(v, l)| (v.as_str(), l.as_str()))
-        .collect();
-    ctx.block().phi(DOUBLE, &incoming)
+    let phi = |ctx: &mut FnCtx<'_>, ty, arms: &[(String, String)]| {
+        let arms: Vec<(&str, &str)> = arms.iter().map(|(v, l)| (v.as_str(), l.as_str())).collect();
+        ctx.block().phi(ty, &arms)
+    };
+    let num = phi(ctx, DOUBLE, &incoming);
+    if want != Want::NumberRead {
+        return NumberRead {
+            raw: num.clone(),
+            num,
+            exotic: "false".to_owned(),
+        };
+    }
+    let raw = phi(ctx, DOUBLE, &raws);
+    let exotic = phi(ctx, I1, &exotics);
+    NumberRead { num, raw, exotic }
 }
 
 /// How one element read is admitted inline.
@@ -644,6 +717,8 @@ struct Admit<'h> {
     in_range: bool,
     /// Negative control only (`sabotaged`): no bounds test.
     drop_bounds: bool,
+    /// R-TA-HOLD: the binding's held length/base slots.
+    held: Option<(String, String)>,
 }
 
 /// Steps 1 to 3 of the module docs, or what a receiver hoisted by the
@@ -676,6 +751,13 @@ fn emit_admitted_address(
             ctx.block().cond_br(&ok, &load_l, miss);
             (index, None)
         }
+        None if admit.held.is_some() => {
+            let (len_slot, _) = admit.held.as_ref().expect("held");
+            let len = ctx.block().load(I32, len_slot);
+            let (index, ok) = emit_index_below(ctx, &len, key, admit.integer_index);
+            ctx.block().cond_br(&ok, &load_l, miss);
+            (index, None)
+        }
         None => {
             let biased = emit_owner_proof(ctx, boxed, kind, miss, admit.proven);
             if admit.drop_bounds {
@@ -696,7 +778,11 @@ fn emit_admitted_address(
     match (&biased, admit.hoisted) {
         (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
         (None, Some(h)) => emit_address_from(ctx.block(), &h.data, &index, kind),
-        (None, None) => unreachable!(),
+        (None, None) => {
+            let (_, data_slot) = admit.held.as_ref().expect("held");
+            let data = ctx.block().load(I64, data_slot);
+            emit_address_from(ctx.block(), &data, &index, kind)
+        }
     }
 }
 
@@ -734,6 +820,7 @@ fn emit_store(
     integer_index: bool,
     strict: bool,
     proven: bool,
+    held: Option<(String, String)>,
 ) {
     let slow = ctx.new_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
@@ -742,8 +829,17 @@ fn emit_store(
     if !is_bigint(kind) && kind != KIND_FLOAT16 {
         let store = ctx.new_block("tael.set.store");
         let store_l = ctx.block_label(store);
-        let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
-        let (index, ok) = emit_index(ctx, &biased, key, integer_index);
+        let (biased, (index, ok)) = match &held {
+            Some((len_slot, _)) => {
+                let len = ctx.block().load(I32, len_slot);
+                (None, emit_index_below(ctx, &len, key, integer_index))
+            }
+            None => {
+                let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
+                let admitted = emit_index(ctx, &biased, key, integer_index);
+                (Some(biased), admitted)
+            }
+        };
         // Only a plain double is stored inline: ToNumber of anything else may
         // run user code, which the runtime orders before the index check.
         let (number, clamped) = emit_number_lane_admit(ctx.block(), value, kind, true);
@@ -752,7 +848,14 @@ fn emit_store(
         blk.cond_br(&ok, &store_l, &slow_l);
         ctx.current_block = store;
         emit_contract_witness(ctx, boxed, kind, &index);
-        let ptr = emit_element_address(ctx, &biased, &index, kind);
+        let ptr = match (&biased, &held) {
+            (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
+            (None, Some((_, data_slot))) => {
+                let data = ctx.block().load(I64, data_slot);
+                emit_address_from(ctx.block(), &data, &index, kind)
+            }
+            (None, None) => unreachable!(),
+        };
         emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped);
         ctx.block().br(&done_l);
     } else {
@@ -795,9 +898,7 @@ pub(crate) fn update_kind(
     }
     let (kind, proven) = selected_kind(ctx, object, element_offset)
         .or_else(|| binding_store_kind(ctx, object, element_offset))
-        .or_else(|| {
-            super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false))
-        })?;
+        .or_else(|| super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false)))?;
     (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
 }
 
@@ -871,7 +972,11 @@ pub(crate) fn emit_rmw_load(
     let ptr = emit_rmw_address(ctx, boxed, key, kind, integer_index, proven, miss, label);
     if is_float_kind(kind) {
         let old = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
-        return RmwElem { ptr, lane: None, old };
+        return RmwElem {
+            ptr,
+            lane: None,
+            old,
+        };
     }
     let ty = lane_ty(kind);
     let blk = ctx.block();
@@ -990,8 +1095,7 @@ pub(crate) fn rmw_compute(
         });
         return RmwNew { new, lane };
     }
-    if let (Some((ty, lane)), RmwRhs::Int(v), BinaryOp::Add | BinaryOp::Sub) =
-        (&elem.lane, rhs, op)
+    if let (Some((ty, lane)), RmwRhs::Int(v), BinaryOp::Add | BinaryOp::Sub) = (&elem.lane, rhs, op)
     {
         let blk = ctx.block();
         let wide = if is_signed_int_kind(kind) {
@@ -1175,7 +1279,11 @@ pub(crate) fn emit_update_arm(
         miss,
         "tael.upd.store",
     );
-    let op = if decrement { BinaryOp::Sub } else { BinaryOp::Add };
+    let op = if decrement {
+        BinaryOp::Sub
+    } else {
+        BinaryOp::Add
+    };
     let new = rmw_compute(ctx, &elem, kind, op, &RmwRhs::Int(1));
     // Float kinds: fptrunc / the double itself, never a miss.
     emit_rmw_store(ctx, &elem.ptr, kind, &new, miss);
@@ -1217,6 +1325,7 @@ pub(crate) fn try_lower_read_i32(
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    let held = held_for(ctx, object, kind, proven);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let (boxed, key) = (&values[0], &values[1]);
         let slow = ctx.new_block("tael.i32.slow");
@@ -1230,6 +1339,7 @@ pub(crate) fn try_lower_read_i32(
             hoisted: hoisted.as_ref(),
             in_range,
             drop_bounds: sabotaged("r1"),
+            held: held.clone(),
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let lane = emit_int_lane(ctx.block(), &ptr, kind, I32);
@@ -1390,6 +1500,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                 let integer_index =
                     super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
                 let (hoisted, in_range) = hoisted_for(ctx, object, index, *kind);
+                let held = held_for(ctx, object, *kind, *proven);
                 let boxed = super::lower_expr(ctx, object)?;
                 let key = super::lower_expr(ctx, index)?;
                 let admit = Admit {
@@ -1399,6 +1510,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                     hoisted: hoisted.as_ref(),
                     in_range,
                     drop_bounds: sabotaged("r2"),
+                    held,
                 };
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
                 lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
@@ -1481,6 +1593,9 @@ pub(crate) fn try_lower_relational(
         CompareOp::Ge => ("oge", "js_rel_ge"),
         _ => return Ok(None),
     };
+    if let Some(bit) = super::oob_nan::try_lower_relational(ctx, pred, helper, left, right)? {
+        return Ok(Some(bit));
+    }
     let number = |ctx: &FnCtx<'_>, e: &Expr| {
         crate::type_analysis::is_numeric_expr(ctx, e)
             && !crate::type_analysis::expr_may_return_boxed_value_from_raw_f64_fallback(ctx, e)

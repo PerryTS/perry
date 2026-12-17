@@ -411,12 +411,10 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         let attr_str = h.attr_str;
         for a in attr_str.split_whitespace() {
             match a {
-                // #7302 deleted the setjmp-era groups (#0 returns_twice, #1
-                // noinline); perry no longer stamps an attribute-group ref
-                // on any define. The losing mode stops compiling rather
-                // than lingering as an untested branch (CLAUDE.md kill
-                // policy) — a corpus still carrying one is stale and must
-                // say so loudly.
+                // Perry stamps no attribute-group ref on any define (#7302). The losing mode stops
+                // compiling rather than lingering as an untested branch (kill policy), so a corpus still
+                // carrying a setjmp-era group (#0 returns_twice, #1 noinline) is stale and must say so
+                // loudly.
                 "alwaysinline" | "inlinehint" | "noinline" | "optsize" | "minsize" => {
                     add_enum_attr(ctx, func, a)
                 }

@@ -33,8 +33,7 @@ pub extern "C" fn js_array_to_reversed(arr: *const ArrayHeader) -> *mut ArrayHea
     // `typed_array_receiver` documents: written after the clean this branch is
     // unreachable, because since #7574 the funnel returns null for every
     // tracked non-`GC_TYPE_ARRAY` object and every typed array is a tracked
-    // `GC_TYPE_TYPED_ARRAY` one. Reached that way the helper answered an EMPTY
-    // plain array, not the receiver's reversed elements.
+    // `GC_TYPE_TYPED_ARRAY` one.
     if let Some(ta) = typed_array_receiver(arr as *mut ArrayHeader) {
         return crate::typedarray_hook_slots::js_typed_array_to_reversed(ta) as *mut ArrayHeader;
     }
@@ -763,8 +762,7 @@ pub extern "C" fn js_array_copy_within_value(
 }
 
 /// `Array.prototype.copyWithin` over a *value* receiver, backing the real
-/// prototype thunk (#6908 — previously noop-backed, so a Proxy or borrowed
-/// reference silently returned `undefined`). Dense receivers route to the
+/// prototype thunk (#6908). Dense receivers route to the
 /// dense helper (mirroring the dynamic-dispatch #2802 arm); everything else —
 /// Proxy / array-like object / primitive — runs [`js_array_copy_within_value`],
 /// which ToObject-throws on nullish receivers and trap-routes proxies.

@@ -140,70 +140,48 @@ pub fn base64_decode_into_buffer(input: &[u8]) -> *mut BufferHeader {
     buf
 }
 
-/// Base64-encode `input` directly into a fresh `StringHeader`. Output is pure
-/// ASCII so we skip the `compute_utf16_len` walk and write bytes directly into
-/// the StringHeader's payload (no intermediate Vec, no follow-up
-/// copy_nonoverlapping).
+/// Standard-alphabet, padded base64 of `input` as a fresh string.
 #[inline]
 pub fn base64_encode_into_string(input: &[u8]) -> *mut StringHeader {
-    let out_len = input.len().div_ceil(3) * 4;
-    if out_len == 0 {
-        return js_string_from_ascii_bytes(std::ptr::null(), 0);
-    }
-    let (hdr, dst) = js_string_alloc_ascii_uninit(out_len as u32);
-    let table = BASE64_ENCODE_TABLE;
-    unsafe {
-        let mut i = 0usize;
-        let mut o = 0usize;
-        let triple_end = input.len() - input.len() % 3;
-        while i < triple_end {
-            let a = *input.get_unchecked(i) as u32;
-            let b = *input.get_unchecked(i + 1) as u32;
-            let c = *input.get_unchecked(i + 2) as u32;
-            let n = (a << 16) | (b << 8) | c;
-            *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
-            *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
-            *dst.add(o + 2) = *table.get_unchecked(((n >> 6) & 0x3F) as usize);
-            *dst.add(o + 3) = *table.get_unchecked((n & 0x3F) as usize);
-            i += 3;
-            o += 4;
-        }
-        let rem = input.len() - i;
-        if rem == 1 {
-            let a = *input.get_unchecked(i) as u32;
-            let n = a << 16;
-            *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
-            *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
-            *dst.add(o + 2) = b'=';
-            *dst.add(o + 3) = b'=';
-        } else if rem == 2 {
-            let a = *input.get_unchecked(i) as u32;
-            let b = *input.get_unchecked(i + 1) as u32;
-            let n = (a << 16) | (b << 8);
-            *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
-            *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
-            *dst.add(o + 2) = *table.get_unchecked(((n >> 6) & 0x3F) as usize);
-            *dst.add(o + 3) = b'=';
-        }
-    }
-    hdr
+    encode_base64_string(input, false, false)
 }
 
-/// Base64url-encode `input` using the URL-safe alphabet and no `=` padding.
+/// URL-safe, unpadded base64 of `input` as a fresh string.
 #[inline]
 pub fn base64url_encode_into_string(input: &[u8]) -> *mut StringHeader {
+    encode_base64_string(input, true, true)
+}
+
+/// The one base64 encoder that writes straight into a string's payload. The
+/// output is pure ASCII, so it needs no UTF-16 length walk.
+#[inline]
+pub(super) fn encode_base64_string(
+    input: &[u8],
+    url: bool,
+    omit_padding: bool,
+) -> *mut StringHeader {
+    let table = if url {
+        BASE64URL_ENCODE_TABLE
+    } else {
+        BASE64_ENCODE_TABLE
+    };
     let rem = input.len() % 3;
-    let out_len = (input.len() / 3) * 4
-        + match rem {
-            0 => 0,
-            1 => 2,
-            _ => 3,
-        };
+    let full_groups = input.len() / 3;
+    let tail_len = match rem {
+        0 => 0,
+        _ => {
+            if omit_padding {
+                rem + 1 // 1 byte -> 2 chars, 2 bytes -> 3 chars
+            } else {
+                4
+            }
+        }
+    };
+    let out_len = full_groups * 4 + tail_len;
     if out_len == 0 {
         return js_string_from_ascii_bytes(std::ptr::null(), 0);
     }
     let (hdr, dst) = js_string_alloc_ascii_uninit(out_len as u32);
-    let table = BASE64URL_ENCODE_TABLE;
     unsafe {
         let mut i = 0usize;
         let mut o = 0usize;
@@ -225,6 +203,10 @@ pub fn base64url_encode_into_string(input: &[u8]) -> *mut StringHeader {
             let n = a << 16;
             *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
             *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
+            if !omit_padding {
+                *dst.add(o + 2) = b'=';
+                *dst.add(o + 3) = b'=';
+            }
         } else if rem == 2 {
             let a = *input.get_unchecked(i) as u32;
             let b = *input.get_unchecked(i + 1) as u32;
@@ -232,14 +214,13 @@ pub fn base64url_encode_into_string(input: &[u8]) -> *mut StringHeader {
             *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
             *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
             *dst.add(o + 2) = *table.get_unchecked(((n >> 6) & 0x3F) as usize);
+            if !omit_padding {
+                *dst.add(o + 3) = b'=';
+            }
         }
     }
     hdr
 }
-
-// Legacy Vec-returning helpers — kept for the unit tests at the bottom of this
-// file and any out-of-tree callers. Hot transcode paths now go through the
-// `*_into_buffer` / `*_into_string` variants above.
 /// The hex decoder's loop: writes at most `input.len() / 2` bytes at `dst`
 /// and returns how many.
 ///
@@ -360,40 +341,6 @@ pub fn decode_base64(input: &[u8]) -> Vec<u8> {
     unsafe {
         let written = base64_decode_raw(input, out.as_mut_ptr());
         out.set_len(written);
-    }
-    out
-}
-
-#[cfg(test)]
-pub fn encode_base64(input: &[u8]) -> Vec<u8> {
-    let out_len = input.len().div_ceil(3) * 4;
-    let mut out = vec![0u8; out_len];
-    let table = BASE64_ENCODE_TABLE;
-    let mut i = 0usize;
-    let mut o = 0usize;
-    let triple_end = input.len() - input.len() % 3;
-    while i < triple_end {
-        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
-        out[o] = table[(n >> 18) as usize];
-        out[o + 1] = table[((n >> 12) & 0x3F) as usize];
-        out[o + 2] = table[((n >> 6) & 0x3F) as usize];
-        out[o + 3] = table[(n & 0x3F) as usize];
-        i += 3;
-        o += 4;
-    }
-    let rem = input.len() - i;
-    if rem == 1 {
-        let n = (input[i] as u32) << 16;
-        out[o] = table[(n >> 18) as usize];
-        out[o + 1] = table[((n >> 12) & 0x3F) as usize];
-        out[o + 2] = b'=';
-        out[o + 3] = b'=';
-    } else if rem == 2 {
-        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
-        out[o] = table[(n >> 18) as usize];
-        out[o + 1] = table[((n >> 12) & 0x3F) as usize];
-        out[o + 2] = table[((n >> 6) & 0x3F) as usize];
-        out[o + 3] = b'=';
     }
     out
 }

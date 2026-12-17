@@ -366,9 +366,9 @@ fn listening_queued_for(server: Handle) -> usize {
 }
 
 /// #11309: the standalone server queues `Listening` in its constructor, so
-/// a listener registered in the same tick is reached by that event. The
-/// replay `js_ws_on` used to queue on top of it ran every listener twice.
-/// A listener registered after the event was delivered still gets one.
+/// a listener registered in the same tick is reached by that event, and
+/// `js_ws_on` must not queue a replay on top of it. A listener registered
+/// after the event was delivered still gets one.
 #[test]
 fn listening_reaches_each_listener_once() {
     let _lock = GC_TEST_LOCK
@@ -588,9 +588,8 @@ fn ping_queued_for(ws_id: usize) -> usize {
 
 /// Every agent may own a loop and pump `js_ws_process_pending`, but an event's
 /// listeners live on the heap of the agent that queued it. Another agent's
-/// drain must leave it queued — it used to take it and call the closures on
-/// the wrong thread, so the owner never saw the event (a noServer upgrade
-/// test stalled whenever a sibling test pumped first).
+/// drain must leave it queued: taking it would call the closures on the wrong
+/// thread and the owner would never see the event.
 #[test]
 fn one_agents_drain_leaves_another_agents_events_queued() {
     const WS_ID: usize = usize::MAX - 7;

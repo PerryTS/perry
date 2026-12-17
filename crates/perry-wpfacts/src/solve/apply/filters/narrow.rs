@@ -110,7 +110,11 @@ impl Model {
     ) {
         if matches!(
             c,
-            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. }
+            Cons::GreaterThan { .. }
+                | Cons::IntegerEqual { .. }
+                | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
+                | Cons::SameObject { .. }
         ) {
             for &t in toks.iter().filter(|t| self.beside_markers.contains(t)) {
                 let wake = GuardWake::Rule(n, *c);
@@ -187,6 +191,8 @@ impl Model {
                     self.add_prim(dst, out);
                 }
             }
+            Cons::PrimEqual { lit, ne, dst } => self.prim_equal(n, lit, ne, dst, toks, prim),
+            Cons::TypeofValue { dst } => self.typeof_value(dst, toks, prim),
             Cons::IntegerEqual { value, dst } => {
                 let mut out = 0;
                 for &t in toks {
@@ -703,4 +709,204 @@ fn ee_realm_on() -> bool {
 fn ee_cell_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_EECELL").as_deref() != Ok("0"))
+}
+
+impl Model {
+    /// Rule R-PRIM-EQ: IsStrictlyEqual (ECMA-262 7.2.15) of each value of
+    /// `n` and the literal `lit` (`prim_lit`), `!==` (13.11.1) its
+    /// negation. A value of another type than the literal gives `false`
+    /// (7.2.15 step 1), so does every object (a function, a Proxy, a class
+    /// instance: never a primitive); `undefined`, `null`, `true` and
+    /// `false` are each the one value of their kind (SameValueNonNumber,
+    /// 7.2.12 step 2); two Strings are equal exactly when their code units
+    /// are (7.2.12 step 3): a String constant decides, a solver String
+    /// entry (prefix, suffix, infix, exclusion, span) is unequal always and
+    /// equal when the literal's text is one of its Strings, any String
+    /// both. ⊤ and a marker alone may be anything: both. A marker beside
+    /// values waits for them (`beside_guard`). Monotone: each value adds
+    /// its own Booleans, and nothing is taken back when more arrive.
+    pub(in crate::solve::apply) fn prim_equal(
+        &mut self,
+        n: NodeId,
+        lit: u32,
+        ne: bool,
+        dst: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
+        use crate::model::prim_lit;
+        let mut out = 0u16;
+        for &t in toks {
+            if self.beside_values(t) {
+                continue;
+            }
+            out |= if t == TOP || self.is_marker(t) {
+                prim::BOOL
+            } else {
+                prim::FALSE
+            };
+        }
+        let k_lit = match lit {
+            prim_lit::UNDEF => prim::UNDEF,
+            prim_lit::NULL => prim::NULL,
+            prim_lit::TRUE => prim::TRUE,
+            prim_lit::FALSE => prim::FALSE,
+            _ => prim::STR,
+        };
+        let kinds = prim & prim::ALL;
+        if kinds & !k_lit != 0 {
+            out |= prim::FALSE;
+        }
+        // The decline sentinel of a settled resume is no language value:
+        // nothing says what a compare with it gives.
+        if prim & prim::DECLINED != 0 {
+            out |= prim::BOOL;
+        }
+        if kinds & k_lit != 0 {
+            if k_lit != prim::STR {
+                out |= prim::TRUE;
+            } else {
+                let s = self.nodes[n as usize].strs;
+                if crate::model::strs_unrestricted(s) || s == crate::model::STRS_NONE {
+                    out |= prim::BOOL;
+                } else {
+                    let a = lit - prim_lit::STR0;
+                    for &x in self.str_atoms(s) {
+                        out |= if x == a {
+                            prim::TRUE
+                        } else if self.atom_is_mark(x) && self.entry_may_be(x, a) {
+                            prim::BOOL
+                        } else {
+                            prim::FALSE
+                        };
+                    }
+                }
+                // Negative control (`PERRY_FACTS_SABOTAGE=primeq`): a String
+                // literal is never equal, a wrong claim the dead-site trap
+                // of a verify-facts build must stop on.
+                if self.prim_eq_sabotage {
+                    out = (out & !prim::TRUE) | prim::FALSE;
+                }
+            }
+        }
+        if ne && out != 0 && out != prim::BOOL {
+            out ^= prim::BOOL;
+        }
+        if out != 0 {
+            self.add_prim(dst, out);
+        }
+    }
+
+    /// May the solver String entry `x` (an atom spelled with `\u{1}`,
+    /// `solve/strs.rs`, `strs_span.rs`) stand for the program constant `a`?
+    /// Decided by the entry's definition; an entry kind not listed here:
+    /// yes.
+    fn entry_may_be(&self, x: crate::model::Atom, a: crate::model::Atom) -> bool {
+        let lit = self.atoms[a as usize].clone();
+        let free = |mid: &str, e: u128| {
+            !mid.chars()
+                .any(|c| c.is_ascii() && e & (1u128 << (c as u32)) != 0)
+        };
+        if let Some(sp) = self.atom_span(x) {
+            return self.span_admits(&sp, &lit);
+        }
+        if let Some((p, e, sfx)) = self.atom_pfx_excl(x) {
+            return lit.len() >= p.len() + sfx.len()
+                && lit.starts_with(p)
+                && lit.ends_with(sfx)
+                && free(&lit[p.len()..lit.len() - sfx.len()], e);
+        }
+        if let Some((e, sfx)) = self.atom_excl(x) {
+            return lit.ends_with(sfx) && free(&lit[..lit.len() - sfx.len()], e);
+        }
+        if let Some(p) = self.atom_prefix(x) {
+            return lit.starts_with(p);
+        }
+        if let Some(sfx) = self.atom_suffix(x) {
+            return lit.ends_with(sfx);
+        }
+        if let Some(c) = self.atom_infix(x) {
+            return lit.contains(c);
+        }
+        true
+    }
+
+    /// Rule R-TYPEOF-STR: `typeof x` (ECMA-262 13.5.3, its table) is one
+    /// String per value of `x`: "undefined", "object" for `null` and an
+    /// object without [[Call]], "function" for one with it, "boolean",
+    /// "number", "string", "symbol", "bigint". A Proxy (its [[Call]] is
+    /// found during the solve) and an object of unsure callability give
+    /// both "object" and "function", the same split as `guard::TYPEOF_OBJ`
+    /// / `TYPEOF_FN`; the runtime has no [[IsHTMLDDA]] object. ⊤ and a
+    /// marker alone give every name; a marker beside values waits for them.
+    pub(in crate::solve::apply) fn typeof_value(
+        &mut self,
+        dst: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
+        const ALL: [&str; 8] = [
+            "undefined",
+            "object",
+            "boolean",
+            "number",
+            "string",
+            "symbol",
+            "function",
+            "bigint",
+        ];
+        let mut names: Vec<&'static str> = Vec::new();
+        let mut push = |s: &'static str| {
+            if !names.contains(&s) {
+                names.push(s);
+            }
+        };
+        for (b, s) in [
+            (prim::UNDEF, "undefined"),
+            (prim::NULL, "object"),
+            (prim::BOOL, "boolean"),
+            (prim::NUM, "number"),
+            (prim::STR, "string"),
+            (prim::SYMBOL, "symbol"),
+            (prim::BIGINT, "bigint"),
+        ] {
+            if prim & b != 0 {
+                push(s);
+            }
+        }
+        // The decline sentinel of a settled resume is no language value.
+        if prim & prim::DECLINED != 0 {
+            ALL.into_iter().for_each(&mut push);
+        }
+        for &t in toks {
+            if t == TOP || (self.is_marker(t) && !self.beside_values(t)) {
+                ALL.into_iter().for_each(&mut push);
+            } else if self.is_marker(t) {
+                continue;
+            } else if matches!(self.toks[t as usize], TokKind::Proxy(_)) {
+                push("object");
+                push("function");
+            } else if self.typeof_function_tok(t) {
+                push("function");
+            } else if crate::builtins::never_callable(self, t) {
+                push("object");
+            } else {
+                push("object");
+                push("function");
+            }
+        }
+        // Negative control (`PERRY_FACTS_SABOTAGE=typeofstr`): never
+        // "function", a wrong claim the dead-site trap must stop on.
+        if self.typeof_str_sabotage {
+            names.retain(|&s| s != "function");
+        }
+        if names.is_empty() {
+            return;
+        }
+        let mut atoms: Vec<crate::model::Atom> = names.iter().map(|s| self.atom(s)).collect();
+        atoms.sort_unstable();
+        atoms.dedup();
+        let set = self.str_set(&atoms);
+        self.add_s(dst, &[], prim::STR, set);
+    }
 }

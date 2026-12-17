@@ -1,12 +1,10 @@
 // BIRTH1 (2026-11-18): RED fixtures for the two store/read reasons of the
 // chess web3d rungs, small JS:
 // A (rule GS): a named store of a program-owned global onto the global
-//    object (`g["window"] = globalThis`, `g` = globalThis) was refused
-//    "store: receiver is not a program class instance";
-// (B, next commit): a read of a key a class instance never holds, on a class that
+//    object (`g["window"] = globalThis`, `g` = globalThis);
+// (B): a read of a key a class instance never holds, on a class that
 //    declares getters of OTHER keys and whose layout is not fixed (a
-//    conditional store in a method), was refused "key not a definite birth
-//    field": `own_data_or_absent` refused every class with any accessor.
+//    conditional store in a method).
 // KEEP: a getter of the key itself still decides the read; a defined
 //    global key and an Object.prototype key still refuse rule GS.
 use super::*;
@@ -81,9 +79,8 @@ fn birth1_a_keep_frozen_global() {
 // in unit mode, the stores of another unit. R-GLOBAL (owner 2026-11-18)
 // covers only unknown code holding the realm in whole-program mode. The
 // interpreter is linked (`dynamic_code`): without it no interpreted code
-// runs, and the refusal came from the call of the constructed value holding
-// the realm, which replaces no global under R-GLOBAL step 2 (owner
-// 2026-11-18, closed world 2026-11-14).
+// runs. The call of the constructed value, which holds the realm, replaces no
+// global under R-GLOBAL step 2 (owner 2026-11-18, closed world 2026-11-14).
 #[test]
 fn birth1_a_keep_interpreted_code() {
     let pf = facts_cfg(

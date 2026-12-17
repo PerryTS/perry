@@ -306,6 +306,10 @@ pub(crate) unsafe fn on_body_complete(incoming: Handle) {
         let (readable, end_now) = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             im.read.eof_seen = true;
             im.complete = true;
+            // The stream's last bytes: buffered again, they decode as its end.
+            let mut undecoded = std::mem::take(&mut im.decoder_pending);
+            undecoded.append(&mut im.body);
+            im.body = undecoded;
             // EOF is itself a `'readable'` edge, even with an empty buffer.
             im.read.signaled = false;
             // `'end'` listeners with no consumer still fire.
@@ -354,53 +358,57 @@ pub(crate) unsafe fn handle_drain(incoming: Handle) {
 }
 
 /// `res.read([size])`: a Buffer (a string after `setEncoding`), or `null` when
-/// nothing is available yet.
-pub(crate) fn read(handle: Handle, size: Option<usize>) -> f64 {
+/// nothing is available yet. `size` counts characters of the encoding's text.
+pub(crate) fn read(handle: Handle, size: f64) -> f64 {
+    let size = perry_ffi::JsValue::from_bits(size.to_bits());
+    let size = (size.is_number() && size.to_number().is_finite())
+        .then(|| size.to_number().max(0.0) as usize);
     let outcome = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
         im.read.read_called = true;
         if im.read.destroyed {
             return None;
         }
         let available = im.body.len();
+        let size = size.map(|n| match im.encoding.as_deref() {
+            Some(encoding) => crate::client_surface::bytes_of_text(&im.body, encoding, n),
+            None => n,
+        });
         let n = match size {
             None => available,
             Some(n) if n <= available => n,
             Some(_) if im.read.eof_seen => available,
             Some(_) => 0,
         };
-        let chunk: Vec<u8> = im.body.drain(..n).collect();
-        let drained = im.body.is_empty();
-        let finished = drained && im.read.eof_seen && !im.read.ended;
-        Some((
-            chunk,
-            im.encoding.clone(),
-            im.read.eof_seen && drained,
-            finished,
-        ))
+        let mut bytes: Vec<u8> = im.body.drain(..n).collect();
+        if let Some(encoding) = im.encoding.as_deref() {
+            // A size that stops inside a character reads on to the end of it:
+            // `null` means an empty buffer.
+            let mut text = Vec::new();
+            while !bytes.is_empty() {
+                let end = im.read.eof_seen && im.body.is_empty();
+                let pending = &mut im.decoder_pending;
+                text.extend_from_slice(&crate::client_surface::take_decodable(
+                    pending, &bytes, encoding, end,
+                ));
+                let more = usize::from(!pending.is_empty()).min(im.body.len());
+                bytes = im.body.drain(..more).collect();
+            }
+            bytes = text;
+        }
+        let finished = im.body.is_empty() && im.read.eof_seen && !im.read.ended;
+        Some((bytes, im.encoding.clone(), finished))
     })
     .flatten();
-    let Some((chunk, encoding, flush, finished)) = outcome else {
+    let Some((bytes, encoding, finished)) = outcome else {
         return null_value();
     };
     if finished {
         queue_drain(handle);
     }
-    if chunk.is_empty() {
+    if bytes.is_empty() {
         return null_value();
     }
-    match encoding {
-        None => crate::client_surface::body_chunk_value(&chunk, None),
-        Some(encoding) => with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
-            crate::client_surface::streaming_body_chunk_value(
-                &chunk,
-                Some(&encoding),
-                &mut im.decoder_pending,
-                flush,
-            )
-        })
-        .flatten()
-        .unwrap_or_else(null_value),
-    }
+    crate::client_surface::body_chunk_value(&bytes, encoding.as_deref())
 }
 
 /// The transport failed under the message: it is destroyed and closed.

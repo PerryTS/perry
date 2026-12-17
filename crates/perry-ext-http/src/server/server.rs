@@ -156,6 +156,9 @@ pub struct HttpServer {
     /// A connection's EOF waits for `pending` to drain
     /// (`turnloop_serve::settle_deferred_eofs`).
     pub(crate) deferred_eofs: bool,
+    /// A connection decoded request body bytes for the pump to push
+    /// (`turnloop_serve::flush_bodies`).
+    pub(crate) body_ready: bool,
     /// Exchanges whose handler returned before finishing the response, until
     /// `res.end()` or transport teardown. Visited like `pending`.
     pub(crate) in_flight: Vec<in_flight::InFlightRequest>,
@@ -221,6 +224,7 @@ impl HttpServer {
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
             deferred_eofs: false,
+            body_ready: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
@@ -265,6 +269,10 @@ pub struct HttpPendingRequest {
     /// Parked on the server, which visits it; a dispatcher roots its copy
     /// before running JS and writes the fresh word back before parking.
     pub response: f64,
+    /// A `node:http` server object's exchange is queued with the connection's
+    /// socket in `response` and the route here: its dispatch constructs the
+    /// response.
+    pub(crate) route: Option<crate::server::response::ResponseRoute>,
     pub skip_default_response: bool,
     pub h2_stream_handle: i64,
     pub h2_stream_headers: Vec<(String, String)>,
@@ -316,9 +324,8 @@ pub(crate) fn take_server_pending(server_handle: i64) -> Option<HttpPendingReque
     let mut request = with_base_server_mut(server_handle, |s| s.pending.pop_front())??;
     if let Some(slot) = request.exchange_slot.take() {
         let owner = object::value(server_handle);
-        (request.request, request.response) = exchanges::values(owner, slot);
+        (request.request, request.response) = exchanges::take(owner, slot);
         request.server_handle = server_handle;
-        exchanges::release(owner, slot);
     }
     Some(request)
 }
@@ -788,8 +795,7 @@ pub(super) unsafe fn listen_http_server(
 ) -> i64 {
     unsafe {
         // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
-        // correctly. Pre-#2129 this was `-> ()` and chained sites broke at runtime
-        // with `undefined.on is not a function`.
+        // as in Node.
         let crate::server::types::ListenTarget { port, host } = parsed.settle(
             |callback| {
                 if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
@@ -1205,20 +1211,13 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
 // ============================================================================
 // Issue #604/#9696 — main-thread pump registered with perry-runtime.
 //
-// Pre-#604, `js_node_http_server_listen` ended in `event_loop(...)` —
-// an infinite blocking loop on the main TS thread that drained pending
-// requests and upgrades synchronously. That blocked `await new
-// Promise(r => server.listen(port, r))` from ever returning, so any
-// code after `listen()` (e.g. `axios.get(...)`, `server.close()`)
-// never ran.
-//
-// Replacement: `listen()` returns immediately after starting to accept
-// on the agent's turnloop loop. The new
+// `listen()` returns immediately after starting to accept on the agent's
+// turnloop loop, so code after it (`await new Promise(r =>
+// server.listen(port, r))`, `server.close()`) runs. The
 // `js_node_http_server_has_active` and `js_node_http_server_process_pending`
 // callbacks are registered with the runtime when this extension initializes.
 // The codegen-emitted main loop invokes the registry each tick, so requests +
-// upgrades are dispatched on the same main thread as before — just driven
-// from the outer event loop instead of an inner blocking one.
+// upgrades are dispatched on the main thread from the outer event loop.
 //
 // The request pump walks the handle registry via `iter_handles_of`
 // (covers HTTP/1, HTTPS, and HTTP/2 — HTTPS / HTTP/2 wrap an
@@ -1295,6 +1294,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(p);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
@@ -1306,6 +1306,8 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(request);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(object_handle(owner.get()));
+        crate::server::turnloop_serve::settle_deferred_eofs(object_handle(owner.get()));
         exchanges::finish(owner.get());
     }
 
@@ -1337,6 +1339,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             crate::server::https_server::process_pending_https(p);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
@@ -1364,6 +1367,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             count += 1;
             count += crate::server::http2_server::process_pending_h2_events();
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
     count += crate::server::http2_server::process_pending_h2_events();
@@ -1426,9 +1430,8 @@ fn try_recv_upgrade(server_handle: i64) -> Option<HttpPendingUpgrade> {
     q.remove(index)
 }
 
-/// Non-blocking try_recv. Unlike the pre-#604 `try_recv_pending` which
-/// spun for up to 10ms waiting for a message, this returns
-/// immediately so the pump can move on to the next server / next tick.
+/// Non-blocking try_recv: returns immediately so the pump can move on to
+/// the next server / next tick.
 /// The codegen-emitted main loop's `js_wait_for_event` provides the
 /// blocking wait at the outer level via condvar, so we don't need to
 /// spin here.
@@ -1462,14 +1465,11 @@ fn process_pending(mut pending: HttpPendingRequest) {
     let req_root = exchange_roots.root_nanbox(pending.request);
     let res_root = exchange_roots.root_nanbox(pending.response);
     let incoming_async_id = unsafe {
-        crate::js_async_hooks_provider_init(
+        crate::js_async_hooks_provider_begin(
             b"HTTPINCOMINGMESSAGE".as_ptr(),
             b"HTTPINCOMINGMESSAGE".len(),
         )
     };
-    if incoming_async_id != 0 {
-        unsafe { crate::js_async_hooks_provider_enter(incoming_async_id) };
-    }
 
     // #6710: this handler is about to run on a possibly-RECYCLED handle id —
     // perry-ffi's bounded freelist hands a freed `IncomingMessage` /
@@ -1500,10 +1500,15 @@ fn process_pending(mut pending: HttpPendingRequest) {
         object_handle(owner.get()),
         req_root.get(),
         res_root.get(),
+        pending.route.take(),
     ));
 
     if typed {
-        let event = if pending.is_check_continue {
+        let event = if pending.is_check_continue
+            && crate::server::turnloop_serve::has_listener(
+                object_handle(owner.get()),
+                "checkContinue",
+            ) {
             "checkContinue"
         } else {
             "request"
@@ -1523,10 +1528,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         pending.response = res_root.get();
         finalize_or_park_request(&pending);
         if incoming_async_id != 0 {
-            unsafe {
-                crate::js_async_hooks_provider_leave(incoming_async_id);
-                crate::js_async_hooks_provider_destroy(incoming_async_id);
-            }
+            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
         }
         return;
     }
@@ -1595,20 +1597,15 @@ fn process_pending(mut pending: HttpPendingRequest) {
         pending.request = req_root.get();
         finalize_or_park_request(&pending);
         if incoming_async_id != 0 {
-            unsafe {
-                crate::js_async_hooks_provider_leave(incoming_async_id);
-                crate::js_async_hooks_provider_destroy(incoming_async_id);
-            }
+            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
         }
         return;
     }
 
     // The createServer handler is the first registered request listener.
-    // Per the issue #604 architectural change documented
-    // on `js_node_http_server_process_pending`, we no longer
-    // synchronously block on the handler's returned Promise — that
-    // would re-introduce the listen()-blocks-main-thread problem at
-    // a per-request granularity. The handler is expected to call
+    // As documented on `js_node_http_server_process_pending`, this does not
+    // block on the handler's returned Promise: that would block the main
+    // thread for each request. The handler is expected to call
     // `res.end(...)` itself; subsequent microtasks fire via the next
     // tick of the codegen-emitted main loop. The response remains parked until it is explicitly ended or its
     // transport is destroyed, even when that asynchronous work is long-lived.
@@ -1669,10 +1666,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
     pending.request = req_root.get();
     finalize_or_park_request(&pending);
     if incoming_async_id != 0 {
-        unsafe {
-            crate::js_async_hooks_provider_leave(incoming_async_id);
-            crate::js_async_hooks_provider_destroy(incoming_async_id);
-        }
+        unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
     }
 }
 

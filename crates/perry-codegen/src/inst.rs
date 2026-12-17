@@ -1,7 +1,7 @@
 //! Typed instruction storage for `LlBlock` (exp/llvm-inprocess, Phase 2b).
 //!
 //! Every variant renders byte-identically to the `format!` string the
-//! corresponding `block.rs` semantic method used to emit — the migration
+//! corresponding `block.rs` semantic method would emit — the migration
 //! gate is the full unit suite (which pins exact rendered IR) plus
 //! `PERRY_LLVM_INPROCESS=diff`'s object-byte verdict. `Raw` remains the
 //! carrier for the `emit_raw` escape hatch (89 call sites of bespoke
@@ -139,9 +139,8 @@ pub enum LlInst {
     FCmp {
         dst: String,
         pred: String,
-        /// Operand type. This USED to be hardcoded `double` at the render
-        /// site, which silently produced invalid IR for a `float` operand
-        /// (#10779 follow-up: `Buffer.readFloatLE` failed codegen with
+        /// Operand type. Rendering a hardcoded `double` here would silently produce invalid IR
+        /// for a `float` operand (#10779: `Buffer.readFloatLE` failed codegen with
         /// "'%r' defined with type 'float' but expected 'double'").
         ty: LlvmType,
         a: String,
@@ -252,6 +251,32 @@ pub enum LlInst {
 }
 
 impl LlInst {
+    /// Whether this instruction defines the register `reg` (`%rN`). A variant
+    /// not listed here answers false: callers only use it to stop a scan
+    /// early, so a miss costs time and changes no result.
+    pub fn defines(&self, reg: &str) -> bool {
+        use LlInst::*;
+        match self {
+            Bin { dst, .. }
+            | FNeg { dst, .. }
+            | Freeze { dst, .. }
+            | FCmp { dst, .. }
+            | ICmp { dst, .. }
+            | Alloca { dst, .. }
+            | Load { dst, .. }
+            | Cast { dst, .. }
+            | Select { dst, .. }
+            | Gep { dst, .. }
+            | Phi { dst, .. } => dst == reg,
+            Call { dst, .. } => dst.as_deref() == Some(reg),
+            Raw(line) => line
+                .trim_start()
+                .strip_prefix(reg)
+                .is_some_and(|rest| rest.starts_with(" =")),
+            _ => false,
+        }
+    }
+
     /// Append the rendered line (no trailing newline) to `out`. Must stay
     /// byte-identical to the `format!` the emitting method used — the unit
     /// suite pins this.

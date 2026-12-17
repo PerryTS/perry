@@ -1,32 +1,35 @@
 # WebAssembly / Web
 
-Perry compiles TypeScript apps to **WebAssembly** for the browser using `--target wasm` or its alias `--target web`. Both flags route through the same backend (`perry-codegen-wasm`) and produce the same output: a self-contained HTML file with embedded WASM bytecode and a thin JavaScript bridge for DOM widgets and host APIs.
+Perry compiles TypeScript apps to **WebAssembly** for the browser with `--target web`. The output is a page directory: `index.html`, `perry-host.js` and the program's `.wasm` module, which runs on Perry's Rust runtime. `web-runtime` and `wasm` are older names of `web`; they still work and print a warning.
 
-There used to be a separate JavaScript-emitting `--target web` (`perry-codegen-js`); it was consolidated into the WASM target so browser apps get near-native performance, FFI imports, and Web Worker threading "for free".
+A page needs WebAssembly JavaScript Promise Integration (JSPI): Chrome or Edge 137, Firefox 153, Safari 27 or later. An older browser (Safari 26 and iOS 26 included) shows a message that names these versions and runs nothing.
+
+`--target web-legacy` is the previous backend (`perry-codegen-wasm`): one self-contained HTML file with the module and a JavaScript bridge embedded. It prints a deprecation warning and goes away in the next release. The sections below say where they describe it.
 
 ## Building
 
 ```bash
-# Self-contained HTML (default)
-perry app.ts -o app --target web
-open app.html
+# A page directory: -o names the directory (default: dist)
+perry app.ts -o dist --target web
 
-# Same thing
-perry app.ts -o app --target wasm
+# A standalone module for another host, not a page
+perry app.ts -o app.wasm --target wasi --wasi-preview 1
 
-# Raw .wasm binary (no HTML wrapper)
-perry app.ts -o app.wasm --target wasm
+# The previous raw module, for this release only
+perry app.ts -o app.wasm --target web-legacy
 ```
 
-The default output is a single `.html` file containing a base64-embedded WASM binary, the `wasm_runtime.js` bridge, and a `bootPerryWasm()` call that instantiates the module. Open it directly in any modern browser — no build step, no server required for simple apps.
+`-o app.html` and `-o app.wasm` with `--target web` are refused before anything is compiled, and so is an existing file at the `-o` path. Serve the directory over HTTP or run `perry run web app.ts`.
+
+`--target web-legacy` writes a single `.html` file containing a base64-embedded WASM binary, the `wasm_runtime.js` bridge, and a `bootPerryWasm()` call that instantiates the module.
 
 > **Note**: Apps that use `fetch()` or other web platform APIs that depend on a real origin must be served over HTTP (file:// URLs run into CORS / "Failed to fetch" errors). Any local static server works:
 > ```bash
-> python3 -m http.server 8765
-> open http://localhost:8765/app.html
+> python3 -m http.server 8765 --directory dist
+> open http://localhost:8765/
 > ```
 
-## How It Works
+## How It Works (`--target web-legacy`)
 
 The `perry-codegen-wasm` crate compiles HIR directly to WASM bytecode using `wasm-encoder`. The output WASM:
 
@@ -36,14 +39,14 @@ The `perry-codegen-wasm` crate compiles HIR directly to WASM bytecode using `was
 
 The NaN-boxing scheme matches the native `perry-runtime` — f64 values with STRING_TAG/POINTER_TAG/INT32_TAG — so the same value representation is used across native and WASM targets. The JS bridge wraps every host import with bit-level reinterpretation so f64 NaN-boxed values pass through the BigInt-based JS↔WASM i64 boundary intact (BigInt(NaN) would otherwise throw).
 
-## Supported Features
+## Supported Features (`--target web-legacy`)
 
 - **Full TypeScript language**: classes (with constructors, methods, getters/setters, inheritance, fields), async/await, closures (with captures), generators, destructuring, template literals, generics, enums, try/catch/finally
 - **Module system**: cross-module imports, top-level `const`/`let` (promoted to WASM globals), circular imports
 - **Standard library**: String/Array/Object methods, Map/Set, JSON, Date, RegExp, Math, Error, URL/URLSearchParams, Buffer, Promise (with `.then`/`.catch`/`.allSettled`/`.race`/`.any`/`.all`)
 - **Async**: `async`/`await` (compiled to JS Promises), `setTimeout`/`setInterval`, `fetch()` with full request options (method, headers, body)
 - **Threading**: `perry/thread` `parallelMap`/`parallelFilter`/`spawn` via Web Worker pool with one WASM instance per worker (see [Threading](../threading/overview.md))
-- **DOM-based UI**: every widget in `perry/ui` (`VStack`, `HStack`, `ZStack`, `Text`, `Button`, `TextField`, `Toggle`, `Slider`, `ScrollView`, `Picker`, `Image`, `Canvas`, `Form`, `Section`, `NavigationStack`, `Table`, `LazyVStack`, `TextArea`, etc.) maps to a DOM element with flexbox layout. State bindings (`bindText`/`bindSlider`/`bindToggle`/`bindForEach`/...) work via reactive subscribers.
+- **DOM-based UI**: the `perry/ui` widgets (`VStack`, `HStack`, `ZStack`, `Text`, `Button`, `TextField`, `Toggle`, `Slider`, `ScrollView`, `Picker`, `Image`, `Canvas`, `Form`, `Section`, `NavigationStack`, `Table`, `LazyVStack`, `TextArea`, etc.) maps to a DOM element with flexbox layout. State bindings (`bindText`/`bindSlider`/`bindToggle`/`bindForEach`/...) work via reactive subscribers.
 - **System APIs**: `localStorage`-backed preferences/keychain, dark mode detection (`prefers-color-scheme`), Web Notifications, clipboard, file open/save dialogs, File System Access API, Web Audio capture
 - **FFI**: `declare function` declarations become WASM imports under the `ffi` namespace
 - **Compile-time i18n**: `perry/i18n` `t()` calls work the same as native targets
@@ -53,7 +56,11 @@ before changing the array, inserts every supplied item, and returns the removed
 elements. With no insertion items, it only deletes; omitting `deleteCount`
 deletes from `start` to the end.
 
-## The page on `--target web-runtime`
+## The page on `--target web`
+
+`--brotli` writes a Brotli copy beside each file of the page; see
+[precompressed output](../cli/flags.md#precompressed-output) for its cost and the
+headers a static host must send.
 
 In a browser, `perry-host.js` answers from the page:
 
@@ -69,7 +76,18 @@ In a browser, `perry-host.js` answers from the page:
 - `localStorage` is the origin's `localStorage`. `sessionStorage` lasts for one
   load.
 
-`perry/system` behaves as on `--target web`. `openURL`, `isDarkMode`,
+A `perry/ui` program fills the window, and the document does not scroll. The
+page's own CSS can change that, for an app inside a longer document:
+
+```css
+html, body { height: auto; overflow: visible; }
+#perry-root { overflow: visible; }
+```
+
+The styles of `perry/ui` work under `style-src 'self'`; `script-src` needs
+`'self' 'wasm-unsafe-eval'`.
+
+`perry/system` behaves as on `--target web-legacy`. `openURL`, `isDarkMode`,
 `getDeviceIdiom`, `hapticPlay`, `shareUrl` and `notificationSend` use the
 browser's APIs. `preferencesSet` stores the string form of the value in
 `localStorage`, `preferencesGet` returns that string or `""`, and the keychain
@@ -82,12 +100,21 @@ the last bit for about 1 in 4000 inputs, because V8 fuses a multiply-add there
 and WebAssembly's baseline has no such instruction, so
 `test_gap_math_exp_node_exact` differs on an arm64 host.
 
-Under Node and Wasmtime there is no page: output goes to stdio, `localStorage` is
-in memory, `fetch` rejects and `perry/system` sees no page. Under Node local time
-follows Node's time zone, and `process.env` holds `TZ` only when the host set it;
-under Wasmtime local time is UTC.
+A failed `fetch` in a page is `TypeError: fetch failed` with `cause.code`
+`ERR_WEB_FETCH`: a browser does not say why it failed. An http(s) request Node
+refuses to build (credentials in the URL, a forbidden method, a blocked port) is
+refused as Node refuses it, before the page sees it; any other URL is the
+browser's to answer. A page is not a terminal,
+so `process.stdout.isTTY` is unset and `console.clear()` writes nothing.
 
-## Stack depth on `--target web-runtime`
+Under Node and Wasmtime there is no page: output goes to stdio, `localStorage` is
+in memory and `perry/system` sees no page. Under Node `fetch` is Node's own for
+http, https, data and blob URLs, with its system error codes, and any other scheme
+is refused as in Node; standard streams are terminals only when Node says so,
+local time follows Node's time zone, and `process.env` holds `TZ` only when the
+host set it. Under Wasmtime `fetch` rejects and local time is UTC.
+
+## Stack depth on `--target web`
 
 Recursion is bounded by the browser's engine stack, which a page cannot
 enlarge. Past it the program ends with `RangeError: Maximum call stack size
@@ -103,9 +130,9 @@ reach less:
 | `every`, `some`, `forEach`, `map`, `reduce` with a function or arrow written at the call | 2800 – 4000 | 2600 – 2900 |
 | `map` or `reduce` with a named function, or another array method such as `filter` | 950 – 1050 | 850 – 1000 |
 
-## Filesystem on `--target web-runtime`
+## Filesystem on `--target web`
 
-The experimental [`web-runtime`](../cli/flags.md#experimental-web-runtime) target
+The [`web`](../cli/flags.md#the-web-target) target
 serves `node:fs` from its `perry-host.js`. In a browser, and under Node by
 default, files live in memory: the tree starts with `/` and an empty `/tmp`, the
 working directory is `/`, and everything is gone when the program exits.
@@ -135,7 +162,7 @@ Preview 1 has no file modes or ownership, so `chmod`, `chown` and mode bits in
 `stat` do not behave as they do natively. `PERRY_WEB_PREOPEN` is not supported on
 Windows. There are no threads, so `fs.watch` and `fs/promises` `watch` poll the
 tree from a timer, at most every 25 ms and less often for a large tree; `--target
-wasi` and `wasip1` do the same.
+wasi` with either `--wasi-preview` does the same.
 
 ## UI Mapping
 
@@ -193,7 +220,7 @@ await bootPerryWasm(wasmBase64, { bloom_init_window: ..., bloom_draw_rect: ... }
 
 **Auto-stub for missing imports.** The `ffi` namespace is wrapped in a `Proxy` so any FFI function the host doesn't provide is auto-stubbed with a no-op that returns `TAG_UNDEFINED`. This means apps that use native libraries (e.g. Hone Editor's 56 `hone_editor_*` functions) can still instantiate and run in the browser even without the native bindings — the relevant features are simply no-ops.
 
-### `declare function` on `--target web-runtime`
+### `declare function` on `--target web`
 
 A `declare function` becomes a WebAssembly import named `ffi.<name>`, which
 `perry-host.js` resolves on each call from the global `__ffiImports`. Set it before the
@@ -210,23 +237,68 @@ The names the compiler implements itself are not imports: `gc()` collects and th
 timer functions work, as in a native build.
 
 Calling a function the object does not provide throws a `TypeError`, as a native build
-needs every symbol to link; `--target web` stubs it instead. The program can `catch` it,
+needs every symbol to link; `--target web-legacy` stubs it instead. The program can `catch` it,
 and whatever a function of the page throws. A call passes the arguments the program
-writes, whatever the declaration lists. Host objects handed to the program stay alive for the
-page's lifetime: the host never releases a handle. There is no `bootPerryWasm`:
-the host starts itself.
+writes, whatever the declaration lists. There is no `bootPerryWasm`: the host starts itself.
 
 | Value | Perry to page | Page to Perry |
 | --- | --- | --- |
 | number, boolean, `null`, `undefined`, string | the same value | the same value |
-| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))` | |
+| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))`, except that functions stay | |
+| function of the program, alone or in an object or array | a JavaScript function that calls it | the program's own function |
 | any other JavaScript object or function | | an opaque handle; passing it back gives the page the same object |
 
-Unlike `--target web`, the page cannot change the program's objects, the program cannot
-read a handle's properties, a function of the program arrives as `null`, and a
-`bigint` throws a `TypeError`. A `: void` function returns `undefined`. Names starting
-with `js_` or `perry_` and `perry.nativeLibrary` symbols are linked, not imported, and only
-calls in the declaring module reach the page.
+A handle's properties cannot be read, but the page answers for it where the program converts
+it. `String(handle)`, a template and `+` give the page's `String(value)`. `JSON.stringify`
+gives the page's JSON, also for a handle nested in an object of the program. `await` (and
+`Promise.resolve` or `Promise.all`) of a page promise waits for it while the program's timers
+keep running; a rejection arrives as the error a call would throw.
+
+A handle is an ordinary object of the program, so `===`, `Map` keys and `WeakRef` work on it,
+and a property the program sets stays in the program. The host keeps the page's object while
+the program can reach the handle, and releases it some time after a collection finds it
+unreachable. An event listener that keeps no event therefore holds only the recent ones.
+
+Unlike `--target web-legacy`, the page cannot change the program's objects, and a `bigint` throws a
+`TypeError`. A `: void` function returns `undefined`. Names starting with `js_` or `perry_` and
+`perry.nativeLibrary` symbols are linked, not imported, and only calls in the declaring module
+reach the page.
+
+#### Program functions on the page
+
+The page calls a function of the program like any other: `items.map(fn)`,
+`button.addEventListener("click", fn)`, `setTimeout(fn)`. Its `this` and arguments
+cross to the program as a page function's return value does, and its result crosses
+back as the program's values cross to the page. `length` is the declared
+parameter count. One closure is one function: handing the same closure out
+twice gives the page the same function, so `removeEventListener` works, and the page
+passing it back gives the program its own closure.
+
+An `Error` the function throws reaches the page as a new error of the same class
+(`TypeError`, `RangeError`, ...) with the same `name` and `message`; any other value it
+throws is thrown as that value. An error from a page function the program called and
+did not catch therefore reaches the page with its class and message.
+
+The page can call at any time, and always gets the result at once: during a
+`declare function` call the program made, from the page's own events and timers, and
+while the program waits in a top-level `await` or a clipboard read. Promise reactions,
+timers and other work the function schedules run on the program's next turn, which the
+call requests.
+
+The function itself must return without waiting in the host: `clipboardRead()`,
+`loadImage()` or `Bun.sleepSync()` inside it ends the program with an error. Call them
+from a `setTimeout` instead. An `async` function may be passed, but the page gets no
+result from it: a promise of the program crosses as a copy, like any object.
+
+Once a function has crossed, the page drives the event loop, as for `perry/ui`. The
+program outlives its main body while the page holds its functions: it reports
+`process.exitCode` each time the loop goes idle, and `beforeExit` and `exit` listeners do
+not run. `process.exit()` in a function the page calls ends the
+program with that status, even when the page catches what the call throws.
+
+The program keeps each closure alive while the page can reach the function. When the
+page's garbage collector frees it, a `FinalizationRegistry` releases the closure; there
+is nothing to release by hand.
 
 ## Module-Level Constants
 
@@ -248,7 +320,7 @@ The bridge (`wasm_runtime.js`) is embedded in the HTML and provides ~280 imports
 - **Core ops**: console, math, JSON, JSON.parse/stringify, Date, RegExp, URL, Map, Set, Buffer, fetch
 - **Closure dispatch**: indirect function table + capture array, with `closure_call_0/1/2/3/spread`
 - **Class dispatch**: `class_new`, `class_call_method`, `class_get_field`, `class_set_field`, parent table for inheritance
-- **DOM widgets**: 168+ `perry_ui_*` functions covering every widget in `perry/ui`
+- **DOM widgets**: the `perry_ui_*` functions for the legacy backend's widgets
 - **Async functions**: compiled to JS function bodies and merged into the import object as `__async_<name>`
 
 All host imports are wrapped via `wrapImportsForI64()` so they automatically reinterpret BigInt args (from WASM i64 params) into f64 internally and reinterpret Number returns back into BigInt. Without this wrapping, every NaN-valued f64 return would crash with "Cannot convert NaN to a BigInt".
@@ -273,12 +345,12 @@ Each worker instantiates its own WASM module with the same bytecode and bridge. 
 - **localStorage**, not real keychain — fine for preferences, not for secrets
 - Source-mapped stack traces are JS-only; WASM stack frames show `wasm-function[N]`
 
-## Minification
+## Minification (`--target web-legacy`)
 
-Use `--minify` to minify the embedded JS runtime bridge in the HTML output. The Rust-native JS minifier strips comments, collapses whitespace, and mangles internal identifiers, compressing the runtime from ~3,400 lines to ~180.
+Use `--minify` to minify the embedded JS runtime bridge in the HTML output. `--target web` has no such bridge to minify: `--minify` has no effect there and says so. The Rust-native JS minifier strips comments, collapses whitespace, and mangles internal identifiers, compressing the runtime from ~3,400 lines to ~180.
 
 ```bash
-perry app.ts -o app --target web --minify
+perry app.ts -o app --target web-legacy --minify
 ```
 
 ## Example: Counter App
@@ -289,12 +361,12 @@ perry app.ts -o app --target web --minify
 
 ```bash
 perry counter.ts -o counter --target web
-open counter.html
+python3 -m http.server 8765 --directory counter   # then open http://localhost:8765/
 ```
 
 ## Example: Real-World App (Mango MongoDB GUI)
 
-The [Mango](https://github.com/MangoQuery/app) MongoDB GUI — 50 modules, 998 functions, classes, async functions, fetch with custom headers, the Hone code editor — compiles to a single 4 MB HTML file via `--target web` and renders its full UI (welcome screen, query view, edit view) in the browser. SQLite-backed connection storage gracefully degrades to an in-memory transient store on web; the rest of the app works the same as the native version.
+The [Mango](https://github.com/MangoQuery/app) MongoDB GUI — 50 modules, 998 functions, classes, async functions, fetch with custom headers, the Hone code editor — compiles to a single 4 MB HTML file via `--target web-legacy` and renders its full UI (welcome screen, query view, edit view) in the browser. SQLite-backed connection storage gracefully degrades to an in-memory transient store on web; the rest of the app works the same as the native version.
 
 ## Next Steps
 

@@ -62,8 +62,7 @@ pub(crate) fn js_util_deep_strict_equal_bool(
         // A class REFERENCE is compared by identity, never by its rendering.
         // Since #9415 a class ref renders as `[class Name]`, so two DISTINCT
         // classes that happen to share a name format identically — the
-        // formatted comparison would call them deep-equal, where node (and the
-        // pre-#9415 class-id rendering, by accident) says they are not. The
+        // formatted comparison would call them deep-equal, where node says they are not. The
         // probe runs only after `js_jsvalue_equals` has already answered "not
         // equal", so an ordinary integer that collides with a live class id is
         // unaffected: equal integers were settled one line above, and unequal

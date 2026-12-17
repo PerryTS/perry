@@ -66,8 +66,14 @@ mod session_knobs;
 mod static_shapes;
 use explicit_target::{
     validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
-    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_TARGET_NAMES,
+    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
 };
+
+/// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
+#[cfg_attr(feature = "target-wasi", allow(dead_code))]
+const WEB_NEEDS_WASI: &str = "--target web needs a Perry build with WASI support (the `target-wasi` feature), \
+and this one has none. Install the npm package (`npm install -g @perryts/perry`), or rebuild with \
+`cargo build --release -p perry --features target-wasi`; `--target web-legacy` is the previous backend.";
 
 /// The CJS wrapper always materializes the evaluated `module.exports` as
 /// the synthetic top-level `_cjs` binding. Keep this structural check here
@@ -90,19 +96,29 @@ pub fn run_with_parse_cache(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    // #13953: `wasm32-wasip2` / `wasip2` / `wasm32-wasip1` name Perry's WASI
+    // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
     // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
     let mut args = args;
-    args.target = super::wasi_flavour::canonical_target(args.target.take())?;
+    if let Some(resolved) = args.target.as_deref().and_then(super::web_target::resolve) {
+        if let Some(warning) = resolved.warning {
+            eprintln!("{warning}");
+        }
+        args.target = Some(resolved.name.into());
+    }
+    args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
+    // The flag is folded into `target`; the build-cache key hashes the whole args.
+    args.wasi_preview = None;
+    super::wasi_flavour::require_support(args.target.as_deref())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
-    if args.target.as_deref() == Some(explicit_target::WEB_RUNTIME) {
+    explicit_target::validate_brotli(args.brotli, args.target.as_deref())?;
+    if args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET) {
         #[cfg(feature = "target-wasi")]
         return web_runtime::compile(args, parse_cache, format, use_color, verbose);
         #[cfg(not(feature = "target-wasi"))]
-        bail!("--target web-runtime requires a Perry build with --features target-wasi");
+        bail!(WEB_NEEDS_WASI);
     }
     compile_target(args, parse_cache, format, use_color, verbose, None)
 }
@@ -116,7 +132,7 @@ fn compile_target(
     web_ui: Option<&mut bool>,
 ) -> Result<CompileResult> {
     #[cfg(feature = "target-wasi")]
-    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_RUNTIME);
+    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET);
     #[cfg(feature = "target-wasi")]
     if web_runtime {
         args.target = Some(super::wasi_flavour::Flavour::P1.target().into());
@@ -183,6 +199,9 @@ fn compile_target(
 
     // #15750: needs the whole static import graph, and runs before every
     // backend and HIR transform reads the module bodies.
+    // R-TDZ-DONE: the same graph, for module-level let/const (first: it
+    // reads the class start markers class_tdz strips).
+    module_tdz::apply(&mut ctx);
     class_tdz::apply(&mut ctx);
 
     if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
@@ -191,7 +210,7 @@ fn compile_target(
 
     // #2309: tree-shake the final module graph — prune unreachable
     // node_modules modules and re-raise any deferred refusal that survives.
-    // No-op unless tree-shaking is enabled (byte-identical to pre-#2309).
+    // No-op unless tree-shaking is enabled.
     // The compile's one activation pass (dynamic reach runs it) and its roots
     // go to the facts (`perry_wpfacts::Activation`).
     let (activation, activation_roots) = activation::run(&args, &mut ctx)?;
@@ -200,7 +219,7 @@ fn compile_target(
     if args
         .target
         .as_deref()
-        .is_some_and(|t| WEB_TARGET_NAMES.contains(&t))
+        .is_some_and(|t| WEB_LEGACY_TARGET_NAMES.contains(&t))
     {
         #[cfg(feature = "backend-wasm")]
         {
@@ -209,7 +228,7 @@ fn compile_target(
         #[cfg(not(feature = "backend-wasm"))]
         {
             anyhow::bail!(backend_disabled_msg(
-                args.target.as_deref().unwrap_or("wasm"),
+                args.target.as_deref().unwrap_or("web-legacy"),
                 "backend-wasm",
             ));
         }
@@ -791,6 +810,7 @@ fn compile_target(
         static_shape_started,
         args.native_dynamic_layouts,
         &layout_bands,
+        target.as_deref(),
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
@@ -811,7 +831,7 @@ fn compile_target(
         cache_target_dir,
         cache_enabled && cteval.is_none(),
     );
-    let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
+    let mut source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
@@ -946,6 +966,9 @@ fn compile_target(
         &slice_shape_ids,
         &compile_module_job,
     );
+    if let Some(report) = &mut source_need {
+        report.capture(&ctx, &codegen_modules, &compile_results);
+    }
     let artifacts::Artifacts {
         failed_modules,
         object_cache_paths_reused,
@@ -974,7 +997,7 @@ fn compile_target(
         #[cfg(feature = "target-wasi")]
         web_runtime,
         #[cfg(feature = "target-wasi")]
-        web_loop: web_runtime && (ctx.needs_ui || !program_is_synchronous),
+        web_loop: web_runtime && (ctx.needs_ui || ctx.web_ffi || !program_is_synchronous),
         native_class_receipt,
         build_cache_probe,
         build_cache_stats,

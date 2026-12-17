@@ -476,10 +476,10 @@ pub(crate) fn emit_proven_shape_recheck(
 /// shape site, not this check: #12483.) The exact ShapeId comparison rejects
 /// the Array-subclass numeric-proof sibling.
 ///
-/// ## What a matching ShapeId already proves (the checks this guard dropped)
+/// ## What a matching ShapeId already proves
 ///
 /// The generic read IC (`property_get/generic_dispatch.rs`, "No GC-header
-/// load, no descriptor-flag test") dropped the same header predicates on the
+/// load, no descriptor-flag test") omits the same header predicates on the
 /// same arguments; each is held by runtime tests in
 /// `perry-runtime/src/object/shape_rules_tests.rs` / `shape_rule3.rs`:
 ///
@@ -509,24 +509,22 @@ pub(crate) fn emit_proven_shape_recheck(
 ///   else: it returns the slot as a JS value, exactly what the generic IC
 ///   returns for the same ShapeId and slot.
 ///
-/// ## What it does NOT prove (the checks this guard keeps)
+/// ## What it does NOT prove
 ///
 /// * **The receiver range check** — nothing may be dereferenced before it.
 ///
-/// ## What it no longer consults (S6)
+/// ## What it does not consult (S6)
 ///
-/// The expectation used to be a poisonable twin of the class ShapeId,
-/// `@perry_class_guard_shape_*`, which `disable_class_field_inline_guard`
-/// overwrote with `u32::MAX` — a process switch saying "do not trust the
-/// shape". Its triggers were a prototype-level accessor on a declared field
-/// name, typed-feedback tracing and two environment knobs. None of them changes the answer
-/// this read gives: a class instance carries every declared field as an OWN
-/// data property from birth (the canonical keys array), and an own data
-/// property shadows any prototype accessor (scenario 3 of
+/// The expectation is the class ShapeId itself, with no poisonable twin and no process
+/// switch saying "do not trust the shape". A prototype-level accessor on a declared field
+/// name, typed-feedback tracing and two environment knobs do not change the answer this
+/// read gives: a class instance carries every declared field as an OWN
+/// data property from birth (the canonical keys array), and an own data property shadows
+/// any prototype accessor (scenario 3 of
 /// `tests/parity/language/class/test_gap_5654_class_field_inline_descriptor.ts`; the generic
-/// IC, which never had a switch, gives the same answer for the same ShapeId
-/// and slot). The other three are diagnostics that only decided whether the
-/// guard CALL observed the access.
+/// IC, which has no switch, gives the same answer for the same ShapeId
+/// and slot). The other three are diagnostics that only decide whether the
+/// guard CALL observes the access.
 /// * **raw-f64 sites: the class id.** A class whose layout has no pointer
 ///   slot mints its ShapeId from the key list alone
 ///   (`js_object_layout_for_keys`, `codegen/string_pool.rs`), so an object

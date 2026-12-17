@@ -30,7 +30,7 @@ def runtime_features() -> list[str]:
 def bundle_libc(archive: Path, target: str) -> None:
     """Add wasi-sdk's crt1-command.o and libc.a members to a wasip1 archive.
 
-    `perry compile --target wasip1` links with wasm-ld alone, taking the C
+    `perry compile --target wasi --wasi-preview 1` links with wasm-ld alone, taking the C
     start file and libc from the runtime archive, so users need no wasi-sdk.
     Cargo may hand back an archive this already extended; that is a no-op.
     """

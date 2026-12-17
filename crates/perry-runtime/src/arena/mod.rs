@@ -140,7 +140,7 @@ pub use inline::{
     sync_inline_arena_state, InlineArenaState,
 };
 
-// allocators.rs (formerly arena.rs `alloc.rs` group)
+// allocators.rs
 pub use allocators::{
     arena_alloc, arena_alloc_gc, arena_alloc_gc_longlived, arena_alloc_gc_old,
     arena_alloc_longlived, arena_alloc_old, js_arena_alloc,

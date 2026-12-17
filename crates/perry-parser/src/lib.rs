@@ -3,6 +3,8 @@
 //! This crate provides a high-level interface to parse TypeScript source code
 //! into an AST using the SWC parser, with integrated diagnostic support.
 
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use perry_diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, FileId, SourceCache, Span};
 use std::path::Path;
@@ -1687,9 +1689,8 @@ class C {
     #[test]
     fn normalize_swc_class_syntax_walks_char_boundaries() {
         // The tokenizer slices `&masked[start..i]`, so its cursor must never
-        // land inside a multi-byte codepoint. A raw non-ASCII char in code
-        // position (regex literal, identifier, operand) used to panic with
-        // "not a char boundary".
+        // land inside a multi-byte codepoint, including on a raw non-ASCII char in
+        // code position (regex literal, identifier, operand).
         for source in [
             "const re = /a\u{20AC}b/;\n",
             "const \u{e9}t\u{e9} = 1;\n",

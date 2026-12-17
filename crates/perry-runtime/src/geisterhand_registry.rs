@@ -114,14 +114,8 @@ unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
 }
 
-/// GC root scanner for Geisterhand callback storage. The widget registry and
-/// pending-action queue are Rust-owned containers, so moved closures and
-/// heap-valued callback args must be rewritten here after copied-minor GC.
-pub fn scan_geisterhand_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_geisterhand_roots_mut(&mut visitor);
-}
-
+/// The widget registry and the pending-action queue are Rust-owned containers,
+/// so moved closures and heap-valued callback arguments are rewritten here.
 pub fn scan_geisterhand_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     {
         let mut reg = crate::gc::lock_gc_root_registry(&REGISTRY);

@@ -41,6 +41,46 @@ pub(super) unsafe fn plain_data_key_count(value: f64) -> u32 {
     source_record(value).map_or(0, |(_, _, record)| record.logical_key_count())
 }
 
+/// The own key count of `value` when its shape proves every own key an
+/// enumerable string-keyed data property ([`source_record`]: the
+/// CopyDataProperties proof) and its key list in enumeration order (no
+/// array-index or runtime-internal key name); None for any other value. With
+/// [`plain_data_entry`], a runtime reader walks such an object's entries in
+/// key order without a by-name lookup per key.
+pub(crate) unsafe fn plain_data_len(value: f64) -> Option<u32> {
+    plain_data_record(value).map(|(_, record)| record.logical_key_count())
+}
+
+#[inline]
+unsafe fn plain_data_record(value: f64) -> Option<(*const ObjectHeader, shapes::ShapeRecordRef)> {
+    let (object, _, record) = source_record(value)?;
+    record.keys_in_enumeration_order().then_some((object, record))
+}
+
+/// Entry `position` (key bits, value bits) of a value [`plain_data_len`]
+/// admits, in key order; None when `value` no longer proves plain data or
+/// has fewer keys. The proof is taken again on every call, so a caller holds
+/// no object across its own allocations.
+pub(crate) unsafe fn plain_data_entry(value: f64, position: u32) -> Option<(u64, u64)> {
+    let (object, record) = plain_data_record(value)?;
+    if position >= record.logical_key_count() {
+        return None;
+    }
+    let keys = record.keys() as usize as *const ArrayHeader;
+    let (slots, len) = crate::object::keys_array_dense_slots(keys);
+    if position as usize >= len {
+        return None;
+    }
+    let key = (*slots.add(position as usize)).to_bits();
+    let slot = key_attrs::key_storage_slot(keys, position) as usize;
+    let bits = if slot < record.live_inline_slot_count() as usize {
+        *fields(object).add(slot)
+    } else {
+        js_object_get_field(object, slot as u32).bits()
+    };
+    Some((key, bits))
+}
+
 /// Whether `value` is an ordinary-band object whose shape proves it owns no
 /// symbol-keyed property.
 pub(super) unsafe fn proves_no_symbols(value: f64) -> bool {
@@ -665,6 +705,7 @@ fn allocate_fields(count: u32, tail: u32) -> *mut ObjectHeader {
 #[inline]
 unsafe fn finish_header(object: *mut ObjectHeader, shape: LayoutWord) -> *mut ObjectHeader {
     (*object).class_id = 0;
+    super::layout_desc::debug_assert_word_admits(object, 0, shape);
     (*object).parent_class_id = shape.0;
     shapes::log_stamped_shape_keys(shape.0);
     // GC_STORE_AUDIT(INIT): unpublished fresh object has no metadata.

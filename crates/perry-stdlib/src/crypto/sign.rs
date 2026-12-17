@@ -513,8 +513,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
 ) -> *mut ObjectHeader {
     use p256::pkcs8::{EncodePrivateKey, EncodePublicKey};
 
-    // `namedCurve: 'secp384r1' | 'secp521r1'` used to be ignored and produced
-    // a P-256 pair. JWK encodings of those curves are still P-256-only.
+    // JWK encodings of `secp384r1` / `secp521r1` are still P-256-only.
     let options = options_bits.to_bits();
     let wants_jwk = keygen_encoding_wants_jwk(options, b"publicKeyEncoding")
         || keygen_encoding_wants_jwk(options, b"privateKeyEncoding");

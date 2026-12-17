@@ -1,4 +1,4 @@
-//! LLVM's wasm linker (lld) built into this binary, so a `--target wasip1`
+//! LLVM's wasm linker (lld) built into this binary, so a `--target wasi --wasi-preview 1`
 //! link needs no external `wasm-ld`. `build/embedded_wasm_ld.rs` links it
 //! when the `target-wasi` feature is on and static lld libraries are found.
 //!

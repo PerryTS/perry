@@ -3,17 +3,17 @@
 //! insert — the same as a plain `{}` — while STILL honoring an inherited
 //! setter that intercepts the write.
 //!
-//! Two layered O(n²) bugs previously made the class-instance wide build scale
-//! quadratically (a 20k build took tens of seconds vs ~25ms for a plain
+//! Two layered O(n²) hazards would make the class-instance wide build scale
+//! quadratically (a 20k build would take tens of seconds vs ~25ms for a plain
 //! object):
-//!   * The dynamic-write sidecar key index was registered under the keys-array
-//!     pointer instead of the (stable) object pointer on the inline-slot append
-//!     path, so the obj-keyed lookup never hit and rebuilt the full index every
+//!   * The dynamic-write sidecar key index must be registered under the (stable)
+//!     object pointer, not the keys-array pointer, on the inline-slot append path,
+//!     or the obj-keyed lookup never hits and rebuilds the full index every
 //!     insert.
-//!   * `Object.getPrototypeOf` on a declared-class instance resolved its
+//!   * `Object.getPrototypeOf` on a declared-class instance must not resolve its
 //!     `[[Prototype]]` via a `constructor`-field probe, which does a LINEAR scan
-//!     over the instance's own keys before missing — re-run on every set by the
-//!     `[[Set]]` interception check, the scan grew by one each iteration.
+//!     over the instance's own keys before missing: the `[[Set]]` interception
+//!     check re-runs it on every set, so the scan grows by one each iteration.
 //!
 //! This test asserts BOTH: the wide build completes (and reads back), and an
 //! inherited `set` accessor still intercepts (no own data property created).

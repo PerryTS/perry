@@ -1,6 +1,7 @@
 //! Stubs for symbols no linked object or archive defines (unresolved imports).
 
 use super::super::*;
+use object::{Object, ObjectSymbol};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn generate(
@@ -14,7 +15,16 @@ pub(super) fn generate(
     stdlib_lib_resolved: &Option<PathBuf>,
     target: &Option<String>,
     wasm_host_lib_resolved: &Option<PathBuf>,
-) -> Result<()> {
+) -> Result<std::collections::BTreeSet<String>> {
+    // The functions a native glibc link may bind lazily (`link::lazy_imports`):
+    // shared-library functions the inputs reference strongly, never weakly,
+    // and do not define. This scan reads every input symbol anyway.
+    let lazy_scan = crate::commands::compile::link::lazy_imports::applies(target.as_deref());
+    let lazy_function = |name: &str| {
+        lazy_scan && crate::commands::compile::link::lazy_imports::is_host_function(name)
+    };
+    let mut lazy_strong: std::collections::BTreeSet<String> = Default::default();
+    let mut lazy_excluded: std::collections::HashSet<String> = Default::default();
     {
         use std::collections::{BTreeSet, HashSet};
         let mut undefined_syms: HashSet<String> = HashSet::new();
@@ -105,81 +115,115 @@ pub(super) fn generate(
         } else {
             "nm".to_string()
         };
-        // Scan object files in parallel for symbol resolution
-        let scan_results: Vec<(HashSet<String>, HashSet<String>, HashSet<String>)> = all_scan_paths
-            .par_iter()
-            .enumerate()
-            .map(|(index, scan_path)| {
-                let mut local_undef = HashSet::new();
-                let mut local_def = HashSet::new();
-                let mut local_ext = HashSet::new();
-                if let Ok(output) = std::process::Command::new(&nm_cmd)
-                    .arg("-g")
-                    .arg(scan_path)
-                    .output()
-                {
-                    for line in String::from_utf8_lossy(&output.stdout).lines() {
-                        let parts: Vec<&str> = line.split_whitespace().collect();
-                        if parts.len() >= 2 {
-                            let (st, sn) = if parts.len() == 3 {
-                                (parts[1], parts[2])
-                            } else {
-                                (parts[0], parts[1])
-                            };
-                            let cn = if is_macho {
-                                sn.strip_prefix('_').unwrap_or(sn)
-                            } else {
-                                sn
-                            };
-                            if st == "U" {
-                                // Wrapper-private references do not need the
-                                // app's generated missing-symbol stubs.
-                                if (ext_scan_start..ext_scan_end).contains(&index) {
-                                    continue;
-                                }
-                                if index < obj_paths.len()
-                                    && perry_codegen::ext_registry::well_known_owner_for_symbol(cn)
-                                        .is_some()
-                                {
-                                    local_ext.insert(cn.to_string());
-                                }
-                                if cn.starts_with("__export_") || cn.starts_with("__wrapper_") {
-                                    local_undef.insert(cn.to_string());
-                                } else if !will_link_stdlib
-                                    && (cn == "js_call_function"
-                                        || cn == "js_load_module"
-                                        || cn == "js_new_from_handle"
-                                        || cn == "js_new_instance"
-                                        || cn == "js_create_callback"
-                                        || cn == "js_runtime_init"
-                                        || cn == "js_set_property"
-                                        || cn == "js_get_export"
-                                        || cn == "js_await_js_promise")
-                                {
-                                    local_undef.insert(cn.to_string());
-                                } else if is_windows
-                                    && (cn.starts_with("perry_ui_")
-                                        || cn.starts_with("perry_system_")
-                                        || cn.starts_with("perry_plugin_")
-                                        || cn.starts_with("perry_get_"))
-                                {
-                                    local_undef.insert(cn.to_string());
-                                }
-                            } else if matches!(st, "T" | "t" | "D" | "d" | "S" | "s" | "B" | "b") {
-                                local_def.insert(cn.to_string());
-                            }
-                        }
+        let stubbed = |name: &str| {
+            name.starts_with("__export_")
+                || name.starts_with("__wrapper_")
+                || (!will_link_stdlib
+                    && matches!(
+                        name,
+                        "js_call_function"
+                            | "js_load_module"
+                            | "js_new_from_handle"
+                            | "js_new_instance"
+                            | "js_create_callback"
+                            | "js_runtime_init"
+                            | "js_set_property"
+                            | "js_get_export"
+                            | "js_await_js_promise"
+                    ))
+                || (is_windows
+                    && (name.starts_with("perry_ui_")
+                        || name.starts_with("perry_system_")
+                        || name.starts_with("perry_plugin_")
+                        || name.starts_with("perry_get_")))
+        };
+        // Each file's symbols for the stubs as `(name, defined)`, and the
+        // shared-library functions it references strongly / references weakly
+        // or defines (`lazy`).
+        let scan = |path: &Path, visit: &mut dyn FnMut(&str, bool), lazy: &mut LazyRefs| {
+            global_symbols_and_weak(path, &nm_cmd, &mut |name, defined, weak| {
+                let name = if is_macho {
+                    name.strip_prefix('_').unwrap_or(name)
+                } else {
+                    name
+                };
+                if lazy_function(name) {
+                    if weak || defined {
+                        lazy.excluded.push(name.to_string());
+                    } else {
+                        lazy.strong.push(name.to_string());
                     }
                 }
-                (local_undef, local_def, local_ext)
+                if !weak {
+                    visit(name, defined)
+                }
+            })
+        };
+        let (objects, archives) = all_scan_paths.split_at(obj_paths.len());
+        let object_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = objects
+            .par_iter()
+            .map(|path| {
+                let (mut undefined, mut defined) = (Vec::new(), Vec::new());
+                let mut lazy = LazyRefs::default();
+                scan(
+                    path,
+                    &mut |name, is_defined| {
+                        if is_defined {
+                            defined.push(name.to_string());
+                        } else {
+                            undefined.push(name.to_string());
+                        }
+                    },
+                    &mut lazy,
+                );
+                (undefined, defined, lazy)
             })
             .collect();
-
-        // Merge parallel scan results
-        for (local_undef, local_def, local_ext) in scan_results {
-            undefined_syms.extend(local_undef);
-            defined_syms.extend(local_def);
-            emitted_ext_syms.extend(local_ext);
+        for (undefined, defined, lazy) in object_symbols {
+            lazy_strong.extend(lazy.strong);
+            lazy_excluded.extend(lazy.excluded);
+            for name in undefined {
+                if perry_codegen::ext_registry::well_known_owner_for_symbol(&name).is_some() {
+                    emitted_ext_syms.insert(name.clone());
+                }
+                if stubbed(&name) {
+                    undefined_syms.insert(name);
+                }
+            }
+            defined_syms.extend(defined);
+        }
+        // The archives define about 100,000 symbols and only a name something
+        // references can matter, so the rest are never stored.
+        let archive_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = archives
+            .par_iter()
+            .enumerate()
+            .map(|(index, path)| {
+                // Wrapper-private references do not need the app's generated
+                // missing-symbol stubs.
+                let is_ext = (ext_scan_start..ext_scan_end).contains(&(index + objects.len()));
+                let (mut undefined, mut defined) = (Vec::new(), Vec::new());
+                let mut lazy = LazyRefs::default();
+                scan(
+                    path,
+                    &mut |name, is_defined| {
+                        if is_defined {
+                            if stubbed(name) || emitted_ext_syms.contains(name) {
+                                defined.push(name.to_string());
+                            }
+                        } else if !is_ext && stubbed(name) {
+                            undefined.push(name.to_string());
+                        }
+                    },
+                    &mut lazy,
+                );
+                (undefined, defined, lazy)
+            })
+            .collect();
+        for (undefined, defined, lazy) in archive_symbols {
+            undefined_syms.extend(undefined);
+            defined_syms.extend(defined);
+            lazy_strong.extend(lazy.strong);
+            lazy_excluded.extend(lazy.excluded);
         }
         let missing_ext = optimized_libs::missing_ext_archive_diagnostics(
             &emitted_ext_syms,
@@ -218,5 +262,160 @@ pub(super) fn generate(
             obj_fingerprints.push(None);
         }
     }
-    Ok(())
+    lazy_strong.retain(|name| !lazy_excluded.contains(name));
+    Ok(lazy_strong)
+}
+
+/// One scanned file's shared-library functions (`generate`'s lazy scan): the
+/// ones it references strongly, and the ones it references weakly or defines.
+#[derive(Default)]
+struct LazyRefs {
+    strong: Vec<String>,
+    excluded: Vec<String>,
+}
+
+/// Visit every global symbol of an object or archive as `(name, defined)`,
+/// with the name as the object format spells it. A file with a member the
+/// native reader does not parse (LLVM bitcode, a COFF import member) goes to
+/// `nm` whole, which reports nothing for a file it cannot read either.
+#[cfg(test)]
+fn global_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
+    global_symbols_and_weak(path, nm, &mut |name, defined, weak| {
+        if !weak {
+            visit(name, defined)
+        }
+    })
+}
+
+/// [`global_symbols`] with the ELF and COFF weak symbols too, as
+/// `(name, defined, weak)`.
+fn global_symbols_and_weak(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool, bool)) {
+    let Ok(data) = fs::read(path) else { return };
+    match parse_members(&data) {
+        Some(members) => {
+            for member in &members {
+                // ELF and COFF weak symbols resolve nothing: a weak reference may stay
+                // undefined, and a weak definition is the no-op an extension
+                // archive replaces, so its absence must still be reported.
+                let macho = member.format() == object::BinaryFormat::MachO;
+                for symbol in member.symbols().filter(|s| s.is_global()) {
+                    match symbol.name() {
+                        Ok(name) if !name.is_empty() => visit(
+                            name,
+                            !symbol.is_undefined(),
+                            !macho && symbol.is_weak(),
+                        ),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        None => nm_symbols(path, nm, &mut |name, defined| visit(name, defined, false)),
+    }
+}
+
+fn parse_members(data: &[u8]) -> Option<Vec<object::File<'_>>> {
+    let Ok(archive) = object::read::archive::ArchiveFile::parse(data) else {
+        return Some(vec![object::File::parse(data).ok()?]);
+    };
+    archive
+        .members()
+        .map(|member| object::File::parse(member.ok()?.data(data).ok()?).ok())
+        .collect()
+}
+
+fn nm_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
+    let Ok(output) = std::process::Command::new(nm).arg("-g").arg(path).output() else {
+        return;
+    };
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        match parts[..] {
+            [_, kind, name] | [kind, name] if kind == "U" => visit(name, false),
+            [_, kind, name] | [kind, name]
+                if matches!(kind, "T" | "t" | "D" | "d" | "S" | "s" | "B" | "b") =>
+            {
+                visit(name, true)
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::process::Command;
+
+    type Symbols = BTreeSet<(String, bool)>;
+
+    fn collect(read: impl FnOnce(&mut dyn FnMut(&str, bool))) -> Symbols {
+        let mut symbols = Symbols::new();
+        read(&mut |name, defined| {
+            symbols.insert((name.trim_start_matches('_').to_string(), defined));
+        });
+        symbols
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_archive_reads_as_nm_lists_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let run = |tool: &str, args: &[PathBuf]| {
+            let status = Command::new(tool).args(args).status().unwrap();
+            assert!(status.success(), "{tool} {args:?}");
+        };
+        let sources = [
+            (
+                "one",
+                "extern int export_a; int wrapper_b(void);\n\
+                 static int hidden(void) { return export_a; }\n\
+                 int user(void) { return hidden() + wrapper_b(); }\n",
+            ),
+            (
+                "two",
+                "int export_a = 3; int zeroed[4]; int other(void) { return 1; }\n\
+                 __attribute__((weak)) int soft(void) { return 0; }\n",
+            ),
+        ];
+        let mut members = vec![path("lib.a")];
+        for (name, source) in sources {
+            let (c, o) = (path(&format!("{name}.c")), path(&format!("{name}.o")));
+            fs::write(&c, source).unwrap();
+            run(
+                "cc",
+                &["-c".into(), "-fno-common".into(), c, "-o".into(), o.clone()],
+            );
+            members.push(o);
+        }
+        members.insert(0, "crs".into());
+        run("ar", &members);
+
+        for file in ["lib.a", "one.o"] {
+            let data = fs::read(path(file)).unwrap();
+            assert!(parse_members(&data).is_some(), "{file} is read natively");
+            let native = collect(|visit| global_symbols(&path(file), "nm", visit));
+            let nm = collect(|visit| nm_symbols(&path(file), "nm", visit));
+            assert_eq!(native, nm, "{file}");
+            let has = |name: &str, defined| native.contains(&(name.to_string(), defined));
+            assert!(has("user", true) && has("export_a", false) && has("wrapper_b", false));
+            assert!(!has("hidden", true), "a local symbol resolves nothing");
+            let weak_counts = cfg!(target_vendor = "apple") && file == "lib.a";
+            assert_eq!(has("soft", true), weak_counts);
+            assert_eq!(has("export_a", true), file == "lib.a");
+        }
+    }
+
+    /// One unreadable member must not hide the definitions of the others.
+    #[test]
+    fn a_file_with_an_unparsed_member_is_left_to_nm() {
+        let mut archive = b"!<arch>\n".to_vec();
+        let bitcode = b"BC\xC0\xDE\x35\x14\x00\x00";
+        archive.extend(format!("{:<48}{:<10}`\n", "lto.o/", bitcode.len()).bytes());
+        archive.extend(bitcode);
+        assert!(parse_members(&archive).is_none());
+        assert!(parse_members(bitcode).is_none());
+    }
 }

@@ -478,24 +478,11 @@ struct JsonSummary<'a> {
 }
 
 fn rule_buckets(entries: &[Entry]) -> Vec<JsonRuleBucket<'_>> {
-    // #7234: the key carries the TIER.
-    //
-    // This used to be keyed on `(analysis, rule)` and `debug_assert`ed that a
-    // rule never carries two tiers, on the reasoning that "rule-to-tier is 1:1
-    // because both come from one `ShapeDenial` constant". That reads the
-    // relation backwards: MANY constants share one rule NAME, and they do not
-    // agree on tier. `rule 2 (containment)` alone spans both — `ESC_REASSIGNED`
-    // and `ESC_CLOSURE_CAPTURE` are `Fixable`, while `ESC_CALL_ARGUMENT`,
-    // `ESC_RETURN` and `ESC_ELEMENT` are `CompilerLimitation`, each with its
-    // own `#7034` issue reference. So the invariant was false by construction,
-    // and any module denying through both halves of rule 2 — ordinary
-    // dependency JS — aborted the compiler in a debug-assertions build.
-    //
-    // The assertion's CONCERN was right: a scheduler-facing bucket must not
-    // mean two things at once. Keying on the tier resolves that instead of
-    // asserting it away — a rule spanning two tiers now reports two buckets,
-    // each meaning exactly one thing, and no count is silently merged into a
-    // tier it does not belong to.
+    // #7234: the key carries the TIER. MANY constants share one rule NAME and they do not
+    // agree on tier: `rule 2 (containment)` spans `Fixable` (`ESC_REASSIGNED`,
+    // `ESC_CLOSURE_CAPTURE`) and `CompilerLimitation` (`ESC_CALL_ARGUMENT`, `ESC_RETURN`,
+    // `ESC_ELEMENT`). A scheduler-facing bucket must mean one thing, so a rule spanning two
+    // tiers reports two buckets and no count is merged into a tier it does not belong to.
     let mut out: BTreeMap<(&str, &str, Option<Tier>), usize> = BTreeMap::new();
     for e in entries.iter().filter(|e| e.outcome == Outcome::Denied) {
         let rule = e.rule.as_deref().unwrap_or("<unnamed>");
@@ -1133,20 +1120,11 @@ mod r0_bucket_tests {
     }
 
     /// #7234: a rule that carries two tiers is REPORTED, not asserted away.
-    ///
-    /// This test used to be `#[should_panic(expected = "carries two tiers")]`
-    /// and `#[cfg(debug_assertions)]`, pinning an invariant the shipped denial
-    /// table does not satisfy — so it passed while the compiler aborted on
-    /// ordinary dependency JS. It now runs in every profile, because the
-    /// behaviour it pins no longer depends on whether assertions are compiled
-    /// in.
     #[test]
     fn one_rule_carrying_two_tiers_reports_two_buckets() {
-        // #7234: this used to assert a PANIC. `rule 2 (containment)` carries
-        // both tiers in the shipped denial table, so the panic fired on real
-        // dependency JS in any debug-assertions build. Two tiers is a fact
-        // about the table, not a defect; reporting them as one bucket would
-        // be. Each tier gets its own bucket, and the counts stay separate.
+        // `rule 2 (containment)` carries both tiers in the shipped denial table. Two tiers is a
+        // fact about the table, not a defect: each tier gets its own bucket and the counts stay
+        // separate.
         let a = alloc_site("return", RULE1, Tier::CompilerLimitation, 0);
         let b = alloc_site("return", RULE1, Tier::Fixable, 1);
         let json: serde_json::Value = serde_json::from_str(&render_json_with(&[a, b], 0)).unwrap();

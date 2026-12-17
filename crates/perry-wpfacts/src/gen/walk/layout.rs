@@ -601,7 +601,7 @@ impl<'a> Gen<'a> {
     /// the birth is the same with the call taken as a leak
     /// (`CtorPhase::same_birth`): then a subclass whose prototype holds
     /// another `m` only leaks at the call (`m_override_leaks`). Otherwise
-    /// the phase takes the call as a leak, as before. `only`: settle this
+    /// the phase takes the call as a leak. `only`: settle this
     /// class (with its parent chain's present keys, rule C) instead of all.
     /// CLOSED-WORLD PREMISE (owner 2026-11-14): every class is in the program.
     pub(super) fn settle_rule_m(

@@ -1,0 +1,1 @@
+wpfacts: a typed array whose buffer was read (`.buffer`, `.byteOffset`, a view over a shared buffer) still reads `length` from the %TypedArray%.prototype getter (rule C1); only another reflective operation on the view gives it an own `length`.

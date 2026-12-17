@@ -674,8 +674,7 @@ mod zeroed_table_tests {
 
     /// #11507: the three tables are zero-allocated rather than filled. Every
     /// slot of a thread's fresh tables must read as a miss -- in particular
-    /// the direct index, whose miss used to be `u16::MAX` and so needed the
-    /// +1 bias before a zeroed slot stopped naming table index 0.
+    /// the direct index, where a zeroed slot must not name table index 0 (the +1 bias).
     #[test]
     fn fresh_thread_array_tail_tables_read_empty_everywhere() {
         std::thread::spawn(|| {

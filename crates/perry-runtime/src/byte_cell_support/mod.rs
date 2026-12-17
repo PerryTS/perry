@@ -630,9 +630,8 @@ pub(crate) fn jsvalue_to_f64(v: f64) -> f64 {
     // POINTER_TAG object (Symbols already threw above; BigInt handled above):
     // a non-bigint view performs `ToNumber(value)`, which for an object runs
     // `ToPrimitive(value, "number")` (its `Symbol.toPrimitive` / `valueOf` /
-    // `toString`). Previously this fell through to `NaN`, so
-    // `new Int32Array([{ valueOf() { return 5 } }])` stored 0 and
-    // `TypedArray.from`'s ToNumber side effects never fired. Delegate to the
+    // `toString`), so `new Int32Array([{ valueOf() { return 5 } }])` stores 5 and
+    // `TypedArray.from`'s ToNumber side effects fire. Delegate to the
     // shared ToNumber so the user coercion hook runs.
     if top16 == 0x7FFD {
         return crate::builtins::js_number_coerce(v);
@@ -692,8 +691,8 @@ pub(crate) fn to_uint8_clamp(value: f64) -> u8 {
 /// Extract the low 64 bits to write into a `BigInt64`/`BigUint64` slot. The
 /// element-set path hands us an already-`ToBigInt`-coerced, NaN-boxed BigInt
 /// (so reads round-trip the raw bits); internal `load_at`→`store_at` copies do
-/// the same. A bare finite Number falls back to a truncating `as i64` cast so
-/// any legacy numeric caller keeps its old behavior rather than reading garbage.
+/// the same. The value must not be a bare Number: a positive one would truncate through
+/// `as i64`, but a negative one has tag-range top bits and would be read as a pointer.
 pub(crate) fn bigint_slot_bits(value: f64) -> u64 {
     let bits = value.to_bits();
     if (bits >> 48) >= 0x7FF8 {

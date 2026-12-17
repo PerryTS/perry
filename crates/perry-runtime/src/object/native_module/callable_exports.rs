@@ -653,18 +653,15 @@ const BUFFER_STATIC_METHODS: &[&str] = &[
 /// property-by-property against `Object.getOwnPropertyNames(Buffer.prototype)`
 /// on Node 26.5.1 (96 names there; 93 real callable methods here, plus
 /// `constructor` and the `offset`/`parent` accessors installed separately
-/// below = 96). Perry used to install ELEVEN, which quietly broke any code
-/// that walks the prototype: mysql2 sizes every outgoing packet by no-op'ing
-/// the write methods of a zero-length Buffer
+/// below = 96). The full list matters to code that walks the prototype: mysql2 sizes
+/// every outgoing packet by no-op'ing the write methods of a zero-length Buffer
 /// (`for (const k in Buffer.prototype) if (typeof mock[k] === "function") mock[k] = noop`),
-/// so `writeUInt32LE` — absent from the stub list — stayed live, wrote into the
-/// empty measuring buffer, and killed the MySQL handshake with
-/// RangeError [ERR_OUT_OF_RANGE].
+/// so a write method missing from the list (`writeUInt32LE`) stays live, writes into the
+/// empty measuring buffer, and kills the MySQL handshake with RangeError [ERR_OUT_OF_RANGE].
 ///
 /// #10426: this list is DELIBERATELY NOT the same as
-/// `buffer_dispatch::is_buffer_method_name` (a comment here used to say it
-/// was "generated from" that table "so the two can't drift" — that coupling
-/// was the bug). `is_buffer_method_name` answers a different question — "does
+/// `buffer_dispatch::is_buffer_method_name`, and must not be generated from it.
+/// `is_buffer_method_name` answers a different question — "does
 /// a property read on a Buffer *instance* need to synthesize a bound-method
 /// closure" — and is deliberately broad: it also recognizes names Buffer
 /// instances answer only by INHERITANCE (`Uint8Array.prototype.at`/`set`/
@@ -674,10 +671,9 @@ const BUFFER_STATIC_METHODS: &[&str] = &[
 /// (`hasOwnProperty`/`isPrototypeOf`/`propertyIsEnumerable`/`valueOf`) so
 /// duck-type probes on an INSTANCE keep working (see that table's own
 /// comments). None of those belong on `Buffer.prototype` itself as OWN
-/// properties — Node inherits them further up the chain — so installing this
-/// list from that one copied 36 names Node never puts here (plus two bare
-/// string literals, `"function"` and `"undefined"`, that had drifted in from
-/// nearby prose/JS-idiom comments and were never real method names at all).
+/// properties — Node inherits them further up the chain, or in the DataView case has them
+/// only on `DataView.prototype` — so installing this list from
+/// that one would add 36 names Node never puts here.
 ///
 /// Each name carries the `length` Node reports for it: the members share one
 /// native body, whose arity cannot supply it.

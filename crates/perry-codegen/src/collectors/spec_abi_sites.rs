@@ -184,20 +184,9 @@ pub(crate) fn rebound_locals(stmts: &[Stmt]) -> HashSet<u32> {
     ids
 }
 
-/// Parameters whose slot holds the value they entered with for the whole
-/// invocation ([`rebound_locals`] names none of them).
-pub(crate) fn unrebound_params(params: &[Param], body: &[Stmt]) -> HashSet<u32> {
-    let rebound = rebound_locals(body);
-    params
-        .iter()
-        .map(|param| param.id)
-        .filter(|id| !rebound.contains(id))
-        .collect()
-}
-
 /// The bindings a `charCodeAt` cursor may follow
 /// (`lower_string_method::char_code_at::utf16_cursor`): the parameters the
-/// body never rebinds ([`unrebound_params`]), and the locals one `Stmt::Let`
+/// body never rebinds, and the locals one `Stmt::Let`
 /// binds and nothing else writes that the body reads as a `charCodeAt`
 /// receiver (a `const s = ...`, an inlined parameter's copy). Such a local
 /// names one string from its `Let` until that `Let` runs again, which

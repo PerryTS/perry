@@ -182,12 +182,12 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     }
     module.declare_function("llvm.memset.p0.i64", VOID, &[PTR, I8, I64, I1]);
     module.declare_function("llvm.memmove.p0.p0.i64", VOID, &[PTR, PTR, I64, I1]);
-    // Keep js_math_pow for now — Math.pow has overflow / NaN
+    // js_math_pow stays: Math.pow has overflow / NaN
     // semantics that the libm pow doesn't quite match.
 
     // JSON.stringify (Phase B.15). The 2-arg form is JsonStringifyFull
-    // in the HIR (value, type_hint, indent — actually 3 args; we use the
-    // simple 2-arg js_json_stringify for now).
+    // in the HIR (value, type_hint, indent: three args); this is the simple 2-arg
+    // `js_json_stringify`.
     module.declare_function("js_json_stringify", I64, &[DOUBLE, I32]);
 
     // Map (Phase B.15). The runtime stores keys/values as NaN-boxed doubles.
@@ -383,7 +383,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_for_in_loop_fact", I64, &[DOUBLE, I64]);
     module.declare_function("js_for_in_key_live", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     module.declare_function("js_is_finite", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_is_undefined_or_bare_nan", I32, &[DOUBLE]);
     module.declare_function("js_math_min_array", DOUBLE, &[I64]);
     module.declare_function("js_math_max_array", DOUBLE, &[I64]);
     module.declare_function("js_math_min_n", DOUBLE, &[PTR, I32]);

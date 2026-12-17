@@ -400,8 +400,8 @@ fn proxy_array_mutator_call_forms_route_through_traps() {
 
 /// #6908 §2: a prototype mutator thunk invoked as a plain value has no
 /// receiver (`IMPLICIT_THIS` is undefined) — spec step 1 `ToObject(this)`
-/// throws TypeError. Previously this silently no-opped, the worst outcome:
-/// callers observed neither the mutation nor an error. Also pins that a
+/// throws TypeError. A silent no-op would be the worst outcome:
+/// callers would observe neither the mutation nor an error. Also pins that a
 /// PRIOR method call's receiver does not leak into the bare call.
 #[test]
 fn receiverless_prototype_mutator_thunk_throws_type_error() {

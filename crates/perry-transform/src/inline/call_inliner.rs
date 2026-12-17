@@ -1302,7 +1302,7 @@ pub fn inline_calls_in_expr(
         }
         // Issue #169: a Call nested inside a Uint8Array index/set/length
         // (e.g. `buf[clamp(i)]`) wouldn't be inlined without these arms.
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             let mut earlier = EarlierOperands::default();
             hoisted.extend(ordered!(array, &mut earlier));
             hoisted.extend(ordered!(index, &mut earlier));
@@ -1311,6 +1311,7 @@ pub fn inline_calls_in_expr(
             array,
             index,
             value,
+            ..
         } => {
             let mut earlier = EarlierOperands::default();
             hoisted.extend(ordered!(array, &mut earlier));
@@ -1570,13 +1571,17 @@ fn inline_arg_needs_value_boundary(param: &Param, arg: &Expr) -> bool {
     if !matches!(arg, Expr::LocalGet(_)) || param.ty.is_primitive() {
         return false;
     }
-    // Typed arrays have reference semantics and cannot resolve to a PerryPod
-    // alias. Keeping a redundant parameter local for them hides their element
-    // reads from the canonical-i32 collector (the int-valued-TA liveness
-    // fixture loses two proven locals), with no value boundary to preserve.
+    // Typed arrays and DataViews have reference semantics and cannot resolve
+    // to a PerryPod alias. Keeping a redundant parameter local for them hides
+    // their element reads from the canonical-i32 collector (the int-valued-TA
+    // liveness fixture loses two proven locals), and a DataView's accesses
+    // from the entry proof of the caller's parameter (R-RECV-ONCE: an inlined
+    // `view.getUint32` / `view.byteLength` re-resolved the cell per access),
+    // with no value boundary to preserve.
     !matches!(
         &param.ty,
-        Type::Named(name) if perry_hir::typed_array_kind_for_name(name).is_some()
+        Type::Named(name)
+            if name == "DataView" || perry_hir::typed_array_kind_for_name(name).is_some()
     )
 }
 

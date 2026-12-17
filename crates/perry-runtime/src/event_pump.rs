@@ -377,7 +377,7 @@ pub(crate) fn settle_loop_once() {
 }
 
 /// One non-blocking turn of this agent's loop plus dispatch, for a host that
-/// owns the run loop itself (perry/ui on macOS and iOS: `NSApp` / `UIApplication`
+/// owns the run loop itself (perry/ui on the Apple systems: `NSApp` / `UIApplication`
 /// never return to the generated event loop, so `js_wait_for_event` — the only
 /// other place the loop is turned — never runs). Without this, fetch, node:net
 /// and node:http submit their work and no completion is ever collected: the
@@ -451,13 +451,10 @@ static PUMP: Pump = Pump {
 /// Lock-free fast-path flag for `js_notify_main_thread`.
 ///
 /// The hot path is a single-threaded async benchmark with millions of
-/// promise resolutions per second — every one of which used to take
-/// the `PUMP.flag` mutex (a syscall on contention, an atomic CAS even
-/// uncontended). Profile of `benchmarks/app-patterns/kernels/promise_all_chains.ts`
-/// showed ~5% of total runtime in `<std::sync::Mutex as MutexGuard>::new` /
-/// `parking_lot_core::deadlock::*`.
+/// promise resolutions per second, each of which must avoid the `PUMP.flag` mutex (a
+/// syscall on contention, an atomic CAS even uncontended).
 ///
-/// New protocol:
+/// Protocol:
 ///   - `WAITER_COUNT` is incremented by the consumer just before entering
 ///     `cvar.wait_timeout` and decremented immediately after.
 ///   - `js_notify_main_thread` does a relaxed-load of `WAITER_COUNT`. If
@@ -798,12 +795,11 @@ pub extern "C" fn perry_next_wake_ms() -> f64 {
     best
 }
 
-/// Host-driven event loop (watchOS SwiftUI tree shell). When set, the
+/// Host-driven event loop (the watchOS and visionOS SwiftUI shells). When set, the
 /// generated entry's event-drain loop exits after its initial microtask
-/// flush instead of parking: the host shell (PerryWatchApp.swift) owns the
-/// run loop and calls js_callback_timer_tick / js_interval_timer_tick each
-/// frame, and `perry_main_init` must return so SwiftUI can render the tree.
-/// Set by perry-ui-watchos `app_run()` — i.e. only when the user program
+/// flush instead of parking: the host shell owns the run loop and ticks the
+/// timers, and `perry_main_init` must return so SwiftUI can render the app.
+/// Set by the backend's `app_run()` — i.e. only when the user program
 /// actually built a perry/ui App on a Swift-shell platform.
 static EVENT_LOOP_HOST_DRIVEN: AtomicBool = AtomicBool::new(false);
 
@@ -927,14 +923,12 @@ pub extern "C" fn js_wait_for_event() {
 
 /// The "a deadline is due now" return shared by the legacy and precise parks.
 ///
-/// #1114: kept under turnloop P0. With exact `Instant` deadlines this branch no
-/// longer fires for a deadline that is merely sub-millisecond away, which was
-/// the common spin. It still fires, legitimately and transiently, when a
+/// #1114: with exact `Instant` deadlines this branch does not fire for a deadline that is
+/// merely sub-millisecond away. It still fires, legitimately and transiently, when a
 /// timer is due. A *sustained* run of it needs a deadline source that reports a
 /// due deadline its pump never consumes (the original #1114 wedge: a deadline
-/// pinned in the past). turnloop P3 closed the structural hole this named: the
-/// deadline and the expiry are now the same heap root, and the timers phase
-/// pops exactly the entries that root names. The throttle stays as the safety
+/// pinned in the past). The deadline and the expiry are the same heap root, and the
+/// timers phase pops exactly the entries that root names. The throttle stays as the safety
 /// net for the remaining sources (the stdlib provider, a host-registered
 /// driver), not as a latency
 /// mechanism.

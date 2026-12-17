@@ -137,23 +137,15 @@ fn class_chain_has_private_instance_elements(
 }
 
 /// For scalar-replaced `new` locals, collect the fields that are accessed
-/// through the local after construction — reads, read-modify-write updates, and
-/// (since #9460) WRITES.
+/// through the local after construction — reads, read-modify-write updates, and WRITES.
 ///
 /// The set decides which fields get a stack alloca in `stmt/let_stmt.rs`'s
 /// scalar-replacement arm, for the synthetic `__AnonShape_*` classes that object
 /// literals lower to.
 ///
-/// It used to track reads only, on the argument that a store to a field nothing
-/// ever reads is unobservable and its slot can be elided. That is true of the
-/// STORE and false of the SLOT. `let_stmt.rs` registers `ctx.locals[id]` as an
-/// uninitialized DUMMY alloca for a scalar-replaced binding — the binding has
-/// stopped being an object — so a store lowering that looks up the field slot
-/// and finds none does not stop: it falls through to the class-field /
-/// `Ptr<Shape>` lanes, which load that dummy as an `ObjectHeader*` and store
-/// through `null + <header size>`. `const o: any = {x:1}; o.x = 7;` with no
-/// later read of `o.x` segfaulted (#9460), in both modes, through several
-/// different store lanes.
+/// A written-but-unread field still needs its slot: `let_stmt.rs` registers `ctx.locals[id]`
+/// as an uninitialized DUMMY alloca for a scalar-replaced binding, so a store with no field
+/// slot falls through to lanes that load that dummy as an `ObjectHeader*` (#9460).
 ///
 /// Reserving a slot for a written-but-unread field is the fix at the source
 /// rather than in each lane: `Expr::PropertySet`, `Expr::PutValueSet` and the
@@ -378,7 +370,6 @@ fn collect_used_new_fields_in_expr(
         | Expr::NumberIsNaN(operand)
         | Expr::NumberIsFinite(operand)
         | Expr::NumberIsInteger(operand)
-        | Expr::IsUndefinedOrBareNan(operand)
         | Expr::ParseFloat(operand)
         | Expr::ObjectKeys(operand)
         | Expr::ForInKeys(operand)
@@ -908,31 +899,6 @@ fn collect_used_new_fields_in_expr(
         }
         Expr::ChildProcessGetProcessStatus(handle) | Expr::ChildProcessKillProcess(handle) => {
             collect_used_new_fields_in_expr(handle, non_escaping_news, used);
-        }
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            collect_used_new_fields_in_expr(url, non_escaping_news, used);
-            collect_used_new_fields_in_expr(method, non_escaping_news, used);
-            collect_used_new_fields_in_expr(body, non_escaping_news, used);
-            for (_, value) in headers {
-                collect_used_new_fields_in_expr(value, non_escaping_news, used);
-            }
-            if let Some(hd) = headers_dynamic {
-                collect_used_new_fields_in_expr(hd, non_escaping_news, used);
-            }
-            if let Some(s) = signal {
-                collect_used_new_fields_in_expr(s, non_escaping_news, used);
-            }
-            if let Some(r) = redirect {
-                collect_used_new_fields_in_expr(r, non_escaping_news, used);
-            }
         }
         Expr::FetchGetWithAuth { url, auth_header } => {
             collect_used_new_fields_in_expr(url, non_escaping_news, used);

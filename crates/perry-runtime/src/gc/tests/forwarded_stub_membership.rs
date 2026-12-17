@@ -9,14 +9,13 @@
 //! marks the stub and `trace_one_worklist_header` follows it to the live array.
 //!
 //! A BUDGETED full trace (what the idle-time reducer runs) resolves membership
-//! through `classifier_valid_object_start` instead, and that gate rejected
-//! FORWARDED headers by design (a dead metadata key's recycled bytes can set
-//! the bit, #8040). So the field -> stub edge was dropped: the stub was never
-//! marked, the FORWARDED-follow never ran, and the array reachable ONLY through
-//! it was swept — the private-field array that "is still an array, but empty"
-//! ten seconds into a loaded server.
+//! through `classifier_valid_object_start` instead, and that gate must admit
+//! array-growth stubs: a dropped field -> stub edge leaves the stub unmarked, the
+//! FORWARDED-follow never runs, and the array reachable ONLY through it is swept
+//! (the private-field array that "is still an array, but empty" ten seconds into a
+//! loaded server).
 //!
-//! The classifier is documented as a census SUPERSET; for stubs it was not.
+//! The classifier is documented as a census SUPERSET, stubs included.
 //! These tests plant the exact edge and assert the budgeted trace keeps the
 //! target alive. Each first asserts the PREMISE — the pre-#9717 gate rejects
 //! the stub — so a green run says the recovery works, not that nothing was

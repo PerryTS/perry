@@ -3,11 +3,11 @@
 //!
 //! ## The structural inversion
 //!
-//! Before this phase, a proven-integer local had a canonical NaN-boxed `double`
+//! In the shadow model, a proven-integer local has a canonical NaN-boxed `double`
 //! slot plus a *parallel* i32 shadow slot kept in sync by dual writes
 //! (`needs_i32_slot` in `stmt/let_stmt.rs`). Post-`-O3` the loop-carried value
-//! stayed a `phi double` with per-iteration `fptosi`/`sitofp` LLVM could not
-//! remove — the canonical representation was still the box.
+//! stays a `phi double` with per-iteration `fptosi`/`sitofp` LLVM cannot
+//! remove — the canonical representation is still the box.
 //!
 //! Phase 1 flips it: for a local whose representation is proven `I32` (or
 //! `U32`), the i32 slot in `ctx.i32_counter_slots` IS the canonical (and only)
@@ -19,7 +19,7 @@
 //!
 //! - [`SlotRep`] is the seed of the RFC's representation lattice. `Boxed` is
 //!   top and always sound; a local absent from `FnCtx::local_slot_reps` is
-//!   `Boxed` (exactly the pre-phase behavior).
+//!   `Boxed`.
 //! - `FnCtx::local_slot_reps: HashMap<u32, SlotRep>` maps LocalId → selected
 //!   representation. Entries are only ever `I32`/`U32`; the alloca they refer
 //!   to lives in `ctx.i32_counter_slots` (one slot registry for canonical and
@@ -41,7 +41,7 @@
 //! protocol), and only in function contexts that allow it
 //! (`repsel_context_allows_canonical_i32`: not async, not generator, not
 //! `was_plain_async` — the async-to-generator transform boxes body locals).
-//! Under-approximation is free: an ineligible local simply keeps today's
+//! Under-approximation is free: an ineligible local simply keeps its
 //! parallel-shadow (or plain boxed) lowering.
 //!
 //! ## Range soundness (audited 2026-07-27)
@@ -65,13 +65,7 @@
 //!   `Add/Sub/Mul` only by interval arithmetic over known operand ranges, a
 //!   `for` step only by the loop guard that bounds it — statically, or through
 //!   the overflow-exit lowering (`stmt/loops/overflow_exit/lower.rs::lower_overflow_exit_for`),
-//!   which leaves the loop where the exact value would fail the guard. This
-//!   bullet used to
-//!   accept unproven `Add/Sub/Mul` chains on the argument that the pre-phase
-//!   shadow model already read the i32 slot at every `LocalGet`. That made the
-//!   wrap equally wrong in both models, not safe in either: `j = i * i` with
-//!   `i = 46349` stored `-2146737495`, so `for (…; j <= n; j += i)` ran 46318
-//!   times instead of zero and indexed with the wrapped value.
+//!   which leaves the loop where the exact value would fail the guard.
 //!
 //! Gated by `PERRY_CANONICAL_I32_LOCALS` (default on; `0`/`off`/`false`
 //! reverts to the parallel-shadow model — keyed into the object cache).
@@ -120,18 +114,7 @@ pub(crate) enum SlotRep {
 
 /// The context rule for a module-init / program-entry body.
 ///
-/// ## History
-///
-/// Phase 1 (#6903) excluded both entry contexts (`codegen/entry.rs`) from
-/// canonical selection wholesale, on the stated premise that "top-level locals
-/// interleave with import/init machinery; the win lives in function bodies".
-/// Phase 3a (#6909) copied the exclusion for `Str`. Neither commit records a
-/// hazard — it is a scoping decision, and the premise is false for the corpus
-/// Perry is measured on: 9 of the 17 `benchmarks/suite` workloads put their
-/// entire hot loop at module top level, `08_string_concat`'s `result` being
-/// Phase 3a's own motivating `+=` self-append shape (#7109).
-///
-/// ## Why lifting it for canonical i32/u32/Str is sound
+/// ## Why canonical i32/u32/Str selection is sound in an entry body
 ///
 /// An entry body is lowered by the same `stmt::lower_stmts_inner` as a function
 /// body, into an ordinary straight-line LLVM function (`main` or
@@ -141,7 +124,7 @@ pub(crate) enum SlotRep {
 /// * **Module globals.** A top-level binding read from any function, method or
 ///   closure body — or exported — is backed by a `@perry_global_*` cell
 ///   (`codegen/module_globals_emit.rs`), and `!ctx.module_globals.contains_key`
-///   has excluded those since Phase 1.
+///   excludes those.
 /// * **Block-scoped top-level lets that escape into a closure.** Those are not
 ///   globalized; they are boxed (`ctx.boxed_vars`) or land in
 ///   `repsel_closure_ref_locals` — two more pre-existing value-level rules.
@@ -164,25 +147,14 @@ pub(crate) enum SlotRep {
 ///   `register_module_globals_as_gc_roots`) reads `@perry_global_*` cells and
 ///   never `ctx.locals`.
 ///
-/// ## What was also excluded, and no longer is (#10769)
+/// ## `Ptr<Shape>` receiver proofs
 ///
-/// `Ptr<Shape>` receiver proofs used to be excluded here too. Phase 5a reused
-/// `repsel_context_allows_canonical_i32` as its context gate, so lifting that
-/// flag would have enabled guard-free `this.field` / `obj.field` lowering in
-/// entry bodies as a side effect of an unrelated phase; the flag was split
-/// (`repsel_context_allows_ptr_shape`) and `Entry` pinned its own arm off,
-/// citing #6991 — "a compiled receiver goes stale across the
-/// `globalThis`-population collection, which runs around module init".
-///
-/// **#6991 is closed.** It was fixed by #7249 (`64c1f56fb`) in the runtime, not
-/// by this gate: `populate_global_this_builtins` now runs inside a
-/// `GcSuppressScope`, because it builds an immortal object graph through raw
-/// `*mut ObjectHeader` locals held across its own ~1.15 MB of allocations, so
-/// under an 8 MB heap limit minor #0 landed in the middle of it. The closing
-/// comment re-verified `test_gap_repsel_ptr_shape_locals` at 10/10 on the
-/// evacuating arm and 3/3 under GC stress, at 3.4x the movement level
-/// the crash was observed at. The entry arm now derives `allows_ptr_shape` from
-/// its knob like every other body (`expr/repsel_gates.rs`).
+/// The entry arm derives `allows_ptr_shape` from its knob like every other body
+/// (`expr/repsel_gates.rs`); it is a separate flag from
+/// `repsel_context_allows_canonical_i32`. A compiled receiver does not go stale across
+/// the `globalThis`-population collection: `populate_global_this_builtins` runs inside
+/// a `GcSuppressScope`, because it builds an immortal object graph through raw
+/// `*mut ObjectHeader` locals held across its own ~1.15 MB of allocations (#6991, #7249).
 ///
 /// `MODULE_INIT_CONTEXT` is retained: it is still a rule name the
 /// `--opt-report` renderer resolves, and removing a denial string would break
@@ -298,11 +270,9 @@ pub(crate) fn note_canonical_local(ctx: &FnCtx<'_>, id: u32, name: &str, rep: Sl
 /// context forbids the representation wholesale (#7106).
 ///
 /// Counterpart to [`note_canonical_local`]: that records the wins, this records
-/// the class of loss the report was previously blind to. A context gate is
-/// taken before any per-value rule runs, so such a local used to produce no
-/// entry at all — and an absent entry reads exactly like "this program had
-/// nothing to promote". Eight of the eighteen census workloads (#7106) sat in
-/// that state, every one of them because their hot loop is at module top level.
+/// the class of loss. A context gate is taken before any per-value rule runs, so
+/// without this entry such a local would produce none, and an absent entry reads
+/// like "this program had nothing to promote".
 ///
 /// `loop_depth` is the number of loops open at the declaration, which is 0 for
 /// a `for` counter (the target is pushed after its `Let` lowers) and ≥1 only

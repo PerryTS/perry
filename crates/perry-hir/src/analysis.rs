@@ -1281,16 +1281,9 @@ fn replace_this_in_expr(expr: &mut Expr, this_id: LocalId) {
         // ORIGINAL receiver expression (see `stmt_loops.rs`'s
         // `lower_stmt_for_of_inner` — `Expr::GetIterator`/`GetAsyncIterator`
         // wrap the lazy-iterator-protocol receiver, `MapEntries`/`SetValues`
-        // wrap a Map/Set whose fast path is disabled). Missing them here left
-        // a `for (const x of this.gen())` inside a lifted
-        // `*[Symbol.iterator]()` generator (then lifted to a top-level
-        // function with `this` replaced by an explicit param; that lift was
-        // removed by #11170) with an unreplaced `Expr::This` deep
-        // inside the wrapper — it fell through to the catch-all and evaluated
-        // to `undefined` outside any method body, `Cannot read properties of
-        // undefined (reading 'gen')`. Hoisting the same call into a local
-        // first (`const it = this.gen(); for (const x of it)`) sidestepped
-        // the bug because the plain `Stmt::Let` init IS a matched `Expr::Call`.
+        // wrap a Map/Set whose fast path is disabled). Each must be matched here, or an
+        // `Expr::This` inside the wrapper falls through to the catch-all and evaluates to
+        // `undefined` outside any method body.
         Expr::GetIterator(inner) | Expr::GetAsyncIterator(inner) => {
             replace_this_in_expr(inner, this_id)
         }

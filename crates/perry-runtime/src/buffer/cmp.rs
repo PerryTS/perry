@@ -503,7 +503,7 @@ pub extern "C" fn js_buffer_includes_enc(
 pub extern "C" fn js_buffer_to_json(buf_ptr: f64) -> f64 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;
     let source = (!buf.is_null()).then(|| {
-        super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(buf as i64)).unwrap()
+        super::bytes::ReadLease::buffer_or_empty(crate::value::js_nanbox_pointer(buf as i64))
     });
     let handles = crate::gc::RuntimeHandleScope::new();
     let obj = handles.root_raw_mut_ptr(crate::object::js_object_alloc(0, 2));

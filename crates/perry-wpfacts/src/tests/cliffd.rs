@@ -83,9 +83,7 @@ fn program_store_onto_handed_builtin_is_kept() {
     )));
 }
 
-/// (c) Every declared [[Prototype]] chain ends: none names itself or loops
-/// (2026-11-23: `node:cluster.settings` / `.workers` extended themselves and
-/// HOSTVAL's chain walks spun in `cjs_require`).
+/// (c) Every declared [[Prototype]] chain ends: none names itself or loops.
 #[test]
 fn realm_prototype_chains_end() {
     let realm = crate::native_effects::realm();

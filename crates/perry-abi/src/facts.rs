@@ -61,6 +61,18 @@ pub const fn attribute_word_summary(word: u64) -> u8 {
 /// The default [[Prototype]] identity (`shapes::PROTO_ID_DEFAULT`): answered
 /// from the realm, never a word a record carries.
 pub const PROTO_ID_DEFAULT: u64 = 0;
+/// The tag of a class prototype identity (`shapes::PROTO_ID_CLASS`): class
+/// `c`'s instances' prototype identity is `PROTO_ID_CLASS | c`.
+pub const PROTO_ID_CLASS: u64 = 1 << 62;
+/// The enumeration bit "some key is a canonical array index"
+/// (`key_attrs::ENUM_INDEX_KEY`).
+pub const ENUM_INDEX_KEY: u32 = 1 << 8;
+/// The enumeration bit "some own string key may be enumerable"
+/// (`key_attrs::ENUM_ANY`).
+pub const ENUM_ANY: u32 = 1 << 9;
+/// The enumeration bit "some key is a runtime-internal name"
+/// (`key_attrs::ENUM_INTERNAL_KEY`).
+pub const ENUM_INTERNAL_KEY: u32 = 1 << 10;
 /// The domain tag of a list folded as its trie node.
 pub const LIST_NODE_DOMAIN: u64 = 0x4c4e_4f44 << 32;
 
@@ -141,6 +153,21 @@ pub const fn facts_fold_scalars(
         h = fold(h, rep);
     }
     h
+}
+
+/// The defining module and the seed unit both name this exact linker symbol.
+/// Module-local metadata ordinals alone cannot distinguish different modules.
+pub fn info_shape_key(symbol: &str) -> u32 {
+    symbol.bytes().fold(0x811c9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x01000193)
+    })
+}
+
+/// Nonempty body list in ascending slot order.
+pub fn facts_fold_constfn(h: u64, bodies: impl Iterator<Item = (u32, u64)>) -> u64 {
+    bodies.fold(fold(h, 0x7_4346_4e), |h, (slot, key)| {
+        fold(fold(h, u64::from(slot)), key)
+    })
 }
 
 /// The final avalanche of the exact-facts fold: FNV keeps most of its entropy

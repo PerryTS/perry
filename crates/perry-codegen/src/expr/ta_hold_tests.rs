@@ -1,0 +1,280 @@
+//! R-TA-HOLD (`expr::ta_hold`), checked on the emitted IR of
+//! `scan(b: Uint8Array, n) { let s = 0, i = 0; while (i < n) { s = s + b[i] + b[i]; ..; i = i + 1 } return s }`
+//! with both reads proven (R-TA-SITE): the loop computes the hold at its
+//! entry, every collecting call inside it (the poll, the slow exits) is
+//! followed by the refresh, and every reason to refuse a hold refuses it.
+use super::{body, function, param};
+use crate::codegen::{ElisionFacts, ProgramFactsView};
+use crate::compile_module;
+use perry_hir::types::Type;
+use perry_hir::{
+    ArgumentsObjectMeta, BinaryOp, CompareOp, Expr, Module, ModuleInitKind, Param, Stmt,
+};
+
+const READ_A: u32 = 31;
+const READ_B: u32 = 33;
+
+fn ir(module: &Module) -> String {
+    let mut elision = ElisionFacts::default();
+    elision.ta_elements.insert(READ_A, 1);
+    elision.ta_elements.insert(READ_B, 1);
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(module, opts).expect("module compiles"))
+        .expect("LLVM IR should be UTF-8")
+}
+
+fn read(offset: u32) -> Expr {
+    Expr::IndexGet {
+        element_offset: offset,
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(1)),
+        index: Box::new(Expr::LocalGet(4)),
+    }
+}
+
+fn add(left: Expr, right: Expr) -> Expr {
+    Expr::Binary {
+        op: BinaryOp::Add,
+        left: Box::new(left),
+        right: Box::new(right),
+        byte_offset: 0,
+    }
+}
+
+fn let_number(id: u32, name: &str) -> Stmt {
+    Stmt::Let {
+        lexical: true,
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Number,
+        mutable: true,
+        init: Some(Expr::Number(0.0)),
+    }
+}
+
+/// `scan` with `extra` statements at the start of the loop body, `reads`
+/// proven reads of `b` per iteration, and the function flags of `tweak`.
+fn scan(
+    extra: Vec<Stmt>,
+    reads: &[u32],
+    params: Vec<Param>,
+    tweak: impl FnOnce(&mut perry_hir::Function),
+) -> Module {
+    let mut sum = Expr::LocalGet(5);
+    for offset in reads {
+        sum = add(sum, read(*offset));
+    }
+    let mut loop_body = extra;
+    loop_body.push(Stmt::Expr(Expr::LocalSet(5, Box::new(sum))));
+    loop_body.push(Stmt::Expr(Expr::LocalSet(
+        4,
+        Box::new(add(Expr::LocalGet(4), Expr::Number(1.0))),
+    )));
+    let mut f = function(
+        10,
+        "scan",
+        params,
+        vec![
+            let_number(5, "s"),
+            let_number(4, "i"),
+            Stmt::While {
+                condition: Expr::Compare {
+                    op: CompareOp::Lt,
+                    left: Box::new(Expr::LocalGet(4)),
+                    right: Box::new(Expr::LocalGet(2)),
+                    byte_offset: 0,
+                },
+                body: loop_body,
+            },
+            Stmt::Return(Some(Expr::LocalGet(5)), 0),
+        ],
+    );
+    tweak(&mut f);
+    let effect = function(11, "effect", Vec::new(), vec![Stmt::Return(None, 0)]);
+    let mut m = Module::new("ta_hold.ts");
+    m.functions = vec![f, effect];
+    m.init_kind = ModuleInitKind::Eager;
+    m
+}
+
+fn params() -> Vec<Param> {
+    vec![
+        param(1, "b", Type::Named("Uint8Array".to_string())),
+        param(2, "n", Type::Number),
+    ]
+}
+
+fn held(module: &Module) -> bool {
+    let ir = ir(module);
+    let f = body(&ir, "scan");
+    f.contains("; ta.hold.entry")
+}
+
+#[test]
+fn a_proven_loop_holds_and_refreshes_after_every_collecting_call() {
+    let ir = ir(&scan(Vec::new(), &[READ_A, READ_B], params(), |_| {}));
+    let f = body(&ir, "scan");
+    assert!(
+        f.contains("; ta.hold.entry"),
+        "no hold at the loop entry:\n{f}"
+    );
+    let lines: Vec<&str> = f.lines().collect();
+    let entry = lines
+        .iter()
+        .position(|l| l.contains("; ta.hold.entry"))
+        .expect("entry");
+    let mut collecting = 0;
+    for (i, line) in lines.iter().enumerate().skip(entry) {
+        let call = line.contains("call ")
+            && (line.contains("@js_gc_loop_safepoint") || line.contains("@js_dyn_index_get"));
+        if !call {
+            continue;
+        }
+        collecting += 1;
+        assert!(
+            lines[i + 1..]
+                .iter()
+                .take(3)
+                .any(|l| l.contains("; ta.hold.refresh")),
+            "a collecting call in the live loop is not refreshed:\n{line}\n{f}"
+        );
+    }
+    assert!(
+        collecting >= 2,
+        "expected the poll and the slow exits in the loop:\n{f}"
+    );
+}
+
+/// The region proof (`ta_hold::prove_region`) runs on the emitted IR: a raw
+/// collecting call line put into a live region with no refresh behind it
+/// refuses the function.
+#[test]
+fn a_raw_call_in_a_live_region_fails_the_region_proof() {
+    let module = scan(Vec::new(), &[READ_A, READ_B], params(), |_| {});
+    let mut elision = ElisionFacts::default();
+    elision.ta_elements.insert(READ_A, 1);
+    elision.ta_elements.insert(READ_B, 1);
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    crate::expr::ta_hold::INJECT_RAW_CALL.with(|c| c.set(true));
+    let result = compile_module(&module, opts);
+    crate::expr::ta_hold::INJECT_RAW_CALL.with(|c| c.set(false));
+    let err = match result {
+        Ok(_) => panic!("a raw call in a live region compiled"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert!(
+        err.contains("R-TA-HOLD region proof failed") && err.contains("@js_gc_collect"),
+        "unexpected error: {err}"
+    );
+}
+
+/// A binding with a proven VIEW site (R-TA-VIEW: the receiver may be a
+/// `subarray` view) is not held: the owner compute gives a view length 0.
+#[test]
+fn a_binding_with_a_proven_view_site_is_not_held() {
+    let module = scan(Vec::new(), &[READ_A, READ_B], params(), |_| {});
+    let mut elision = ElisionFacts::default();
+    elision.ta_elements.insert(READ_A, 1);
+    elision.ta_elements.insert(READ_B, 1);
+    elision.ta_view_elements.insert(READ_B);
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
+        .expect("LLVM IR should be UTF-8");
+    let f = body(&ir, "scan");
+    assert!(
+        !f.contains("; ta.hold.entry"),
+        "a view binding is held:\n{f}"
+    );
+}
+
+#[test]
+fn a_written_binding_is_not_held() {
+    let write = Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::LocalGet(1))));
+    assert!(!held(&scan(
+        vec![write],
+        &[READ_A, READ_B],
+        params(),
+        |_| {}
+    )));
+}
+
+#[test]
+fn a_user_call_in_the_loop_refuses_it() {
+    let call = Stmt::Expr(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(11)),
+        args: Vec::new(),
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    });
+    assert!(!held(&scan(
+        vec![call],
+        &[READ_A, READ_B],
+        params(),
+        |_| {}
+    )));
+}
+
+#[test]
+fn a_body_with_try_holds_nothing() {
+    let guarded = Stmt::Try {
+        body: vec![Stmt::Expr(Expr::Number(1.0))],
+        catch: None,
+        finally: Some(vec![Stmt::Expr(Expr::Number(2.0))]),
+        forof_completion: None,
+        byte_offset: 0,
+    };
+    assert!(!held(&scan(
+        vec![guarded],
+        &[READ_A, READ_B],
+        params(),
+        |_| {}
+    )));
+}
+
+#[test]
+fn one_access_per_iteration_does_not_repay_the_entry() {
+    assert!(!held(&scan(Vec::new(), &[READ_A], params(), |_| {})));
+}
+
+#[test]
+fn resumable_bodies_hold_nothing() {
+    assert!(!held(&scan(Vec::new(), &[READ_A, READ_B], params(), |f| {
+        f.is_async = true;
+    })));
+    assert!(!held(&scan(Vec::new(), &[READ_A, READ_B], params(), |f| {
+        f.is_generator = true;
+    })));
+}
+
+/// Sloppy mode: `arguments[0] = x` writes `b` through the mapped object.
+#[test]
+fn a_parameter_mapped_by_sloppy_arguments_is_not_held() {
+    let mut ps = params();
+    let mut arguments = param(9, "arguments", Type::Any);
+    arguments.arguments_object = Some(ArgumentsObjectMeta {
+        strict: false,
+        simple_parameters: true,
+        mapped_parameter_ids: vec![(0, 1), (1, 2)],
+        restricted_callee: false,
+    });
+    ps.push(arguments);
+    assert!(!held(&scan(Vec::new(), &[READ_A, READ_B], ps, |f| {
+        f.is_strict = false;
+    })));
+}

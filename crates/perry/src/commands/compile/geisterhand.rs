@@ -47,11 +47,18 @@ fn build_command(workspace: &Path, ui_crate: &str, target: Option<&str>) -> Comm
     if let Some(triple) = rust_target_triple(target) {
         cmd.args(["--target", triple]);
     }
-    // The runtime also lands in Android's dlopen'd libperry_app.so (#1529).
+    // RUSTFLAGS supersedes the workspace defaults, including the runtime's
+    // unwind tables and the CPU baseline shared with generated code.
+    let triple = rust_target_triple(target).unwrap_or(super::target_packages::HOST_TRIPLE);
+    let mut flags = String::from("-C force-unwind-tables=yes -Z use-sync-unwind=yes");
     if is_android_target(target) {
-        let flags = super::optimized_libs::android_global_dynamic_tls_rustflag(&mut cmd);
-        cmd.env("RUSTFLAGS", flags);
+        let tls = super::optimized_libs::android_global_dynamic_tls_rustflag(&mut cmd);
+        flags.push_str(&format!(" -Z has-thread-local=yes {tls}"));
+    } else if triple.starts_with("x86_64-") {
+        flags.push_str(" -C target-cpu=x86-64-v3");
     }
+    cmd.env("RUSTFLAGS", flags);
+    crate::commands::cargo_paths::remap_paths(&mut cmd, Some(triple));
     cmd
 }
 

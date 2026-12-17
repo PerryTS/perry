@@ -19,13 +19,9 @@ static PROCESS_UNCAUGHT_CAPTURE_CALLBACK_SET: AtomicBool = AtomicBool::new(false
 
 /// `process.ref(t)` / `process.unref(t)` for a `Timeout`/`Immediate` handle.
 ///
-/// #340/#341 made the JS-visible timer handle an ordinary object carrying its
-/// registry id in `ObjectMeta.native_state`; the id is no longer a
-/// POINTER_TAG-boxed small integer. This helper kept the pre-#340 decode, so
-/// `value & POINTER_MASK` yielded a raw heap address, `is_known_timer_id`
-/// always answered false, and both entry points silently did nothing —
-/// `process.unref(timeout)` left `timeout.hasRef()` true. `timer_handle_parts`
-/// is the branded accessor that migration left behind.
+/// The JS-visible timer handle is an ordinary object carrying its registry id in
+/// `ObjectMeta.native_state` (#340/#341), not a POINTER_TAG-boxed small integer, so the id
+/// comes from `timer_handle_parts`, the branded accessor.
 fn timer_handle_id(value: f64) -> Option<i64> {
     crate::timer::timer_handle_parts(value).map(|(id, _)| id)
 }
@@ -1828,14 +1824,10 @@ mod process_ref_unref_tests {
     /// registry through the SAME brand-checked decode the `Timeout.prototype`
     /// thunks use (`crate::timer::timer_handle_parts`).
     ///
-    /// The local `timer_handle_id` still decoded the pre-#340/#341 model — a
-    /// `POINTER_TAG`-boxed small integer whose low 48 bits ARE the id. On the
-    /// handle `setTimeout` actually returns (an ordinary `GC_TYPE_OBJECT` with
-    /// the id in `ObjectMeta.native_state`) that mask yields the handle's heap
-    /// address, `is_known_timer_id` always answered false, and both entry points
-    /// were silent no-ops: `process.unref(timeout)` left `timeout.hasRef()` true
-    /// while `process.ref(timeout)` "worked" only because doing nothing also
-    /// leaves it true.
+    /// Decoding the id as a `POINTER_TAG`-boxed small integer (low 48 bits) would yield the
+    /// handle's heap address, since `setTimeout` returns an ordinary `GC_TYPE_OBJECT` with the
+    /// id in `ObjectMeta.native_state`; `is_known_timer_id` would answer false and both entry
+    /// points would do nothing: `process.unref(timeout)` would leave `timeout.hasRef()` true.
     #[test]
     fn ref_and_unref_reach_the_timer_registry() {
         let _serial = crate::gc::global_side_table_test_lock();

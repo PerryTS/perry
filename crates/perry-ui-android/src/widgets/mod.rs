@@ -1,3 +1,4 @@
+pub mod accessibility;
 pub mod adbanner;
 pub mod attributed_text;
 pub mod bloomview;
@@ -16,7 +17,6 @@ pub mod image_gallery;
 pub mod lazyvstack;
 pub mod map_view;
 pub mod material_symbols;
-pub mod navstack;
 pub mod picker;
 pub mod progressview;
 pub mod qrcode;
@@ -30,7 +30,6 @@ pub mod splitview;
 pub mod tabbar;
 pub mod table;
 pub mod text;
-pub mod text_registry;
 pub mod textarea;
 pub mod textfield;
 pub mod toast;
@@ -44,6 +43,7 @@ pub mod zstack;
 use crate::jni_bridge::GlobalRef;
 use jni::objects::JObject;
 use jni::JValue;
+use perry_ui::ControlSize;
 use std::sync::Mutex;
 
 use crate::jni_bridge;
@@ -120,10 +120,11 @@ pub fn register_widget(view: GlobalRef) -> i64 {
 
 /// Retire `handle` and drop its global ref; the Java view lives on while the
 /// view tree or a running callback still holds it.
-fn release_widget(handle: i64) {
+pub(crate) fn release_widget(handle: i64) {
     let released = WIDGETS.lock().unwrap().remove(handle);
     if released.is_some() {
         toggle::forget(handle);
+        perry_ui::widget::release(handle);
     }
 }
 
@@ -183,17 +184,18 @@ pub fn clear_children(handle: i64) {
             }
 
             // A root rebuild after the initial build releases every widget
-            // registered after the root. During the initial build siblings of
+            // registered after the root, but not the toolbar above it. During the initial build siblings of
             // a cleared container are still being created.
             if crate::app::is_initialized() {
                 let root = crate::app::get_root_handle();
-                if handle == root {
+                if handle == perry_ui::navigation::host(root) {
                     let widgets = WIDGETS.lock().unwrap();
                     let root_seq = widgets.get(handle).map_or(u64::MAX, |(seq, _)| *seq);
                     let after_root: Vec<i64> = widgets
                         .iter()
                         .filter(|(_, (seq, _))| *seq > root_seq)
                         .map(|(h, _)| h)
+                        .filter(|h| !perry_ui::toolbar::holds(*h))
                         .collect();
                     drop(widgets);
                     for h in after_root {
@@ -279,18 +281,19 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
 
 /// Get the Activity context via PerryBridge.
 pub fn get_activity<'a>(env: &mut jni::Env<'a>) -> JObject<'a> {
-    let bridge_class =
-        jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
+    try_activity(env).expect("Failed to get Activity")
+}
+
+pub(crate) fn try_activity<'a>(env: &mut jni::Env<'a>) -> jni::errors::Result<JObject<'a>> {
+    let bridge_class = jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class))?;
     let bridge_cls: &jni::objects::JClass = &bridge_class;
-    let result = env
-        .call_static_method(
-            bridge_cls,
-            jni::jni_str!("getActivity"),
-            jni::jni_sig!("()Landroid/app/Activity;"),
-            &[],
-        )
-        .expect("Failed to get Activity");
-    result.l().expect("Activity is not an object")
+    env.call_static_method(
+        bridge_cls,
+        jni::jni_str!("getActivity"),
+        jni::jni_sig!("()Landroid/app/Activity;"),
+        &[],
+    )?
+    .l()
 }
 
 /// Set enabled/disabled on a widget.
@@ -312,8 +315,7 @@ pub fn set_enabled(handle: i64, enabled: bool) {
 }
 
 /// Set tooltip (API 26+).
-pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { crate::app::str_from_header(text_ptr) };
+pub fn set_tooltip(handle: i64, text: &str) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
@@ -331,35 +333,11 @@ pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
     }
 }
 
-/// The view that takes a widget's accessible name: a Toggle's is its Switch.
-fn accessible_view(handle: i64) -> Option<GlobalRef> {
-    toggle::switch(handle).or_else(|| get_widget(handle))
-}
-
-/// Set the name TalkBack announces.
-pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { crate::app::str_from_header(text_ptr) };
-    if let Some(view_ref) = accessible_view(handle) {
-        jni_bridge::with_env(|env| {
-            let _ = jni_bridge::push_local_frame(env, 8);
-            let jstr = env.new_string(text).expect("accessibility label string");
-            let _ = env.call_method(
-                view_ref.as_obj(),
-                jni::jni_str!("setContentDescription"),
-                jni::jni_sig!("(Ljava/lang/CharSequence;)V"),
-                &[JValue::Object(&jstr)],
-            );
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-            }
-        })
-    }
-}
-
 /// Name `field` with the `label` view. A content description would replace what TalkBack
 /// reads of a text field's value.
 pub fn set_label_for(label: i64, field: i64) {
-    let (Some(label_ref), Some(field_ref)) = (get_widget(label), accessible_view(field)) else {
+    let (Some(label_ref), Some(field_ref)) = (get_widget(label), accessibility::target(field))
+    else {
         return;
     };
     jni_bridge::with_env(|env| {
@@ -404,15 +382,15 @@ pub fn set_label_for(label: i64, field: i64) {
 }
 
 /// Set control size (map to scale).
-pub fn set_control_size(handle: i64, size: i64) {
+pub fn set_control_size(handle: i64, size: ControlSize) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
             let scale = match size {
-                0 => 0.75f32, // mini
-                1 => 0.85f32, // small
-                3 => 1.15f32, // large
-                _ => 1.0f32,  // regular
+                ControlSize::Mini => 0.75f32,
+                ControlSize::Small => 0.85f32,
+                ControlSize::Regular => 1.0f32,
+                ControlSize::Large => 1.15f32,
             };
             let _ = env.call_method(
                 view_ref.as_obj(),
@@ -532,7 +510,7 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 24);
-            let color = argb_color(a, r, g, b);
+            let color = argb([r, g, b, a]);
 
             // Clear backgroundTint so MaterialButton doesn't paint over our drawable.
             // Signature: setBackgroundTintList(ColorStateList?) — pass null.
@@ -701,7 +679,7 @@ pub fn set_shadow(
             // API 28+ shadow tinting; both call_method results are ignored
             // because older API levels just don't have the method and we
             // accept the system default in that case.
-            let color = argb_color(a, r, g, b);
+            let color = argb([r, g, b, a]);
             let _ = env.call_method(
                 view_ref.as_obj(),
                 jni::jni_str!("setOutlineSpotShadowColor"),
@@ -739,8 +717,8 @@ pub fn set_background_gradient(
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 16);
 
-            let c1 = argb_color(a1, r1, g1, b1);
-            let c2 = argb_color(a2, r2, g2, b2);
+            let c1 = argb([r1, g1, b1, a1]);
+            let c2 = argb([r2, g2, b2, a2]);
 
             let gd = env
                 .new_object(
@@ -946,6 +924,35 @@ pub fn set_height(handle: i64, height: f64) {
     layout_intent(handle, 1, px as f32);
 }
 
+/// Take a view out of the view that has it, so another can.
+pub fn leave_parent(handle: i64) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    jni_bridge::with_env(|env| {
+        let _ = jni_bridge::push_local_frame(env, 8);
+        let parent = env
+            .call_method(
+                view.as_obj(),
+                jni::jni_str!("getParent"),
+                jni::jni_sig!("()Landroid/view/ViewParent;"),
+                &[],
+            )
+            .and_then(|parent| parent.l());
+        if let Some(parent) = parent.ok().filter(|parent| !parent.is_null()) {
+            let _ = env.call_method(
+                &parent,
+                jni::jni_str!("removeView"),
+                jni::jni_sig!("(Landroid/view/View;)V"),
+                &[JValue::Object(view.as_obj())],
+            );
+        }
+        unsafe {
+            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
+        }
+    })
+}
+
 /// Remove a single child view from a parent ViewGroup.
 pub fn remove_child(parent_handle: i64, child_handle: i64) {
     if let (Some(parent_ref), Some(child_ref)) =
@@ -1014,10 +1021,43 @@ pub fn match_parent_height(child_handle: i64) {
     layout_intent(child_handle, 4, 1.0);
 }
 
-/// Set detachesHiddenViews equivalent — no-op on Android.
-/// LinearLayout already excludes GONE views from layout.
-pub fn set_detaches_hidden_views(_handle: i64, _detaches: bool) {
-    // No-op: Android LinearLayout already excludes GONE views from layout.
+/// Nothing to set: a `LinearLayout` always gives the space of a hidden child to the others.
+pub fn set_detaches_hidden(_handle: i64, _detaches: bool) {}
+
+fn set_stack_property(handle: i64, setter: &'static jni::strings::JNIStr, value: i32) {
+    let Some(view) = get_widget(handle) else {
+        return;
+    };
+    jni_bridge::in_frame(8, |env| {
+        let bridge = jni_bridge::with_cache(|cache| env.new_local_ref(&cache.perry_bridge_class))?;
+        env.call_static_method(
+            &bridge,
+            setter,
+            jni::jni_sig!("(Landroid/view/View;I)V"),
+            &[jni::JValue::Object(view.as_obj()), jni::JValue::Int(value)],
+        )
+        .map(drop)
+    });
+}
+
+/// Every value but 1, which gives each child the same space, lays out as 0. The bridge keeps it
+/// in the stack, so it also applies to the children that are added later.
+pub fn set_distribution(handle: i64, distribution: i64) {
+    let equally = i32::from(distribution == 1);
+    set_stack_property(handle, jni::jni_str!("setStackDistribution"), equally);
+}
+
+/// `alignment` is a value of `NSLayoutAttribute`. The bridge takes 0 for fill, 1 for the start,
+/// 3 for the center and 4 for the end.
+pub fn set_alignment(handle: i64, alignment: i64) {
+    let alignment = match alignment {
+        0 | 7 | 8 => 0,
+        1 | 3 | 5 | 11 | 12 => 1,
+        2 | 4 | 6 => 4,
+        9 | 10 => 3,
+        _ => return,
+    };
+    set_stack_property(handle, jni::jni_str!("setStackAlignment"), alignment);
 }
 
 /// Set border color (GradientDrawable stroke). PerryBridge keeps colour and
@@ -1026,7 +1066,7 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view_ref) = get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
-            let color = argb_color(a, r, g, b);
+            let color = argb([r, g, b, a]);
             let bridge_class =
                 jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
             let bridge_cls: &jni::objects::JClass = &bridge_class;
@@ -1149,16 +1189,13 @@ pub fn set_on_click(handle: i64, callback: f64) {
 /// Set content hugging priority (layout weight hint).
 /// On Android, this maps to LinearLayout.LayoutParams.weight.
 /// A low hugging value means the view WANTS to expand (high weight).
-pub fn set_hugging(handle: i64, priority: f64) {
+pub fn set_hugging_priority(handle: i64, priority: f64) {
     layout_intent(handle, 2, priority as f32);
 }
 
-fn argb_color(a: f64, r: f64, g: f64, b: f64) -> i32 {
-    let ai = (a * 255.0) as u32;
-    let ri = (r * 255.0) as u32;
-    let gi = (g * 255.0) as u32;
-    let bi = (b * 255.0) as u32;
-    ((ai << 24) | (ri << 16) | (gi << 8) | bi) as i32
+/// A colour the way Java takes it: the bits of `0xAARRGGBB`.
+fn argb(color: perry_ui::color::Color) -> i32 {
+    perry_ui::color::argb(color) as i32
 }
 
 /// Convert dp to pixels via PerryBridge.

@@ -590,26 +590,16 @@ impl Model {
     /// `key_may_name_str`) and no String name, so no global binding read
     /// (9.1.1.2) and no named String member. Interned once.
     pub fn any_symbol_shape(&mut self) -> KeyShapeId {
-        if self.key_shapes.is_empty() {
-            self.key_shapes.push(KeyShape {
-                globs: Vec::new(),
-                free: Vec::new(),
-                except: Vec::new(),
-                numeric: false,
-            });
+        if let Some(id) = self.any_symbol_key {
+            return id;
         }
-        let s = KeyShape {
+        let id = self.intern_key_shape(KeyShape {
             globs: vec![vec![SYM_ANY.to_string()]],
             free: Vec::new(),
             except: Vec::new(),
             numeric: false,
-        };
-        if let Some(&id) = self.key_shape_ids.get(&s) {
-            return id;
-        }
-        let id = self.key_shapes.len() as KeyShapeId;
-        self.key_shapes.push(s.clone());
-        self.key_shape_ids.insert(s, id);
+        });
+        self.any_symbol_key = Some(id);
         id
     }
 

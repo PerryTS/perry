@@ -56,7 +56,7 @@ Perry maps UI widgets to Android views via JNI:
 
 - **Dark mode**: `Configuration.uiMode` detection
 - **Preferences**: SharedPreferences
-- **Keychain**: Android Keystore
+- **Keychain**: SharedPreferences private to the app (not encrypted)
 - **Notifications**: NotificationManager
 - **Open URL**: `Intent.ACTION_VIEW`
 - **Alerts**: `PerryBridge.showAlert`
@@ -114,11 +114,40 @@ const char *perry_device_unsupported_reason(const char *files_dir, const char *b
 that keeps state across starts. Without the symbol, nothing changes. The check runs once, after
 `libperry_app.so` is loaded and before `nativeInit`.
 
+## Manifest Features from Native Libraries
+
+A package with a `perry.nativeLibrary` block can ask for `<uses-feature>` lines in the app's
+`AndroidManifest.xml`, under `targets.android.uses_features`. For example, a GPU engine that
+needs Vulkan 1.1 declares:
+
+```json
+"perry": {
+  "nativeLibrary": {
+    "targets": {
+      "android": {
+        "uses_features": [
+          { "name": "android.hardware.vulkan.version", "version": "0x00401000", "required": true },
+          { "name": "android.hardware.vulkan.level", "version": "0", "required": true }
+        ]
+      }
+    }
+  }
+}
+```
+
+`perry run android` adds each line before `<application>`. The store then does not offer the
+app to devices without the feature.
+
+- `version` is optional, and `required` defaults to `true`.
+- A name the manifest already declares is left alone, so the app's own line wins.
+- An entry whose name is not letters, digits, `.` and `_`, or whose version is not decimal digits
+  or `0x` hex, is skipped with a warning.
+
 ## Differences from Desktop
 
 - **Touch-only**: No hover events, no right-click context menus
 - **Single window**: Multi-window maps to Dialog views
-- **Toolbar**: Horizontal LinearLayout
+- **Toolbar**: A row of buttons above the content
 - **Font**: Typeface-based font family support
 
 ## Next Steps

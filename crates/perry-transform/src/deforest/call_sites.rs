@@ -482,8 +482,8 @@ fn try_rewrite_single_stmt(
             _ => None,
         },
         // `f(args);` as a bare expression: rare for producers, since
-        // the return value is the whole point. Skip for now —
-        // misclassifying these is more dangerous than missing them.
+        // the return value is the whole point. Skipped: misclassifying these is more
+        // dangerous than missing them.
         _ => None,
     }
 }

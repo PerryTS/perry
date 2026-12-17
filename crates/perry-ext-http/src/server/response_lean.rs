@@ -1,0 +1,350 @@
+//! A server response whose object is its only state, as node's is: born with
+//! no native payload, its head rendered once into `_header`, its body sent
+//! behind that same text. Whatever these entries do not cover attaches the
+//! native state first ([`materialize`]) and takes the general path.
+use super::response::ResponseState;
+use super::response_payload::{self as heap, Key};
+use super::turnloop_serve;
+use super::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
+use perry_ext_net::native_transport::{self, RootedSocket};
+use perry_ffi::{JsValue, StringHeader, TransientRootScope};
+
+unsafe extern "C" {
+    fn js_node_http_response_lean_state(response: f64) -> f64;
+    fn js_node_http_response_head_fields(response: f64, out: *mut u64) -> bool;
+    fn js_node_http_plain_fields(value: f64, out: *mut u64, cap: u32) -> i32;
+    fn js_node_http_response_set_status(response: f64, code: f64, message: f64);
+    fn js_node_http_response_store_header(response: f64, head: f64);
+    fn js_node_http_response_mark_ended(response: f64);
+}
+
+const MAX_FIELDS: usize = 32;
+
+/// `js_node_http_response_head_fields`' words.
+#[repr(usize)]
+enum Field {
+    Header,
+    StatusCode,
+    StatusMessage,
+    SendDate,
+    StrictContentLength,
+    Finished,
+    MaxRequests,
+    Req,
+}
+const FIELDS: usize = Field::Req as usize + 1;
+
+fn value(handle: i64) -> f64 {
+    super::request::handle_to_pointer_f64(handle)
+}
+fn state(handle: i64) -> Option<f64> {
+    if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
+        return None;
+    }
+    let state = unsafe { js_node_http_response_lean_state(value(handle)) };
+    (state.to_bits() != TAG_UNDEFINED).then_some(state)
+}
+pub(crate) fn is_lean(handle: i64) -> bool {
+    state(handle).is_some()
+}
+/// The fields, and whether the response is still on its exact layout.
+fn fields(handle: i64) -> ([JsValue; FIELDS], bool) {
+    let mut out = [TAG_UNDEFINED; FIELDS];
+    let on_layout = unsafe { js_node_http_response_head_fields(value(handle), out.as_mut_ptr()) };
+    (out.map(JsValue::from_bits), on_layout)
+}
+fn state_slot(state: f64, key: Key) -> JsValue {
+    unsafe {
+        perry_ffi::js_array_get(
+            (state.to_bits() & PTR_MASK) as *const perry_ffi::ArrayHeader,
+            key as u32,
+        )
+    }
+}
+
+pub(crate) fn birth(socket: f64, seq: u64, req: f64) -> i64 {
+    let Some(incarnation) = native_transport::incarnation(socket) else {
+        return 0;
+    };
+    let mut state = [TAG_UNDEFINED; heap::KEYS];
+    state[Key::Seq as usize] = JsValue::from_number(seq as f64).bits();
+    state[Key::Incarnation as usize] = JsValue::from_number(incarnation).bits();
+    unsafe { heap::alloc_lean(&state, socket, req) }
+}
+
+/// Whether the response's connection is gone; `None` when it has a native state.
+pub(crate) fn receiver_gone(handle: i64) -> Option<bool> {
+    state(handle).map(connection_gone)
+}
+fn connection_gone(state: f64) -> bool {
+    let socket = f64::from_bits(state_slot(state, Key::Socket).bits());
+    native_transport::incarnation(socket) != Some(state_slot(state, Key::Incarnation).to_number())
+}
+
+/// Whether the response ended; `None` when it has a native state.
+pub(crate) fn ended(handle: i64) -> Option<bool> {
+    state(handle)?;
+    let (fields, _) = fields(handle);
+    Some(is_true(fields[Field::Finished as usize]))
+}
+
+fn is_true(v: JsValue) -> bool {
+    v.bits() == super::types::TAG_TRUE
+}
+
+/// The text of a string value, with `short` as the storage of an inline one.
+/// Nothing may allocate while it is borrowed.
+fn text<'a>(v: JsValue, short: &'a mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) -> Option<&'a [u8]> {
+    if v.is_short_string() {
+        let len = v.short_string_to_buf(short)?;
+        return Some(&short[..len]);
+    }
+    if !v.is_string() {
+        return None;
+    }
+    let raw = unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr() as *mut StringHeader) };
+    perry_ffi::read_bytes(raw)
+}
+
+/// `writeHead(status, headers)` of a head whose length the program declares,
+/// on a connection that stays open: the response's address after the head's
+/// allocations. `None`, having changed nothing, otherwise.
+pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Option<i64> {
+    let state = state(handle)?;
+    let (fields, true) = fields(handle) else {
+        return None;
+    };
+    let (headers, extra) = (
+        JsValue::from_bits(arg2 as u64),
+        JsValue::from_bits(arg3 as u64),
+    );
+    let max = fields[Field::MaxRequests as usize];
+    if !fields[Field::Header as usize].is_null()
+        || is_true(fields[Field::StrictContentLength as usize])
+        || !is_true(fields[Field::SendDate as usize])
+        || !(max.is_undefined() || (max.is_number() && max.to_number() == 0.0))
+        || !(200.0..1000.0).contains(&status)
+        || status.fract() != 0.0
+        || status == 204.0
+        || status == 304.0
+        || !headers.is_pointer()
+        || !extra.is_undefined()
+    {
+        return None;
+    }
+    let code = status as u16;
+    let mut pairs = [0u64; 2 * MAX_FIELDS];
+    let count = unsafe {
+        js_node_http_plain_fields(
+            f64::from_bits(headers.bits()),
+            pairs.as_mut_ptr(),
+            MAX_FIELDS as u32,
+        )
+    };
+    if count <= 0 {
+        return None;
+    }
+    let mut head = Vec::with_capacity(320);
+    let (mut k, mut v) = (
+        [0; perry_ffi::SHORT_STRING_MAX_LEN],
+        [0; perry_ffi::SHORT_STRING_MAX_LEN],
+    );
+    let message = match fields[Field::StatusMessage as usize] {
+        m if m.is_undefined() => super::response::status_text(code),
+        _ => return None,
+    };
+    head.extend_from_slice(b"HTTP/1.1 ");
+    push_number(&mut head, code as u64);
+    head.push(b' ');
+    head.extend_from_slice(message.as_bytes());
+    head.extend_from_slice(b"\r\n");
+    let (mut length, mut date) = (None, false);
+    for pair in pairs[..2 * count as usize].chunks_exact(2) {
+        let Some(name) = text(JsValue::from_bits(pair[0]), &mut k) else {
+            return None;
+        };
+        let Some(text) = text(JsValue::from_bits(pair[1]), &mut v) else {
+            return None;
+        };
+        if name.is_empty()
+            || name[0].is_ascii_digit()
+            || !name.iter().all(|b| is_token(*b))
+            || !text.iter().all(|b| (b' '..0x7f).contains(b) || *b == b'\t')
+        {
+            return None;
+        }
+        match name.len() {
+            14 if name.eq_ignore_ascii_case(b"content-length") => {
+                let Some(n) = std::str::from_utf8(text).ok().and_then(|t| t.parse().ok()) else {
+                    return None;
+                };
+                if length.replace(n).is_some() {
+                    return None;
+                }
+            }
+            4 if name.eq_ignore_ascii_case(b"date") => date = true,
+            10 if name.eq_ignore_ascii_case(b"connection")
+                || name.eq_ignore_ascii_case(b"keep-alive") =>
+            {
+                return None
+            }
+            17 if name.eq_ignore_ascii_case(b"transfer-encoding") => return None,
+            7 if name.eq_ignore_ascii_case(b"trailer") => return None,
+            _ => {}
+        }
+        head.extend_from_slice(name);
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(text);
+        head.extend_from_slice(b"\r\n");
+    }
+    let Some(length) = length else {
+        return None;
+    };
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let seq = state_slot(state, Key::Seq).to_number() as u64;
+    let socket = RootedSocket::new(f64::from_bits(state_slot(state, Key::Socket).bits()));
+    let Some(timeout) = turnloop_serve::commit_sized_head(&socket, seq, length) else {
+        return None;
+    };
+    if !date {
+        head.extend_from_slice(b"Date: ");
+        head.extend_from_slice(httpdate::fmt_http_date(std::time::SystemTime::now()).as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(b"Connection: keep-alive\r\n");
+    if timeout > 0.0 {
+        head.extend_from_slice(b"Keep-Alive: timeout=");
+        push_number(&mut head, (timeout / 1000.0) as u64);
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(b"\r\n");
+    // SAFETY: every byte written above is ASCII.
+    let head = unsafe { std::str::from_utf8_unchecked(&head) };
+    let string = |s: &str| {
+        f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(s).as_raw()).bits())
+    };
+    let message = scope.root_nanbox(string(message));
+    let head = string(head);
+    let head = scope.root_nanbox(head);
+    unsafe {
+        js_node_http_response_set_status(value(owner.get()), f64::from(code), message.get());
+        js_node_http_response_store_header(value(owner.get()), head.get());
+    }
+    Some(owner.get())
+}
+
+fn is_token(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
+fn push_number(out: &mut Vec<u8>, mut n: u64) {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&digits[at..]);
+}
+
+/// `end(body, callback)` of a response whose head [`write_head`] committed
+/// and whose body has the declared length. False, having changed nothing,
+/// otherwise.
+pub(crate) fn end(handle: i64, chunk: f64, callback: i64) -> bool {
+    let Some(state) = state(handle) else {
+        return false;
+    };
+    let (fields, true) = fields(handle) else {
+        return false;
+    };
+    let body = JsValue::from_bits(chunk.to_bits());
+    if is_true(fields[Field::Finished as usize])
+        || !fields[Field::Header as usize].is_string()
+        || !body.is_any_string()
+        || !state_slot(state, Key::WriteCallbacks).is_undefined()
+    {
+        return false;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let callback = scope.root_addr(callback);
+    let seq = state_slot(state, Key::Seq).to_number() as u64;
+    let Some(body) = jsvalue_to_body_bytes(chunk) else {
+        return false;
+    };
+    let mut unused = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+    let Some(head) = text(fields[Field::Header as usize], &mut unused) else {
+        return false;
+    };
+    let mut bytes = Vec::with_capacity(head.len() + body.len());
+    bytes.extend_from_slice(head);
+    bytes.extend_from_slice(&body);
+    let req = (fields[Field::Req as usize].bits() & PTR_MASK) as i64;
+    let socket = RootedSocket::new(f64::from_bits(state_slot(state, Key::Socket).bits()));
+    if turnloop_serve::committed_length(&socket, seq) != Some(body.len() as u64) {
+        return false;
+    }
+    super::request::mark_connection_written(req);
+    unsafe { js_node_http_response_mark_ended(value(owner.get())) };
+    turnloop_serve::send_committed(&socket, seq, &bytes, body.len() as u64, &mut || {
+        super::response_end::lean_flush_callback(value(owner.get()), callback.get())
+    });
+    true
+}
+
+/// Give the response the native state the general path works on, read from
+/// its object.
+#[cold]
+pub(crate) fn materialize(handle: i64) {
+    let Some(state) = state(handle) else {
+        return;
+    };
+    let (fields, _) = fields(handle);
+    let mut native = ResponseState::new();
+    let seq = state_slot(state, Key::Seq).to_number() as u64;
+    let socket = f64::from_bits(state_slot(state, Key::Socket).bits());
+    native.turnloop = (!connection_gone(state))
+        .then(|| super::response::response_route(socket, seq))
+        .flatten()
+        .or(Some((
+            super::turnloop_route::ResponseConnection::Closed,
+            seq,
+        )));
+    let code = fields[Field::StatusCode as usize];
+    if code.is_number() && code.to_number() > 0.0 {
+        native.status_code = code.to_number() as u16;
+    }
+    native.status_message = fields[Field::StatusMessage as usize].to_owned_string();
+    native.send_date = is_true(fields[Field::SendDate as usize]);
+    native.strict_content_length = is_true(fields[Field::StrictContentLength as usize]);
+    if let Some(head) = fields[Field::Header as usize].to_owned_string() {
+        native.header_committed = true;
+        // The status line is the committed one: the fields may have been
+        // written since.
+        let line = head.split("\r\n").next().unwrap_or_default();
+        let mut parts = line.splitn(3, ' ').skip(1);
+        if let Some(code) = parts.next().and_then(|code| code.parse().ok()) {
+            native.status_code = code;
+            native.status_message = parts.next().map(str::to_string);
+        }
+        native.committed_headers = Some(
+            head.split("\r\n")
+                .skip(1)
+                .filter_map(|line| line.split_once(": "))
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+        );
+    }
+    let ended = is_true(fields[Field::Finished as usize]);
+    native.headers_sent = ended;
+    native.writable_ended = ended;
+    native.writable_finished = ended;
+    super::request_payload::holding_collection(|| {
+        heap::attach_state(handle, native);
+    });
+}

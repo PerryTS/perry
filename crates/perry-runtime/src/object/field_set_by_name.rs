@@ -387,7 +387,7 @@ pub extern "C" fn js_object_set_field_by_name(
         // A Buffer is an ordinary object in Node (a Uint8Array), so `buf.foo = v`
         // stores an own property — and an own key SHADOWS the same-named prototype
         // method. Perry keeps buffers outside the object model (raw BufferHeader,
-        // no GcHeader), so this write used to be dropped entirely. mysql2's
+        // no GcHeader), so the write must be stored explicitly. mysql2's
         // `MockBuffer` packet sizer depends on it: it replaces the write methods of
         // a zero-length Buffer with a no-op, serializes once to measure, then
         // allocates for real. Store into the GC-traced buffer own-prop table (the
@@ -645,11 +645,8 @@ pub extern "C" fn js_object_set_field_by_name(
                 return;
             }
             if crate::value::addr_class::is_small_handle(raw as usize) {
-                // Handle-band id (2026-07-02 audit P1: the old `< 0x10000`
-                // guard was one zero short of HANDLE_BAND_MAX, so a
-                // POINTER-tagged fetch (0x40000+) or zlib id skipped handle
-                // dispatch and reached the raw GcHeader deref below —
-                // `response.myProp = v` deref'd the id as memory). Dispatch
+                // Handle-band id (up to HANDLE_BAND_MAX, e.g. a POINTER-tagged fetch (0x40000+) or zlib
+                // id): it is not memory, so it must not reach the raw GcHeader deref below. Dispatch
                 // to the registered handle property setter.
                 if let Some(dispatch) = handle_property_set_dispatch() {
                     if !key.is_null() {

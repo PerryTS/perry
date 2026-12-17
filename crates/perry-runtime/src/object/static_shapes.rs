@@ -619,6 +619,9 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 pub extern "C" fn js_shape_run_static_seed() {
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
+    let walk_skipped;
+    // R-KEYED-BUILTINS: the band this agent adopted, if any.
+    let adopted_band;
     {
         // SEEDLINK S3 order (GC review): trace and evacuation decode an
         // object's slots from its record, so no collection runs in this agent
@@ -640,22 +643,57 @@ pub extern "C" fn js_shape_run_static_seed() {
         // (birth copies them from the image), so they go in before any other
         // list.
         let adopted = install_image_seeds(program, band);
+        adopted_band = band.filter(|_| adopted);
         #[cfg(debug_assertions)]
         STATIC_RECORDS_BORN.with(|born| born.set(true));
         // R-STATIC-BAND S3 (R-DESC-ROW): the adopted band's descriptor rows
         // install from their band nodes; the walk below returns early for
         // each of them.
-        if let (true, Some(band)) = (adopted, band) {
-            // SAFETY: this agent's adopted band, before the walk.
-            unsafe { super::layout_desc::birth_band_desc_rows(program, band) };
-        }
+        walk_skipped = match (adopted, band) {
+            (true, Some(band)) => {
+                // SAFETY: this agent's adopted band, before the walk.
+                let born = unsafe { super::layout_desc::birth_band_desc_rows(program, band) };
+                band_completes_the_walk(program, band, born)
+            }
+            _ => false,
+        };
     }
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
-    crate::state::state().shapes.key_function_families();
-    // Object model step 0: atoms and compiler-owned layouts, after the
-    // hash-band seeds (a by-facts hit keeps their ids).
-    super::layout_desc::register_static_layouts_in(program);
+    crate::state::state()
+        .shapes
+        .key_function_families(adopted_band);
+    run_startup_walk(program, walk_skipped);
+    crate::object::layout_probe::report_row_colours_verified();
+}
+
+/// R-STATIC-BAND S4.1 (R-BAND-COMPLETE): the startup walk has nothing left
+/// to do in the primary agent that adopted `band` and installed `born` of
+/// its descriptor rows: the driver marked the band complete (every other
+/// descriptor of the walked section is one the walk leaves unchanged), the
+/// program has no lazy span (whose walk goes around it), and every row is
+/// installed (a row left out is the walk's to compute).
+fn band_completes_the_walk(
+    program: &crate::codegen_abi::PerryProgramTableV1,
+    band: &crate::codegen_abi::PerryStaticBandV1,
+    born: u32,
+) -> bool {
+    band.complete != 0 && program.lazy_count == 0 && born == band.desc_row_count
+}
+
+/// Object model step 0: atoms and compiler-owned layouts, after the
+/// hash-band seeds (a by-facts hit keeps their ids). Skipped as a whole when
+/// [`band_completes_the_walk`] (never row by row: a walk row that returns
+/// without installing still pays its descriptor reads). Under
+/// `PERRY_SEED_IMAGE_VERIFY` a skipped walk is checked: every row must be one
+/// the walk leaves unchanged.
+#[inline(always)]
+fn run_startup_walk(program: &crate::codegen_abi::PerryProgramTableV1, walk_skipped: bool) {
+    if !walk_skipped {
+        super::layout_desc::register_static_layouts_in(program);
+    } else if super::canonical_keys::seed_image_verifies() {
+        super::layout_desc::verify_skipped_walk();
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -723,6 +761,9 @@ fn install_image_seeds(
             let verify = image.verify != 0;
             if verify {
                 super::canonical_keys::set_seed_image_verifies();
+                // R-STATIC-BAND S4.6: the built-in records table creation
+                // adopted, before the family records take their keys.
+                crate::state::state().shapes.verify_builtin_records();
             }
             // SAFETY: the program's seed image: its entries and nodes.
             let (entries, nodes) = unsafe { (image.seeds(), image.nodes()) };
@@ -772,7 +813,14 @@ fn install_image_seeds(
                     band_adopted = adopted;
                     let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
                     let records = if born {
-                        shapes::birth_seed_records(seeds, entries, &mut born_rows, adopted)
+                        shapes::birth_seed_records(
+                            seeds,
+                            entries,
+                            &mut born_rows,
+                            adopted,
+                            band.filter(|_| adopted)
+                                .and_then(|band| shapes::BandRows::of(band, seeds.len())),
+                        )
                     } else {
                         0
                     };
@@ -781,6 +829,22 @@ fn install_image_seeds(
             };
             for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
                 if born_rows[i / 64] >> (i % 64) & 1 != 0 {
+                    // SAFETY: a born row's request, read for the census.
+                    census_layout_request("seed", seed.request, unsafe {
+                        (*seed.request).layout_word
+                    });
+                    continue;
+                }
+                // R-STATIC-BAND S4.4 (R-RECORD-IMAGE): an unbanded row's
+                // record is the row's, born here in seed order.
+                let unbanded =
+                    crate::codegen_abi::SEED_RECORD_IMAGED | crate::codegen_abi::SEED_RECORD_UNBANDED;
+                // SAFETY: the trie was born from this image (`born`); the
+                // whole seed install runs with collection suppressed.
+                if born
+                    && entry.flags & unbanded == unbanded
+                    && unsafe { shapes::birth_unbanded_row(seed, entry, band_adopted) }
+                {
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
                         (*seed.request).layout_word
@@ -798,7 +862,17 @@ fn install_image_seeds(
                     "perry-static-band: records verified (edges {edges}/{edge_slots} probe {edge_dist}, facts {facts}/{facts_slots} probe {facts_dist} image={facts_image})"
                 );
             }
+            #[cfg(debug_assertions)]
+            shapes::verify_extras_owners();
             if verify {
+                let (extended, image) = shapes::verify_extras_owners();
+                crate::raw_stderr::Line::new()
+                    .str("perry-seed-image: extension owners verified (")
+                    .dec(u64::from(extended))
+                    .str(" records, ")
+                    .dec(u64::from(image))
+                    .str(" in the image)")
+                    .emit();
                 eprintln!(
                     "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
@@ -807,6 +881,12 @@ fn install_image_seeds(
                     super::canonical_keys::plain_lists_verified(),
                     records
                 );
+                if band_adopted {
+                    let (plain, constfn) = shapes::copied_records_verified();
+                    eprintln!(
+                        "perry-seed-image: copied records verified ({plain} plain, {constfn} constfn)"
+                    );
+                }
             }
         }
         None => {
@@ -878,7 +958,34 @@ static PROGRAM_SEED_IMAGE: crate::codegen_abi::PerrySeedImageV1 =
 static PROGRAM_STATIC_BAND: crate::codegen_abi::PerryStaticBandV1 =
     crate::codegen_abi::PerryStaticBandV1::EMPTY;
 
-/// The band has been claimed (by the primary agent, once).
+/// R-PROTO-STATIC: the program's static proto pages: the driver's seed unit
+/// defines them (zero-filled writable pages, immutable header) when a band
+/// descriptor row names a class prototype; a runtime without them has none.
+#[cfg(not(target_family = "wasm"))]
+#[used(linker)]
+#[linkage = "weak"]
+#[unsafe(export_name = "perry_program_proto_pages")]
+static PROGRAM_PROTO_PAGES: crate::codegen_abi::PerryProtoPagesV1 =
+    crate::codegen_abi::PerryProtoPagesV1::EMPTY;
+
+/// Debug only: is `rows` the link-time program band's exact-facts array?
+/// (A test-built band array never is: the weak symbol is EMPTY there.)
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+pub(super) fn is_program_band_facts(rows: *const u8) -> bool {
+    let band = std::hint::black_box(std::ptr::addr_of!(PROGRAM_STATIC_BAND));
+    // SAFETY: the linker's definition of the symbol: an immutable header.
+    let facts = unsafe { (*band).facts };
+    !rows.is_null() && rows == facts.cast_const().cast::<u8>()
+}
+
+/// The band has been claimed (by the primary agent, once). Never reset, not
+/// by `perry_image_restart_v1` either: the band's tables and the ConstFn
+/// headers of its rows (`ShapeRecord::with_image_extras`) are the claiming
+/// agent's writable state and keep what it learned. The seeds of the next
+/// run find the first run's records present ([`install_seed`] returns on
+/// `published_static_request`); one that is gone is published with a heap
+/// extension. So no header ever gets a second record, and the order of
+/// retirement and re-seeding does not matter.
 static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// R-STATIC-BAND S1: the program's static band for THIS agent to adopt, or
@@ -938,6 +1045,15 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
                 // SAFETY: a band node row (`id < node_count`), unread so far.
                 unsafe { (*band.nodes.add(id as usize)).addr = cell as *const u8 };
             }
+        }
+        // R-PROTO-STATIC: the claim is the proof that this agent is the one
+        // primary that keeps the program's compiled class identity words in
+        // its static pages (the rows' prototype cells name them).
+        let pages = std::hint::black_box(std::ptr::addr_of!(PROGRAM_PROTO_PAGES));
+        // SAFETY: the linker's definition of the symbol: an immutable header
+        // naming zero-filled writable pages, adopted by this agent only.
+        unsafe {
+            shapes::adopt_program_proto_pages(&*pages);
         }
         Some(band)
     }
@@ -1281,22 +1397,21 @@ pub(crate) unsafe fn resolve_layout_request(
 ) -> crate::codegen_abi::PublishedShape {
     assert!(!request.is_null(), "missing static layout request");
     resolve_layout_fields(
-        std::ptr::addr_of_mut!((*request).shape_id),
+        std::sync::atomic::AtomicU32::from_ptr(std::ptr::addr_of_mut!((*request).shape_id)),
         LayoutWord((*request).layout_word),
         proto,
     )
 }
 pub(crate) unsafe fn resolve_layout_fields(
-    identity: *mut u32,
+    identity: &std::sync::atomic::AtomicU32,
     word: LayoutWord,
     proto: u64,
 ) -> crate::codegen_abi::PublishedShape {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    let cell = AtomicU32::from_ptr(identity);
-    let mut id = cell.load(Ordering::Acquire);
+    use std::sync::atomic::Ordering;
+    let mut id = identity.load(Ordering::Acquire);
     if id == 0 {
         let proposed = shapes::allocate_declared_layout_id(proto).0;
-        id = match cell.compare_exchange(0, proposed, Ordering::AcqRel, Ordering::Acquire) {
+        id = match identity.compare_exchange(0, proposed, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => proposed,
             Err(id) => id,
         };
@@ -1332,6 +1447,10 @@ fn publish_layout_facts(
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
 ) -> u32 {
     if let Some(word) = unsafe { shapes::published_static_request(request, count) } {
+        debug_assert!(
+            unsafe { shapes::published_word_keys_match(word, list.arr(), count) },
+            "static layout request {word:#x} reused for other keys"
+        );
         return census_layout_request(path, request, word);
     }
     let keys = list.arr();

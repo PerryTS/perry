@@ -1269,6 +1269,7 @@ fn try_indirect_eval_factory_call(
     let lowered = lowered?;
     if construct {
         Ok(Some(Expr::NewDynamic {
+            cjs_class_ref: None,
             byte_end: 0,
             callee: Box::new(lowered),
             args: Vec::new(),

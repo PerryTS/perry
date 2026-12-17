@@ -909,8 +909,6 @@ pub fn try_lower_extern_func_call(
     // Native library functions (bloom_draw_rect, bloom_init_window,
     // etc.) that aren't in the import map — emit a direct call so
     // the linker resolves them against the linked native .a library.
-    // Previously these were silently dropped (returned 0.0), which
-    // caused Bloom Engine games to render blank windows.
     //
     // #1110 (follow-up to #1085): a symbol declared in the source
     // package's `perry.nativeLibrary.functions` manifest is always

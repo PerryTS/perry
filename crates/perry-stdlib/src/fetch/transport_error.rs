@@ -124,11 +124,7 @@ impl FetchFailure {
 
 /// How a request the turnloop engine refused to build rejects.
 ///
-/// Before the reqwest fallback was removed, each of these was a *decline*: the
-/// caller ran a reqwest future instead, and the rejection text was whatever
-/// reqwest produced (or, for embedded credentials and `CONNECT`/`TRACE`, the
-/// request simply went out — reqwest is more permissive than undici). Each arm
-/// below is Node 26.5.1's answer for the same input, measured rather than
+/// Each arm below is Node's answer for the same input, measured rather than
 /// inferred; `test_gap_fetch_refused_requests.ts` pins them.
 pub(crate) enum Rejection {
     /// `TypeError: fetch failed` with a cause.

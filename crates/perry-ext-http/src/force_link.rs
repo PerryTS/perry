@@ -1,16 +1,17 @@
 //! Linker-retention anchors for perry-ext-http server module's `#[unsafe(no_mangle)]` FFI
 //! symbols. Split out of lib.rs (#4975) to stay under the 2000-line CI cap;
-//! see the `#[used] FORCE_LINK_HTTP_SERVER` table below for the mechanism.
+//! see the `FORCE_LINK_HTTP_SERVER` table below for the mechanism.
 
 // #1652: force the linker to retain perry-ext-http server module's `#[unsafe(no_mangle)]`
 // FFI symbols. The server functions are referenced only by codegen-generated callsites
 // in the *user* program — never by this crate's Rust. Under LTO / staticlib
 // emission they can therefore be dead-stripped, and the final link then
 // fails with `Undefined symbols: _js_node_http_create_server` for any
-// program that does `import { createServer } from 'node:http'` (the failure
-// originally tracked at #589, reopened as #1652). Anchoring their addresses
-// in a `#[used]` table makes the retention explicit so it can't silently
-// regress when nobody's npm import happens to reference a given symbol.
+// program that does `import { createServer } from 'node:http'`. Anchoring
+// their addresses in a `#[used(compiler)]` table makes the retention explicit.
+// `compiler`, not a bare `#[used]`: that one is also a root of the final link
+// (SHF_GNU_RETAIN / N_NO_DEAD_STRIP), and this crate is in the stdlib archive,
+// so every program that links the stdlib would keep the HTTP server.
 //
 // Resolution is by symbol name (C ABI): the `()` signatures below are only
 // ever used to take the function's address, never to call it, so they need
@@ -153,12 +154,12 @@ mod force_link_http_server {
     }
 }
 
-/// `#[used]` anchor table referencing every server FFI entry point so the
-/// linker keeps them in `libperry_ext_http.a`. See the module above (#1652).
+/// Anchor table referencing every server FFI entry point so the compiler keeps
+/// them in the archive. See the module above (#1652).
 /// Gated with the module on `not(test)` so the unit-test binary doesn't drag
 /// in the server's host-provided `perry_ffi_*` symbols.
 #[cfg(not(test))]
-#[used]
+#[used(compiler)]
 static FORCE_LINK_HTTP_SERVER: &[unsafe extern "C" fn()] = {
     use force_link_http_server::*;
     &[

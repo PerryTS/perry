@@ -135,6 +135,19 @@ pub fn namespace_member_var_key(namespace: &str, member: &str) -> String {
     format!("\0perry_namespace_var\0{namespace}\0{member}")
 }
 
+/// R-CLASS-REF-NEW: the namespace that holds the class a compiled CommonJS
+/// module exports under a key, as `require(source)` in the importing module
+/// names it ([`cjs_class_ref_key`]). Never a lexical binding: the class is
+/// reached only by the guarded `new` / `extends` that names it.
+pub fn cjs_class_ref_namespace(source: &str) -> String {
+    format!("\0perry_cjs_require\0{source}")
+}
+
+/// The class-table key of `require(source).key` ([`cjs_class_ref_namespace`]).
+pub fn cjs_class_ref_key(source: &str, key: &str) -> String {
+    namespace_member_class_key(&cjs_class_ref_namespace(source), key)
+}
+
 /// Internal key for a class-valued namespace member in the otherwise flat
 /// class-id table. Namespace aliases are local to a module, and the leading
 /// NUL keeps these synthetic entries disjoint from source-level class names.

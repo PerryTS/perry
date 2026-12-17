@@ -610,8 +610,8 @@ fn a_symbol_keyed_definition_names_the_symbol_in_the_add_error() {
 
 /// WPOQ3: a deleted key's tombstone in an overflow table keeps its storage
 /// slot but is no member; the store that re-adds the key through the overflow
-/// is an add, refused on an add-locked prototype (the lock used to read the
-/// tombstone as a key header and crash).
+/// is an add, refused on an add-locked prototype (the lock must not read the tombstone as
+/// a key header).
 #[test]
 fn a_deleted_layout_key_readded_through_the_overflow_is_an_add() {
     let _lock = crate::gc::global_side_table_test_lock();

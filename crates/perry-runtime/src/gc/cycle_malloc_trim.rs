@@ -199,8 +199,8 @@ pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome
 }
 
 /// `PERRY_GC_BLOCK_PERSIST_ALWAYS` — OFF by default. Set it to run the
-/// block-persistence pass on every cycle again, i.e. the behaviour before
-/// #9628 taught it to skip cycles whose root set is complete. Bisection knob;
+/// block-persistence pass on every cycle, including cycles whose root set is
+/// complete, which #9628 skips by default. Bisection knob;
 /// see `cycle::GcCycleState::block_persistence_is_redundant`.
 pub(super) fn block_persist_always_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -210,7 +210,7 @@ pub(super) fn block_persist_always_enabled() -> bool {
 }
 
 /// `PERRY_GC_MALLOC_PURGE` — ON by default; `=0`/`off`/`false` disables the
-/// mimalloc purge above and restores the pre-#9612 behaviour.
+/// mimalloc purge above.
 fn allocator_purge_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *crate::once_init::get_or_init(&ENABLED, || {
@@ -219,10 +219,9 @@ fn allocator_purge_enabled() -> bool {
 }
 
 pub(super) fn run_malloc_trim(_progress_kind: GcProgressKind) -> MallocTrimOutcome {
-    // #6179/#6180 RSS floor: budgeted cycles are the DEFAULT-path collector
-    // once incremental graduates — skipping allocator trim there meant a
-    // long-lived incremental process never returned freed allocator pages to
-    // the OS (2026-07-09 audit finding). Trim runs at Reclaim, outside the
+    // #6179/#6180 RSS floor: budgeted cycles are the DEFAULT-path collector, so they
+    // trim the allocator too; otherwise a long-lived incremental process never
+    // returns freed allocator pages to the OS. Trim runs at Reclaim, outside the
     // atomic tail, and is itself bounded allocator maintenance.
 
     // The test counter records that budgeted reclaim REACHED this call (the
@@ -327,16 +326,9 @@ pub(crate) const fn mimalloc_purge_available() -> bool {
 /// GC blocks are their own regions (`arena/region/apple.rs`,
 /// `arena/region/windows.rs`, the Linux reservation in
 /// `arena/region/reservation.rs`), so block allocation does not pass through
-/// mimalloc. mimalloc runs its deferred
-/// purges on its own allocation traffic, and GC block churn used to be much of
-/// it: freed collector and runtime memory then stayed dirty until the next
-/// full collection's [`run_allocator_purge`] (+5 MiB peak footprint on an
-/// Effect workload, where block allocations had been reusing that memory).
-/// On Linux the same holds: the Uint8Array stores and mark-stack pages a
-/// growth-paced full frees stayed resident until the next full whenever the
-/// minors between them did no large malloc traffic of their own (gcstress
-/// bursts: +50-110 MB peak RSS, all of it gone under
-/// `MIMALLOC_PURGE_DELAY=0`).
+/// mimalloc. mimalloc runs its deferred purges on its own allocation traffic,
+/// so memory freed by the collector and runtime stays dirty until the next full
+/// collection's [`run_allocator_purge`] unless that traffic drains it first.
 ///
 /// Drain those purges when the GC heap grows by a fresh region, at most once
 /// per mimalloc's default purge delay on each thread, so memory freed since
@@ -344,15 +336,23 @@ pub(crate) const fn mimalloc_purge_available() -> bool {
 /// `PERRY_GC_MALLOC_PURGE=0` disables this along with the cycle purge.
 #[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
 pub(crate) fn purge_allocator_on_region_growth() {
-    thread_local! {
-        static LAST_REGION_GROWTH_PURGE: Cell<Option<Instant>> = const { Cell::new(None) };
-    }
+    // A const `#[thread_local]` with no destructor, not a std `thread_local!`
+    // and not a linked-slot key: this runs under the arena block allocator,
+    // which `tls_hot::fill` reaches. A linked-slot key's cold path fills
+    // `tls_hot` and so recurses into the allocator; a std `LocalKey::with`
+    // that the optimizer leaves out of line is an indirect call through the
+    // key's accessor, which the gc-effects analyzer cannot resolve, so every
+    // allocating runtime entry becomes Reenters. This one is valid from the
+    // thread's first instruction (one thread-pointer-relative access), like
+    // `object/shapes_store.rs` AGENT_SHAPE_DIR.
+    #[thread_local]
+    static LAST_REGION_GROWTH_PURGE: Cell<Option<Instant>> = Cell::new(None);
     #[cfg(test)]
     TEST_REGION_GROWTH_PURGE_CHECKS.with(|c| c.set(c.get().saturating_add(1)));
     if !allocator_purge_enabled() {
         return;
     }
-    if !LAST_REGION_GROWTH_PURGE.with(|last| region_growth_purge_due(last, Instant::now())) {
+    if !region_growth_purge_due(&LAST_REGION_GROWTH_PURGE, Instant::now()) {
         return;
     }
     #[cfg(all(target_pointer_width = "64", feature = "alloc-mimalloc"))]

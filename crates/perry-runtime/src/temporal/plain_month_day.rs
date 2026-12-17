@@ -76,9 +76,7 @@ pub fn from_static(args: &[f64]) -> f64 {
     // `ToTemporalMonthDay(item, options)`: a string is parsed FIRST (invalid →
     // `RangeError`), a `PlainMonthDay` is cloned after `overflow` is read
     // (validating `options`), and a property bag reads its calendar + fields,
-    // then `overflow` LAST. (Previously this dropped `options` entirely, so a
-    // wrong-typed `options`, `overflow: "reject"`, or a bad overflow string
-    // never threw.)
+    // then `overflow` LAST.
     let item = raw_arg(args, 0);
     let opts = raw_arg(args, 1);
     if JSValue::from_bits(item.to_bits()).is_any_string() {

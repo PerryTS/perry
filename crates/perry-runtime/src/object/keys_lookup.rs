@@ -101,14 +101,11 @@ pub(crate) fn key_bytes_hash(name_ptr: *const u8, name_len: usize) -> u64 {
 
 /// Find `key_bytes` among the first `key_count` keys of `keys`.
 ///
-/// The [[Set]]/[[Get]] fallback walks used to do this with a per-element
-/// `js_array_get` + `js_string_key_matches` loop — the full JS-facing array
-/// accessor (pointer cleaning, typed-array and buffer registry probes,
-/// descriptor gates) per element, per property access. A computed-key site
-/// allocates a fresh key string every evaluation, so the pointer-keyed read
-/// plan in front of those walks never hits and every access paid the scan:
-/// measured 90.8 MILLION `js_array_get_f64` calls for 1.5 M property
-/// operations (~60 per access) on the dynamic-property benchmark.
+/// The [[Set]]/[[Get]] fallback walks must not compare through the JS-facing array accessor
+/// (`js_array_get` + `js_string_key_matches`: pointer cleaning, typed-array and buffer
+/// registry probes, descriptor gates) per element. A computed-key site allocates a fresh
+/// key string every evaluation, so the pointer-keyed read plan in front of those walks never
+/// hits and every access pays the scan (~60 element reads per access).
 ///
 /// Strategy: the shared shape index (`shape_slot_lookup`, content-validated,
 /// built once per shape) answers in O(1) for receivers at or above

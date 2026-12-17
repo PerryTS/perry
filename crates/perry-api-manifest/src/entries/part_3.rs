@@ -624,12 +624,9 @@ pub(crate) const API_MANIFEST_PART_3: &[ApiEntry] = &[
     internal_property("cluster", "setMaxListeners"),
     internal_property("cluster", "getMaxListeners"),
     // ===========================================================
-    // #513 Phase A: backfill receiver-less surface for modules that
-    // previously had zero entries. Without these, `module_has_any_entries`
-    // returned false and the unimplemented-API gate (#463) silently
-    // fell through to the old permissive behavior. One entry is enough
-    // to flip strictness on for the module — the entries below cover
-    // the most common surface so legitimate calls continue to compile.
+    // #513 Phase A: receiver-less surface. A module with no entry at all makes
+    // `module_has_any_entries` false, and the unimplemented-API gate (#463) then
+    // lets every member through. One entry turns strictness on for the module.
     // ===========================================================
 
     // --- fs (sync surface lowered to Expr::Fs* in expr_call.rs;

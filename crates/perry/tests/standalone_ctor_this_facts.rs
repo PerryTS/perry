@@ -4,8 +4,8 @@
 //! birth field of a prefix-stable class is a slot store, as it is in the
 //! inlined `new Packet(...)`, not the by-name `js_put_value_set` site.
 //!
-//! The standalone body used to be compiled as a function with id 0, so its
-//! `this` read the facts of whichever function has HIR id 0 (here `first`).
+//! The standalone body must not be compiled as a function with id 0, or its `this`
+//! reads the facts of whichever function has HIR id 0 (here `first`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

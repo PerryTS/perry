@@ -1,5 +1,5 @@
 //! Regression test for #5230: a non-resolvable (runtime-computed) dynamic
-//! `import(...)` no longer blocks the build by default — it applies the same
+//! `import(...)` does not block the build by default — it applies the same
 //! defer/notice/strict policy as #5206's eval deferral.
 //!
 //! Default (non-strict) behavior:
@@ -13,7 +13,7 @@
 //!      `Error` (not a crash/segfault, not a silent no-op).
 //!
 //! Strict mode (`--strict-dynamic-import`, `perry.dynamicImport = "error"`, or
-//! the broad `perry.strict = true`) restores the historical hard compile-time
+//! the broad `perry.strict = true`) restores the hard compile-time
 //! refusal ("not statically resolvable").
 
 use std::path::PathBuf;

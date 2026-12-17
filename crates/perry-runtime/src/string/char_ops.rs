@@ -158,9 +158,7 @@ pub(crate) use property_get::string_property_get_canonical;
 /// that round-trips, e.g. `"1"`) within `[0, length)`. Every other key returns
 /// `undefined`: `NaN`, `Infinity`, negatives, fractions like `1.5`,
 /// out-of-range indices, non-canonical strings like `"01"` / `" 1"` / `"1.0"`,
-/// and non-numeric keys. Previously codegen `fptosi`'d the key and called
-/// `js_string_char_at`, which truncated `1.5`→`1`, mapped `NaN`→`0`, returned
-/// `""` (not `undefined`) for OOB/negatives, and mis-resolved string keys.
+/// and non-numeric keys.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_get(s: *const StringHeader, key: f64) -> f64 {
     const UNDEFINED: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -746,12 +744,8 @@ pub extern "C" fn js_string_code_point_at(s: *const StringHeader, index: i32) ->
     }
 
     // Non-ASCII: go through the same lazy sparse index + cursor `charCodeAt`
-    // uses (#10055/#10067). This function used to walk the WTF-8 payload from
-    // byte 0 on every call, so a sequential scan over a string holding even one
-    // non-ASCII character was O(n^2) — #10656. `charCodeAt` and `s[i]` were
-    // moved off that walk by #10067; `codePointAt` was left on it, which is why
-    // a natively compiled `tsc` spent ~85% of its run in this function
-    // (`lib.dom.d.ts` carries 45 non-ASCII characters in 1.87 MB).
+    // uses (#10055/#10067). Walking the WTF-8 payload from byte 0 on every call would make a
+    // sequential scan over a string holding even one non-ASCII character O(n^2) (#10656).
     //
     // No bespoke decoding is needed: `codePointAt` is *defined* on code units,
     // so the spec algorithm is two indexed reads. `unit_at` keeps the bounded

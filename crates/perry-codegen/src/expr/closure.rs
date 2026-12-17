@@ -156,15 +156,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             is_arrow,
             ..
         } => {
-            // captures_this used to be a hard error here. Phase H.3
-            // initializes the closure's `this_stack` with a sentinel
-            // when enclosing_class is set, so the body lowering won't
-            // crash on `this` references — they just produce garbage
-            // until full this-capture support lands. The wrong-but-
-            // doesn't-crash trade unblocks dozens of test files.
-            //
-            // Async-closure handling (post #1021 phase 2): async closures
-            // whose body contains an `await` are pre-rewritten upstream
+            // Async closures whose body contains an `await` are pre-rewritten upstream
             // by `transform_async_to_generator` (via
             // `transform_plain_async_closure_body` in
             // `perry-transform/src/generator.rs`). By the time codegen sees

@@ -74,6 +74,7 @@ pub(super) fn lower_masked_window_ta_tier(
     values_i32: bool,
     make_elem: fn(String) -> crate::expr::MaskedWindowElem,
     bound_i32: &str,
+    slow_label: &str,
     merge_label: &str,
 ) -> Result<()> {
     let mut hoisted: Vec<(u32, crate::expr::MaskedWindowElem)> = Vec::new();
@@ -105,6 +106,7 @@ pub(super) fn lower_masked_window_ta_tier(
             },
         );
     }
+    let copy = clone_body::begin_copy(ctx);
     lower_for_after_init_with_i32_bound(
         ctx,
         init,
@@ -114,6 +116,7 @@ pub(super) fn lower_masked_window_ta_tier(
         loop_label,
         Some((matched.counter_id, bound_i32.to_string())),
     )?;
+    clone_body::enter_only_if_leaf(ctx, copy, "range_ta", matched.counter_id, slow_label);
     ctx.receiver_descriptors.dematerialize_scope(scope_id);
     if !ctx.block().is_terminated() {
         ctx.block().br(merge_label);

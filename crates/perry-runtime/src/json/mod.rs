@@ -143,29 +143,19 @@ thread_local! {
     /// **GC-managed `ArrayHeader*`** — so `scan_parse_roots_mut` visits every
     /// frame's every key as a real (marking AND rewriting) root.
     ///
-    /// ★ #7268: this comment used to assert the invariant that made the raw
-    /// key safe —
+    /// ★ #7268: pointer identity is a stable shape ID only if no GC runs over the user object
+    /// graph within one top-level stringify call, and `toJSON` falsifies that: it is user JS,
+    /// it allocates, it can reach a safepoint, and the minor there is evacuating. A stale key
+    /// then either misses (merely slow) or, worse, **collides with a newly-allocated array at
+    /// the recycled address and matches the wrong shape**; and
+    /// `set_to_json_key_for_template_field` reads the property NAME strings out of `keys_arr`,
+    /// i.e. dereferences retired from-space.
     ///
-    /// > within one top-level stringify call no GC runs over the user object
-    /// > graph (the buffer/result allocations don't move keys arrays), so
-    /// > pointer identity is a stable shape ID
-    ///
-    /// — and `toJSON` falsifies it. A `toJSON` is user JS: it allocates, it
-    /// can reach a safepoint, and the minor there is evacuating. A stale key
-    /// then either misses (merely slow) or, worse, **collides with a
-    /// newly-allocated array at the recycled address and matches the wrong
-    /// shape**; and `set_to_json_key_for_template_field` reads the property
-    /// NAME strings out of `keys_arr`, i.e. dereferences retired from-space.
-    ///
-    /// ★ Why a stack rather than a moved-out `Vec`. Reentrancy used to be
-    /// handled by `take_shape_cache()` moving the whole cache into a Rust
-    /// local for the duration of the inner call. While it sat there the root
-    /// scanner could not see it, so the inner call — the `toJSON`, i.e.
-    /// precisely the code that moves things — left every saved key stale, and
-    /// the outer call resumed using them. Keeping the frames in the TLS is
-    /// what makes the scanner's coverage complete; `take`/`restore` now push
-    /// and pop a frame instead of moving the storage out of the collector's
-    /// reach.
+    /// ★ Why a stack rather than a moved-out `Vec`: a cache moved into a Rust local for the
+    /// inner call is invisible to the root scanner, so the inner call (the `toJSON`, i.e.
+    /// precisely the code that moves things) would leave every saved key stale and the outer
+    /// call would resume using them. Keeping the frames in the TLS is what makes the
+    /// scanner's coverage complete; `take`/`restore` push and pop a frame.
     ///
     /// Frame 0 always exists (the top-level call's), so the emit path never
     /// has to check for an empty stack.
@@ -715,11 +705,9 @@ impl Drop for SavedShapeCache {
 /// templates and (worse) clear them on exit, dangling pointers we already
 /// handed out. Mirrors `take_stringify_buf` in spirit.
 ///
-/// #7268: this used to `mem::take` the cache into a Rust local. The storage
-/// then sat outside the TLS — and therefore outside `scan_parse_roots_mut`'s
-/// reach — for the whole of the inner call, which is the call that runs user
-/// `toJSON` code and moves things. Pushing a frame keeps every saved key
-/// visible to the collector.
+/// #7268: pushing a frame, rather than moving the cache into a Rust local, keeps every
+/// saved key visible to `scan_parse_roots_mut` during the inner call, which runs user
+/// `toJSON` code and moves things.
 #[inline]
 pub(crate) fn take_shape_cache() -> SavedShapeCache {
     SHAPE_CACHE.with(|c| c.borrow_mut().push(Vec::new()));
@@ -927,7 +915,7 @@ pub(crate) fn test_clear_parse_roots() {
     parse_scalar::clear_key_cache();
     PARSE_SHAPE_CACHE.with(|cache| cache.borrow_mut().clear());
     parse_reuse::clear_caches();
-    // #7268: the stringify-side cache is a GC root now, so a template left
+    // #7268: the stringify-side cache is a GC root, so a template left
     // behind by an earlier test on this thread would hand the next test's
     // collector a pointer into an arena that no longer exists.
     clear_shape_cache();
@@ -1321,10 +1309,8 @@ mod tests {
     }
 
     /// The Number whose bits are the address of a live object is a Number:
-    /// only the tagged value is the object. (An object used to be reachable
-    /// through its bare address; every heap reference a walk meets is a
-    /// tagged value now, so the guess is gone and with it the one Number per
-    /// live object that serialized as that object.)
+    /// only the tagged value is the object. Every heap reference a walk meets is a tagged
+    /// value, so no Number is read as the object at that address.
     #[test]
     fn stringify_the_number_with_an_objects_address_bits_is_that_number() {
         let input = br#"{"a":1,"b":"two"}"#;
@@ -1405,10 +1391,8 @@ mod tests {
 
     #[test]
     fn stringify_typed_array_emits_node_index_shape() {
-        // Regression (#5111): a `TypedArrayHeader`-backed typed array (small
-        // ones have NO GcHeader) used to reach `gc_obj_type`, read garbage 8
-        // bytes before the header, and SIGSEGV. It must serialize as the Node
-        // index shape `{"0":v,…}` instead.
+        // Regression (#5111): a `TypedArrayHeader`-backed typed array must
+        // serialize as the Node index shape `{"0":v,…}`.
         unsafe {
             let ta = crate::typedarray_hook_slots::typed_array_alloc(
                 crate::typedarray_hook_slots::KIND_INT32,

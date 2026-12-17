@@ -24,14 +24,47 @@ enum WeakKey {
     Permanent,
 }
 
-/// Only exact host ownership or an existing named immortal symbol proves a
-/// key. Class functions are pointers (P3 B4b: no 0x7FFE class immediates),
-/// so they are host-owned and collectible like any closure.
+/// An immortal weak key: an image cell (realm or CTEVAL program image, a range
+/// test with no load) or an existing named immortal symbol. It is live by
+/// construction, so every weak decision answers Live for it before the host
+/// is asked anything, and nothing is registered with the host for it.
+pub(crate) fn immortal_weak_key(address: usize) -> bool {
+    image_weak_key(address) || crate::symbol::is_permanent_weak_symbol_key(address)
+}
+
+fn image_weak_key(address: usize) -> bool {
+    #[cfg(test)]
+    if IMMORTAL_KEY_SABOTAGE.with(Cell::get) != 0 {
+        return false;
+    }
+    super::super::image_cells::is_image_cell(address)
+}
+
+#[cfg(test)]
+crate::perry_thread_local! {
+    /// Test knockout: 1 = an image cell is not an immortal key (base: refused
+    /// at admission); 2 = it is classified as a host key (the weak pass asks
+    /// the host, which cannot attribute it: protocol stop).
+    pub(crate) static IMMORTAL_KEY_SABOTAGE: Cell<u8> = const { Cell::new(0) };
+}
+
+/// Only exact host ownership or an immortal key proves a key. The image
+/// range test comes first: an image cell is never host memory. Class
+/// functions are pointers (P3 B4b: no 0x7FFE class immediates), so they are
+/// host-owned and collectible like any closure.
 fn key_kind(bits: u64) -> Option<WeakKey> {
     match bits & crate::value::TAG_MASK {
         crate::value::POINTER_TAG => {
             let address = (bits & crate::value::POINTER_MASK) as usize;
-            if host_owns_payload(address) {
+            #[cfg(test)]
+            if IMMORTAL_KEY_SABOTAGE.with(Cell::get) == 2
+                && super::super::image_cells::is_image_cell(address)
+            {
+                return Some(WeakKey::Managed(address));
+            }
+            if image_weak_key(address) {
+                Some(WeakKey::Permanent)
+            } else if host_owns_payload(address) {
                 Some(WeakKey::Managed(address))
             } else if crate::symbol::is_permanent_weak_symbol_key(address) {
                 Some(WeakKey::Permanent)
@@ -47,16 +80,12 @@ pub(crate) fn host_weak_key_is_valid(bits: u64) -> bool {
     if !host_weak_collections_enabled() {
         return false;
     }
-    match key_kind(bits) {
-        // This mutator-only validation preserves Symbol.for rejection even
-        // for an internally constructed registered managed symbol. The trace
-        // and weak pass do not read a key header before final liveness.
-        Some(WeakKey::Managed(_)) => {
-            !crate::symbol::value_is_global_registered_symbol(f64::from_bits(bits))
-        }
-        Some(WeakKey::Permanent) => true,
-        None => false,
-    }
+    // This mutator-only validation preserves Symbol.for rejection for every
+    // key, an image symbol or an internally constructed registered managed
+    // symbol included. The trace and weak pass do not read a key header
+    // before final liveness.
+    key_kind(bits).is_some()
+        && !crate::symbol::value_is_global_registered_symbol(f64::from_bits(bits))
 }
 
 fn active_epoch() -> bool {

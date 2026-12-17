@@ -50,6 +50,8 @@ pub fn declare_phase1(module: &mut LlModule) {
     // Executable entry metadata: generated `main` seeds the source module path
     // before any module init can observe `process.argv`.
     module.declare_function("js_set_process_entry_path", VOID, &[PTR, I32]);
+    // The C `main`'s argc/argv, which Rust's std cannot see on musl.
+    module.declare_function("js_set_process_args", VOID, &[I32, PTR]);
     // Handle-method dispatcher wiring (issue #86). Stdlib provides the
     // real impl; when only runtime is linked, it's a no-op stub.
     module.declare_function("js_stdlib_init_dispatch", VOID, &[]);
@@ -111,6 +113,7 @@ pub fn declare_phase1(module: &mut LlModule) {
 
     // NaN-boxing wrappers (bridge between raw handles and NaN-boxed doubles).
     module.declare_function("js_nanbox_string", DOUBLE, &[I64]);
+    module.declare_function("js_string_value_of", DOUBLE, &[I64]);
     module.declare_function("js_nanbox_pointer", DOUBLE, &[I64]);
     module.declare_function("js_nanbox_get_pointer", I64, &[DOUBLE]);
     module.declare_function(

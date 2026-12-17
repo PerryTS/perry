@@ -824,15 +824,11 @@ unsafe fn store_codepoint_string(
 /// space materialize as a single code point per ECMA-262 §22.1.5 String
 /// Iterator Records, so `[..."🎉"]` yields a 1-element array (not 2).
 ///
-/// #9431: this used to run `std::str::from_utf8(bytes)` and return an EMPTY
-/// array on `Err`. Perry string payloads are WTF-8, not UTF-8 — a lone
-/// surrogate (`"a\ud83db"`, the half of a pair a slicing bug or a chunked
-/// decoder leaves behind) is a legal payload that `from_utf8` rejects — so
-/// `Array.from` silently answered `[]` for the whole string while `[...s]` and
-/// `for…of` over the same string were correct. Step the raw bytes with the
-/// bounded `wtf8_step` decoder instead, which yields one code point per step
-/// and reports a lone surrogate as its own single-unit step, exactly as the
-/// string iterator does.
+/// Perry string payloads are WTF-8, not UTF-8: a lone surrogate (`"a\ud83db"`, the half of
+/// a pair a slicing bug or a chunked decoder leaves behind) is a legal payload that
+/// `from_utf8` rejects. Step the raw bytes with the bounded `wtf8_step` decoder, which
+/// yields one code point per step and reports a lone surrogate as its own single-unit
+/// step, exactly as the string iterator does (#9431).
 pub(crate) unsafe fn js_array_from_string_codepoints(
     s: *const crate::string::StringHeader,
 ) -> *mut ArrayHeader {
@@ -846,9 +842,8 @@ pub(crate) unsafe fn js_array_from_string_codepoints(
 
     // GC safety: `js_string_from_bytes` allocates, and a collection can both
     // reclaim and (under evacuation) MOVE the source string and the result
-    // array. The pre-#9431 loop held a raw `elements` pointer and a borrow of
-    // the source payload across every per-element allocation — pre-existing,
-    // and exactly the `string/split.rs` hazard. Root both, re-read the source
+    // array, so no raw `elements` pointer or borrow of the source payload may live across a
+    // per-element allocation. Root both, re-read the source
     // after each allocation, and store each part into the rooted array
     // immediately.
     let scope = crate::gc::RuntimeHandleScope::new();

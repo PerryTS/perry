@@ -45,7 +45,25 @@ fn needs_guard(ctx: &FnCtx<'_>, key: &Expr) -> bool {
         key,
         Expr::String(_) | Expr::Number(_) | Expr::Integer(_) | Expr::WellKnownSymbol(_)
     ) && !crate::type_analysis::is_numeric_expr(ctx, key)
+        && !never_string(key)
         && !allowed()
+}
+
+/// The operator alone fixes the value's type to a non-string: an update
+/// (`x++`, `o.k--`, `a[i]++`) yields ToNumeric of the old value (a Number or
+/// a BigInt), a unary operator a Number, a BigInt or a Boolean, a comparison
+/// a Boolean, a binary operator other than `+` a Number or a BigInt. None is
+/// ever the string `"__proto__"`, whatever the operands hold.
+fn never_string(key: &Expr) -> bool {
+    match key {
+        Expr::Update { .. }
+        | Expr::PropertyUpdate { .. }
+        | Expr::IndexUpdate { .. }
+        | Expr::Unary { .. }
+        | Expr::Compare { .. } => true,
+        Expr::Binary { op, .. } => !matches!(op, perry_hir::BinaryOp::Add),
+        _ => false,
+    }
 }
 
 /// Lower the store `expr` with its computed key marked for the guard.

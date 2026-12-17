@@ -21,6 +21,7 @@ use super::state::STATE_DIRTY;
 /// builds no further frame. Dirty is cleared before the frame, so a set made
 /// during construction or input dispatch skips the idle sleep.
 fn run_frames(mut frame: impl FnMut()) {
+    let headless = super::headless::size().is_some();
     while !EXIT_FLAG.load(Ordering::Acquire) {
         #[cfg(not(target_arch = "wasm32"))]
         crate::event_pump::js_loop_turn_bounded(0);
@@ -36,11 +37,17 @@ fn run_frames(mut frame: impl FnMut()) {
         if EXIT_FLAG.load(Ordering::Acquire) {
             break;
         }
+        if headless {
+            super::headless::feed_next();
+        }
         let _ = drain_input();
         if EXIT_FLAG.load(Ordering::Acquire) {
             break;
         }
-        if !STATE_DIRTY.load(Ordering::Acquire) {
+        if headless && !STATE_DIRTY.load(Ordering::Acquire) && super::headless::script_exhausted() {
+            break;
+        }
+        if !headless && !STATE_DIRTY.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(16));
         }
     }
@@ -50,6 +57,7 @@ fn run_frames(mut frame: impl FnMut()) {
 /// called every frame and must return a Widget handle.
 ///
 /// Lifecycle:
+///   0. With `PERRY_TUI_HEADLESS` set, skip the terminal steps (1, 2, 4) and print the final grid; see `headless.rs`.
 ///   1. Enable raw mode + spawn the byte reader.
 ///   2. Clear screen + home cursor.
 ///   3. Loop:
@@ -70,17 +78,22 @@ pub extern "C" fn js_perry_tui_run(component: i64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let component_closure = scope.root_raw_const_ptr(component as *const ClosureHeader);
 
-    // Enter alt screen + clear + hide cursor. (Alt screen via DECSET 1049
-    // is widely supported and means we don't pollute the user's primary
-    // scrollback with our cell-grid output.)
-    {
-        use std::io::Write;
-        let stdout = std::io::stdout();
-        let mut h = stdout.lock();
-        let _ = h.write_all(b"\x1b[?1049h\x1b[2J\x1b[H\x1b[?25l");
-        let _ = h.flush();
+    let headless = super::headless::size().is_some();
+    if headless {
+        super::headless::load_script();
+    } else {
+        // Enter alt screen + clear + hide cursor. (Alt screen via DECSET 1049
+        // is widely supported and means we don't pollute the user's primary
+        // scrollback with our cell-grid output.)
+        {
+            use std::io::Write;
+            let stdout = std::io::stdout();
+            let mut h = stdout.lock();
+            let _ = h.write_all(b"\x1b[?1049h\x1b[2J\x1b[H\x1b[?25l");
+            let _ = h.flush();
+        }
+        enable_raw_mode();
     }
-    enable_raw_mode();
 
     run_frames(|| {
         let widget_v = component_closure
@@ -95,6 +108,14 @@ pub extern "C" fn js_perry_tui_run(component: i64) -> f64 {
         let widget_handle = super::handle_object::tui_widget_id_from_bits(widget_v.to_bits());
         super::ffi::paint_root_for_run(widget_handle);
     });
+
+    if headless {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(super::ffi::headless_grid_text().as_bytes());
+        let _ = out.flush();
+        return f64::from_bits(JSValue::undefined().bits());
+    }
 
     // Restore terminal state.
     disable_raw_mode();

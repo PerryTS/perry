@@ -130,9 +130,7 @@ impl CopyingPointerSet {
         // begins with a header, so a real object's header is on the same
         // registered range as its user pointer; `range_base` is the guard that
         // keeps a garbage candidate sitting at the very start of a range from
-        // becoming a read of the unmapped page below it. Before #7742 this was
-        // two `classify_heap_space` calls for addresses 8 bytes apart, on
-        // EVERY visited slot.
+        // becoming a read of the unmapped page below it.
         let Some((space, range_base, object_starts, large_storage)) =
             crate::arena::classify_heap_storage_in_range_by(addr, self.owner)
         else {

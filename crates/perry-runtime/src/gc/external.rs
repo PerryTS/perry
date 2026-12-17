@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 #[path = "external_weak.rs"]
 mod weak_collections;
-pub(crate) use weak_collections::host_weak_key_is_valid;
+pub(crate) use weak_collections::{host_weak_key_is_valid, immortal_weak_key};
 #[path = "external_array.rs"]
 mod array_growth;
 #[path = "external_root_attribution.rs"]
@@ -495,7 +495,10 @@ pub unsafe extern "C" fn perry_gc_visit_roots(ctx: *mut c_void, visit: EdgeCallb
     flush("native_class_values");
     for index in 0..scanners {
         let (scanner, name) = MUTABLE_ROOT_SCANNERS.with(|s| {
-            let entry = s.borrow()[index];
+            let entry = s
+                .borrow()
+                .get(index)
+                .expect("mutable root scanner index within the length read above");
             (entry.scanner, entry.name)
         });
         scanner(&mut visitor);

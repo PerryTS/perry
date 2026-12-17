@@ -9,9 +9,12 @@
 mod accumulator_scope;
 pub(crate) mod bounded_poll;
 mod bulk_idioms;
+mod clone_body;
 mod counter_bound;
 mod for_loop;
 mod i32_counter;
+#[cfg(test)]
+mod i32_counter_tests;
 mod iterator_record;
 mod length_hoist;
 mod local_mutation;
@@ -30,6 +33,10 @@ use accumulator_scope::{emit_packed_numeric_accumulator_admission, PackedAccumul
 use bulk_idioms::{
     lower_numeric_bulk_fill_loop, lower_numeric_range_add_loop, lower_strided_tagged_fill_loop,
     match_numeric_bulk_fill_loop, match_numeric_range_add_loop, match_strided_tagged_fill_loop,
+};
+pub(super) use clone_body::{
+    begin_straight_copy, enter_only_if_leaf, statements_are_proven, trace_unproven_region,
+    CloneScope,
 };
 use counter_bound::dynamic_bound_private_counter_is_safe;
 pub(crate) use counter_bound::emit_js_value_is_number;
@@ -77,9 +84,7 @@ pub(super) use packed_range::{
     packed_f64_range_loop_body_collect, packed_f64_range_loop_compound_alias_fold,
     packed_f64_range_loop_compound_alias_fold_all,
 };
-pub(crate) use safepoint::{
-    clear_loop_body_shadow_slots, emit_gc_loop_body_end_safepoint, emit_gc_loop_safepoint,
-};
+pub(crate) use safepoint::{clear_loop_body_shadow_slots, emit_gc_loop_safepoint};
 pub(crate) use while_loop::{lower_do_while, lower_while};
 
 use super::*;

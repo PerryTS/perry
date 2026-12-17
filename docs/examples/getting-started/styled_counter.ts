@@ -1,7 +1,7 @@
 // demonstrates: counter from getting-started/first-app.md with styled widgets
 // docs: docs/src/getting-started/first-app.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, tvos-simulator, watchos-simulator, web, wasm
+// targets: ios-simulator, tvos-simulator, watchos-simulator, web
 // run: false
 
 import {

@@ -719,9 +719,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // failed to populate this node, which `collect_modules`
                 // should have raised as a compile error. Fall through to the
                 // runtime fallback (#6660: builtin-or-`ERR_MODULE_NOT_FOUND`
-                // rejection — historically this arm rejected with literal
-                // `undefined`, which surfaced as a reasonless
-                // `Uncaught (in promise) undefined`) rather than crashing the IR.
+                // rejection, never a reasonless `undefined`) rather than crashing the IR.
                 if paths.is_empty() {
                     let spec_val = roots.reread(ctx, spec)?;
                     let hooked = ctx.block().call(
@@ -1146,14 +1144,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     .block()
                     .call(DOUBLE, "js_unresolved_namespace_stub", &[]));
             }
-            // #4950: built-in globals that HIR lowers to `ExternFuncRef` even
-            // in VALUE position (the `is_builtin_function` timer set —
-            // `setTimeout`, `setImmediate`, …) used to fall through to the
-            // TAG_TRUE sentinel, so `var localSetImmediate = setImmediate`
-            // read a boolean and calling through it threw `value is not a
-            // function` (scheduler's host-callback setup, → react-reconciler
-            // → every React renderer). Resolve them to the same
-            // `populate_global_this_builtins` closure `globalThis.<name>`
+            // #4950: built-in globals that HIR lowers to `ExternFuncRef` even in VALUE position (the
+            // `is_builtin_function` timer set — `setTimeout`, `setImmediate`, …) must not fall through
+            // to the TAG_TRUE sentinel: `var localSetImmediate = setImmediate` has to be callable
+            // (scheduler's host-callback setup, → react-reconciler → every React renderer). Resolve
+            // them to the same `populate_global_this_builtins` closure `globalThis.<name>`
             // reads, which is callable through the dynamic dispatch path.
             if is_global_this_builtin_name(name) {
                 crate::expr::property_get::globalget::emit_global_value_installs(ctx, name);
@@ -1163,10 +1158,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // (`const nodeTimers = require('node:timers')`, adopted to an
             // import by the CJS wrap) — materialize the real native-module
             // namespace object so member reads, monkey-patch writes, and
-            // enumeration behave. Previously fell through to TAG_TRUE:
-            // `typeof nodeTimers === "boolean"` and Next.js's
-            // fast-set-immediate extension threw on
-            // `nodeTimers.setImmediate = patched` at startup.
+            // enumeration behave: `typeof nodeTimers` must not be "boolean" (Next.js's
+            // fast-set-immediate extension writes `nodeTimers.setImmediate = patched` at startup).
             if let Some(source) = ctx.imported_class_sources.get(name) {
                 let bare = source.strip_prefix("node:").unwrap_or(source).to_string();
                 if perry_hir::is_node_builtin_module(&bare) {

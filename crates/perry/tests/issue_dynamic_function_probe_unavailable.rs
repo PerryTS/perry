@@ -8,13 +8,13 @@
 //!
 //! Perry is ahead-of-time compiled and can NEVER honor a runtime
 //! `new Function(<string built at runtime>)` — that call throws at
-//! construction. Historically the empty-body probe const-folded to a working
-//! no-op, so the probe reported the capability as *available* — a lie. A
-//! feature-detecting JIT (e.g. zod 4's object-validator) then enabled its
-//! codegen path and threw on the first real dynamic body, rejecting the
+//! construction. The empty-body probe must not const-fold to a working
+//! no-op: it would report the capability as *available*, and a
+//! feature-detecting JIT (e.g. zod 4's object-validator) would enable its
+//! codegen path and throw on the first real dynamic body, rejecting the
 //! surrounding async work.
 //!
-//! By default the probe now throws at construction (dynamic-codegen reported
+//! By default the probe throws at construction (dynamic-codegen reported
 //! unavailable), so such libraries take their interpreter fallback. Opt out with
 //! `PERRY_EVAL_CSP=0`, which restores the spec-literal empty-function fold. Real
 //! literal bodies (`new Function("return 42")`, the `return this` globalThis

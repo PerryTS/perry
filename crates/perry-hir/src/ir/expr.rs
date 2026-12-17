@@ -541,6 +541,13 @@ pub enum Expr {
         /// The callee as V8's CallPrinter renders it (`o.a`, `X`), for the
         /// "is not a constructor" TypeError; `None` for a synthesized `new`.
         callee_text: Option<Box<str>>,
+        /// R-CLASS-REF-NEW: the callee is syntactically `require(source).key`
+        /// of a compiled CommonJS module (a const destructured from, or a
+        /// member read of, that module's static require edge): `(source,
+        /// key)`. Only a candidate: codegen constructs the class the module
+        /// exports under `key` directly when the callee's value IS that
+        /// class's shared class object, and dynamically otherwise.
+        cjs_class_ref: Option<Box<(String, String)>>,
     },
 
     /// Dynamic `new` with spread arguments — `new <callee>(...args)`.
@@ -1709,12 +1716,18 @@ pub enum Expr {
         // buffer[i] -> number
         buffer: Box<Expr>,
         index: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
     BufferIndexSet {
         // buffer[i] = value
         buffer: Box<Expr>,
         index: Box<Expr>,
         value: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
 
     // Typed array operations
@@ -1725,12 +1738,18 @@ pub enum Expr {
         // uint8array[i] -> number
         array: Box<Expr>,
         index: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
     Uint8ArraySet {
         // uint8array[i] = value
         array: Box<Expr>,
         index: Box<Expr>,
         value: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
 
     /// Generic typed array constructor: `new Int32Array([1, 2, 3])` etc.
@@ -1841,28 +1860,6 @@ pub enum Expr {
     ChildProcessKillProcess(Box<Expr>),      // child_process.killProcess(handleId) -> void
 
     // Fetch operations
-    FetchWithOptions {
-        // fetch(url, {method, body, headers}) -> Promise<Response>
-        url: Box<Expr>,
-        method: Box<Expr>,
-        body: Box<Expr>,
-        // Statically-extracted headers from an object *literal* whose keys are
-        // all plain (non-computed) string/ident keys: `{ "k": v, ... }`.
-        headers: Vec<(String, Expr)>,
-        // A dynamically-built headers value (a variable, a spread literal, a
-        // call like `Object.assign`/`new Headers`, etc.) that can only be
-        // serialized at runtime. When `Some`, it takes precedence over the
-        // static `headers` pairs above. See #4932.
-        headers_dynamic: Option<Box<Expr>>,
-        // The `init.signal` AbortSignal, when present, so the request can be
-        // aborted (`controller.abort()` / `AbortSignal.timeout`). Lowered to a
-        // `js_fetch_set_pending_signal` call emitted just before the fetch.
-        signal: Option<Box<Expr>>,
-        // The `init.redirect` mode, when present. Lowered to the pending-mode
-        // bridge immediately before `js_fetch_with_options`, whose ABI predates
-        // RequestInit redirect support.
-        redirect: Option<Box<Expr>>,
-    },
     FetchGetWithAuth {
         // fetchWithAuth(url, authHeader) -> Promise<Response>
         url: Box<Expr>,
@@ -2751,10 +2748,6 @@ pub enum Expr {
     /// isNaN(value) -> boolean
     /// Check if value is NaN
     IsNaN(Box<Expr>),
-    /// Internal: check if a value is TAG_UNDEFINED or a bare IEEE NaN
-    /// (emitted by the lowerer for destructuring defaults). Returns a
-    /// NaN-boxed boolean.
-    IsUndefinedOrBareNan(Box<Expr>),
     /// isFinite(value) -> boolean
     /// Check if value is finite
     IsFinite(Box<Expr>),

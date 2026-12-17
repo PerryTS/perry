@@ -43,9 +43,9 @@ indicators without dB conversion.
 
 ### `audioGetWaveform(sampleCount)`
 
-Get recent waveform samples for visualization. Pass the number of samples you
-want; the runtime returns the most recent N readings from its internal ring
-buffer. Useful for drawing waveform displays or level history charts.
+Get the last `sampleCount` sound levels (up to 256), oldest first, as an array
+of the values `audioGetLevel()` had after each buffer of audio. Useful for
+drawing level history charts.
 
 ### `audioSetOutputFilename(filename)`
 
@@ -58,7 +58,7 @@ called **before** `audioStartRecording`.
 Begin writing captured microphone audio to the file set by
 `audioSetOutputFilename`. The output is a WAV file (16-bit PCM, mono) at the
 [capture sample rate](#platform-implementations) of the host. The destination is
-read when the recording stops: without one, nothing is written. On `--target web-runtime`, a second start during
+read when the recording stops: without one, nothing is written. On `--target web`, a second start during
 a recording keeps the current take, earlier audio included; native hosts restart
 it.
 
@@ -98,9 +98,13 @@ then start the file writer.
 | Android | AudioRecord (JNI) | RECORD_AUDIO permission |
 | Linux | PulseAudio (libpulse-simple) | None (system-level) |
 | Windows | WASAPI (shared mode) | None |
-| Web (`--target web-runtime`) | `getUserMedia`, Web Audio and `MediaRecorder` | Browser permission prompt |
+| Web (`--target web`) | `getUserMedia`, Web Audio and `MediaRecorder` | Browser permission prompt |
 
-On `--target web-runtime`, `audioStart()` waits for the permission answer and
+In a browser without `MediaRecorder`, metering works but nothing is recorded:
+`audioStartRecording()` logs an error to the console and `audioStopRecording()`
+writes no file.
+
+On `--target web`, `audioStart()` waits for the permission answer and
 returns `0` if it is refused. The meters update while the program is idle, at the
 browser's sample rate, and recordings are captured with `MediaRecorder` and
 written as 16-bit mono WAV to the program's (in-browser) filesystem.
@@ -112,8 +116,7 @@ The capture sample rate, which is also the one written to the WAV header:
 - **Android and Linux:** 48 kHz.
 - **Web:** the rate of the browser's `AudioContext`.
 
-Every platform applies the same A-weighting filter (IEC 61672 standard,
-3 cascaded biquad sections).
+Every platform applies the same A-weighting curve (IEC 61672 standard).
 
 ## Next Steps
 

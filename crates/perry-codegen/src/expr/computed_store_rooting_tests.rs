@@ -110,7 +110,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
 /// Counted under BOTH root lowerings on purpose, because which one runs is an
 /// platform decision, and a test that silently measured zero under the
 /// other would be a gate that cannot fail. Under the statepoint lowering — the
-/// default since #7370 — a root slot is an `alloca ptr addrspace(1)`; under the
+/// default — a root slot is an `alloca ptr addrspace(1)`; under the
 /// shadow-stack lowering it is a `js_shadow_slot_bind`. Both arms of each
 /// comparison are compiled in the same process with the same settings, so only
 /// the difference is read.

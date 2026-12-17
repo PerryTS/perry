@@ -26,7 +26,7 @@ pub(crate) fn install(
     window: &ApplicationWindow,
     app: &Application,
     name: &str,
-) -> Option<&'static str> {
+) -> Option<WindowState> {
     let store = FrameStore::new(name)?;
     let restored = store.load();
     if let Some(frame) = restored {
@@ -48,9 +48,5 @@ pub(crate) fn install(
             }
         }
     });
-    restored.map(|frame| match frame.state {
-        WindowState::Normal => "normal",
-        WindowState::Maximized => "maximized",
-        WindowState::Fullscreen => "fullscreen",
-    })
+    restored.map(|frame| frame.state)
 }

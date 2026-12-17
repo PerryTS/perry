@@ -618,10 +618,16 @@ pub(crate) fn typed_array_proto_methods(proto: *mut crate::object::ObjectHeader)
         install(proto);
     }
 }
+/// Whether `%TypedArray%.prototype` can be born on its declared layout. The
+/// realm defines that layout in programs whose features leave the methods out,
+/// and those keep an ordinary prototype.
+pub(crate) fn typed_array_proto_fill_installed() -> bool {
+    #[cfg(test)]
+    install_byte_dispatch();
+    TYPED_ARRAY_PROTO_FILL.peek().is_some()
+}
 /// The methods of a `%TypedArray%.prototype` born on its declared layout
-/// (R-DECL-FILL); returns `values`, which `@@iterator` is. The realm reached
-/// the declared layout, so its methods are installed: an empty slot is a
-/// defect in the install selection.
+/// (R-DECL-FILL); returns `values`, which `@@iterator` is.
 pub(crate) fn typed_array_proto_fill(fill: crate::object::layout_desc::DeclFill) -> f64 {
     #[cfg(test)]
     install_byte_dispatch();

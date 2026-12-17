@@ -318,7 +318,9 @@ pub struct PerryLayoutDesc {
     pub parent_class_id: u32,
     /// Immutable layout-owned method index, or null.
     pub methods: *const methods::PerryFamilyMethods,
-    pub shape_id: u32,
+    /// The id the first birth or registration publishes into the image. Atomic
+    /// because it is written while `&PerryLayoutDesc` borrows are live.
+    pub shape_id: std::sync::atomic::AtomicU32,
     /// The static GC scan plan ([`crate::codegen_abi::layout_gc_plan`]): bit 31
     /// set and the slots that may hold a heap pointer in bits 0..=30, or 0 for
     /// the generic walk. Immutable image data emitted by codegen; the
@@ -503,7 +505,7 @@ section_sentinel!(
     PerryLayoutDesc,
     PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
-        shape_id: 0,
+        shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
         family: SENTINEL_FAMILY,
         variant: 0,
@@ -687,6 +689,11 @@ pub(crate) use registration::register_one_bound;
 #[cfg(test)]
 pub(crate) use registration::register_static_layouts;
 pub(crate) use registration::register_static_layouts_in;
+pub(crate) use registration::verify_skipped_walk;
+#[cfg(test)]
+pub(crate) use registration::walk_leaves_row;
+#[cfg(test)]
+pub(crate) use registration::STARTUP_WALK_ROWS;
 
 /// Allocate an object of a registered layout: the header, `slot_count`
 /// slots holding the hole marker, and the layout word. The caller (a static
@@ -874,6 +881,9 @@ unsafe fn finish_layout_object(
         // GC_STORE_AUDIT(POINTER_FREE): All three stores write the immediate TAG_HOLE to physical object slots. They introduce no pointer/child edge; allocation or rooted object custody surrounds the fill and shape publication follows.
         *fields.add(i) = crate::value::TAG_HOLE;
     }
+    if slots != 0 {
+        debug_assert_word_admits(obj, 0, word);
+    }
     mark_layout_object_facts(obj, d);
     // The unpublished header already carries this declared layout. Birth
     // creates carrier duty, not a structural mutation: it must not enter
@@ -1017,6 +1027,7 @@ pub(crate) unsafe fn alloc_derived_layout_object(
         // GC_STORE_AUDIT(POINTER_FREE): All three stores write the immediate TAG_HOLE to physical object slots. They introduce no pointer/child edge; allocation or rooted object custody surrounds the fill and shape publication follows.
         *fields.add(i) = crate::value::TAG_HOLE;
     }
+    debug_assert_word_admits(obj, 0, shape);
     mark_layout_object_facts(obj, d);
     if !crate::arena::pointer_in_nursery(obj as usize) {
         super::shapes::note_old_generation_carrier(super::shapes::shape_record_for_word(shape));
@@ -1307,7 +1318,13 @@ pub(crate) unsafe fn prototype_image(
     {
         return None;
     }
-    if !bound.is_empty() && register_one_bound(d, (*d).shape_id, bound) != id {
+    if !bound.is_empty()
+        && register_one_bound(
+            d,
+            d.shape_id.load(std::sync::atomic::Ordering::Acquire),
+            bound,
+        ) != id
+    {
         return None;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1670,6 +1687,72 @@ pub(crate) fn family_of_class(class_id: u32) -> Option<(u32, *const PerryLayoutD
     (actual == parent).then_some((index, desc))
 }
 
+/// Every store of a layout word into an object header goes past this check
+/// (debug builds and `shape-fact-audit`; nothing in release). Compiled code stores an optional key
+/// by comparing the word alone (perry-codegen `expr/family_slot.rs`), so the
+/// word itself must promise, for each key whose slot may hold the hole:
+///
+/// * the slot is inside the object, and
+/// * the slot holds the hole unless the object had a key there before, under
+///   the layout `previous` (a word that names no layout: a birth).
+///
+/// Call it before the word is written, or at a birth once the slots are.
+///
+/// # Safety
+/// `obj` is a live object or a newborn with its `GcHeader` written.
+#[inline(always)]
+pub(crate) unsafe fn debug_assert_word_admits(
+    obj: *const ObjectHeader,
+    previous: u32,
+    target: LayoutWord,
+) {
+    if cfg!(any(debug_assertions, feature = "shape-fact-audit")) {
+        check_word_admits(
+            obj,
+            layout_id_of_word(previous),
+            layout_id_of_word(target.0),
+        );
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn check_word_admits(obj: *const ObjectHeader, previous: u32, target: u32) {
+    use super::{key_attrs, shapes};
+    if previous == target || !shapes::is_layout_word(target) {
+        return;
+    }
+    let Some(record) = shapes::shape_record_for_word(LayoutWord(target)) else {
+        return;
+    };
+    if !super::key_view::summary_may_have_holes(record.summary()) {
+        return;
+    }
+    let keys = record.keys() as usize as *const crate::array::ArrayHeader;
+    let before = shapes::is_layout_word(previous)
+        .then(|| shapes::shape_record_for_word(LayoutWord(previous)))
+        .flatten();
+    for pos in 0..record.logical_key_count() {
+        if key_attrs::keys_entry(keys, pos) & key_attrs::ENTRY_OPTIONAL == 0 {
+            continue;
+        }
+        let slot = key_attrs::key_storage_slot(keys, pos);
+        assert!(
+            slot < super::object_inline_capacity(obj),
+            "layout {target:#x} names optional slot {slot}, past the end of the object"
+        );
+        let had_key = before.is_some_and(|before| {
+            let keys = before.keys() as usize as *const crate::array::ArrayHeader;
+            (0..before.logical_key_count())
+                .any(|pos| key_attrs::key_storage_slot(keys, pos) == slot)
+        });
+        assert!(
+            had_key || store::family_slot_word(obj, slot) == crate::value::TAG_HOLE,
+            "layout {target:#x} (from {previous:#x}): optional slot {slot} of an absent key is no hole"
+        );
+    }
+}
+
 /// Is `word` the layout word of class `class_id`'s own family descriptor
 /// (the layout its births are stamped with)? A literal family names class 0
 /// in its descriptor, so its objects are told by this word, not their class
@@ -1681,6 +1764,28 @@ pub(crate) fn word_is_class_family_layout(word: u32, class_id: u32) -> bool {
     };
     let desc = declaration.instance_layout;
     !desc.is_null() && family_for_word(word) == Some(desc)
+}
+
+/// Is `word` a fill-last sibling of class `class_id`'s own family layout? An
+/// out-of-order optional fill steps a family object to the family's key list
+/// with the filled key last, every key at its slot (`shapes::fill_last`), and
+/// later out-of-order fills step it on the same way. The sibling names no
+/// family descriptor (its positions are not the descriptor's), so the object
+/// is told by the edges: `word` is reached from the family's own word by
+/// fill-last steps.
+pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
+    let Some(declaration) = super::class_registry::declarations::class_declaration(class_id) else {
+        return false;
+    };
+    let desc = declaration.instance_layout;
+    if desc.is_null() {
+        return false;
+    }
+    let Some(own) = registered_layout_id(unsafe { load_layout_id(desc) }) else {
+        return false;
+    };
+    let word = layout_id_of_word(word);
+    own != word && super::shapes::fill_last_reaches(LayoutWord(own), LayoutWord(word))
 }
 
 /// Is `d` a layout of class family `class_id` or of a family descending
@@ -2211,8 +2316,8 @@ pub(crate) unsafe fn snap_image_replay_birth(
     id: u32,
     fam_serial: u64,
 ) -> Result<u32, String> {
-    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Acquire};
-    let cell = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut());
+    use std::sync::atomic::{AtomicU64, Ordering::Acquire};
+    let cell = &(*desc).shape_id;
     let layout = (*desc).layout_id;
     if !lazy && cell.load(Acquire) != 0 {
         return Err(format!(
@@ -2262,7 +2367,7 @@ pub(crate) unsafe fn snap_image_test_family_layout() -> *const PerryLayoutDesc {
     let mut fam = std::ptr::read((*orig).proto);
     fam.serial = 0;
     let mut d = std::ptr::read(orig);
-    d.shape_id = 0;
+    d.shape_id = std::sync::atomic::AtomicU32::new(0);
     d.proto = Box::leak(Box::new(fam));
     Box::leak(Box::new(d))
 }

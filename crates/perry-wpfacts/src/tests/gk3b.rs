@@ -96,7 +96,7 @@ fn gk3b_red_value_unknown_key() {
 /// KEEP (a): the getter runs at the read: its program object result is what
 /// a global read yields (`.w` reads `leak`, not Dead). A read of
 /// `globalThis` itself may be `leak` too (the key may be "globalThis"), so
-/// the define may also run on `leak`: the old path there (not proven).
+/// the define may also run on `leak`: not proven there.
 #[test]
 fn gk3b_keep_getter_result_visible() {
     let src = "class L { w = 1; }
@@ -138,7 +138,7 @@ fn gk3b_keep_value_then_delete() {
     assert!(not_dead(&v), "C may be A, got {v:?}\n{dump}");
 }
 
-/// KEEP (b): the old path where the rule does not apply.
+/// KEEP (b): forms the rule does not cover.
 #[test]
 fn gk3b_keep_old_path() {
     for define in [
@@ -148,7 +148,7 @@ fn gk3b_keep_old_path() {
         "Object.defineProperty(g, String(process.argv[2]), { get: () => A, set(v: any) { console.log(v); }, configurable: true });",
         // not the global object alone
         "const o: any = process.argv[2] === \"o\" ? globalThis : Array.prototype;\n        Object.defineProperty(o, String(process.argv[3]), { get: () => A, configurable: true });",
-        // defineProperties: stays on the old path
+        // defineProperties: not covered by the rule
         "Object.defineProperties(g, { [String(process.argv[2])]: { get: () => A, configurable: true } });",
     ] {
         let src = program(define);

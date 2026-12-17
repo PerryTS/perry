@@ -516,9 +516,8 @@ pub(super) const MEDIA_ROWS: &[NativeModSig] = &[
         args: &[NA_F64],
         ret: NR_F64,
     },
-    // `zlib.createBrotliDecompress(options?)` — now a real Transform-stream
-    // handle (previously a feature-check Buffer stub; axios's
-    // `typeof createBrotliDecompress === 'function'` gate still passes).
+    // `zlib.createBrotliDecompress(options?)` — a real Transform-stream handle (axios's
+    // `typeof createBrotliDecompress === 'function'` gate passes).
     NativeModSig {
         module: "zlib",
         has_receiver: false,

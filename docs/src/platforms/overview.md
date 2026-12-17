@@ -15,7 +15,7 @@ Perry compiles TypeScript to native executables for 10 platform families from th
 | Wear OS | `--target wearos` | JNI/Android SDK (shared) | Android backend on a watch |
 | Windows | `--target windows` | Win32 | Full support (112/112) |
 | Linux | `--target linux` | GTK4 | Full support (112/112) |
-| Web / WebAssembly | `--target web` *(alias `--target wasm`)* | DOM/CSS via WASM bridge | Full support (168 widgets) |
+| Web / WebAssembly | `--target web` *(older names `web-runtime`, `wasm`)* | DOM/CSS in a page directory; Chrome and Edge 137, Firefox 153, Safari 27 or later | Most widgets; [the exceptions](../ui/web-dom.md) fail to link |
 
 ## Cross-Compilation
 
@@ -28,7 +28,7 @@ perry app.ts -o app --target ios-simulator
 perry app.ts -o app --target visionos-simulator
 perry app.ts -o app --target tvos-simulator
 perry app.ts -o app --target watchos-simulator
-perry app.ts -o app --target web   # alias: --target wasm
+perry app.ts -o dist --target web   # a page directory
 perry app.ts -o app --target windows
 perry app.ts -o app --target linux
 perry app.ts -o app --target android

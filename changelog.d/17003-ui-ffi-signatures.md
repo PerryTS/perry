@@ -1,0 +1,1 @@
+`SplitView` on iOS, tvOS and visionOS gives its first child the left panel at a fixed preferred width, instead of reading both from unset registers. `tableGetFilterText` and `pollOpenFile` return an empty string on the systems that lack them.

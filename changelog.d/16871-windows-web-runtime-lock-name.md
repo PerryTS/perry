@@ -1,0 +1,1 @@
+The web-runtime build lock on Windows is named with `perry_hex::encode` instead of formatting a sha2 digest array with `{:x}`, which has no `LowerHex`, so `perry` with `target-wasi` compiles for `x86_64-pc-windows-msvc` again.

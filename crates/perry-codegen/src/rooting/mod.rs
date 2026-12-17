@@ -286,49 +286,18 @@ mod tests {
 // it is the same one the runtime settled on for layer 3 (`RuntimeHandle::
 // across_*`): never hand out an unrooted handle at all.
 //
-// HOW MUCH WEAKER, MEASURED RATHER THAN ASSERTED.
-//
-// The first module migrated (`expr/url_main.rs`) was sabotaged four ways, each
-// reintroducing a historic bug shape, and each result recorded:
-//
-//   arm                                                      compiles? caught by
-//   -------------------------------------------------------- --------- ---------
-//   #7192 in the BORROW form (the doctests above)             NO (E0499) rustc
-//   hold the `call_with_roots` result across a lowering       yes        nothing
-//   the verbatim pre-#7453 code, via bare `ctx.block()`       yes        nothing
-//   reach back into `expr::temp_root`                         yes        ledger test
-//   hold the operand guard so it can be released on one arm   yes        ledger test
-//
-// So state it plainly: **on the real emitter this API does not make the bug
-// fail to compile.** It removes the bug from the path of least resistance --
-// there is no expression in it that yields an unrooted register, and no guard
-// for a caller to mis-release -- and the ledger test denies the escape hatch.
-// A lowering that reaches past the API into `ctx.block()` is exactly as
-// writable as it was before.
-//
-// The third row is the one worth reading twice. Reintroducing #7453 verbatim
-// produced IR that `gc_root_dominance_check.py` reports as CLEAN in all three
-// of its modes -- dominance 0, unrooted-allocas 0, stale-registers identical to
-// the control. Its `--moving-only` filter discards the window because
-// `js_url_coerce_string` is absent from `POLL_CAPABLE_RUNTIME`, even though
-// #7453's own fix added it to `ALLOC_RE`. Dropping that filter surfaces 11
-// stale uses at `js_url_new_with_base` in the sabotaged arm and 0 in the
-// migrated one, so the shape IS expressible -- the gate just cannot see it.
-// Filed separately; not fixed here, because widening a gate is its own change
-// with its own corpora to measure.
-//
-// Which is the real argument for the migration rather than for the checker:
-// for the raw-register shape there is currently no automated defence at all,
-// and the API is the only thing that makes the correct form the easy one.
+// **On the real emitter this API does not make the bug fail to compile.** It removes the
+// bug from the path of least resistance -- there is no expression in it that yields an unrooted
+// register, and no guard for a caller to mis-release -- and the ledger test denies the escape
+// hatch.
+// A lowering that reaches past the API into `ctx.block()` is still just as writable.
 // ---------------------------------------------------------------------------
 
 /// The raw, order-sensitive rooting API.
 ///
-/// **PRIVATE, and that is the campaign's terminal condition** (#7615). It used
-/// to be `crate::expr::temp_root`, reachable from anywhere in the crate, and
-/// every bug in the #7341 family was an ordering mistake against it: a push
-/// below the collection point (#7192), a truncate at the wrong slot, a release
-/// on one arm of an `if` (#7462), a re-read taken above the window (#7114).
+/// **PRIVATE** (#7615). Every bug in the #7341 family was an ordering mistake against
+/// it: a push below the collection point (#7192), a truncate at the wrong slot, a
+/// release on one arm of an `if` (#7462), a re-read taken above the window (#7114).
 ///
 /// A private module inside `rooting` makes each of those unwritable outside
 /// this file rather than merely uncounted — the ledger in `ledger.rs` can only
@@ -533,6 +502,36 @@ pub(crate) fn with_operands_rooted<'f, R>(
     with_operands_rooted_across(ctx, exprs, &[], |_| Ok(()), |ctx, vals, ()| body(ctx, vals))
 }
 
+/// [`with_operands_rooted`] for operands the caller lowers in its own form:
+/// `lower` returns an operand's JS value, which the group protects exactly as
+/// it protects a `lower_expr` result, plus registers the caller keeps that
+/// hold no heap reference (numbers, bits). `body` gets the re-read values and
+/// those registers. R-OOB-NAN's element reads are the user: a number, the raw
+/// value for the consumer's generic arm, and the bit that selects that arm.
+pub(crate) fn with_operands_rooted_lowered<'f, X, R>(
+    ctx: &mut FnCtx<'f>,
+    exprs: &[&Expr],
+    mut lower: impl FnMut(&mut FnCtx<'f>, &Expr) -> Result<(String, X)>,
+    body: impl FnOnce(&mut FnCtx<'f>, &[String], Vec<X>) -> Result<R>,
+) -> Result<R> {
+    use temp_root::{any_may_trigger_gc, root_operands_begin};
+
+    let mut group = root_operands_begin(exprs.len());
+    let out = (|| {
+        let mut kept = Vec::with_capacity(exprs.len());
+        for (i, expr) in exprs.iter().enumerate() {
+            let (value, extra) = lower(ctx, expr)?;
+            let collects = any_may_trigger_gc(ctx, exprs[i + 1..].iter().copied());
+            group.push(ctx, expr, &value, collects);
+            kept.push(extra);
+        }
+        let values = group.reread(ctx, exprs)?;
+        body(ctx, &values, kept)
+    })();
+    group.release(ctx);
+    out
+}
+
 /// [`with_operands_rooted`], but with a caller-controlled lowering step wedged
 /// between the operand group and its re-read.
 ///
@@ -580,10 +579,8 @@ pub(crate) fn with_operands_rooted_across<'f, T, R>(
 /// answers *false* for a plain local and drops the root, which is #7154 at that
 /// exact site (`js_regexp_test` dereferencing a from-space `RegExpHeader`).
 ///
-/// So this takes the answer rather than deriving it, and the precedent is
-/// deliberate: `temp_root::guard_store_operand_across` already had to, for the
-/// same reason and since #7201. What stays centralised is the part that can
-/// drift — `operand_protection` still decides *how* each operand is protected
+/// So this takes the answer rather than deriving it. What stays centralised is the
+/// part that can drift — `operand_protection` still decides *how* each operand is protected
 /// (root / re-derive / reuse). Only the window's extent is stated here, and it
 /// is stated as "yes", the conservative answer.
 ///

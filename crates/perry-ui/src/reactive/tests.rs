@@ -5,6 +5,11 @@ use super::*;
 use perry_ffi::{alloc_string, ClosureHeader, JsThis};
 use std::cell::RefCell;
 
+/// The handle of the `n`th state created, from 1.
+fn nth_state(n: usize) -> i64 {
+    handle::of(n - 1)
+}
+
 thread_local! {
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static MODAL: Cell<bool> = const { Cell::new(false) };
@@ -32,6 +37,7 @@ const fn fake(textfield: TextfieldSync, defer_foreach: Option<fn() -> bool>) -> 
         closure_ptr: nanboxed_closure_ptr,
         child_handle: nanboxed_child_handle,
         defer_foreach,
+        observe_textfield: None,
         textfield,
     }
 }
@@ -178,12 +184,12 @@ fn on_change_callback_may_register_another() {
             0.0
         }
         let closure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(second, 1), 0);
-        state_on_change(1, boxed(closure));
+        state_on_change(nth_state(1), boxed(closure));
         0.0
     }
     setup(&PLAIN);
     let s = state_create(0.0);
-    assert_eq!(s, 1);
+    assert_eq!(s, nth_state(1));
     state_on_change(
         s,
         boxed(perry_ffi::alloc_closure(
@@ -202,6 +208,11 @@ fn suppressed_textfield_is_not_written_back() {
     setup(&SUPPRESSING);
     let s = state_create(0.0);
     let binding = bind_textfield(s, 50);
+    assert_eq!(
+        take_log(),
+        ["field 50 0"],
+        "a bound field shows the state's value"
+    );
     assert!(textfield_binding(50).is_some_and(|b| Rc::ptr_eq(&b, &binding)));
     binding.suppress.set(true);
     state_set(s, 1.0);
@@ -210,6 +221,20 @@ fn suppressed_textfield_is_not_written_back() {
     state_set(s, 2.0);
     assert_eq!(take_log(), ["field 50 2"]);
     assert!(!binding.suppress.get());
+}
+
+/// An observer that writes back turns a numeric state into text if it sees the first value.
+#[test]
+fn a_textfield_is_observed_after_it_shows_the_state() {
+    static OBSERVING: NativeOps = NativeOps {
+        observe_textfield: Some(|_, field| log(format!("observe {}", field.textfield_handle))),
+        ..PLAIN
+    };
+    setup(&OBSERVING);
+    let s = state_create(42.0);
+    bind_textfield(s, 50);
+    assert_eq!(take_log(), ["field 50 42", "observe 50"]);
+    assert_eq!(state_get(s), 42.0);
 }
 
 #[test]
@@ -690,15 +715,15 @@ mod keyed_rows {
         take_log();
         state_set(s, array(&[10.0]));
         take_log();
-        state_set(2, 11.0);
+        state_set(nth_state(2), 11.0);
         assert_eq!(take_log(), ["text 301 11"]);
         assert_eq!(
-            state_get(6).to_bits(),
+            state_get(nth_state(6)).to_bits(),
             UNDEFINED_BITS,
             "disposed row's item is cleared"
         );
-        assert_eq!(state_get(4).to_bits(), UNDEFINED_BITS);
-        state_set(6, 1.0);
+        assert_eq!(state_get(nth_state(4)).to_bits(), UNDEFINED_BITS);
+        state_set(nth_state(6), 1.0);
         assert_eq!(
             take_log(),
             Vec::<String>::new(),
@@ -933,7 +958,7 @@ mod keyed_rows {
         let (s, _) = start(&[10.0, 20.0, 30.0]);
         // State 1 is the list; each row then creates its item and index (2, 3 for the first).
         let change = perry_ffi::alloc_closure(perry_ffi::js_function_info!(chg, 1), 0);
-        state_on_change(2, boxed(change));
+        state_on_change(nth_state(2), boxed(change));
         MODE.with(|m| m.set(1));
         TARGET.with(|t| t.set(s));
         NEXT.with(|n| n.set(array(&[30.0, 15.0, 40.0])));
@@ -952,7 +977,7 @@ mod keyed_rows {
         let (s, _) = start(&[10.0, 20.0, 30.0]);
         for_each_keyed_init(91, s, key_closure(), row_closure());
         let change = perry_ffi::alloc_closure(perry_ffi::js_function_info!(chg, 1), 0);
-        state_on_change(2, boxed(change));
+        state_on_change(nth_state(2), boxed(change));
         MODE.with(|m| m.set(1));
         TARGET.with(|t| t.set(s));
         NEXT.with(|n| n.set(array(&[30.0, 15.0, 40.0])));
@@ -974,7 +999,7 @@ mod keyed_rows {
     fn throwing_row_on_change_removes_rows_and_the_next_set_recovers() {
         let (s, _) = start(&[10.0, 20.0, 30.0]);
         let change = perry_ffi::alloc_closure(perry_ffi::js_function_info!(chg, 1), 0);
-        state_on_change(2, boxed(change));
+        state_on_change(nth_state(2), boxed(change));
         MODE.with(|m| m.set(2));
         FIRED.with(|f| f.set(0));
         take_log();
@@ -996,4 +1021,61 @@ mod keyed_rows {
         assert_eq!(model, vec![101, 102, 103]);
         assert_eq!(RENDERS.with(Cell::get), 3);
     }
+}
+
+/// A state the compiler could not bind is read and written through the runtime's dispatch.
+#[test]
+fn an_unbound_state_is_reached_through_the_runtime() {
+    unsafe extern "C" {
+        fn js_native_call_method(
+            receiver: f64,
+            name: *const u8,
+            name_len: usize,
+            args: *const f64,
+            args_len: usize,
+        ) -> f64;
+    }
+    unsafe extern "C" fn next(_: *const ClosureHeader, _: JsThis, n: f64) -> f64 {
+        n + 1.0
+    }
+    setup(&PLAIN);
+    state_create(1.0);
+    let s = state_create(2.0);
+    let receiver = f64::from_bits(perry_ffi::JsValue::from_handle(s as u64).bits());
+    let call = |name: &str, args: &[f64]| unsafe {
+        js_native_call_method(
+            receiver,
+            name.as_ptr(),
+            name.len(),
+            args.as_ptr(),
+            args.len(),
+        )
+    };
+    call("set", &[3.0]);
+    assert_eq!((call("get", &[]), state_get(nth_state(1))), (3.0, 1.0));
+    state_set(
+        s,
+        boxed(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(next, 1),
+            0,
+        )),
+    );
+    assert_eq!(call("value", &[6.0]), 7.0);
+}
+
+#[test]
+fn set_text_reaches_the_text_with_that_id() {
+    setup(&PLAIN);
+    let id = || string_ptr("text_ids_total") as *const u8;
+    let value = || string_ptr("5") as *const u8;
+    unsafe {
+        set_text_by_id(id(), value());
+        assert!(take_log().is_empty(), "no text has the id yet");
+        name_text(901, id());
+        name_text(902, std::ptr::null());
+        set_text_by_id(id(), value());
+        set_text_by_id(id(), std::ptr::null());
+        set_text_by_id(std::ptr::null(), value());
+    }
+    assert_eq!(take_log(), ["text 901 5", "text 901 "]);
 }

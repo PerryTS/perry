@@ -1,6 +1,6 @@
 //! A recompile of unchanged sources reuses every cached module object whatever
-//! the job count, output path or PATH wrapper, while another `clang` on PATH
-//! still changes the key.
+//! the job count, output path, PATH wrapper or host `clang`. On the external
+//! backend another `clang` on PATH changes the key.
 #![cfg(target_os = "linux")]
 
 use serde_json::Value;
@@ -12,6 +12,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn compile(project: &Path, output: &str, jobs: &str, path: &OsString) -> Value {
+    compile_with_backend(project, output, jobs, path, "1")
+}
+
+fn compile_with_backend(
+    project: &Path,
+    output: &str,
+    jobs: &str,
+    path: &OsString,
+    inprocess: &str,
+) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(project)
         .args(["--format", "json", "compile", "main.ts", "-o", output])
@@ -20,6 +30,7 @@ fn compile(project: &Path, output: &str, jobs: &str, path: &OsString) -> Value {
         .env("PATH", path)
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env("PERRY_DISABLE_BUILD_CACHE", "1")
+        .env("PERRY_LLVM_INPROCESS", inprocess)
         .env("PERRY_MODULE_JOBS", jobs)
         .env("PERRY_CODEGEN_UNIT_JOBS", jobs)
         .env("PERRY_CODEGEN_CPU_SLOTS", jobs)
@@ -119,14 +130,36 @@ fn objects_survive_job_count_output_path_and_path_wrappers() {
         "same objects, same binary"
     );
 
-    // Negative control: a different `clang` first on PATH is a different
-    // toolchain, so every module misses.
-    let Some(real_clang) = perry_codegen::linker::find_clang() else {
-        eprintln!("no clang found; skipping the toolchain negative control");
-        return;
-    };
+    // The bundled LLVM emits the objects, so a host `clang` that cannot even
+    // run leaves every one of them valid.
     let shim = tempfile::tempdir().unwrap();
     let shim_clang = shim.path().join("clang");
+    fs::write(&shim_clang, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&shim_clang, fs::Permissions::from_mode(0o755)).unwrap();
+    let other = compile(project, "app3", "1", &prefixed_path(shim.path()));
+    assert_eq!(other["codegen_cache"]["misses"], 0, "{other}");
+    assert_eq!(
+        other["codegen_cache"]["hits"],
+        cold_objects.len(),
+        "{other}"
+    );
+    assert_eq!(run(&project.join("app3")), "42 x!,y!\n");
+
+    // Negative control: the external backend runs `clang`, so a different one
+    // first on PATH is a different toolchain and every module misses.
+    let supported = |clang: &PathBuf| {
+        perry_codegen::linker::clang_version_output(clang)
+            .and_then(|banner| perry_codegen::linker::parse_clang_major_version(&banner))
+            .is_some_and(|major| major >= perry_codegen::linker::MINIMUM_CLANG_MAJOR)
+    };
+    let Some(real_clang) = perry_codegen::linker::find_clang().filter(supported) else {
+        eprintln!("no supported clang; skipping the toolchain negative control");
+        return;
+    };
+    let external = |output, path| compile_with_backend(project, output, "1", path, "0");
+    external("app4", &base_path);
+    let warm = external("app4", &base_path);
+    assert_eq!(warm["codegen_cache"]["misses"], 0, "{warm}");
     fs::write(
         &shim_clang,
         format!(
@@ -135,13 +168,7 @@ fn objects_survive_job_count_output_path_and_path_wrappers() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&shim_clang, fs::Permissions::from_mode(0o755)).unwrap();
-    let other = compile(project, "app3", "1", &prefixed_path(shim.path()));
+    let other = external("app5", &prefixed_path(shim.path()));
     assert_eq!(other["codegen_cache"]["hits"], 0, "{other}");
-    assert_eq!(
-        other["codegen_cache"]["misses"],
-        cold_objects.len(),
-        "{other}"
-    );
-    assert_eq!(run(&project.join("app3")), "42 x!,y!\n");
+    assert_eq!(run(&project.join("app5")), "42 x!,y!\n");
 }

@@ -1,15 +1,13 @@
 //! A class-field read is a shape-site read (#12483).
 //!
-//! `p.x` on a receiver whose class the compiler names used to be lowered by its
-//! own tower: an inline pre-check against the class's BIRTH ShapeId, then a
-//! slot load, with every miss sent to `js_class_field_get_ic`. A receiver that
-//! left the birth shape (a plain JavaScript class, whose keys are constructor
-//! stores; a `: any` field whose lane generalized; a subclass the arm list
-//! could not name) missed that pre-check on every read and paid the call: 150
-//! instructions per `this.a` in an untyped `.js` class, 423-1,429 for a
-//! `a: any = 1` field, against ~12 at the shape site.
+//! `p.x` on a receiver whose class the compiler names is not lowered by a class-specific
+//! tower (a pre-check against the class's BIRTH ShapeId, every miss sent to
+//! `js_class_field_get_ic`): a receiver that left the birth shape (a plain JavaScript
+//! class; a `: any` field whose lane generalized; a subclass the arm list could not name)
+//! would miss on every read and pay the call: 150 instructions per `this.a` in an untyped
+//! `.js` class, 423-1,429 for a `a: any = 1` field, against ~12 at the shape site.
 //!
-//! Now the read is the ordinary site: the receiver test, the receiver's
+//! The read is the ordinary site: the receiver test, the receiver's
 //! ShapeId compared against the site's, one slot load. Which ShapeId the site
 //! compares is the only choice: the class's own when every instance is born on
 //! it and keeps it and no subclass exists (`class_field_predicted_shape`, a

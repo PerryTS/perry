@@ -227,7 +227,7 @@ impl Model {
         // the program stored onto a built-in object under a name the runtime
         // reads at run time (E20) escapes too, and only it: the runtime acts
         // on it per its builtin contract and does not write intrinsics (owner
-        // 2026-11-24: the E20 realm hold is dropped).
+        // 2026-11-24).
         // PREMISE (owner-approved 2026-11-19): unknown code handed a value
         // never writes or replaces a member of an intrinsic it reaches along
         // that value's chain (`Array.from.k = v` through
@@ -265,7 +265,7 @@ impl Model {
         // which never calls it: holding it runs nothing. Per unit, another
         // unit's code may call it; an unseen module is outside the closed
         // world. (R-GLOBAL, owner 2026-11-18: only program stores write a
-        // global; interpreted code that runs writes any.)
+        // global; interpreted code that runs writes any program global.)
         if matches!(self.toks[t as usize], TokKind::Builtin(BuiltinNs::Function))
             && (self.unit_mode || self.unseen_module_runs)
         {
@@ -424,8 +424,8 @@ impl Model {
         // no write of the global object under any key: whole program, the
         // unknown code that holds it is program code, whose stores into ⊤
         // those are, or the runtime's own operations, which write no global
-        // by an arbitrary name. Dynamic code records its own any-key write
-        // (`interpreted_code_runs`), as does an unseen module.
+        // by an arbitrary name. Dynamic code records its own write of the
+        // program's globals (`interpreted_code_runs`); an unseen module, an any-key one.
         // Owner decision 2026-11-18 (R-GLOBAL, under the 2026-11-14 closed
         // world: no eval or dynamic code): no built-in or native operation
         // writes an arbitrary global name.
@@ -487,6 +487,16 @@ impl Model {
                 for i in 0..self.process_arrays.len() {
                     let a = self.process_arrays[i].2;
                     self.escape(a, reason);
+                }
+            }
+            // Unknown code given a node module namespace may write the
+            // string arrays it references (`tls.rootCertificates`).
+            if let TokKind::Builtin(BuiltinNs::Module(_)) = self.toks[t as usize] {
+                for i in 0..self.ns_string_arrays.len() {
+                    let (display, _, a) = self.ns_string_arrays[i];
+                    if self.holds_string_array(t, display) {
+                        self.escape(a, reason);
+                    }
                 }
             }
             return;
@@ -1117,6 +1127,7 @@ impl Model {
         }
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1183,6 +1194,7 @@ impl Model {
         self.add_prim(args_n, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1572,6 +1584,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1630,6 +1643,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1647,7 +1661,7 @@ impl Model {
                 self.sink_node(ret, reason);
             }
             TokKind::Bound(b) => {
-                let (target, bthis, bargs) = self.bound[b as usize].clone();
+                let (target, bthis, bargs, _) = self.bound[b as usize].clone();
                 let spread = self.bound_list_spread.get(&b).copied();
                 for n in [target, bthis].into_iter().chain(bargs).chain(spread) {
                     self.sink_node(n, reason);
@@ -1691,6 +1705,24 @@ impl Model {
     /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
     /// a for-in or `Object.keys` walk of `t` yields (B-del below).
     pub fn mark_hard_walk(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool, walk_key: bool) {
+        // R-EXPORTS-KEY: after a freeze, seal or preventExtensions a later
+        // store may create no key (`exports_sure`).
+        if matches!(
+            kind,
+            Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions
+        ) {
+            let fresh = if t == TOP {
+                !std::mem::replace(&mut self.top_frozen, true)
+            } else {
+                match self.tmpl_of(t) {
+                    Some(tm) if self.exports_tmpls.contains(&tm) => self.exports_blocked.insert(tm),
+                    _ => false,
+                }
+            };
+            if fresh {
+                self.recheck_exports();
+            }
+        }
         // E7DEL2: a definition or `with` may add or redefine any key of
         // `t`: its walk is no longer the program's keys (`enum_lost_exact`).
         if t != TOP && !matches!(kind, Hard::E7Delete | Hard::B1Exposed) {
@@ -1855,6 +1887,7 @@ impl Model {
             if self.objproto_frozen.is_none() {
                 self.objproto_frozen = Some((kind, reason));
                 self.objproto_frozen_sets_fail();
+                self.recheck_exports();
             }
             return;
         }
@@ -1905,6 +1938,9 @@ impl Model {
             // names a kind that may reach a named key whenever one did.
             if was == Hard::B1Exposed && kind != Hard::B1Exposed {
                 self.hard.insert(t, (kind, reason));
+                // Rule C1-B1: the getter held under B1 alone
+                // (`ta_length_getter`); this kind may reach `length`.
+                self.ta_len_open(t);
                 for s in self.wide_sites(t) {
                     self.mark_hard_as(s, kind, reason, seed);
                 }
@@ -1927,7 +1963,10 @@ impl Model {
             self.with_s(|m| m.resume_stopped(t));
         }
         self.hard.insert(t, (kind, reason));
-        self.ta_len_open(t);
+        // Rule C1-B1: B1 alone keeps the `length` getter (`ta_length_getter`).
+        if kind != Hard::B1Exposed {
+            self.ta_len_open(t);
+        }
         if matches!(
             self.toks[t as usize],
             TokKind::NativeProto(..) | TokKind::ObjectProto

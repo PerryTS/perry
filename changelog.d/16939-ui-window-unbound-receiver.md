@@ -1,0 +1,1 @@
+The methods of a `perry/ui` `Window` work when the window is read from an object field, a `Map` or an outer `let`. They did nothing there, without an error. Calling a method a window does not have now throws a `TypeError`.

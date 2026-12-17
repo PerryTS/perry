@@ -46,13 +46,6 @@ mod port_transfer_tests;
 mod thread_values;
 #[cfg(test)]
 mod worker_constructor_tests;
-#[cfg(test)]
-unsafe fn install_messaging_for_test() {
-    unsafe extern "C" {
-        fn js_runtime_install_messaging();
-    }
-    unsafe { js_runtime_install_messaging() };
-}
 mod worker_error;
 #[cfg(test)]
 mod worker_error_tests;
@@ -764,27 +757,16 @@ unsafe extern "C" {
 /// never resumes after its first `await` and the reply is never posted.
 ///
 /// Turns are taken ONLY while the worker actually has queued work, and the
-/// receive below stays blocking when it does not. That matters: an earlier
-/// version polled every 1-5ms, which left this thread running JS continuously
-/// alongside the main thread and intermittently corrupted it. Running JS only
+/// receive below stays blocking when it does not: polling would run JS
+/// continuously alongside the main thread. Running JS only
 /// while servicing a message is the same exposure a synchronous handler already
-/// has, and that path is stable.
+/// has.
 ///
 /// This must NOT be the `AllowTimers` pump (`js_promise_run_microtasks`).
-/// The original reason was that `timer.rs` kept `TIMER_QUEUE`/`CALLBACK_TIMERS`/
-/// `INTERVAL_TIMERS` in three global mutexes, so that drain ran the MAIN
-/// thread's timer callbacks on this worker thread against this thread's globals
-/// — a later main-thread timer then died with "value is not a function".
-/// Those three globals no longer exist: turnloop P3 replaced them with one
-/// store partitioned by agent (`timer/store.rs`), and every read selects the
-/// partition via `current_agent()`, so a worker holding its own agent id cannot
-/// reach the main thread's entries at all.
-///
-/// The narrowing stays anyway. It is a same-shape constraint, not a dead one:
-/// the store is still one process-global lock, `AllowTimers` still drains more
-/// than the owner-filtered tick below does, and nobody has tested the wider
-/// pump under the per-agent store. Whether it would now be safe is OPEN —
-/// establish that with a test before widening it, not by reading this comment.
+/// The timer store is one process-global lock partitioned by agent
+/// (`timer/store.rs`), and `AllowTimers` drains more than the owner-filtered
+/// tick below does. Whether the wider pump is safe here is untested —
+/// establish that with a test before widening it.
 /// The microtask/nextTick queues are `perry_thread_local!` either way, so
 /// draining those is confined to this worker.
 fn pump_worker_microtasks() {

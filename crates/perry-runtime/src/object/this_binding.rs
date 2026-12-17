@@ -10,8 +10,8 @@ crate::perry_thread_local! {
     /// The function whose `[[Construct]]` is entered next (`set_construct_callee`).
     static CONSTRUCT_CALLEE: Cell<u64> = const { Cell::new(crate::value::TAG_UNDEFINED) };
     // One-shot receiver override for STATIC method bodies. A compiled static
-    // method's `this` slot used to be a compile-time class-ref literal, so
-    // `C.m.call({})` / `D.m()` (inherited) ran with `this === C` and static
+    // method's `this` slot is a compile-time class-ref literal, so without this override
+    // `C.m.call({})` / `D.m()` (inherited) would run with `this === C` and static
     // private brand checks could never throw (test262 class/elements
     // static-private-*). Armed by the dynamic dispatch paths that know the
     // real receiver (`js_class_static_method_call`, the Function.prototype

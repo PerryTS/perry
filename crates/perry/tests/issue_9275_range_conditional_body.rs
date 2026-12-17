@@ -167,13 +167,11 @@ fn both_branches_are_admitted_and_agree_with_the_generic_path() {
 /// The boundary of this change, pinned deliberately.
 ///
 /// A float accumulator whose RHS reads a tracked array (`c += a[k]`) is NOT
-/// admitted by the dense walk — and was not before this change either, which
-/// is checkable without an `if` at all: a plain two-statement body
-/// `c += a[k]; c += 1.0;` is rejected by dense mode on `main` and still is.
+/// admitted by the dense walk, with or without an `if`: a plain two-statement body
+/// `c += a[k]; c += 1.0;` is rejected by dense mode too.
 /// The reason is not the conditional: `c + a[k]` can lower to a dynamic add,
 /// which is a collecting call, so the accumulator needs a numeric proof this
-/// walk does not have. That proof lives in the accumulator-admission path and
-/// is being widened separately.
+/// walk does not have. That proof lives in the accumulator-admission path.
 ///
 /// This test exists so the limitation is recorded as a known boundary rather
 /// than rediscovered as a bug, and so that whoever widens the accumulator

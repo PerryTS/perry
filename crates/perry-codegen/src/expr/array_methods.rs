@@ -51,8 +51,8 @@ use crate::rooting;
 use crate::types::{DOUBLE, I32, I64};
 
 use super::{
-    i32_bool_to_nanbox, lower_expr, lower_math_operand, nanbox_pointer_inline,
-    nanbox_string_inline, unbox_str_handle, unbox_to_i64, FnCtx,
+    i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, nanbox_string_inline, unbox_str_handle,
+    unbox_to_i64, FnCtx,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -211,14 +211,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // allocated Buffer registered in BUFFER_REGISTRY) so the result has
         // its own backing storage independent of the parent's lifetime.
         Expr::BufferSlice { buffer, start, end } => {
-            // The receiver used to be unboxed to a RAW BufferHeader pointer
-            // before `start` and `end` were lowered, so the pointer the call
-            // read was the pre-move address whenever either argument ran user
-            // code. See the module header: this is the one shape in this file
-            // that #7280's `root_reload` structurally cannot repair, because
+            // The receiver is unboxed to a RAW BufferHeader pointer only below the group's re-read:
+            // `start` and `end` may run user code. See the module header: this is the one shape
+            // in this file that #7280's `root_reload` structurally cannot repair, because
             // what is stale is an `i64` derived above the window rather than
-            // the `double` a slot re-read would produce. The unbox is now
-            // emitted below the group's re-read.
+            // the `double` a slot re-read would produce.
             let mut operands: Vec<&Expr> = vec![buffer];
             if let Some(e) = start {
                 operands.push(e);
@@ -325,13 +322,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // fractions and magnitudes past 2^32 included) feeds it for any
         // Number; a non-Number operand is coerced once first.
         Expr::MathClz32(o) => {
-            let v = lower_math_operand(ctx, o)?;
-            let bits = ctx.toint32_wrap(&v);
-            let n = ctx.block().call(
-                crate::types::I32,
-                "llvm.ctlz.i32",
-                &[(crate::types::I32, &bits), (crate::types::I1, "false")],
-            );
+            let n = super::i32_fast_path::lower_math_clz32_i32(ctx, o)?;
             Ok(ctx.block().sitofp(crate::types::I32, &n, DOUBLE))
         }
         Expr::FsReadFileSync(p) => {

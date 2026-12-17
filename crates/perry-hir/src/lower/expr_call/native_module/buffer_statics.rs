@@ -47,10 +47,7 @@ pub(super) fn try_buffer_uint8array_statics(
                     // Disambiguate `Buffer.from(data, encoding?)` vs
                     // `Buffer.from(arrayBuffer, byteOffset?, length?)`.
                     // Encoding args are strings, byteOffset/length are
-                    // numbers. Issue #1273: previously any non-string
-                    // literal second arg routed to BufferFromArrayBuffer,
-                    // so `Buffer.from(str, encVar)` produced an empty
-                    // buffer. Now: 3+ args, or a Number-literal second
+                    // numbers. The ArrayBuffer form is 3+ args, or a Number-literal second
                     // arg, or a string-literal first arg with a Number
                     // second arg → ArrayBuffer form. Otherwise default
                     // to BufferFrom (the runtime helper dispatches on

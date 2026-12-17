@@ -58,22 +58,34 @@ pub(super) fn native_manifest_target_key(target: Option<&str>) -> &'static str {
     if super::super::is_windows_target(target) {
         return "windows";
     }
+    if matches!(target, Some("web") | Some("web-legacy")) {
+        return "web";
+    }
+    // Key by the target's OS, taken from its Rust triple, so every spelling of a
+    // target (`linux-aarch64`, `linux-x86_64`, `ios-widget`, ...) lands on one key.
+    // musl resolves the same native-library platform as glibc Linux (#4826).
+    if let Some(triple) = super::super::app_metadata::rust_target_triple(target) {
+        if triple.contains("-ohos") {
+            return "harmonyos";
+        }
+        if triple.contains("-linux-") {
+            return "linux";
+        }
+        for (needle, key) in [
+            ("-apple-ios", "ios"),
+            ("-apple-visionos", "visionos"),
+            ("-apple-tvos", "tvos"),
+            ("-apple-watchos", "watchos"),
+        ] {
+            if triple.contains(needle) {
+                return key;
+            }
+        }
+        if triple.ends_with("-apple-darwin") {
+            return "macos";
+        }
+    }
     match target {
-        Some("ios-simulator") | Some("ios") => "ios",
-        Some("visionos-simulator") | Some("visionos") => "visionos",
-        Some("tvos-simulator") | Some("tvos") => "tvos",
-        Some("watchos-simulator") | Some("watchos") => "watchos",
-        Some("harmonyos-simulator") | Some("harmonyos") => "harmonyos",
-        // musl resolves the same native-library platform as glibc Linux
-        // (#4826). Prebuilt native addons are typically glibc; static-musl
-        // apps using them is an inherent limitation, but the platform key
-        // stays "linux" so resolution behaves consistently.
-        Some("linux")
-        | Some("linux-musl")
-        | Some("linux-x86_64-musl")
-        | Some("linux-aarch64-musl") => "linux",
-        Some("web") => "web",
-        Some("macos") => "macos",
         None if cfg!(target_os = "linux") => "linux",
         None if cfg!(target_os = "windows") => "windows",
         _ => "macos",
@@ -1644,10 +1656,8 @@ fn arch_for_target_key(target: Option<&str>) -> Option<&'static str> {
         Some("harmonyos-simulator") => Some("x64"),
         // ios/tvos/watchos/visionos: device builds are always arm64 (or
         // arm64_32 for watchOS). Simulators are arm64 on Apple Silicon
-        // hosts and x64 on Intel hosts — we don't currently expose the
-        // host distinction at the manifest level. Stick with the
-        // OS-only key for now; per-arch keys can be added later if
-        // wrappers start needing them.
+        // hosts and x64 on Intel hosts, and the manifest does not expose the host
+        // distinction, so the key is OS-only.
         _ => None,
     }
 }
@@ -1668,6 +1678,49 @@ fn host_arch_token() -> &'static str {
 #[cfg(test)]
 mod android_target_tests {
     use super::{arch_for_target_key, native_manifest_target_key};
+
+    #[test]
+    fn every_target_maps_to_its_os_manifest_key() {
+        let cases = [
+            ("macos", "macos"),
+            ("ios", "ios"),
+            ("ios-simulator", "ios"),
+            ("ios-widget", "ios"),
+            ("visionos", "visionos"),
+            ("visionos-simulator", "visionos"),
+            ("tvos", "tvos"),
+            ("tvos-simulator", "tvos"),
+            ("watchos", "watchos"),
+            ("watchos-simulator", "watchos"),
+            ("harmonyos", "harmonyos"),
+            ("harmonyos-simulator", "harmonyos"),
+            ("linux", "linux"),
+            ("linux-x86_64", "linux"),
+            ("linux-arm64", "linux"),
+            ("linux-aarch64", "linux"),
+            ("linux-musl", "linux"),
+            ("linux-x86_64-musl", "linux"),
+            ("linux-aarch64-musl", "linux"),
+            ("android", "android"),
+            ("android-x86_64", "android"),
+            ("wearos", "android"),
+            ("windows", "windows"),
+            ("windows-x86_64", "windows"),
+            ("windows-aarch64", "windows"),
+            ("windows-arm64", "windows"),
+            ("web", "web"),
+            ("web-legacy", "web"),
+        ];
+        for (target, key) in cases {
+            assert_eq!(native_manifest_target_key(Some(target)), key, "{target}");
+        }
+    }
+
+    #[test]
+    fn the_web_manifest_key_stays_and_names_the_previous_backend() {
+        assert_eq!(native_manifest_target_key(Some("web-legacy")), "web");
+        assert_eq!(native_manifest_target_key(Some("web")), "web");
+    }
 
     #[test]
     fn x86_64_android_uses_android_manifest_and_x64_override() {

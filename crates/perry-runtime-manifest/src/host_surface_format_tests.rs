@@ -13,7 +13,8 @@ fn util_format_requires_a_single_rest_position() {
             effects[0],
             RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest))
         );
-        assert!(validate_effects(file, effects, &|_| true).is_err());
+        // A runtime declaration may format too (console.log, R-HELD F1).
+        assert!(validate_effects(file, effects, &|_| true).is_ok());
     }
     for invalid in [
         r#"{}"#,

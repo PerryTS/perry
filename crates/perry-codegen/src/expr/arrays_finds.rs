@@ -168,9 +168,7 @@ fn lower_map_entry_at_inline(
         // `js_map_cursor_next`, and the for-of desugars in perry-hir are the
         // only producers of these reads. So the read is bounded by the raw
         // extent `used`, not the live `size`, and holes need no admission
-        // check — the cursor already stepped over them. (This lane used to
-        // require `used == size` and fall back to a runtime helper that
-        // compacted the whole map on every holey read.)
+        // check — the cursor already stepped over them.
         let used_addr = blk.add(I64, &m_handle, MAP_HEADER_USED_OFFSET);
         let used_ptr = blk.inttoptr(I64, &used_addr);
         let used = blk.load(I32, &used_ptr);
@@ -286,6 +284,7 @@ pub(crate) fn lower_uint8array_get_i32(
     // caller's.
     if !numeric_index_has_integer_array_index_proof(ctx, index) {
         let read = Expr::Uint8ArrayGet {
+            element_offset: 0,
             array: Box::new(array.clone()),
             index: Box::new(index.clone()),
         };
@@ -793,10 +792,6 @@ pub(crate) fn lower(
             // NaN-tagged value. Use the runtime which checks
             // is_number() first.
             let v = lower_expr(ctx, operand)?;
-            // #853: the runtime fcmp inline pattern that used to follow
-            // was kept as a reference; it was unreachable code after the
-            // early return above. Removed — the comment block immediately
-            // above this arm documents why the runtime call is required.
             Ok(ctx
                 .block()
                 .call(DOUBLE, "js_number_is_nan", &[(DOUBLE, &v)]))
@@ -943,7 +938,11 @@ pub(crate) fn lower(
                 MaterializationReason::FunctionAbi,
             ))
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet {
+            array,
+            index,
+            element_offset,
+        } => {
             // A symbol-keyed read (`u8[Symbol.toStringTag]`,
             // `u8[Symbol.iterator]`) must resolve through the symbol-property
             // path, which exposes the `%TypedArray%.prototype` symbol accessors
@@ -985,7 +984,7 @@ pub(crate) fn lower(
             // keep their native proof; misses keep the boxed [[Get]] protocol.
             if let Some(value) = crate::try_lower!(
                 ctx,
-                super::ta_element_read::try_lower(ctx, array, index, false)
+                super::ta_element_read::try_lower(ctx, array, index, *element_offset, false)
             )? {
                 return Ok(value);
             }
@@ -1037,7 +1036,11 @@ pub(crate) fn lower(
                 },
             )
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet {
+            buffer,
+            index,
+            element_offset,
+        } => {
             // Proven-bounds inline load keeps the native fast path.
             if let Some(value) =
                 lower_buffer_load(ctx, buffer, index, BufferAccessSpec::buffer_index_get())?
@@ -1047,7 +1050,7 @@ pub(crate) fn lower(
             }
             if let Some(value) = crate::try_lower!(
                 ctx,
-                super::ta_element_read::try_lower(ctx, buffer, index, false)
+                super::ta_element_read::try_lower(ctx, buffer, index, *element_offset, false)
             )? {
                 return Ok(value);
             }
@@ -1075,6 +1078,7 @@ pub(crate) fn lower(
             array,
             index,
             value,
+            element_offset,
         } => {
             if let Some(store) =
                 lower_buffer_store(ctx, array, index, value, BufferAccessSpec::uint8array_set())?
@@ -1107,6 +1111,24 @@ pub(crate) fn lower(
                     stored,
                     MaterializationReason::FunctionAbi,
                 ));
+            }
+            // R-TA-SITE-DECL: a site the facts prove an owner of one kind
+            // takes the single proven store (expr/typed_element.rs).
+            if super::typed_element::site_kind(ctx, *element_offset).is_some() {
+                let strict = ctx.is_strict_fn;
+                if let Some(stored) = super::typed_element::try_lower_store(
+                    ctx,
+                    array,
+                    index,
+                    value,
+                    *element_offset,
+                    strict,
+                )? {
+                    if value_discarded {
+                        return Ok(double_literal(0.0));
+                    }
+                    return Ok(stored);
+                }
             }
             // A value that needs ToNumber (an object, a string, a Boolean, a
             // BigInt, ...) takes the runtime's element store with the JS
@@ -1271,6 +1293,7 @@ pub(crate) fn lower(
             buffer,
             index,
             value,
+            element_offset,
         } => {
             if let Some(store) = lower_buffer_store(
                 ctx,
@@ -1287,6 +1310,23 @@ pub(crate) fn lower(
                     store.result,
                     MaterializationReason::FunctionAbi,
                 ));
+            }
+            // R-TA-SITE-DECL, as `Uint8ArraySet`.
+            if super::typed_element::site_kind(ctx, *element_offset).is_some() {
+                let strict = ctx.is_strict_fn;
+                if let Some(stored) = super::typed_element::try_lower_store(
+                    ctx,
+                    buffer,
+                    index,
+                    value,
+                    *element_offset,
+                    strict,
+                )? {
+                    if value_discarded {
+                        return Ok(double_literal(0.0));
+                    }
+                    return Ok(stored);
+                }
             }
             // The same rule as `Uint8ArraySet`: a value that needs ToNumber
             // takes the runtime's complete `[[Set]]` with the JS value.
@@ -1537,11 +1577,8 @@ pub(crate) fn lower(
             );
             let new_box = nanbox_pointer_inline(blk, &new_handle);
             // Write back the (possibly reallocated) head to the receiver's
-            // storage. #6229: this previously handled closure-capture / local /
-            // global but NOT the boxed-var case, so a growing single-arg
-            // `unshift` on a boxed async local overwrote the slot's box pointer
-            // with the array pointer, and the next read decoded the array as a
-            // box → `undefined`. Route through the shared boxed-aware writeback.
+            // storage. #6229: a boxed var goes through the shared boxed-aware writeback, since its
+            // slot holds a box pointer, not the array.
             crate::lower_array_method::emit_grow_mutator_writeback(ctx, *array_id, &new_box)?;
             let len_i32 = crate::expr::array_length::emit_array_length_i32(ctx, &new_handle);
             let len_f64 = ctx.block().uitofp(I32, &len_i32, DOUBLE);

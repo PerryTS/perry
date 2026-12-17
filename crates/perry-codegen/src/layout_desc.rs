@@ -96,15 +96,33 @@ const LAYOUT_ID_CARRIED: u32 = u32::MAX;
 /// Coexistence: the shape table takes presence from a shape's key list, so
 /// "the key is present" is a layout of its own (`desc_global`, registered at
 /// startup) until holes in slots are the presence authority (steps 4 and 5).
+/// A class the program layouts lay out is past that step: its one layout
+/// names the key and the slot's hole says whether it is there
+/// ([`AddPresence::Hole`]).
 #[derive(Clone, Debug)]
 pub(crate) struct FamilyAdd {
     pub key: String,
     pub slot: u32,
-    /// The descriptor of the state "birth keys + `key`".
-    pub desc_global: String,
+    pub presence: AddPresence,
     /// The family's birth key count and birth rep.
     pub birth_keys: u32,
     pub birth_rep: u64,
+}
+
+/// What says that an object of the family holds the added key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AddPresence {
+    /// The layout word: the descriptor of the state "birth keys + `key`".
+    Word(String),
+    /// The slot: the class's layout (`layout_families`) names the key, and
+    /// the slot holds the hole until the key is stored. Adding the key
+    /// leaves the object's layout word alone.
+    Hole {
+        class_id: u32,
+        /// The key is the last of the layout, so no present key can come
+        /// after it in the enumeration order when it is added.
+        last: bool,
+    },
 }
 
 /// One carried family state to emit: its keys in slot order.
@@ -219,14 +237,9 @@ pub(crate) fn layout_id_global(desc_global: &str) -> String {
     format!("{desc_global}_id")
 }
 
-/// `(birth key count, birth rep)` of class `class_name`'s literal family.
-pub(crate) fn family_birth_rep(class_name: &str) -> Option<(u32, u64)> {
-    MODULE_FAMILIES.with(|m| {
-        m.borrow()
-            .adds
-            .get(class_name)
-            .map(|add| (add.birth_keys, add.birth_rep))
-    })
+/// The added key of class `class_name`'s literal family.
+pub(crate) fn family_add_of(class_name: &str) -> Option<FamilyAdd> {
+    MODULE_FAMILIES.with(|m| m.borrow().adds.get(class_name).cloned())
 }
 
 /// Whether `key` spells an atom (the descriptor emitter's test).
@@ -633,6 +646,21 @@ fn emit_image_descriptor(
             .collect::<Vec<_>>(),
         &desc_name,
     );
+    // R-BAND-COMPLETE: a prototype image is installed by the walk (no band
+    // row); a module namespace draws its id at its first birth.
+    if variant != crate::runtime_abi::LAYOUT_VARIANT_NAMESPACE {
+        note_desc_band_row(
+            &triple,
+            sect,
+            desc_name,
+            &image_keys,
+            identity,
+            true,
+            None,
+            Vec::new(),
+            (0, 0, 0),
+        );
+    }
     llmod.insert_raw_global(mark, format!(
         "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 {variant}, i8 0, i8 {integrity}, i32 {}, i32 {}, i64 0, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 0, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
         count.max(1),
@@ -929,9 +957,18 @@ fn declared_proto_tag(class: &perry_hir::Class) -> u8 {
 /// static identity, a prototype link `perry_abi::section_proto_link`
 /// accepts) whose key list is an image list of string atoms is a band row:
 /// the births pre-pass reports its key tuples, the seed unit lays its list
-/// out as band nodes. Every other descriptor (uncarried words the walk
-/// skips, null or family prototype links, literal first-birth families,
-/// symbol keys, seeded identities) has no row.
+/// out as band nodes.
+///
+/// S4.1 (R-BAND-COMPLETE): every other descriptor of the walked section
+/// with a carried word and no static identity is one the walk installs
+/// (symbol keys, a null or family prototype link, a prototype image): it is
+/// reported as walked, and the band is not complete. The walk leaves the
+/// rest unchanged: another section (literal first-birth families), an
+/// uncarried word (word 0), a module namespace (never reported), and a
+/// static identity (its seed publishes it before the walk). A carried
+/// descriptor without a static identity takes its word from the plan, and
+/// the plan holds only what this pre-pass reported, so no such descriptor
+/// of the final code escapes the report.
 #[allow(clippy::too_many_arguments)]
 fn note_desc_band_row(
     triple: &str,
@@ -942,14 +979,10 @@ fn note_desc_band_row(
     carried: bool,
     proto: Option<(u64, bool)>,
     keys: Vec<(String, u64, u8, u32)>,
+    record: (u32, u64, u32),
 ) {
     if identity != 0
         || !carried
-        || !proto.is_some_and(|(tag, class_family)| {
-            perry_abi::section_proto_link(tag as usize, class_family).is_some()
-        })
-        || image_keys == "null"
-        || keys.is_empty()
         || sect
             != section(
                 triple,
@@ -957,17 +990,30 @@ fn note_desc_band_row(
                 "__DATA,__perry_layouts",
                 ".perrylay$m",
             )
-        || !keys.iter().all(|(atom, ..)| {
-            atom.strip_prefix("perry_atom_").is_some_and(|hex| {
-                !hex.is_empty() && hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            })
-        })
     {
         return;
     }
+    let link = proto
+        .and_then(|(tag, class_family)| perry_abi::section_proto_link(tag as usize, class_family));
+    let row = link.is_some()
+        && image_keys != "null"
+        && !keys.is_empty()
+        && keys.iter().all(|(atom, ..)| {
+            atom.strip_prefix("perry_atom_").is_some_and(|hex| {
+                !hex.is_empty() && hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        });
     crate::layout_ordinals::note_desc_band_row(crate::layout_ordinals::DescBandRow {
         symbol: desc_name.to_owned(),
-        keys,
+        keys: if row { keys } else { Vec::new() },
+        walked: !row,
+        slot_count: record.0,
+        rep: record.1,
+        class_proto: if row && link == Some(perry_abi::SectionProtoLink::Class) {
+            record.2
+        } else {
+            0
+        },
     });
 }
 
@@ -1076,6 +1122,7 @@ fn emit_desc(
         true,
         Some((proto as u64, class.0 != 0)),
         key_tuples,
+        (slot_count, 0, class.0),
     );
     llmod.insert_raw_global(mark, format!(
         "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 0, ptr inttoptr (i64 {} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 {}, i32 {}, ptr {methods}, i32 0, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
@@ -1742,6 +1789,7 @@ fn emit_descriptor(
             layout_id != 0,
             proto.parse::<u64>().ok().map(|tag| (tag, false)),
             key_tuples,
+            (slot_count, rep, 0),
         );
         llmod.insert_raw_global(mark, format!(
             "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 {}, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",

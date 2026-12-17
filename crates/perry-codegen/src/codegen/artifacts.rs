@@ -422,9 +422,7 @@ pub(super) fn emit_module_artifacts(
     // FuncRef's id isn't in `func_names` (cross-module reference whose
     // Source HIR wasn't lowered into THIS LLVM module — should normally
     // route to ExternFuncRef instead, but some HIR shapes still emit
-    // FuncRef with an unresolvable id). Before #337, the wrapper was never
-    // defined and clang rejected the unresolved reference during IR
-    // validation. This stub returns TAG_UNDEFINED
+    // FuncRef with an unresolvable id). This stub returns TAG_UNDEFINED
     // (encoded as `f64::from_bits(0x7FFC_0000_0000_0001)` =
     // 1.7800590868057611e-307 — the canonical undefined sentinel matching
     // `value::TAG_UNDEFINED`); any runtime-side `js_closure_callN`
@@ -604,10 +602,8 @@ pub(super) fn emit_module_artifacts(
     }
     // The other direction: this module's OWN populator has a nested entry for
     // each `export * as ns` it declares, and that entry's value is the source
-    // module's namespace global. Before #7189 this could not come up, because a
-    // module only got a populator by being a dynamic-import target and those
-    // already declare their targets. Now that a namespace re-exporter gets one
-    // too, its source needs declaring on the same terms.
+    // module's namespace global. A namespace re-exporter gets a populator too, so its
+    // source needs declaring on the same terms as a dynamic-import target's.
     for entry in &cross_module.namespace_entries {
         if let crate::NamespaceEntryKind::NestedNamespace { source_prefix }
         | crate::NamespaceEntryKind::DeferredNamespace { source_prefix } = &entry.kind

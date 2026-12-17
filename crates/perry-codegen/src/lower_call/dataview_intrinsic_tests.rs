@@ -38,6 +38,12 @@ fn compile(method: &str, args: Vec<Expr>, proven: bool) -> String {
 
 /// [`compile`] with the receiver parameter declared `view_ty`.
 fn compile_typed(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type) -> String {
+    compile_with(method, args, proven, view_ty, false)
+}
+
+/// `function access(view, p, le, v) { while (le) view.<method>(args); }` when
+/// `looped`, else [`compile_typed`]'s single `return view.<method>(args)`.
+fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, looped: bool) -> String {
     let mut hir = HirModule::new("dataview_intrinsic");
     let call = Expr::Call {
         byte_end: 0,
@@ -64,7 +70,17 @@ fn compile_typed(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type) -> 
             param(VALUE, "v", Type::Number),
         ],
         return_type: Type::Any,
-        body: vec![Stmt::Return(Some(call), 0)],
+        body: if looped {
+            vec![
+                Stmt::While {
+                    condition: Expr::LocalGet(ORDER),
+                    body: vec![Stmt::Expr(call)],
+                },
+                Stmt::Return(None, 0),
+            ]
+        } else {
+            vec![Stmt::Return(Some(call), 0)]
+        },
         is_async: false,
         is_generator: false,
         is_strict: true,
@@ -284,11 +300,41 @@ fn big_endian_reads_swap_and_signed_kinds_widen_signed() {
             swap,
             "{method}: absent littleEndian is big-endian:\n{ir}"
         );
-        assert!(
-            ir.contains(&format!("sitofp {lane}")),
-            "{method} signed:\n{ir}"
-        );
+        // A proven site merges the lane as an i32: sign-extended, then one
+        // signed conversion.
+        if lane != "i32" {
+            assert!(
+                ir.contains(&format!("sext {lane}")),
+                "{method} widens signed:\n{ir}"
+            );
+        }
+        assert!(ir.contains("sitofp i32"), "{method} signed:\n{ir}");
     }
+}
+
+#[test]
+fn a_proven_integer_read_merges_its_lane_as_an_i32() {
+    let proven = body(&compile(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        true,
+    ));
+    assert!(proven.contains("phi i32"), "the merge is an i32:\n{proven}");
+    assert!(
+        proven.contains("fptoui double") && proven.contains("freeze i32"),
+        "the runtime answer's bits, frozen:\n{proven}"
+    );
+    assert!(proven.contains("uitofp i32"), "one unsigned conversion:\n{proven}");
+    // A declared site's runtime arm may reach a user method: its answer
+    // merges as the Number it is.
+    let declared = body(&compile(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        false,
+    ));
+    assert!(declared.contains("dv.access"), "inline arm:\n{declared}");
+    assert!(!declared.contains("phi i32"), "a double merge:\n{declared}");
+    assert!(!declared.contains("fptoui double"), "{declared}");
 }
 
 #[test]
@@ -351,4 +397,117 @@ fn bigint_and_float16_kinds_stay_on_the_runtime_entry() {
     }
     let ir = body(&compile("setBigInt64", set(None), true));
     assert!(!ir.contains("dv.access"), "{ir}");
+}
+
+/// The instructions of the first block whose label starts with `label`.
+fn block_text(ir: &str, label: &str) -> String {
+    ir.lines()
+        .skip_while(|l| !l.starts_with(label))
+        .skip(1)
+        .take_while(|l| !l.trim().is_empty() && !l.ends_with(':'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// R-RECV-ONCE: a DataView parameter whose loop calls an accessor resolves
+/// its cell, the bag test and the prototype test in the entry proof's
+/// refresh; the access itself only reads the proof's slots.
+#[test]
+fn a_data_view_parameter_read_in_a_loop_resolves_its_cell_once_per_entry() {
+    let ty = Type::Named("DataView".to_string());
+    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, true));
+    assert!(ir.contains("bytes.hoist.roots"), "the entry proof is installed:\n{ir}");
+    assert!(ir.contains("dv.hoisted"), "the access reads the proof:\n{ir}");
+    let access = block_text(&ir, "dv.hoisted");
+    assert!(
+        !access.contains(&format!(", {}", brand_test())),
+        "no per-access cell test:\n{access}"
+    );
+    assert!(!has_shadow_test(&access), "no per-access prototype test:\n{access}");
+    assert!(
+        has_shadow_test(&block_text(&ir, "bytes.access.revalidate")),
+        "the refresh tests the prototype:\n{ir}"
+    );
+    assert!(
+        ir.contains(&format!(", {}", brand_test())),
+        "the refresh still tests the DataView brand:\n{ir}"
+    );
+    assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+}
+
+#[test]
+fn a_data_view_parameter_outside_any_loop_resolves_per_access() {
+    let ty = Type::Named("DataView".to_string());
+    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, false));
+    assert!(!ir.contains("dv.hoisted"), "no proof for a single access:\n{ir}");
+    assert!(!ir.contains("bytes.hoist.roots"), "{ir}");
+}
+
+#[test]
+fn a_nullable_data_view_parameter_in_a_loop_gets_the_proof_and_null_takes_the_runtime_arm() {
+    let ty = Type::Union(vec![Type::Named("DataView".to_string()), Type::Null]);
+    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, true));
+    assert!(ir.contains("dv.hoisted"), "{ir}");
+    assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+}
+
+/// NULLDV: a nullish receiver throws before an argument that can run code
+/// (13.3.6.1 EvaluateCall). An argument that may run code gets the receiver
+/// test (`dv.nullish`, the runtime entry, `unreachable`) before it is
+/// evaluated, at proven, declared and unknown receivers alike; literals,
+/// plain locals and Number arithmetic over them get none.
+#[test]
+fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
+    let add = |l: Expr, r: Expr| Expr::Binary {
+        op: perry_hir::BinaryOp::Add,
+        left: Box::new(l),
+        right: Box::new(r),
+        byte_offset: 0,
+    };
+    let inert = [
+        vec![Expr::LocalGet(KEY), Expr::Bool(true)],
+        vec![add(Expr::LocalGet(KEY), Expr::Integer(4))],
+        vec![Expr::Integer(0)],
+    ];
+    for proven in [true, false] {
+        for args in inert.clone() {
+            let ir = body(&compile("getUint32", args.clone(), proven));
+            assert!(!ir.contains("dv.nullish"), "{args:?} is inert:\n{ir}");
+        }
+    }
+    // `le + p` (le: any) may run valueOf; `le.x` may run a getter.
+    let reads = [
+        add(Expr::LocalGet(ORDER), Expr::LocalGet(KEY)),
+        Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(ORDER)),
+            property: "x".to_string(),
+            byte_offset: 90,
+        },
+    ];
+    for (proven, ty) in [
+        (true, Type::Named("DataView".to_string())),
+        (false, Type::Named("DataView".to_string())),
+        (false, Type::Any),
+    ] {
+        for arg in reads.clone() {
+            let ir = body(&compile_typed("getUint32", vec![arg.clone()], proven, ty.clone()));
+            let test = ir.find("\ndv.nullish").unwrap_or_else(|| panic!("{arg:?}: no receiver test:\n{ir}"));
+            assert!(
+                ir.contains(crate::nanbox::TAG_NULL_I64) && ir.contains("unreachable"),
+                "{arg:?}: null test and no continuation:\n{ir}"
+            );
+            // The argument is lowered in the receiver's continuation.
+            let cont = ir.find("\ndv.recv").expect("continuation block");
+            assert!(test < cont, "{ir}");
+        }
+        let ir = body(&compile_typed(
+            "setUint32",
+            vec![Expr::LocalGet(KEY), add(Expr::LocalGet(ORDER), Expr::LocalGet(KEY))],
+            proven,
+            ty.clone(),
+        ));
+        assert!(ir.contains("dv.nullish"), "set:\n{ir}");
+        assert!(ir.contains("js_data_view_set_direct"), "set:\n{ir}");
+    }
 }

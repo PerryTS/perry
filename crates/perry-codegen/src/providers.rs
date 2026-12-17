@@ -410,6 +410,7 @@ mod tests {
                 byte_offset: 0,
                 byte_end: 0,
                 callee_text: None,
+                cjs_class_ref: None,
             };
             assert!(
                 providers_of(vec![expr, Expr::ClassRef(name.into())]).is_empty(),
@@ -452,6 +453,7 @@ mod tests {
                 byte_offset: 0,
                 byte_end: 0,
                 callee_text: None,
+                cjs_class_ref: None,
             };
             assert!(providers_of(vec![read(), construct]).is_empty(), "{name}");
         }
@@ -472,6 +474,7 @@ mod tests {
         assert!(providers_of(vec![watcher]).contains(&OwnerKind::WellKnown("@parcel/watcher")));
         // `new globalThis.File(...)` reaches the builtin constructor arm.
         let file = Expr::NewDynamic {
+            cjs_class_ref: None,
             byte_end: 0,
             callee: Box::new(Expr::PropertyGet {
                 byte_end: 0,

@@ -43,6 +43,7 @@ fn capture_facts(unknown_in_constructor_slot: bool, snapshot: bool) -> crate::Pr
         }
     };
     hir.init.push(Stmt::Expr(Expr::NewDynamic {
+        cjs_class_ref: None,
         callee: Box::new(callee),
         args: vec![Expr::New {
             class_name: "Payload".into(),

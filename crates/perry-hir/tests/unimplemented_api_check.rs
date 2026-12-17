@@ -88,11 +88,7 @@ fn crypto_subtle_digest_compiles() {
     );
 }
 
-/// crypto.subtle.encrypt now compiles after PR #952 added AES-GCM
-/// support (and AES-CBC lowering through the same WebCryptoEncrypt
-/// HIR variant). The pre-#952 "out of scope, must reject" assertion
-/// has flipped — exercise the modern compile-success path so a
-/// regression in the lowering would surface here.
+/// `crypto.subtle.encrypt` with AES-CBC is accepted by the lowering (#952).
 #[test]
 fn crypto_subtle_encrypt_compiles() {
     let result = lower_result(
@@ -308,11 +304,9 @@ fn os_eol_and_path_sep_compile() {
 // (where each invocation is its own process) — see the README/docs
 // added in this PR for the manual verification steps.
 
-/// As of #513, every module in `NATIVE_MODULES` has at least one
-/// manifest entry, so the permissive fall-through is unreachable for
-/// supported modules. `node-fetch`'s bogus member (which used to
-/// silently compile under the pre-#513 zero-entries-permissive shape)
-/// now errors.
+/// Every module in `NATIVE_MODULES` has at least one manifest entry (#513), so the
+/// permissive fall-through is unreachable for supported modules. `node-fetch`'s bogus
+/// member errors.
 ///
 /// The drift test `every_native_module_has_at_least_one_manifest_entry`
 /// in `crates/perry-codegen/tests/manifest_consistency.rs` makes this
@@ -423,14 +417,8 @@ fn every_supported_module_rejects_bogus_member() {
 
 /// Coverage sweep for #525: same as `every_supported_module_rejects_bogus_member`
 /// but exercises the *call* form `m.bogus()` instead of the read form
-/// `m.bogus`. Pre-#525, perry/* namespace modules (and a few others) bailed
-/// in codegen's `lower_call/native.rs` with a per-module message (`'X' is
-/// not a known function`) — different wording, different escape hatch
-/// (consult `types/perry/<ns>/index.d.ts` instead of
-/// `perry --print-api-manifest`), buried under a multi-level wrapping
-/// chain. Now the canonical R005 message text fires uniformly across
-/// every supported module regardless of which path the AST takes to
-/// land at the rejection.
+/// `m.bogus`. The canonical R005 message text fires uniformly across every supported
+/// module regardless of which path the AST takes to land at the rejection.
 #[test]
 fn every_supported_module_rejects_bogus_call() {
     const SKIP: &[&str] = &[];

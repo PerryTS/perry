@@ -12,10 +12,8 @@
 //! `expr::index_get::numeric_index_has_integer_array_index_proof` needs to let
 //! `sieve[j]` lower to the inline guarded array diamond instead of the fully
 //! opaque `js_array_get_index_or_string` /
-//! `js_typed_feedback_array_set_index_or_string` runtime-key helpers. Before
-//! #7286 only the `i++`-with-integer-literal-start shape produced a fact, so
-//! `for (let j = i * i; j < LIMIT; j = j + i)` — the inner loop of
-//! `11_prime_sieve`, ~2.12M stores in its timed region — was demoted.
+//! `js_typed_feedback_array_set_index_or_string` runtime-key helpers, for shapes such as
+//! `for (let j = i * i; j < LIMIT; j = j + i)`, the inner loop of `11_prime_sieve`.
 //!
 //! **Non-negativity plus an upper bound is the whole proof obligation.** Being
 //! an `i32` is neither necessary nor sufficient: `(i * size + k) | 0` is a
@@ -119,7 +117,8 @@ pub(crate) fn counter_step(update: &Expr, counter_id: u32) -> Option<CounterStep
 fn is_nonnegative_integer_valued<F: CounterRangeFacts + ?Sized>(facts: &F, expr: &Expr) -> bool {
     match expr {
         Expr::Integer(n) => *n >= 0,
-        Expr::Number(n) => n.is_finite() && n.fract() == 0.0 && *n >= 0.0,
+        // `-0 >= 0` holds, but `-0` is not an integer a counter slot holds.
+        Expr::Number(n) => n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && n.is_sign_positive(),
         Expr::LocalGet(id) => {
             facts.is_nonnegative_integer_local(*id)
                 || facts.int_range(expr).is_some_and(|range| range.min >= 0)

@@ -39,9 +39,11 @@ fn remember_class_keys(class_id: u32, field_count: u32, keys: crate::object::Obj
 /// weakening this table safe rather than merely possible.
 ///
 /// The table is this agent's, so every address in it belongs to this agent's
-/// heap: an address the header probe cannot attribute has been recycled, not
-/// borrowed from another thread, and is dropped — the same `None` arm the
-/// canonical trie uses (`canonical_keys::canonical_address_is_recycled`).
+/// heap: an address that holds no tracked cell has been recycled, not
+/// borrowed from another thread, and is dropped. An address the host's
+/// post-trace query does not attribute is kept: the refusal proves nothing.
+/// The same arms as the canonical trie
+/// (`canonical_keys::canonical_address_is_recycled`).
 #[cold]
 pub(crate) fn prune_dead_class_keys_entries(is_dead_owner: &dyn Fn(usize) -> bool) {
     let st = crate::state::state();
@@ -58,12 +60,17 @@ pub(crate) fn prune_dead_class_keys_entries(is_dead_owner: &dyn Fn(usize) -> boo
         // whatever `is_dead_owner` says about the new occupant.
         // SAFETY: a read-only tracked-header probe.
         unsafe {
-            match crate::value::addr_class::try_read_tracked_gc_header(addr) {
-                Some(gc) => {
+            use crate::value::addr_class::TrackedProbe;
+            match crate::value::addr_class::probe_tracked_gc_header(addr) {
+                TrackedProbe::Live(gc) => {
                     let ty = (*gc.as_ptr()).obj_type;
                     crate::gc_type_is_array!(ty) || ty == crate::gc::GC_TYPE_LAZY_ARRAY
                 }
-                None => false,
+                TrackedProbe::Dead => false,
+                TrackedProbe::Unknown => {
+                    crate::value::addr_class::debug_assert_unknown_is_immortal(addr);
+                    true
+                }
             }
         }
     });
@@ -218,7 +225,7 @@ pub(crate) unsafe fn object_alloc_null_proto_with_key_attrs_room<const ROOM: u32
     entries: &[(&str, f64)],
     attrs: &[u8],
 ) -> *mut ObjectHeader {
-    object_alloc_with_key_attrs_sized::<ROOM>(entries, attrs, entries.len() as u32, true)
+    object_alloc_with_key_attrs_sized::<ROOM>(entries, attrs, entries.len() as u32, true, true)
 }
 
 /// The same canonical birth with a bounded inline prefix. Remaining fixed
@@ -232,22 +239,25 @@ pub(crate) unsafe fn object_alloc_null_proto_with_key_attrs_and_inline(
     attrs: &[u8],
     inline: u32,
 ) -> *mut ObjectHeader {
-    object_alloc_with_key_attrs_sized::<0>(entries, attrs, inline, true)
+    object_alloc_with_key_attrs_sized::<0>(entries, attrs, inline, true, true)
 }
 
 /// The canonical birth with `inline` live inline keys in storage of
 /// `inline + ROOM` inline slots. `born_null` names a null [[Prototype]];
-/// otherwise the object is an ordinary `%Object.prototype%` record.
+/// otherwise the object is an ordinary `%Object.prototype%` record. `marked`
+/// is `OBJ_FLAG_PLAIN_ORDINARY`: false only for a record no program value names.
 #[inline(always)]
 unsafe fn object_alloc_with_key_attrs_sized<const ROOM: u32>(
     entries: &[(&str, f64)],
     attrs: &[u8],
     inline: u32,
     born_null: bool,
+    marked: bool,
 ) -> *mut ObjectHeader {
     debug_assert!(inline <= entries.len() as u32);
     debug_assert!(attrs.is_empty() || attrs.len() == entries.len());
     debug_assert!(crate::gc::gc_is_suppressed());
+    debug_assert!(marked || !entries.is_empty());
     let count = entries.len() as u32;
     if count == 0 {
         // The same ordinary birth the keyed path below marks.
@@ -267,7 +277,9 @@ unsafe fn object_alloc_with_key_attrs_sized<const ROOM: u32>(
         // no descriptor is installed in an external table or process gate.
         (*gc)._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
     }
-    super::shapes::store_kind::premark_plain_ordinary(obj);
+    if marked {
+        super::shapes::store_kind::premark_plain_ordinary(obj);
+    }
     let proof = canonical_keys::SharedLayout::of_receiver(obj)
         .expect("a newborn function bag is a shared layout");
     let canonical = if let Some(hit) = canonical_keys::probe_born_layout(&proof, entries, attrs) {
@@ -328,6 +340,18 @@ unsafe fn object_alloc_with_key_attrs_sized<const ROOM: u32>(
     obj
 }
 
+/// A cell's property bag born holding `entries` (at least one) as its
+/// enumerable data properties, in order: the object `js_object_alloc(0, 0)` and
+/// one store per key build. Unmarked like that one, so no reader takes a miss
+/// on the bag for a miss on its owner's prototype chain.
+///
+/// # Safety
+/// Same suppression and distinct-key requirements as
+/// [`object_alloc_null_proto_with_key_attrs`].
+pub(crate) unsafe fn object_alloc_bag_with_keys(entries: &[(&str, f64)]) -> *mut ObjectHeader {
+    object_alloc_with_key_attrs_sized::<0>(entries, &[], entries.len() as u32, false, false)
+}
+
 /// R-LIT-ACCESSOR: a fresh object literal whose keys are all static and
 /// some of which are accessors (`{ a, get x() {}, b }`), born with its final
 /// key list in source order, accessor attributes included, instead of one
@@ -371,7 +395,7 @@ pub unsafe extern "C" fn js_object_alloc_literal_key_attrs(
             }
         })
         .collect();
-    object_alloc_with_key_attrs_sized::<0>(&entries, &attrs, count, false)
+    object_alloc_with_key_attrs_sized::<0>(&entries, &attrs, count, false, true)
 }
 
 /// Install one half (or both) of a literal accessor in the slot of its key
@@ -484,13 +508,10 @@ fn alloc_instance_keeping_keys_collecting(
 /// The array is a nursery temporary. Every caller hands it straight to
 /// `shape_cache_insert`, whose `canonical_keys::canonicalize` returns the
 /// trie's array for the list (a copy holding the atoms, or the one already
-/// published), never this one. It used to be born in the Longlived arena
-/// (#179, when it WAS the cached array), which turned every build into an
-/// immortal garbage array — and a Longlived object is neither barriered nor
-/// swept (`barrier_parent_needs_remembering`), so the prefix's words, the
-/// parent list's young atoms, sat in it unrewritten after the first minor
-/// moved them: a Longlived object holding a nursery pointer that no minor
-/// maintains, the shape the evacuation verifier reports as a stale forwarded
+/// published), never this one. It must not be born in the Longlived arena: that object is
+/// neither barriered nor swept (`barrier_parent_needs_remembering`), so the prefix's
+/// words, the parent list's young atoms, would sit in it unrewritten after the first
+/// minor moved them, the shape the evacuation verifier reports as a stale forwarded
 /// pointer. In the nursery the temporary dies at the next minor, and while it
 /// lives it is traced and rewritten like any young array.
 ///
@@ -671,9 +692,7 @@ pub(super) fn object_alloc_class_inline_keys_impl(
                 logical_field_count as u32,
             );
         if !used_preinstalled_shape {
-            // #8113: the birth live-slot bound is a PARAMETER now — it used to
-            // be read back out of the `(*ptr).field_count` store that stood
-            // here.
+            // #8113: the birth live-slot bound is a PARAMETER, not read back from `field_count`.
             set_object_keys_with_live(ptr, keys, logical_field_count as u32);
         }
 
@@ -682,10 +701,8 @@ pub(super) fn object_alloc_class_inline_keys_impl(
         // recycled bytes, so without this a field read-before-write — or a GC that
         // scans the still-constructing instance — would observe stale arena bytes
         // from a previously-freed object (e.g. `marked`'s `this.defaults` crashing
-        // with "Cannot read properties of undefined"). This used to be the caller's
-        // job (the inline bump path and `json/parser.rs` both zero-filled by hand);
-        // folding it in here keeps every caller — including the outlined `new C()`
-        // codegen path — correct by construction.
+        // with "Cannot read properties of undefined"). Doing it here keeps every caller,
+        // including the outlined `new C()` codegen path, correct by construction.
         let fields_ptr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(ptr)) as *mut JSValue;
         for i in 0..alloc_field_count {
             // GC_STORE_AUDIT(INIT): freshly allocated object field slot initialized to undefined.
@@ -877,8 +894,7 @@ pub extern "C" fn js_object_alloc_class_with_keys(
     // The keys are resolved BEFORE the instance exists. A miss allocates —
     // the array, its key strings, and the canonical copy `shape_cache_insert`
     // makes — and an instance allocated first would have to be carried across
-    // all of them (it used to be carried raw across the first two, which can
-    // collect).
+    // all of them, and a raw pointer carried across an allocation goes stale if it collects.
     let shape_id = super::alloc_plain::class_keys_cache_slot(class_id, field_count);
     let (cached, cached_runtime_id) = shape_cache_get_with_id(shape_id);
     let record = if cached.is_null() {
@@ -1195,10 +1211,10 @@ pub extern "C" fn js_object_alloc_with_shape(
 ///   call `js_object_set_field_by_name` for each static prop, which correctly overwrites keys
 ///   that already exist in the spread source (preserving JS "last key wins" semantics) and
 ///   appends new keys (using the reserved capacity).
-/// - `_static_keys_ptr`/`_static_keys_len`: unused (kept for ABI compat). Previously these
-///   were used to pre-populate static keys in keys_array, but that created duplicate entries
-///   when a static key matched an existing spread key, and the linear-scan lookup returned
-///   the first (stale) match instead of the intended last-key value.
+/// - `_static_keys_ptr`/`_static_keys_len`: unused (kept for ABI compat). Pre-populating
+///   static keys in keys_array would create duplicate entries when a static key matches an
+///   existing spread key, and the linear-scan lookup would return the first (stale) match
+///   instead of the intended last-key value.
 ///
 /// Returns the new *mut ObjectHeader as an i64 raw pointer (NOT NaN-boxed).
 /// The returned object's `field_count` equals the source's field_count (NOT src + extra),
@@ -1366,12 +1382,11 @@ pub unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
     }
     let dst = dst_raw as *mut ObjectHeader;
 
-    // Extract + VALIDATE the src pointer (2026-07-02 audit P0). The old
-    // `top16 >= 0x7FF8` catch-all admitted SSO strings (0x7FF9), registry
-    // handles, INT32s, and negative doubles, and the only guard was
-    // `< 0x10000` — so `{...response}` (a POINTER-tagged fetch-band id) or
-    // `{..."ab"}` deref'd a non-heap address as an ObjectHeader (Linux
-    // SIGSEGV), and `{...map}` walked a MapHeader's bytes as object fields.
+    // Extract + VALIDATE the src pointer (2026-07-02 audit P0). A `top16 >= 0x7FF8`
+    // catch-all admits SSO strings (0x7FF9), registry handles, INT32s, and negative doubles,
+    // so `{...response}` (a POINTER-tagged fetch-band id) or `{..."ab"}` would deref a
+    // non-heap address as an ObjectHeader (Linux SIGSEGV), and `{...map}` would walk a
+    // MapHeader's bytes as object fields.
     // Spec (CopyDataProperties): non-objects with no own enumerable string
     // props contribute nothing — so anything that is not a genuine heap
     // OBJECT is skipped. (Known remaining gap, safe now instead of UB:

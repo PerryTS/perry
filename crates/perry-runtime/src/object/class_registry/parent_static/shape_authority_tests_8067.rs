@@ -46,15 +46,12 @@ fn class_kind_survives_static_field_installation_and_deletion() {
             crate::object::shapes::ShapeObjectKind::Class
         );
 
-        // #8113 removed the `object_type` compatibility mirror this used to
-        // sabotage. Classification is driven by the ShapeId descriptor
-        // transition above and by nothing else, so assert that directly.
+        // Classification is driven by the ShapeId descriptor transition above and by nothing
+        // else (#8113), so assert that directly.
         assert!(super::is_class_object_ptr(obj.cast()));
         assert!(!crate::object::object_is_regular(obj));
 
-        // Numeric layout installation historically set/cleared bits in
-        // GcHeader::_reserved, where the old class marker collided with
-        // GC_LAYOUT_ALL_POINTERS. Shape kind must be unaffected.
+        // Numeric layout installation must leave the shape kind unaffected.
         let numeric_key = key(&scope, "numericStatic");
         let ((), obj) = obj_handle.across_mut::<crate::ObjectHeader, _>(|| {
             obj_handle.with_mut_ptr::<crate::ObjectHeader, _>(|obj| {
@@ -70,8 +67,7 @@ fn class_kind_survives_static_field_installation_and_deletion() {
         );
         assert!(!crate::object::object_is_regular(obj));
 
-        // Repeat with a pointer-bearing static value, which drives the
-        // opposite GC layout state and used to erase the aliased bit.
+        // Repeat with a pointer-bearing static value, which drives the opposite GC layout state.
         let pointer_key = key(&scope, "pointerStatic");
         let payload = key(&scope, "rootedStaticValue");
         let ((), obj) = obj_handle.across_mut::<crate::ObjectHeader, _>(|| {

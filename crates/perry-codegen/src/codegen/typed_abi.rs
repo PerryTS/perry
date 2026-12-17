@@ -201,9 +201,9 @@ pub(crate) fn typed_string_closure_capture_reps(
 /// Inline predicate for one typed-parameter representation.
 ///
 /// Every arm is the exact contract of the matching runtime
-/// `js_typed_*_arg_guard` helper (`perry-runtime/src/native_abi.rs`). They used
-/// to be out-of-line calls, which cost a call per guarded argument and forced a
-/// frame on public entries whose fast arm is otherwise a leaf.
+/// `js_typed_*_arg_guard` helper (`perry-runtime/src/native_abi.rs`). Inline, because an
+/// out-of-line call costs a call per guarded argument and forces a frame on public entries
+/// whose fast arm is otherwise a leaf.
 pub(crate) fn emit_typed_arg_guard(
     blk: &mut crate::block::LlBlock,
     rep: TypedParamRep,

@@ -248,18 +248,20 @@
         if args.len() != 4 {
             return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
         }
-        if ctx.target_triple.starts_with("wasm32") {
-            bail!("keyed ForEach is not supported on --target web-runtime yet");
-        }
         let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..4])?;
         let host_i64 = unbox_to_i64(ctx.block(), &arg_values[1]);
+        let register = if crate::target_layout::wasm32_lowering(ctx.target_triple) {
+            "perry_web_foreach_keyed_register"
+        } else {
+            "js_foreach_keyed_register"
+        };
         ctx.pending_declares.push((
-            "js_foreach_keyed_register".to_string(),
+            register.to_string(),
             crate::types::VOID,
             vec![DOUBLE, I64, DOUBLE, DOUBLE],
         ));
         ctx.block().call_void(
-            "js_foreach_keyed_register",
+            register,
             &[
                 (DOUBLE, &arg_values[0]),
                 (I64, &host_i64),

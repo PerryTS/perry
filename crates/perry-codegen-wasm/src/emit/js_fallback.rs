@@ -717,46 +717,6 @@ impl WasmModuleEmitter {
                     u, a, b
                 )
             }
-            Expr::FetchWithOptions {
-                url,
-                method,
-                body,
-                headers,
-                headers_dynamic,
-                signal: _,
-                redirect,
-            } => {
-                let url_js = self.emit_js_expr(url, locals);
-                let method_js = self.emit_js_expr(method, locals);
-                let body_js = self.emit_js_expr(body, locals);
-                // In async JS context, we can do a real fetch
-                let mut opts = format!("{{ method: getString({}) || 'GET'", method_js);
-                if !matches!(body.as_ref(), Expr::Undefined) {
-                    opts.push_str(&format!(", body: getString({})", body_js));
-                }
-                if let Some(hexpr) = headers_dynamic {
-                    // Dynamically-built headers: pass the JS object through so
-                    // fetch enumerates every property (#4932).
-                    let h = self.emit_js_expr(hexpr, locals);
-                    opts.push_str(&format!(", headers: toJsValue({})", h));
-                } else if !headers.is_empty() {
-                    opts.push_str(", headers: {");
-                    for (i, (key, val)) in headers.iter().enumerate() {
-                        if i > 0 {
-                            opts.push_str(", ");
-                        }
-                        let v = self.emit_js_expr(val, locals);
-                        opts.push_str(&format!("{}: getString({})", js_string_literal(key), v));
-                    }
-                    opts.push('}');
-                }
-                if let Some(mode) = redirect {
-                    let redirect_js = self.emit_js_expr(mode, locals);
-                    opts.push_str(&format!(", redirect: getString({})", redirect_js));
-                }
-                opts.push('}');
-                format!("fromJsValue(await fetch(getString({}), {}))", url_js, opts)
-            }
             Expr::PropertyGet {
                 object, property, ..
             } => {
@@ -1262,13 +1222,14 @@ impl WasmModuleEmitter {
             Expr::Uint8ArrayLength(a) => {
                 self.emit_js_bridge_call("uint8array_length", &[a], locals)
             }
-            Expr::Uint8ArrayGet { array, index } => {
+            Expr::Uint8ArrayGet { array, index, .. } => {
                 self.emit_js_bridge_call("uint8array_get", &[array, index], locals)
             }
             Expr::Uint8ArraySet {
                 array,
                 index,
                 value,
+                ..
             } => format!(
                 "(__memDispatch.uint8array_set({}), u64ToF64(TAG_UNDEFINED))",
                 host_args(&[array, index, value].map(|e| self.emit_js_expr(e, locals)))

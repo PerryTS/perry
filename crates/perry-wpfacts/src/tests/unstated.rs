@@ -7,24 +7,6 @@
 //! body that runs never-run (`PERRY_VERIFY_FACTS=1` stops, exit 86).
 use super::*;
 
-/// Whether function `name` is an active body after the whole pipeline.
-fn runs(src: &str, name: &str) -> bool {
-    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
-    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
-    let cfg = FactsConfig {
-        max_work: Some(50_000_000),
-        ..FactsConfig::default()
-    };
-    let pf = crate::compute(&[("t.ts".to_string(), &hir)], &cfg);
-    let id = hir
-        .functions
-        .iter()
-        .find(|f| f.name == name)
-        .expect("fn")
-        .id;
-    pf.body_reach.bodies.iter().any(|(_, i, _)| *i == id)
-}
-
 /// The dump line of the read/call site of `.key` (first one).
 fn site(src: &str, key: &str) -> String {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");

@@ -4,7 +4,7 @@
 // while compiling to the same FFI as the verbose imperative pattern.
 // docs: docs/src/ui/styling.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, tvos-simulator, watchos-simulator, web, wasm, android
+// targets: ios-simulator, tvos-simulator, watchos-simulator, web, android
 
 import { App, VStack, Button } from "perry/ui"
 

@@ -1587,8 +1587,7 @@ pub(crate) extern "C" fn filehandle_read_lines_impl(
 
 /// Cross-thread codec for FileHandle values (see `thread::FsThreadCodec`):
 /// keeps the fs surface out of binaries that never create a FileHandle. The
-/// probe unifies the two identity checks the thread serializer used to call
-/// directly.
+/// probe unifies the two identity checks the thread serializer makes.
 static FS_THREAD_CODEC_IMPL: crate::thread_hook_slots::FsThreadCodec =
     crate::thread_hook_slots::FsThreadCodec {
         is_filehandle: fs_codec_is_filehandle,

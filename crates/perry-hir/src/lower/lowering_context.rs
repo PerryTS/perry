@@ -316,6 +316,16 @@ pub struct LoweringContext {
     /// module/value resolution table — do not use it for anything requiring
     /// runtime-accurate native-module semantics.
     pub(crate) require_destructured_native_locals: HashMap<String, String>,
+    /// R-CLASS-REF-NEW: the import source of a compiled CommonJS module's
+    /// static edge record (`import { __perry_cjs_record as __perry_cjs_rec_N }
+    /// from S`, keyed by `__perry_cjs_rec_N`) and of a default import from a
+    /// JS module (keyed by its local): what the `require` syntax of a wrapped
+    /// module names. Lowering state only; no fact reads it.
+    pub(crate) cjs_import_sources: HashMap<String, String>,
+    /// R-CLASS-REF-NEW: a const bound from a static require edge: `const { K:
+    /// x } = __perry_require_static_N()` gives `x -> (S, Some(K))`, `const ns
+    /// = __perry_require_static_N()` gives `ns -> (S, None)`.
+    pub(crate) cjs_required_locals: HashMap<LocalId, (String, Option<String>)>,
     /// Built-in module aliases from require(): local_name -> module_name (e.g., "myFs" -> "fs")
     pub(crate) builtin_module_aliases: Vec<(String, String)>,
     /// Stack of type parameter scopes (for nested generics)
@@ -415,9 +425,8 @@ pub struct LoweringContext {
     /// back to the declaration arm so it can become the `ClassExprFresh`
     /// evaluation owner.
     pub(crate) class_decl_self_binding: Option<LocalId>,
-    /// #11157: template names of class DECLARATIONS that lowered to a
-    /// per-evaluation `ClassExprFresh` binding. A static write through such a
-    /// class's name must reach the evaluated object, not the template.
+    /// Declarations whose source-name local holds the current class value,
+    /// whether by per-evaluation creation or reassignment.
     pub(crate) per_evaluation_class_decls: HashSet<String>,
     /// #11759 (c′): locals that hold an evaluation of a class declaration
     /// whose later evaluations are fresh (the declaration's binding and its
@@ -1115,13 +1124,11 @@ pub struct LoweringContext {
     /// `(per_evaluation_owner_local, captured_outer_ids)`,
     /// pushed by `lower_class_expr` (skipped at module top, where
     /// `filter_module_level_captures` already strips module-level ids). The
-    /// #6037/#6052 end-of-body capture-refresh machinery previously scanned
-    /// only `ast::Decl::Class` DECLARATION statements, so `var Comparator =
-    /// class _Comparator { … }` (semver's shape in every bundled class file)
-    /// never got refresh statements: a captured var assigned AFTER the class
-    /// (`var parseOptions = require_parse_options()` at file bottom) stayed
-    /// `undefined` in the snapshot forever, and dynamic construction of the
-    /// escaped class value threw "value is not a function" at pi-native init.
+    /// #6037/#6052 end-of-body capture-refresh machinery scans `ast::Decl::Class`
+    /// DECLARATION statements; this list adds capturing class expressions such as
+    /// `var Comparator = class _Comparator { … }` (semver's shape in every bundled class
+    /// file), so a captured var assigned AFTER the class
+    /// (`var parseOptions = require_parse_options()` at file bottom) gets a refresh.
     /// Both body twins (`lower_fn_body_block_stmt` and `lower_fn_expr`) mark
     /// this list's length at entry and drain their own suffix at body end;
     /// every other body-lowering path must truncate back to its entry mark so
@@ -1229,27 +1236,8 @@ pub struct LoweringContext {
     /// finishes (test262 `language/global-code/decl-func.js`,
     /// `language/global-code/decl-var.js`).
     pub(crate) saw_global_this_expr: bool,
-    /// #5833: names assigned by a **direct top-level** `name = ...`/`name++`
-    /// expression statement — see
-    /// `collect_direct_top_level_reassigned_identifiers`, which deliberately
-    /// does NOT use the function-binding scan (`module_assigned_bindings`).
-    /// Consulted when lowering a top-level `class` declaration: a class name
-    /// is normally
-    /// resolved purely through the class registry (`ctx.lookup_class` /
-    /// `Expr::ClassRef`), with no backing local variable, so every read
-    /// re-derives the same class-id value and every write is a silent no-op
-    /// special-cased in `expr_assign.rs` (the class binding is otherwise
-    /// treated as immutable). GlobalDeclarationInstantiation says a class
-    /// declaration creates a MUTABLE binding, so `Foo = 5` must actually take
-    /// (test262 `language/global-code/decl-lex.js`). Giving *every* class a
-    /// real local would fix that, but it also makes plain reads of the name
-    /// resolve to `Expr::LocalGet` instead of `Expr::ClassRef` everywhere —
-    /// breaking call sites that pattern-match `Expr::ClassRef` after lowering
-    /// a bare class-name identifier (e.g. `export default Widget;`, #665).
-    /// Only seeding a local for names already known to be reassigned keeps
-    /// the overwhelmingly common (never-reassigned) case byte-for-byte
-    /// unchanged.
-    pub(crate) reassigned_top_level_identifiers: HashSet<String>,
+    /// Only written class declarations need a mutable outer binding.
+    pub(crate) assigned_bindings: super::module_assigned_bindings::AssignedBindings,
     /// Strictness inherited from the module/script directive prologue or from
     /// ECMAScript module syntax. Function lowering consults this before
     /// deciding whether its `arguments` object should be mapped.
@@ -1294,9 +1282,7 @@ pub struct LoweringContext {
     /// seen so `require_is_shadowed_by_local` does not treat the binding as
     /// shadowing the require intrinsic; the CJS wrap's synthetic
     /// `function require(...)` (a real function with a body) still shadows
-    /// via `lookup_func`. Module-wide and scope-blind like `proxy_locals` —
-    /// strictly narrower than the pre-#8343 behavior, which ignored ALL
-    /// local `require` bindings on this path.
+    /// via `lookup_func`. Module-wide and scope-blind like `proxy_locals`.
     pub(crate) require_local_is_create_require: bool,
     /// One module-owned loader shared by first-class import.meta.require reads.
     /// With the offset of the first read, which creates it.

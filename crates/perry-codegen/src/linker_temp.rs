@@ -227,8 +227,8 @@ fn was_explicitly_kept(path: &Path) -> bool {
     if path.join(EXPLICIT_KEEP_MARKER).is_file() {
         return true;
     }
-    // Successful artifacts retained before #8249 have no marker, but do have
-    // compile-plan metadata. Preserve that pre-existing KEEP_IR contract.
+    // A successful artifact without a marker but with compile-plan metadata counts as
+    // kept: that is the KEEP_IR contract.
     fs::read_dir(path).is_ok_and(|entries| {
         entries.flatten().any(|entry| {
             entry

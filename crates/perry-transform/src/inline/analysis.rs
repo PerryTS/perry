@@ -7,7 +7,7 @@ use super::*;
 
 pub fn find_max_local_id_in_module(module: &Module) -> LocalId {
     // 2026-07-02 audit (#5143 family, prime #684/S1 suspect): this private
-    // scan missed class fields[].init / static_fields[].init /
+    // scan alone misses class fields[].init / static_fields[].init /
     // computed_members / extends_expr — containers whose closures CAN hold
     // the module's numerically-highest LocalIds (they are the last-lowered
     // constructs of a big module). The inliner mints ids at max+1, so a miss

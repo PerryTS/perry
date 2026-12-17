@@ -164,12 +164,12 @@ show a new prompt. Perry does not expose a custom media-permission callback.
 | **Windows** | `WebView2` via `webview2-com` (pinned to `windows = "0.58"`) | A STATIC host HWND becomes the widget handle; `ICoreWebView2Controller` binds to it. WebView2's two-stage async init is wrapped synchronously by pumping the message queue with a 10s timeout — `WebView({...})` blocks until the widget is live, so the first navigation isn't racing init. `WM_SIZE` is subclassed on the host HWND and forwards bounds to `SetBounds` so the surface tracks layout-engine resizes. Requires the WebView2 runtime, which ships preinstalled on Windows 10+ and Windows Server 2019+. |
 | **Linux / GTK4** | `WebKitGTK 6.0` via `webkit6 = "=0.4"` | Real implementation. `decide-policy::navigation-action` is the sync intercept. Build dep: `libwebkitgtk-6.0-dev` (Ubuntu 22.10+ / Debian 12+). |
 | **Android** | `android.webkit.WebView` via JNI | `PerryWebViewClient.kt` (deployed alongside the runtime APK) bridges `shouldOverrideUrlLoading` / `onPageFinished` / `onReceivedError` back to native Rust. Full callback parity with the Apple / Windows / GTK4 backends. Ephemeral isolation is best-effort — Android WebView shares storage process-wide; `CookieManager.removeAllCookies(null)` + `WebStorage.deleteAllData()` runs at create when requested. |
-| **Web** (`--target web-runtime`) | sandboxed `<iframe>` | Scripting and navigation guards need a same-origin page. See [Web Runtime](#web-runtime) below. |
+| **Web** (`--target web`) | sandboxed `<iframe>` | Scripting and navigation guards need a same-origin page. See [Web Runtime](#web-runtime) below. |
 | **tvOS / watchOS** | stub | All 14 FFIs link as no-ops returning `0`. The widget is invisible; cross-platform code compiles unchanged. |
 
 ## Web Runtime
 
-With `--target web-runtime` a `WebView` is an
+With `--target web` a `WebView` is an
 `<iframe sandbox="allow-scripts allow-same-origin allow-forms">`: no popups and
 no top-level navigation.
 

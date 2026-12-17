@@ -1003,9 +1003,7 @@ pub fn linearize_body(
             // `while (yield …)` / `while ((x = yield …) !== s)`; async fns'
             // awaited conditions are restructured at the hoist layer before
             // they become yields, so this arm covers the generator case).
-            // The old path cloned the condition — with its embedded yield —
-            // into the cond_state, where codegen's fallback lowers the
-            // residual `Expr::Yield` to `0.0` (#5933). Restructure to the
+            // The condition's yield must not be cloned into the cond_state (#5933). Restructure to the
             // per-iteration form and recurse; `hoist_yields_in_stmts`
             // normalizes the condition's yields to the statement positions
             // the Let-with-yield arms handle.
@@ -1548,14 +1546,9 @@ pub fn linearize_body(
                 // from the catch and post-try-catch continuations, and linearize
                 // the catch body into its own states.
                 //
-                // Pre-#4438 the catch body was stashed and only inlined into the
-                // `.throw()` closure, so the catch handler did not exist in the
-                // normal `.next()` dispatch at all. Two consequences:
-                //   (a) a runtime `throw` executing inside the try during a plain
-                //       `.next()` was never caught — it propagated out of next();
-                //   (b) a `yield` inside the catch was swallowed (it was rewritten
-                //       to an `await` in the throw closure).
-                // Now the catch body is real states. The happy path skips them;
+                // The catch body becomes real states in the normal `.next()` dispatch, so a runtime
+                // `throw` inside the try is caught there and a `yield` inside the catch is not swallowed.
+                // The happy path skips them;
                 // runtime throws (via the dispatch-loop try/catch in lower.rs) and
                 // `.throw()` route into `catch_entry_state` for sync generators.
                 let post_catch_state;
@@ -1739,8 +1732,7 @@ pub fn linearize_body(
                 let pre_body = std::mem::take(current);
 
                 let then_state = *state_num;
-                // We'll figure out else_state and after_state as we go
-                // For now, emit the condition check with a branch
+                // else_state and after_state are fixed below.
                 let else_state_placeholder = 0u32; // fixed below
 
                 states.push(State {
@@ -1922,9 +1914,7 @@ pub fn linearize_body(
 
             // `do { B } while (C)` containing yield(s): desugar to a flagged
             // `while` so the existing While arm splits the embedded yield into
-            // resume states (#1824 — previously this fell through to the
-            // catch-all and the yield was never lifted, so the loop-body
-            // locals were lost across the await).
+            // resume states (#1824).
             //
             //   __dw_first = true                 (extra local, auto-boxed)
             //   while (__dw_first || C) {
@@ -1972,9 +1962,7 @@ pub fn linearize_body(
             }
 
             // `label: <loop>` containing yield(s): linearize the wrapped loop
-            // so the embedded yield is split into resume states (#1824 —
-            // previously the whole labeled statement fell through to the
-            // catch-all and was emitted unsplit). `break label` / `continue
+            // so the embedded yield is split into resume states (#1824). `break label` / `continue
             // label` that target this loop from its own body level are first
             // rewritten to plain break/continue, which the loop's own
             // linearization then maps to its state targets. A labeled
@@ -2062,11 +2050,7 @@ pub fn linearize_body(
             // the discriminant: desugar into a match-index + guarded-`if`
             // chain (see `desugar_switch_to_ifs`) and recurse, so the
             // existing `If` linearization splits the yield into resume
-            // states. Previously this fell through to the catch-all: the
-            // switch was emitted unsplit inside one state and codegen
-            // lowered the embedded residual `Expr::Yield` to `0.0` —
-            // `async f(x){ switch(x){ case 1: return await g() } }` resolved
-            // to `0` without ever suspending (#5868).
+            // states (#5868).
             Stmt::Switch {
                 discriminant,
                 cases,

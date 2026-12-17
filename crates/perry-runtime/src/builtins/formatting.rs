@@ -885,9 +885,8 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
 }
 
 /// Format a Node.js Buffer as `<Buffer xx yy zz ...>` (lowercase hex bytes
-/// separated by single spaces). Mirrors Node's `util.inspect` output for
-/// Buffer / Uint8Array. Node truncates after 50 bytes with `... N more bytes`
-/// but we emit the whole buffer for now (tests use small buffers).
+/// separated by single spaces), cut after 50 bytes with `... N more bytes` as
+/// Node's `util.inspect` does. A `Uint8Array` prints every element instead.
 unsafe fn format_buffer_value(buf_ptr: *const crate::buffer::BufferHeader) -> String {
     if buf_ptr.is_null() {
         return "<Buffer >".to_string();

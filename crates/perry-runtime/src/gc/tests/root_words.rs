@@ -31,8 +31,8 @@ fn root_word_probes(addr: usize) -> Vec<(&'static str, u64, bool)> {
         ("nan-boxed pointer", POINTER_TAG | addr as u64, true),
         ("nan-boxed string", STRING_TAG | addr as u64, true),
         ("nan-boxed bigint", BIGINT_TAG | addr as u64, true),
-        // #6910: the form the rewrite path always accepted and the mark path
-        // used to drop. Unboxed pointer reps (RFC §5.6) store this.
+        // #6910: the form both the rewrite path and the mark path accept. Unboxed pointer reps
+        // (RFC §5.6) store this.
         ("bare address", addr as u64, true),
         ("undefined", crate::value::TAG_UNDEFINED, false),
         ("null", crate::value::TAG_NULL, false),

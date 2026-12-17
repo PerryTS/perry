@@ -95,6 +95,7 @@ fn apply_lexical(
                 decl: &decl,
                 threshold: index,
                 direct_throws: true,
+                strip: false,
             },
             0,
         );
@@ -577,6 +578,9 @@ struct Rw<'a> {
     /// True in top-level code outside any function: an access there always
     /// runs in the dead zone, so it throws without a check.
     direct_throws: bool,
+    /// True when the walk removes the checks this position no longer needs
+    /// (`apply_outside_cycles`) instead of adding the ones it does.
+    strip: bool,
 }
 
 impl<'a> Rw<'a> {
@@ -585,11 +589,28 @@ impl<'a> Rw<'a> {
             decl,
             threshold,
             direct_throws: false,
+            strip: false,
+        }
+    }
+
+    fn strips(decl: &'a HashMap<LocalId, (usize, String)>, threshold: usize) -> Self {
+        Rw {
+            strip: true,
+            ..Rw::checks(decl, threshold)
         }
     }
 
     fn in_function(&self) -> Self {
-        Rw::checks(self.decl, self.threshold)
+        Rw {
+            strip: self.strip,
+            ..Rw::checks(self.decl, self.threshold)
+        }
+    }
+
+    /// True when a check of `id` here is one the position does not need: the
+    /// binding is a module-level one declared before `threshold`.
+    fn needless(&self, id: LocalId) -> bool {
+        self.decl.contains_key(&id) && self.hit(id).is_none()
     }
 
     /// The binding's name when an access to `id` here can be in its dead zone.
@@ -755,6 +776,10 @@ fn rw_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
         rw_stmts(body, &inner, at);
         return;
     }
+    if rw.strip {
+        strip_expr(expr, rw, at);
+        return;
+    }
     // An existing check's binding operand tests the slot; it is not a read.
     if tdz_check::for_each_check_value_mut(expr, &mut |value| rw_expr(value, rw, at)) {
         return;
@@ -762,6 +787,107 @@ fn rw_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, rw, at));
     guard(expr, rw, at);
     lift_check(expr);
+}
+
+/// Removes the checks `rw` finds needless: `Sequence([check(x), access])`
+/// becomes `access` and `check_then(x, value)` becomes `value`, the HIR the
+/// access had before it was guarded.
+fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
+    if let Some(id) = tdz_check::checked_binding(expr) {
+        tdz_check::for_each_check_value_mut(expr, &mut |value| rw_expr(value, rw, at));
+        if rw.needless(id) {
+            let taken = std::mem::replace(expr, Expr::Undefined);
+            // A read check evaluates to `undefined`, `check_then` to its value.
+            if let Expr::Call { mut args, .. } | Expr::RegionCall { mut args, .. } = taken {
+                if args.len() > 2 {
+                    *expr = args.swap_remove(2);
+                }
+            }
+        }
+        return;
+    }
+    if let Expr::Sequence(parts) = expr {
+        let last = parts.len().saturating_sub(1);
+        let mut index = 0;
+        parts.retain(|part| {
+            let keep = index == last
+                || !(tdz_check::is_read_check(part)
+                    && tdz_check::checked_binding(part).is_some_and(|id| rw.needless(id)));
+            index += 1;
+            keep
+        });
+    }
+    walk_expr_children_mut(expr, &mut |child| rw_expr(child, rw, at));
+    if let Expr::Sequence(parts) = expr {
+        if parts.len() == 1 {
+            *expr = parts.pop().expect("one part");
+        }
+    }
+}
+
+/// R-TDZ-DONE: the checks of a module outside every import cycle of the
+/// whole program.
+///
+/// Lowering sees one module, so it assumes an importer may run before the
+/// body whenever the module imports anything (`may_be_in_import_cycle`):
+/// every exported function, and every function it reaches, gets checks.
+/// While a module's body runs, no other module's code runs unless the module
+/// loads, directly or through others, a module that loads it back: a cycle of
+/// the program's load graph (static, deferred and dynamic edges alike). The
+/// driver has that graph and calls this for every module outside every
+/// cycle. It makes the HIR lowering would have made had it known: the export
+/// checks right after their declarators go, and a function keeps a check of
+/// `x` only when its reach position (`function_positions` without the
+/// importer root) is at or before `x`'s declarator. A function that no
+/// statement of the module reaches runs only from an importer, after the
+/// whole body has run: it keeps none. Top-level code and class bodies do not
+/// depend on importers and are left as they are.
+pub fn apply_outside_cycles(module: &mut Module) {
+    // A check right after its own declarator never throws; outside a cycle no
+    // importer reads the binding before it, so it needs no sentinel either.
+    let mut index = 1;
+    while index < module.init.len() {
+        let after_own_declarator = match (&module.init[index - 1], &module.init[index]) {
+            (Stmt::Let { id, .. }, Stmt::Expr(check)) => {
+                tdz_check::is_read_check(check) && tdz_check::checked_binding(check) == Some(*id)
+            }
+            _ => false,
+        };
+        if after_own_declarator {
+            module.init.remove(index);
+            super::class_tdz::shift_decl_stmts(module, index, -1);
+        } else {
+            index += 1;
+        }
+    }
+    let mut decl: HashMap<LocalId, (usize, String)> = HashMap::new();
+    for (index, stmt) in module.init.iter().enumerate() {
+        if let Stmt::Let { id, name, .. } = stmt {
+            if super::class_tdz::class_of_binding(name).is_none() {
+                decl.entry(*id).or_insert_with(|| (index, name.clone()));
+            }
+        }
+    }
+    if decl.is_empty() {
+        return;
+    }
+    // A class body runs from its declaration on; its start marker is the
+    // earliest statement of the declaration (a class without one counts from
+    // the start).
+    let class_positions = super::class_tdz::starts(module);
+    let no_lexical = HashSet::new();
+    let reach = function_positions(
+        module,
+        &ModuleTdzFacts {
+            lexical_ids: &no_lexical,
+            class_positions: &class_positions,
+            exports_may_run_early: false,
+        },
+    );
+    for function in &mut module.functions {
+        let threshold = reach.get(&function.id).copied().unwrap_or(usize::MAX);
+        rw_function(function, &Rw::strips(&decl, threshold));
+    }
 }
 
 /// The binding an expression accesses by id (the read or write itself, not a

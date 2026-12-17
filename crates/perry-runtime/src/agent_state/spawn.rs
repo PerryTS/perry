@@ -13,7 +13,7 @@
 //!
 //! Claiming is implemented on Windows; elsewhere every spawn is declined.
 // Claiming a spawn runs through the Windows child path only; a POSIX host
-// declines every spawn for now, so the claim half is unused there.
+// declines every spawn, so the claim half is unused there.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::ffi::{c_char, c_void, CString};

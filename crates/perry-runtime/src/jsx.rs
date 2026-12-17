@@ -324,10 +324,9 @@ fn render_props_attrs(props: f64) -> String {
 /// Validate that `ptr` points at a real `ClosureHeader` (CLOSURE_MAGIC at
 /// offset 12) before invoking it as a function component.
 ///
-/// #6320: this used to hand-roll the probe behind an `0x1000` floor, which is
-/// an order of magnitude below `HANDLE_BAND_MAX` — every registry handle (proxy
-/// id, fetch/zlib stream, stdlib id) sailed through and the `*(addr + 12)` read
-/// faulted. `closure::is_closure_ptr` is the single owner of this check: it
+/// #6320: `closure::is_closure_ptr` is the single owner of this check. A hand-rolled probe
+/// behind a low floor would let every registry handle (proxy id, fetch/zlib stream, stdlib
+/// id) through to a faulting `*(addr + 12)` read; it
 /// rejects the handle band, the non-heap addresses, and misaligned pointers
 /// before touching memory.
 fn is_valid_closure(ptr: *const ClosureHeader) -> bool {

@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2176 entries across 105 modules
+// Coverage: 2184 entries across 105 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -2985,6 +2985,8 @@ declare module "perry/ui" {
   /** stdlib */
   export function ZStack(...args: any[]): any;
   /** stdlib */
+  export function accessibilityAnnounce(...args: any[]): any;
+  /** stdlib */
   export function addKeyboardShortcut(...args: any[]): any;
   /** stdlib */
   export function alert(...args: any[]): any;
@@ -3054,6 +3056,8 @@ declare module "perry/ui" {
   export function cameraUnfreeze(...args: any[]): any;
   /** stdlib */
   export function cameraUnregisterFrameCallback(...args: any[]): any;
+  /** stdlib */
+  export function cancelFrame(...args: any[]): any;
   /** stdlib */
   export function chartAddDataPoint(...args: any[]): any;
   /** stdlib */
@@ -3158,6 +3162,8 @@ declare module "perry/ui" {
   export function onAppKeyUp(...args: any[]): any;
   /** stdlib */
   export function onBackPressed(...args: any[]): any;
+  /** stdlib */
+  export function onFrame(...args: any[]): any;
   /** stdlib */
   export function onKeyDown(...args: any[]): any;
   /** stdlib */
@@ -3461,7 +3467,17 @@ declare module "perry/ui" {
   /** stdlib */
   export function widgetReorderChild(...args: any[]): any;
   /** stdlib */
+  export function widgetSetAccessibilityHidden(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetAccessibilityHint(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetAccessibilityIdentifier(...args: any[]): any;
+  /** stdlib */
   export function widgetSetAccessibilityLabel(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetAccessibilityRole(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetAccessibilityValue(...args: any[]): any;
   /** stdlib */
   export function widgetSetBackgroundColor(...args: any[]): any;
   /** stdlib */

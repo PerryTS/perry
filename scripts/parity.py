@@ -2,9 +2,9 @@
 """Run Perry's program cases against Node and gate them on per-subject snapshots.
 
     parity.py run [SELECTOR ...] [--suite test-files|node-suite|all] [--filter S]
-                  [--shard N/M] [--jobs N] [--mode fast|auto|web|web-runtime] [--update]
+                  [--shard N/M] [--jobs N] [--mode fast|auto|web|web-legacy] [--update]
                   [--report PATH] [--unpinned-oracle]
-    parity.py accept REPORT [REPORT ...] [--mode fast|auto|web|web-runtime] [--platform P]
+    parity.py accept REPORT [REPORT ...] [--mode fast|auto|web|web-legacy] [--platform P]
 
 Runnable formats are .ts, .cts, .mts and test_*.cjs in every root. Keep the
 extension to preserve Node's module mode; case ids omit TS-family suffixes
@@ -16,10 +16,11 @@ directory of cases. Every case is compiled, run, and
 compared with Node on merged stdout+stderr and exit status after the `unified`
 profile of scripts/parity_normalize.py.
 
-`--mode web` compiles with `--target web` and runs the emitted page under Node
-through scripts/parity_web_host.cjs; it links no native archive.
-`--mode web-runtime` compiles a page directory with `--target web-runtime`
-and runs its generated perry-host.js under Node against the WASIP1 module.
+`--mode web` compiles a page directory with `--target web` and runs its
+generated perry-host.js under Node against the WASIP1 module (`web-runtime`
+still names this mode).
+`--mode web-legacy` compiles with `--target web-legacy` and runs the emitted
+page under Node through scripts/parity_web_host.cjs; it links no native archive.
 
 A subject's snapshot, tests/parity/snapshots/<platform>-<mode>/<subject>.json,
 lists its cases that do not pass; an unlisted case must pass. The check runs
@@ -56,7 +57,8 @@ SCRIPTS = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 
-MODES = ("fast", "auto", "web", "web-runtime")
+MODES = ("fast", "auto", "web", "web-legacy")
+MODE_ALIASES = {"web-runtime": "web"}
 STATUSES = ("pass", "parity_fail", "compile_fail", "crash", "node_fail", "skipped")
 TRIAGE_FIELDS = ("issue", "added", "category", "reason")
 # One 30s run budget for every case: cases share the machine with parallel
@@ -79,59 +81,35 @@ EXT_ROUTED = re.compile(
 WASM = re.compile(r"WebAssembly|\.wasm\b")
 # Port binding, process spawning and timer ordering are corrupted by sharing
 # the machine, so these cases run one at a time after the parallel pool. Their
-# compiles share nothing, so `compiles_ahead` batches run in the pool first.
+# compiles share nothing, so batches of them run in the pool first.
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
     "child_process", "worker_threads", "inspector", "inspector-promises",
-    "repl", "timers", "fetch",
+    "repl", "timers", "fetch", "ws",
 )
 SERIAL_IMPORT = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(%s)(/[\w/]+)?["']""" % "|".join(SERIAL_MODULES))
 
 
-def runs_serially(cid: str, text: str, mode: str) -> bool:
+def runs_serially(cid: str, text: str) -> bool:
     if cid.startswith("node-suite/"):
         return subject_of(cid).split("/")[-1] in SERIAL_MODULES or bool(SERIAL_IMPORT.search(text))
-    # Fast mode builds an ext-routed case's runtime with auto-optimize; one at a
-    # time, so concurrent cases never rebuild the same feature set together.
-    return bool(SERIAL_IMPORT.search(text)) or (mode == "fast" and bool(EXT_ROUTED.search(text)))
+    return bool(SERIAL_IMPORT.search(text))
 
 
-def auto_optimizes(cid: str, text: str, mode: str) -> bool:
-    # A test-files case routed to an ext wrapper cannot be served by one
-    # prebuilt stdlib, so fast mode lets auto-optimize build a coherent set.
-    name = cid.rsplit("/", 1)[-1]
-    return mode not in ("web", "web-runtime") and name not in FORCE_NO_AUTO and (
-        mode == "auto" or (bool(EXT_ROUTED.search(text)) and not cid.startswith("node-suite/")))
+def auto_optimizes(cid: str, mode: str) -> bool:
+    return mode == "auto" and cid.rsplit("/", 1)[-1] not in FORCE_NO_AUTO
 
 
-def compiles_ahead(cid: str, text: str, mode: str) -> bool:
-    # An auto-optimize compile may rebuild a runtime, which only one case may do
-    # at a time; auto mode warms each subject's runtime before the pool starts.
-    return mode != "fast" or not auto_optimizes(cid, text, mode)
-
-
-def compile_budget(name: str, text: str, auto: bool, ext_routed: bool) -> int:
+def compile_budget(text: str, auto: bool) -> int:
     # A compile that may build native toolchain artifacts (an auto-optimize
-    # runtime rebuild, ext wrappers, a wasm host) takes minutes on hosted runners.
-    if auto or (name in FORCE_NO_AUTO and ext_routed) or WASM.search(text):
+    # runtime rebuild, a wasm host) or that brings in a network client from
+    # source takes minutes on hosted runners.
+    if auto or EXT_ROUTED.search(text) or WASM.search(text):
         return TOOLCHAIN_TIMEOUT
     return COMPILE_TIMEOUT
 
 
-# node-suite modules whose no-auto links need prebuilt wrapper archives built in
-# the same cargo invocation as the stdlib archive.
-EXT_ARCHIVES = {
-    "http": ("perry_ext_http", "perry_ext_net", "perry_ext_ws"),
-    "https": ("perry_ext_http", "perry_ext_net", "perry_ext_ws"),
-    "http2": ("perry_ext_http", "perry_ext_net", "perry_ext_ws"),
-    "net": ("perry_ext_net",),
-}
-EXT_BUILD = (
-    "cargo build --release -p perry -p perry-runtime -p perry-stdlib -p perry-runtime-static "
-    "-p perry-stdlib-static -p perry-ext-http -p perry-ext-net -p perry-ext-ws "
-    "--features perry-stdlib/external-http-server-pump,perry-stdlib/external-http-client-pump"
-)
 # A case that names a port gets the server listening on it, started once per run.
 COMPANIONS = {
     17891: ("test_net_echo_server.py", []),
@@ -310,21 +288,22 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
                  compile_cmd: list[str], work: Path) -> tuple[list[str] | None, str, str]:
     """Compile into `work`; the program command on success, else None and the verdict."""
     root, mode, name = ctx["root"], ctx["mode"], re.sub(r"\.(m|c)?ts$", "", path.name)
-    env = {**os.environ, **hdr["env"]}
+    # `work` is new for every case, so a cached link has no output to match.
+    env = {**os.environ, "PERRY_NO_LINK_CACHE": "1", **hdr["env"]}
     env.pop("PERRY_NO_AUTO_OPTIMIZE", None)
     if name.startswith("test_parity_") or cid.startswith("node-suite/"):
         env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
-    ext_routed, web = bool(EXT_ROUTED.search(text)), mode in ("web", "web-runtime")
-    auto = auto_optimizes(cid, text, mode)
+    web = mode in ("web", "web-legacy")
+    auto = auto_optimizes(cid, mode)
     if not auto:
         env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
     flags, target = [], ["--target", mode] if web else []
-    budget = compile_budget(name, text, auto, ext_routed)
-    if mode == "web-runtime":
+    budget = compile_budget(text, auto)
+    if mode == "web":
         flags.append("--no-cache")
         output = work / "page"
         program = [ctx["node"], str(output / "perry-host.js")]
-    elif mode == "web":
+    elif mode == "web-legacy":
         output = work / "case.html"
         program = [ctx["node"], str(SCRIPTS / "parity_web_host.cjs"), str(output)]
     else:
@@ -402,7 +381,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
             return status, detail
 
         run_env = {**base, "PERRY_STUB_DIAG": "off", **hdr["env"]}
-        if mode == "web-runtime" and not WINDOWS:
+        if mode == "web" and not WINDOWS:
             # Without a grant the host keeps files in memory; cases read the tree.
             run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:/tmp")
         prefix = process_budget(ctx["jobs"]) + ([*limits, str(path)] if hdr["rlimit"] else [])
@@ -553,21 +532,14 @@ def check_toolchain(root: Path, mode: str, cases) -> tuple[str, Path]:
     os.environ["PERRY_RUNTIME_DIR"] = str(runtime)
     if mode == "fast":
         lib = (lambda stem: f"{stem}.lib") if WINDOWS else (lambda stem: f"lib{stem}.a")
-        needed = {"perry_runtime", "perry_stdlib"}
-        for cid, path in cases:
-            if cid.startswith("node-suite/"):
-                needed.update(EXT_ARCHIVES.get(subject_of(cid).split("/")[-1], ()))
-            # Named no-auto cases keep their preflight after their IDs gain a subject prefix.
-            if cid in FORCE_NO_AUTO or Path(path).stem in FORCE_NO_AUTO:
-                needed.update(EXT_ARCHIVES["http"])
-        missing = sorted(lib(s) for s in needed if not (runtime / lib(s)).is_file())
+        missing = [lib(s) for s in ("perry_runtime", "perry_stdlib") if not (runtime / lib(s)).is_file()]
         sidecar = runtime / (lib("perry_runtime") + ".gc-effects")
         if not missing and not sidecar.is_file():
             raise HarnessError(f"{sidecar} is missing; perry refuses every link without it. "
                                f"Run: scripts/gc_call_effects/sidecars.sh {runtime}")
         if missing:
-            raise HarnessError(f"missing from {runtime}: {', '.join(missing)}. Build every archive "
-                               f"in ONE cargo invocation (two give two tokio copies): {EXT_BUILD}")
+            raise HarnessError(f"missing from {runtime}: {', '.join(missing)}. Build both with: "
+                               "cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static")
     return str(perry), runtime
 
 
@@ -637,8 +609,11 @@ def cmd_run(args, root: Path) -> int:
                 run([perry, str(path), "-o", str(Path(td) / f"o{EXE}")], TOOLCHAIN_TIMEOUT, root,
                     dict(os.environ), Path(td) / "log")
     texts = {cid: path.read_text(encoding="utf-8", errors="replace") for cid, path in cases}
-    serial = [c for c in cases if runs_serially(c[0], texts[c[0]], args.mode)]
-    parallel = [c for c in cases if c not in serial]
+    # Packages compiled from source take longest, so each lane starts with them
+    # and no worker is left alone with one at the end.
+    ordered = sorted(cases, key=lambda c: not c[0].startswith("npm/"))
+    serial = [c for c in ordered if runs_serially(c[0], texts[c[0]])]
+    parallel = [c for c in ordered if c not in serial]
     # Batches bound the compiled binaries kept on disk while the lane drains.
     batch = 4 * max(1, args.jobs)
     results, done = {}, 0
@@ -660,8 +635,7 @@ def cmd_run(args, root: Path) -> int:
             # run never shares the machine with a compile.
             for start in range(0, len(serial), batch):
                 chunk = serial[start:start + batch]
-                ahead = {cid: pool.submit(precompile, ctx, cid, path) for cid, path in chunk
-                         if compiles_ahead(cid, texts[cid], args.mode)}
+                ahead = {cid: pool.submit(precompile, ctx, cid, path) for cid, path in chunk}
                 consumed = set()
                 try:
                     # The whole batch settles before any case runs, and a
@@ -671,7 +645,7 @@ def cmd_run(args, root: Path) -> int:
                         future.result()
                     for cid, path in chunk:
                         consumed.add(cid)
-                        record(cid, *run_case(ctx, cid, path, ahead[cid].result() if cid in ahead else None))
+                        record(cid, *run_case(ctx, cid, path, ahead[cid].result()))
                 finally:
                     for cid, future in ahead.items():
                         future.cancel()
@@ -705,7 +679,7 @@ def cmd_accept(args, root: Path) -> int:
         if data.get("oracle_override"):
             raise HarnessError(f"{path} was produced with --unpinned-oracle; it cannot be a baseline")
         plats.add(args.platform or data.get("platform"))
-        modes.add(args.mode or data.get("mode"))
+        modes.add(args.mode or MODE_ALIASES.get(data.get("mode"), data.get("mode")))
         for entry in data.get("results") or []:
             cid, status = entry.get("id"), entry.get("status")
             if not cid or status not in STATUSES:
@@ -729,14 +703,14 @@ def main(argv=None, root: Path = ROOT) -> int:
     run_p.add_argument("--filter", action="append")
     run_p.add_argument("--shard")
     run_p.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
-    run_p.add_argument("--mode", choices=MODES, default="fast",
-                       help="web runs the legacy HTML host; web-runtime runs the generated WASIP1 host under Node")
+    run_p.add_argument("--mode", type=lambda m: MODE_ALIASES.get(m, m), choices=MODES, default="fast",
+                       help="web runs the generated WASIP1 host under Node; web-legacy runs the legacy HTML host")
     run_p.add_argument("--update", action="store_true")
     run_p.add_argument("--report", default=str(root / "tests/parity" / "reports" / "latest.json"))
     run_p.add_argument("--unpinned-oracle", action="store_true")
     acc_p = sub.add_parser("accept")
     acc_p.add_argument("reports", nargs="+")
-    acc_p.add_argument("--mode", choices=MODES)
+    acc_p.add_argument("--mode", type=lambda m: MODE_ALIASES.get(m, m), choices=MODES)
     acc_p.add_argument("--platform", choices=("windows", "macos", "linux", "other"))
     args = parser.parse_args(argv)
     try:

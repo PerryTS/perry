@@ -1,14 +1,11 @@
 //! Step 5C ConstFn lanes are on by default for executables. An unset
 //! `PERRY_CONSTFN_SHAPE` and `=1` both build the ConstFn method lane; only an
 //! explicit `=0` turns it off. The program has no class, so it also covers the
-//! classless-module path through frontend shape discovery, which used to skip
-//! such modules unless the knob was `1`.
+//! classless-module path through frontend shape discovery.
 //!
 //! The observable is the emitted IR: a method site on a literal whose
 //! shape carries a ConstFn lane (`this.m()` in a module literal's method) has a static lane (`msite.static_hit`, a direct
-//! call of the named body). The runtime memo that used to count
-//! `primes_constfn` was deleted with the learned word (object-model step 5).
-//! Every mode must print the same result.
+//! call of the named body). Every mode must print the same result.
 
 use std::path::PathBuf;
 use std::process::Command;

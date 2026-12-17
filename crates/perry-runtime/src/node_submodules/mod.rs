@@ -50,8 +50,7 @@ struct ExportSpec {
 /// One entry per submodule. `exports` lists every named export the
 /// codegen / parity tests reach for; the codegen's lookup is keyed by
 /// `(submodule_key, export_name)` and falls back to `TAG_TRUE` if no
-/// matching entry is found (preserving the pre-#841 behavior for any
-/// future export Perry doesn't yet know about).
+/// matching entry is found, for any future export Perry doesn't yet know about.
 pub(super) struct SubmoduleSpec {
     /// Stable key — matches the prefix used in the generated FFI symbol
     /// names (`js_node_submod_<key>_export_<name>`).
@@ -123,7 +122,7 @@ use stream_promises::{thunk_streamP_finished, thunk_streamP_pipeline};
 use timers::{
     timers_promises_scheduler, timers_promises_scheduler_wait, timers_promises_scheduler_yield,
 };
-pub(crate) use trace_events::{flush_trace_events_output, init_trace_events_runtime};
+pub(crate) use trace_events::flush_trace_events_output;
 
 // node:sys is a deprecated alias for node:util. Known util-backed
 // exports are rebound to util's callable singletons below so identity
@@ -429,7 +428,7 @@ fn find_export(submod: &SubmoduleSpec, name: &str) -> Option<&'static ExportSpec
 // One AtomicI64 slot per thunk so concurrent first-use callers don't
 // leak a closure. Stored in a thread_local Vec for simplicity — these
 // singletons are allocated on first reach and live until process exit
-// (they're root-marked by `scan_node_submodule_singleton_roots` below).
+// (they're root-marked by `scan_node_submodule_singleton_roots_mut` below).
 
 /// The singletons one submodule owns: its export thunks' closures by export
 /// ordinal (the export's index in `exports`), its namespace object and its
@@ -1046,14 +1045,7 @@ fn ensure_namespace_singleton(submod: &'static SubmoduleSpec) -> *mut ObjectHead
     obj
 }
 
-/// GC root scanner: pin every (export-singleton, namespace-singleton)
-/// allocated by this module against the next sweep. Wired up from
-/// `gc::gc_init`.
-pub fn scan_node_submodule_singleton_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_node_submodule_singleton_roots_mut(&mut visitor);
-}
-
+/// Roots every export singleton and namespace singleton this module allocates.
 pub fn scan_node_submodule_singleton_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     DIAG_PENDING_UNCAUGHT.with(|pending| {
         for (err, _) in pending.borrow_mut().iter_mut() {
@@ -1176,9 +1168,8 @@ pub(crate) fn test_node_submodule_roots() -> (usize, usize, usize, u64) {
 
 /// Returns a NaN-boxed export singleton for the given
 /// `(submodule, export)` pair. Falls back to NaN-boxed `TAG_TRUE`
-/// (preserving the pre-#841 sentinel) if no matching entry is found —
-/// this keeps any not-yet-listed export's behavior unchanged, so
-/// later additions to `SUBMODULES` are strictly additive.
+/// if no matching entry is found — this keeps any not-yet-listed export's behavior unchanged,
+/// so later additions to `SUBMODULES` are strictly additive.
 ///
 /// # Safety
 ///

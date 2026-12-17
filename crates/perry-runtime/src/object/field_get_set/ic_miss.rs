@@ -187,20 +187,14 @@ pub extern "C" fn js_object_set_field_by_property_id(
 /// A `Timeout` / `Immediate` handle method key, as a `'static` byte string:
 /// the literal out of this list, never a borrow of `key`.
 ///
-/// #8133 — this replaced the `is_timer_handle_method_key` PREDICATE it used to
-/// be, and the replacement is the fix, not a refactor. Every caller derives
-/// `key` as `key_string + size_of::<StringHeader>()` — the interior of a
-/// movable GC heap string that is unreachable the moment the read returns —
-/// and then handed that same pointer to `js_class_method_bind`, which captures
-/// it into the bound closure for `dispatch_bound_method` to re-read at CALL
-/// time. #7747 fixed exactly this on the Buffer path and its commit message
-/// names the consequence: "whether the stale bytes still spell the method is an
-/// allocator property, not a program property", which is why it passed locally
-/// and took a SIGSEGV on conformance-smoke.
+/// #8133: every caller derives `key` as `key_string + size_of::<StringHeader>()` — the
+/// interior of a movable GC heap string that is unreachable the moment the read returns —
+/// and `js_class_method_bind` captures the pointer it is given into the bound closure for
+/// `dispatch_bound_method` to re-read at CALL time. So that pointer must be a `'static`
+/// literal, never a borrow of `key` (#7747 is the same case on the Buffer path).
 ///
-/// Returning the literal rather than answering `bool` is deliberate: with no
-/// predicate left, a caller has nothing to pair with its own pointer, so the
-/// bug cannot be reintroduced by writing the obvious code. Same shape as
+/// Returning the literal rather than answering `bool` is deliberate: a caller has nothing
+/// to pair with its own pointer, so the obvious code cannot hold a stale one. Same shape as
 /// `buffer_method_name_static` (#7747).
 
 /// Bit flipped into the ShapeId a compact MRU word publishes when the key is

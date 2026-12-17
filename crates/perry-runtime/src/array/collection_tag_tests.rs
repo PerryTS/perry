@@ -1,11 +1,9 @@
 //! Receiver-tag gating of the `Map`/`Set` registry probes (#7765).
 //!
-//! `js_array_get_f64` and `js_array_length` used to ask both collection
-//! registries "is this receiver a Set? a Map?" on every element read of an
-//! ordinary array. Once a program creates one `Map` the #7474 monotone latch is
-//! armed and both probes are real work — a thread-local resolution plus a hash,
-//! per read, to prove an array is not a Map. They are now gated on the
-//! receiver's own `GcHeader.obj_type`.
+//! `js_array_get_f64` and `js_array_length` gate the "is this receiver a Set? a Map?"
+//! registry probes on the receiver's own `GcHeader.obj_type`. Once a program creates one
+//! `Map` the #7474 monotone latch is armed and both probes are real work: a thread-local
+//! resolution plus a hash, per read, to prove an array is not a Map.
 //!
 //! These tests assert THE SUBJECT, not just the answer. The registry is a
 //! correct fallback, so a test that only compared values would still pass with

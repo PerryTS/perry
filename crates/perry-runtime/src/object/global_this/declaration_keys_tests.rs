@@ -258,9 +258,6 @@ fn live_declared_object(name: &str) -> Option<f64> {
 /// node submodule namespace and its `default` object. Their own string and
 /// symbol keys equal the declaration's, and a property declared to hold
 /// `undefined` holds it, one declared to hold a reference holds an object.
-/// (2026-12-14: `node:trace_events` declared `default` alone, its namespace
-/// also holds `createTracing` and `getEnabledCategories`; `node:test/reporters`
-/// declared `dot = undefined`, a function at run time.)
 #[test]
 fn live_namespaces_and_constructors_equal_the_realm_declaration() {
     let _gc = crate::gc::GcSuppressScope::new();

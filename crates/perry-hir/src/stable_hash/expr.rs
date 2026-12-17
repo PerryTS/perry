@@ -98,7 +98,7 @@ impl SH for Expr {
             // #5253: `byte_offset` is diagnostic-only — excluded from the hash
             // for the same reason as `Call.byte_offset` (see #5247 above).
             Expr::New { class_name, args, type_args, .. } => { tag(h, 42); class_name.hash(h); args.hash(h); type_args.hash(h); }
-            Expr::NewDynamic { callee, args, callee_text, .. } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); }
+            Expr::NewDynamic { callee, args, callee_text, cjs_class_ref, .. } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); cjs_class_ref.hash(h); }
             Expr::NewDynamicSpread { callee, args, callee_text, .. } => { tag(h, 12507); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); }
             Expr::PrivateLexicalBrand(value) => { tag(h, 12403); value.hash(h); }
             Expr::PrivateLexicalBrandPush(value) => { tag(h, 12404); value.hash(h); }
@@ -378,13 +378,13 @@ impl SH for Expr {
             Expr::BufferWrite { buffer, string, offset, encoding, } => { tag(h, 225); buffer.as_ref().hash(h); string.as_ref().hash(h); offset.hash(h); encoding.hash(h); }
             Expr::BufferFill { buffer, value } => { tag(h, 226); buffer.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::BufferEquals { buffer, other } => { tag(h, 227); buffer.as_ref().hash(h); other.as_ref().hash(h); }
-            Expr::BufferIndexGet { buffer, index } => { tag(h, 228); buffer.as_ref().hash(h); index.as_ref().hash(h); }
-            Expr::BufferIndexSet { buffer, index, value, } => { tag(h, 229); buffer.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
+            Expr::BufferIndexGet { buffer, index, .. } => { tag(h, 228); buffer.as_ref().hash(h); index.as_ref().hash(h); }
+            Expr::BufferIndexSet { buffer, index, value, .. } => { tag(h, 229); buffer.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::Uint8ArrayNew(e) => { tag(h, 230); e.hash(h); }
             Expr::Uint8ArrayFrom(e) => { tag(h, 231); e.as_ref().hash(h); }
             Expr::Uint8ArrayLength(e) => { tag(h, 232); e.as_ref().hash(h); }
-            Expr::Uint8ArrayGet { array, index } => { tag(h, 233); array.as_ref().hash(h); index.as_ref().hash(h); }
-            Expr::Uint8ArraySet { array, index, value, } => { tag(h, 234); array.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
+            Expr::Uint8ArrayGet { array, index, .. } => { tag(h, 233); array.as_ref().hash(h); index.as_ref().hash(h); }
+            Expr::Uint8ArraySet { array, index, value, .. } => { tag(h, 234); array.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::TypedArrayNew { kind, arg } => { tag(h, 235); kind.hash(h); arg.hash(h); }
             Expr::NativeArenaAlloc(e) => { tag(h, 12031); e.as_ref().hash(h); }
             Expr::NativeArenaView { owner, kind, byte_offset, length } => { tag(h, 12032); owner.as_ref().hash(h); kind.hash(h); byte_offset.as_ref().hash(h); length.as_ref().hash(h); }
@@ -402,7 +402,6 @@ impl SH for Expr {
             Expr::ChildProcessSpawnBackground { command, args, log_file, env_json, } => { tag(h, 240); command.as_ref().hash(h); args.hash(h); log_file.as_ref().hash(h); env_json.hash(h); }
             Expr::ChildProcessGetProcessStatus(e) => { tag(h, 241); e.as_ref().hash(h); }
             Expr::ChildProcessKillProcess(e) => { tag(h, 242); e.as_ref().hash(h); }
-            Expr::FetchWithOptions { url, method, body, headers, headers_dynamic, signal, redirect, } => { tag(h, 243); url.as_ref().hash(h); method.as_ref().hash(h); body.as_ref().hash(h); headers.hash(h); if let Some(hd) = headers_dynamic { tag(h, 1); hd.as_ref().hash(h); } else { tag(h, 0); } if let Some(s) = signal { tag(h, 1); s.as_ref().hash(h); } else { tag(h, 0); } if let Some(r) = redirect { tag(h, 1); r.as_ref().hash(h); } else { tag(h, 0); } }
             Expr::FetchGetWithAuth { url, auth_header } => { tag(h, 244); url.as_ref().hash(h); auth_header.as_ref().hash(h); }
             Expr::FetchPostWithAuth { url, auth_header, body, } => { tag(h, 245); url.as_ref().hash(h); auth_header.as_ref().hash(h); body.as_ref().hash(h); }
             Expr::NetCreateServer { options, connection_listener, } => { tag(h, 246); options.hash(h); connection_listener.hash(h); }
@@ -619,7 +618,6 @@ impl SH for Expr {
             Expr::ObjectCoerce(e) => { tag(h, 906); e.as_ref().hash(h); }
             Expr::BooleanCoerce(e) => { tag(h, 405); e.as_ref().hash(h); }
             Expr::IsNaN(e) => { tag(h, 406); e.as_ref().hash(h); }
-            Expr::IsUndefinedOrBareNan(e) => { tag(h, 407); e.as_ref().hash(h); }
             Expr::IsFinite(e) => { tag(h, 408); e.as_ref().hash(h); }
             Expr::NumberIsNaN(e) => { tag(h, 409); e.as_ref().hash(h); }
             Expr::NumberIsFinite(e) => { tag(h, 410); e.as_ref().hash(h); }

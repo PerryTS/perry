@@ -264,8 +264,7 @@ fn enum2_program_written_inherited_key_is_copied() {
 /// ENUM2 (i) a store through a ⊤ interpreted code returned, under an
 /// unknown key, writes no enumerable key onto `Object.prototype` (or onto
 /// `Object`): interpreted code is never a reason to weaken a fact (owner
-/// rule 2026-11-29), so the copy yields no stored function. (Was: the copy
-/// yields what that store wrote, ENUM1 open question 2.)
+/// rule 2026-11-29), so the copy yields no stored function.
 #[test]
 fn enum2_top_store_from_interpreted_code_is_not_copied() {
     let pre = "function h() { return 3; }\nconst u: any = new Function(process.argv[2])();\nu[process.argv[3]] = h;\n";

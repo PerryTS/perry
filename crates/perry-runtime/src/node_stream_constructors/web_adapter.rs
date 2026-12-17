@@ -860,10 +860,9 @@ fn fallback_node_writable_to_web(node_stream: f64) -> f64 {
 // `Readable.toWeb` read as a value (`stream.Readable.toWeb(s)` through a
 // `require("node:stream")` namespace, `const f = Readable.toWeb`) is the same
 // function as the direct call: a real `ReadableStream` when the web-streams
-// adapter is linked, the stub only when it is not. The value used to return
-// the stub unconditionally — no `tee`, no async iterator — so Next.js's
-// `nodeReadableToWebReadableStream(...).tee()` / `for await` over the prelude
-// failed and dynamic pages sent an empty reply.
+// adapter is linked, the stub only when it is not. The stub has no `tee` and no async
+// iterator, which Next.js's `nodeReadableToWebReadableStream(...).tee()` / `for await`
+// over the prelude need.
 pub(crate) fn js_node_stream_readable_to_web_method_value(node_stream: f64) -> f64 {
     js_node_stream_readable_to_web(node_stream)
 }

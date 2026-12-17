@@ -997,12 +997,18 @@ fn constfn_body_sidecar_survives_a_warm_cache_hit_without_publishing_it() {
         brands: Vec::new(),
         attrs: Vec::new(),
     };
+    let class = perry_codegen::BirthShape {
+        proto: perry_codegen::BirthProto::Class(88),
+        constfn: Vec::new(),
+        ..shape.clone()
+    };
+    let seeds = [(0x1000_0044, shape), (0x1000_0045, class)];
     cache.store_ffi_manifest(key, &[]);
-    assert!(cache.store_static_seeds(key, &[(0x1000_0044, shape.clone())]));
+    assert!(cache.store_static_seeds(key, &seeds));
     cache.store(key, b"object bytes");
     let (_, _, warm_seeds) = cache.lookup_path_with_ffi(key).expect("warm hit");
-    assert_eq!(warm_seeds, vec![(0x1000_0044, shape)]);
-    assert_eq!(perry_codegen::STATIC_SEED_FORMAT, "3");
+    assert_eq!(warm_seeds, seeds);
+    assert_eq!(perry_codegen::STATIC_SEED_FORMAT, "4");
 }
 
 /// #6439 regression: an object written by a pre-manifest perry has no

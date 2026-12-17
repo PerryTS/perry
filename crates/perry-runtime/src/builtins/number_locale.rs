@@ -4,8 +4,7 @@ use crate::string::alloc_runtime_string;
 /// `(n).toLocaleString()` for numeric receivers (#600). Formats with
 /// thousands separators in en-US — `(12345).toLocaleString() === "12,345"`.
 /// The HIR lowers `n.toLocaleString()` on any receiver to
-/// `Expr::DateToLocaleString(n)` (the variant predates numeric
-/// support), so the LLVM codegen routes statically-Number receivers
+/// `Expr::DateToLocaleString(n)`, so the LLVM codegen routes statically-Number receivers
 /// here and Date receivers to `js_date_to_locale_string` below. Decimal
 /// part follows JS spec: trailing zeros after the decimal stripped,
 /// leading sign preserved.
@@ -14,11 +13,8 @@ use crate::string::alloc_runtime_string;
 /// (#9452): the operation is defined as "format with a default
 /// `Intl.NumberFormat`", whose number pattern renders the infinities with
 /// U+221E ("∞" / "-∞") and keeps the sign of negative zero ("-0"). `NaN`
-/// stays the literal "NaN" in both. Before #9452 this returned Rust's
-/// `Display` spelling "Infinity"/"-Infinity" and dropped the sign of `-0`,
-/// so `x.toLocaleString()` disagreed with `x.toLocaleString("en-US")` —
-/// which since #9448 goes through the real formatter (see
-/// `intl::number_format`, whose sign test this now mirrors).
+/// stays the literal "NaN" in both. `x.toLocaleString("en-US")` goes through the real
+/// formatter (see `intl::number_format`, whose sign test this mirrors), so both agree.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_number_to_locale_string(n: f64) -> *mut crate::StringHeader {
     if n.is_nan() {

@@ -115,14 +115,10 @@ fn scope_handle_height(ctx: &mut FnCtx<'_>) -> String {
 /// `br %exc_label`. The pair is ignored; the thrown value is read back from
 /// the runtime's rooted TLS slot via `js_get_exception`.
 ///
-/// windows-msvc used to get a second, SEH shape here (`catchswitch` →
-/// `catchpad [ptr @perry_seh_filter]` → `catchret`). It was removed because it
-/// is fundamentally incompatible with precise moving-GC roots: LLVM's
-/// `rewrite-statepoints-for-gc` does not support funclet EH and crashes
-/// outright on `catchswitch`/`catchpad` (#7354, still reproducible on LLVM
-/// 22.1.8), so every Windows module containing a `try` had to choose between
-/// statepoints and compiling at all. Keeping the Itanium shape on windows-msvc
-/// is what buys Windows the same precise roots every other target gets.
+/// windows-msvc uses this shape too, not a SEH one (`catchswitch` / `catchpad`): LLVM's
+/// `rewrite-statepoints-for-gc` does not support funclet EH and crashes outright on
+/// `catchswitch`/`catchpad` (#7354), so SEH is incompatible with precise moving-GC
+/// roots. The Itanium shape gives Windows the same precise roots every other target gets.
 ///
 /// This is sound on COFF because the personality is Perry's own, not a
 /// recognized MSVC one: LLVM therefore classifies the function as non-funclet
@@ -519,7 +515,7 @@ mod tests {
         };
         let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
         let main = ir
-            .split("define i32 @main()")
+            .split("define i32 @main(")
             .nth(1)
             .unwrap()
             .split(
@@ -567,7 +563,7 @@ mod tests {
             };
             let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
             let main = ir
-                .split("define i32 @main()")
+                .split("define i32 @main(")
                 .nth(1)
                 .unwrap()
                 .split("\n}\n")
@@ -638,7 +634,7 @@ mod tests {
             };
             let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
             let main = ir
-                .split("define i32 @main()")
+                .split("define i32 @main(")
                 .nth(1)
                 .unwrap()
                 .split("\n}\n")

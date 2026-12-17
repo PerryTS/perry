@@ -558,6 +558,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             if let Some(inline) = super::short_string::inline_literal(expr, s) {
                 return Ok(inline);
             }
+            // Every other literal of at most five ASCII bytes is its inline
+            // string too: one representation per short ASCII text, so `===`
+            // against a runtime short string is a bit compare.
+            if let Some(inline) = super::short_string::canonical_literal(s) {
+                return Ok(inline);
+            }
             let idx = ctx.strings.intern(s);
             let entry = ctx.strings.entry(idx);
             // Clone the global name out so we don't keep `entry` borrowed

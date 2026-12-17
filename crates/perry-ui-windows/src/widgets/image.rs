@@ -9,46 +9,29 @@
 //! `GdipLoadImageFromStream`, so PNG / JPEG / GIF / WebP all flow
 //! through the same render path as file-loaded images.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 
 pub(crate) use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 // STM_SETIMAGE message
-#[cfg(target_os = "windows")]
 const STM_SETIMAGE: u32 = 0x0172;
 
 /// Per-widget tint color (limited use on Win32 — stored for potential custom draw)
-struct ImageTint {
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-}
-
 thread_local! {
-    static IMAGE_TINTS: RefCell<HashMap<i64, ImageTint>> = RefCell::new(HashMap::new());
+    static IMAGE_TINTS: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
     /// Store resolved file paths keyed by widget handle
     static IMAGE_PATHS: RefCell<HashMap<i64, String>> = RefCell::new(HashMap::new());
     /// Map from HWND (as isize) -> resolved file path for WM_PAINT lookup
-    #[cfg(target_os = "windows")]
     static HWND_TO_PATH: RefCell<HashMap<isize, String>> = RefCell::new(HashMap::new());
 }
 
@@ -57,26 +40,42 @@ thread_local! {
 /// reader (image_wnd_proc on the UI thread) reads on each WM_PAINT.
 /// Keyed by HWND (as isize) for the same reason `HWND_TO_PATH` is —
 /// WM_PAINT only sees the HWND, not the widget handle.
-#[cfg(target_os = "windows")]
-static HWND_URL_BYTES: Mutex<Option<HashMap<isize, Vec<u8>>>> = Mutex::new(None);
+static HWND_URL_BYTES: Mutex<Option<HashMap<isize, Fetched>>> = Mutex::new(None);
 
-#[cfg(target_os = "windows")]
-fn url_bytes_get(hwnd_key: isize) -> Option<Vec<u8>> {
-    let guard = HWND_URL_BYTES.lock().ok()?;
-    guard.as_ref()?.get(&hwnd_key).cloned()
+#[derive(Default)]
+struct Fetched {
+    /// Counts what the window was told to show. Only the fetch of the last one may store its bytes.
+    request: u64,
+    bytes: Option<Vec<u8>>,
 }
 
-#[cfg(target_os = "windows")]
-fn url_bytes_set(hwnd_key: isize, bytes: Vec<u8>) {
-    if let Ok(mut guard) = HWND_URL_BYTES.lock() {
-        let map = guard.get_or_insert_with(HashMap::new);
-        map.insert(hwnd_key, bytes);
+fn url_bytes_get(hwnd_key: isize) -> Option<Vec<u8>> {
+    let guard = HWND_URL_BYTES.lock().ok()?;
+    guard.as_ref()?.get(&hwnd_key)?.bytes.clone()
+}
+
+/// Forget the bytes of the window, and those of the fetches that did not end yet.
+fn new_request(hwnd_key: isize) -> u64 {
+    let mut guard = HWND_URL_BYTES.lock().unwrap();
+    let fetched = guard
+        .get_or_insert_with(HashMap::new)
+        .entry(hwnd_key)
+        .or_default();
+    fetched.request += 1;
+    fetched.bytes = None;
+    fetched.request
+}
+
+fn url_bytes_set(hwnd_key: isize, request: u64, bytes: Vec<u8>) {
+    let mut guard = HWND_URL_BYTES.lock().unwrap();
+    let fetched = guard.as_mut().and_then(|map| map.get_mut(&hwnd_key));
+    if let Some(fetched) = fetched.filter(|fetched| fetched.request == request) {
+        fetched.bytes = Some(bytes);
     }
 }
 
 /// WM_PAINT handler for PerryImage windows — draws the image with GDI+ alpha blending
 /// so PNG transparency composites correctly over the parent's background (gradient or solid).
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn image_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -210,7 +209,6 @@ unsafe extern "system" fn image_wnd_proc(
 }
 
 /// Register the PerryImage window class (idempotent — safe to call multiple times).
-#[cfg(target_os = "windows")]
 fn ensure_image_class_registered() {
     use std::sync::Once;
     static REGISTERED: Once = Once::new();
@@ -230,74 +228,48 @@ fn ensure_image_class_registered() {
     });
 }
 
-/// Resolve a relative asset path against the executable's directory first,
-/// falling back to the path as-is (relative to cwd). Matches macOS/GTK behavior.
-#[cfg(target_os = "windows")]
-fn resolve_asset_path(path: &str) -> String {
-    if std::path::Path::new(path).is_absolute() {
-        return path.to_string();
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let candidate = exe_dir.join(path);
-            if candidate.exists() {
-                return candidate.to_string_lossy().to_string();
-            }
-        }
-    }
-    path.to_string()
-}
-
 /// Create an Image from a file path. Returns widget handle.
 pub fn create_file(path_ptr: *const u8) -> i64 {
     let path = unsafe { str_from_header(path_ptr) };
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        let resolved = resolve_asset_path(&path);
-        ensure_image_class_registered();
+    let resolved = perry_ui::assets::resolve(&path)
+        .to_string_lossy()
+        .into_owned();
+    ensure_image_class_registered();
 
-        let class_name = to_wide("PerryImage");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                None,
-                WS_CHILD | WS_VISIBLE,
-                0,
-                0,
-                100,
-                100,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let class_name = to_wide("PerryImage");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            None,
+            WS_CHILD | WS_VISIBLE,
+            0,
+            0,
+            100,
+            100,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            // Store path for WM_PAINT lookup
-            HWND_TO_PATH.with(|m| {
-                m.borrow_mut().insert(hwnd.0 as isize, resolved.clone());
-            });
+        // Store path for WM_PAINT lookup
+        HWND_TO_PATH.with(|m| {
+            m.borrow_mut().insert(hwnd.0 as isize, resolved.clone());
+        });
 
-            let handle = register_widget(hwnd, WidgetKind::Image, control_id);
-            IMAGE_PATHS.with(|p| p.borrow_mut().insert(handle, resolved));
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = path;
-        register_widget(0, WidgetKind::Image, control_id)
+        let handle = register_widget(hwnd, WidgetKind::Image, control_id);
+        IMAGE_PATHS.with(|p| p.borrow_mut().insert(handle, resolved));
+        handle
     }
 }
 
 /// SF Symbol name -> Segoe MDL2 Assets glyph (the icon font every Windows 10/11
 /// ships). Fill / circle / badge variants share their base glyph.
-#[cfg(target_os = "windows")]
 fn symbol_glyph(name: &str) -> Option<char> {
     let base = name
         .trim_end_matches(".fill")
@@ -356,13 +328,11 @@ fn symbol_glyph(name: &str) -> Option<char> {
     char::from_u32(code)
 }
 
-#[cfg(target_os = "windows")]
 thread_local! {
     /// Symbol window -> its glyph.
     static SYMBOL_GLYPHS: RefCell<HashMap<isize, char>> = RefCell::new(HashMap::new());
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_symbol_class_registered() {
     use std::sync::Once;
     static REGISTERED: Once = Once::new();
@@ -384,7 +354,6 @@ fn ensure_symbol_class_registered() {
 
 /// Paints the glyph centred, in the image tint (else the theme's text
 /// colour), over the nearest ancestor background.
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn symbol_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -408,11 +377,7 @@ unsafe extern "system" fn symbol_wnd_proc(
             if let Some(glyph) = glyph {
                 let handle = super::find_handle_by_hwnd(hwnd);
                 let color = IMAGE_TINTS
-                    .with(|t| {
-                        t.borrow()
-                            .get(&handle)
-                            .map(|t| t.r as u32 | (t.g as u32) << 8 | (t.b as u32) << 16)
-                    })
+                    .with(|t| t.borrow().get(&handle).copied())
                     .map(COLORREF)
                     .unwrap_or_else(crate::theme::text_color);
                 let size = ((rect.right - rect.left).min(rect.bottom - rect.top) as f64 * 0.85)
@@ -467,38 +432,29 @@ pub fn create_symbol(name_ptr: *const u8) -> i64 {
     let name = unsafe { str_from_header(name_ptr) };
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_symbol_class_registered();
-        let class_name = to_wide("PerrySymbol");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                None,
-                WS_CHILD | WS_VISIBLE,
-                0,
-                0,
-                24,
-                24,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
-            if let Some(glyph) = symbol_glyph(&name) {
-                SYMBOL_GLYPHS.with(|g| g.borrow_mut().insert(hwnd.0 as isize, glyph));
-            }
-            register_widget(hwnd, WidgetKind::Image, control_id)
+    ensure_symbol_class_registered();
+    let class_name = to_wide("PerrySymbol");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            None,
+            WS_CHILD | WS_VISIBLE,
+            0,
+            0,
+            24,
+            24,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
+        if let Some(glyph) = symbol_glyph(&name) {
+            SYMBOL_GLYPHS.with(|g| g.borrow_mut().insert(hwnd.0 as isize, glyph));
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = name;
-        register_widget(0, WidgetKind::Image, control_id)
+        register_widget(hwnd, WidgetKind::Image, control_id)
     }
 }
 
@@ -510,65 +466,56 @@ pub fn create_url(url_ptr: *const u8, alt_ptr: *const u8) -> i64 {
     let _alt = unsafe { str_from_header(alt_ptr) };
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_image_class_registered();
+    ensure_image_class_registered();
 
-        let class_name = to_wide("PerryImage");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                None,
-                WS_CHILD | WS_VISIBLE,
-                0,
-                0,
-                100,
-                100,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let class_name = to_wide("PerryImage");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            None,
+            WS_CHILD | WS_VISIBLE,
+            0,
+            0,
+            100,
+            100,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle = register_widget(hwnd, WidgetKind::Image, control_id);
+        let handle = register_widget(hwnd, WidgetKind::Image, control_id);
 
-            if !url.is_empty() {
-                fetch_url_async(hwnd, url);
-            }
-
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = url;
-        register_widget(0, WidgetKind::Image, control_id)
-    }
-}
-
-/// Replace the URL of an existing Image widget — re-fetches and
-/// repaints. No-op when the widget isn't a PerryImage HWND.
-#[cfg(target_os = "windows")]
-pub fn set_url(handle: i64, url_ptr: *const u8) {
-    let url = unsafe { str_from_header(url_ptr) }.to_string();
-    if let Some(hwnd) = super::get_hwnd(handle) {
-        // Clear the old bytes so the WM_PAINT path falls back to the
-        // file-path arm (or to nothing) until the new fetch resolves.
-        if let Ok(mut guard) = HWND_URL_BYTES.lock() {
-            if let Some(map) = guard.as_mut() {
-                map.remove(&(hwnd.0 as isize));
-            }
-        }
-        unsafe {
-            let _ = InvalidateRect(Some(hwnd), None, true);
-        }
         if !url.is_empty() {
             fetch_url_async(hwnd, url);
         }
+
+        handle
+    }
+}
+
+/// Show another page of a gallery: an HTTP address, which arrives later, or a local file.
+pub(super) fn set_source(handle: i64, source: &str) {
+    let Some(hwnd) = super::get_hwnd(handle) else {
+        return;
+    };
+    let key = hwnd.0 as isize;
+    HWND_TO_PATH.with_borrow_mut(|paths| paths.remove(&key));
+    if source.starts_with("http://") || source.starts_with("https://") {
+        fetch_url_async(hwnd, source.to_string());
+    } else {
+        new_request(key);
+        if !source.is_empty() {
+            let path = perry_ui::assets::resolve(source);
+            let path = path.to_string_lossy().into_owned();
+            HWND_TO_PATH.with_borrow_mut(|paths| paths.insert(key, path));
+        }
+    }
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, true);
     }
 }
 
@@ -580,7 +527,6 @@ pub fn set_url(handle: i64, url_ptr: *const u8) {
 /// safely on its own thread (we never touch HWND state from the
 /// worker thread except via PostMessage, which Win32 documents as
 /// thread-safe).
-#[cfg(target_os = "windows")]
 fn fetch_url_async(hwnd: HWND, url: String) {
     // HWND_RELOAD message — image_wnd_proc reacts by invalidating
     // itself for repaint. We use a private WM_USER+N to avoid
@@ -594,13 +540,14 @@ fn fetch_url_async(hwnd: HWND, url: String) {
     unsafe impl Send for SendableHwnd {}
     let target = SendableHwnd(hwnd);
 
+    let request = new_request(hwnd.0 as isize);
     std::thread::spawn(move || {
         let target = target;
         let bytes = match fetch_url_blocking(&url) {
             Some(b) if !b.is_empty() => b,
             _ => return,
         };
-        url_bytes_set(target.0 .0 as isize, bytes);
+        url_bytes_set(target.0 .0 as isize, request, bytes);
         unsafe {
             let _ = PostMessageW(Some(target.0), WM_USER_IMAGE_LOADED, WPARAM(0), LPARAM(0));
         }
@@ -618,7 +565,6 @@ fn fetch_url_async(hwnd: HWND, url: String) {
 /// Cross-thread blocking URL fetch via WinHTTP. Returns the body bytes
 /// on 2xx; None otherwise. Uses sync mode — we're on a worker thread
 /// already, so blocking is fine.
-#[cfg(target_os = "windows")]
 fn fetch_url_blocking(url: &str) -> Option<Vec<u8>> {
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::*;
@@ -737,7 +683,6 @@ struct ParsedUrl {
     path: String,
 }
 
-#[cfg(target_os = "windows")]
 fn parse_url(s: &str) -> Option<ParsedUrl> {
     let (scheme, rest) = if let Some(r) = s.strip_prefix("https://") {
         (true, r)
@@ -773,12 +718,10 @@ fn parse_url(s: &str) -> Option<ParsedUrl> {
 /// once URL bytes are ready. The wnd-proc reacts by invalidating
 /// itself so the next paint cycle re-runs WM_PAINT against the new
 /// URL_BYTES entry.
-#[cfg(target_os = "windows")]
 pub const IMAGE_URL_LOADED_MSG: u32 = 0x0400 + 0x501;
 
 /// Invalidate the image so it repaints at the current layout size.
 /// Called by the layout engine after `MoveWindow` for Image widgets.
-#[cfg(target_os = "windows")]
 pub fn reload_bitmap_scaled(handle: i64, _w: i32, _h: i32) {
     // With GDI+ alpha-blended WM_PAINT, we just need to invalidate.
     // The paint handler reads the current client rect and draws at that size.
@@ -799,57 +742,35 @@ pub fn set_size(handle: i64, width: f64, height: f64) {
     super::set_fixed_width(handle, scaled_w);
     super::set_fixed_height(handle, scaled_h);
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    scaled_w,
-                    scaled_h,
-                    SWP_NOMOVE | SWP_NOZORDER,
-                );
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                scaled_w,
+                scaled_h,
+                SWP_NOMOVE | SWP_NOZORDER,
+            );
+            let _ = InvalidateRect(Some(hwnd), None, false);
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, width, height);
     }
 }
 
 /// Set the tint color for an Image widget.
 /// On Win32, tinting is limited — we store the color for potential custom-draw use.
-pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+pub fn set_tint(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
     IMAGE_TINTS.with(|tints| {
-        tints.borrow_mut().insert(
-            handle,
-            ImageTint {
-                r: (r * 255.0) as u8,
-                g: (g * 255.0) as u8,
-                b: (b * 255.0) as u8,
-                a: (a * 255.0) as u8,
-            },
-        );
+        tints
+            .borrow_mut()
+            .insert(handle, perry_ui::color::colorref([r, g, b, 1.0]));
     });
 
-    #[cfg(target_os = "windows")]
-    {
-        // Force repaint (custom-draw could use the tint if implemented)
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, true);
-            }
+    // Force repaint (custom-draw could use the tint if implemented)
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
     }
 }

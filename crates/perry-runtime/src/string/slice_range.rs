@@ -25,6 +25,20 @@ pub(super) fn advance(bytes: &[u8], mut at: Boundary, mut units: usize) -> Bound
     at
 }
 
+/// `copy_utf16_range` as a boxed JS value. A result of at most
+/// `SHORT_STRING_MAX_LEN` units of an ASCII receiver is the inline short-string
+/// value (what `charAt` returns), with no allocation; every other result is the
+/// heap string `copy_utf16_range` builds. Only the boxed (`f64`) builtin entries
+/// use this: the `*mut StringHeader` entries always hand back a heap string.
+pub(super) fn copy_utf16_range_value(s: *const StringHeader, start: u32, end: u32) -> f64 {
+    let len = (end - start) as usize;
+    if len <= crate::value::SHORT_STRING_MAX_LEN && is_ascii_string(s) {
+        let bytes = unsafe { slice::from_raw_parts(string_data(s).add(start as usize), len) };
+        return f64::from_bits(crate::value::JSValue::short_string_unchecked(bytes).bits());
+    }
+    f64::from_bits(crate::value::JSValue::string_ptr(copy_utf16_range(s, start, end)).bits())
+}
+
 /// Copy a normalized nonempty UTF-16 range, preserving split surrogate halves.
 /// Complete scalar ranges use the rooted copy helper. Split boundaries are
 /// staged in Rust-owned bytes before the destination allocation can collect.
@@ -92,3 +106,7 @@ pub(super) fn copy_utf16_range(s: *const StringHeader, start: u32, end: u32) -> 
         STRING_FLAG_HAS_LONE_SURROGATES | (unsafe { (*s).flags } & STRING_FLAG_WTF8_VALIDATED),
     )
 }
+
+#[cfg(test)]
+#[path = "slice_value_tests.rs"]
+mod value_tests;

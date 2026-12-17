@@ -3,16 +3,14 @@
 //! Every class-id-keyed table that codegen populates at module init —
 //! declarations, static methods and accessors, constructors, parent edges, names,
 //! `.length`s, the `extends Error` / `DataView` / typed-array marks, the
-//! `Symbol.hasInstance` / `Symbol.toStringTag` hooks — used to be a
+//! `Symbol.hasInstance` / `Symbol.toStringTag` hooks — is per image, never a
 //! process-global `static`. Class ids are assigned by codegen from a small
 //! sequential counter, so they identify a class *within one compiled image*
 //! and nothing else. A host that dlopens several application images into one
 //! process (Coop hosts each deployment on its own dedicated Perry thread) has N
 //! images registering the SAME ids with DIFFERENT `func_ptr`s — each image's
 //! own code addresses — into one table. `HashMap::insert` is last-writer-wins,
-//! so after the last image's init every class of every earlier image
-//! dispatched into the last image's code, and only the last-initialised
-//! application worked.
+//! so every class of every earlier image would dispatch into the last image's code.
 //!
 //! No write order over a shared table can work: first-wins for methods only
 //! leaves every vtable a mix of two images; first-owner for every entry point
@@ -46,9 +44,7 @@
 //! * Nothing else. A thread that neither entered nor adopted — a pump running
 //!   JS on the primary heap's behalf (Android's UI thread firing timers via
 //!   `nativePumpTick`), a reactor thread, a libtest thread — reads and writes
-//!   the primary image, which is exactly the process-global table it saw
-//!   before this module existed. A program with one image is behaviourally
-//!   unchanged.
+//! the primary image.
 //!
 //! Why not key by `AgentId` or by thread: `CURRENT_AGENT` defaults to
 //! `PRIMARY_AGENT` and a host's app thread is a plain `std::thread::spawn`
@@ -60,9 +56,8 @@
 //! # Call sites
 //!
 //! Each table is a `static` [`ImageTable`] handle whose `read()` / `write()`
-//! resolve the calling thread's image and lock that image's `RwLock` — the
-//! same guard types the process-global statics handed out, so the ~100 use
-//! sites are unchanged. The guards are `!Send`, so a reference into an image
+//! resolve the calling thread's image and lock that image's `RwLock`, returning the
+//! ordinary guard types. The guards are `!Send`, so a reference into an image
 //! cannot leave the thread that resolved it (see [`current`]).
 //!
 //! The `RegistryLatch`es that gate the slow paths (`HAS_INSTANCE_LATCH`,
@@ -247,14 +242,6 @@ impl ClassImageTables {
 /// handles on the thread that holds the image.
 #[derive(Clone)]
 pub struct ClassImageHandle(Arc<ClassImageTables>);
-
-impl ClassImageHandle {
-    /// Identity of the image behind this handle — two handles compare equal
-    /// exactly when they share tables. For tests and diagnostics.
-    pub fn image_id(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
-    }
-}
 
 /// The first image created in this process, and the thread that created it.
 /// Never dropped: it is what every thread without an image of its own reads.
@@ -680,8 +667,7 @@ mod tests {
 
     /// A thread that neither entered nor adopted an image — a pump thread
     /// firing JS on the primary heap's behalf — reads the primary image, which
-    /// is where a thread that never called `js_gc_init` also writes. This is
-    /// the pre-#8546 process-global behaviour, kept for single-image programs.
+    /// is where a thread that never called `js_gc_init` also writes.
     #[test]
     fn a_thread_without_an_image_uses_the_primary() {
         const PRIMARY_IMAGE_CLASS_ID: u32 = 0x7d03_8546;

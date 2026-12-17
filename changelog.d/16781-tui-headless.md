@@ -1,0 +1,1 @@
+- feat(tui): `PERRY_TUI_HEADLESS=<cols>x<rows>` runs `perry/tui` `run()` without a terminal and prints the final cell grid as plain text; `PERRY_TUI_INPUT` scripts the keys, one per frame, so TUI programs can be parity cases (#16781)

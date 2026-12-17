@@ -34,7 +34,7 @@ pub(super) fn module_constructor_name(
 /// (`typeof === "function"`, invokable with `new`). Consulted by `lower_new`
 /// to re-dispatch `new globalThis.<Ctor>(...)` through the bare-identifier
 /// `new <Ctor>(...)` path so a member-expression callee constructs the exact
-/// same intrinsic as the plain form (#6726: `new globalThis.Set()` used to
+/// same intrinsic as the plain form (#6726: `new globalThis.Set()` would otherwise
 /// fall through to an empty-object placeholder with no `.has`, because the
 /// data-structure builtins have a dedicated HIR variant — `Expr::SetNew`,
 /// `MapNew`, `DateNew`, … — but no codegen `lower_builtin_new` arm for the

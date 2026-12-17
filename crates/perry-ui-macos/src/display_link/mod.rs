@@ -163,13 +163,10 @@ fn vsync_ms(host_seconds: f64) -> f64 {
 }
 
 fn tick(host_seconds: f64) {
-    crate::catch_callback_panic(
-        "onFrame",
-        std::panic::AssertUnwindSafe(|| unsafe {
-            js_frame_tick(vsync_ms(host_seconds));
-            js_promise_run_microtasks();
-        }),
-    );
+    unsafe {
+        js_frame_tick(vsync_ms(host_seconds));
+        js_promise_run_microtasks();
+    }
     if unsafe { js_frame_has_pending() } == 0 {
         set_paused(true);
     }
@@ -303,10 +300,7 @@ fn observe_windows_and_screens() {
                 } else {
                     std::ptr::null()
                 };
-                crate::catch_callback_panic(
-                    "onFrame source",
-                    std::panic::AssertUnwindSafe(|| select(closing)),
-                );
+                select(closing);
             });
             let name = NSString::from_str(name);
             let _: Retained<AnyObject> = msg_send![

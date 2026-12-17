@@ -26,12 +26,8 @@ pub fn collect_let_ids(stmts: &[perry_hir::Stmt], out: &mut HashSet<u32>) {
             perry_hir::Stmt::While { body, .. } | perry_hir::Stmt::DoWhile { body, .. } => {
                 collect_let_ids(body, out);
             }
-            // Try/Switch/Labeled: lets nested under these constructs were
-            // previously invisible to the boxing analysis' `declared` set.
-            // A `let x = …` inside `try { let x = …; … }` would not be
-            // included in the per-scope declared set, so even if the rest
-            // of the analysis recognised x as captured-and-mutated, the
-            // box was never allocated.
+            // Try/Switch/Labeled: lets nested under these constructs belong in the boxing analysis'
+            // `declared` set; a `let x = …` inside `try { … }` missing from it never gets a box.
             perry_hir::Stmt::Try {
                 body,
                 catch,
@@ -169,15 +165,11 @@ fn refs_stmts<const FREE: bool>(stmts: &[perry_hir::Stmt], out: &mut HashSet<u32
                 }
                 refs_stmts::<FREE>(body, out);
             }
-            // Try/Switch/Labeled: previously fell through to `_ => {}` and
-            // every LocalGet/LocalSet inside their body was invisible to the
+            // Try/Switch/Labeled: every LocalGet/LocalSet inside their body must be visible to the
             // boxing analysis. For the self-recursive-closure path
-            // (`let dispatch = (i) => { try { dispatch(i+1); } catch (e) {} }`),
-            // skipping the try body meant `closure_refs.contains(dispatch_id)`
-            // was false, dispatch wasn't recognized as self-recursive, and
-            // capture[0] held the pre-let `undefined` value. The recursive
-            // call invoked an undefined closure, the body never ran, and the
-            // function returned `undefined`. Hono's compose dispatches every
+            // (`let dispatch = (i) => { try { dispatch(i+1); } catch (e) {} }`), the try body must be
+            // seen, or dispatch is not recognized as self-recursive and capture[0] holds the pre-let
+            // `undefined` value. Hono's compose dispatches every
             // middleware through this exact shape (`try { res = await
             // handler(c, () => dispatch(i+1)); } catch (err) {…}`).
             perry_hir::Stmt::Try {
@@ -273,7 +265,6 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
         | Expr::NumberIsNaN(operand)
         | Expr::NumberIsFinite(operand)
         | Expr::NumberIsInteger(operand)
-        | Expr::IsUndefinedOrBareNan(operand)
         | Expr::ParseFloat(operand)
         | Expr::ObjectKeys(operand)
         | Expr::ForInKeys(operand)
@@ -776,7 +767,7 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
                 walk(a, out);
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             walk(array, out);
             walk(index, out);
         }
@@ -784,6 +775,7 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             array,
             index,
             value,
+            ..
         } => {
             walk(array, out);
             walk(index, out);

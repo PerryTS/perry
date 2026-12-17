@@ -16,6 +16,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-math",
     "crates/perry-intl-data",
     "crates/perry-ffi",
     "crates/perry-tls-session",
@@ -53,6 +54,7 @@ members = [
     "crates/perry-ui-ios",
     "crates/perry-ui-visionos",
     "crates/perry-ui-android",
+    "crates/perry-ui-apple",
     "crates/perry-audio-miniaudio",
     "crates/perry-ui-gtk4",
     "crates/perry-ui-windows",
@@ -115,16 +117,11 @@ default-members = [
     "crates/perry-wasm-host",
     "crates/perry-ext-ads",
     "crates/perry-ext-argon2",
-    "crates/perry-ext-bcrypt",
     "crates/perry-ext-better-sqlite3",
-    "crates/perry-ext-http",
-    "crates/perry-ext-net",
     "crates/perry-ext-parcel-watcher",
     "crates/perry-ext-pdf",
     "crates/perry-ext-sharp",
     "crates/perry-ext-bun",
-    "crates/perry-ext-ws",
-    "crates/perry-ext-zlib",
 ]
 
 # Aggressive release optimizations for small, fast binaries
@@ -150,8 +147,8 @@ opt-level = 3         # Maximum optimization
 [profile.release.package.perry-runtime]
 opt-level = 3
 strip = false
-# Matches `prod`, which ships the runtime with 16 units.
-codegen-units = 16
+# One unit: every #[inline] function gets one copy in the runtime instead of one per unit.
+codegen-units = 1
 
 # UI crates must NOT strip — they export #[no_mangle] extern "C" symbols
 [profile.release.package.perry-ui-macos]
@@ -362,6 +359,8 @@ opt-level = 3
 [profile.dist.package.perry-runtime]
 opt-level = 3
 strip = false
+# `prod` inherits this block; keep equal to [profile.release.package.perry-runtime].
+codegen-units = 1
 [profile.dist.package.perry-ui-macos]
 strip = false
 codegen-units = 1
@@ -579,7 +578,7 @@ http = "1"
 # exchange downgrade). Published 2026-10-14, inside the 7-day soak; locked once
 # with the owner-approved one-time publish-age override (2026-10-16). The
 # override lapses on its own on 2026-10-21, when 0.23.46 clears the window.
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 rustls-pemfile = "2"
 socket2 = "0.6"
 # url 2.5.9 (Cargo.lock) fixes RUSTSEC-2026-0592 in 2.5.8. Published
@@ -615,6 +614,8 @@ perry-codegen = { path = "crates/perry-codegen" }
 perry-dispatch = { path = "crates/perry-dispatch" }
 perry-runtime-manifest = { path = "crates/perry-runtime-manifest" }
 perry-abi = { path = "crates/perry-abi", version = "0.5.1654" }
+# Math.* as Node computes it; perry-runtime adds the C math names (`c-abi`).
+perry-math = { path = "crates/perry-math" }
 perry-component-io = { path = "crates/perry-component-io" }
 # #1112: `perry-ffi` is published for external native wrappers. Its optional
 # `runtime-link` edge supplies runtime symbols to in-tree adapter tests.
@@ -655,10 +656,12 @@ perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.
 perry-gc-effects = { path = "crates/perry-gc-effects", default-features = false }
 perry-ext-zlib = { path = "crates/perry-ext-zlib" }
+perry-ext-http = { path = "crates/perry-ext-http" }
 
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
+perry-ui-apple = { path = "crates/perry-ui-apple" }
 perry-ui-model = { path = "crates/perry-ui-model" }
 perry-codegen-js = { path = "crates/perry-codegen-js" }
 perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }

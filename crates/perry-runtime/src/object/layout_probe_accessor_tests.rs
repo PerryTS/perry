@@ -137,8 +137,7 @@ fn an_overflow_accessor_is_answered_and_walked() {
 
         assert_eq!(perry_probe_get(dir, biased, bound, bh), 21.0);
         assert_eq!(perry_probe_get(dir, biased, called, ch).to_bits(), TAG_HOLE);
-        // The decline edge's walk finds the overflow pair (it used to give up
-        // and take the by-name read).
+        // The decline edge's walk finds the overflow pair.
         let acc = probe_accessor_word(object, called, ch).expect("overflow accessor walked");
         assert!(acc.get != 0);
         // The slow read decodes the getter half of the walked slot word only:

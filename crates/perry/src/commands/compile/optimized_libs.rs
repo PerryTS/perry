@@ -105,9 +105,17 @@ const WEB_DOM_FUNCTIONS: &[&str] = &[
     "navstackPush",
     "navstackPop",
     "lazyvstackUpdate",
+    "lazyvstackSetRowHeight",
+    "lazyvstackSetScrollEndCallback",
     "widgetAnimateOpacity",
     "widgetAnimatePosition",
     "widgetSetAccessibilityLabel",
+    "widgetSetAccessibilityRole",
+    "widgetSetAccessibilityValue",
+    "widgetSetAccessibilityHint",
+    "widgetSetAccessibilityHidden",
+    "widgetSetAccessibilityIdentifier",
+    "accessibilityAnnounce",
     "textSetSelectable",
     "textSetWraps",
     "textSetLetterSpacing",
@@ -459,7 +467,7 @@ pub(crate) fn missing_ext_archive_diagnostics(
             continue;
         };
         let filename = variant_archive_name(&super::well_known::ext_staticlib_filename(
-            &binding.lib,
+            &binding.archive,
             super::rust_target_triple(target),
         ));
         if resolved_ext_libs
@@ -468,7 +476,12 @@ pub(crate) fn missing_ext_archive_diagnostics(
         {
             continue;
         }
-        missing.entry(filename).or_insert((symbol, &binding.krate));
+        let krate = if binding.in_stdlib_archive() {
+            "perry-stdlib-static"
+        } else {
+            &binding.krate
+        };
+        missing.entry(filename).or_insert((symbol, krate));
     }
     missing
         .into_iter()

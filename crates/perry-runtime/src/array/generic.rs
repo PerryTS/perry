@@ -732,8 +732,7 @@ pub extern "C" fn js_arraylike_filter(recv: f64, cb: f64, this_arg: f64) -> f64 
 /// (ECMA-262 §23.1.3.11): ToObject, LengthOfArrayLike, then for every present
 /// index the mapper's result is flattened one level into a fresh array. This is
 /// what a method call reaches when the receiver is not a plain array, e.g. a
-/// Proxy over one (Solid's store drafts); it used to be a noop thunk that
-/// returned a non-array.
+/// Proxy over one (Solid's store drafts).
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)] // mirrors the JS API surface
 pub extern "C" fn js_arraylike_flatMap(recv: f64, cb: f64, this_arg: f64) -> f64 {

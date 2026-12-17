@@ -1,15 +1,9 @@
 //! The outbound client's URL, and nothing else.
 //!
-//! This is what is left of the module that used to *be* the client connect.
-//! `tokio_tungstenite::connect_async` did four things in one call — parse the
-//! URL, open the TCP connection, negotiate TLS for `wss://`, and run the
-//! handshake — and replacing it left four separate pieces, three of which are
-//! now somewhere better: the socket and the TLS session are
-//! [`crate::turnloop_io`]'s (a turnloop `tcp_connect` with a
-//! `perry_tls_session` layer above the same handle), and the handshake is
-//! [`crate::handshake`]'s, which needs no transport at all.
-//!
-//! What remains is the parse, which is pure and therefore testable on its own.
+//! The socket and the TLS session are [`crate::turnloop_io`]'s (a turnloop
+//! `tcp_connect` with a `perry_tls_session` layer above the same handle), and
+//! the handshake is [`crate::handshake`]'s, which needs no transport. The
+//! parse here is pure and therefore testable on its own.
 
 /// Where a `ws://` / `wss://` URL points, in the shape a connect needs.
 #[derive(Debug)]

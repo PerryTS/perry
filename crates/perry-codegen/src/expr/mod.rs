@@ -223,7 +223,7 @@ pub(crate) use logical_collections::{
 };
 pub(crate) use nanbox_inline::{
     i32_bool_to_nanbox, i32_to_nanbox, nanbox_bigint_inline, nanbox_pointer_inline,
-    nanbox_pointer_inline_pub, nanbox_string_inline,
+    nanbox_pointer_inline_pub, nanbox_string_inline, nanbox_string_result,
 };
 pub(crate) use native_record::{array_kind_fact, effect_fact, raw_f64_layout_fact};
 pub(crate) use object_literal::lower_object_literal;
@@ -315,9 +315,13 @@ mod index_set_add_tests;
 #[cfg(test)]
 mod index_set_barrier_tests;
 #[cfg(test)]
+mod index_set_boxed_tests;
+#[cfg(test)]
 mod instanceof_imported_rhs_tests;
 #[cfg(test)]
 mod method_value_shape_tests;
+#[cfg(test)]
+mod oob_nan_tests;
 #[cfg(test)]
 mod private_field_site_tests;
 #[cfg(test)]
@@ -333,9 +337,9 @@ pub(crate) mod shadow_inline;
 mod typed_element_tests;
 #[cfg(all(test, feature = "target-wasi"))]
 mod wasm32_site_tests;
-// `pub(crate)` since #7615 slice 8: `rooting/temp_root.rs` binds a pooled
+// `pub(crate)` because `rooting/temp_root.rs` binds a pooled
 // temp alloca through the same shadow-slot emission every named local uses,
-// and it now lives outside `crate::expr`.
+// and it lives outside `crate::expr`.
 #[cfg(test)]
 mod bounded_array_index_tests;
 #[cfg(test)]
@@ -361,10 +365,9 @@ mod tagged_template_site_tests;
 // knob cannot silently acquire a second representation's sites again.
 pub(crate) use repsel_gates::{static_string_lowering_enabled, RepselContextFlags};
 // `body_context_denial` / `report_context_denial` / `MODULE_INIT_CONTEXT` are
-// deliberately NOT re-exported: since #7128 the only legitimate consumer is
+// deliberately NOT re-exported (#7128): the only legitimate consumer is
 // `repsel_gates::RepselContextFlags::derive`, and a `FnCtx` construction site
-// that reaches for the structural rule directly is exactly how the two gates
-// drifted back into one bool the last two times.
+// that reaches for the structural rule directly lets the two gates drift back into one bool.
 pub(crate) use slot_rep::{
     canonical_i32_locals_enabled, canonical_local_i32_slot, canonical_str_locals_enabled,
     collect_canonical_str_ineligible_locals, collect_closure_referenced_locals,
@@ -1434,6 +1437,8 @@ pub(crate) struct FnCtx<'a> {
     /// the poll contract's tolerance. Holds the counter's i32 slot; set and
     /// cleared by the packed fast-clone lowering.
     pub poll_stride_counter_slot: Option<String>,
+    /// R-POLL-AT-CALL: where a fired latch poll branches (set around the latch poll).
+    pub poll_reenter: Option<String>,
     /// Depth of R-LOOP-NOPOLL-CLONE fast copies being lowered
     /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
     /// call blocks are cut afterwards.
@@ -1442,6 +1447,10 @@ pub(crate) struct FnCtx<'a> {
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.
     pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// R-TA-HOLD: binding -> (kind, length slot, base slot).
+    pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
+    /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
+    pub ta_hold_regions: Vec<crate::expr::ta_hold::Region>,
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
     /// path, so that lowering does not take the rule again and recurse.
     pub ta_int_cmp_off: bool,
@@ -1502,24 +1511,15 @@ pub(crate) struct FnCtx<'a> {
     /// Whether this context permits codegen to ACT on a `Ptr<Shape>` receiver
     /// proof ([`FnCtx::ptr_shape_receiver_fact`]).
     ///
-    /// Split out from `repsel_context_allows_canonical_i32` by #7109. Phase 5a
-    /// reused that flag, so lifting the module-init gate for canonical i32/Str
-    /// would silently have turned guard-free `Ptr<Shape>` field access on in
-    /// entry bodies too — a different representation, with a live rooting bug
-    /// of its own (#6991: a compiled receiver goes stale across the
-    /// `globalThis`-population collection, which is exactly what runs around
-    /// module init). The two are now independent, and this one keeps the
-    /// pre-#7109 value everywhere: `false` in entry bodies, and elsewhere the
-    /// same "sync body AND `PERRY_CANONICAL_I32_LOCALS` on" condition it had
-    /// when it was the same field. Re-coupling it to `PERRY_PTR_SHAPE_LOCALS`
-    /// instead is #7115-adjacent follow-up work, deliberately not done here.
+    /// Independent of `repsel_context_allows_canonical_i32`: its own gate
+    /// (`collectors::ptr_shape_locals_enabled`), which alone decides in an entry body; an
+    /// ordinary body must also pass the structural rule (`RepselContextFlags::derive`).
     pub repsel_context_allows_ptr_shape: bool,
 
     /// Why this context forbids codegen from acting on a `Ptr<Shape>` receiver
     /// proof, for the `--opt-report` unconsumed-promotion record; `None` when it
-    /// permits it. Same split as `repsel_context_allows_ptr_shape` — before
-    /// #7109 this read `repsel_context_denial`, which no longer names a rule in
-    /// entry bodies because canonical selection is allowed there now.
+    /// permits it. Same split as `repsel_context_allows_ptr_shape`: `repsel_context_denial` names
+    /// no rule in entry bodies, because canonical selection is allowed there.
     pub repsel_ptr_shape_context_denial: Option<&'static str>,
 
     /// Why this context forbids canonical (i32/u32/Str) selection, for
@@ -1662,6 +1662,9 @@ pub(crate) struct FnCtx<'a> {
     /// an I32 `return` hands back the raw i32, and check
     /// mode witnesses every returned value against it (§5).
     pub sig_return: Option<crate::codegen::FactsRep>,
+    /// Check mode: the typed entry's I32 result is tolerated
+    /// (`FactsSignature::ret_zero_tol`): its witness admits `-0`.
+    pub sig_return_zero_tol: bool,
     /// VR-3b: the value record this typed entry returns as its
     /// lanes (`codegen::record_sig::lower_return`).
     pub sig_record_return: Option<crate::codegen::FactsRecRep>,
@@ -3492,11 +3495,17 @@ pub(crate) mod suffix_cursor;
 
 #[cfg(test)]
 mod bigint_bitwise_tests;
+#[cfg(test)]
+mod bitwise_i32_merge_tests;
 pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
+#[cfg(test)]
+mod neg_clz_coerce_tests;
+pub(crate) mod oob_nan;
 mod ptr_numarray_access;
 pub(crate) mod ta_element_read;
+pub(crate) mod ta_hold;
 mod ta_param_f64_read;
 mod toint32;
 #[cfg(test)]
@@ -4113,10 +4122,10 @@ fn lower_numeric_binary_value(
     if !numeric_binary_has_native_form(ctx, op, left, right) {
         return Ok(None);
     }
-    let Some(left) = crate::try_lower!(ctx, lower_numeric_operand_value(ctx, left))? else {
+    let Some(lowered) = crate::try_lower!(ctx, lower_numeric_operand_value(ctx, left))? else {
         return Ok(None);
     };
-    finish_numeric_binary(ctx, op, left, right).map(Some)
+    finish_numeric_binary(ctx, op, left, lowered, right).map(Some)
 }
 
 /// The static half of [`lower_numeric_binary_value`]: whether `left <op>
@@ -4156,6 +4165,16 @@ fn numeric_binary_has_native_form(
     {
         return false;
     }
+    // R-OOB-NAN: a byte read not proven in bounds is a Number or `undefined`,
+    // so its JS value is no f64 (`2 + u8[7]` printed `undefined`).
+    // `binary::lower` reads it in number context: NaN out of bounds.
+    let unbounded_byte = |e: &Expr| {
+        matches!(e, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. })
+            && !ta_element_read::byte_read_is_in_bounds(ctx, e)
+    };
+    if unbounded_byte(left) || unbounded_byte(right) {
+        return false;
+    }
 
     // `binary::lower` owns both remainder specializations: the static integer
     // proof and the runtime-checked i32 path with an `frem` fallback. Keep all
@@ -4167,19 +4186,24 @@ fn numeric_binary_has_native_form(
 /// The rest of [`lower_numeric_binary_value`] once `left` is emitted: it
 /// always produces the value. Both operands are proven Numbers (not
 /// declared-only, [`numeric_binary_has_native_form`]), so a JS value of
-/// either is its f64.
+/// either is its f64, or `undefined` for an element read past the end.
 fn finish_numeric_binary(
     ctx: &mut FnCtx<'_>,
     op: BinaryOp,
+    left_expr: &Expr,
     left: LoweredValue,
     right: &Expr,
 ) -> Result<LoweredValue> {
-    let left_value = proven_number_f64(ctx, left);
+    let left_value = proven_number_f64(ctx, left_expr, left);
     let right_value = match crate::try_lower!(ctx, lower_numeric_operand_value(ctx, right))? {
-        Some(right) => proven_number_f64(ctx, right),
-        None => lower_expr(ctx, right)?,
+        Some(lowered) => proven_number_f64(ctx, right, lowered),
+        None => {
+            let value = lower_expr(ctx, right)?;
+            oob_nan::number_or_undefined_f64(ctx, right, value)
+        }
     };
 
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left_expr, right, &left_value, &right_value);
     let value = match op {
         BinaryOp::Add => ctx.block().fadd(&left_value, &right_value),
         BinaryOp::Sub => ctx.block().fsub(&left_value, &right_value),
@@ -4234,13 +4258,17 @@ fn lower_numeric_operand_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
     lower_expr_value(ctx, expr)
 }
 
-/// The f64 of an operand proven a Number whose native value is already
+/// The f64 of the operand `e` proven a Number whose native value is already
 /// emitted: the native conversion, else its JS value (a Number's JS value is
-/// its f64).
-fn proven_number_f64(ctx: &mut FnCtx<'_>, lowered: LoweredValue) -> String {
+/// its f64; an element read that may find no element converts its
+/// `undefined`, [`oob_nan::number_or_undefined_f64`]).
+fn proven_number_f64(ctx: &mut FnCtx<'_>, e: &Expr, lowered: LoweredValue) -> String {
     match native_number_to_f64(ctx, &lowered) {
         Some(value) => value,
-        None => materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi),
+        None => {
+            let value = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
+            oob_nan::number_or_undefined_f64(ctx, e, value)
+        }
     }
 }
 
@@ -4349,6 +4377,17 @@ fn lower_bitwise_operand_i32(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<
 fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<String>> {
     if let Expr::Integer(value) = expr {
         return Ok(Some((*value as i32).to_string()));
+    }
+    // R-I32-NEG-CLZ: the operator ToInt32s its operand, and for every Number
+    // ToInt32(-x) = 0 - ToInt32(x). An `x` with an i32 here is a Number; any
+    // other `x` (a BigInt, an object with `valueOf`) emits nothing and keeps
+    // the generic `-x`.
+    if let Expr::Unary {
+        op: perry_hir::UnaryOp::Neg,
+        operand,
+    } = expr
+    {
+        return Ok(lower_bitwise_operand_i32(ctx, operand)?.map(|v| ctx.block().sub(I32, "0", &v)));
     }
     if matches!(expr, Expr::IterResultGetValue) {
         return Ok(Some(

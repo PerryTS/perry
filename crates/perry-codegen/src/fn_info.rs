@@ -13,8 +13,7 @@
 //! * every allocation site asks its block for the info of the body it
 //!   allocates (`LlBlock::fn_info_ref`), which records the request;
 //! * the module records the facts it knows about its own bodies
-//!   ([`FnInfoState::facts_mut`]) — the same metadata that used to become
-//!   module-init registration calls;
+//!   ([`FnInfoState::facts_mut`]);
 //! * after all functions exist, [`FnInfoState::render_globals`] defines one
 //!   info per body this module DEFINES that is requested here or visible to
 //!   other modules (an external-linkage value wrapper another module may
@@ -614,8 +613,11 @@ fn render_definition(
         fields.push(format!("ptr @{entry}"));
     }
     if let Some((owner, ordinal)) = facts.metadata {
-        types.push("{ ptr, i32 }".to_string());
-        fields.push(format!("{{ ptr, i32 }} {{ ptr @{owner}, i32 {ordinal} }}"));
+        let key = perry_abi::facts::info_shape_key(&info);
+        types.push("{ ptr, i32, i32 }".to_string());
+        fields.push(format!(
+            "{{ ptr, i32, i32 }} {{ ptr @{owner}, i32 {ordinal}, i32 {key} }}"
+        ));
     }
     if let Some(definition) = facts.definition {
         let delta = |global: Option<&str>| match global {

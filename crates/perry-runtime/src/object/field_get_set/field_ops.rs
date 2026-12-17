@@ -10,10 +10,8 @@ use super::*;
 // args include a NULL POINTER_TAG (typically the result of a cross-module
 // reference to an export that didn't link, or an async-step rejected-
 // before-resolved capture), every constructor invocation calls
-// `js_object_set_field` once per field. Each call previously emitted one
-// `eprintln!` line. The gscmaster-api production loop (#922) printed
-// 5.7M+ identical lines on a single Fastify route hit before PM2
-// declared the process dead -- actionable signal drowned in noise.
+// `js_object_set_field` once per field. One `eprintln!` line per call would drown the
+// actionable signal in noise (#922: 5.7M+ identical lines on a single Fastify route hit).
 //
 // Hard limits + circuit breaker:
 //   * The per-call [WARN_NULL_PTR] log line is gated behind PERRY_DEBUG=1

@@ -7,10 +7,8 @@
 //! walks the native frames, and hands each live slot to the collector as a
 //! `MutableRootSlot` — mutable because evacuation rewrites through it.
 //!
-//! A second lowering used to exist, placing `llvm.experimental.stackmap`
-//! before mapped calls and recording alloca addresses directly. It was
-//! unsound and is deleted; only the statepoint path remains, so there is no
-//! backend selection here and no fallback between them.
+//! The statepoint path is the only lowering: there is no backend selection here and
+//! no fallback.
 //!
 //! Platform support is per-shape, not one target: Apple (macOS/iOS/iPadOS/
 //! tvOS/watchOS) reads a concatenated `__PERRY_GCMAP` Mach-O section, Linux
@@ -1031,8 +1029,8 @@ fn index_records(
 /// of the frame) but on Linux it varies per function with the callee-save
 /// area laid out below the pair — measured 0x30 and 0x60 in adjacent
 /// generated functions, which is why no `(fp, stack_size)` formula works
-/// there and the fast chain previously fell back to the DWARF unwinder for
-/// every collection (~22% of samples on a Pi 5).
+/// there; without the decoded offset the fast chain falls back to the DWARF unwinder
+/// for every collection (~22% of samples on a Pi 5).
 ///
 /// Instruction encoding: ADD (immediate, 64-bit) with Rn = 31 (sp) and
 /// Rd = 29 (fp) — `word & 0xFF80_03FF == 0x9100_03FD`, immediate in bits
@@ -1448,7 +1446,10 @@ mod unwind {
         index: &'a StackMapIndex,
         visit: &'a mut F,
         stats: NativeStackWalkStats,
+        /// The outermost frame seen; its null caller does not count.
         last_ip: usize,
+        #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+        passed_root: bool,
     }
 
     pub(super) fn visit<F: FnMut(ResolvedRoot)>(
@@ -1463,6 +1464,8 @@ mod unwind {
                 ..NativeStackWalkStats::default()
             },
             last_ip: 0,
+            #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+            passed_root: false,
         };
         let code = unsafe {
             _Unwind_Backtrace(
@@ -1471,7 +1474,11 @@ mod unwind {
             )
         };
         #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-        if code != URC_END_OF_STACK {
+        if code != URC_END_OF_STACK
+            || index
+                .root_frames
+                .lost_frames(state.passed_root, state.last_ip)
+        {
             stopped_short(code, state.last_ip);
         }
         #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
@@ -1484,10 +1491,12 @@ mod unwind {
     const URC_END_OF_STACK: i32 = 5;
 
     /// The unwinder stopped before the stack's end: a frame without usable
-    /// unwind tables. Every frame outward of it went unscanned, so its roots
-    /// were never visited, and under a moving collection the mutator would
-    /// resume on from-space pointers. That is corruption, not a short walk;
-    /// it ends here, naming the frame and the object it belongs to.
+    /// unwind tables. libgcc reports one without any as the end of the stack,
+    /// so a frame of this image that nothing marks outermost counts. Every
+    /// frame outward of it went unscanned, so its roots were never visited,
+    /// and under a moving collection the mutator would resume on from-space
+    /// pointers. That is corruption, not a short walk; it ends here, naming
+    /// the frame and the object it belongs to.
     #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
     #[cold]
     fn stopped_short(code: i32, last_ip: usize) -> ! {
@@ -1521,7 +1530,9 @@ mod unwind {
         let state = &mut *argument.cast::<WalkState<'_, F>>();
         state.stats.frames_visited = state.stats.frames_visited.saturating_add(1);
         let ip = _Unwind_GetIP(context);
-        state.last_ip = ip;
+        if ip != 0 {
+            state.last_ip = ip;
+        }
         if walk_trace_enabled() {
             let mut info: libc::Dl_info = std::mem::zeroed();
             let name =
@@ -1538,6 +1549,10 @@ mod unwind {
             );
         }
         let index = state.index;
+        #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+        {
+            state.passed_root |= index.root_frames.contains(ip);
+        }
         let Some(matched) = index.match_records(ip) else {
             return 0;
         };

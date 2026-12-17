@@ -146,8 +146,8 @@ rejectU("boom");
 }
 
 /// Settled-arm guard: two `.finally`s on an ALREADY-settled promise must each
-/// run exactly once (previously the last wrapper ran N times, the others
-/// never — the Turbopack shared pre-fulfilled chunk-promise shape).
+/// run exactly once (the last wrapper must not run N times and the others never — the
+/// Turbopack shared pre-fulfilled chunk-promise shape).
 #[test]
 fn two_finallys_on_settled_promise() {
     let dir = tempfile::tempdir().expect("tempdir");

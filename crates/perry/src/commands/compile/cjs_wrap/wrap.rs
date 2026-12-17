@@ -403,8 +403,26 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // We replace the hoisted-class names in `named_exports` with direct
     // re-exports `export { X }` instead of `export const X = _cjs.X`,
     // so the import resolves to the class declaration directly.
-    let (hoisted_class_block, hoisted_class_names, source_without_hoists) =
-        extract_top_level_class_decls_with_exports(source, &plain_exports);
+    //
+    // R-LITCONST: the hoisted block also declares module-scope copies of the
+    // factory's literal consts its classes and helpers read
+    // (`hoisted_const_names`). The flat emission (#4933 below) runs the body
+    // itself at module scope, where a copy would redeclare the original, so a
+    // module that takes that path is hoisted without the copies; the copies
+    // only ever hoist more, so its default class stays unhoisted either way.
+    let flat_candidate = extract_single_module_exports_assignment(source).filter(|name| {
+        top_level_class_names(source).iter().any(|c| c == name)
+            && !source_has_top_level_return(source)
+    });
+    let (hoisted_class_block, hoisted_class_names, source_without_hoists, hoisted_const_names) = {
+        let hoisted = extract_top_level_class_decls_with_exports(source, &plain_exports, true);
+        match &flat_candidate {
+            Some(name) if !hoisted.1.contains(name) => {
+                extract_top_level_class_decls_with_exports(source, &plain_exports, false)
+            }
+            _ => hoisted,
+        }
+    };
 
     // Issue #665 (third pass): for each spec that has a unique CJS-side alias
     // `var/const/let X = require('Y')`, use X as the import local name instead
@@ -641,7 +659,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // initialized binding → the consumer's `const x = require('./m')` lands
     // `undefined`. We blank these body lines (below) so both the require-case
     // return and the body references resolve to the module-scope import via
-    // closure. (Previously this blanking only happened when hoisting classes.)
+    // closure.
     let adopted_alias_strip_ranges: Vec<(usize, usize)> = raw_aliases
         .iter()
         .filter(|(alias, spec, _)| {
@@ -1229,9 +1247,11 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         if flat_default_class.is_some()
             || builtin_value_global_collision(n)
             || hoisted_class_names.iter().any(|class| class == n)
+            || hoisted_const_names.iter().any(|k| k == n)
         {
             // Flat emission keeps the original bindings at module scope, and
-            // a hoisted class is a module-scope binding of the same name.
+            // a hoisted class or literal-const copy is a module-scope binding
+            // of the same name.
             // Alias all snapshots, including destructuring and multi-declarator
             // bindings the lexical scanner misses. Read the CJS property, which
             // can differ from the same-named original binding.

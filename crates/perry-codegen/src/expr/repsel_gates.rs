@@ -79,11 +79,9 @@ use super::slot_rep::{
 /// * `expr::property_get`'s tag-dispatched `.length` on any `is_string_expr`
 ///   receiver.
 ///
-/// All three shipped in Phase 3a (#6909) behind `PERRY_CANONICAL_STR_LOCALS`,
-/// which made that knob unusable for A/B: they fire on programs that select no
-/// canonical-`Str` local at all (#7128, finding B). Splitting them out here is
-/// **behaviour-preserving by construction** — both knobs default on, so the
-/// default build emits the identical bytes; only the `=0` arms change meaning.
+/// They fire on programs that select no canonical-`Str` local at all, so
+/// `PERRY_CANONICAL_STR_LOCALS` cannot gate them for A/B (#7128). Both knobs default
+/// on; only the `=0` arms change meaning.
 /// Keyed into the object cache (`object_cache.rs`).
 pub(crate) fn static_string_lowering_enabled() -> bool {
     use std::sync::OnceLock;
@@ -102,8 +100,7 @@ pub(crate) fn static_string_lowering_enabled() -> bool {
 /// one reason: the readers are process-wide `OnceLock`s, so a unit test cannot
 /// flip them. With the gates as a parameter, `derive` is a pure function and
 /// the "one knob moves one flag" property is testable directly — which is what
-/// the tests at the bottom of this file do, and what nothing checked before
-/// #7128.
+/// the tests at the bottom of this file do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RepselGates {
     pub canonical_i32: bool,
@@ -133,10 +130,8 @@ pub(crate) enum RepselBody {
         is_generator: bool,
         was_plain_async: bool,
     },
-    /// A module-init or program-entry body (`codegen/entry.rs`). Canonical
-    /// i32/u32/Str are allowed here since #7109; `Ptr<Shape>` is not — see
-    /// [`MODULE_INIT_CONTEXT`] for the audit and #6991 for the live rooting bug
-    /// that keeps it off.
+    /// A module-init or program-entry body (`codegen/entry.rs`). It derives all three flags
+    /// from their knobs like an ordinary body; see [`MODULE_INIT_CONTEXT`] for the audit.
     Entry,
 }
 
@@ -160,10 +155,7 @@ impl RepselContextFlags {
     ///
     /// **Each output flag reads exactly one input gate.** That is the whole
     /// point of this function existing, and `each_knob_moves_exactly_one_flag`
-    /// below is the assertion. Before #7128 the four ordinary-body `FnCtx`
-    /// construction sites computed `allows_ptr_shape` from the canonical-i32
-    /// gate, so `PERRY_CANONICAL_I32_LOCALS=0` silently turned off a second
-    /// representation.
+    /// below is the assertion.
     pub(crate) fn derive(gates: RepselGates, body: RepselBody) -> Self {
         match body {
             RepselBody::Body {
@@ -178,33 +170,15 @@ impl RepselContextFlags {
                     allows_canonical_str: gates.canonical_str && structural_ok,
                     allows_ptr_shape: gates.ptr_shape && structural_ok,
                     canonical_denial: denial,
-                    // Same structural rule, its own field: before #7109 this
-                    // read `repsel_context_denial`, which no longer names a
-                    // rule in entry bodies.
+                    // Same structural rule, its own field.
                     ptr_shape_denial: denial,
                 }
             }
-            // #10769: the entry body now derives all three flags exactly as an
+            // #10769: the entry body derives all three flags exactly as an
             // ordinary body does. It carries no structural denial of its own —
             // module init is never rewritten into a generator state machine
             // (see the `slot_rep::MODULE_INIT_CONTEXT` audit), so
             // `body_context_denial`'s three reasons cannot arise here.
-            //
-            // The `Ptr<Shape>` literal `false` that stood here was justified by
-            // #6991, "a compiled receiver goes stale across the
-            // globalThis-population collection". **#6991 is closed**, fixed by
-            // #7249 (`64c1f56fb`) in the RUNTIME, not here:
-            // `populate_global_this_builtins` now runs inside a
-            // `GcSuppressScope` because it builds an immortal graph through raw
-            // `*mut ObjectHeader` locals across its own ~1.15 MB of
-            // allocations. Its closing comment re-verified
-            // `test_gap_repsel_ptr_shape_locals` at 10/10 on the evacuating arm
-            // and 3/3 under GC stress, at 3.4x the movement level the
-            // crash was observed at.
-            //
-            // A gate whose stated reason is a closed bug reads as a live
-            // constraint to the next person. It was read that way twice before
-            // it was removed.
             RepselBody::Entry => Self {
                 allows_canonical_i32: gates.canonical_i32,
                 allows_canonical_str: gates.canonical_str,
@@ -265,11 +239,6 @@ mod tests {
 
     /// #7128's acceptance property, at the smallest scale it can be stated:
     /// turning off exactly one knob turns off exactly one context flag.
-    ///
-    /// Sabotage-checked: restoring the pre-#7128 coupling
-    /// (`allows_ptr_shape: gates.canonical_i32 && structural_ok`) takes the
-    /// `canonical_i32` row red with "knob canonical_i32 also moved
-    /// allows_ptr_shape", which is precisely finding A.
     #[test]
     fn each_knob_moves_exactly_one_flag() {
         let baseline = RepselContextFlags::derive(ALL_ON, SYNC);

@@ -1,0 +1,1 @@
+`--target web`: when a function the page calls returns or throws an object that cannot be copied (a cycle, a throwing `toJSON`), the page catches the error with its class and message, `process.exit()` inside a `toJSON` ends the program, and a copy that fails no longer keeps the functions in it alive.

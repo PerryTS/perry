@@ -17,9 +17,7 @@ use std::sync::OnceLock;
 /// `perry-ext-X` wrapper even when a `node_modules/X` copy is on disk
 /// (see `is_native_module` + the resolver short-circuit). That is only
 /// safe-by-construction when the wrapper is a genuine drop-in. A wrapper
-/// that ports a *subset* of the surface (`@parcel/watcher`'s notify-backed
-/// facade; formerly undici's dispatcher-only client and node-forge's
-/// PKI-only slice) can
+/// that ports a *subset* of the surface (`@parcel/watcher`'s notify-backed facade) can
 /// silently diverge from the real package, so it is marked `Partial` and
 /// perry surfaces a diagnostic (and, under
 /// `PERRY_REQUIRE_FAITHFUL_BINDINGS=1`, refuses to auto-prefer it).
@@ -65,6 +63,13 @@ pub struct WellKnownBinding {
     /// crate name with `-` replaced by `_`, but stated explicitly
     /// in the toml so the lookup is unambiguous.
     pub lib: String,
+    /// Basename of the archive that holds the wrapper: `lib` (its own
+    /// staticlib), or [`STDLIB_ARCHIVE`] for a wrapper compiled into the
+    /// stdlib archive. A staticlib is its own final LTO with private copies of
+    /// the statics of every crate it shares with the stdlib (perry-ffi's parked
+    /// handle ids, std's environment lock), so a wrapper whose state must be the
+    /// program's is linked into that one graph (`perry-stdlib-static`).
+    pub archive: String,
     /// GitHub issue tracking the migration. Surfaced in error
     /// messages when the bundled `.a` is absent.
     pub tracking: Option<String>,
@@ -96,7 +101,16 @@ pub struct WellKnownBinding {
     pub compat: BindingCompat,
 }
 
+/// The archive every program that needs perry-stdlib links.
+pub const STDLIB_ARCHIVE: &str = "perry_stdlib";
+
 impl WellKnownBinding {
+    /// Whether the wrapper is part of the stdlib archive: nothing to locate
+    /// and nothing to add to the link line.
+    pub fn in_stdlib_archive(&self) -> bool {
+        self.archive == STDLIB_ARCHIVE
+    }
+
     /// Whether this binding is an audited complete drop-in — safe to
     /// auto-prefer over a user's `node_modules` copy without a caveat.
     pub fn is_faithful(&self) -> bool {
@@ -198,12 +212,10 @@ pub fn iter_well_known() -> impl Iterator<Item = &'static WellKnownBinding> {
 /// Cargo emits `lib<stem>.a` on Unix-likes but `<stem>.lib` on
 /// Windows/MSVC. `target_triple` is the rust triple being built for
 /// (`None` = host build → use the host OS). Every call site that locates
-/// a well-known binding's staticlib must go through this: previously the
-/// `lib<stem>.a` name was hardcoded, so on a Windows build the real
-/// `<stem>.lib` artifact was looked up under a name that never exists,
-/// the binding was silently skipped, and the final link failed with
-/// unresolved `js_*` symbols (e.g. perry-ext-ws's `js_ws_*` when a
-/// program `import`s `ws`).
+/// a well-known binding's staticlib must go through this: a hardcoded `lib<stem>.a`
+/// name never exists for the real `<stem>.lib` artifact on a Windows build, so the
+/// binding would be silently skipped and the final link would fail with unresolved
+/// `js_*` symbols (e.g. perry-ext-ws's `js_ws_*` when a program `import`s `ws`).
 pub fn ext_staticlib_filename(lib_stem: &str, target_triple: Option<&str>) -> String {
     let is_windows = match target_triple {
         Some(t) => t.contains("windows"),
@@ -252,6 +264,12 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
             .get("lib")
             .and_then(|v| v.as_str())
             .ok_or_else(|| format!("[bindings.{}] missing required `lib` field", pkg_name))?
+            .to_string();
+
+        let archive = entry_table
+            .get("archive")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&lib)
             .to_string();
 
         let tracking = entry_table
@@ -318,6 +336,7 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
                 package: pkg_name.clone(),
                 krate,
                 lib,
+                archive,
                 tracking,
                 upstream,
                 node_builtin,
@@ -351,13 +370,9 @@ mod tests {
 
     #[test]
     fn pg_and_mysql2_have_no_well_known_row() {
-        // optimized_libs/driver.rs used to select perry-stdlib's tokio
-        // `async-runtime` for `pg` / `mysql2` by module name (the feature
-        // and tokio are gone now): the flip loop only reaches modules with a
-        // row here, and their wrappers were removed (#10677 / #10680), so the
-        // npm packages compile from source. mongodb joined them when
-        // perry-ext-mongodb was deleted (#11337), and the pure-JS bindings
-        // after it (nodemailer, ...): those packages compile from source too.
+        // pg, mysql2, mongodb and the pure-JS bindings (nodemailer, ...) have no row here:
+        // their wrappers were removed (#10677 / #10680 / #11337), so the npm packages compile
+        // from source. optimized_libs/driver.rs's flip loop only reaches modules with a row.
         for module in [
             "pg",
             "mysql2",
@@ -512,6 +527,34 @@ mod tests {
                 binding.package,
                 binding.krate,
                 crate_cargo.display()
+            );
+        }
+    }
+
+    /// A wrapper is linked from exactly one place. One compiled into the stdlib
+    /// archive is named by `perry-stdlib-static` and emits no staticlib of its
+    /// own, so no build can produce a second copy of its state; any other one
+    /// emits its own staticlib and stays out of the stdlib archive.
+    #[test]
+    fn each_wrapper_is_linked_from_one_archive() {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let anchors = std::fs::read_to_string(crates.join("perry-stdlib-static/src/lib.rs"))
+            .expect("perry-stdlib-static lib.rs");
+        for binding in iter_well_known() {
+            let manifest =
+                std::fs::read_to_string(crates.join(&binding.krate).join("Cargo.toml")).unwrap();
+            let emits_staticlib = manifest
+                .lines()
+                .any(|line| line.starts_with("crate-type") && line.contains("\"staticlib\""));
+            let in_stdlib = anchors
+                .lines()
+                .any(|line| line == format!("extern crate {};", binding.lib));
+            assert_eq!(binding.in_stdlib_archive(), in_stdlib, "{}", binding.krate);
+            assert_eq!(
+                binding.in_stdlib_archive(),
+                !emits_staticlib,
+                "{}",
+                binding.krate
             );
         }
     }

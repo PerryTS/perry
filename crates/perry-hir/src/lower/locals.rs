@@ -43,9 +43,7 @@ pub(crate) struct Locals {
     /// `entries` slice on every closure. Each binding gets a fresh monotonic
     /// `LocalId` (`fresh_local`), so ids are unique within `entries` and a
     /// plain set (no refcount) stays in sync. See `compute_closure_captures`
-    /// and `nested_fn_decl` — both formerly rebuilt this set per closure,
-    /// making capture analysis O(scope) per closure = O(n²) over a scope of
-    /// n sibling closures.
+    /// and `nested_fn_decl` — both read it directly instead of rebuilding it per closure.
     id_set: HashSet<LocalId>,
 }
 

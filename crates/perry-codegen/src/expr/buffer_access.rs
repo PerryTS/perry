@@ -221,11 +221,9 @@ pub(crate) fn access_facts_for_spec(
     }
 }
 
-// Both of these used to branch on `can_lower_expr_as_i32` into two identical
-// arms — `lower_expr_native(.., I32)` either way, so the predicate's answer was
-// computed and thrown away. `lower_expr_native` makes the same decision
-// internally and correctly; the outer call was pure cost, and #7232 made it a
-// whole-subtree walk instead of a shape check. (CodeRabbit, PR #7237.)
+// Both of these call `lower_expr_native(.., I32)` unconditionally: it makes the
+// `can_lower_expr_as_i32` decision internally, so an outer check would be pure cost (a
+// whole-subtree walk, not a shape check).
 
 fn lower_index_i32_value(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<LoweredValue> {
     let value = lower_expr_native(ctx, index, crate::native_value::ExpectedNativeRep::I32)?.value;

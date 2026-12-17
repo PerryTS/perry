@@ -9,6 +9,9 @@ use std::collections::HashSet;
 thread_local! {
     static OWNED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static DEAD: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// Owned, live payloads the host's liveness query declines (answers 0,
+    /// Unknown) although it owns them.
+    static DECLINED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     static NEXT_EPOCH: Cell<u64> = const { Cell::new(1) };
 }
 
@@ -31,6 +34,9 @@ unsafe extern "C" fn owns(addr: usize) -> u32 {
     OWNED.with(|owned| u32::from(owned.borrow().contains(&addr)))
 }
 unsafe extern "C" fn query(_: *mut c_void, addr: usize) -> u32 {
+    if DECLINED.with(|declined| declined.borrow().contains(&addr)) {
+        return 0;
+    }
     if DEAD.with(|dead| dead.borrow().contains(&addr)) {
         2
     } else {
@@ -202,7 +208,7 @@ fn collect_from(roots: &[usize]) -> u32 {
         });
         for payload in weak {
             let (rc, count) = clear(payload);
-            assert_eq!(rc, 1);
+            assert_eq!(rc, 1, "the host weak pass stopped (protocol error)");
             removed += count;
         }
     });
@@ -221,6 +227,140 @@ fn host_key() -> *mut ObjectHeader {
     let object = crate::object::js_object_alloc(0, 0);
     assert!(host_owns_payload(object as usize));
     object
+}
+
+/// SEEDRELOAD1: an image key list cell is never host memory, so the host
+/// answers Unknown for it at post-trace. A host full trace keeps its trie
+/// node: a by-names walk of its keys after the collection still reaches the
+/// cell (no heap list for the sequence), and the seed relinks on it (the next
+/// document's seed run; a refused relink aborts startup).
+fn image_seed_list_through_a_host_full_trace(content: u32) {
+    install(3);
+    let list = crate::gc::tests::image_seeds::value_done_list();
+    crate::gc::tests::image_seeds::install_value_done_seed(content);
+    host_epoch(|| {});
+    let walked =
+        unsafe { crate::object::static_shapes::canonical_keys_for_names(&[b"value", b"done"]) }
+            .arr() as u64;
+    assert_eq!(
+        walked, list,
+        "a host collection retired the image list's trie node: a by-names walk minted a heap list"
+    );
+    crate::gc::tests::image_seeds::install_value_done_seed(content + 1);
+}
+
+#[test]
+fn a_host_full_trace_keeps_an_image_seed_list_canonical() {
+    image_seed_list_through_a_host_full_trace(0x3c1);
+}
+
+/// Sabotage twin: without the image answer the host collection retires the
+/// cell's node and the walk mints a second list.
+#[test]
+#[should_panic(expected = "a host collection retired the image list")]
+fn sabotaged_recycled_image_list_is_retired_by_a_host_full_trace() {
+    crate::object::canonical_keys::IMAGE_LIST_RECYCLED_SABOTAGE.with(|s| s.set(true));
+    // The pre-HOSTPROBE1 reading too: the host's refusal is read as recycled.
+    crate::value::addr_class::UNKNOWN_READS_DEAD_SABOTAGE.with(|s| s.set(true));
+    image_seed_list_through_a_host_full_trace(0x3c3);
+}
+
+/// HOSTPROBE1: the host declines a live list it owns (its post-trace query
+/// answers Unknown). The canonical trie keeps the list's node: a by-names walk
+/// after the collection returns the same list instead of minting a second one.
+fn declined_list_through_a_host_full_trace(names: &[&[u8]]) {
+    install(3);
+    crate::value::addr_class::UNKNOWN_MORTAL_ALLOWED.with(|s| s.set(true));
+    let list = unsafe { crate::object::static_shapes::canonical_keys_for_names(names) }.arr();
+    assert!(host_owns_payload(list as usize));
+    DECLINED.with(|declined| declined.borrow_mut().insert(list as usize));
+    host_epoch(|| {});
+    DECLINED.with(|declined| declined.borrow_mut().clear());
+    let walked = unsafe { crate::object::static_shapes::canonical_keys_for_names(names) }.arr();
+    assert_eq!(
+        walked, list,
+        "a host Unknown retired a live list's trie node: a by-names walk minted a second list"
+    );
+}
+
+#[test]
+fn a_host_declined_live_list_keeps_its_trie_node() {
+    declined_list_through_a_host_full_trace(&[b"hp1a", b"hp1b"]);
+}
+
+/// Sabotage twin: Unknown read as Dead retires the node.
+#[test]
+#[should_panic(expected = "a host Unknown retired a live list's trie node")]
+fn sabotaged_unknown_as_dead_retires_a_declined_list() {
+    crate::value::addr_class::UNKNOWN_READS_DEAD_SABOTAGE.with(|s| s.set(true));
+    declined_list_through_a_host_full_trace(&[b"hp1c", b"hp1d"]);
+}
+
+/// HOSTPROBE1: the class keys memo keeps an entry whose live list the host
+/// declines at post-trace.
+fn declined_class_keys_memo_through_a_host_full_trace(names: &[&[u8]]) {
+    const CLASS_ID: u32 = 0x7f1e_0001;
+    install(3);
+    crate::value::addr_class::UNKNOWN_MORTAL_ALLOWED.with(|s| s.set(true));
+    let keys = unsafe { crate::object::static_shapes::canonical_keys_for_names(names) };
+    let list = keys.arr() as usize;
+    crate::state::state()
+        .object_hot
+        .class_keys_by_id
+        .borrow_mut()
+        .insert(CLASS_ID, (list, 0, keys.count(), keys.node()));
+    DECLINED.with(|declined| declined.borrow_mut().insert(list));
+    host_epoch(|| {});
+    DECLINED.with(|declined| declined.borrow_mut().clear());
+    let kept = crate::state::state()
+        .object_hot
+        .class_keys_by_id
+        .borrow_mut()
+        .remove(&CLASS_ID)
+        .map(|entry| entry.0);
+    assert_eq!(
+        kept,
+        Some(list),
+        "a host Unknown dropped a live class keys memo entry"
+    );
+}
+
+#[test]
+fn a_host_declined_class_keys_list_keeps_its_memo() {
+    declined_class_keys_memo_through_a_host_full_trace(&[b"hp1e", b"hp1f"]);
+}
+
+/// Sabotage twin: Unknown read as Dead drops the entry.
+#[test]
+#[should_panic(expected = "a host Unknown dropped a live class keys memo entry")]
+fn sabotaged_unknown_as_dead_drops_a_declined_class_keys_memo() {
+    crate::value::addr_class::UNKNOWN_READS_DEAD_SABOTAGE.with(|s| s.set(true));
+    declined_class_keys_memo_through_a_host_full_trace(&[b"hp1g", b"hp1h"]);
+}
+
+/// HOSTPROBE1 debug check: a host that declines a mortal (heap) address trips
+/// the assertion the two prunes make on Unknown. Called directly: a panic
+/// cannot unwind out of the host callback.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "host declined a mortal address")]
+fn a_declined_mortal_address_trips_the_unknown_assertion() {
+    install(3);
+    let list =
+        unsafe { crate::object::static_shapes::canonical_keys_for_names(&[b"hp1m", b"hp1n"]) }
+            .arr();
+    assert!(host_owns_payload(list as usize));
+    crate::value::addr_class::debug_assert_unknown_is_immortal(list as usize);
+}
+
+/// The image and permanent-symbol arms of the same assertion hold.
+#[test]
+fn a_declined_immortal_address_passes_the_unknown_assertion() {
+    install(3);
+    let symbol = crate::symbol::persistent_symbol("perry.hostprobe1.immortal");
+    crate::value::addr_class::debug_assert_unknown_is_immortal(symbol as usize);
+    let image = crate::gc::tests::image_seeds::value_done_list();
+    crate::value::addr_class::debug_assert_unknown_is_immortal(image as usize);
 }
 
 /// The weak pass sees every live entry as a conditional pair (an immortal
@@ -382,4 +522,89 @@ fn version_2_host_refuses_weak_collections() {
         crate::object::js_object_alloc(0, 0)
     )));
     crate::weakref::require_host_weak_collections();
+}
+
+/// WEAKIMG1: an immortal weak key (an image cell, as `Object.prototype` is in
+/// a compiled program, and a permanent symbol) under a weak-clearing host. The
+/// test host cannot attribute either (its query answers Unknown), so the
+/// runtime decides both Live before it asks: admitted as WeakRef target,
+/// WeakMap key, WeakSet member and FinalizationRegistry target and token;
+/// never cleared, never finalized, and no weak pass stops, across host fulls.
+fn immortal_keys_through_host_fulls() {
+    install(3);
+    let image = crate::value::addr_class::realm::weak_target_fixture();
+    let symbol = boxed(crate::symbol::persistent_symbol("perry.weakimg1"));
+    let keys = [image, symbol];
+    for key in keys {
+        assert!(
+            crate::weakref::is_valid_weak_target(key),
+            "an immortal key was refused as a weak target"
+        );
+    }
+    extern "C" fn cleanup(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+        _: f64,
+    ) -> f64 {
+        panic!("a FinalizationRegistry callback ran for an immortal target")
+    }
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(cleanup, 1), 0);
+    let registry = crate::weakref::js_finreg_new(boxed(callback));
+    let refs = keys.map(crate::weakref::js_weakref_new);
+    let map = crate::weakref::js_weakmap_new();
+    let set = crate::weakref::js_weakset_new();
+    for (index, key) in keys.iter().enumerate() {
+        crate::weakref::js_weakmap_set(boxed(map), *key, index as f64);
+        crate::weakref::js_weakset_add(boxed(set), *key);
+        crate::weakref::js_finreg_register(boxed(registry), *key, 7.0 + index as f64, *key);
+    }
+    let jobs = crate::weakref::pending_finalization_jobs_count();
+    let before = perry_gc_weak_entries_cleared_epoch_v1();
+    let roots = [
+        registry as usize,
+        map as usize,
+        set as usize,
+        refs[0] as usize,
+        refs[1] as usize,
+    ];
+    for _ in 0..3 {
+        assert_eq!(collect_from(&roots), 0);
+    }
+    for (index, key) in keys.iter().enumerate() {
+        assert_eq!(
+            crate::weakref::js_weakref_deref(boxed(refs[index])).to_bits(),
+            key.to_bits()
+        );
+        assert!(truthy(crate::weakref::js_weakmap_has(boxed(map), *key)));
+        assert_eq!(
+            crate::weakref::js_weakmap_get(boxed(map), *key),
+            index as f64
+        );
+        assert!(truthy(crate::weakref::js_weakset_has(boxed(set), *key)));
+    }
+    assert_eq!(perry_gc_weak_entries_cleared_epoch_v1(), before);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), jobs);
+}
+
+#[test]
+fn immortal_weak_keys_stay_live_through_host_fulls() {
+    immortal_keys_through_host_fulls();
+}
+
+/// Sabotage twin 1 (base): an image cell is no immortal key, so a host that
+/// clears weaks refuses it at admission (the TypeError).
+#[test]
+#[should_panic(expected = "an immortal key was refused as a weak target")]
+fn sabotaged_image_key_is_refused_at_admission() {
+    IMMORTAL_KEY_SABOTAGE.with(|s| s.set(1));
+    immortal_keys_through_host_fulls();
+}
+
+/// Sabotage twin 2: an image cell admitted but treated as a host key; the
+/// weak pass asks the host, which cannot attribute it: protocol stop.
+#[test]
+#[should_panic(expected = "the host weak pass stopped")]
+fn sabotaged_image_key_asking_the_host_stops_the_weak_pass() {
+    IMMORTAL_KEY_SABOTAGE.with(|s| s.set(2));
+    immortal_keys_through_host_fulls();
 }

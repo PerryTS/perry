@@ -3,12 +3,11 @@
 //!
 //! The probe that lets a user replacement of `%ArrayIteratorPrototype%.next`
 //! (and the Map / Set / String family prototypes) drive `for…of`, spread,
-//! `Array.from` and manual `.next()` used to end in a by-name prototype lookup
-//! that minted a fresh `"next"` key string on EVERY built-in iterator step.
-//! The proof that removed it reads the prototype's own `next` slot and the
-//! per-key accessor Bloom bit instead — so every way of *defeating* that proof
-//! has to keep working, and every way of *restoring* it has to hand iteration
-//! back to the builtin.
+//! `Array.from` and manual `.next()` must not end in a by-name prototype lookup
+//! that mints a fresh `"next"` key string on EVERY built-in iterator step. The
+//! proof reads the prototype's own `next` slot and the per-key accessor Bloom bit
+//! instead — so every way of *defeating* that proof has to keep working, and
+//! every way of *restoring* it has to hand iteration back to the builtin.
 //!
 //! DEC 250 (Q2): `%ArrayIteratorPrototype%` is locked in a compiled program,
 //! so the array family's forms (replace, bound copy, accessor, delete,
@@ -27,7 +26,7 @@
 //!   per-call proof above cannot see the patch from inside them. They decline
 //!   on the #10086 escape signal instead (the family prototype object reached
 //!   user code through `Object.getPrototypeOf`), which is the only event that
-//!   can precede a patch. Without that the fixture printed the raw elements —
+//!   can precede a patch. Without that the fixture would print the raw elements —
 //!   `D-set 1,2`, `E-string a,b`.
 //! * `F-bound-copy 100,200` — `orig.bind(other)` has the SAME native entry as
 //!   builtin thunk but a different `this`. A proof that compared by native

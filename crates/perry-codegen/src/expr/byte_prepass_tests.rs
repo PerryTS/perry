@@ -100,6 +100,7 @@ fn unregistered_writes_and_intrinsics_resolve_per_access() {
                     }
                 } else {
                     Expr::Uint8ArraySet {
+                        element_offset: 0,
                         array: Box::new(Expr::LocalGet(1)),
                         index: Box::new(Expr::Integer(0)),
                         value: Box::new(Expr::Integer(19)),
@@ -196,6 +197,7 @@ fn loop_writes_register_before_local_initializers_and_callbacks() {
     crate::temp_root_coverage::under_both_lowerings(|mode| {
         for local in [false, true] {
             let write = Stmt::Expr(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(Expr::LocalGet(1)),
                 index: Box::new(Expr::Integer(0)),
                 value: Box::new(Expr::Integer(19)),
@@ -540,3 +542,6 @@ fn lazy_shared_and_reassigned_negative_controls_turn_red() {
         );
     }
 }
+
+#[path = "byte_proof_call_edge_tests.rs"]
+mod call_edge;

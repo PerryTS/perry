@@ -167,8 +167,7 @@ fn normalize_proxy(uri: &str, token: Option<&str>) -> Result<String, String> {
 }
 
 /// Install (or clear) the process-wide fetch proxy. Exported for native
-/// bindings; perry-ext-undici's `setGlobalDispatcher` glue was the caller
-/// until that binding was removed. A null `uri_ptr` clears the proxy
+/// bindings. A null `uri_ptr` clears the proxy
 /// (an undici `Agent` dispatcher = direct connections). Returns 1.0 on
 /// success, 0.0 when the proxy URI/token is invalid (the current proxy
 /// state is left unchanged in that case).
@@ -225,12 +224,10 @@ pub(crate) fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 /// So the same program gave three different answers depending on transport, and
 /// none of them was Node's. Deciding it here, before dispatch, is what makes the
 /// answer transport-independent.
-fn forbidden_header_failure(
-    headers: &HashMap<String, String>,
-) -> Option<transport_error::FetchFailure> {
+fn forbidden_header_failure(headers: &[(String, String)]) -> Option<transport_error::FetchFailure> {
     headers
-        .keys()
-        .find(|name| name.eq_ignore_ascii_case("expect"))
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("expect"))
         .map(|_| transport_error::FetchFailure::forbidden_header("expect"))
 }
 
@@ -277,9 +274,6 @@ pub(crate) fn handle_band_test_lock() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
-
-#[cfg(test)]
-mod headers_json_test;
 
 #[cfg(test)]
 mod tests;
@@ -522,15 +516,9 @@ pub extern "C" fn js_fetch_response_count() -> i64 {
 }
 
 /// Build a NaN-boxed JSValue holding a real `Error` object for promise
-/// rejection. Pre-fix (#236) every fetch error site NaN-boxed a bare
-/// `*StringHeader` with `POINTER_TAG` (0x7FFD), which the uncaught-exception
-/// printer in `perry-runtime/src/exception.rs` then read as an
-/// the first `ObjectHeader` u32 (`class_id` since #8113) — `byte_len` of the message string is
-/// neither `OBJECT_TYPE_ERROR` (2) nor `OBJECT_TYPE_REGULAR` (1), so the
-/// printer fell through to the generic stringifier which printed
-/// `Uncaught exception: [object Object]`. Allocating a real
-/// `ErrorHeader` makes the printer take the dedicated Error arm and emit
-/// `Uncaught exception: Error: <message>` with a stack frame.
+/// rejection. A bare `*StringHeader` boxed with `POINTER_TAG` is not an error
+/// object: the uncaught-exception printer would render it as
+/// `[object Object]` instead of `Error: <message>` with a stack frame (#236).
 unsafe fn fetch_error_bits<S: AsRef<str>>(msg: S) -> u64 {
     let s = msg.as_ref();
     let msg_str = js_string_from_bytes(s.as_ptr(), s.len() as u32);
@@ -736,14 +724,14 @@ pub unsafe extern "C" fn js_fetch_post(
     promise
 }
 
-/// Perform a fetch request with full options (method, headers, body)
-/// This is the most flexible fetch function
+/// Perform a fetch request with full options. `url_ptr` is a URL string or a
+/// `Request` handle; the request headers are the list of that `Request`, whose
+/// constructor converted `init.headers`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_with_options(
     url_ptr: *const StringHeader,
     method_ptr: *const StringHeader,
     body_ptr: *const StringHeader,
-    headers_json_ptr: *const StringHeader,
 ) -> *mut perry_runtime::Promise {
     // Consume the pending `AbortSignal` (stashed by the fetch thunk / codegen)
     // on the main thread BEFORE allocating the promise, so a GC during the
@@ -767,7 +755,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
     // registry so the request is dispatched (`init` members override).
     let url = string_from_header(url_ptr);
     let method = string_from_header(method_ptr);
-    let headers_json = string_from_header(headers_json_ptr);
     let form_data_body = body_metadata::serialize_form_data(body_ptr as usize);
     let form_data_content_type = form_data_body
         .as_ref()
@@ -788,7 +775,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
         // registry first) so a Buffer/Uint8Array body isn't corrupted by a lossy
         // StringHeader read (#5757).
         body_bytes,
-        headers_json,
         url_ptr as usize,
         pending_redirect,
     ) {
@@ -799,10 +785,7 @@ pub unsafe extern "C" fn js_fetch_with_options(
         }
     };
     if let Some(content_type) = form_data_content_type {
-        inputs
-            .custom_headers
-            .entry("content-type".to_string())
-            .or_insert(content_type);
+        inputs.default_header("content-type", &content_type);
     }
 
     // Refused before either transport is chosen, so the answer does not depend
@@ -1418,8 +1401,7 @@ pub extern "C" fn js_request_get_body(handle: f64) -> f64 {
 /// `request.body` of the Request record `id` (both the typed getter and the
 /// dynamic property read). A read body is a `ReadableStream` that is closed,
 /// disturbed and locked, as Node leaves it after `text()` and friends, so
-/// `getReader()` on it throws and `bodyUsed` agrees with it; it used to be the
-/// emptied bytes as `""`.
+/// `getReader()` on it throws and `bodyUsed` agrees with it.
 pub(super) fn request_body_value(id: usize) -> f64 {
     enum Body {
         Bytes(Vec<u8>),

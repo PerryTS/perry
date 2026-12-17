@@ -3,10 +3,7 @@
 //! `js_text_encoder_encode_llvm` returns a `BufferHeader*` (packed u8 bytes,
 //! identical layout to `new Uint8Array([...])`) so the inline `bytes[i]`
 //! Uint8ArrayGet path (which reads `i8` at `ptr+8+idx`) sees real byte
-//! values. Previously this allocated an `ArrayHeader` with f64-per-byte
-//! storage, which iteration paths after #578 read as packed u8 — yielding
-//! the IEEE-754 byte pattern of the first byte instead of the byte itself
-//! (issue #584).
+//! values (issue #584).
 //!
 //! `TextEncoder` / `TextDecoder` instances are ORDINARY objects — a
 //! `GC_TYPE_OBJECT` with a real ShapeId, a family class id and a per-family
@@ -15,15 +12,9 @@
 //! dereferenceable GC cell, and a runtime-made object is not a second kind of
 //! thing.
 //!
-//! They used to be small registry integers wearing `POINTER_TAG`, which made a
-//! value's identity its registry id: every `TextEncoder` shared one sentinel,
-//! so two of them were `===`, two collapsed into one `Map`/`Set`/`WeakMap` key,
-//! and `JSON.stringify` gave `null` where node gives `{}` (#10821).
-//!
 //! A decoder's entire state is three scalars, so it rides in the object's own
-//! `ObjectMeta.native_state` word (packing below) and `DECODER_REGISTRY` — a
-//! mutex-guarded map that grew one entry per `new TextDecoder()` and was never
-//! pruned — is gone outright, taking a leak and a lock off the decode path.
+//! `ObjectMeta.native_state` word (packing below), so no registry maps a handle to it.
+//! The encoding is an index into the bounded `ENCODINGS` table, read under its lock.
 
 use std::sync::Mutex;
 
@@ -331,9 +322,8 @@ pub(crate) fn text_encoder_string_ptr(value: f64) -> *const StringHeader {
 
 /// `new TextEncoder()` — an ordinary object with no own keys, linked to
 /// `TextEncoder.prototype`. It carries no state (it always encodes UTF-8), but
-/// it is still one object per construction: every encoder used to share one
-/// sentinel id, which made `new TextEncoder() === new TextEncoder()` true and
-/// collapsed two encoders into one `Map` key (#10821).
+/// it is still one object per construction, so two encoders are never `===` and never
+/// collapse into one `Map` key (#10821).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_text_encoder_new() -> i64 {
     if crate::hot_diag::receiver_repr_on() {
@@ -1180,9 +1170,8 @@ mod tests {
         }
     }
 
-    /// Two constructions are two objects. Every `TextEncoder` used to be the
-    /// same sentinel id, which made `e1 === e2` true and collapsed two
-    /// encoders into one `Map` key (#10821).
+    /// Two constructions are two objects: `e1 === e2` is false and the two encoders are
+    /// distinct `Map` keys (#10821).
     #[test]
     fn text_instances_are_distinct_objects() {
         let undef = f64::from_bits(crate::value::TAG_UNDEFINED);

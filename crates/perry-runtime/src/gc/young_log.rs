@@ -11,9 +11,8 @@
 //! `slots=0`: 34–56 ms per minor of scanner time discovering that nothing in
 //! the table pointed at the nursery (`[gc-scanner-profile]`, 2026-09-04).
 //!
-//! The previous attempt (2026-09-01, reverted) skipped a walk when the
-//! VISITOR was inert. That is unsound for the three expensive tables: they
-//! ROOT (`visit_nanbox_u64_slot` on accessor get/set, `visit_nanbox_f64_slot`
+//! Skipping a walk when the VISITOR is inert is unsound for the three expensive
+//! tables: they ROOT (`visit_nanbox_u64_slot` on accessor get/set, `visit_nanbox_f64_slot`
 //! on closure prop values, `visit_usize_slot` on carried keys arrays), and
 //! rooting marks in Mark/Copy, so skipping drops live objects.
 //!

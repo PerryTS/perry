@@ -2,12 +2,12 @@
 //! un-rooted (raw double, not a nanbox GC root) without corrupting the heap.
 //!
 //! A function that reads a spec-ABI-proven typed-array parameter and folds the
-//! elements into an accumulator (`let x = arr[i] + 1.0; s = s + x`) used to keep
+//! elements into an accumulator (`let x = arr[i] + 1.0; s = s + x`) need not keep
 //! BOTH `x` and `s` in nanbox GC-root slots with a per-write root barrier, even
 //! though every value is a genuine Number (a typed-array element is a Number
 //! in-bounds and `undefined` — never a pointer — out of range, which `+`
-//! launders into a Number). #8619 teaches the number-by-construction fixpoint
-//! that a `TaPtr` view read is Number-or-`undefined`, so the accumulator drops
+//! launders into a Number). The number-by-construction fixpoint (#8619) knows that
+//! a `TaPtr` view read is Number-or-`undefined`, so the accumulator drops
 //! its root slot and its arithmetic becomes an inline `fadd`.
 //!
 //! This is a differential test with NO node oracle. The same program is compiled
@@ -116,7 +116,7 @@ const GC_ENV_OVERRIDES: &[&str] = &[
 ];
 
 /// `number_by_construction`: unset = default (the #8619 un-rooting); "0" =
-/// disabled (pre-#8619 rooted accumulator). Keyed into the object cache, so
+/// disabled (rooted accumulator). Keyed into the object cache, so
 /// `--no-cache` is belt-and-suspenders.
 fn compile(dir: &std::path::Path, nbc: Option<&str>) -> PathBuf {
     let entry = dir.join("main.ts");

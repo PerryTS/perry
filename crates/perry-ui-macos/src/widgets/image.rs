@@ -1,3 +1,5 @@
+pub(super) mod fetch;
+
 use crate::srgb;
 use objc2::msg_send;
 use objc2::rc::Retained;
@@ -42,43 +44,7 @@ pub fn create_file(path_ptr: *const u8) -> i64 {
     let path = unsafe { str_from_header(path_ptr) };
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
 
-    // Resolve relative paths against the .app bundle.
-    // Try multiple locations: bundle resource dir (Contents/Resources/),
-    // executable dir (Contents/MacOS/ or flat bundle), and cwd.
-    let resolved = if !path.starts_with('/') {
-        let mut found = None;
-        // 1. Try NSBundle.mainBundle.resourcePath (Contents/Resources/)
-        if found.is_none() {
-            let bundle_class = objc2::runtime::AnyClass::get(c"NSBundle").unwrap();
-            let bundle: *mut objc2::runtime::AnyObject =
-                unsafe { msg_send![bundle_class, mainBundle] };
-            if !bundle.is_null() {
-                let res_path: Option<Retained<NSString>> =
-                    unsafe { msg_send![bundle, resourcePath] };
-                if let Some(rp) = res_path {
-                    let rp_str = rp.to_string();
-                    let candidate = std::path::PathBuf::from(&rp_str).join(&path);
-                    if candidate.exists() {
-                        found = Some(candidate.to_string_lossy().to_string());
-                    }
-                }
-            }
-        }
-        // 2. Try executable's directory (flat .app bundles or dev mode)
-        if found.is_none() {
-            if let Ok(exe) = std::env::current_exe() {
-                if let Some(exe_dir) = exe.parent() {
-                    let candidate = exe_dir.join(&path);
-                    if candidate.exists() {
-                        found = Some(candidate.to_string_lossy().to_string());
-                    }
-                }
-            }
-        }
-        found.unwrap_or_else(|| path.to_string())
-    } else {
-        path.to_string()
-    };
+    let resolved = perry_ui_apple::assets::resolve(&path);
 
     unsafe {
         // Read file bytes with Rust, then create NSImage from NSData
@@ -153,107 +119,17 @@ pub fn create_url(url_ptr: *const u8, alt_ptr: *const u8) -> i64 {
     }
 }
 
-/// Background-fetch + main-thread-apply for a remote URL. Uses Rust
-/// std::thread for the off-main-thread hop and `dispatch_async_f` to
-/// the main queue for the apply.
+/// Fetch on the shared worker pool, decode there, and set the image on the
+/// main thread. The handle is looked up at completion, so a widget released
+/// meanwhile is skipped.
 fn load_remote(handle: i64, url: String) {
-    unsafe extern "C" {
-        static _dispatch_main_q: std::ffi::c_void;
-        fn dispatch_async_f(
-            queue: *const std::ffi::c_void,
-            context: *mut std::ffi::c_void,
-            work: unsafe extern "C" fn(*mut std::ffi::c_void),
-        );
-    }
-
-    std::thread::spawn(move || {
-        let bytes_opt: Option<Vec<u8>> = unsafe {
-            let url_cls = match objc2::runtime::AnyClass::get(c"NSURL") {
-                Some(c) => c,
-                None => return,
-            };
-            let ns: Retained<NSString> = NSString::from_str(&url);
-            let nsurl: *mut objc2::runtime::AnyObject = msg_send![url_cls, URLWithString: &*ns];
-            if nsurl.is_null() {
-                return;
-            }
-            let data_cls = match objc2::runtime::AnyClass::get(c"NSData") {
-                Some(c) => c,
-                None => return,
-            };
-            let data: *mut objc2::runtime::AnyObject =
-                msg_send![data_cls, dataWithContentsOfURL: nsurl];
-            if data.is_null() {
-                return;
-            }
-            let len: usize = msg_send![data, length];
-            if len == 0 {
-                return;
-            }
-            let raw: *const u8 = msg_send![data, bytes];
-            if raw.is_null() {
-                return;
-            }
-            Some(std::slice::from_raw_parts(raw, len).to_vec())
+    fetch::load(url, move |img| unsafe {
+        let Some(view) = super::get_widget(handle) else {
+            return;
         };
-
-        let bytes = match bytes_opt {
-            Some(b) => b,
-            None => return,
-        };
-
-        struct Apply {
-            handle: i64,
-            bytes: Vec<u8>,
-        }
-        let apply = Box::into_raw(Box::new(Apply { handle, bytes }));
-
-        unsafe extern "C" fn finish(ctx: *mut std::ffi::c_void) {
-            let _ = std::panic::catch_unwind(|| {
-                let p = unsafe { Box::from_raw(ctx as *mut Apply) };
-                unsafe {
-                    let view = match super::get_widget(p.handle) {
-                        Some(v) => v,
-                        None => return,
-                    };
-                    // #3073: `setImage:` below is NSImageView-only. If the
-                    // handle no longer resolves to an image view, skip the
-                    // apply rather than risk a method-not-found abort.
-                    if !is_image_view(&view) {
-                        return;
-                    }
-                    let ns_data_cls = match objc2::runtime::AnyClass::get(c"NSData") {
-                        Some(c) => c,
-                        None => return,
-                    };
-                    let ns_data: *mut objc2::runtime::AnyObject = msg_send![
-                        ns_data_cls,
-                        dataWithBytes: p.bytes.as_ptr() as *const std::ffi::c_void,
-                        length: p.bytes.len()
-                    ];
-                    if ns_data.is_null() {
-                        return;
-                    }
-                    let image_cls = match objc2::runtime::AnyClass::get(c"NSImage") {
-                        Some(c) => c,
-                        None => return,
-                    };
-                    let img: *mut objc2::runtime::AnyObject = msg_send![image_cls, alloc];
-                    let img: *mut objc2::runtime::AnyObject = msg_send![img, initWithData: ns_data];
-                    if img.is_null() {
-                        return;
-                    }
-                    let _: () = msg_send![&*view, setImage: img];
-                }
-            });
-        }
-
-        unsafe {
-            dispatch_async_f(
-                &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                apply as *mut std::ffi::c_void,
-                finish,
-            );
+        // #3073: `setImage:` is NSImageView-only.
+        if is_image_view(&view) {
+            let _: () = msg_send![&*view, setImage: img];
         }
     });
 }

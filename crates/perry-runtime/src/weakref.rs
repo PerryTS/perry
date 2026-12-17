@@ -3,8 +3,7 @@
 //! Weak target slots are skipped by the GC's strong-edge scanners. A pre-sweep
 //! weak pass clears collected WeakRef targets and records pending
 //! FinalizationRegistry cleanup jobs after EVERY collection cycle (automatic
-//! or explicit `gc()` — 2026-07-09 GC audit: delivery used to be gated on the
-//! manual trigger, so ordinary servers never ran any cleanup callback). A job
+//! or explicit `gc()`, so delivery does not wait on the manual trigger). A job
 //! belongs to a registry, not to a cell (spec
 //! HostEnqueueFinalizationRegistryCleanupJob): the pending list names each
 //! registry with recorded cells once, roots it
@@ -56,8 +55,7 @@ const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 const FINREG_RECORD_SHAPE_ID: u32 = 0x7FFF_FE14;
 /// Instance ids of `WeakRef` / `FinalizationRegistry`. They double as the ids
 /// `x instanceof WeakRef` compiles to (perry-codegen/src/expr/instance_misc1.rs),
-/// so they must not equal another type's probe id: they used to be 0x29/0x2A,
-/// which are `Request`/`Headers`, and `new WeakRef({}) instanceof Request` held.
+/// so they must not equal another type's probe id (`Request` is 0xFFFF_0029, `Headers` 0xFFFF_002A).
 pub const CLASS_ID_WEAKREF: u32 = 0xFFFF_0064;
 pub const CLASS_ID_FINALIZATION_REGISTRY: u32 = 0xFFFF_0065;
 pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_002B;
@@ -521,17 +519,15 @@ unsafe fn is_weak_branded_target_trace_slot(
     slot: *mut u64,
 ) -> bool {
     // #8113: ONE bound lookup. This runs per traced slot, and the bound is a
-    // shape-table probe now rather than a header word, so the three separate
-    // reads the arms below used to make were three probes.
+    // shape-table probe rather than a header word, so each arm below reuses this one lookup.
     let live_slots = crate::object::object_live_slot_count(obj);
     match class_id {
         // Field 0 is the WeakRef referent.
         CLASS_ID_WEAKREF => live_slots > 0 && slot == object_field_slot(obj, 0),
         // A finalization record's target (field 0) AND its unregister token
         // (field 1) are both weak. The spec's [[UnregisterToken]] is an
-        // ephemeron-style weak slot; tracing it strongly made the canonical
-        // `registry.register(obj, held, obj)` pin the target immortal
-        // (2026-07-09 GC audit).
+        // ephemeron-style weak slot; tracing it strongly would make the canonical
+        // `registry.register(obj, held, obj)` pin the target immortal.
         CLASS_ID_FINALIZATION_RECORD => {
             (live_slots > 0 && slot == object_field_slot(obj, 0))
                 || (live_slots > 1 && slot == object_field_slot(obj, 1))
@@ -616,6 +612,13 @@ pub extern "C" fn js_weakref_deref(weakref: f64) -> f64 {
         // read the store barrier cannot see. Shade it before handing it over.
         read_barrier::weak_read_barrier_f64(val.bits())
     }
+}
+
+/// Whether the collector cleared `weakref`, without keeping its target alive.
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+pub(crate) fn weakref_is_cleared(weakref: f64) -> bool {
+    let ptr = js_nanbox_get_pointer(weakref) as *mut ObjectHeader;
+    js_object_get_field(ptr, WEAKREF_TARGET_FIELD as u32).is_undefined()
 }
 
 /// Allocate a `FinalizationRegistry` wrapper. The first field stores the cleanup
@@ -930,7 +933,7 @@ trait WeakLiveness {
 }
 
 /// Full / fallback-cycle liveness: the existing `ValidPointerSet`-based
-/// predicates, behavior-identical to pre-#6182 code.
+/// predicates (#6182).
 struct FullCycleLiveness<'a> {
     valid_ptrs: &'a crate::gc::ValidPointerSet,
     minor_only: bool,
@@ -986,9 +989,8 @@ impl WeakLiveness for CopiedMinorLiveness<'_> {
 ///
 /// * A classifier miss (`None`) means "not a collectible heap object" — a
 ///   handle-band id (Proxy / node:http / fetch / Web-Stream) or any non-heap
-///   pointer — so KEEP it. The old `ValidPointerSet` predicate treated "not in
-///   valid_ptrs" as dead, which FALSE-tombstoned live handle-band weak keys
-///   ≥0x1000 on the first GC (2026-07-09 audit §8); this path fixes it.
+///   pointer — so KEEP it: treating "not in valid_ptrs" as dead would FALSE-tombstone live
+///   handle-band weak keys ≥0x1000 on the first GC.
 /// * A copied minor IS a MINOR, so it does NOT mark the old generation (old
 ///   objects are black leaves, not re-traced). An old-gen / longlived / malloc
 ///   target is therefore live-but-unmarked here — its mark bit proves nothing —

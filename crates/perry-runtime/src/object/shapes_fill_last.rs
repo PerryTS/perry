@@ -103,6 +103,32 @@ pub(crate) unsafe fn fill_last(
     Ok(())
 }
 
+/// Is `to` reached from `from` by fill-last steps (`from`'s edges, then the
+/// edges of each shape they name)? Only orders a program used have edges, so
+/// the walk visits the shapes its objects stepped through.
+pub(crate) fn fill_last_reaches(from: LayoutWord, to: LayoutWord) -> bool {
+    let mut seen = vec![from];
+    let mut next = 0;
+    while let Some(&word) = seen.get(next) {
+        next += 1;
+        let Some(record) = ShapeSlab::agent_record_for_word_present(word) else {
+            continue;
+        };
+        // SAFETY: a present slab record; records never move.
+        let count = unsafe { (*record).logical_key_count };
+        for p in 0..count {
+            let step = unsafe { (*record).fill_last_target(p) };
+            if step == to {
+                return true;
+            }
+            if step != LayoutWord(0) && !seen.contains(&step) {
+                seen.push(step);
+            }
+        }
+    }
+    false
+}
+
 /// The receiver's shape when the step admits it (module docs), else `None`.
 #[inline]
 unsafe fn admitted(

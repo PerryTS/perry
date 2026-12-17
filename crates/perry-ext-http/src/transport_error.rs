@@ -7,8 +7,7 @@
 //!
 //! The turnloop transport reports the code, syscall and errno itself; this
 //! module only shapes the message the way Node words it and supplies libuv's
-//! errno when the runtime had none. (It used to reverse-engineer all of that
-//! from a `reqwest::Error`'s `source()` chain.)
+//! errno when the runtime had none.
 
 /// `(message, code, syscall, errno)` describing a Node-shaped transport error.
 pub(crate) type Classified = (String, String, String, i64);
@@ -16,10 +15,8 @@ pub(crate) type Classified = (String, String, String, i64);
 /// Platform errno (libuv-negative) for a code, used only when the transport
 /// reported none.
 ///
-/// Three platforms, not two. This table used to be a macOS-vs-else pair, which
-/// silently handed Windows the LINUX numbers (`ECONNABORTED` as -103 rather
-/// than -4079) — libuv on Windows uses its own `-4xxx` space, unrelated to the
-/// host errno, so no value here was right. Windows values read from the pinned
+/// libuv on Windows uses its own `-4xxx` space, unrelated to the host errno,
+/// so Windows needs its own column. Its values are read from the pinned
 /// oracle: `node -e "require('util').getSystemErrorMap()"` on 26.5.1.
 fn fallback_errno(code: &str) -> i64 {
     #[cfg(windows)]

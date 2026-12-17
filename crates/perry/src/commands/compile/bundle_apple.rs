@@ -1,12 +1,8 @@
 //! Per-target Apple `.app` bundle writers — watchOS, tvOS, visionOS.
 //!
-//! Extracted from `compile.rs` for issue #1105 PR 3 (directory
-//! split). The orchestrator's bundle dispatch reduces to a one-line
-//! call per branch; per-platform Info.plist + asset-copy + i18n
-//! logic lives here.
-//!
-//! iOS and macOS bundle writers remain in `compile.rs` for now —
-//! their bodies are still inlined and need their own extraction PR.
+//! The orchestrator's bundle dispatch is a one-line call per branch; per-platform
+//! Info.plist + asset-copy + i18n logic lives here. The iOS and macOS bundle writers
+//! live in `bundle_ios.rs` and `bundle_macos.rs`.
 
 use crate::OutputFormat;
 use anyhow::Result;
@@ -431,15 +427,14 @@ pub(super) fn bundle_for_tvos(
         .or_else(|| lookup_bundle_id_from_toml(input, "app"))
         .unwrap_or_else(|| crate::commands::sanitize::default_perry_bundle_id(exe_stem));
 
-    // #4849: read version/build_number from perry.toml (was hardcoded "1.0",
-    // so every TestFlight re-upload was rejected with "bundle version must be
-    // higher than the previously uploaded version: '1.0'").
+    // #4849: read version/build_number from perry.toml; a fixed "1.0" makes TestFlight
+    // reject every re-upload ("bundle version must be higher than the previously
+    // uploaded version").
     let (app_version, app_build_number) = read_apple_app_version(input);
 
-    // #4849: tvOS previously emitted no DT* keys at all, so App Store Connect
-    // rejected it ("must be built with the latest public GM SDK"). Emit the
-    // shared DT* block (SDK version from the sysroot, build strings from
-    // PERRY_DT_* env / GM fallback) and the CFBundleSupportedPlatforms /
+    // #4849: App Store Connect rejects a tvOS bundle without DT* keys ("must be built
+    // with the latest public GM SDK"). Emit the shared DT* block (SDK version from the sysroot,
+    // build strings from PERRY_DT_* env / GM fallback) and the CFBundleSupportedPlatforms /
     // package-type keys the iOS bundler already carries.
     let is_sim = matches!(target, Some("tvos-simulator"));
     let plist_supported_platform = if is_sim {

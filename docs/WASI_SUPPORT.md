@@ -15,13 +15,12 @@ and then failed because `wasi:cli/exit@0.2.12`'s `exit-with-code` was missing.
 
 | WASI version | `--target` | Also accepted | Output | Run with Wasmtime |
 | --- | --- | --- | --- | --- |
-| 0.1 (Preview 1) | `wasip1` | `wasm32-wasip1` | Core module | `wasmtime run -W exceptions=y app.wasm` |
-| 0.2 (Preview 2) | `wasi` | `wasip2`, `wasm32-wasip2` | Command component | `wasmtime run -W exceptions=y app.wasm` |
+| 0.1 (Preview 1) | `wasi --wasi-preview 1` | `wasm32-wasip1`; `wasip1` is deprecated and warns | Core module | `wasmtime run -W exceptions=y app.wasm` |
+| 0.2 (Preview 2) | `wasi` (`--wasi-preview 2`, the default) | `wasip2`, `wasm32-wasip2` | Command component | `wasmtime run -W exceptions=y app.wasm` |
 | 0.3 (Preview 3) | none yet | `wasip3` and `wasm32-wasip3` fail with an error | | |
 
-`wasm32-wasip1` and `wasm32-wasip2` are the triples wasi-sdk and Rust use. The
-short `wasi` name predates the preview 1 output and stays the canonical name of
-the WASI 0.2 target; every spelling in a row builds the same output. Wasmtime
+`wasm32-wasip1` and `wasm32-wasip2` are the triples wasi-sdk and Rust use. `--wasi-preview` picks the preview for `--target wasi`; a name or triple that
+contradicts it is an error, and every spelling in a row builds the same output. Wasmtime
 48 enables exception handling by default, so `-W exceptions=y` only matters for
 older hosts and is harmless on newer ones.
 
@@ -33,7 +32,7 @@ WASI versions here mean 0.1 (Preview 1), 0.2 (Preview 2), and 0.3
 | Path | Current contract | Main gap |
 | --- | --- | --- |
 | Browser `wasm` / `web` output | Core Wasm with Perry's JavaScript bridge | Not standalone WASI; raw Wasm output omits generated async JavaScript |
-| WASI 0.1 output | `--target wasip1` core modules with bundled stdlib/Node APIs; see [P1 output](WASI_P1_OUTPUT.md) | Networking needs explicit host extensions; wider API/platform qualification |
+| WASI 0.1 output | `--target wasi --wasi-preview 1` core modules with bundled stdlib/Node APIs; see [P1 output](WASI_P1_OUTPUT.md) | Networking needs explicit host extensions; wider API/platform qualification |
 | WASI 0.1 hosting in native Perry | Operational `node:wasi` over wasmi and wasi-common; all 46 P1 imports dispatch to the provider; Linux x86_64 and macOS ARM64 qualified | Windows qualification, socket grants, scheduling and execution quotas; see [P1 limits](WASI_P1_HOSTING.md#limits) |
 | WASI 0.2 output | Command components on Linux/macOS/Windows; synchronous libraries, resources, deferred cleanup and HTTP guests qualified on Linux | Wider library/HTTP platform qualification and final combined packages |
 | WASI 0.2 component hosting | Optional native `perry/component` host with typed WIT values, resources, commands, Turnloop providers and HTTP client/server; current Turnloop integration qualified on Linux | Blocking P2 I/O cancellation, current provider qualification on macOS/Windows, released dependencies and final packages |
@@ -54,7 +53,7 @@ also does not provide arbitrary typed plugin exports. See
 [the WASI roadmap](WASI_ROADMAP.md) for the proposed hosting and reusable
 component contracts, their priorities, and acceptance criteria.
 
-`--target wasip1` is a sibling output for hosts that take core
+`--target wasi --wasi-preview 1` is a sibling output for hosts that take core
 modules; its profile and host contracts are in
 [WASI_P1_OUTPUT.md](WASI_P1_OUTPUT.md). Everything on this page describes
 `--target wasi`.
@@ -107,32 +106,33 @@ Wasmtime 48.0.0 with exceptions enabled is the tested execution host.
 
 The release pipeline builds a separate `perry-cross-wasm32-wasip2.tar.gz`
 runtime bundle from the same pinned source revision as its compilers, and
-a `perry-cross-wasm32-wasip1.tar.gz` bundle beside it for `--target wasip1`.
+a `perry-cross-wasm32-wasip1.tar.gz` bundle beside it for `--target wasi --wasi-preview 1`.
 Each manifest records the Perry version, source commit, target triple, archive
 size and SHA256. Neither contains native stdlib or UI archives.
 
-Release packaging enables WASI on three source-qualified host profiles:
-Linux x86_64 GNU, macOS ARM64 and Windows x64. Their compiler builds enable
-`perry/target-wasi`, including later
-extension-library builds that can relink the compiler. Their release archives
-place the WASI runtimes under `wasm32-wasip2/release/` and
-`wasm32-wasip1/release/` beside the executable, where the compiler discovers
-them automatically. Other release host profiles
-are not enabled by this packaging change. Ordinary Cargo builds still require
-the explicit `target-wasi` feature.
+Release packaging enables WASI on every release host: macOS ARM64 and x64,
+Linux x86_64 and ARM64 on GNU and musl, and Windows x64 and ARM64. Their
+compiler builds enable `perry/target-wasi`, including later extension-library
+builds that can relink the compiler, and their release archives place the WASI
+runtimes under `wasm32-wasip2/release/` and `wasm32-wasip1/release/` beside the
+executable, where the compiler discovers them automatically. On every host
+except Windows the compiler also carries lld's wasm linker, so a
+`--target wasi --wasi-preview 1` link needs no `wasm-ld` on the machine; Windows links with
+the `wasm-ld` of a WASI SDK. Ordinary Cargo builds still require the explicit
+`target-wasi` feature.
 
 Before packaging those host archives, the workflow copies the release compiler
 outside the source checkout, verifies that a missing runtime is rejected,
 installs the source-matched bundle, and runs all smoke, acceptance and
 pinned-Node comparison suites. The same check runs for the wasip1 bundle with
-`--target wasip1`, and also verifies that every module it builds imports only
+`--target wasi --wasi-preview 1`, and also verifies that every module it builds imports only
 `wasi_snapshot_preview1`. This checks the archive installation and runtime
 discovery path in addition to source-tree compilation. Republishing a tag
 that predates this release profile does not retroactively claim WASI support.
 
 WASI SDK 34 remains a host prerequisite for `--target wasi`: install its
 archive for your host and set `WASI_SDK_PATH` to its extracted directory.
-`--target wasip1` needs no wasi-sdk: the Linux x86_64 and macOS ARM64 release
+`--target wasi --wasi-preview 1` needs no wasi-sdk: the Linux x86_64 and macOS ARM64 release
 compilers carry lld, and the Windows one needs a `wasm-ld` (wasi-sdk's or
 LLVM's lld on `PATH`); its runtime bundle carries wasi-libc
 ([WASI_P1_OUTPUT.md](WASI_P1_OUTPUT.md)). Node-API addons still need wasi-sdk.
@@ -151,7 +151,7 @@ PERRY_RUNTIME_DIR="$HOME/.perry/wasi-runtime" perry compile app.ts --target wasi
 ```
 
 The wasip1 bundle is extracted the same way, into its own directory, and used
-with `--target wasip1`.
+with `--target wasi --wasi-preview 1`.
 
 The [staging run](https://github.com/PerryTS/perry/actions/runs/39607165661)
 qualified source `9ed1d5a0164fa711cc404571b3fd8355e23a9c89` on Linux x86_64 GNU,
@@ -201,7 +201,7 @@ skips relocation compression and wasm-opt, which change debug offsets.
   runtime archive of both WASI targets, as one Rust staticlib under one
   allocator (`perry-runtime-static`'s `wasi-node-modules`): web streams,
   webcrypto, `node:crypto` and the http modules link under `--target wasi` as
-  under `--target wasip1`. The linker keeps only what the program reaches.
+  under `--target wasi --wasi-preview 1`. The linker keeps only what the program reaches.
 - `navigator.userAgent` is `"Node.js/24"` and `process.version` is `v24.22.1`
   on every target, WASI included. These are compatibility values for code
   that feature-detects Node; no Node.js is embedded or required.

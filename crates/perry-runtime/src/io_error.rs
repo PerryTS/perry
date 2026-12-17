@@ -72,22 +72,20 @@ pub(crate) fn io_error_errno(err: &std::io::Error) -> i32 {
 /// Attach Node's fs diagnostic fields to `err_ptr` as **own properties of the
 /// error object**.
 ///
-/// These used to be registered in six side tables keyed by the MESSAGE
-/// STRING's address (`register_error_code_pub` and friends), which produced two
-/// defects:
+/// They are not entries in a side table keyed by the message string:
 ///
-/// * **Wrong error.** Any `new Error(m)` built from the same message text
-///   inherited the unrelated fs error's fields — `new Error(e.message).code`
-///   returned `ENOENT` where node returns `undefined`, along with `.syscall`,
-///   `.errno` and `.path`. Metadata belonged to the string, not the throw.
-/// * **Invisible to reflection.** In node these are ordinary own properties:
-///   `Object.keys(e)` is `code,errno,path,syscall`, and `JSON.stringify(e)` and
-///   `{...e}` carry them. Served from a side table behind property *getters*
-///   they were absent from all of it — perry returned `{}` for both, so any
-///   code that logs or serialises an fs error silently lost every field.
+/// * **Right error.** `new Error(e.message)` must not inherit the fs error's `.code`,
+///   `.syscall`, `.errno` and `.path`; node gives `undefined`.
+/// * **Visible to reflection.** In node `Object.keys(e)` is `code,errno,path,syscall`, and
+///   `JSON.stringify(e)` and `{...e}` carry them; a getter backed by a side table is
+///   absent from all of it.
 ///
-/// Keying on the error object fixes both at once, and each field then reaches
-/// reflection through the same path a user assignment does.
+/// They are ordinary own data properties, the same ones a user assignment adds,
+/// but the error's property object is born with all of them at once. An error
+/// that has own properties already keeps them and takes these one at a time.
+///
+/// # Safety
+/// `err_ptr` is a live error.
 pub(crate) unsafe fn attach_fs_error_props(
     err_ptr: *mut crate::error::ErrorHeader,
     code: &str,
@@ -96,24 +94,33 @@ pub(crate) unsafe fn attach_fs_error_props(
     path: Option<&str>,
     dest: Option<&str>,
 ) {
-    use crate::node_submodules::set_error_user_prop;
-    let owner = err_ptr as usize;
-    let put_str = |key: &str, s: &str| {
-        let boxed = js_string_from_bytes(s.as_ptr(), s.len() as u32);
-        set_error_user_prop(owner, key, crate::value::js_nanbox_string(boxed as i64));
+    let _birth = crate::gc::GcSuppressScope::new();
+    let string = |s: &str| {
+        crate::value::js_nanbox_string(js_string_from_bytes(s.as_ptr(), s.len() as u32) as i64)
     };
     // Insertion order is observable — `Object.keys`, `for…in`, `{...err}` and
-    // `JSON.stringify` all report it — so install these in the same order
-    // node's `uvException` does: errno, code, syscall, path, dest.
+    // `JSON.stringify` all report it — so the keys stand in the order node's
+    // `uvException` adds them: errno, code, syscall, path, dest.
     // `errno` is numeric in node (-2 for ENOENT), not a string.
-    set_error_user_prop(owner, "errno", errno as f64);
-    put_str("code", code);
-    put_str("syscall", syscall);
-    if let Some(p) = path {
-        put_str("path", p);
+    let mut entries = [
+        ("errno", errno as f64),
+        ("code", string(code)),
+        ("syscall", string(syscall)),
+        ("", 0.0),
+        ("", 0.0),
+    ];
+    let mut count = 3;
+    for (key, value) in [("path", path), ("dest", dest)] {
+        if let Some(value) = value {
+            entries[count] = (key, string(value));
+            count += 1;
+        }
     }
-    if let Some(d) = dest {
-        put_str("dest", d);
+    let entries = &entries[..count];
+    if !crate::object::cell_expando_birth(err_ptr as usize, entries) {
+        for &(key, value) in entries {
+            crate::node_submodules::set_error_user_prop(err_ptr as usize, key, value);
+        }
     }
 }
 

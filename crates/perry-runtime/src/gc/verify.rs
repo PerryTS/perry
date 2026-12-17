@@ -1111,7 +1111,8 @@ pub(super) fn verify_mutable_root_slots(verifier: EvacuationVerifier<'_>) {
 }
 
 pub(super) fn verify_mutable_registered_roots(verifier: EvacuationVerifier<'_>) {
-    let scanners: Vec<MutableRootScannerEntry> = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    let scanners: Vec<MutableRootScannerEntry> =
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
     for entry in scanners {
         let mut visitor = RuntimeRootVisitor::for_verify(verifier, entry.name);
         (entry.scanner)(&mut visitor);
@@ -1205,9 +1206,8 @@ pub(super) fn verify_heap_objects(verifier: EvacuationVerifier<'_>) -> Evacuatio
         }
         // Mirror rewrite_heap_objects: only unmarked NURSERY objects are
         // dead this cycle. Unmarked old/longlived/malloc objects survive a
-        // minor and must hold no stale forwarded references either — this
-        // gate previously hid exactly the #5029 dangling old→old slots from
-        // PERRY_GC_VERIFY_EVACUATION.
+        // minor and must hold no stale forwarded references either (#5029: dangling old→old
+        // slots that `PERRY_GC_VERIFY_EVACUATION` must see).
         if flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
             let user = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
             if crate::arena::pointer_in_nursery(user) {

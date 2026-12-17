@@ -2,8 +2,8 @@
 //! UNIQUE id, not a name lookup.
 //!
 //! `js_private_guard` brand-checks the receiver against a declaring class id.
-//! Codegen used to derive that id by resolving `Expr::PrivateGuard.class_name`
-//! through `class_ids` — a `name -> id` map built by
+//! Codegen must not derive that id by resolving `Expr::PrivateGuard.class_name`
+//! through `class_ids`, a `name -> id` map built by
 //! `hir.classes.map(|c| (c.name, c.id)).collect()`, i.e. last-writer-wins.
 //! Minified programs reuse class names, so two distinct classes with the same
 //! name collapse to one entry: a `this.#x` inside the class that LOSES the
@@ -14,7 +14,7 @@
 //!
 //! A faithful end-to-end repro needs the specific duplicate-name shape a
 //! minifier produces, so this asserts the codegen contract directly on the
-//! emitted IR: `Expr::PrivateGuard` now carries the declaring class's unique
+//! emitted IR: `Expr::PrivateGuard` carries the declaring class's unique
 //! id, and codegen passes THAT to `js_private_guard` rather than the collided
 //! `class_ids[name]`.
 

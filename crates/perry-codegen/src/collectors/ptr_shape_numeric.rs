@@ -288,7 +288,7 @@ pub(super) fn prove_numeric_fields(
 /// carries the same set. Claims stay honest through group integrity: any
 /// member failing rule 2 drops every member's fact, claim included. Returns
 /// no entry (never a partial one) whenever any obligation fails — the
-/// members then simply claim nothing, exactly the pre-#7770 stand-down.
+/// members then simply claim nothing.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prove_group_numeric_fields<'a>(
     classes: &HashMap<String, &'a Class>,
@@ -841,7 +841,7 @@ fn expr_numeric_by_construction_with_region(
             Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
                 (object, index)
             }
-            Expr::Uint8ArrayGet { array, index } => (array, index),
+            Expr::Uint8ArrayGet { array, index, .. } => (array, index),
             _ => return false,
         };
         let Expr::LocalGet(view_id) = object.as_ref() else {

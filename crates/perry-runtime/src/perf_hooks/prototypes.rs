@@ -246,11 +246,9 @@ fn perf_constructor_prototype(class_name: &str) -> f64 {
 /// Link runtime-created perf objects through their built-in class hierarchy.
 ///
 /// This is class-default wiring, not a user `Object.setPrototypeOf` override.
-/// Before #9251, the loud setter's divergence bit was also interpreted as a
-/// user-origin signal; method dispatch then treated the chain as user-replaced
-/// and re-dispatched an already bound prototype method through
-/// `js_native_call_method`,
-/// recursing until the process exhausts its stack (#9281).
+/// The loud setter's divergence bit is not a user-origin signal: reading it as one makes
+/// method dispatch treat the chain as user-replaced and recurse through
+/// `js_native_call_method` until the stack is exhausted (#9251, #9281).
 fn link_perf_class_default_prototype(obj: usize, proto_bits: u64) {
     crate::object::prototype_chain::object_link_class_default_prototype(obj, proto_bits);
 }

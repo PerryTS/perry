@@ -310,8 +310,8 @@ try { console.log(String(p)); } catch (e) { console.log(e instanceof TypeError, 
 
 // K12: a Proxy over a function: ToPrimitive reads Function.prototype's
 // `toString` through the forward and calls it with `this` = the Proxy.
-// That builtin is opaque to the solver: it receives the Proxy (an escape:
-// the old path), as it receives a plain function.
+// That builtin is opaque to the solver: it receives the Proxy (an escape), as it
+// receives a plain function.
 #[test]
 fn px5_k12_proxy_of_a_function() {
     let src = r#"const N = String(process.argv[2]);
@@ -477,9 +477,8 @@ fn px10_proxy_as_a_computed_store_key() {
     assert!(!held, "realm not held: {tops:?}");
 }
 
-// Rule PXCALL (was a KEEP of the old path, RED on PXCASE): a call of the
-// store-key Proxy, whose target (an object literal) is not callable: a
-// TypeError, no trap runs (10.5.14 step 7, 7.3.14 Call step 2).
+// Rule PXCALL: a call of the store-key Proxy, whose target (an object literal) is not callable:
+// a TypeError, no trap runs (10.5.14 step 7, 7.3.14 Call step 2).
 #[test]
 fn px10_called_proxy_key_runs_no_trap() {
     let src = KEY.replace("g[p] = 7;", "g[p] = 7;\ntry { p(); } catch (e) {}");
@@ -574,8 +573,8 @@ console.log(JSON.stringify([p, { q: p }]), N);
     assert!(!held, "realm not held: {tops:?}");
 }
 
-// Rule PXCALL (was a KEEP of the old path, RED on PXCASE): a call of the
-// style Proxy over an object literal throws a TypeError and runs no trap.
+// Rule PXCALL: a call of the style Proxy over an object literal throws a TypeError and runs no
+// trap.
 #[test]
 fn proxy11_called_proxy_runs_no_trap() {
     let src = JSONP.replace(
@@ -614,8 +613,8 @@ fn proxy12_field_truthy_of_a_proxy() {
     assert!(!held, "realm not held: {tops:?}");
 }
 
-// Rule PXCALL (was a KEEP of the old path, RED on PXCASE): the same program
-// with a call of the Proxy (an object-literal target): no trap runs.
+// Rule PXCALL: the same program with a call of the Proxy (an object-literal target): no trap
+// runs.
 #[test]
 fn proxy12_called_proxy_runs_no_trap() {
     let src = TRUTHY.replace(

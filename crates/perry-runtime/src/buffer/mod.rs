@@ -164,7 +164,7 @@ pub use u8_codec::{
 };
 
 // ---- Re-exports: indexed access / slice / Uint8Array.set ----
-pub(crate) use access::buffer_slice_copy;
+pub(crate) use access::{buffer_at, buffer_slice_copy, copy_byte_range};
 pub use access::{
     js_buffer_get, js_buffer_index_get_value, js_buffer_set, js_buffer_set_from,
     js_buffer_set_from_value, js_buffer_slice,
@@ -231,6 +231,7 @@ pub(crate) use iter::{dispatch_buffer_iterator_method_builtin, dispatch_buffer_i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use perry_base64::Engine as _;
 
     #[test]
     fn null_array_factories_keep_their_final_brand() {
@@ -269,7 +270,7 @@ mod tests {
         );
         assert!(is_registered_buffer(addr), "buffer brand");
 
-        // Exactly what the sweep's BufferSideTables finalize hook runs for a
+        // Exactly what the sweep's ByteStore finalize hook runs for a
         // dead cell.
         finalize_collected_dead_buffer(addr);
 
@@ -319,12 +320,9 @@ mod tests {
         }
     }
 
-    // #5226 successor (2026-07-09 audit): every buffer — including the
-    // formerly slab-allocated small tier — now carries a REAL GcHeader with
-    // `GC_TYPE_BUFFER`, so the runtime's `*(ptr - GC_HEADER_SIZE)` type
-    // probes read a genuine header (matching no other GC_TYPE) instead of
-    // the old zeroed off-heap sentinel. The classification property the
-    // sentinel protected must keep holding.
+    // #5226 successor (2026-07-09 audit): every buffer, small ones included, carries a REAL
+    // GcHeader with `GC_TYPE_BUFFER`, so the runtime's `*(ptr - GC_HEADER_SIZE)` type
+    // probes read a genuine header (matching no other GC_TYPE).
     #[test]
     fn small_buffer_reserves_zeroed_header_sentinel() {
         for cap in [0u32, 1, 3, 16, 255] {
@@ -568,9 +566,29 @@ mod tests {
     #[test]
     fn test_base64_encode_decode() {
         let original = b"Hello, World!";
-        let encoded = coding::encode_base64(original);
-        let decoded = decode_base64(&encoded);
+        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(original);
+        let decoded = decode_base64(encoded.as_bytes());
         assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn base64_strings_match_the_shared_codec_for_every_tail_length() {
+        use perry_base64::engine::general_purpose::{
+            STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD,
+        };
+        for len in 0..=10u8 {
+            let bytes: Vec<u8> = (0..len).map(|i| 251u8.wrapping_add(i * 3)).collect();
+            for (url, omit_padding, codec) in [
+                (false, false, STANDARD),
+                (false, true, STANDARD_NO_PAD),
+                (true, false, URL_SAFE),
+                (true, true, URL_SAFE_NO_PAD),
+            ] {
+                let encoded = coding::encode_base64_string(&bytes, url, omit_padding);
+                let text = crate::string::string_as_str(encoded);
+                assert_eq!(text, codec.encode(&bytes), "len {len} url {url}");
+            }
+        }
     }
 
     /// #1767: `Buffer.from(shortString)` must handle inline SSO strings.

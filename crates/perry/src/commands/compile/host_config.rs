@@ -111,6 +111,28 @@ fn should_report_wildcard_expansion(
     !auto_default || added > 0 || skipped_native > 0
 }
 
+/// Targets with no host to load a prebuilt Node-API sidecar. The WASI targets
+/// are absent: they link an addon's declared wasm archives statically.
+pub(super) fn native_addons_unsupported(target: &str) -> bool {
+    matches!(
+        target,
+        "web-legacy"
+            | "android"
+            | "android-arm64"
+            | "android-x64"
+            | "harmonyos"
+            | "harmonyos-simulator"
+            | "ios"
+            | "ios-simulator"
+            | "tvos"
+            | "tvos-simulator"
+            | "watchos"
+            | "watchos-simulator"
+            | "visionos"
+            | "visionos-simulator"
+    )
+}
+
 pub(super) fn apply_pkg_and_toml_config(
     args: &CompileArgs,
     project_root: &Path,
@@ -136,7 +158,7 @@ pub(super) fn apply_pkg_and_toml_config(
 
     // #2309: tree-shaking opt-in via env var (checked unconditionally, even
     // with no host package.json). `perry.experiments.treeShake: true` in the
-    // package.json is OR'd in below. Default off ⇒ byte-identical to pre-#2309.
+    // package.json is OR'd in below. Default off.
     if let Ok(v) = std::env::var("PERRY_TREE_SHAKE") {
         let v = v.trim().to_ascii_lowercase();
         if !matches!(v.as_str(), "" | "0" | "off" | "false" | "no") {
@@ -1410,25 +1432,7 @@ pub(super) fn apply_pkg_and_toml_config(
 
     if !ctx.native_addon_packages.is_empty() || !ctx.native_addon_paths.is_empty() {
         let target = args.target.as_deref().unwrap_or("native");
-        let unsupported = matches!(
-            target,
-            "web"
-                | "wasm"
-                | "android"
-                | "android-arm64"
-                | "android-x64"
-                | "harmonyos"
-                | "harmonyos-simulator"
-                | "ios"
-                | "ios-simulator"
-                | "tvos"
-                | "tvos-simulator"
-                | "watchos"
-                | "watchos-simulator"
-                | "visionos"
-                | "visionos-simulator"
-        );
-        if unsupported {
+        if native_addons_unsupported(target) {
             anyhow::bail!(
                 "`perry.nativeAddons` / `perry.nativeAddonPaths` are unavailable for target `{target}`; prebuilt Node-API sidecars are supported only on desktop/server targets"
             );

@@ -142,7 +142,7 @@ fn any_char_rewrite_preserves_match_behaviour() {
     );
 }
 
-/// Retain the marked HTML and ASCII word-boundary cases that formerly needed fallback translation.
+/// Marked HTML and ASCII word-boundary cases in lookarounds and backreferences.
 #[test]
 fn lookarounds_and_backreferences_use_javascript_word_boundaries() {
     // Lookahead + \b: std engine refuses (lookaround), fancy must accept.

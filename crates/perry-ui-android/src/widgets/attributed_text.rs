@@ -150,7 +150,7 @@ pub fn append(
         }
 
         if a > 0.0 {
-            let argb = rgba_to_argb(r, g, b, a);
+            let argb = super::argb([r, g, b, a]);
             if let Ok(c_span) = env.new_object(
                 jni::jni_str!("android/text/style/ForegroundColorSpan"),
                 jni::jni_sig!("(I)V"),
@@ -248,12 +248,6 @@ fn set_span(env: &mut Env, ssb: &JObject, span: &JObject, start: i32, end: i32, 
             JValue::Int(flags),
         ],
     );
-}
-
-fn rgba_to_argb(r: f64, g: f64, b: f64, a: f64) -> i32 {
-    let to_u8 = |v: f64| -> u32 { (v.clamp(0.0, 1.0) * 255.0).round() as u32 };
-    let argb = (to_u8(a) << 24) | (to_u8(r) << 16) | (to_u8(g) << 8) | to_u8(b);
-    argb as i32
 }
 
 /// Bump the refcount on a stored `GlobalRef` so callers get their own.

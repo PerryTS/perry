@@ -51,35 +51,83 @@ unsafe fn register_around_lazy_span(program: &crate::codegen_abi::PerryProgramTa
     }
 }
 
+#[cfg(any(test, debug_assertions))]
+crate::perry_thread_local! {
+    /// Rows the startup walk visited in this agent (debug and test builds
+    /// only): a complete band visits none.
+    pub(crate) static STARTUP_WALK_ROWS: std::cell::Cell<u32> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// R-STATIC-BAND S4.1 (R-BAND-COMPLETE), verify mode: the startup walk was
+/// skipped, so every row it would visit must be one it leaves unchanged: a
+/// row it skips, a function constructor (startup hands it no prototype), or
+/// one whose identity cell already names an installed record (a band
+/// descriptor row, a seed-published identity).
+#[cold]
+#[inline(never)]
+pub(crate) fn verify_skipped_walk() {
+    let mut rows = 0u32;
+    unsafe {
+        for (index, desc) in image_layouts().enumerate() {
+            if walk_skips_row(desc) {
+                continue;
+            }
+            if layout_id_of_index(index as u32).is_none() {
+                break;
+            }
+            rows += 1;
+            if !walk_leaves_row(desc) {
+                super::super::canonical_keys::broken_seed_image(&format!(
+                    "a complete band left section row {index} (word {:#x}) to the startup walk",
+                    (*desc).layout_id
+                ));
+            }
+        }
+    }
+    eprintln!("perry-static-band: walk skipped ({rows} rows already installed)");
+}
+
+/// The rows [`register_static_row`] passes over before drawing an id.
+#[inline(always)]
+unsafe fn walk_skips_row(desc: *const PerryLayoutDesc) -> bool {
+    (*desc).family == SENTINEL_FAMILY
+        || (*desc).keys.is_null() && (*desc).key_count != 0
+        || (*desc).layout_id == 0
+        // WRT step 2: a runtime layout or a module namespace draws its id
+        // and installs its shape at its first birth
+        // ([`layout_word_for_birth`], [`register_namespace_layout`]);
+        // startup installs the program's own layouts only. The id cell is
+        // process-wide, so every agent still sees one id per layout.
+        || (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_NAMESPACE
+        || is_runtime_layout_word((*desc).layout_id)
+}
+
+/// A row [`register_bound`] returns from unchanged at startup.
+pub(crate) unsafe fn walk_leaves_row(desc: *const PerryLayoutDesc) -> bool {
+    use std::sync::atomic::Ordering;
+    if (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR {
+        return true;
+    }
+    let id = (*desc).shape_id.load(Ordering::Acquire);
+    id != 0
+        && (binding_symbol_keys(&*desc) != 0
+            || super::super::shapes::shape_descriptor_by_id(ShapeId(id)).is_some())
+}
+
 /// One static row at startup; false stops the walk (no ids left).
 #[inline(always)]
 unsafe fn register_static_row(index: usize, desc: *mut PerryLayoutDesc) -> bool {
-    {
-        {
-            if (*desc).family == SENTINEL_FAMILY || (*desc).keys.is_null() && (*desc).key_count != 0
-            {
-                return true;
-            }
-            if (*desc).layout_id == 0 {
-                return true;
-            }
-            // WRT step 2: a runtime layout or a module namespace draws its id
-            // and installs its shape at its first birth
-            // ([`layout_word_for_birth`], [`register_namespace_layout`]);
-            // startup installs the program's own layouts only. The id cell is
-            // process-wide, so every agent still sees one id per layout.
-            if (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_NAMESPACE
-                || is_runtime_layout_word((*desc).layout_id)
-            {
-                return true;
-            }
-            let Some(id) = layout_id_of_index(index as u32) else {
-                return false;
-            };
-            let _ = register_one(desc, id);
-            true
-        }
+    #[cfg(any(test, debug_assertions))]
+    STARTUP_WALK_ROWS.with(|rows| rows.set(rows.get() + 1));
+    if walk_skips_row(desc) {
+        return true;
     }
+    let Some(id) = layout_id_of_index(index as u32) else {
+        return false;
+    };
+    let _ = register_one(desc, id);
+    true
 }
 
 /// Is `word` a runtime layout's (`runtime_layout!`: the ABI's native rows,
@@ -252,8 +300,8 @@ pub(super) unsafe fn register_bound(
     function_proto: Option<u64>,
     lazy: bool,
 ) -> u32 {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    let word = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut());
+    use std::sync::atomic::Ordering;
+    let word = &(*desc).shape_id;
     let function = (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR;
     if function && function_proto.is_none() {
         return 0;
@@ -495,7 +543,6 @@ pub(super) unsafe fn register_bound(
     } else {
         super::super::shapes::allocate_declared_layout_id(proto_id).0
     };
-    // End the descriptor borrow before the startup-only id publication.
     let id = if let Some(id) = existing {
         id
     } else {
@@ -533,11 +580,7 @@ unsafe fn install_desc_record(
         super::super::shapes::install_declared_layout(
             ShapeId(id),
             LayoutWord((*desc).layout_id),
-            if (*desc).class_id != 0 || literal_birth::contains(desc) {
-                descriptor_index(desc).map_or(0, |i| i + 1)
-            } else {
-                0
-            },
+            family_desc_index_plus_one(desc),
             list_keys,
             key_count,
             (*desc).slot_count,
@@ -552,6 +595,16 @@ unsafe fn install_desc_record(
     super::super::shapes::note_external_shape_carrier(
         super::super::shapes::shape_descriptor_for_word(LayoutWord((*desc).layout_id)),
     );
+}
+
+/// The family descriptor index (plus one) a descriptor's record carries: a
+/// class or literal-birth family's section index, else 0.
+unsafe fn family_desc_index_plus_one(desc: *const PerryLayoutDesc) -> u32 {
+    if (*desc).class_id != 0 || literal_birth::contains(desc) {
+        descriptor_index(desc).map_or(0, |i| i + 1)
+    } else {
+        0
+    }
 }
 
 /// The prototype identity of a startup descriptor whose id is its section
@@ -593,16 +646,34 @@ pub(crate) unsafe fn birth_band_desc_rows(
     let size = std::mem::size_of::<PerryLayoutDesc>();
     let verify = super::super::canonical_keys::seed_image_verifies();
     let mut born = 0;
-    for row in band.desc_rows() {
+    let mut copied_rows = 0;
+    // R-ROW-IMAGE: the rows' records the driver wrote whole; a vacant one
+    // (no present flag) is derived as before.
+    let images = band.desc_records();
+    for (i, row) in band.desc_rows().iter().enumerate() {
+        let image = images
+            .and_then(|images| images.get(i))
+            .filter(|image| image.flags_and_kind & 1 != 0);
         let addr = row.desc as usize;
         if addr < start || addr >= end || (addr - start) % size != 0 {
             continue;
         }
         let desc = row.desc as *mut PerryLayoutDesc;
-        if !birth_desc_row(desc, ((addr - start) / size) as u32, row.node) {
+        let Some(copied) = birth_desc_row(desc, ((addr - start) / size) as u32, row, image) else {
             continue;
-        }
+        };
         born += 1;
+        if verify && copied {
+            if let Some(what) = super::super::shapes::born_declared_row_differs(
+                LayoutWord((*desc).layout_id),
+                row.facts,
+            ) {
+                super::super::canonical_keys::broken_seed_image(&format!(
+                    "a band descriptor row's record differs from the computed one: {what}"
+                ));
+            }
+            copied_rows += 1;
+        }
         if verify {
             let d = &*desc;
             let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
@@ -623,17 +694,26 @@ pub(crate) unsafe fn birth_band_desc_rows(
     }
     if verify {
         eprintln!(
-            "perry-static-band: descriptor rows verified ({} rows, {born} installed from the band)",
+            "perry-static-band: descriptor rows verified ({} rows, {born} installed from the band, {copied_rows} records copied from their rows)",
             band.desc_row_count
         );
     }
     born
 }
 
-/// One band descriptor row (see [`birth_band_desc_rows`]); false leaves it
-/// to the walk, with nothing changed.
-unsafe fn birth_desc_row(desc: *mut PerryLayoutDesc, index: u32, node: u32) -> bool {
-    use std::sync::atomic::{AtomicU32, Ordering};
+/// One band descriptor row (see [`birth_band_desc_rows`]); `None` leaves it
+/// to the walk, with nothing changed. `Some(true)`: its record was copied
+/// from the row (R-STATIC-BAND S4.4, R-RECORD-IMAGE: the row carries its
+/// finished facts and the record is `Ordinary`, generation 0, no integrity);
+/// `Some(false)`: computed from its list.
+unsafe fn birth_desc_row(
+    desc: *mut PerryLayoutDesc,
+    index: u32,
+    row: &crate::codegen_abi::PerryBandDescRowV1,
+    image: Option<&perry_abi::shape_record::PerryShapeRecordV1>,
+) -> Option<bool> {
+    let node = row.node;
+    use std::sync::atomic::Ordering;
     let d = &*desc;
     if d.family == SENTINEL_FAMILY
         || d.keys.is_null()
@@ -643,21 +723,21 @@ unsafe fn birth_desc_row(desc: *mut PerryLayoutDesc, index: u32, node: u32) -> b
         || is_runtime_layout_word(d.layout_id)
         || d.image_keys.is_null()
     {
-        return false;
+        return None;
     }
     let Some(requested) = layout_id_of_index(index) else {
-        return false;
+        return None;
     };
-    let word = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut());
+    let word = &(*desc).shape_id;
     if requested >= super::super::shapes::STATIC_SHAPE_ID_END || word.load(Ordering::Acquire) != 0 {
-        return false;
+        return None;
     }
     let (Some(kind), Some(proto_id)) = (declared_kind(d.kind), requested_proto_id(d)) else {
-        return false;
+        return None;
     };
     let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
     if !super::super::image_keys::prepare(keys, d.image_keys) {
-        return false;
+        return None;
     }
     let key_count = d.key_count;
     let _no_gc = crate::gc::GcSuppressScope::new();
@@ -666,18 +746,38 @@ unsafe fn birth_desc_row(desc: *mut PerryLayoutDesc, index: u32, node: u32) -> b
         d.image_keys,
         key_count,
     ) else {
-        return false;
+        return None;
     };
     let list_keys = list_keys.view();
-    let summary = super::super::key_attrs::keys_summary(list_keys.arr(), key_count);
     if word
         .compare_exchange(0, requested, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
-        return false;
+        return None;
     }
+    // R-STATIC-BAND S4.4 (R-RECORD-IMAGE): the row's finished record, copied;
+    // a row it does not stand for is computed from its list as before.
+    if row.flags & crate::codegen_abi::DESC_ROW_RECORD != 0
+        && kind == super::super::shapes::ShapeObjectKind::Ordinary
+        && d.integrity == 0
+        && super::super::shapes::birth_declared_row(
+            ShapeId(requested),
+            LayoutWord(d.layout_id),
+            family_desc_index_plus_one(desc),
+            list_keys,
+            key_count,
+            d.slot_count,
+            proto_id,
+            d.rep,
+            row,
+            image,
+        )
+    {
+        return Some(true);
+    }
+    let summary = super::super::key_attrs::keys_summary(list_keys.arr(), key_count);
     install_desc_record(
         desc, requested, list_keys, key_count, kind, proto_id, summary, 0,
     );
-    true
+    Some(false)
 }

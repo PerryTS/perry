@@ -359,6 +359,122 @@ fn effects_at_body(
     ]))))
 }
 
+/// `realm_decl! { dispatch = { pool("node:m:w") | islot(name) | .. } }`
+/// directly above a `#[inline(never)]` fn: the runtime function that calls
+/// the members of that runtime-held state (R-HELD (ii)). The marker sits on
+/// the code that does the calling; `perry-gc-effects held` fails a realm
+/// body that reaches it without declaring a call of one of its keys. The
+/// fn must stay out of line: an inlined helper has no node in the call
+/// graph, and the check refuses a dispatch body it cannot find.
+fn dispatch_at_body(
+    block: &[Token<'_>],
+    ts: &[Token<'_>],
+    end: usize,
+    source: &str,
+    path: &str,
+    resolve: &mut impl FnMut(&str) -> Result<(String, String), String>,
+) -> Result<Value, String> {
+    let line = source[..ts[end].start]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count()
+        + 1;
+    let at = format!("{path}:{line}");
+    let keys = match block {
+        [open, inner @ .., close] if open.text == "{" && close.text == "}" => inner,
+        _ => return Err(format!("{at}: dispatch = {{ key | .. }} takes a block")),
+    };
+    let mut out = Vec::new();
+    for key in info::split(keys, "|") {
+        let text = match key {
+            [k, o, name, c] if k.text == "pool" && o.text == "(" && c.text == ")" => name
+                .string
+                .clone()
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("pool:{s}")),
+            [k, o, name, c]
+                if k.text == "islot"
+                    && o.text == "("
+                    && c.text == ")"
+                    && name.string.is_none()
+                    && rust_identifier(name.text) =>
+            {
+                Some(format!("islot:{}", name.text))
+            }
+            _ => None,
+        };
+        let text = text.ok_or_else(|| {
+            format!(
+                "{at}: dispatch key `{}` is not pool(\"name\") or islot(name)",
+                info::text(key)
+            )
+        })?;
+        if out.contains(&Value::String(text.clone())) {
+            return Err(format!("{at}: dispatch key {text} named twice"));
+        }
+        out.push(Value::String(text));
+    }
+    if out.is_empty() {
+        return Err(format!("{at}: dispatch names no key"));
+    }
+    let mut item = end + 1;
+    let mut inline_never = false;
+    let function = loop {
+        let t = ts
+            .get(item)
+            .ok_or_else(|| format!("{at}: dispatch realm_decl! has no fn item after it"))?;
+        match t.text {
+            "fn" => break ts.get(item + 1).ok_or("missing fn name")?.text,
+            "inline"
+                if ts.get(item + 1).is_some_and(|t| t.text == "(")
+                    && ts.get(item + 2).is_some_and(|t| t.text == "never") =>
+            {
+                inline_never = true;
+                item += 1;
+            }
+            ";" | "{" | "}" | "=" | "realm_decl" | "fn_info" => {
+                return Err(format!(
+                    "{at}: dispatch realm_decl! must sit directly above the fn that dispatches"
+                ))
+            }
+            _ => item += 1,
+        }
+    };
+    if !inline_never {
+        return Err(format!(
+            "{at}: dispatch fn `{function}` must be #[inline(never)] (the check finds it in the call graph)"
+        ));
+    }
+    let (_, symbol) = resolve(function)?;
+    Ok(Value::Object(BTreeMap::from([
+        ("dispatch".into(), Value::Array(out)),
+        ("dispatch_body".into(), Value::String(symbol)),
+        ("source".into(), Value::String(path.replace('\\', "/"))),
+        ("line".into(), Value::Number(line.to_string())),
+    ])))
+}
+
+/// Takes the dispatch markers out of the declaration list (they are no
+/// realm node) into the manifest's `dispatch` list.
+fn take_dispatch(all: &mut Vec<Value>) -> Vec<Value> {
+    let (marks, rest): (Vec<_>, Vec<_>) = std::mem::take(all)
+        .into_iter()
+        .partition(|d| d.get("dispatch").is_some());
+    *all = rest;
+    marks
+        .into_iter()
+        .map(|m| {
+            let Value::Object(mut m) = m else { unreachable!() };
+            Value::Object(BTreeMap::from([
+                ("keys".into(), m.remove("dispatch").unwrap()),
+                ("body".into(), m.remove("dispatch_body").unwrap()),
+                ("source".into(), m.remove("source").unwrap()),
+                ("line".into(), m.remove("line").unwrap()),
+            ]))
+        })
+        .collect()
+}
+
 /// Puts each effects-only block's effects on the `provider = bound_method`
 /// entry of its name: `effects` and `effects_body` (the body's symbol, the
 /// function the call-graph check runs on). Refused: no such member, a
@@ -610,6 +726,7 @@ fn declarations(
         &native::runtime_abi()?,
         &[],
     )?;
+    take_dispatch(&mut all);
     // One file: its own text holds the dispatch arms an effects-only block names.
     let file = [(
         PathBuf::from("native_module_dispatch").join(path),
@@ -680,6 +797,13 @@ fn declarations_with_receivers(
                 .is_some_and(|t| t.text == "native_nonconstructors")
             {
                 native::nonconstructors(&ts[open + 1..end])?;
+                skip_until = end + 1;
+                continue;
+            }
+            if ts.get(open + 1).is_some_and(|t| t.text == "dispatch")
+                && ts.get(open + 2).is_some_and(|t| t.text == "=")
+            {
+                out.push(dispatch_at_body(&ts[open + 3..end], &ts, end, source, path, &mut resolve)?);
                 skip_until = end + 1;
                 continue;
             }
@@ -1201,6 +1325,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
             export_sources.push((source, relative.to_string_lossy().into_owned(), package));
         }
     }
+    let dispatch = take_dispatch(&mut all);
     all.extend(layouts);
     let needed = crate::realm_exports::InfoExports::needed(&all);
     for (source, path, package) in export_sources {
@@ -1251,6 +1376,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
             "throw_declarations".into(),
             Value::Array(throw_declarations),
         ),
+        ("dispatch".into(), Value::Array(dispatch)),
     ])))
 }
 

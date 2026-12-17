@@ -605,11 +605,9 @@ pub(super) fn compile_closure(
 
     // #10906: a non-arrow closure with its OWN `this` binding (a function
     // expression, or an object-literal method — the closed-shape literal path
-    // lowers every method to exactly this) used to call
-    // a thread-local receiver-cell read at EVERY `this` in its body. Bind the
-    // receiver once instead, at entry, into a rooted `this` slot that every
-    // `Expr::This` loads — what OrdinaryCallBindThis does, and what a class
-    // method gets from `%this_arg`. The sloppy conversion (nullish ->
+    // lowers every method to exactly this) binds the receiver once, at entry, into a rooted
+    // `this` slot that every `Expr::This` loads — what OrdinaryCallBindThis does, and what a
+    // class method gets from `%this_arg`. The sloppy conversion (nullish ->
     // globalThis, primitive -> wrapper) then also runs once, so `this === this`
     // holds for a primitive receiver instead of boxing a fresh wrapper per read.
     //
@@ -1083,8 +1081,7 @@ pub(super) fn compile_closure(
         && !cross_module.local_generator_funcs.contains(&func_id)
         && !cross_module.async_step_closures.contains(&func_id)
     {
-        // The PUBLIC body's variant of the cache above (#9016 follow-up). Each
-        // cached pointer is one load of the capture slot: every closure is
+        // The PUBLIC body's variant of the cache above. Each cached pointer is one load of the capture slot: every closure is
         // born with every cell slot filled (`crate::stmt::binding_cell`), so
         // the layout is the proof and nothing is validated at entry.
         // Admission is deliberately narrow:
@@ -1098,8 +1095,7 @@ pub(super) fn compile_closure(
         //
         // The cell CONTENTS are still loaded per use, so a write through any
         // other closure sharing the cell stays visible; only the pointer — and
-        // the per-read allocation/type probe, formerly 1.45% of the wolf-ecs
-        // entity cycle — is hoisted to entry.
+        // the per-read allocation/type probe — is hoisted to entry.
         let mut boxed_captures: Vec<_> = closure_captures
             .iter()
             .filter(|(id, _)| closure_boxed_vars.contains(id))
@@ -1386,8 +1382,11 @@ pub(super) fn compile_closure(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
+        ta_held: Default::default(),
+        ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
@@ -1418,6 +1417,7 @@ pub(super) fn compile_closure(
         spec_i32_params: std::collections::HashSet::new(),
         spec_bool_params: std::collections::HashSet::new(),
         sig_return: None,
+        sig_return_zero_tol: false,
         sig_record_return: None,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
@@ -1619,6 +1619,17 @@ pub(super) fn compile_closure(
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
     crate::expr::resume_locals::enter(&mut ctx, params, body)?;
+    // R-TA-HOLD: never in a state-machine closure (a generator wrapper's or
+    // an async step's body, a continuation, a resume frame): it is suspended
+    // and resumed in the middle of a loop, past the region's entry.
+    let resumable = is_async
+        || is_generator
+        || continuation
+        || private_resume_frame
+        || private_async_resume_frame
+        || ctx.local_generator_funcs.contains(&func_id)
+        || ctx.async_step_closures.contains(&func_id);
+    crate::expr::ta_hold::install(&mut ctx, params, body, resumable);
     if is_async {
         stmt::lower_async_rejecting_stmts(&mut ctx, body)
             .with_context(|| format!("lowering async closure body func_id={}", func_id))?;
@@ -1655,6 +1666,7 @@ pub(super) fn compile_closure(
         .flatten();
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
+    crate::expr::ta_hold::prove_regions(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
     let ic_end = ctx.ic_site_counter;

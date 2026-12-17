@@ -215,6 +215,7 @@ fn trace_state_value<T>(id: i64, f: impl FnOnce(&TraceState) -> T) -> T {
 }
 
 fn adjust_enabled_counts(categories: &[String], enable: bool) {
+    init_trace_events_runtime();
     TRACE_ENABLED_COUNTS.with(|counts| {
         let mut counts = counts.borrow_mut();
         for category in categories {
@@ -234,6 +235,7 @@ fn adjust_enabled_counts(categories: &[String], enable: bool) {
 }
 
 fn set_trace_enabled(id: i64, enabled: bool) {
+    init_trace_events_runtime();
     let changed_categories = TRACE_STATES.with(|states| {
         let mut states = states.borrow_mut();
         let Some(state) = states.get_mut(&id) else {
@@ -554,6 +556,28 @@ fn seed_legacy_categories(output: &mut TraceOutput) {
     }
 }
 
+/// Whether any command-line argument can be a trace-events flag. Every flag
+/// `trace_options_from_args` reacts to starts with this ASCII prefix, and lossy
+/// UTF-8 decoding keeps an ASCII prefix (and never makes one), so a command
+/// line without it parses to the default output. Reads the bytes without
+/// decoding them.
+fn args_may_request_trace_events() -> bool {
+    match crate::agent_state::argv() {
+        Some(args) => args.iter().any(|arg| arg_may_be_trace_flag(arg.as_bytes())),
+        // The generated `main`'s argv: `std::env::args_os` is empty on musl.
+        None => crate::process::host_args_os()
+            .iter()
+            .any(|arg| arg_may_be_trace_flag(arg.as_encoded_bytes())),
+    }
+}
+
+fn arg_may_be_trace_flag(arg: &[u8]) -> bool {
+    arg.starts_with(b"--trace-event")
+}
+
+/// Read the command-line trace flags into this thread's output state, once.
+/// Runs on first use: every reader of `TRACE_OUTPUT` / `TRACE_ENABLED_COUNTS`
+/// (the `trace_events` thunks and the exit-time flush) calls it first.
 pub(crate) fn init_trace_events_runtime() {
     TRACE_OUTPUT.with(
         #[inline(never)]
@@ -561,8 +585,12 @@ pub(crate) fn init_trace_events_runtime() {
             if slot.borrow().initialized {
                 return;
             }
-            // #9401: this runs from `js_gc_init`, so a raw `std::env::args()`
-            // aborted the process on a non-UTF-8 argument before any JS ran.
+            if !args_may_request_trace_events() {
+                slot.borrow_mut().initialized = true;
+                return;
+            }
+            // #9401: a raw `std::env::args()` aborted the process on a
+            // non-UTF-8 argument before any JS ran.
             let mut output = trace_options_from_args(crate::process::process_args_lossy());
             seed_legacy_categories(&mut output);
             output.initialized = true;
@@ -583,6 +611,7 @@ pub(crate) fn init_trace_events_runtime() {
 }
 
 pub(crate) fn flush_trace_events_output() {
+    init_trace_events_runtime();
     TRACE_OUTPUT.with(#[inline(never)] |slot| {
         let mut output = slot.borrow_mut();
         if output.wrote {
@@ -655,7 +684,45 @@ fn emit_enabled_trace_warning() {
 
 #[cfg(test)]
 mod tests {
-    use super::{seed_legacy_categories, trace_options_from_args};
+    use super::{arg_may_be_trace_flag, seed_legacy_categories, trace_options_from_args};
+
+    /// The lazy init skips the parse when no argument has the flag prefix:
+    /// such a command line must parse to the default output, and every
+    /// command line that enables anything must carry the prefix.
+    #[test]
+    fn command_line_without_the_prefix_parses_to_the_default() {
+        let lines: &[&[&str]] = &[
+            &["perry"],
+            &["perry", "--version"],
+            &["perry", "--trace-deprecation", "--trace-warnings", "x.ts"],
+            &[
+                "perry",
+                "--trace",
+                "-trace-events-enabled",
+                "trace-event-categories=a",
+            ],
+            &["perry", "--trace-events-enabled"],
+            &["perry", "--trace-event-categories", "a,b"],
+            &["perry", "--trace-event-categories=a"],
+            &["perry", "--trace-event-file-pattern", "x"],
+            &["perry", "--trace-event-file-pattern=x"],
+            &["perry", "--trace-eventsx"],
+        ];
+        for line in lines {
+            let mut output = trace_options_from_args(line.iter().map(|arg| (*arg).to_owned()));
+            seed_legacy_categories(&mut output);
+            let parsed_something = output.enabled
+                || output.legacy_enabled
+                || output.explicit_categories
+                || !output.categories.is_empty()
+                || output.file_pattern.is_some();
+            let has_prefix = line.iter().any(|arg| arg_may_be_trace_flag(arg.as_bytes()));
+            assert!(has_prefix || !parsed_something, "{line:?}");
+        }
+        // Lossy decoding keeps the ASCII prefix: a non-UTF-8 tail still matches.
+        assert!(arg_may_be_trace_flag(b"--trace-event-categories=\xff"));
+        assert!(!arg_may_be_trace_flag(b"\xff--trace-event-categories=a"));
+    }
 
     #[test]
     fn parses_trace_file_options() {

@@ -20,7 +20,7 @@ use crate::rooting::{self, EmittedValue, RootedGroup};
 /// inside it drives an evacuating minor, and the instance moves while the
 /// caller holds it only in an SSA register. A class with none of these has no
 /// window at all (`js_gc_init_typed_shape_layout` is the only thing emitted in
-/// between, and it does not allocate), so it keeps its pre-#7154 IR exactly.
+/// between, and it does not allocate), so it needs no protection.
 ///
 /// An unresolvable class name is `false` on purpose, not conservatively `true`:
 /// the instance root is pushed only on paths that resolved the class out of

@@ -79,12 +79,7 @@ pub(crate) unsafe fn jsvalue_to_owned_string(value: f64) -> Option<String> {
 /// string and a `Buffer` have *different* memory layouts
 /// (`StringHeader` is 20 bytes, `{ utf16_len, byte_len, capacity,
 /// refcount, flags }`; `BufferHeader` is 8 bytes, `{ length, capacity
-/// }`, data immediately after). The pre-#1131 code unconditionally
-/// reinterpreted the chunk pointer as a `*const BufferHeader`, so
-/// `socket.write("ping")` read the string's `utf16_len` as the buffer
-/// length and pulled "data" from `ptr + 8` — the middle of the
-/// `StringHeader` struct — emitting garbage instead of the UTF-8
-/// bytes.
+/// }`, data immediately after), so the layout must be known before reading.
 ///
 /// Probe the runtime's `BUFFER_REGISTRY` first (`js_buffer_is_buffer`)
 /// to pick the `BufferHeader` layout for real Buffers / Uint8Arrays;
@@ -161,15 +156,13 @@ pub(crate) unsafe fn jsvalue_to_socket_bytes(value: f64) -> Option<Vec<u8>> {
     }
 }
 
-/// Socket-only outbound conversion. Keep the legacy extractor unchanged for
-/// Bun, options and certificate consumers. Validate encoding even for binary
-/// chunks, but only strings pass through the canonical Buffer decoder.
-pub(crate) unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
+/// The Buffer encoding tag of a JS encoding argument; a falsy one is utf8 and
+/// an unknown one throws `ERR_UNKNOWN_ENCODING`.
+pub(crate) unsafe fn encoding_tag_or_throw(encoding: f64) -> i32 {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
-        let value = scope.root_nanbox(value);
         let encoding = scope.root_nanbox(encoding);
-        let tag = if js_is_truthy(encoding.get()) == 0 {
+        if js_is_truthy(encoding.get()) == 0 {
             0
         } else {
             if !JsValue::from_bits(encoding.get().to_bits()).is_any_string()
@@ -193,7 +186,19 @@ pub(crate) unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) 
                 );
             }
             js_encoding_tag_from_value(encoding.get())
-        };
+        }
+    }
+}
+
+/// Socket-only outbound conversion. Keep the legacy extractor unchanged for
+/// Bun, options and certificate consumers. Validate encoding even for binary
+/// chunks, but only strings pass through the canonical Buffer decoder.
+pub(crate) unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let value = scope.root_nanbox(value);
+        let encoding = scope.root_nanbox(encoding);
+        let tag = encoding_tag_or_throw(encoding.get());
         if !JsValue::from_bits(value.get().to_bits()).is_any_string() {
             return jsvalue_to_socket_bytes(value.get());
         }

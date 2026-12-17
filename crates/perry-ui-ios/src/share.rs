@@ -8,36 +8,12 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 
-unsafe extern "C" {
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
 /// Share a URL (`is_url`) or plain text.
 pub fn share(item: String, is_url: bool) {
     if item.is_empty() {
         return;
     }
-    let pkg = Box::new((item, is_url));
-    unsafe {
-        dispatch_async_f(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            Box::into_raw(pkg) as *mut std::ffi::c_void,
-            share_trampoline,
-        );
-    }
-}
-
-unsafe extern "C" fn share_trampoline(ctx: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let pkg = Box::from_raw(ctx as *mut (String, bool));
-        let (item, is_url) = *pkg;
-        present(&item, is_url);
-    });
+    perry_ui_apple::queue::later_on_main(move || unsafe { present(&item, is_url) });
 }
 
 unsafe fn present(item: &str, is_url: bool) {
@@ -47,10 +23,9 @@ unsafe fn present(item: &str, is_url: bool) {
     ) else {
         return;
     };
-    let vc = crate::widgets::alert::topmost_view_controller();
-    if vc.is_null() {
+    let Some(vc) = crate::widgets::window::topmost_view_controller() else {
         return;
-    }
+    };
     let ns = NSString::from_str(item);
     let mut obj: *mut AnyObject = std::ptr::null_mut();
     if is_url {
@@ -70,7 +45,7 @@ unsafe fn present(item: &str, is_url: bool) {
     }
     let popover: *mut AnyObject = msg_send![sheet, popoverPresentationController];
     if !popover.is_null() {
-        let view: *mut AnyObject = msg_send![vc, view];
+        let view: *mut AnyObject = msg_send![&*vc, view];
         if !view.is_null() {
             let b: CGRect = msg_send![view, bounds];
             let _: () = msg_send![popover, setSourceView: view];
@@ -88,6 +63,6 @@ unsafe fn present(item: &str, is_url: bool) {
             let _: () = msg_send![popover, setPermittedArrowDirections: 0usize];
         }
     }
-    let _: () = msg_send![vc, presentViewController: sheet, animated: true, completion: std::ptr::null_mut::<AnyObject>()];
+    let _: () = msg_send![&*vc, presentViewController: sheet, animated: true, completion: std::ptr::null_mut::<AnyObject>()];
     objc2::ffi::objc_release(sheet.cast());
 }

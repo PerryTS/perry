@@ -15,6 +15,7 @@ import android.location.LocationManager
 import android.media.ImageReader
 import android.net.Uri
 import android.view.PixelCopy
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -384,6 +385,39 @@ object PerryBridge {
         et.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
     }
 
+    // --- Accessibility (TalkBack) ---
+
+    @JvmStatic
+    fun setAccessibility(view: View, property: String, text: String) {
+        when (property) {
+            "label" -> {
+                // An unnamed image is out of the tree; a name puts it in.
+                if (view.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO) {
+                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+                view.contentDescription = text
+            }
+            "role" -> PerryAccessibility.of(view).className = PerryAccessibility.classOf(text) ?: return
+            // The view's own property also tells TalkBack that the value changed.
+            "value" -> if (Build.VERSION.SDK_INT >= 30) view.stateDescription = text
+                else PerryAccessibility.of(view).value = text
+            "hint" -> PerryAccessibility.of(view).hint = text
+            "identifier" -> PerryAccessibility.of(view).identifier = text
+            // With its descendants, and from TalkBack only. AUTO would leave a text out of
+            // the tree: a TextView is created as YES.
+            "hidden" -> view.importantForAccessibility = when {
+                text == "1" -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                view is ViewGroup -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+        }
+    }
+
+    @JvmStatic
+    fun accessibilityAnnounce(text: String) {
+        activity.window.decorView.announceForAccessibility(text)
+    }
+
     // --- Symbol icons (ImageSymbol) ---
     // SF Symbol names map (in Rust) to Material Icons Round ligatures; the
     // font ships in the APK's assets (Apache 2.0, see MaterialIcons-LICENSE).
@@ -501,9 +535,14 @@ object PerryBridge {
 
     // --- Content view ---
 
+    private var content: View? = null
+
     @JvmStatic
     fun setContentView(view: View) {
+        content = view
         uiHandler.post {
+            // A later call may have put this view inside the one that it shows.
+            if (content !== view) return@post
             rootLayout.removeAllViews()
             rootLayout.addView(view, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -627,7 +666,6 @@ object PerryBridge {
     // Attaches a scroll listener that fires `nativeInvokeCallback0(key)`
     // once when `getScrollY() + height >= contentBottom - thresholdPx`,
     // and re-arms only when the user scrolls back up past the threshold.
-    // Used by both ScrollView and the future LazyVStack-on-Android path.
     private val scrollEndArmed = mutableMapOf<View, Boolean>()
 
     @JvmStatic
@@ -857,6 +895,24 @@ object PerryBridge {
 
     @JvmStatic
     external fun nativeTableRenderCell(key: Long, row: Int, column: Int): View?
+
+    // --- LazyVStack ---
+
+    @JvmStatic
+    fun createLazyList(): View = PerryLazyList(activity).also {
+        // Takes the space its stack has left, as a list on Apple does.
+        layoutIntent(it, 3, 1f)
+        layoutIntent(it, 4, 1f)
+    }
+
+    @JvmStatic
+    external fun nativeLazyRow(list: Long, position: Int, row: Long): View?
+
+    @JvmStatic
+    external fun nativeLazyRowGone(list: Long, row: Long)
+
+    @JvmStatic
+    external fun nativeLazyScrolled(list: Long, below: Double, rowHeight: Double): Boolean
 
     // --- Spinner (Picker) callback ---
 
@@ -2730,15 +2786,11 @@ object PerryBridge {
     // Issue #480 — TreeView (flat ListView with depth-aware adapter).
     // ============================================================
     //
-    // Rust owns the node graph; Kotlin only renders. `treeViewRefresh`
-    // receives a pre-flattened (rows, ids) pair where `rows` contain the
-    // already-indented strings ("    ▾ Label") and `ids` are the parallel
-    // node IDs. OnItemClickListener forwards the tapped id back to Rust
-    // via `nativeTreeRowTapped(widgetHandle, id)`, which both toggles
-    // expand/collapse state and fires the user on_select closure.
+    // Rust owns the tree; Kotlin only renders. `treeViewRefresh` gets the indented text of the
+    // visible rows and the node of each one, and a tap sends the node back.
 
     private val treeViewAdapters = mutableMapOf<android.widget.ListView, ArrayAdapter<String>>()
-    private val treeViewIds = mutableMapOf<android.widget.ListView, Array<String>>()
+    private val treeViewNodes = mutableMapOf<android.widget.ListView, LongArray>()
 
     @JvmStatic
     fun treeViewCreate(callbackKey: Long): android.widget.ListView {
@@ -2751,10 +2803,10 @@ object PerryBridge {
         lv.adapter = adapter
         treeViewAdapters[lv] = adapter
         lv.setOnItemClickListener { _, _, position, _ ->
-            val ids = treeViewIds[lv] ?: return@setOnItemClickListener
-            if (position in ids.indices) {
+            val nodes = treeViewNodes[lv] ?: return@setOnItemClickListener
+            if (position in nodes.indices) {
                 val handle = (lv.tag as? Long) ?: 0L
-                nativeTreeRowTapped(handle, ids[position])
+                nativeTreeRowTapped(handle, nodes[position])
             }
         }
         return lv
@@ -2765,11 +2817,11 @@ object PerryBridge {
         widgetHandle: Long,
         lv: android.widget.ListView,
         rows: Array<String>,
-        ids: Array<String>
+        nodes: LongArray
     ) {
         uiHandler.post {
             lv.tag = widgetHandle
-            treeViewIds[lv] = ids
+            treeViewNodes[lv] = nodes
             val adapter = treeViewAdapters[lv] ?: return@post
             adapter.clear()
             adapter.addAll(rows.toList())
@@ -2850,7 +2902,7 @@ object PerryBridge {
 
     // Issue #480 — TreeView row-tap callback.
     @JvmStatic
-    external fun nativeTreeRowTapped(widgetHandle: Long, id: String)
+    external fun nativeTreeRowTapped(widgetHandle: Long, node: Long)
 
     // Issue #658 v2-A — WebView callbacks routed through PerryWebViewClient.
     /// Sync intercept; returns `true` to allow nav, `false` to cancel.

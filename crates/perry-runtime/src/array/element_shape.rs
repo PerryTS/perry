@@ -202,13 +202,10 @@ per_test_global! {
 
 /// A shared serialization guard for the element-shape test files.
 ///
-/// **Since #7946 this is belt-and-braces, not the defence.** The counters above
-/// are `per_test_global!` and `ELEMENT_SHAPES` was already thread-local, so a
-/// concurrent test cannot reach this test's state at all — which is the point,
-/// because the lock never covered the mutators that actually broke these tests
-/// (a prototype write anywhere in the crate). It is kept only so a case that
-/// spans several mutations still reads as ordered, and it is deliberately
-/// poison-tolerant (#7492): a panicking test must not cascade into every other
+/// This is belt-and-braces, not the defence: the counters above are `per_test_global!` and
+/// `ELEMENT_SHAPES` is thread-local, so a concurrent test cannot reach this test's state at
+/// all. It is kept only so a case that spans several mutations still reads as ordered, and it
+/// is deliberately poison-tolerant (#7492): a panicking test must not cascade into every other
 /// one.
 #[cfg(test)]
 pub(crate) static ELEMENT_SHAPE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -510,6 +507,46 @@ pub(crate) unsafe fn element_shape_proof(arr: *const ArrayHeader) -> Option<Elem
     {
         clear_element_shape(arr);
         return None;
+    }
+    // Why `verified_len == length` is a proof. Under the bit, every slot below
+    // min(length, verified_len) matches the record. A shrink (pop, shift,
+    // splice, `length = n`) only lowers that bound; a noted store either keeps
+    // it (the value matches, `note_element_store_*`) or clears the proof. So
+    // `length == verified_len` can come back only through slots that were each
+    // noted. The rule this rests on: every path that writes an element slot
+    // or raises `length` (an add, an OVERWRITE, a bulk kernel such as the strided
+    // fill) either notes the store or tests the bit and misses
+    // to a store that does (the rep-keyed add tests 0x2800; the guarded store
+    // and `layout_note_slot_aware` note an add over a hole; `length = n` and a
+    // sparse index set that write no slot clear the proof). It also relies on
+    // every slot in `[length, capacity)` being a hole (`array_truncate_length`,
+    // allocation and growth keep that), so an add that raises `length` never
+    // exposes a stale value. Debug and test builds re-check both below by
+    // scanning the proven prefix and the hole tail; release builds trust them.
+    #[cfg(debug_assertions)]
+    {
+        let length = (*arr).length as usize;
+        assert!(
+            length <= (*arr).capacity as usize,
+            "element-shape proof over a length past the capacity"
+        );
+        let elements = array_elements_ptr(arr);
+        for i in 0..length {
+            let bits = *elements.add(i);
+            assert!(
+                element_matches_record(bits, record),
+                "element-shape proof is stale: slot {i} of {length} holds {bits:#018x}, \
+                 not an object of class {}",
+                record.class_id
+            );
+        }
+        for i in length..(*arr).capacity as usize {
+            let bits = *elements.add(i);
+            assert!(
+                bits == crate::value::TAG_HOLE,
+                "element-shape proof over a non-hole tail: slot {i} (length {length}) holds {bits:#018x}"
+            );
+        }
     }
     Some(ElementShapeProof {
         class_id: record.class_id,

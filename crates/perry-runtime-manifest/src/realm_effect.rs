@@ -945,9 +945,8 @@ fn host_forms(
         _ => operand(o),
     };
     effects.iter().try_for_each(|e| match e {
-        RealmEffect::UtilFormat(_) if host.is_none() => {
-            Err(format!("{at}: util_format is a host-surface form"))
-        }
+        // A host member, or a runtime console method (`console.log`:
+        // `js_util_format` of its arguments).
         RealmEffect::UtilFormat(_) => Ok(()),
         RealmEffect::Bind(value) | RealmEffect::Yield(value) => operand(value),
         RealmEffect::Choose(block) => host_forms(at, block, host),
@@ -1128,6 +1127,189 @@ pub fn validate_realm_wide<'a>(
         }
     }
     Ok(())
+}
+
+/// A key of runtime-held state (R-HELD): a pool, or an internal slot by
+/// name whatever object holds it. The runtime keeps the values a
+/// declaration stores there and may call them later from a dispatch helper
+/// (`realm_decl! { dispatch = { .. } }` at the helper).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HeldKey<'a> {
+    Pool(&'a str),
+    Internal(&'a str),
+}
+
+impl std::fmt::Display for HeldKey<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pool(p) => write!(f, "pool(\"{p}\")"),
+            Self::Internal(k) => write!(f, "islot({k})"),
+        }
+    }
+}
+
+/// The held key a slot names: its pool root, else its innermost internal
+/// slot step. `None`: ordinary program-visible state.
+pub fn held_key(s: &RealmSlot) -> Option<HeldKey<'_>> {
+    if let RealmSlotRoot::Pool(PoolName(p)) = s.root {
+        return Some(HeldKey::Pool(p));
+    }
+    s.steps.iter().rev().find_map(|st| match st {
+        RealmSlotStep::Internal(k) => Some(HeldKey::Internal(k)),
+        _ => None,
+    })
+}
+
+/// Every held key a slot names anywhere on its path (its pool root and
+/// each internal step).
+fn held_keys_on<'a>(s: &'a RealmSlot, out: &mut dyn FnMut(HeldKey<'a>)) {
+    if let RealmSlotRoot::Pool(PoolName(p)) = s.root {
+        out(HeldKey::Pool(p));
+    }
+    for st in s.steps.iter() {
+        if let RealmSlotStep::Internal(k) = st {
+            out(HeldKey::Internal(k));
+        }
+    }
+}
+
+/// The held keys `effects` name outside a store destination: a called
+/// slot, an argument or receiver, a read, returned, thrown, compared or
+/// coerced value, a store's source. R-HELD (i): a key some declaration
+/// names this way is one whose runtime callers the model describes (the
+/// `perry-gc-effects held` check makes every synchronous caller declare its
+/// call); a key named only as a store destination is held for code no
+/// declaration describes, so what is stored there escapes.
+pub fn held_uses<'a>(effects: &'a [RealmEffect], out: &mut dyn FnMut(HeldKey<'a>)) {
+    fn operand<'a>(o: &'a RealmOperand, out: &mut dyn FnMut(HeldKey<'a>)) {
+        match o {
+            RealmOperand::Slot(s) | RealmOperand::Spread(s) | RealmOperand::Is { slot: s, .. } => {
+                held_keys_on(s, out)
+            }
+            RealmOperand::Clone(RealmCloneOf::Slot(s)) => held_keys_on(s, out),
+            RealmOperand::Species { of, args, elems, .. } => {
+                held_keys_on(of, out);
+                elems.iter().for_each(|e| held_keys_on(e, out));
+                args.iter().for_each(|a| operand(a, out));
+            }
+            RealmOperand::Fresh {
+                elems,
+                fields,
+                slots,
+                ..
+            } => {
+                elems.iter().for_each(|e| operand(e, out));
+                fields
+                    .iter()
+                    .filter_map(RealmFreshField::data)
+                    .chain(slots.iter())
+                    .for_each(|f| operand(&f.value, out));
+            }
+            RealmOperand::Interned { fields, .. } => {
+                fields.iter().for_each(|f| operand(&f.value, out))
+            }
+            RealmOperand::Promise { value, reject } => value
+                .iter()
+                .chain(reject.iter())
+                .for_each(|v| operand(v, out)),
+            RealmOperand::Array { items: us, .. }
+            | RealmOperand::Union(us)
+            | RealmOperand::Or(us) => us.iter().for_each(|u| operand(u, out)),
+            RealmOperand::Prim(_)
+            | RealmOperand::Str(_)
+            | RealmOperand::Integer(_)
+            | RealmOperand::Native(_)
+            | RealmOperand::Namespace(_)
+            | RealmOperand::Bound
+            | RealmOperand::Json
+            | RealmOperand::Clone(RealmCloneOf::Any(_))
+            | RealmOperand::Unknown
+            | RealmOperand::RuntimeError
+            | RealmOperand::FreshByTag { .. }
+            | RealmOperand::Global
+            | RealmOperand::Never => {}
+        }
+    }
+    for e in effects {
+        match e {
+            RealmEffect::Bind(o)
+            | RealmEffect::Yield(o)
+            | RealmEffect::Returns(o)
+            | RealmEffect::Throws(o) => operand(o, out),
+            RealmEffect::Choose(block) | RealmEffect::When { effects: block, .. } => {
+                held_uses(block, out)
+            }
+            RealmEffect::SameObject { left, right }
+            | RealmEffect::StrictEqual { left, right }
+            | RealmEffect::GreaterThan { left, right }
+            | RealmEffect::SetsProto {
+                obj: left,
+                proto: right,
+            } => {
+                held_keys_on(left, out);
+                held_keys_on(right, out);
+            }
+            RealmEffect::IsInteger { slot, .. }
+            | RealmEffect::NumericStep { slot, .. }
+            | RealmEffect::GetOnce(slot)
+            | RealmEffect::Coerce { slot, .. }
+            | RealmEffect::Escapes(slot)
+            | RealmEffect::AsyncResource(slot)
+            | RealmEffect::StoresBytes(slot)
+            | RealmEffect::Identity(slot) => held_keys_on(slot, out),
+            RealmEffect::Reads(ss) => ss.iter().for_each(|s| held_keys_on(s, out)),
+            RealmEffect::Calls {
+                callee, this, args, ..
+            } => {
+                held_keys_on(callee, out);
+                operand(this, out);
+                args.iter().for_each(|a| operand(a, out));
+            }
+            RealmEffect::Stores { src, .. } => operand(src, out),
+            RealmEffect::UtilFormat(_) | RealmEffect::StoresFresh | RealmEffect::Open => {}
+        }
+    }
+}
+
+/// The held keys whose values `effects` call: a `calls` whose callee slot
+/// names the key (its pool root or an internal step).
+pub fn held_calls<'a>(effects: &'a [RealmEffect], out: &mut dyn FnMut(HeldKey<'a>)) {
+    for e in effects {
+        match e {
+            RealmEffect::Choose(block) | RealmEffect::When { effects: block, .. } => {
+                held_calls(block, out)
+            }
+            RealmEffect::Calls { callee, .. } => held_keys_on(callee, out),
+            _ => {}
+        }
+    }
+}
+
+/// The held keys `effects` store into (each destination's `held_key`).
+pub fn held_stores<'a>(effects: &'a [RealmEffect], out: &mut dyn FnMut(HeldKey<'a>)) {
+    for e in effects {
+        match e {
+            RealmEffect::Choose(block) | RealmEffect::When { effects: block, .. } => {
+                held_stores(block, out)
+            }
+            RealmEffect::Stores { dst, .. } => {
+                if let Some(k) = held_key(dst) {
+                    out(k)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `realm_decl! { dispatch = { .. } }` keys as realm-v1.json spells them
+/// (`pool:<name>` / `islot:<name>`), parsed back.
+pub fn parse_held_key(text: &str) -> Option<HeldKey<'_>> {
+    match text.split_once(':')? {
+        ("pool", p) if !p.is_empty() => Some(HeldKey::Pool(p)),
+        ("islot", k) if !k.is_empty() => Some(HeldKey::Internal(k)),
+        _ => None,
+    }
 }
 
 /// A pool of the runtime realm itself: `node:<module>:<what>`.

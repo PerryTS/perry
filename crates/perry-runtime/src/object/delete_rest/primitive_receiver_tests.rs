@@ -1,7 +1,6 @@
 //! `delete` on a primitive receiver: ToObject's wrapper answers. A Symbol owns
-//! nothing (it used to reach the object delete path as an `ObjectHeader` and
-//! abort in `overflow::ensure`); a String owns `length` and its index keys,
-//! all non-configurable.
+//! nothing (it must not reach the object delete path as an `ObjectHeader`); a String
+//! owns `length` and its index keys, all non-configurable.
 
 use super::*;
 use crate::value::JSValue;

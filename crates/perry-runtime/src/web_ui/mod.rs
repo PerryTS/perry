@@ -5,6 +5,7 @@ use crate::ui_text_registry::{
     js_register_widget_hidden_handler,
 };
 use crate::{array, builtins, closure, gc, value, web_state, StringHeader};
+use perry_ui_model::control_size::ControlSize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -15,6 +16,10 @@ pub(crate) mod chrome;
 mod dom;
 pub(crate) mod events;
 mod forms;
+#[cfg(all(target_os = "wasi", target_env = "p1"))]
+pub mod keyed;
+mod lazy;
+pub mod owners;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -69,7 +74,8 @@ trait Host {
     /// Fixes the node's size on one axis.
     fn set_size(node: i64, axis: Axis, points: f64);
     /// Colours are RGBA in `0..=1`.
-    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], horizontal: bool);
+    /// `direction` is the CSS gradient line: `to bottom`, `to right` or `<n>deg`.
+    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], direction: &str);
     fn set_bordered(node: i64, bordered: bool);
     /// 1 underlines, 2 strikes through, anything else clears.
     fn set_decoration(node: i64, decoration: i64);
@@ -95,8 +101,9 @@ trait Host {
     fn pop_page(node: i64);
     /// Transitions a style from its current value, or `from` when unset.
     fn animate(node: i64, name: &str, from: &str, to: &str, seconds: f64);
-    fn scroll_into_view(node: i64);
     fn toast(message: &[u8]);
+    /// Screen readers speak `message`; nothing shows on the page.
+    fn announce(message: &[u8]);
 }
 
 /// Lends the bytes of a guest string to `write`, unless the pointer is null.
@@ -108,9 +115,12 @@ fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
     unsafe { text.with_string_bytes(write) };
 }
 
-/// A table, camera or WebView reports what happened inside it as text.
+/// A table, list, camera or WebView reports what happened inside it as text.
 pub(crate) fn on_widget_event(widget: i64, event: &str) {
-    if !table::on_event(widget, event) && !webview::on_event(widget, event) {
+    if !table::on_event(widget, event)
+        && !lazy::on_event(widget, event)
+        && !webview::on_event(widget, event)
+    {
         camera::on_event(widget, event);
     }
 }
@@ -291,7 +301,31 @@ pub extern "C" fn perry_ui_widget_set_background_gradient(
     a2: f64,
     direction: f64,
 ) {
-    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], direction >= 0.5);
+    let line = if direction >= 0.5 {
+        "to right"
+    } else {
+        "to bottom"
+    };
+    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], line);
+}
+
+/// `gradient.angle`: the CSS angle itself, 0 bottom to top, 90 left to right.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn perry_ui_widget_set_background_gradient_angle(
+    widget: i64,
+    r1: f64,
+    g1: f64,
+    b1: f64,
+    a1: f64,
+    r2: f64,
+    g2: f64,
+    b2: f64,
+    a2: f64,
+    angle: f64,
+) {
+    let line = format!("{}deg", crate::ui_gradient::css_angle(angle));
+    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], &line);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -314,12 +348,15 @@ fn row_count(state: f64) -> u32 {
     }
 }
 
-/// Replaces the container's children with `render(0..count)`.
+/// Replaces the container's children with `render(0..count)`, each pass under a new owner so
+/// the bindings its rows make end with the pass.
 extern "C" fn render_foreach(container: i64, render: f64, state: f64) {
     let scope = gc::RuntimeHandleScope::new();
     let render = scope.root_nanbox_f64(render);
     let count = row_count(state);
+    let owner = owners::begin_pass(container);
     Web::set_text(container, b"");
+    crate::ui_text_registry::js_ui_owner_push(owner);
     for index in 0..count {
         let callee = value::js_nanbox_get_pointer(render.get_nanbox_f64());
         let child = closure::js_closure_call1(
@@ -328,10 +365,17 @@ extern "C" fn render_foreach(container: i64, render: f64, state: f64) {
             f64::from(index),
         );
         let child = value::js_nanbox_get_pointer(child);
+        if !owners::is_current(container, owner) {
+            // The replacing pass owns the container now; what this row bound after the
+            // replacement was recorded under the owner it already ended.
+            owners::dispose(owner);
+            break;
+        }
         if child != 0 {
             Web::append(container, child);
         }
     }
+    crate::ui_text_registry::js_ui_owner_pop();
 }
 
 /// `js_foreach_register` for the web: native hosts install their render handler
@@ -392,25 +436,6 @@ pub extern "C" fn perry_ui_frame_split_create(_left_width: f64) -> i64 {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_frame_split_add_child(split: i64, child: i64) {
     Web::append(split, child);
-}
-
-/// Renders every row at once, not only the visible ones.
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
-    let scope = gc::RuntimeHandleScope::new();
-    let render = scope.root_nanbox_f64(render);
-    let list = Web::create(Kind::Column);
-    Web::set_style(list, "overflow", "auto");
-    web_state::retain_rows(list, render.get_nanbox_f64());
-    render_foreach(list, render.get_nanbox_f64(), count);
-    list
-}
-
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_lazyvstack_update(list: i64, count: i64) {
-    if let Some(render) = web_state::rows(list) {
-        render_foreach(list, render, count as f64);
-    }
 }
 
 /// The handle-based `ForEach(state, render)`.
@@ -522,18 +547,14 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll: i64) -> f64 {
     Web::property(scroll, "scrollTop")
 }
 
-/// As on the web target, the first coordinate is the vertical offset.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_scrollview_set_offset(scroll: i64, offset: f64, _unused: f64) {
-    Web::set_property(scroll, "scrollTop", offset);
+pub extern "C" fn perry_ui_scrollview_set_offset(scroll: i64, _x: f64, y: f64) {
+    Web::set_property(scroll, "scrollTop", y);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, child: f64, _unused: f64) {
-    let child = value::js_nanbox_get_pointer(child);
-    if child != 0 {
-        Web::scroll_into_view(child);
-    }
+pub extern "C" fn perry_ui_scrollview_scroll_to(scroll: i64, _x: f64, y: f64) {
+    Web::set_property(scroll, "scrollTop", y);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -623,14 +644,63 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(widget: i64, label: i6
     });
 }
 
-/// 0 regular, 1 small, 2 mini, 3 large.
+fn text_attribute(widget: i64, name: &str, text: i64) {
+    let scope = gc::RuntimeHandleScope::new();
+    let text = scope.root_string_ptr(text as *const StringHeader);
+    with_text(&text, |bytes| Web::set_attribute(widget, name, bytes));
+}
+
+/// ARIA has no role for static text, so `"text"` is ignored like an unknown name.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_role(widget: i64, role: i64) {
+    let scope = gc::RuntimeHandleScope::new();
+    let role = scope.root_string_ptr(role as *const StringHeader);
+    with_text(&role, |bytes| {
+        let role: &[u8] = match bytes {
+            b"image" => b"img",
+            b"textfield" => b"textbox",
+            b"button" | b"link" | b"checkbox" | b"radio" | b"slider" | b"list" | b"group" => bytes,
+            _ => return,
+        };
+        Web::set_attribute(widget, "role", role);
+    });
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_value(widget: i64, text: i64) {
+    text_attribute(widget, "aria-valuetext", text);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_hint(widget: i64, text: i64) {
+    text_attribute(widget, "aria-description", text);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_hidden(widget: i64, hidden: i64) {
+    let hidden: &[u8] = if hidden != 0 { b"true" } else { b"false" };
+    Web::set_attribute(widget, "aria-hidden", hidden);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_identifier(widget: i64, id: i64) {
+    text_attribute(widget, "data-testid", id);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_accessibility_announce(text: i64) {
+    let scope = gc::RuntimeHandleScope::new();
+    let text = scope.root_string_ptr(text as *const StringHeader);
+    with_text(&text, Web::announce);
+}
+
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_widget_set_control_size(widget: i64, size: i64) {
-    let font = match size {
-        1 => "0.85em",
-        2 => "0.75em",
-        3 => "1.2em",
-        _ => "",
+    let font = match ControlSize::from(size) {
+        ControlSize::Mini => "0.75em",
+        ControlSize::Small => "0.85em",
+        ControlSize::Regular => "",
+        ControlSize::Large => "1.2em",
     };
     Web::set_style(widget, "font-size", font);
 }

@@ -29,6 +29,7 @@
 //!   `ClientRequestHandle` or `IncomingMessageHandle` live and rewrites
 //!   moved pointers after copied-minor GC so a malloc-triggered sweep
 //!   between scheduling and tick can't free them (issue #35 pattern).
+#![feature(used_with_arg)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod agent;
@@ -349,7 +350,7 @@ fn client_has_pending() -> bool {
 pub(crate) fn push_event(ev: PendingHttpEvent) {
     // The issuing request owns the callback, including transport completions
     // produced on another thread. Idle expiry belongs to the socket payload
-    // and no longer creates a PendingHttpEvent.
+    // and creates no PendingHttpEvent.
     let owner =
         with_handle_mut::<ClientRequestHandle, _, _>(pending_request_handle(&ev), |request| {
             request.owner_agent
@@ -774,6 +775,8 @@ fn make_request_handle(
 
 unsafe extern "C" {
     fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64;
+    fn js_async_hooks_provider_begin(type_ptr: *const u8, type_len: usize) -> u64;
+    fn js_async_hooks_provider_end(async_id: u64);
     fn js_async_hooks_provider_enter(async_id: u64);
     fn js_async_hooks_provider_leave(async_id: u64);
     fn js_async_hooks_provider_destroy(async_id: u64);
@@ -1367,8 +1370,8 @@ pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: 
 
 unsafe fn client_request_write_impl(handle: Handle, body_f64: f64) -> Handle {
     unsafe {
-        // #4909 — Buffer chunks used to be misread as StringHeaders (and
-        // dropped); route through the buffer-aware chunk reader.
+        // #4909 — a Buffer is not a StringHeader: route through the
+        // buffer-aware chunk reader.
         if let Some(body) = client_outgoing::chunk_to_bytes(body_f64) {
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
                 req.body.extend_from_slice(&body);

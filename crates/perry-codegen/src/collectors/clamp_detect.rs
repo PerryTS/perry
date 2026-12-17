@@ -1,8 +1,7 @@
 //! Clamp-pattern / integer-return detectors. All gates exclude
 //! `was_plain_async` alongside `is_async`/`is_generator`: the
 //! async-to-generator pre-pass rewrites a plain-async body into a state
-//! machine whose returns no longer mean what the pattern matchers assume
-//! (Phase 2 audit — the flag was previously missed here).
+//! machine whose returns no longer mean what the pattern matchers assume.
 
 use perry_hir::{BinaryOp, Expr, Function, Stmt};
 
@@ -154,13 +153,9 @@ pub fn detect_clamp_u8(f: &Function) -> bool {
     matches!(&f.body[2], Stmt::Return(Some(e), _) if returns_int_expr(e))
 }
 
-// `is_integer_specializable` / `i64s_stmts` / `i64s_expr` used to live here.
-// They were the admission rule for the whole-function i64 specialization pass
-// (`codegen/i64_spec.rs`), removed in #7238 — see that issue and the module
-// header of `tests/parity/language/operators/test_gap_7238_i64_specialization_exactness.ts` for why
-// the rule could not be repaired: it admitted `number` parameters as integers
-// without proof and bounded no intermediate, and neither is statically
-// provable for the self-recursive bodies the pass existed to serve.
+// No whole-function i64 specialization admission rule lives here: one would admit `number`
+// parameters as integers without proof and bound no intermediate, and neither is statically
+// provable for self-recursive bodies (#7238).
 
 /// Detect functions that always return an integer value (all return paths
 /// end with `| 0`, `>>> 0`, or another bitwise op). These functions can be

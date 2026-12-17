@@ -42,10 +42,47 @@
 //! With every test proven (storage that never moves, a dense key below the
 //! floor, a proven plain value) there is no miss and no miss arm.
 //!
+//! # The Boxed arm
+//!
+//! A rep with Boxed elements takes the store when its value carries
+//! non-pointer bits by construction (`array_store_needs_write_barrier` is
+//! false: `flags[k] = false`, `undefined`, `null`, a number). The receiver
+//! claim is the same, so the forwarding, capacity and hole tests are the
+//! same; two tests replace the value test:
+//! - the Array is of element kind Any (`_reserved & 0x1080 == 0`): an F64
+//!   Array takes a NaN-boxed word only through its kind transition, which the
+//!   exact store makes;
+//! - an overwritten own element is a singleton special (`undefined`, `null`,
+//!   a boolean: top 16 bits 0x7FFC). Then no pointer is retired, and the
+//!   value creates no edge: no barrier and no layout note, as for a Number.
+//!   Any other old word takes the guarded inline store, which retires an
+//!   old pointer inline (barrier and layout note).
+//!
+//! R-NOPTR-ELEM (`r.noptr`, wpfacts `ArrRep::noptr`): when no element word
+//! of the rep's Arrays is ever a pointer (each is a double, an INT32 box, a
+//! singleton special or the hole), the old own element retires no pointer
+//! whatever it is: the special test goes, and with a dense key below the
+//! floor the old slot is not loaded at all. The kind test stays (an F64-kind
+//! Array takes a boolean only through its kind transition), and so does
+//! every miss.
+//!
+//! A hole is the same element add (`emit_add`) under the kind test.
+//!
+//! A value that is a plain double (proven, as for Number elements: never an
+//! INT32 box) needs less:
+//! - R-PLAIN-KIND: no kind test. The raw double is a legal word of both
+//!   element kinds; the kind test keeps only NaN-boxed words out of an F64
+//!   Array. So `new Array(n)`, which is born F64 kind with every slot a
+//!   hole, is filled with numbers here. The add tests the note bits itself.
+//! - R-PLAIN-OLD: the old own element must only be no pointer (a double, an
+//!   INT32 box, a short string or a special), not a singleton special. The
+//!   hole is no pointer either, so the hole test comes first.
+//!
 //! Every miss (forwarded, out of the capacity, a hole past the length, an
 //! index on the default chain, a growing store, a key at or past 2^31, a
 //! boxed value) takes the caller's exact store, which
-//! is the store the site had before.
+//! is the store the site had before (for the Boxed arm, the guarded inline
+//! store in front of it). Each test is marked likely (`llvm.expect`).
 //!
 //! Check mode (`PERRY_VERIFY_FACTS=1`) tests the receiver's claim and the
 //! slot the key names before the store (`array_rep::witness_read`); a miss
@@ -60,10 +97,20 @@ use super::index_get::proven_array::{rep_read, RepRead};
 use super::FnCtx;
 use crate::codegen::FactsElemRep;
 use crate::nanbox::{POINTER_MASK_I64, TAG_HOLE_I64};
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
 
 /// `perry_abi::GC_FLAG_FORWARDED` in the header word's second byte.
 const FORWARDED_I32: &str = "32768";
+/// The raw-f64 element-kind bits in the Array's `_reserved` half-word
+/// (`GC_ARRAY_RAW_F64_LAYOUT | GC_ARRAY_RAW_F64_HOLES`).
+const ARRAY_F64_KIND_BITS_I16: &str = "4224"; // 0x1080
+/// The header bits a layout note clears (`GC_LAYOUT_ALL_POINTERS | GC_ARRAY_ELEMENT_SHAPE`,
+/// 0x2000 | 0x0800): an element add must find both clear, else the guarded store notes.
+const ARRAY_NOTE_BITS_I16: &str = "10240"; // 0x2800
+/// Kind bits and note bits in one mask (0x1080 | 0x2800), the Boxed arm's one test.
+const ARRAY_KIND_AND_NOTE_BITS_I16: &str = "14464"; // 0x3880
+/// The top 16 bits of the singleton specials (`TAG_UNDEFINED` .. `TAG_HOLE`).
+const SPECIAL_TAG16_I64: &str = "32764"; // 0x7FFC
 
 /// `PERRY_FACTS_ARRAY_STORE=0` (`off`, `false`) turns the tier off.
 pub(crate) fn enabled() -> bool {
@@ -98,8 +145,19 @@ pub(crate) fn fact(ctx: &FnCtx<'_>, object: &Expr, e: &Expr) -> Option<RepRead> 
         .key_signs
         .get(element_offset)
         .is_some_and(|&(lo, hi)| lo >= 0 && hi < i64::from(read.rep.floor));
-    (!read.rep.at_rest && read.rep.elem != FactsElemRep::Boxed)
-        .then_some(RepRead { in_floor, ..read })
+    let elem_ok = read.rep.elem != FactsElemRep::Boxed || boxed_store_admits(ctx, e);
+    (!read.rep.at_rest && elem_ok).then_some(RepRead { in_floor, ..read })
+}
+
+/// The Boxed arm takes the store `e` when its value carries non-pointer bits
+/// by construction (`array_store_needs_write_barrier` is false: a boolean,
+/// `undefined`, `null`, a number): the store then creates no edge, and the
+/// old slot is tested to retire none.
+fn boxed_store_admits(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    let Expr::IndexSet { value, .. } = e else {
+        return false;
+    };
+    !super::helpers::array_store_needs_write_barrier(ctx, value)
 }
 
 /// `PERRY_STORE_ARM_DIAG=1`: one stderr line per rep-keyed store.
@@ -107,13 +165,14 @@ fn diag(ctx: &FnCtx<'_>, read: RepRead, tested: bool) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var("PERRY_STORE_ARM_DIAG").as_deref() == Ok("1")) {
         eprintln!(
-            "[perry store arm] {} {} arm=rep elem={:?} floor={} moved={} value={}",
+            "[perry store arm] {} {} arm=rep elem={:?} floor={} moved={} value={} noptr={}",
             ctx.func.name,
             read.receiver.label(),
             read.rep.elem,
             read.rep.floor,
             !read.rep.unmoved() as u8,
-            if tested { "tested" } else { "int" }
+            if tested { "tested" } else { "int" },
+            read.rep.noptr as u8
         );
     }
 }
@@ -159,7 +218,11 @@ pub(super) fn emit(
     let plain_value = int_value || value_plain;
     diag(ctx, read, !plain_value);
     let floor_key = read.in_floor && r.floor > 0;
-    if r.unmoved() && floor_key && r.dense && plain_value {
+    // The Boxed arm (module docs): a non-pointer value, tested slot unless
+    // no element is ever a pointer (R-NOPTR-ELEM).
+    let boxed = r.elem == FactsElemRep::Boxed;
+    let old_tested = boxed && !r.noptr;
+    if !boxed && r.unmoved() && floor_key && r.dense && plain_value {
         // No test is left: the store is the address and the raw store.
         super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
         let blk = ctx.block();
@@ -183,10 +246,19 @@ pub(super) fn emit(
     let cold_label = ctx.block_label(cold_idx);
     let merge_label = ctx.block_label(merge_idx);
     // `cond` continues in a new block `name`; a miss takes the exact store.
+    // A miss is unlikely: said here, since the miss block need not be a cold
+    // helper call that `cold_paths` would weigh (the Boxed arm's miss is the
+    // guarded store, whose fast arm avoids the call).
     let step = |ctx: &mut FnCtx<'_>, cond: &str, name: &str| {
         let on = ctx.new_block(name);
         let on_l = ctx.block_label(on);
-        ctx.block().cond_br(cond, &on_l, &cold_label);
+        let cond = if crate::module::cold_paths_enabled() {
+            ctx.block()
+                .call(I1, "llvm.expect.i1", &[(I1, cond), (I1, "true")])
+        } else {
+            cond.to_string()
+        };
+        ctx.block().cond_br(&cond, &on_l, &cold_label);
         ctx.current_block = on;
     };
     let bits = ctx.block().bitcast_double_to_i64(arr_box);
@@ -246,7 +318,24 @@ pub(super) fn emit(
         }
     };
     let slot = ctx.block().inttoptr(I64, &addr);
-    if !plain_value {
+    let mut reserved_word: Option<String> = None;
+    if plain_value {
+        // A plain double is a legal word of either element kind, so the kind
+        // is not tested (R-PLAIN-KIND). The add still tests the note bits
+        // ([`emit_add`]).
+    } else if boxed {
+        // Element kind Any: an F64-kind Array takes no NaN-boxed word
+        // without its kind transition, which the exact store makes. The same
+        // load tests the note bits: a store into an Array that claims
+        // all-pointer elements or a proven element shape takes the guarded
+        // store, which notes the new element (an add must not skip the note).
+        let blk = ctx.block();
+        let reserved = super::index_set_guarded::emit_array_reserved(blk, &handle);
+        let clear = blk.and(I16, &reserved, ARRAY_KIND_AND_NOTE_BITS_I16);
+        let any_kind = blk.icmp_eq(I16, &clear, "0");
+        reserved_word = Some(reserved);
+        step(ctx, &any_kind, "arep.set.anykind");
+    } else {
         let blk = ctx.block();
         let val_bits = blk.bitcast_double_to_i64(val_double);
         let plain = crate::codegen::emit_plain_number_bits_test(blk, &val_bits);
@@ -255,8 +344,9 @@ pub(super) fn emit(
     // The slot holds an own element unless it is a hole: tested unless the
     // facts prove it (`ArrRep` D, L: a dense key below the floor). A hole is
     // an element add ([`emit_add`]).
+    let tested_old = (!(floor_key && r.dense) || old_tested).then(|| ctx.block().load(I64, &slot));
     if !(floor_key && r.dense) {
-        let old = ctx.block().load(I64, &slot);
+        let old = tested_old.clone().expect("a hole test loads the old slot");
         let hole = ctx.block().icmp_eq(I64, &old, TAG_HOLE_I64);
         let add_idx = ctx.new_block("arep.set.add");
         let store_idx = ctx.new_block("arep.set.store");
@@ -270,18 +360,45 @@ pub(super) fn emit(
             val_double,
             &slot,
             floor_key,
+            reserved_word.as_deref(),
             &cold_label,
             &merge_label,
         );
         ctx.current_block = store_idx;
+    }
+    if old_tested && plain_value {
+        // R-PLAIN-OLD: a plain double over a word that is no pointer retires
+        // no edge and creates none. The test is the barrier's superset of
+        // the layout note's pointer predicate: "maybe" for some tiny doubles,
+        // never "no" for a pointer. A pointer takes the miss block, the
+        // guarded store, whose barrier and layout note handle it; so does
+        // every element a proven element shape covers (each is an object).
+        let old = tested_old.expect("the Boxed arm loads the old slot");
+        let blk = ctx.block();
+        let pointer = super::write_barrier::emit_may_carry_heap_pointer_check(blk, &old);
+        let scalar = blk.xor(I1, &pointer, "true");
+        step(ctx, &scalar, "arep.set.scalar");
+    } else if old_tested {
+        // The Boxed arm retires no pointer: the old own element is one of
+        // the singleton specials (`undefined`, `null`, a boolean; tag
+        // 0x7FFC). Any other old word takes the miss block, the guarded
+        // store, whose barrier and layout note handle a retired pointer.
+        let old = tested_old.expect("the Boxed arm loads the old slot");
+        let blk = ctx.block();
+        let tag = blk.lshr(I64, &old, "48");
+        let special = blk.icmp_eq(I64, &tag, SPECIAL_TAG16_I64);
+        step(ctx, &special, "arep.set.special");
     }
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     {
         let blk = ctx.block();
         let stored = val_double.to_string();
         // GC_STORE_AUDIT(POINTER_FREE): a plain double over an own Number
-        // slot of an Array whose elements the facts prove Numbers: no edge
-        // is created or retired, so no barrier and no layout note.
+        // slot of an Array whose elements the facts prove Numbers, or (the
+        // Boxed arm) a non-pointer word over a tested singleton special, or
+        // a plain double over a tested non-pointer: no edge is created or
+        // retired, so no barrier and no layout note; with
+        // `noptr` no element word is a pointer, so none is retired.
         blk.store(DOUBLE, &stored, &slot);
         blk.br(&merge_label);
     }
@@ -305,7 +422,9 @@ pub(super) fn emit(
 /// the rep's Arrays are never non-extensible and own no descriptor (module
 /// docs). An append sets `length = idx + 1` (ArraySetLength); with
 /// `floor_key` the key is below `floor <= length`, so a fill. The element
-/// frontier rises as the runtime's `ek_note_slot` raises it. Any other add
+/// frontier rises as the runtime's `ek_note_slot` raises it. The add notes no
+/// layout, so it requires `_reserved & 0x2800 == 0` (all-pointer claim and
+/// element-shape proof both absent). Any other add
 /// (past the length, an index on the default chain) takes `cold_label`.
 #[allow(clippy::too_many_arguments)]
 fn emit_add(
@@ -315,9 +434,24 @@ fn emit_add(
     val_double: &str,
     slot: &str,
     floor_key: bool,
+    reserved: Option<&str>,
     cold_label: &str,
     merge_label: &str,
 ) {
+    // The add creates an element the layout note would record: an Array that
+    // claims all-pointer elements (0x2000) or a proven element shape (0x0800)
+    // takes the guarded store. The Boxed arm's kind test, when it has one,
+    // tested both.
+    if reserved.is_none() {
+        let blk = ctx.block();
+        let reserved = super::index_set_guarded::emit_array_reserved(blk, handle);
+        let note = blk.and(I16, &reserved, ARRAY_NOTE_BITS_I16);
+        let unclaimed = blk.icmp_eq(I16, &note, "0");
+        let ok = ctx.new_block("arep.set.add.unnoted");
+        let ok_l = ctx.block_label(ok);
+        ctx.block().cond_br(&unclaimed, &ok_l, cold_label);
+        ctx.current_block = ok;
+    }
     let clean = super::array_proto_guard::emit_default_chain_index_clean(ctx.block());
     let length = if floor_key {
         None
@@ -362,7 +496,8 @@ fn emit_add(
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     let bits = {
         let blk = ctx.block();
-        // GC_STORE_AUDIT(POINTER_FREE): a plain double over a hole: no edge
+        // GC_STORE_AUDIT(POINTER_FREE): a plain double (or, the Boxed arm,
+        // another non-pointer word into an Array of kind Any) over a hole: no edge
         // is created or retired, so no barrier and no layout note.
         blk.store(DOUBLE, val_double, slot);
         blk.bitcast_double_to_i64(val_double)

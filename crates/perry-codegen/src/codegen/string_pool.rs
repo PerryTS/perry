@@ -12,6 +12,7 @@ use super::spec_function_length;
 
 mod class_birth_image;
 mod image;
+pub(crate) use image::KEY_MAX_BYTE_LEN;
 mod metadata_constants;
 #[cfg(feature = "native-frontend-host")]
 pub(super) mod native_definitions;

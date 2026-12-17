@@ -151,12 +151,11 @@ fn guarded_set_number_add(ctx: &mut FnCtx<'_>, set_handle: &str, value_box: &str
 ///
 /// Both arms lower the receiver, then the value, then consume the receiver as
 /// a raw `i64` — the #6970 shape their Map twins (`MapGet` / `MapHas` /
-/// `MapDelete`) were fixed for. The receiver is now a [`RootedGroup`] operand,
+/// `MapDelete`) share. The receiver is a [`RootedGroup`] operand,
 /// pushed before `value` is lowered. Unboxing eagerly is only sound when the
 /// group pushed nothing: then `value` cannot collect, `reread` hands the
-/// original register back, and the emitted IR — register numbering included —
-/// is exactly what it was before this change. On the protected path the
-/// handle has to come from the *re-read* box, below the value's lowering, so
+/// original register back, and the emitted IR is that of a plain eager unbox. On the
+/// protected path the handle has to come from the *re-read* box, below the value's lowering, so
 /// it is derived in [`reread_set_receiver`] instead.
 fn eager_set_handle(
     ctx: &mut FnCtx<'_>,
@@ -510,8 +509,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr.sort(comparator) -> same array (in place) --------
         // The HIR variant always carries a comparator. If the comparator
-        // is a synthetic "default" marker we'd want js_array_sort_default;
-        // for now we always use the user-comparator path.
+        // is a synthetic "default" marker `js_array_sort_default` would apply, but the
+        // user-comparator path is always used.
         Expr::ArraySort { array, comparator } => {
             let ordering = super::numeric_order::numeric_order(ctx, comparator);
             let key = match &ordering {
@@ -975,13 +974,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 );
             let use_string_set =
                 is_static_string_set(ctx, set) && string_value_is_runtime_guaranteed(ctx, value);
-            // #9523: the receiver used to be unboxed to a raw `i64` HERE, before
-            // `value` was lowered, and consumed after — a bare SSA register across
-            // an arbitrary allocation, the #6970 shape `MapGet` / `MapHas` /
-            // `MapDelete` were fixed for. `s.has(makeKey())` with an evacuating
-            // minor inside `makeKey` handed `js_set_has` a from-space header. Root the
-            // receiver across the value's lowering and derive the handle from the
-            // re-read box; when the value cannot collect nothing is pushed and the
+            // #9523: the receiver is not unboxed to a raw `i64` before `value` is lowered: that would
+            // be a bare SSA register across an arbitrary allocation (the #6970 shape of `MapGet` /
+            // `MapHas` / `MapDelete`). Root the receiver across the value's
+            // lowering and derive the handle from the re-read box; when the value cannot collect nothing is pushed and the
             // eager unbox keeps the IR byte for byte.
             let value_collects = operand_may_collect(ctx, value);
             let i32_v = with_rooted_group(ctx, 1, |ctx, group| {
@@ -1231,13 +1227,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 );
             let use_string_set =
                 is_static_string_set(ctx, set) && string_value_is_runtime_guaranteed(ctx, value);
-            // #9523: the receiver used to be unboxed to a raw `i64` HERE, before
-            // `value` was lowered, and consumed after — a bare SSA register across
-            // an arbitrary allocation, the #6970 shape `MapGet` / `MapHas` /
-            // `MapDelete` were fixed for. `s.has(makeKey())` with an evacuating
-            // minor inside `makeKey` handed `js_set_delete` a from-space header. Root the
-            // receiver across the value's lowering and derive the handle from the
-            // re-read box; when the value cannot collect nothing is pushed and the
+            // #9523: the receiver is not unboxed to a raw `i64` before `value` is lowered: that would
+            // be a bare SSA register across an arbitrary allocation (the #6970 shape of `MapGet` /
+            // `MapHas` / `MapDelete`). Root the receiver across the value's
+            // lowering and derive the handle from the re-read box; when the value cannot collect nothing is pushed and the
             // eager unbox keeps the IR byte for byte.
             let value_collects = operand_may_collect(ctx, value);
             let i32_v = with_rooted_group(ctx, 1, |ctx, group| {

@@ -23,20 +23,12 @@ use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-// #7680: `STATE_DIRTY` and `SLOTS` used to be cleared by THREE different
-// locks — this module's own private `TEST_LOCK` (in `reset()` below),
-// `gc::tests::roots`'s `lock_safe_runtime_scanner_test_guard()` (10 call
-// sites), and the global GC-guard lock via `CopyingNurseryTestGuard`
-// (`gc/tests/cycle_state.rs`, `gc/tests/runtime_roots/callback_scanners.rs`).
-// `alloc_returns_sequential_handles`'s `h0 == 0, h1 == 1, h2 == 2` is exactly
-// the #7672 shape: a concurrent `SLOTS.clear()` or a concurrent `alloc()` on
-// another test thread breaks it, and it fails as "handles are not
-// sequential" rather than naming the interference. `tui::state` is not on
-// the GC guards' clear list `reset_copying_nursery_runtime_test_state()`
-// walks, so #7674's gate never saw this table either. Per-thread storage
-// removes the need for all three locks — `gc/tests/roots.rs` and friends
-// still take `lock_safe_runtime_scanner_test_guard()` for
-// scanner-registration serialization, which is unrelated to slot isolation.
+// #7680: `STATE_DIRTY` and `SLOTS` are per-thread, so tests need no lock to isolate them. A
+// concurrent `SLOTS.clear()` or `alloc()` on another test thread would break
+// `alloc_returns_sequential_handles` (the #7672 shape) and fail as "handles are not
+// sequential" rather than naming the interference. `gc/tests/roots.rs` and friends take
+// `lock_safe_runtime_scanner_test_guard()` for scanner-registration serialization, which is
+// unrelated to slot isolation.
 per_test_global! {
     /// Set when ANY state.set() call writes a different value. Cleared by
     /// the render loop at the start of each frame; checked at the bottom
@@ -48,16 +40,6 @@ per_test_global! {
     /// so any JS value (number, string, bool, object handle) round-trips
     /// cleanly.
     static SLOTS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-}
-
-/// GC root scanner — emits every slot value so heap-allocated JS
-/// arrays/objects/strings stashed via `state.set(...)` stay reachable
-/// across collections. Same rationale as `hooks::scan_hook_slot_roots`.
-/// Pre-fix only numeric-state demos worked; storing an array reference
-/// then triggering allocation freed it (#679 follow-up).
-pub fn scan_state_slot_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_state_slot_roots_mut(&mut visitor);
 }
 
 pub fn scan_state_slot_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
@@ -245,11 +227,8 @@ mod tests {
         STATE_DIRTY.store(false, Ordering::Release);
     }
 
-    /// #340/#341 re-baselined: the SLOT INDEX is still allocated
-    /// sequentially, but it is no longer what crosses into JS — the handle is
-    /// an object now, so the assertion moved onto the index it carries.
-    /// (Before: `h0 == 0`, which also meant `state(0)` handed JS
-    /// `POINTER_TAG | 0`, a tagged null.)
+    /// The SLOT INDEX is allocated sequentially. It is not what crosses into JS (the handle
+    /// is an object, #340/#341), so the assertion is on the index the handle carries.
     #[test]
     fn alloc_returns_sequential_handles() {
         reset();
@@ -259,9 +238,8 @@ mod tests {
         assert_eq!(slot_of(h0), 0);
         assert_eq!(slot_of(h1), 1);
         assert_eq!(slot_of(h2), 2);
-        // Three distinct handles, which the pre-#340 encoding could not give
-        // for the first one: `POINTER_TAG | 0` is indistinguishable from a
-        // null pointer.
+        // Three distinct handles, none of them `POINTER_TAG | 0`, which is indistinguishable
+        // from a null pointer.
         assert_ne!(h0, 0);
         assert_ne!(h0, h1);
         assert_ne!(h1, h2);

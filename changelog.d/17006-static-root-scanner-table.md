@@ -1,0 +1,1 @@
+- The GC's startup root scanners come from one static table in a fixed order instead of being registered one by one at startup, and the environment is read in one walk. Freehand --version runs 3.4k fewer instructions and the stripped binary is 106 KB smaller. (#17006).

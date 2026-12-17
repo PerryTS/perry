@@ -72,11 +72,9 @@ fn quarantine_depth_rejects_zero_and_garbage() {
     assert_eq!(parse_quarantine_depth(None), 4);
 }
 
-/// The gap this closes: `PERRY_GC_FROMSPACE_SCAN_ABORT=1` used to be completely
-/// inert on its own — `run_fromspace_scan` returned at the
-/// `fromspace_scan_enabled()` gate, so there was never anything to abort and the
-/// run reported success. An investigator reaching for the abort switch mid-hunt
-/// got a green run and no scan.
+/// `PERRY_GC_FROMSPACE_SCAN_ABORT=1` on its own must enable the scan: otherwise
+/// `run_fromspace_scan` returns at the `fromspace_scan_enabled()` gate, there is
+/// never anything to abort, and the run reports success.
 #[test]
 fn fromspace_scan_abort_implies_the_scan_runs() {
     use super::super::fromspace_scan::resolve_scan_knobs;
@@ -391,7 +389,7 @@ fn schedule_alloc_stride_knob_parses_both_states() {
     assert_eq!(parse_schedule_alloc_kb(None), 4096);
     assert_eq!(parse_schedule_alloc_kb(Some("banana")), 4096);
     assert_eq!(parse_schedule_alloc_kb(Some("")), 4096);
-    // 0 is MEANINGFUL, not garbage: it restores pre-#7728 every-poll candidacy.
+    // 0 is MEANINGFUL, not garbage: it means every-poll candidacy.
     assert_eq!(parse_schedule_alloc_kb(Some("0")), 0);
     assert_eq!(parse_schedule_alloc_kb(Some("16")), 16 * 1024);
     assert_eq!(parse_schedule_alloc_kb(Some(" 64 ")), 64 * 1024);
@@ -414,12 +412,11 @@ fn schedule_alloc_stride_knob_parses_both_states() {
     );
 }
 
-/// ★ The regression test for #7728, and the one that would have caught it.
+/// ★ The regression test for #7728.
 ///
 /// Drives a hot poll loop — the shape of every real workload under the schedule — and
-/// asserts the forced collections are BOUNDED well below the poll count. Before
-/// the fix this ratio was exactly 1.0 (70,968 forced collections for 70,963
-/// polls on the measured workload), so this assertion fails on the old code.
+/// asserts the forced collections are BOUNDED well below the poll count; a ratio of
+/// 1.0, every poll forcing a collection, fails it.
 ///
 /// It is paired with two liveness assertions, because "fast" is trivially
 /// achievable by collecting nothing and that would be a worse regression than

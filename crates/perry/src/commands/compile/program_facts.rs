@@ -836,7 +836,7 @@ fn elision_for(
         .filter_map(|t| t.class_id)
         .collect();
     out.super_unrelinked = pf.super_unrelinked.clone();
-    out.zero_sign_tolerated = pf.zero_sign_tolerated > 0;
+    out.zero_tolerant_elems = pf.zero_sign_tolerated_elems > 0;
     out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never());
     out.indexed_metadata_pristine = pf.indexed_metadata_pristine();
     // GUARDS1 class 3. `PERRY_FACTS_SABOTAGE=typed-metadata-unwritten`:
@@ -994,6 +994,7 @@ fn elision_for(
             })
             .collect()
     };
+    out.new_classes.extend(mb.new_classes.iter().copied());
     for (offset, iv) in &mb.call_arg_ranges {
         out.call_arg_ranges.insert(*offset, iv.clone());
     }
@@ -1005,6 +1006,11 @@ fn elision_for(
     out.int32_element_reads
         .extend(mb.int32_element_reads.iter().copied());
     out.element_floors.extend(mb.element_floors.iter().copied());
+    out.zero_absorbs.extend(
+        mb.zero_absorbs
+            .iter()
+            .map(|&(offset, op, nest, mask)| ((offset, op, nest), mask)),
+    );
     out.const_numbers.extend(mb.const_numbers.iter().copied());
     out.element_keys.extend(mb.element_keys.iter().copied());
     out.key_signs.extend(mb.key_signs.iter().copied());
@@ -1076,7 +1082,8 @@ fn elision_for(
             ranges: sig.ranges.clone(),
             ret: rep(&sig.ret),
             this_class: sig.this_class,
-            zero_ok: pf.zero_sign_tolerated > 0,
+            zero_tol: sig.zero_tol.clone(),
+            ret_zero_tol: sig.ret_zero_tol,
             record_params,
             record_ret,
         };
@@ -2077,6 +2084,10 @@ fn facts_rep(r: perry_wpfacts::Rep) -> perry_codegen::FactsRep {
             at_rest: a.at_rest
                 || (a.elem == ElemRep::I32
                     && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("restrep")),
+            // Negative control `noptr` (R-NOPTR-ELEM): every Array is claimed
+            // to hold no pointer element, so the check mode witness fires on
+            // an Array that holds an object.
+            noptr: a.noptr || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("noptr"),
         }),
         // A record's lanes reach codegen apart from this rep (`record_locals`,
         // `record_layouts`, the signatures' record slots); here it is Boxed.

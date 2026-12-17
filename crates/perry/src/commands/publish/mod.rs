@@ -44,15 +44,40 @@ pub(crate) use tarball::create_project_tarball_with_filters;
 // Sibling-only items used by run_async and tests.
 use config_types::{resolve_build_march, PerryToml};
 use credentials::{
-    auto_export_p12_from_keychain, prompt_target, resolve_credential, resolve_path_credential,
-    validate_credentials_for_distribute,
+    drop_apple_flags, prompt_target, remember_apple_credentials, resolve_apple_credentials,
+    resolve_credential, resolve_path_credential, validate_credentials_for_distribute, AppleInputs,
+    LiveAppleSources,
 };
 use preflight::{ios_preflight_validation, macos_preflight_validation, run_security_audit_step};
 use resolve::{resolve_bundle_id, resolve_entry};
 pub(crate) use server_api::auto_register_license;
 use server_api::{BuildManifest, BuildResponse, CredentialsPayload, ServerMessage};
 
+const WEB_LEGACY_UNSUPPORTED: &str = "`perry publish web-legacy` is not available: the build hub has no target by that name. Publish with `perry publish web`, or build the previous backend locally with `perry compile main.ts --target web-legacy -o app.html`.";
+
+/// Checked before consent, credentials or any upload.
+fn refuse_web_legacy(args: &PublishArgs) -> Result<()> {
+    if matches!(args.platform, Some(Platform::WebLegacy)) {
+        bail!(WEB_LEGACY_UNSUPPORTED);
+    }
+    Ok(())
+}
+
+/// `web-runtime` and `wasm` are old spellings of `web`; say so once.
+fn warn_old_web_spelling(args: &PublishArgs) {
+    let typed = match args.platform {
+        Some(Platform::WebRuntime) => "web-runtime",
+        Some(Platform::Wasm) => "wasm",
+        _ => return,
+    };
+    if let Some(warning) = super::compile::web_target::resolve(typed).and_then(|r| r.warning) {
+        eprintln!("{warning}");
+    }
+}
+
 pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u8) -> Result<()> {
+    refuse_web_legacy(&args)?;
+    warn_old_web_spelling(&args);
     if !check_beta_consent("publish") {
         bail!("Aborted.");
     }
@@ -63,7 +88,7 @@ pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u
         Some(Platform::Android) | Some(Platform::Wearos) => Some("android"),
         Some(Platform::Linux) => Some("linux"),
         Some(Platform::Windows) => Some("windows"),
-        Some(Platform::Web) => Some("web"),
+        Some(Platform::Web | Platform::WebRuntime | Platform::Wasm) => Some("web"),
         _ => Some("macos"),
     };
 
@@ -80,8 +105,25 @@ pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u
     result
 }
 
+/// A saved `default_target` can name something publish does not know; show that
+/// name rather than a platform it is not.
+fn target_display_name(target: &str) -> &str {
+    match target {
+        "macos" => "macOS",
+        "ios" => "iOS",
+        "visionos" => "visionOS",
+        "tvos" => "tvOS",
+        "watchos" => "watchOS",
+        "android" => "Android",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "web" => "Web",
+        other => other,
+    }
+}
+
 #[allow(unused_assignments)] // see the `done` declaration below
-fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Result<()> {
+fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> Result<()> {
     let project_dir = args.project.canonicalize().unwrap_or(args.project.clone());
 
     // Load .env file from project directory (if present) so users can set
@@ -159,7 +201,8 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
             Platform::Wearos => "android".to_string(),
             Platform::Linux => "linux".to_string(),
             Platform::Windows => "windows".to_string(),
-            Platform::Web => "web".to_string(),
+            Platform::Web | Platform::WebRuntime | Platform::Wasm => "web".to_string(),
+            Platform::WebLegacy => bail!(WEB_LEGACY_UNSUPPORTED),
         }
     } else if let Some(ref t) = saved.default_target {
         // Have a saved default — use it (user can change via prompt below)
@@ -170,23 +213,20 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
         bail!("No target specified. Use: perry publish <macos|ios|visionos|tvos|watchos|android|linux|windows|web>");
     };
 
-    let target_display = match target_name.as_str() {
-        "ios" => "iOS",
-        "visionos" => "visionOS",
-        "tvos" => "tvOS",
-        "watchos" => "watchOS",
-        "android" => "Android",
-        "linux" => "Linux",
-        "windows" => "Windows",
-        "web" => "Web",
-        _ => "macOS",
-    };
+    let target_display = target_display_name(&target_name);
     let is_ios = target_name == "ios";
     let is_visionos = target_name == "visionos";
     let is_tvos = target_name == "tvos";
     let is_watchos = target_name == "watchos";
     let is_android = target_name == "android";
     let is_linux = target_name == "linux";
+    let ignored_flags = drop_apple_flags(&mut args, &target_name);
+    if !ignored_flags.is_empty() {
+        eprintln!(
+            "  Ignoring {} for {target_display}: only macOS, iOS, visionOS, tvOS and watchOS use Apple credentials.",
+            ignored_flags.join(", ")
+        );
+    }
 
     // --- Resolve Linux libc (#4826) ---
     // `--libc` CLI flag wins over the `[linux] libc` perry.toml setting.
@@ -270,15 +310,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
 
     // Auto-increment build_number for targets that need monotonic build numbers
     let is_windows = target_name == "windows";
-    let is_web = target_name == "web";
-    let is_macos = !is_ios
-        && !is_visionos
-        && !is_tvos
-        && !is_watchos
-        && !is_android
-        && !is_linux
-        && !is_windows
-        && !is_web;
+    let is_macos = target_name == "macos";
     let macos_needs_upload =
         is_macos && matches!(macos_distribute.as_deref(), Some("appstore") | Some("both"));
     let build_number =
@@ -591,136 +623,31 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
         None
     };
 
-    // Apple credentials (for macOS and iOS)
-    let apple_team_id = if !is_android {
-        resolve_credential(
-            args.apple_team_id.as_deref(),
-            "PERRY_APPLE_TEAM_ID",
-            toml_team_id
-                .as_deref()
-                .or_else(|| saved.apple.as_ref().and_then(|a| a.team_id.as_deref())),
-            "  Apple Team ID",
-            false,
-            interactive,
-        )
-    } else {
-        args.apple_team_id.clone()
-    };
-
-    let apple_identity_base = if !is_android {
-        resolve_credential(
-            args.apple_identity.as_deref(),
-            "PERRY_APPLE_IDENTITY",
-            toml_signing_identity.as_deref(),
-            "  Signing Identity",
-            false,
-            interactive,
-        )
-    } else {
-        args.apple_identity.clone()
-    };
-    // For macOS, prefer a target-specific signing_identity from perry.toml [macos]
-    let apple_identity = if !is_ios && !is_android && !is_linux {
-        macos_signing_identity
-            .clone()
-            .or_else(|| apple_identity_base.clone())
-    } else {
-        apple_identity_base.clone()
-    };
-
-    let apple_p8_key_path = if !is_android {
-        resolve_path_credential(
-            args.apple_p8_key.as_deref(),
-            "PERRY_APPLE_P8_KEY",
-            toml_p8_key_path
-                .as_deref()
-                .or_else(|| saved.apple.as_ref().and_then(|a| a.p8_key_path.as_deref())),
-            "  App Store Connect .p8 key path",
-            interactive,
-        )
-    } else {
-        args.apple_p8_key
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string())
-    };
-
-    // .p12 certificate for code signing (path saved, password never saved)
-    // Priority: CLI → env → perry.toml → ~/.perry/config.toml → auto-export from Keychain → skip
-    let (apple_certificate_path, auto_exported_p12) = if !is_android && !is_linux {
-        // Check explicit path first (CLI flag, env var, perry.toml, or saved config)
-        let explicit_path = resolve_path_credential(
-            args.certificate.as_deref(),
-            "PERRY_APPLE_CERTIFICATE",
-            toml_certificate.as_deref(),
-            "",    // empty prompt — don't prompt, we'll try auto-export instead
-            false, // never prompt for path
-        );
-        if explicit_path.is_some() {
-            (explicit_path, None)
-        } else {
-            // Try auto-export from Keychain
-            let auto = auto_export_p12_from_keychain(apple_identity.as_deref(), interactive);
-            (None, auto)
-        }
-    } else {
-        (None, None)
-    };
-    let apple_certificate_password = if apple_certificate_path.is_some() {
-        // Explicit .p12 file — need password
-        // Check for auto-generated cert (lives in ~/.perry/) — use known password
-        let is_auto_generated = apple_certificate_path
-            .as_deref()
-            .map(|p| p.contains("/.perry/"))
-            .unwrap_or(false);
-        std::env::var("PERRY_APPLE_CERTIFICATE_PASSWORD")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                if is_auto_generated {
-                    Some("perry-auto".to_string())
-                } else if interactive {
-                    dialoguer::Password::new()
-                        .with_prompt("  Certificate password")
-                        .interact()
-                        .ok()
-                        .filter(|s| !s.is_empty())
-                } else {
-                    None
-                }
-            })
-    } else {
-        None
-    };
-
-    let apple_key_id = if !is_android {
-        resolve_credential(
-            args.apple_key_id.as_deref(),
-            "PERRY_APPLE_KEY_ID",
-            toml_key_id
-                .as_deref()
-                .or_else(|| saved.apple.as_ref().and_then(|a| a.key_id.as_deref())),
-            "  App Store Connect Key ID",
-            false,
-            interactive,
-        )
-    } else {
-        args.apple_key_id.clone()
-    };
-
-    let apple_issuer_id = if !is_android {
-        resolve_credential(
-            args.apple_issuer_id.as_deref(),
-            "PERRY_APPLE_ISSUER_ID",
-            toml_issuer_id
-                .as_deref()
-                .or_else(|| saved.apple.as_ref().and_then(|a| a.issuer_id.as_deref())),
-            "  App Store Connect Issuer ID",
-            false,
-            interactive,
-        )
-    } else {
-        args.apple_issuer_id.clone()
-    };
+    // Apple credentials: only the Apple targets read any of them.
+    let apple = resolve_apple_credentials(
+        &target_name,
+        &args,
+        &AppleInputs {
+            saved: saved.apple.as_ref(),
+            is_ios,
+            toml_team_id: toml_team_id.as_deref(),
+            toml_signing_identity: toml_signing_identity.as_deref(),
+            macos_signing_identity: macos_signing_identity.as_deref(),
+            toml_p8_key_path: toml_p8_key_path.as_deref(),
+            toml_certificate: toml_certificate.as_deref(),
+            toml_key_id: toml_key_id.as_deref(),
+            toml_issuer_id: toml_issuer_id.as_deref(),
+        },
+        &mut LiveAppleSources { interactive },
+    );
+    let apple_team_id = apple.team_id.clone();
+    let apple_identity = apple.identity.clone();
+    let apple_p8_key_path = apple.p8_key_path.clone();
+    let apple_certificate_path = apple.certificate_path.clone();
+    let auto_exported_p12 = apple.auto_exported_p12.clone();
+    let apple_certificate_password = apple.certificate_password.clone();
+    let apple_key_id = apple.key_id.clone();
+    let apple_issuer_id = apple.issuer_id.clone();
 
     // Provisioning profile (iOS always, macOS when distributing to App Store)
     let macos_needs_profile = is_macos
@@ -1014,14 +941,6 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
 
     // Pre-flight credential validation — fail fast before building the tarball
     {
-        let is_macos = !is_android
-            && !is_ios
-            && !is_visionos
-            && !is_tvos
-            && !is_watchos
-            && !is_linux
-            && !is_windows
-            && !is_web;
         validate_credentials_for_distribute(
             is_android,
             android_distribute.as_deref(),
@@ -1162,23 +1081,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
     if server_url != "https://hub.perryts.com" {
         saved.server = Some(server_url.clone());
     }
-    if !is_android {
-        let apple = saved.apple.get_or_insert_with(AppleSavedConfig::default);
-        if apple_team_id.is_some() {
-            apple.team_id = apple_team_id.clone();
-        }
-        if apple_p8_key_path.is_some() {
-            apple.p8_key_path = apple_p8_key_path.clone();
-        }
-        if apple_key_id.is_some() {
-            apple.key_id = apple_key_id.clone();
-        }
-        if apple_issuer_id.is_some() {
-            apple.issuer_id = apple_issuer_id.clone();
-        }
-        // Project-specific fields (signing_identity, certificate, provisioning_profile)
-        // are NOT saved to global config — they belong in perry.toml [ios]/[macos]
-    }
+    remember_apple_credentials(&mut saved, &target_name, &apple);
     if is_android {
         let android_saved = saved
             .android

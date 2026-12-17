@@ -148,12 +148,14 @@ fn unary_needs_a_numeric_operand() {
 #[test]
 fn a_nested_byte_read_is_a_numeric_key() {
     let inner_numeric = Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(1)),
         index: Box::new(Expr::Integer(0)),
     };
     assert!(structural(&inner_numeric));
 
     let inner_symbol = Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(1)),
         index: Box::new(sym("iterator")),
     };

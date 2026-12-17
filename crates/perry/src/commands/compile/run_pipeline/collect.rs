@@ -51,7 +51,7 @@ pub(super) fn run(
     let skip_transforms = args
         .target
         .as_deref()
-        .is_some_and(|t| WEB_TARGET_NAMES.contains(&t));
+        .is_some_and(|t| WEB_LEGACY_TARGET_NAMES.contains(&t));
     let progress = VerboseProgress::new(format, verbose);
 
     // Issue #444: canonicalize the user's entry path once so collect_modules

@@ -1,0 +1,5 @@
+### Changed
+
+- Every `Math` function now gives Node's result bit for bit: perry computes them with a port of V8's own code (fdlibm for `acos`…`tanh`, `exp`, `log*`, `cbrt`, `sin`/`cos`/`tan`, `atan2`; Torque's algorithm for `Math.hypot`, including the three- and N-argument sums), in the new crate `perry-math`. Before, the platform libm differed from Node in up to 21% of inputs (`Math.hypot`), and in 0.05% or more for 20 of 22 functions. `Math.pow` and `**` use glibc's algorithm on Linux (as Node does there), chosen per CPU like glibc; macOS, Windows and Android keep the platform `pow`, as Node does.
+- A native glibc Linux executable no longer loads `libm.so`: the runtime defines the C math names itself, and `-lm` is linked only as needed (about 32k instructions less on `--version` of a Freehand build, measured).
+- An enum member `A = 2 ** 0.5` is folded at compile time only when the result is the same on every CPU (glibc's plain and FMA `pow` agree); otherwise the program computes it at run time.

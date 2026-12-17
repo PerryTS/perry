@@ -127,9 +127,8 @@ pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -
         // call-expression path, and a bare method-VALUE read must stay a plain
         // PropertyGet (a bound-method read), never a 0-arg invoking dispatch.
         "__disposable__" => prop == "disposed",
-        // Other native modules historically routed every uncovered member to
-        // the dispatching fallback. They have no observed user-own-property
-        // surface, so preserve that: dispatch any member not handled by the
+        // Other native modules route every uncovered member to the dispatching fallback. They
+        // have no observed user-own-property surface, so dispatch any member not handled by the
         // PropertyGet arms above.
         "dns" | "dns/promises" | "dgram" | "inspector" | "inspector/promises" | "url"
         | "worker_threads" | "util" | "sys" | "console" => true,

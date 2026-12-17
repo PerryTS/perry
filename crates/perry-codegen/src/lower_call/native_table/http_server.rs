@@ -100,7 +100,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         method: "read",
         class_filter: Some("IncomingMessage"),
         runtime: "js_node_http_im_read",
-        args: &[],
+        args: &[NA_F64],
         ret: NR_F64,
     },
     NativeModSig {
@@ -206,9 +206,8 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         // #2132: arg2/arg3 are raw JSValues so the runtime can disambiguate
         // the `writeHead(status, headers)` vs `writeHead(status, statusMessage,
         // headers)` overloads (string ⇒ statusMessage, object ⇒ headers) and
-        // serialize the headers object. Previously typed `NA_STR`, which
-        // coerced a headers *object* to `"[object Object]"` and silently
-        // dropped every header passed via `writeHead`.
+        // serialize the headers object. `NA_STR` would coerce a headers *object* to
+        // `"[object Object]"` and silently drop every header passed via `writeHead`.
         args: &[NA_F64, NA_JSV, NA_JSV],
         ret: NR_GCPTR,
     },

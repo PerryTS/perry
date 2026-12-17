@@ -817,7 +817,7 @@ fn private_receiver_evaluation_brand(receiver: f64) -> Option<f64> {
     private_evaluation_brand_value(receiver)
 }
 
-/// The pre-#10501 route, for a method the vtable does not resolve: record the
+/// The fallback route, for a method the vtable does not resolve: record the
 /// hint the generic guard would have, then dispatch by storage name.
 #[cold]
 unsafe fn private_method_call_by_storage_name(

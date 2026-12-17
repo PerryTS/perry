@@ -16,10 +16,9 @@ pub extern "C" fn js_dynamic_array_get(value: f64, index: i32) -> f64 {
 
     // Check if this is a NaN-boxed string. #1781: accept inline SSO short
     // strings too — `is_string()` is STRING_TAG-only, so `(s as any)[0]`
-    // for a <=5-char `s` previously fell through to the pointer path
-    // (js_nanbox_get_pointer returns 0 for SSO) and yielded `undefined`
-    // instead of the character. Materialize SSO bytes to a heap header so
-    // the existing char-at logic applies unchanged.
+    // for a <=5-char `s` would fall through to the pointer path (js_nanbox_get_pointer
+    // returns 0 for SSO) and yield `undefined` instead of the character. Materialize SSO
+    // bytes to a heap header so the existing char-at logic applies unchanged.
     if jsval.is_any_string() {
         // String character access
         let str_ptr = js_get_string_pointer_unified(value) as *const crate::string::StringHeader;

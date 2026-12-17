@@ -19,15 +19,14 @@
 //!
 //! # The rule
 //!
-//! Before #7148 there were six `force_full_scan()` sites and no way to tell,
-//! for any given program, whether any of them ever ran. "It never fires in
-//! practice" was an assumption. Per CLAUDE.md's four-ways-a-gate-cannot-fail
-//! rule — *a gate must assert its subject was live* — an unobservable fallback
-//! is indistinguishable from a fallback that fires on every cycle.
+//! For any given program, whether any `force_full_scan()` site ever ran must be
+//! observable: "it never fires in practice" is an assumption. Per CLAUDE.md's
+//! four-ways-a-gate-cannot-fail rule — *a gate must assert its subject was live* — an
+//! unobservable fallback is indistinguishable from one that fires on every cycle.
 //!
 //! Every site therefore records itself here, and the two *deferral* paths that
 //! replace a scan with a precise safepoint collection record themselves too.
-//! A test or a benchmark can now assert both halves of the claim:
+//! A test or a benchmark can assert both halves of the claim:
 //!
 //! * the conservative fallback did **not** fire (`scan_fallback_count`), and
 //! * the precise safepoint collection that replaced it **did**
@@ -56,7 +55,7 @@ use std::cell::Cell;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ConservativeScanSite {
     /// `gc_check_trigger` old-gen reclaim, at an allocation point. Automatic.
-    /// Since #11873 the allocation point defers the reclaim to the next precise
+    /// The allocation point defers the reclaim (#11873) to the next precise
     /// safepoint (`SafepointDrainKind::OldReclaim`) and collects itself only as
     /// a valve: after old pressure grew another growth band past the deferral
     /// point without reaching one, or with loop polls off. This counter is how
@@ -70,14 +69,10 @@ pub(crate) enum ConservativeScanSite {
     EmergencyReclaim,
     /// `js_gc_module_minor` — explicit `perry/gc` `minor()`. Explicit.
     ///
-    /// ★ This is the LAST explicit site. `manual_gc_collect_now` (`gc()`) used
-    /// to be the other one; #7558 removed its scan, so the variant that named
-    /// it is deleted rather than kept unconstructible — same rule as
-    /// `HostPressure` below. `minor()` is deliberately NOT changed in the same
-    /// breath: dropping the scan there makes the *copying* minor eligible, so
-    /// the collection starts relocating survivors instead of merely retaining
-    /// less. That is a different risk with a different proof obligation, and
-    /// bundling it would have made one A/B answer two questions.
+    /// ★ This is the LAST explicit site: `gc()` takes no scan (#7558). `minor()` keeps
+    /// its scan deliberately: dropping it makes the *copying* minor eligible, so the
+    /// collection starts relocating survivors instead of merely retaining less. That is
+    /// a different risk with a different proof obligation.
     ManualMinor,
     /// `PERRY_GC_SAFEPOINT_ONLY` heal (#7174 research): a precise-root
     /// collection began outside a declared safepoint, so the contract forces
@@ -85,18 +80,15 @@ pub(crate) enum ConservativeScanSite {
     /// stack maps only describe at mapped PCs. Automatic, and research-mode
     /// only — it cannot fire unless the contract env is set.
     SafepointContractHeal,
-    // ★ There is deliberately no `ManualCollect` variant either. `gc()` used to
-    // force the scan (#4977) and be counted here; #7558 established that the
-    // precise root set covers its callsite and removed the force. The variant
-    // is DELETED rather than kept for symmetry, for exactly the reason the
-    // `HostPressure` note below gives: an arm nothing can produce is a claim no
-    // test can check, and its `count=0` would read as "the site is quiet" when
-    // the truth is "the site is gone".
+    // ★ There is deliberately no `ManualCollect` variant either: the precise root set
+    // covers the `gc()` callsite (#7558), so it forces no scan. An arm nothing can
+    // produce is a claim no test can check, and its `count=0` would read as "the site is
+    // quiet" when the truth is "the site is gone".
     //
     // ★ There is deliberately no `HostPressure` variant. `js_gc_memory_pressure`
-    // used to force the scan unconditionally; after #7148 it either collects
-    // with precise roots (empty shadow stack) or defers to a safepoint (a
-    // generated frame is live), so it has no conservative arm left to count.
+    // forces no scan (#7148): it either collects with precise roots (empty shadow
+    // stack) or defers to a safepoint (a generated frame is live), so it has no conservative
+    // arm left to count.
     // The site is not "unreached", it is **deleted** — which is the strongest
     // form of what #7148 asks for, and why an unconstructed variant kept here
     // "for completeness" would be the wrong kind of tidy: an enum arm nothing

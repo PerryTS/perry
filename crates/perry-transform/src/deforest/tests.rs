@@ -480,7 +480,7 @@ fn deforests_producer_called_from_class_method() {
 // `js_array_grow` does not grow in place — it allocates elsewhere, copies, and
 // leaves a FORWARDING STUB at the old address. The producer's push write-back
 // re-points its own out-param slot; nothing re-points the caller's binding. So
-// before this fix `const keep = build(1000)` left `keep` holding a stub as soon
+// without this, `const keep = build(1000)` would leave `keep` holding a stub as soon
 // as the array outgrew `MIN_ARRAY_CAPACITY` (16) — invisible through the
 // runtime, which resolves the chain at every entry point, and fatal to emitted
 // code that dereferences the head (the #7612 / #7660 SIGBUS, at N = 17).

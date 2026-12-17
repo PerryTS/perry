@@ -87,7 +87,9 @@ crate::cteval!(pure);
 /// then takes its complete push.
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
-/// receiver registers stay valid across the call.
+/// receiver registers stay valid across the call. Not a GC leaf: a large grow
+/// births young-large storage, which arms the loop poll
+/// (`arm_young_after_large_birth`), so its class is `AllocOnly`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {
@@ -256,7 +258,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // The no-collect form has just declined every request past the
         // ceiling, so `wanted` is its capacity as is. Only the collecting form
         // can answer with the RangeError, and the no-collect one carries no
-        // edge to the throw at all (`js_array_grow_for_push` is a GC leaf).
+        // edge to the throw at all (`js_array_grow_for_push` never throws).
         let new_capacity = if MAY_COLLECT {
             super::alloc::array_capacity_or_throw(wanted)
         } else {
@@ -1043,7 +1045,7 @@ fn object_backed_push_fast(arr: *mut ArrayHeader, value: f64) -> bool {
 #[inline]
 unsafe fn js_array_push_f64_resolved(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     // One resolved header word answers every policy/layout question below.
-    // Re-entering the public helpers here used to run `clean_arr_ptr` (and its
+    // Re-entering the public helpers here would run `clean_arr_ptr` (and its
     // allocator-ownership proof) once for each individual bit test.
     // SAFETY: `clean_arr_ptr_mut` just returned this live head and no
     // allocation or safepoint intervenes before the read.
@@ -1692,11 +1694,9 @@ pub extern "C" fn js_array_set_length_strict(arr: *mut ArrayHeader, new_length: 
         return;
     }
     if cleaned.is_null() {
-        // #7574: `a.length = n` on a `class X extends Array` instance reached
-        // here through the `is_array_expr`-keyed `property_set` lowering and
-        // wrote the first `ObjectHeader` word (`class_id` since #8113 — i.e.
-        // the write corrupts class identity, not an inert tag). Perform the
-        // Array-exotic
+        // #7574: `a.length = n` on a `class X extends Array` instance reaches here through the
+        // `is_array_expr`-keyed `property_set` lowering. Writing the first `ObjectHeader` word
+        // (`class_id`) would corrupt class identity, so perform the Array-exotic
         // `Set(O, "length", n, true)` on the object instead.
         if let Some(recv) = crate::array::subclass::array_object_receiver(arr) {
             crate::array::subclass::array_object_set_length(recv, new_length);
@@ -1845,9 +1845,9 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
                             .then_some(index)
                     })
                     .collect();
-                sparse_indices.sort_unstable_by(|a, b| b.cmp(a));
+                sparse_indices.sort_unstable();
                 sparse_indices.dedup();
-                for i in sparse_indices {
+                for i in sparse_indices.into_iter().rev() {
                     if js_array_delete(arr, i) == 0 {
                         (*arr).length = i + 1;
                         refresh_array_numeric_layout(arr);
@@ -1876,6 +1876,8 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
             // extensions logical and let later indexed writes choose storage.
             if n > (*arr).capacity && n > 1_000_000 {
                 (*arr).length = n;
+                // A raise of `length` that writes no slot and notes nothing.
+                crate::array::element_shape::clear_element_shape(arr);
                 refresh_array_numeric_layout(arr);
                 return Ok(());
             }

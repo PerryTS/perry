@@ -1454,10 +1454,9 @@ fn class_capture_value_or_rejects_tag_stripped_fallback() {
 /// when the receiver's `Map` type is erased to `any` (`map.size` dispatched
 /// through `js_object_get_field_by_name`) — reaches the `.size` fast path,
 /// which calls `own_key_present(map, "size")`. A `MapHeader` is not an
-/// `ObjectHeader` and has no `keys_array` field; treating it as one used to
-/// read unrelated bytes and then SIGBUS on the derived GC-type-tag load.
-/// `own_key_present` now answers `false` for a non-`GC_TYPE_OBJECT` receiver,
-/// so the read falls through to the `Map.size` tail.
+/// `ObjectHeader` and has no `keys_array` field; treating it as one would read unrelated
+/// bytes and then SIGBUS on the derived GC-type-tag load. `own_key_present` answers `false`
+/// for a non-`GC_TYPE_OBJECT` receiver, so the read falls through to the `Map.size` tail.
 #[test]
 fn map_size_by_name_does_not_oob_read_keys_array() {
     unsafe {

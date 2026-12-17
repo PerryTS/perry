@@ -1,7 +1,7 @@
 // demonstrates: a styled counter card using the real free-function API
 // docs: docs/src/ui/styling.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, web, wasm
+// targets: ios-simulator, web
 
 import {
     App,

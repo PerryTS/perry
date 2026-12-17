@@ -73,8 +73,7 @@ fn replace_all_coerces_a_non_string_pattern_via_to_string() {
 #[test]
 fn replace_coerces_a_missing_replacement_to_undefined() {
     // "ab".replace("b") — §22.1.3.19 runs ToString(replaceValue) even for an
-    // absent arg: ToString(undefined) === "undefined" → "aundefined" (Node
-    // agrees). The old shape substituted an empty replacement.
+    // absent arg: ToString(undefined) === "undefined" → "aundefined" (Node agrees).
     unsafe {
         let r = call_string_method("ab", "replace", &[short(b"b")]);
         assert_string_result(r, "aundefined", "\"ab\".replace(\"b\")");
