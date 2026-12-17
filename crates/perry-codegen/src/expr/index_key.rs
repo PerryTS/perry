@@ -341,6 +341,16 @@ fn witness_sign(ctx: &mut FnCtx<'_>, key: &str, fact: KeyFact) {
 }
 
 fn normalize_keyed(ctx: &mut FnCtx<'_>, key: &str, expr: Option<&Expr>, wrap: bool) -> String {
+    // INTSUM1 R-EXACT-SUM: `key` is `sitofp` of an exact integer `k`
+    // (|k| < 2^53). It is an index below 2^31 iff `0 <= k < 2^31`, one
+    // unsigned compare; every other key is -1, as the normalizer gives.
+    if let Some(k) = super::i32_fast_path::exact::source_of(ctx, key) {
+        let _ = wrap;
+        let blk = ctx.block();
+        let valid = blk.icmp_ult(I64, &k, "2147483648");
+        let index = blk.trunc(I64, &k, I32);
+        return blk.select(I1, &valid, I32, &index, "-1");
+    }
     let source = ctx
         .func
         .blocks()

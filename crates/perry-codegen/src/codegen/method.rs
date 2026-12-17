@@ -923,6 +923,7 @@ pub(super) fn compile_method(
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
+        exact_i64_doubles: Default::default(),
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
         call_free_tier_loops: 0,

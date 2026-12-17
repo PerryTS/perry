@@ -21,6 +21,7 @@ use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
 #[cfg(test)]
 mod bits_tests;
 mod native_narrow;
+pub(crate) mod exact;
 pub(crate) mod temps;
 
 use native_narrow::{

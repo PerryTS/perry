@@ -210,6 +210,7 @@ pub(crate) use helpers::{
     is_global_this_builtin_name, lower_expr_with_expected_type, lower_js_args_array,
     unbox_ffi_str_arg, unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
 };
+pub(crate) use i32_fast_path::exact as exact_sum;
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
     can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region, flat_const_index_get_target,
@@ -1469,6 +1470,9 @@ pub(crate) struct FnCtx<'a> {
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
     /// path, so that lowering does not take the rule again and recurse.
     pub ta_int_cmp_off: bool,
+    /// INTSUM1: doubles made by `sitofp` of an exact-chain i64, with that i64
+    /// (`i32_fast_path::exact::source_of`).
+    pub exact_i64_doubles: std::collections::HashMap<String, String>,
     /// Array bindings a nopoll fast copy found live (not forwarded) at its
     /// entry, after healing them there (`heal_holder::heal_at_entry`): the
     /// copy's reads of them skip the forwarded test. Set only while that
@@ -5338,6 +5342,13 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
         Expr::Binary {
             op, left, right, ..
         } => {
+            // INTSUM1 R-EXACT-SUM: an exact integer chain past int32 is an
+            // i64 sum, `sitofp` once (exact below 2^53).
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
+                if let Some(d) = i32_fast_path::exact::try_lower_double(ctx, expr)? {
+                    return Ok(Some(LoweredValue::f64(d)));
+                }
+            }
             if let Some(lowered) = lower_bitwise_binary_value(ctx, *op, left, right)? {
                 return Ok(Some(lowered));
             }
