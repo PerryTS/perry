@@ -1286,6 +1286,8 @@ pub enum Cons {
     /// made `tok` (`Model::regexp_pattern`).
     RegExpPattern { tok: Tok },
     Plus {
+        /// Direct sum operands in source order, independent of which side woke.
+        nested: [bool; 2],
         str: NodeId,
         num: NodeId,
         other: NodeId,

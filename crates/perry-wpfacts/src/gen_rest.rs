@@ -1095,6 +1095,7 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     empty,
                     Cons::Plus {
+                        nested: [false, Self::concat_operand(x)],
                         str: out,
                         num: nl,
                         other: v,
@@ -1104,6 +1105,7 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     v,
                     Cons::Plus {
+                        nested: [false, Self::concat_operand(x)],
                         str: out,
                         num: nr,
                         other: empty,
@@ -1137,6 +1139,7 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     empty,
                     Cons::Plus {
+                        nested: [false; 2],
                         str: out,
                         num: nl,
                         other: v,
@@ -1146,6 +1149,7 @@ impl<'a> Gen<'a> {
                 self.m.cons(
                     v,
                     Cons::Plus {
+                        nested: [false; 2],
                         str: out,
                         num: nr,
                         other: empty,
