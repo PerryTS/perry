@@ -44,6 +44,10 @@ pub(crate) fn load_base(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option<(ScopeSlo
         return Ok(Some((slot, capture.bits)));
     }
     if let Some(&capture_idx) = ctx.closure_captures.get(&id) {
+        // R-SCOPE-BASE-ROOT: the base rooted at the closure's entry.
+        if let Some(base) = ctx.scope_capture_bases.get(&capture_idx) {
+            return Ok(Some((slot, base.clone())));
+        }
         let closure_ptr = crate::expr::current_closure_ptr_value(ctx, "scoped capture")?;
         let offset = crate::target_layout::closure_header_size_bytes(ctx.target_triple)
             + 8 * capture_idx as u64;

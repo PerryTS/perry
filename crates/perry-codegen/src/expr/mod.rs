@@ -994,6 +994,11 @@ pub(crate) struct FnCtx<'a> {
     /// for the invocation, so these SSA values remain valid across safepoints
     /// even though the closure object itself may relocate.
     pub trusted_box_capture_ptrs: std::collections::HashMap<u32, TrustedBoxCapturePtr>,
+    /// R-SCOPE-BASE-ROOT: a closure body's captured scope object bases, by
+    /// capture index, loaded once at entry into a frame root
+    /// (`closure_capture_cells::cache_scope_bases`). `scope_env::access::load_base`
+    /// reads these instead of the closure's capture slot.
+    pub scope_capture_bases: std::collections::HashMap<u32, String>,
     /// Cell roots a statement of an enclosing (or the current) statement
     /// list initialized, so a closure born below needs no birth check for them
     /// (`crate::stmt::binding_cell`).
@@ -2114,6 +2119,9 @@ pub(crate) struct TrustedBoxCapturePtr {
     /// Integer address of the cell (`bits` for a box, `bits + 8 * index` for
     /// a scope slot), for the trusted accessor's cold TDZ arm.
     pub cell_bits: String,
+    /// Whether `bits` was loaded from a frame root (the reload pass re-reads
+    /// it below each collection point). An unrooted entry is a plain load.
+    pub rooted: bool,
 }
 
 /// (Issue #50) Info about a flat-folded const 2D int array.
