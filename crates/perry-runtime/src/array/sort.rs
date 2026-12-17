@@ -17,13 +17,37 @@ mod indices;
 pub(crate) struct ComparatorCall {
     comparator: *const ClosureHeader,
     direct: crate::closure::DirectCall2,
+    method: ArraySortMethod,
+}
+
+/// The Array method a comparator sort runs for. V8 takes different steps
+/// for short arrays in each (measured on Node 26.12.1): `sort` inserts every
+/// element from the second one on when there are at most seven, `toSorted`
+/// counts the first natural run at every length. Typed arrays ignore it.
+#[derive(Clone, Copy)]
+enum ArraySortMethod {
+    Sort,
+    ToSorted,
+}
+
+impl ArraySortMethod {
+    /// Longest Array that V8 sorts by binary insertion alone, without first
+    /// counting its natural run.
+    fn insertion_only_up_to(self) -> usize {
+        match self {
+            ArraySortMethod::Sort => 7,
+            ArraySortMethod::ToSorted => 1,
+        }
+    }
 }
 
 impl ComparatorCall {
+    /// The comparator of `sort` (typed arrays ignore the method).
     pub(crate) fn new(comparator: *const ClosureHeader) -> Self {
         ComparatorCall {
             comparator,
             direct: crate::closure::DirectCall2::resolve(comparator),
+            method: ArraySortMethod::Sort,
         }
     }
 
@@ -33,16 +57,16 @@ impl ComparatorCall {
         handle.with_const_ptr(|comparator| Self { comparator, ..self })
     }
 
-    /// Stable merge predicate for `CompareArrayElements`: ToNumber of the
-    /// callback result, with NaN treated as equality. Ordered comparisons
-    /// classify every ordinary number using one set of floating-point flags;
-    /// only an unordered (NaN or boxed) result needs coercion.
+    /// `CompareArrayElements` as one number: ToNumber of the callback
+    /// result, with NaN read as 0. Ordered comparisons classify every
+    /// ordinary number using one set of floating-point flags; only an
+    /// unordered (NaN or boxed) result needs coercion.
     ///
     /// The closure address is re-read from its root before each callback;
     /// `direct` is a static code address and remains valid across relocation.
     #[inline(always)]
-    pub(crate) fn less_equal_at(&self, comparator: *const ClosureHeader, a: f64, b: f64) -> bool {
-        let mut r = self
+    pub(crate) fn order_at(&self, comparator: *const ClosureHeader, a: f64, b: f64) -> f64 {
+        let r = self
             .direct
             .call(comparator, crate::closure::plain_call_receiver(), a, b);
         // One predictable branch for every number. The answer itself must
@@ -50,14 +74,22 @@ impl ComparatorCall {
         // the sort's branch-free choice into a branch on the answer, which
         // random input mispredicts every other time.
         if r.is_nan() {
-            r = order_of_non_number(r);
+            order_of_non_number(r)
+        } else {
+            r
         }
-        r <= 0.0
+    }
+
+    /// Stable merge predicate: the comparator's answer for (a, b) is not
+    /// above 0.
+    #[inline(always)]
+    pub(crate) fn less_equal_at(&self, comparator: *const ClosureHeader, a: f64, b: f64) -> bool {
+        self.order_at(comparator, a, b) <= 0.0
     }
 }
 
-/// -1 or 1 for a comparator result that is not an ordered number. Unary plus
-/// implements abstract ToNumber, including rejection of BigInt returned
+/// -1, 0 or 1 for a comparator result that is not an ordered number. Unary
+/// plus implements abstract ToNumber, including rejection of BigInt returned
 /// directly or by an object's coercion hook. Number() deliberately accepts
 /// BigInt and is not the sort coercion contract. NaN counts as equal.
 #[cold]
@@ -66,8 +98,10 @@ fn order_of_non_number(r: f64) -> f64 {
     let n = unsafe { crate::value::js_dynamic_pos(r) };
     if n > 0.0 {
         1.0
-    } else {
+    } else if n < 0.0 {
         -1.0
+    } else {
+        0.0
     }
 }
 
@@ -265,9 +299,10 @@ unsafe fn sort_permutation(
             cmp_handle.get_raw_const_ptr::<ClosureHeader>() as *mut u8,
         ],
         |roots| {
-            indices::sort_words(
+            indices::sort_array_words(
                 order,
                 scratch,
+                c.method.insertion_only_up_to(),
                 #[inline(always)]
                 |a, b| {
                     // Each slot is bound to the shadow stack and rewritten by
@@ -276,7 +311,7 @@ unsafe fn sort_permutation(
                     roots.with_const_ptr(0, |arr: *const ArrayHeader| {
                         roots.with_const_ptr(1, |comparator: *const ClosureHeader| {
                             let elements = crate::array::array_elements_ptr(arr) as *const f64;
-                            c.less_equal_at(
+                            c.order_at(
                                 comparator,
                                 *elements.add(a as usize),
                                 *elements.add(b as usize),
@@ -845,6 +880,23 @@ pub extern "C" fn js_array_sort_with_comparator(
     arr: *mut ArrayHeader,
     comparator: *const ClosureHeader,
 ) -> *mut ArrayHeader {
+    sort_with_comparator(arr, comparator, ArraySortMethod::Sort)
+}
+
+/// `toSorted`'s sort of its fresh copy: the steps of `sort` except for the
+/// order of comparator calls on short arrays (see [`ArraySortMethod`]).
+pub(crate) fn sort_copy_with_comparator(
+    arr: *mut ArrayHeader,
+    comparator: *const ClosureHeader,
+) -> *mut ArrayHeader {
+    sort_with_comparator(arr, comparator, ArraySortMethod::ToSorted)
+}
+
+fn sort_with_comparator(
+    arr: *mut ArrayHeader,
+    comparator: *const ClosureHeader,
+    method: ArraySortMethod,
+) -> *mut ArrayHeader {
     // #2796: a null comparator (validated `undefined`, or absent) means
     // "use the default sort path".
     if comparator.is_null() {
@@ -870,7 +922,13 @@ pub extern "C" fn js_array_sort_with_comparator(
         if arr.is_null() {
             return arr;
         }
-        sort_array_receiver(arr, Some(ComparatorCall::new(comparator)))
+        sort_array_receiver(
+            arr,
+            Some(ComparatorCall {
+                method,
+                ..ComparatorCall::new(comparator)
+            }),
+        )
     }
 }
 

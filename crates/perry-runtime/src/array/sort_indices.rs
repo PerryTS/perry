@@ -8,6 +8,13 @@
 //! pivot, so its comparator calls do not wait for each other; a merge step
 //! cannot start its call before the previous answer is known.
 //!
+//! Below V8's minimum run length (64) both entries take V8's own steps
+//! instead: binary insertion after the first natural run for Arrays (from the
+//! second word on for `sort` of at most seven), a top-down merge sort for
+//! TypedArrays. Their comparator calls, with their
+//! arguments, are then the ones Node makes, so a comparator with no
+//! consistent order gives Node's result there.
+//!
 //! Unlike slice::sort_by, inconsistent comparators cannot cause a panic or
 //! lose elements: every step that moves words places each of them exactly
 //! once whatever `le` answers, and every recursion shrinks its slice. The
@@ -43,10 +50,16 @@ impl SortWord for f64 {
     const KIND: u8 = crate::typedarray_hook_slots::KIND_FLOAT64;
 }
 
-/// Sort `order` with caller-provided, equally-sized scratch. `le(a, b)`
-/// compares the two words (or the source values they index), treating equality
-/// as true. The result is a permutation of the input even for inconsistent
-/// `le`, and no index or assertion below depends on what `le` answers.
+/// Below this length both sorts take V8's steps exactly, comparator calls
+/// and their arguments included, so a comparator with no consistent order
+/// gives Node's result. It is V8's minimum run length: TimSort sorts a
+/// shorter array as one run.
+const SHORT: usize = 64;
+
+/// TypedArray sort with caller-provided, equally-sized scratch. `le(a, b)`
+/// compares the two words, treating equality as true. The result is a
+/// permutation of the input even for inconsistent `le`, and no index or
+/// assertion below depends on what `le` answers.
 pub(super) fn sort_words<T: SortWord>(
     order: &mut [T],
     scratch: &mut [T],
@@ -55,11 +68,114 @@ pub(super) fn sort_words<T: SortWord>(
     let len = order.len();
     assert!(len <= u32::MAX as usize && scratch.len() >= len);
     let scratch = &mut scratch[..len];
-    if len <= SMALL_SORT {
-        small_sort(order, scratch, &mut le);
+    if len < SHORT {
+        // V8 sorts a TypedArray with a comparator by a top-down merge sort
+        // over two copies of the input.
+        scratch.copy_from_slice(order);
+        top_down_merge_sort(scratch, order, &mut le);
         return;
     }
     drift(order, scratch, len <= 2 * SMALL_SORT, &mut le);
+}
+
+/// Array sort of index words. `order(a, b)` is the comparator's answer for
+/// (a, b) as a number, NaN already read as 0. Short slices of at most
+/// `insertion_only_up_to` words skip the natural run. The result is a
+/// permutation whatever `order` answers.
+pub(super) fn sort_array_words<T: SortWord>(
+    words: &mut [T],
+    scratch: &mut [T],
+    insertion_only_up_to: usize,
+    mut order: impl FnMut(T, T) -> f64,
+) {
+    let len = words.len();
+    assert!(len <= u32::MAX as usize && scratch.len() >= len);
+    if len < SHORT {
+        short_timsort(words, insertion_only_up_to, &mut order);
+        return;
+    }
+    drift(
+        words,
+        &mut scratch[..len],
+        len <= 2 * SMALL_SORT,
+        &mut |a, b| order(a, b) <= 0.0,
+    );
+}
+
+/// V8's Array sort below its minimum run length: count the natural run at the
+/// start, reversing a strictly descending one, then insert every later word by
+/// binary search, comparing it as the first argument. Up to
+/// `insertion_only_up_to` words the run is skipped and insertion starts at the
+/// second word.
+fn short_timsort<T: SortWord>(
+    v: &mut [T],
+    insertion_only_up_to: usize,
+    order: &mut impl FnMut(T, T) -> f64,
+) {
+    let len = v.len();
+    if len < 2 {
+        return;
+    }
+    let mut run = 1;
+    if len > insertion_only_up_to {
+        run = 2;
+        let descending = order(v[1], v[0]) < 0.0;
+        while run < len {
+            let o = order(v[run], v[run - 1]);
+            if descending == (o >= 0.0) {
+                break;
+            }
+            run += 1;
+        }
+        if descending {
+            v[..run].reverse();
+        }
+    }
+    for start in run..len {
+        let pivot = v[start];
+        let (mut left, mut right) = (0, start);
+        while left < right {
+            let mid = left + (right - left) / 2;
+            if order(pivot, v[mid]) < 0.0 {
+                right = mid;
+            } else {
+                left = mid + 1;
+            }
+        }
+        // GC_STORE_AUDIT(POINTER_FREE): see stable_partition.
+        v.copy_within(left..start, left + 1);
+        v[left] = pivot;
+    }
+}
+
+/// V8's TypedArray merge sort: `source` and `target` hold the same words;
+/// the sorted words end in `target`. Each half is sorted into `source` with
+/// the roles swapped, then merged into `target`, the left word winning when
+/// `le(left, right)`.
+fn top_down_merge_sort<T: SortWord>(
+    source: &mut [T],
+    target: &mut [T],
+    le: &mut impl FnMut(T, T) -> bool,
+) {
+    let len = target.len();
+    if len < 2 {
+        return;
+    }
+    let mid = len / 2;
+    if mid > 1 {
+        top_down_merge_sort(&mut target[..mid], &mut source[..mid], le);
+    }
+    if len - mid > 1 {
+        top_down_merge_sort(&mut target[mid..], &mut source[mid..], le);
+    }
+    let (mut l, mut r) = (0, mid);
+    for slot in target.iter_mut() {
+        let take_left = l < mid && (r >= len || le(source[l], source[r]));
+        // GC_STORE_AUDIT(POINTER_FREE): see stable_partition.
+        *slot = if take_left { source[l] } else { source[r] };
+        l += usize::from(take_left);
+        r += usize::from(!take_left);
+    }
 }
 
 /// Find natural runs of at least `min_good` words and merge runs in powersort
@@ -565,19 +681,121 @@ fn gallop_prefix<T: Copy>(values: &[T], mut belongs: impl FnMut(T) -> bool) -> u
 
 #[cfg(test)]
 mod tests {
-    use super::sort_words;
+    use super::{sort_array_words, sort_words};
 
+    /// Both entries must give the stable order; returns the TypedArray entry's
+    /// comparator calls.
     fn check(values: &[i32]) -> usize {
         let mut actual: Vec<u32> = (0..values.len() as u32).collect();
         let mut expected = actual.clone();
         expected.sort_by_key(|&i| values[i as usize]);
+        let mut array = actual.clone();
         let mut calls = 0;
         sort_words(&mut actual, &mut vec![0; values.len()], |a, b| {
             calls += 1;
             values[a as usize] <= values[b as usize]
         });
         assert_eq!(actual, expected, "stable order for length {}", values.len());
+        sort_array_words(&mut array, &mut vec![0; values.len()], 7, |a, b| {
+            f64::from(values[a as usize]) - f64::from(values[b as usize])
+        });
+        assert_eq!(
+            array,
+            expected,
+            "stable Array order for length {}",
+            values.len()
+        );
         calls
+    }
+
+    #[test]
+    fn short_arrays_take_v8_steps() {
+        // V8 (Node 26) call sequences for [30, 1, 52, 23, 74, 45, 16, 67]
+        // and for five ascending words, recorded from node.
+        let v = [30, 1, 52, 23, 74, 45, 16, 67];
+        let mut words: Vec<u32> = (0..8).collect();
+        let mut seen = Vec::new();
+        sort_array_words(&mut words, &mut [0; 8], 7, |a, b| {
+            seen.push((v[a as usize], v[b as usize]));
+            f64::from(v[a as usize] - v[b as usize])
+        });
+        let want = [
+            (1, 30),
+            (52, 1),
+            (52, 30),
+            (23, 30),
+            (23, 1),
+            (74, 30),
+            (74, 52),
+            (45, 30),
+            (45, 74),
+            (45, 52),
+            (16, 45),
+            (16, 23),
+            (16, 1),
+            (67, 30),
+            (67, 52),
+            (67, 74),
+        ];
+        assert_eq!(seen, want);
+        let mut words: Vec<u32> = (0..5).collect();
+        let mut seen = Vec::new();
+        sort_array_words(&mut words, &mut [0; 5], 7, |a, b| {
+            seen.push((a, b));
+            -1.0
+        });
+        assert_eq!(
+            seen,
+            [
+                (1, 0),
+                (2, 0),
+                (2, 1),
+                (3, 1),
+                (3, 2),
+                (4, 1),
+                (4, 2),
+                (4, 3)
+            ]
+        );
+        assert_eq!(words, [4, 3, 2, 1, 0]);
+        // toSorted counts the run at any length: one descending run here.
+        let mut words: Vec<u32> = (0..5).collect();
+        let mut seen = Vec::new();
+        sort_array_words(&mut words, &mut [0; 5], 1, |a, b| {
+            seen.push((a, b));
+            -1.0
+        });
+        assert_eq!(seen, [(1, 0), (2, 1), (3, 2), (4, 3)]);
+        assert_eq!(words, [4, 3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn array_entry_keeps_every_word_for_any_answers() {
+        let mut state = 11u32;
+        for n in (0..=140).chain([1000, 4097]) {
+            for mode in 0..4 {
+                let mut words: Vec<u32> = (0..n).collect();
+                let mut calls = 0usize;
+                sort_array_words(
+                    &mut words,
+                    &mut vec![0; n as usize],
+                    mode as usize * 3,
+                    |a, b| {
+                        calls += 1;
+                        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                        match mode {
+                            0 => f64::from((state >> 30) as i32 - 2),
+                            1 => 1.0,
+                            2 => -1.0,
+                            _ => f64::from((a * 7 + b * 3) % 5) - 2.0,
+                        }
+                    },
+                );
+                assert!(calls <= 64 + n as usize * 64, "{calls} calls for {n}");
+                words.sort_unstable();
+                assert_eq!(words, (0..n).collect::<Vec<_>>(), "length {n} mode {mode}");
+            }
+        }
     }
 
     #[test]
@@ -617,7 +835,7 @@ mod tests {
 
     #[test]
     fn linear_comparisons_for_natural_runs() {
-        for n in [33, 1000, 100_000] {
+        for n in [64, 1000, 100_000] {
             assert_eq!(check(&(0..n).collect::<Vec<_>>()), (n - 1) as usize);
             assert_eq!(check(&(0..n).rev().collect::<Vec<_>>()), (n - 1) as usize);
             assert_eq!(check(&vec![0; n as usize]), (n - 1) as usize);
