@@ -35,6 +35,7 @@ pub use abort_bridge::*;
 // bridge's module note).
 mod headers;
 mod request_handle;
+mod scheme_fetch;
 mod transport_error;
 #[path = "turnloop_bridge.rs"]
 mod turnloop_bridge;
@@ -222,8 +223,11 @@ pub(crate) fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 /// rejected with a message naming the body rather than the header.
 ///
 /// So the same program gave three different answers depending on transport, and
-/// none of them was Node's. Deciding it here, before dispatch, is what makes the
+/// none of them was Node's. Deciding it before the request is built is what makes the
 /// answer transport-independent.
+///
+/// It is the HTTP dispatcher that refuses it, so a `blob:` or `data:` fetch,
+/// which never reaches one, carries the header without complaint.
 fn forbidden_header_failure(headers: &[(String, String)]) -> Option<transport_error::FetchFailure> {
     headers
         .iter()
@@ -786,14 +790,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
     };
     if let Some(content_type) = form_data_content_type {
         inputs.default_header("content-type", &content_type);
-    }
-
-    // Refused before either transport is chosen, so the answer does not depend
-    // on which one would have carried it — which was the bug. See
-    // `forbidden_header_failure`.
-    if let Some(failure) = forbidden_header_failure(&inputs.custom_headers) {
-        queue_promise_resolution(promise_ptr, false, failure.into_js_bits());
-        return promise;
     }
 
     // The watch's only job from here on is its key: the engine owns
