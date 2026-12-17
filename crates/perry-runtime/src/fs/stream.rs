@@ -372,7 +372,11 @@ pub(crate) fn scan_fs_stream_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
 /// Extract a UTF-8 path from a NaN-boxed string value. Returns
 /// empty string if the value isn't a string.
 pub(crate) fn path_from_value(v: f64) -> String {
-    unsafe { decode_path_value(v).unwrap_or_default() }
+    unsafe {
+        decode_path_value(v)
+            .and_then(crate::fs::FsPath::into_utf8)
+            .unwrap_or_default()
+    }
 }
 
 /// Extract raw bytes from strings, Buffer, TypedArray, and DataView-like

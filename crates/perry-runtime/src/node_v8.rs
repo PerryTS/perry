@@ -377,6 +377,7 @@ pub extern "C" fn js_v8_write_heap_snapshot(filename: f64, options: f64) -> f64 
         crate::fs::validate::validate_path("path", filename);
         unsafe {
             crate::fs::decode_path_value(filename)
+                .and_then(crate::fs::FsPath::into_utf8)
                 .unwrap_or_else(|| crate::fs::validate::throw_invalid_path_arg("path", filename))
         }
     };

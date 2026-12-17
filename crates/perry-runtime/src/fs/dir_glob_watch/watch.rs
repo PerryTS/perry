@@ -1582,6 +1582,7 @@ pub extern "C" fn js_fs_watch(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     let (options_value, listener) = normalized_watch_args(arg1, arg2);
     let path = unsafe {
         decode_path_value(path_value)
+            .and_then(crate::fs::FsPath::into_utf8)
             .unwrap_or_else(|| validate::throw_invalid_path_arg("filename", path_value))
     };
     let encoding = fs_encoding_option(options_value).unwrap_or_else(|| "utf8".to_string());
@@ -1657,6 +1658,7 @@ pub extern "C" fn js_fs_watch_file(path_value: f64, arg1: f64, arg2: f64) -> f64
     };
     let path = unsafe {
         decode_path_value(path_value)
+            .and_then(crate::fs::FsPath::into_utf8)
             .unwrap_or_else(|| validate::throw_invalid_path_arg("filename", path_value))
     };
     if let Some(existing_id) = WATCH_FILE_PATHS.with(|paths| paths.borrow().get(&path).copied()) {
@@ -1718,6 +1720,7 @@ pub extern "C" fn js_fs_unwatch_file(path_value: f64, listener: f64) -> f64 {
     validate::validate_path("filename", path_value);
     let path = unsafe {
         decode_path_value(path_value)
+            .and_then(crate::fs::FsPath::into_utf8)
             .unwrap_or_else(|| validate::throw_invalid_path_arg("filename", path_value))
     };
     let Some(id) = WATCH_FILE_PATHS.with(|paths| paths.borrow().get(&path).copied()) else {
@@ -1749,9 +1752,11 @@ pub extern "C" fn js_fs_promises_watch(path_value: f64, options_value: f64) -> f
     let options_value = scope.root_nanbox_f64(options_value);
     validate::validate_path("filename", path_value.get_nanbox_f64());
     let path = unsafe {
-        decode_path_value(path_value.get_nanbox_f64()).unwrap_or_else(|| {
-            validate::throw_invalid_path_arg("filename", path_value.get_nanbox_f64())
-        })
+        decode_path_value(path_value.get_nanbox_f64())
+            .and_then(crate::fs::FsPath::into_utf8)
+            .unwrap_or_else(|| {
+                validate::throw_invalid_path_arg("filename", path_value.get_nanbox_f64())
+            })
     };
     let encoding =
         fs_encoding_option(options_value.get_nanbox_f64()).unwrap_or_else(|| "utf8".to_string());

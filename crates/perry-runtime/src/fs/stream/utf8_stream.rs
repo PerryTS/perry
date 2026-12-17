@@ -1183,7 +1183,11 @@ fn utf8_stream_reopen_by_id(id: usize, file_value: f64) -> f64 {
         if !crate::fs::validate::is_path_like(file_value.get_nanbox_f64()) {
             validate::throw_invalid_path_arg("file", file_value.get_nanbox_f64());
         }
-        file = unsafe { decode_path_value(file_value.get_nanbox_f64()).unwrap_or_default() };
+        file = unsafe {
+            decode_path_value(file_value.get_nanbox_f64())
+                .and_then(crate::fs::FsPath::into_utf8)
+                .unwrap_or_default()
+        };
         file_value.get_nanbox_f64()
     };
     let new_path_value = scope.root_nanbox_f64(new_path_value);
