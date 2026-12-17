@@ -6,7 +6,11 @@
 //!
 //! **Which bindings.** A binding `id` read only at proven owner element
 //! sites of one kind (no site of it may receive a view: R-TA-VIEW
-//! `ta_view_elements`), where `id` is a parameter (not boxed, not rest, not
+//! `ta_view_elements`), or owner-or-nullish sites (R-TA-HOLD-NULLISH: the
+//! hold of `null` or `undefined` is length 0 (**Total** below), so every
+//! access of it fails the kept bounds test and its exit's `[[Get]]`/`[[Set]]`
+//! throws the TypeError at that access, as the unheld site's receiver test
+//! does), where `id` is a parameter (not boxed, not rest, not
 //! mapped by a sloppy `arguments` object, never written in the body), a module global
 //! (no transfer, never written in the body), or a body local (R-TA-HOLD-LOCAL:
 //! not boxed, not a closure capture, and no declaration or assignment of it
@@ -46,10 +50,10 @@
 //!   the lowering turns into inline code (`view.getUint32(..)`,
 //!   `Math.imul(..)`) is not a call. A refresh after each such call would
 //!   cost more than the header loads it saves;
-//! - a hold is served only if one iteration can reach at least two of its
-//!   sites (a site in a nested loop counts twice): the entry computation is
-//!   paid on every entry of the loop, and a short loop with one access per
-//!   iteration does not repay it.
+//! - a hold is served once one iteration reaches one of its sites: with no
+//!   call on the main path (above) nothing refreshes it, so the entry
+//!   computation (a few loads, paid once per entry) replaces the receiver
+//!   test, length load and base select of every access after the first.
 //!
 //! **Refresh.** While a region is open, on the returning edge of every call
 //! that may collect or write (`LlBlock::refresh_ta_holds_after_call`, reached
@@ -108,7 +112,7 @@ const _: () =
     assert!(crate::runtime_abi::BYTES_LEN as i64 + 4 + EMPTY_HANDLE_OFFSET <= EMPTY_BYTES as i64);
 
 /// A served hold must be reachable this many times in one iteration.
-const MIN_SITES_PER_ITERATION: u32 = 2;
+const MIN_SITES_PER_ITERATION: u32 = 1;
 
 pub(crate) fn enabled() -> bool {
     !matches!(
@@ -242,7 +246,7 @@ pub(crate) fn install(
         let c: &FnCtx<'_> = ctx;
         crate::collectors::for_each_expr_in_stmts(body, &mut |e| {
             if let Some((id, offset)) = site(e) {
-                if let Some(kind) = super::typed_element::site_kind(c, offset) {
+                if let Some(kind) = super::typed_element::hold_site_kind(c, offset) {
                     // A site that may receive a view (R-TA-VIEW) is not an
                     // owner-only site: the binding is not held (the owner
                     // compute would give a view length 0 and send every
@@ -524,7 +528,7 @@ fn generic_receiver(ctx: &FnCtx<'_>, e: &Expr, object: &Expr) -> bool {
     let Expr::LocalGet(id) = object else {
         return false;
     };
-    if site(e).is_some_and(|(_, offset)| super::typed_element::site_kind(ctx, offset).is_some()) {
+    if site(e).is_some_and(|(_, offset)| super::typed_element::hold_site_kind(ctx, offset).is_some()) {
         return false;
     }
     if ctx.module_globals.contains_key(id) {
@@ -684,7 +688,7 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
             }
             if let Some((id, offset)) = site(e) {
                 if let (Some(kind), Some((held_kind, hold))) = (
-                    super::typed_element::site_kind(c, offset),
+                    super::typed_element::hold_site_kind(c, offset),
                     c.ta_held.get(&id),
                 ) {
                     if *held_kind == kind && !candidates.iter().any(|(i, _)| *i == id) {

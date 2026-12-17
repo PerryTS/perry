@@ -154,6 +154,14 @@ pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
     }
 }
 
+/// R-TA-HOLD-NULLISH: the kind of a site whose receiver values are owners of
+/// it, or also `null` / `undefined` (R-TA-SITE-NULLISH). `ta_hold` holds such
+/// a binding: a non-owner's hold is length 0, so a nullish receiver takes the
+/// site's exit at its access, which throws the TypeError.
+pub(crate) fn hold_site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
+    site_proof(ctx, element_offset).map(|(kind, _)| kind)
+}
+
 /// R-TA-SITE and R-TA-SITE-NULLISH: the site's kind and how its receiver is
 /// admitted. Only the emitters of this module take a nullish site: each one
 /// runs `emit_owner_proof`'s receiver test.
@@ -320,9 +328,9 @@ fn hoisted_for(
 
 /// R-TA-HOLD: the held length/base slots of a PROVEN site's binding.
 fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(String, String)> {
-    // The held slots belong to an owner binding; a nullish site's binding
-    // may hold `null` or `undefined`.
-    if proven != Proof::Owner {
+    // The held slots belong to the binding (R-TA-HOLD-NULLISH: a `null` or
+    // `undefined` value holds length 0, so every access takes the exit).
+    if !matches!(proven, Proof::Owner | Proof::OwnerOrNullish) {
         return None;
     }
     match object {

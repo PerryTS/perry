@@ -5,7 +5,7 @@ use crate::function::LlFunction;
 use crate::types::{DOUBLE, I1, I32, I64};
 use perry_hir::Expr;
 
-const NORMALIZE: &str = "perry_array_index_normalize_i32";
+pub(crate) const NORMALIZE: &str = "perry_array_index_normalize_i32";
 
 /// The builtin `String.prototype.charCodeAt` returns a UTF-16 code unit or
 /// NaN, so this is a fact about values produced while `Pristine(String)`
