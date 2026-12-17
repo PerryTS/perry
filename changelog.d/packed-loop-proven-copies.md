@@ -1,0 +1,1 @@
+Packed loop copies whose operands are all proven run again: an element store or a computed-index read under a loop fact no longer takes the rep-keyed path with its runtime call, a masked-window copy that the emitted-call check passes has no GC poll, and a running total that reads an element at an enclosing loop's counter counts as a number.
