@@ -805,7 +805,13 @@ pub(super) fn compile_closure(
                 private_resume_frame,
                 private_async_resume_frame,
             );
-            let slot = super::arguments::store_param_slot(blk, p, &closure_boxed_vars, &arg_name);
+            let slot = super::arguments::store_param_slot(
+                blk,
+                p,
+                &closure_boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             if let Some(slot_idx) = shadow_slot_map
                 .get(&p.id)
                 .copied()
@@ -1205,8 +1211,13 @@ pub(super) fn compile_closure(
         HashMap::new()
     };
 
-    let entry_param_cells =
-        super::arguments::box_rooted_parameter_slots(lf, params, &closure_boxed_vars, &locals);
+    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
+        lf,
+        params,
+        &closure_boxed_vars,
+        &cross_module.scope_map,
+        &locals,
+    );
 
     let mut fixed_generator_state = false;
     lf.block_mut(0)

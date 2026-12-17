@@ -150,8 +150,13 @@ pub(in crate::codegen) fn compile_static_method(
         let mut map = HashMap::new();
         for p in &f.params {
             let arg_name = format!("%arg{}", p.id);
-            let slot =
-                crate::codegen::arguments::store_param_slot(blk, p, &static_boxed_vars, &arg_name);
+            let slot = crate::codegen::arguments::store_param_slot(
+                blk,
+                p,
+                &static_boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             if let Some(slot_idx) = shadow_slot_map.get(&p.id).copied() {
                 blk.call_void(
                     "js_shadow_slot_bind",
@@ -166,6 +171,7 @@ pub(in crate::codegen) fn compile_static_method(
         lf,
         &f.params,
         &static_boxed_vars,
+        &cross_module.scope_map,
         &locals,
     );
 

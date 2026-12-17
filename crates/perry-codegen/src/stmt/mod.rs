@@ -1047,11 +1047,26 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
 fn emit_preallocate_boxes(ctx: &mut FnCtx<'_>, ids: &[u32], tdz: bool) -> Result<()> {
     // Scope context object: the ids of this statement that `ScopeMap` groups
     // share ONE allocation and ONE root (`crate::scope_env`).
-    let scoped: Vec<u32> = ids
+    let mut scoped: Vec<u32> = ids
         .iter()
         .copied()
         .filter(|id| crate::scope_env::access::slot(ctx, *id).is_some())
         .collect();
+    if let Some(slot) = scoped
+        .first()
+        .and_then(|id| crate::scope_env::access::slot(ctx, *id))
+    {
+        // A body's top-level group also holds its captured-and-mutated
+        // parameters, which the statement does not name.
+        let params: Vec<u32> = ctx
+            .scope_map
+            .members(slot.rep)
+            .iter()
+            .copied()
+            .filter(|id| crate::scope_env::is_seeded_param(ctx.scope_map, *id))
+            .collect();
+        scoped.extend(params);
+    }
     if !scoped.is_empty() {
         emit_scope_object(ctx, &scoped, tdz);
     }
@@ -1139,10 +1154,24 @@ fn emit_preallocate_boxes(ctx: &mut FnCtx<'_>, ids: &[u32], tdz: bool) -> Result
 /// copied onto two paths, a loop body clone) allocates again, exactly as the
 /// per-binding cells did: each execution creates a fresh environment.
 fn emit_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool) {
-    use crate::types::I64;
+    use crate::types::{DOUBLE, I64};
     let slot0 = crate::scope_env::access::slot(ctx, members[0]).expect("scoped");
     let rep = slot0.rep;
-    let root = if let Some(root) = ctx.locals.get(&rep) {
+    // Parameters still in their entry value slots (not yet moved into an
+    // object by this statement): the object is seeded from them.
+    let params: Vec<(u32, String)> = members
+        .iter()
+        .filter(|id| {
+            crate::scope_env::is_seeded_param(ctx.scope_map, **id)
+                && !ctx.prealloc_boxes.contains(*id)
+        })
+        .filter_map(|id| ctx.locals.get(id).map(|slot| (*id, slot.clone())))
+        .collect();
+    let root = if let Some(root) = ctx
+        .locals
+        .get(&rep)
+        .filter(|_| !params.iter().any(|(id, _)| *id == rep))
+    {
         root.clone()
     } else {
         let root = ctx.func.alloca_entry(I64);
@@ -1155,9 +1184,25 @@ fn emit_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool) {
         root
     };
     let base = binding_cell::mint_scope_object(ctx, members, tdz);
+    // The allocation can collect: read each parameter from its rooted entry
+    // slot after it, then clear the slot so it retains nothing.
+    let seeds: Vec<(u32, String)> = params
+        .iter()
+        .map(|(id, slot)| {
+            let value = ctx.block().load(DOUBLE, slot);
+            let undefined =
+                crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+            ctx.block().store(DOUBLE, &undefined, slot);
+            (*id, ctx.block().bitcast_double_to_i64(&value))
+        })
+        .collect();
     ctx.block().store(I64, &base, &root);
     ctx.ready_cell_roots.note_stored(rep);
     record_boxed_slot_js_value_bits(ctx, rep, &base, "scope_object.root_slot");
+    for (id, bits) in &seeds {
+        let slot = crate::scope_env::access::slot(ctx, *id).expect("scoped");
+        crate::scope_env::access::write_cell_bits(ctx, *id, slot, &base, bits);
+    }
     for id in members {
         ctx.locals.insert(*id, root.clone());
         ctx.prealloc_boxes.insert(*id);

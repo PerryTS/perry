@@ -504,7 +504,13 @@ pub(super) fn compile_method(
                 format!("%arg{}", p.id)
             };
             let number = facts_number_params.contains(&p.id);
-            let slot = super::arguments::store_param_slot(blk, p, &method_boxed_vars, &arg_name);
+            let slot = super::arguments::store_param_slot(
+                blk,
+                p,
+                &method_boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             if number {
                 shadow_slot_map.remove(&p.id);
             } else if let Some(slot_idx) = shadow_slot_map.get(&p.id).copied() {
@@ -535,6 +541,7 @@ pub(super) fn compile_method(
         lf,
         &method.params,
         &method_boxed_vars,
+        &cross_module.scope_map,
         &locals,
     );
 
