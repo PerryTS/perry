@@ -532,6 +532,12 @@ pub struct IndexedOwner {
     pub kind: u8,
     pub min_len: u32,
     pub exact_len: Option<u32>,
+    /// R-TA-INBOUNDS: a length every value keeps for its whole life, the
+    /// least over the values: rule TA-LEN (`Model::ta_fixed_len`, a fresh
+    /// owner never escaped nor HARD over buffers that are never exposed, so
+    /// no `transfer`, transfer list or resize reaches them). Not
+    /// `exact_len`: that is the birth length, which a detach drops to 0.
+    pub fixed_len: Option<u32>,
     pub allocations: Vec<String>,
 }
 
@@ -720,6 +726,7 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
         };
         let len = *m.ta_min_len.get(&tm).unwrap_or(&0);
         let exact_len = m.ta_exact_len.get(&tm).copied();
+        let fixed_len = m.ta_fixed_len(t).and_then(|l| u32::try_from(l).ok());
         let d = m.tmpls[tm as usize].display.clone();
         match &mut out {
             Some(o) if o.kind == kind => {
@@ -727,6 +734,10 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                 if o.exact_len != exact_len {
                     o.exact_len = None;
                 }
+                o.fixed_len = match (o.fixed_len, fixed_len) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    _ => None,
+                };
                 o.allocations.push(d);
             }
             Some(_) => return None,
@@ -735,6 +746,7 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                     kind,
                     min_len: len,
                     exact_len,
+                    fixed_len,
                     allocations: vec![d],
                 })
             }

@@ -146,6 +146,14 @@ pub(crate) fn key_fact(ctx: &FnCtx<'_>, element_offset: u32) -> Option<KeyFact> 
     })
 }
 
+/// The integer interval of the key of element site `element_offset` (the
+/// same fact and gates as [`key_fact`]): at every copy the key is an
+/// integer Number in `[lo, hi]`, inside the int32 range.
+pub(crate) fn key_interval(ctx: &FnCtx<'_>, element_offset: u32) -> Option<(i64, i64)> {
+    key_fact(ctx, element_offset)?;
+    ctx.wpfacts.key_signs.get(&element_offset).copied()
+}
+
 /// `PERRY_FACTS_WIDE_KEYS=0` (`off`, `false`): no element site consumes a
 /// wide key; each keeps its normalizer.
 pub(crate) fn wide_keys_enabled() -> bool {

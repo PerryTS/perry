@@ -1452,6 +1452,7 @@ fn elision_for(
                     kind: o.kind,
                     min_len: o.min_len,
                     exact_len: o.exact_len,
+                    fixed_len: o.fixed_len,
                     allocations: o.allocations.clone(),
                 },
             );
