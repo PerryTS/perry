@@ -76,8 +76,10 @@ pub(crate) fn native_externs(
         out.remove(&key);
         let result = match &f.returns {
             T::Void => R::Undefined,
-            T::String | T::I64String => R::String,
+            T::String | T::I64String | T::Ptr => R::String,
             T::Bool => R::Boolean,
+            T::JsValue => R::Foreign,
+            T::Promise(_) => R::Promise,
             t if numeric(t) => R::Number,
             _ => continue,
         };
@@ -85,6 +87,8 @@ pub(crate) fn native_externs(
             .params
             .iter()
             .map(|t| match t {
+                T::Json => Some(P::Json),
+                T::JsValue | T::Ptr | T::Promise(_) => Some(P::Foreign),
                 T::String | T::I64String | T::Bool => Some(P::Checked),
                 t if numeric(t) => Some(P::Checked),
                 _ => None,

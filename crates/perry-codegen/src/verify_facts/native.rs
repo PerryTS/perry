@@ -1,12 +1,14 @@
 //! Verify the resolved ABI against the call that actually ran.
 use super::{raw_site, FnCtx, MODULE, SITE};
 use crate::nanbox::*;
-use crate::types::{I1, I64};
+use crate::types::{DOUBLE, I1, I32, I64};
 use perry_api_manifest::{NativeAbiType as T, NativeParam as P, NativeResult as R};
 use perry_hir::Expr;
 
 fn slot(p: P, t: &T) -> bool {
     match p {
+        P::Json => matches!(t, T::Json),
+        P::Foreign => matches!(t, T::JsValue | T::Ptr | T::Promise(_)),
         P::Checked => matches!(
             t,
             T::String
@@ -64,6 +66,11 @@ pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
                 blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64)
             }
             R::Undefined => blk.icmp_eq(I64, &bits, TAG_UNDEFINED_I64),
+            R::Promise => {
+                let brand = blk.call(I32, "js_value_is_promise", &[(DOUBLE, value)]);
+                blk.icmp_ne(I32, &brand, "0")
+            }
+            R::Foreign => return,
         }
     };
     let site = raw_site(

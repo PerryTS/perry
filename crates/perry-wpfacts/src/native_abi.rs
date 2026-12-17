@@ -4,7 +4,7 @@ use crate::r#gen::{Fx, Gen};
 use perry_hir::{Export, Import, ImportSpecifier};
 use std::collections::BTreeMap;
 
-use crate::{NativeResult, NativeSignature};
+use crate::{NativeParam, NativeResult, NativeSignature};
 
 /// (package, export), or ("", symbol) for the unaliased link symbol.
 pub type NativeExterns = BTreeMap<(String, String), NativeSignature>;
@@ -89,9 +89,51 @@ impl Gen<'_> {
         sig: NativeSignature,
     ) -> NodeId {
         self.zs_observe(&args);
+        let mut exposed = Vec::new();
+        for (arg, param) in args.into_iter().zip(&sig.params) {
+            match param {
+                NativeParam::Checked => {}
+                NativeParam::Json => {
+                    let reason = self.m.reason("JSON.stringify value");
+                    let region = self.sync_region();
+                    self.m.cons(
+                        arg,
+                        Cons::Implicit {
+                            reason,
+                            proto: Protocol::Json,
+                            region,
+                        },
+                    );
+                }
+                NativeParam::Foreign => exposed.push(arg),
+            }
+        }
+        // Only raw slots can carry references. Keep the foreign callback,
+        // mutation and exception effects even when the return is scalar.
+        let foreign = if !exposed.is_empty()
+            || matches!(sig.result, NativeResult::Foreign | NativeResult::Promise)
+        {
+            Some(self.native_foreign(&sig.symbol, exposed, vec![]))
+        } else {
+            None
+        };
         let result = sig.result;
         self.m.native_extern_fired.push((fx.module, offset, sig));
         match result {
+            NativeResult::Foreign => foreign.unwrap(),
+            NativeResult::Promise => {
+                // The runtime stores the completion JSValue verbatim.
+                // Both fulfillment and rejection may carry foreign values.
+                let value = foreign.unwrap();
+                let tm = self.new_bobj_template(fx.module, "Promise");
+                let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
+                let key = crate::builtins::promise_result_atom(&mut self.m);
+                let fulfilled = self.m.field(t, key);
+                let rejected = crate::builtins::promise_reason(&mut self.m, t);
+                self.m.edge(value, fulfilled);
+                self.m.edge(value, rejected);
+                self.tok_node(t)
+            }
             NativeResult::Number => self.prim_node(prim::NUM),
             NativeResult::String => self.prim_node(prim::STR),
             NativeResult::Boolean => self.prim_node(prim::BOOL),

@@ -175,3 +175,34 @@ console.log(z, keep.length);
         pf.native_extern_sites
     );
 }
+
+#[test]
+fn nativeabi_json_does_not_expose_a_sibling_to_a_raw_slot() {
+    use crate::NativeParam::*;
+    let src = r#"
+declare function js_lib_send(json: any, raw: any): number;
+class D { descriptor = 1; }
+class B { buffer = 2; }
+const d = new D();
+const b = new B();
+js_lib_send(d, b);
+const z = d.descriptor + b.buffer;
+console.log(z);
+"#;
+    let pf = solve_signature(
+        src,
+        &[("js_lib_send", NativeResult::Number)],
+        &[Json, Foreign],
+    );
+    assert_eq!(pf.native_extern_sites.len(), 1);
+    assert!(
+        proven(&verdict(&pf, src, "descriptor", "const z")),
+        "{}",
+        pf.dump_text()
+    );
+    assert!(
+        !proven(&verdict(&pf, src, "buffer", "const z")),
+        "{}",
+        pf.dump_text()
+    );
+}
