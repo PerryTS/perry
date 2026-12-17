@@ -818,9 +818,9 @@ pub(super) unsafe fn keys_not_in_slots(ptr: *const u8) -> bool {
 }
 
 /// SerializeJSONObject for an elements-backed object or a native-module
-/// namespace: the own enumerable
-/// string keys in `Object.keys` order, each value read by [[Get]] (an
-/// element, a moved index's own key and a mapped cell answer alike).
+/// namespace: the own enumerable string keys in `Object.keys` order, each
+/// value read by [[Get]] (an element, a moved index's own key and a mapped
+/// cell answer alike).
 #[cold]
 #[inline(never)]
 #[optimize(size)]

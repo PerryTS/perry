@@ -1076,7 +1076,10 @@ mod tests {
             ]
         );
         assert!(fs.contains(&&b"UV_FS_O_TEMPORARY"[..]));
-        assert_eq!(fs.contains(&&b"O_SYMLINK"[..]), cfg!(target_os = "macos"));
+        assert_eq!(
+            fs.contains(&&b"O_SYMLINK"[..]),
+            cfg!(any(target_os = "macos", target_os = "ios"))
+        );
         assert_eq!(fs.contains(&&b"O_DIRECT"[..]), cfg!(target_os = "linux"));
         let signals = node_constants_table_keys("os.constants.signals").unwrap();
         assert_eq!(

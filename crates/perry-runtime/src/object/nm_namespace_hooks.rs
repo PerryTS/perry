@@ -75,6 +75,37 @@ impl NmMember {
     }
 }
 
+/// Enumerability of `key` when `obj` is a native namespace whose tables make it
+/// a read-only constant. `[[Set]]` and `[[DefineOwnProperty]]` ask here: such a
+/// member has no stored key or attributes for them to find. Does not allocate.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) -> Option<bool> {
+    if (*obj).class_id != super::native_module::NATIVE_MODULE_CLASS_ID {
+        return None;
+    }
+    let (mut module_buf, mut key_buf) = (
+        [0u8; crate::value::SHORT_STRING_MAX_LEN],
+        [0u8; crate::value::SHORT_STRING_MAX_LEN],
+    );
+    let module = crate::string::js_string_key_bytes(
+        super::js_object_get_field(obj as *mut _, 0),
+        &mut module_buf,
+    )?;
+    let name = crate::string::js_string_key_bytes(
+        crate::value::JSValue::from_bits(key.to_bits()),
+        &mut key_buf,
+    )?;
+    match (nm_namespace_ops()?.member)(
+        std::str::from_utf8(module).ok()?,
+        std::str::from_utf8(name).ok()?,
+    )? {
+        NmMember::ReadonlyConstant { enumerable } => Some(enumerable),
+        _ => None,
+    }
+}
+
 /// `[[Delete]]` of an own member of a native namespace (`delete console.log`,
 /// `delete require("path").join`). Called only by the program-level deletes
 /// (`delete o.k`, `delete o[k]`, `Reflect.deleteProperty` and a trap-less

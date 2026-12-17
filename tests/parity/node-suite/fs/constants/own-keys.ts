@@ -28,3 +28,16 @@ try {
 } catch (e) {
   console.log("write:", (e as Error).constructor.name, c.O_RDONLY);
 }
+// [[Set]] through Reflect and [[DefineOwnProperty]] answer from the same descriptor.
+console.log("Reflect.set:", Reflect.set(c, "O_WRONLY", 99), Reflect.set(c, "O_WRONLY", 99, {}), c.O_WRONLY);
+console.log("define other value:", Reflect.defineProperty(c, "O_RDWR", { value: 99 }), c.O_RDWR);
+console.log("define accessor:", Reflect.defineProperty(c, "O_RDWR", { get: () => 99 }), c.O_RDWR);
+console.log("define same value:", Reflect.defineProperty(c, "O_RDWR", { value: 2 }));
+console.log("descriptor kept:", JSON.stringify(Object.getOwnPropertyDescriptor(c, "O_RDWR")));
+const computed = ["O", "WRONLY"].join("_");
+try {
+  (c as any)[computed] = 99;
+  console.log("computed write: no throw", c.O_WRONLY);
+} catch (e) {
+  console.log("computed write:", (e as Error).constructor.name, c.O_WRONLY);
+}
