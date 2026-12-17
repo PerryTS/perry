@@ -284,6 +284,23 @@ pub(super) unsafe fn verify_old_young_parent_slots_covered(
     header: *mut GcHeader,
     every_parent: bool,
 ) {
+    // R-STUB-SLOT: a growth stub's one slot is its forwarding word. An old
+    // stub whose word names a young object owes that word a remembered bit
+    // (the converse walk below lists it the same way), whether or not the
+    // stub is marked or already holds metadata.
+    if !header.is_null() && (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+        let word = header as usize + GC_HEADER_SIZE;
+        if super::barrier::slot_takes_remembered_bit(header, word) {
+            stats.checked_old_objects = stats.checked_old_objects.saturating_add(1);
+            verify_old_young_slot_covered(
+                snapshot,
+                stats,
+                header,
+                GcMutableSlot::new(word as *mut u64, None),
+            );
+        }
+        return;
+    }
     let checked = if every_parent {
         !header.is_null() && (*header).gc_flags & GC_FLAG_FORWARDED == 0
     } else {
