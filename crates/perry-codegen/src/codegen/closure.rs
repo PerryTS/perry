@@ -1815,6 +1815,31 @@ pub(super) fn compile_closure(
     for raw in &typed_parse_rodata {
         llmod.add_raw_global(raw.clone());
     }
+    // R-CLOSURE-INLINE (B): the ordinary body (its `C$sig` when it has one)
+    // is a closed target of every guard-free direct call (`closed_targets`):
+    // it joins the early inliner when it fits the guarded-specialization IR
+    // budget (16 KiB, without the source-small arm) and no call in it can
+    // record frames (`closed_targets::apply`). A body that may throw stays a
+    // call.
+    if !trusted_box_captures
+        && !versioned_loop_callback
+        && typed_public_trampoline.is_none()
+        && !private_resume_frame
+        && !private_async_resume_frame
+        && !continuation
+        && !counts_arguments
+        && !is_async
+        && !is_generator
+        && !params.iter().any(|p| p.arguments_object.is_some())
+        && (llvm_name == public_llvm_name || sig_body.is_some())
+    {
+        if let Some(lowered) = llmod.function_mut(closure_function_index) {
+            lowered.closed_target_preinline =
+                super::helpers::guarded_specialization_fits_preinline_budget(
+                    lowered.estimated_ir_bytes(),
+                );
+        }
+    }
     // Step 5C: a compact public body that a completed shape's ConstFn lane
     // names is called DIRECTLY by static method lanes; admit it to the early
     // (pre-statepoint) inliner so those calls flatten like a class method's
