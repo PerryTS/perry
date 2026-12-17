@@ -2450,6 +2450,12 @@ impl<'a> super::Gen<'a> {
                     .collect()
             })
             .unwrap_or_default();
+        // Every live statement list goes through `Gen::stmts`, which feeds
+        // each pi its `if` holds: an unfed pi means a walk that bypassed it.
+        debug_assert!(
+            unfed.is_empty(),
+            "R-GUARD-BACKEDGE: pi defs no statement list of Gen::stmts fed: {unfed:?}"
+        );
         for (mi, site, x) in unfed {
             let src = self.local(mi, x);
             for d in self.local_def(mi, site, x) {
