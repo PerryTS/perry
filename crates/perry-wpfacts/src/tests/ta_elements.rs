@@ -114,6 +114,12 @@ const tp: any = (globalThis as any)["x" + N];
 tp[0] = 2;
 const bi = new BigInt64Array(2);
 bi[0] = 1n;
+// R-TA-OWNER-BUFFER: `Buffer.alloc(n)` is a Uint8 owner beside
+// `new Uint8Array(n)`; `Buffer.allocUnsafe` may view the pool.
+const ba: any = N > 100 ? new Uint8Array(N) : Buffer.alloc(N);
+ba[1] = 4;
+const bu: any = Buffer.allocUnsafe(8);
+bu[0] = 1;
 console.log(unionLet(N), rebuild(N), param(new Uint8ClampedArray(2)),
   mixed(new Float64Array(2)), mixed(new Int32Array(2)), nullable(),
   declRead(new Uint8Array(4)), declView(dvo.subarray(2)),
@@ -133,6 +139,7 @@ fn accepted_sites_carry_the_owner_kind() {
         ("pa[0];", 8),
         ("dp[1] = 7", 1),
         ("dp[2]", 1),
+        ("ba[1]", 1),
     ] {
         assert_eq!(kind(&pf, text), Some(k), "{text}: {}", line(&pf, text));
     }
@@ -171,6 +178,7 @@ fn refused_sites_name_why() {
         ("bi[0]", "refused=receiver:bigint"),
         ("dv[0] = 1", "refused=receiver:not-"),
         ("dv[1]", "refused=receiver:not-"),
+        ("bu[0]", "refused=receiver:not-"),
     ] {
         assert_eq!(kind(&pf, text), None, "{text}: {}", line(&pf, text));
         assert!(
