@@ -149,6 +149,7 @@ pub(super) fn log_collection(
         counts.dead_block_bytes,
         memory_suffix(),
     );
+    crate::state::state().shapes.report_dynamic_rows("gc");
 }
 
 /// wasip1 with `wasm-discard`: the linear memory's size and what the host has
