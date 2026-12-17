@@ -566,6 +566,7 @@ unsafe fn merge_into<T: SortWord>(
     }
     // d = l + r - mid, so the rest of either run fills [d, len).
     let (from, n) = if l < mid { (l, mid - l) } else { (r, len - r) };
+    // GC_STORE_AUDIT(POINTER_FREE): see stable_partition.
     unsafe { std::ptr::copy_nonoverlapping(src.as_ptr().add(from), dst.add(d), n) };
 }
 
