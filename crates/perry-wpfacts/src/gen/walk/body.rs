@@ -38,7 +38,19 @@ impl<'a> Gen<'a> {
         // D2: every body is generated; one not active is inert until it
         // activates.
         if let Some(a) = self.m.act.as_ref().filter(|a| a.inert) {
-            let on = a.on.contains(&self.m.act_key(f));
+            let k = self.m.act_key(f);
+            let unclassified = a.fixed && !a.seen.contains(&k);
+            let parent = self.m.funcs[f as usize].parent;
+            // A closure in a dormant body may be absent from the pass
+            // simply because the pass never walked its parent. The usual
+            // unconditional walk of an unclassified closure belongs to
+            // that parent: deliver it only when the parent runs.
+            let wait_parent = unclassified && self.m.gen_inert(parent);
+            let on = a.on.contains(&k) || (unclassified && !wait_parent);
+            if wait_parent {
+                self.m
+                    .effect_in(parent, crate::model::Effect::Activate(f, "unclassified"));
+            }
             let a = self.m.act.as_mut().unwrap();
             let i = f as usize;
             if a.state.len() <= i {
