@@ -1201,7 +1201,7 @@ pub(crate) fn may_complete(ss: &[Stmt]) -> bool {
 
 /// Whether `ss` may leave the loop or `switch` it is the body of by a
 /// `break` (any labeled `break` counts, wherever it is).
-fn breaks_out(ss: &[Stmt]) -> bool {
+pub(crate) fn breaks_out(ss: &[Stmt]) -> bool {
     fn labeled(ss: &[Stmt]) -> bool {
         ss.iter().any(|s| match s {
             Stmt::LabeledBreak(_) => true,

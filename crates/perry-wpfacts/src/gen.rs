@@ -581,6 +581,10 @@ pub struct Gen<'a> {
     /// (`Gen::if_stmt`): its node, the then and else tests, and whether it
     /// is a plain-async step arm. `Gen::stmts` takes it after an `if`.
     pub(crate) last_if_test: Option<(NodeId, u8, u8, bool)>,
+    /// R-LOOP-EXIT: the test node of the `while`, `do`-`while` or `for`
+    /// statement walked last (a `for` without a test: the `true` node).
+    /// `Gen::stmts` takes it after a loop.
+    pub(crate) last_loop_test: Option<NodeId>,
     /// The compound `o.k op= v` read being walked (13.15.3 step 2): the
     /// PropertySet's value's `PropertyGet` of the same key at the store's
     /// offset. It is the compound's `UpdateGet` site, not a read site.
@@ -781,6 +785,12 @@ pub(crate) struct Fx {
     /// a local or of `this`, a local write and a `return` in the arm pass
     /// only once it holds one (`Gen::live_gate`).
     pub live: Option<NodeId>,
+    /// R-LOOP-EXIT (ECMA-262 14.7.3.2, 14.7.4.2, 14.7.2.2): the node that
+    /// holds a value once the statements walked can be reached past the
+    /// break-free loops before them in their lists, each of which ends
+    /// only when its test is falsy. A `return` passes only once it holds
+    /// one (`Gen::ret_gate`); `None` when no such loop precedes.
+    pub ret_live: Option<NodeId>,
 }
 
 #[path = "gen/import_values.rs"]
@@ -1107,6 +1117,7 @@ impl<'a> Gen<'a> {
             conv_wrap: false,
             typeof_operand: None,
             last_if_test: None,
+            last_loop_test: None,
             compound_get: None,
             leaving_write_sabotage: false,
             var_decl_write_sabotage: false,

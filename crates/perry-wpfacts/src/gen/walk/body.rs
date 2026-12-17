@@ -167,6 +167,7 @@ impl<'a> Gen<'a> {
         let mut fx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f: fxi,
             this: info.this,

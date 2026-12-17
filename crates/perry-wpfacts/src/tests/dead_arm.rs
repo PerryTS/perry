@@ -280,3 +280,77 @@ fn deadarm_bare_return_in_a_live_arm_returns_undefined() {
         pf.dump_text()
     );
 }
+
+fn loop_exit_src(body: &str) -> String {
+    format!(
+        r#"
+const out: any = {{ loopRet: 0 }};
+function readBit(): number {{
+  return 1;
+}}
+function decode(): any {{
+  let bit;
+  let code = 0;
+  {body}
+  return null;
+}}
+out.loopRet = decode();
+console.log(out.loopRet);
+"#
+    )
+}
+
+fn loop_ret(body: &str) -> crate::derive::KindFact {
+    kind(&facts(&loop_exit_src(body)), "loopRet")
+}
+
+/// RED (R-LOOP-EXIT): a loop without a `break` whose test is never falsy
+/// ends only by its `return`: the `return null;` after it adds nothing.
+#[test]
+fn loopexit_return_after_a_loop_whose_test_is_never_falsy_returns_nothing() {
+    let k = loop_ret(
+        "while ((bit = readBit()) !== null) { code = (code << 1) | bit; if (code > 4) return code; }",
+    );
+    assert!(
+        k.prims & crate::model::prim::NULL == 0,
+        "loopRet holds no null: {}",
+        k.desc()
+    );
+}
+
+/// Guard: a `break` out of the loop reaches the return after it.
+#[test]
+fn loopexit_loop_left_by_break_reaches_the_rest() {
+    let k = loop_ret(
+        "while ((bit = readBit()) !== null) { code = (code << 1) | bit; if (code > 4) break; }",
+    );
+    assert!(
+        k.prims & crate::model::prim::NULL != 0,
+        "loopRet holds null: {}",
+        k.desc()
+    );
+}
+
+/// Guard: a labeled `break` out of an inner loop counts as a break.
+#[test]
+fn loopexit_labeled_break_reaches_the_rest() {
+    let k = loop_ret(
+        "outer: while ((bit = readBit()) !== null) { for (;;) { code++; if (code > 4) break outer; } }",
+    );
+    assert!(
+        k.prims & crate::model::prim::NULL != 0,
+        "loopRet holds null: {}",
+        k.desc()
+    );
+}
+
+/// Guard: a test that can be falsy ends the loop.
+#[test]
+fn loopexit_loop_whose_test_can_be_falsy_reaches_the_rest() {
+    let k = loop_ret("while (code < 3) { code++; }");
+    assert!(
+        k.prims & crate::model::prim::NULL != 0,
+        "loopRet holds null: {}",
+        k.desc()
+    );
+}

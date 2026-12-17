@@ -493,6 +493,7 @@ impl<'a> Gen<'a> {
         let fx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f: init_fn,
             this,

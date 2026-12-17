@@ -60,8 +60,10 @@ impl<'a> Gen<'a> {
             let seq = std::mem::replace(&mut self.stmt_seq, stmt_comma(&ss[i]));
             let kept = std::mem::take(&mut self.stmt_seq_kept);
             self.last_if_test = None;
+            self.last_loop_test = None;
             self.stmt(&cur, &ss[i]);
             let exit_arm = self.exit_arm_end(exit_arm);
+            let loop_test = self.last_loop_test.take();
             pushed += std::mem::replace(&mut self.stmt_seq_kept, kept);
             self.stmt_seq = seq;
             pushed += self.narrow_assigned(&cur, &ss[i]);
@@ -121,6 +123,28 @@ impl<'a> Gen<'a> {
                     let live = self.arm_live(&cur, t, sel);
                     cur = Fx { live, ..cur };
                 }
+            }
+            // Rule R-LOOP-EXIT (ECMA-262 14.7.3.2 `while`, 14.7.2.2
+            // `do`-`while`, 14.7.4.2 `for`): a loop completes normally only
+            // when its test yields a falsy value, or by a `break` out of
+            // it. Leaving by `return`, `throw` or a `continue` to an outer
+            // loop never reaches the statements after it. So after a loop
+            // with no `break` out of it (`narrow::breaks_out`: any labeled
+            // `break` counts) the rest of the list runs only once its test
+            // can be falsy (`arm_live` of the test node, selecting FALSY).
+            // A list is entered only at its start (as for rule B above).
+            // Only the rest's `return`s are gated (`Fx::ret_live`), as a
+            // DEADARM arm gates its returns whatever its test reads: the
+            // rest's reads and writes keep the body's own nodes, so a rest
+            // dead in one run or closure context is never split from one
+            // live in another.
+            if let Some(t) = loop_test
+                && i + 1 < ss.len()
+                && let Some(body) = loop_body(&ss[i])
+                && !narrow::breaks_out(body)
+            {
+                let ret_live = self.loop_exit_live(&cur, t);
+                cur = Fx { ret_live, ..cur };
             }
             i += 1;
         }
@@ -462,6 +486,7 @@ impl<'a> Gen<'a> {
                     None => self.prim_node(prim::UNDEF),
                 };
                 let v = self.live_gate(fx, v);
+                let v = self.ret_gate(fx, v);
                 self.m.edge(v, fx.ret);
             }
             Stmt::If {
@@ -518,21 +543,23 @@ impl<'a> Gen<'a> {
                 self.narrow_enter_loop(s);
                 self.loop_depth += 1;
                 self.jumps += 1;
-                let _ = self.expr_zs(fx, condition);
+                let t = self.expr_zs(fx, condition);
                 let k = self.narrow_guard(fx, condition, true);
                 self.stmts(fx, body);
                 self.narrow_pop(k);
                 self.jumps -= 1;
                 self.loop_depth -= 1;
+                self.last_loop_test = Some(t);
             }
             Stmt::DoWhile { body, condition } => {
                 self.narrow_enter_loop(s);
                 self.loop_depth += 1;
                 self.jumps += 1;
-                let _ = self.expr_zs(fx, condition);
+                let t = self.expr_zs(fx, condition);
                 self.stmts(fx, body);
                 self.jumps -= 1;
                 self.loop_depth -= 1;
+                self.last_loop_test = Some(t);
             }
             Stmt::For {
                 init,
@@ -549,9 +576,12 @@ impl<'a> Gen<'a> {
                 let init_set = self.last_local_set;
                 self.loop_depth += 1;
                 self.jumps += 1;
-                if let Some(c) = condition {
-                    let _ = self.expr_zs(fx, c);
-                }
+                // 14.7.4.2 ForBodyEvaluation: without a test the loop ends
+                // only by a jump; its test node is then `true`'s.
+                let t = match condition {
+                    Some(c) => self.expr_zs(fx, c),
+                    None => self.prim_node(prim::TRUE),
+                };
                 // The update runs after the body: it reads the end node.
                 let counter = self.narrow_for(
                     fx,
@@ -593,6 +623,7 @@ impl<'a> Gen<'a> {
                 }
                 self.jumps -= 1;
                 self.loop_depth -= 1;
+                self.last_loop_test = Some(t);
             }
             Stmt::Labeled { body, .. } => self.stmt(fx, body),
             Stmt::Break
@@ -950,4 +981,16 @@ fn if_comma_on() -> bool {
 fn if_assign_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_IF_ASSIGN").as_deref() != Ok("0"))
+}
+
+/// The body of a `while`, `do`-`while` or `for` statement `s`, through its
+/// labels (rule R-LOOP-EXIT).
+fn loop_body(s: &Stmt) -> Option<&[Stmt]> {
+    match s {
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
+            Some(body)
+        }
+        Stmt::Labeled { body, .. } => loop_body(body),
+        _ => None,
+    }
 }
