@@ -1333,6 +1333,14 @@ pub(super) fn compile_function(
     });
     // A facts-proven Number `let` never holds a pointer either.
     shadow_slot_map.retain(|id, _| !facts_number_lets.contains(id));
+    // R-NUM-UNDEF-LOCAL: nor does a Number-or-`undefined` `let`.
+    let number_or_undefined_lets = super::facts_number_locals::number_or_undefined_lets(
+        &cross_module.wpfacts,
+        &f.body,
+        &boxed_vars,
+        module_globals,
+    );
+    shadow_slot_map.retain(|id, _| !number_or_undefined_lets.contains(id));
     // A parameter the entry contract proved Number holds a plain double for
     // the whole body when the body never rebinds or mutates it, exactly as in
     // a typed closure body (`codegen/closure.rs`, Closed World 5d): it owns no
