@@ -1,0 +1,1 @@
+- Perry keeps the getters and setters of separately created object literals with their own objects during whole-program analysis. This reduces repeated solver work when many objects are created at the same source location.
