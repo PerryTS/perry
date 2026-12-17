@@ -829,6 +829,11 @@ fn install_image_seeds(
             };
             for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
                 if born_rows[i / 64] >> (i % 64) & 1 != 0 {
+                    if seed.key_count == 0 {
+                        // R-CLASS-ROW: the copied keyless record's indexes.
+                        // SAFETY: as `birth_unbanded_row`; the record is in.
+                        unsafe { shapes::index_keyless_class_row(seed, entry) };
+                    }
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
                         (*seed.request).layout_word
@@ -1052,8 +1057,13 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
         let pages = std::hint::black_box(std::ptr::addr_of!(PROGRAM_PROTO_PAGES));
         // SAFETY: the linker's definition of the symbol: an immutable header
         // naming zero-filled writable pages, adopted by this agent only.
-        unsafe {
-            shapes::adopt_program_proto_pages(&*pages);
+        let pages = unsafe { &*pages };
+        // R-CLASS-ROW: the image rows of class contents hold the address of
+        // their class's word in these pages, so an agent that does not keep
+        // its words there cannot copy them: it births from the seed image.
+        // SAFETY: as above; no class word of these pages is written yet.
+        if pages.page_count != 0 && !unsafe { shapes::adopt_program_proto_pages(pages) } {
+            return None;
         }
         Some(band)
     }
@@ -1138,10 +1148,27 @@ fn install_seed(
     image: Option<crate::codegen_abi::PerrySeedImageEntryV2>,
 ) {
     let count = seed.key_count;
+    let proto = shapes::seed_proto_id(seed);
+    if count == 0 && seed.class_id != 0 {
+        // R-CLASS-ROW: a class content without keys: no list to link.
+        publish_layout_facts(
+            "class",
+            std::ptr::null::<ArrayHeader>().into(),
+            0,
+            seed.live,
+            proto,
+            seed.rep,
+            &[],
+            seed.request,
+        );
+        return;
+    }
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {
         return;
     }
-    let path = if seed.constfn_count == 0 {
+    let path = if seed.class_id != 0 {
+        "class"
+    } else if seed.constfn_count == 0 {
         "seed"
     } else {
         "seed-constfn"
@@ -1227,7 +1254,8 @@ fn install_seed(
     }
     // R-CLASS-KEY-CELL: a list-only row (a class content's key list; no
     // request) publishes no record: the class's own mint does, on the
-    // prototype its class implies.
+    // prototype its class implies. R-CLASS-ROW: a class content with a
+    // request is published here, on its class's identity.
     if seed.request.is_null() {
         return;
     }
@@ -1237,7 +1265,7 @@ fn install_seed(
             keys.into(),
             count,
             seed.live,
-            shapes::PROTO_ID_DEFAULT,
+            proto,
             seed.rep,
             &[],
             seed.request,

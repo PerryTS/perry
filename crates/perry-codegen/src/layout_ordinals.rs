@@ -56,6 +56,11 @@ pub struct ProgramLayoutOrdinals {
     /// layout's facts: they name the native row and get no static row, so no
     /// image record with those facts is published in front of the seed.
     pub empty_ordinary: Vec<u32>,
+    /// R-CLASS-ROW: the classes (ids, sorted) whose birth records the seed
+    /// unit may publish: one module defines the class, and its instances'
+    /// prototype identity is the class's own (a specialization shares its
+    /// generic's, which only module init registers).
+    pub class_rows: Vec<u32>,
     /// `--native-dynamic-layouts`: a catalog-only image (a native host's
     /// classic Script or worker image, run on an agent whose program image is
     /// the application's) whose class layouts are published dynamically; not
@@ -183,6 +188,7 @@ impl ProgramLayoutOrdinals {
             family_count,
             prototype_serial_end: perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
             empty_ordinary,
+            class_rows: Vec::new(),
             dynamic_layouts: false,
             reserved: WorkerReservation::default(),
         })
@@ -991,13 +997,27 @@ pub(crate) fn emit_requests(
     }
 }
 
-pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) {
+/// R-CLASS-ROW: does the seed unit publish the records of `shape`, a class
+/// content, so that module init mints nothing for it?
+pub(crate) fn class_row_published(shape: &crate::BirthShape) -> bool {
+    matches!(shape.proto, crate::BirthProto::Class(cid)
+        if current_plan().class_rows.binary_search(&cid).is_ok())
+}
+
+/// The content a class of birth content `birth` is born on before its
+/// constructor adds the fields: no key, `live` inline slots.
+pub(crate) fn deferred_content(birth: &crate::BirthShape, live: u32) -> crate::BirthShape {
     let mut content = birth.clone();
     content.keys.clear();
     content.key_count = 0;
     content.live = live;
     content.rep = 0;
     content.typed = None;
+    content
+}
+
+pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) {
+    let content = deferred_content(birth, live);
     let plan = current_plan();
     if content.is_empty_ordinary() {
         if let (Some(&id), Some(word)) = (

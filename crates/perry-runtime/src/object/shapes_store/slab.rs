@@ -171,6 +171,15 @@ impl<const GB: u32> ShapeSlab<GB> {
         }
     }
 
+    /// The address of identity `proto_id`'s word in this agent, made if it
+    /// has none yet; 0 for an identity without a word.
+    #[inline(always)]
+    pub(in super::super) fn identity_cell(&mut self, proto_id: u64) -> u64 {
+        self.protos
+            .identity_slot_ensure(proto_id)
+            .map_or(0, |slot| slot as usize as u64)
+    }
+
     #[inline(always)]
     pub(super) fn write_record(
         &mut self,
@@ -197,10 +206,7 @@ impl<const GB: u32> ShapeSlab<GB> {
     ) -> ShapeRecord {
         #[cfg(test)]
         WRITTEN_CALLS.with(|calls| calls.set(calls.get() + 1));
-        record.proto_cell = self
-            .protos
-            .identity_slot_ensure(record.proto_id)
-            .map_or(0, |slot| slot as usize as u64);
+        record.proto_cell = self.identity_cell(record.proto_id);
         record.set(RECORD_FLAG_PRESENT, true);
         record.shape_id = ShapeId(id);
         record.layout_word = word;

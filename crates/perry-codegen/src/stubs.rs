@@ -378,6 +378,33 @@ pub(crate) fn seed_list_symbol(shape: &crate::BirthShape) -> Option<String> {
     Some(format!("perry_seed_list_{spelling}"))
 }
 
+/// R-CLASS-ROW: the exact-facts key of a keyless class content's record.
+fn keyless_class_facts(shape: &crate::BirthShape) -> u64 {
+    use perry_abi::facts;
+    facts::integrity_facts_key(
+        facts::facts_finish(facts::facts_fold_scalars(
+            facts::list_identity(facts::ROOT_NODE, 0),
+            0,
+            shape.live,
+            0,
+            perry_abi::ShapeObjectKind::Ordinary.code(),
+            0,
+            seed_proto_id(shape),
+            0,
+            0,
+        )),
+        0,
+    )
+}
+
+/// `row` on the prototype identity `shape` names.
+fn seed_image_record(shape: &crate::BirthShape, row: ImageRecord) -> ImageRecord {
+    match shape.proto {
+        crate::BirthProto::Class(cid) => perry_abi::shape_record::on_class(row, cid),
+        _ => row,
+    }
+}
+
 /// The caller supplies only permanent-image final facts or ordinary births.
 /// Body-aware seeds create records; they do not stamp incomplete objects.
 fn static_shape_seed_ll_impl(
@@ -407,7 +434,7 @@ fn static_shape_seed_ll_impl(
 
 /// `%PerryStaticSeedV1` (perry-abi): rep, request, packed names, keys, list,
 /// ConstFn entries, packed length, key count, live bound, entry count.
-const SEED_TY: &str = "{ i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32 }";
+const SEED_TY: &str = "{ i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32 }";
 /// LP64 `perry_abi::shape_record::PerryShapeExtrasV1`.
 const EXTRAS_TY: &str = "{ ptr, i64, ptr, i64, ptr, i64, [8 x i32], i16, ptr }";
 /// `perry_abi::PerrySeedImageEntryV2`: node ordinal, flags, facts key,
@@ -419,9 +446,10 @@ const SEED_NODE_TY: &str = "{ i32, i32, i64, ptr }";
 /// SEEDLINK S3: is `shape`'s record born from its image row? A plain
 /// literal: default prototype, no private key, brand or attribute, at least
 /// one key (the caller checked the keys are plain).
-fn seed_record_imageable(shape: &crate::BirthShape) -> bool {
+/// A class content's record is a row only where the plan says so (R-CLASS-ROW).
+fn seed_record_imageable(shape: &crate::BirthShape, class_row: bool) -> bool {
     shape.key_count != 0
-        && matches!(shape.proto, crate::BirthProto::Literal)
+        && (matches!(shape.proto, crate::BirthProto::Literal) || class_row)
         && shape.private.is_empty()
         && shape.brands.is_empty()
         && shape.attrs.is_empty()
@@ -458,10 +486,18 @@ fn seed_live(shape: &crate::BirthShape) -> u32 {
     }
 }
 
+/// The prototype identity an imaged seed's record names.
+fn seed_proto_id(shape: &crate::BirthShape) -> u64 {
+    match shape.proto {
+        crate::BirthProto::Class(cid) => perry_abi::facts::PROTO_ID_CLASS | u64::from(cid),
+        _ => perry_abi::facts::PROTO_ID_DEFAULT,
+    }
+}
+
 /// SEEDLINK S3: an imaged seed's row facts, by the runtime's own rules
 /// (`perry_abi::facts`): its exact-facts key (its list is born as node
-/// `ordinal + 1`; generation 0, no hole, `Ordinary`, the default prototype,
-/// summary 0, its rep, no integrity) and its colour masks (key position `s`
+/// `ordinal + 1`; generation 0, no hole, `Ordinary`, the default prototype or
+/// the class's, summary 0, its rep, no integrity) and its colour masks (key position `s`
 /// is storage slot `s`: plain keys keep no slots of their own) over the
 /// colours that reach the linked image ([`row_colour_of`]).
 fn seed_record_row(
@@ -478,7 +514,7 @@ fn seed_record_row(
         0,
         perry_abi::ShapeObjectKind::Ordinary.code(),
         0,
-        facts::PROTO_ID_DEFAULT,
+        seed_proto_id(shape),
         0,
         shape.rep,
     );
@@ -992,13 +1028,21 @@ fn emit_static_band(
     // `PROTO_WORD_PAGE_LEN` compiled class ids up to the largest row's.
     const DESC_ROW_TY: &str =
         "{ ptr, i32, i32, i32, i32, i32, i32, i64, [2 x i64], [2 x i64], ptr }";
-    const PROTO_PAGES: &str = "perry_program_proto_pages_data";
     let page_len = perry_abi::PROTO_WORD_PAGE_LEN as u64;
     let page_bytes = std::mem::size_of::<perry_abi::PerryProtoWordPageV1>() as u64;
     let proto_pages = desc_rows
         .iter()
         .filter(|row| row.record.is_some() && row.class_proto != 0)
-        .map(|row| u64::from(row.class_proto) / page_len + 1)
+        .map(|row| row.class_proto)
+        // R-CLASS-ROW: the class rows' records name their words there too.
+        .chain(
+            image_rows
+                .iter()
+                .flat_map(|image| image.rows.iter())
+                .filter(|r| r.record.proto_id != perry_abi::facts::PROTO_ID_DEFAULT)
+                .map(|r| (r.record.proto_id - perry_abi::facts::PROTO_ID_CLASS) as u32),
+        )
+        .map(|class_id| u64::from(class_id) / page_len + 1)
         .max()
         .unwrap_or(0);
     if proto_pages != 0 {
@@ -1020,10 +1064,9 @@ fn emit_static_band(
             let (flags, enum_bits, facts, colour, store) =
                 row.record.unwrap_or((0, 0, 0, [0; 2], [0; 2]));
             let cell = if row.record.is_some() && row.class_proto != 0 {
-                let id = u64::from(row.class_proto);
                 format!(
                     "getelementptr (i8, ptr @{PROTO_PAGES}, i64 {})",
-                    id / page_len * page_bytes + id % page_len * 8
+                    proto_word_offset(row.class_proto)
                 )
             } else {
                 "null".to_owned()
@@ -1061,7 +1104,7 @@ fn emit_static_band(
         let items: Vec<String> = desc_rows
             .iter()
             .map(|row| match &row.image {
-                Some(record) => image_row_ll("null", record, "0"),
+                Some(record) => image_row_ll("null", record, "0", "0"),
                 None => format!("{IMAGE_ROW_TY} zeroinitializer"),
             })
             .collect();
@@ -1112,9 +1155,9 @@ use perry_abi::shape_record::PerryShapeRecordV1 as ImageRecord;
 /// 64-bit target (`keys` the list cell's address).
 const IMAGE_ROW_TY: &str = "{ ptr, i64, i64, i32, i32, i32, i32, i32, i32, i64, i64, i64, i32, i32, i64, [2 x i64], [2 x i64], i32, i32 }";
 
-fn image_row_ll(keys: &str, r: &ImageRecord, extras: &str) -> String {
+fn image_row_ll(keys: &str, r: &ImageRecord, extras: &str, proto_cell: &str) -> String {
     format!(
-        "{IMAGE_ROW_TY} {{ ptr {keys}, i64 {}, i64 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i64 {}, i64 {}, i64 {}, i32 {}, i32 {}, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}], i32 {}, i32 {} }}",
+        "{IMAGE_ROW_TY} {{ ptr {keys}, i64 {}, i64 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i64 {}, i64 {}, i64 {proto_cell}, i32 {}, i32 {}, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}], i32 {}, i32 {} }}",
         r.semantic_generation as i64,
         r.proto_id as i64,
         r.logical_key_count as i32,
@@ -1125,7 +1168,6 @@ fn image_row_ll(keys: &str, r: &ImageRecord, extras: &str) -> String {
         r.special_constfn_mask as i32,
         r.rep as i64,
         extras,
-        r.proto_cell as i64,
         r.keys_node_and_element_kind as i32,
         r.family_and_enum as i32,
         r.probe as i64,
@@ -1135,6 +1177,30 @@ fn image_row_ll(keys: &str, r: &ImageRecord, extras: &str) -> String {
         r.colour_store_mask[1] as i64,
         r.shape_id.0 as i32,
         r.layout_word.0 as i32
+    )
+}
+
+/// The program's static proto pages (R-PROTO-STATIC).
+const PROTO_PAGES: &str = "perry_program_proto_pages_data";
+
+/// The offset of class `class_id`'s identity word in [`PROTO_PAGES`].
+fn proto_word_offset(class_id: u32) -> u64 {
+    let page_len = perry_abi::PROTO_WORD_PAGE_LEN as u64;
+    let page_bytes = std::mem::size_of::<perry_abi::PerryProtoWordPageV1>() as u64;
+    let id = u64::from(class_id);
+    id / page_len * page_bytes + id % page_len * 8
+}
+
+/// R-CLASS-ROW: an image row's `proto_cell` word: its class's identity word
+/// in the static proto pages, 0 for the default prototype.
+fn proto_cell_ll(proto_id: u64) -> String {
+    if proto_id == perry_abi::facts::PROTO_ID_DEFAULT {
+        return "0".to_owned();
+    }
+    let class_id = (proto_id - perry_abi::facts::PROTO_ID_CLASS) as u32;
+    format!(
+        "ptrtoint (ptr getelementptr (i8, ptr @{PROTO_PAGES}, i64 {}) to i64)",
+        proto_word_offset(class_id)
     )
 }
 
@@ -1153,6 +1219,7 @@ fn image_rows_header(llmod: &mut LlModule, image_rows: Option<&ImageRows>) -> St
             &r.keys,
             &r.record,
             r.extras.as_deref().unwrap_or("0"),
+            &proto_cell_ll(r.record.proto_id),
         ));
     }
     let items: Vec<String> = items
@@ -1245,10 +1312,16 @@ pub fn static_shape_seed_ll_with_plan(
             // The declared empty ordinary layout is seeded by the runtime.
             continue;
         }
-        // R-CLASS-KEY-CELL: a class content is a list-only row: its image
-        // list is linked first like every seed's, but it has no request and
-        // publishes no record (the class's mint names the class prototype).
-        let list_only = !matches!(shape.proto, crate::BirthProto::Literal);
+        // R-CLASS-ROW: a class content's row publishes its record on the
+        // class's prototype identity. Where the plan does not give the class
+        // its rows, the row is list-only (R-CLASS-KEY-CELL): its image list
+        // is linked first like every seed's, but it has no request and
+        // publishes no record (the class's mint does).
+        let class_id = match shape.proto {
+            crate::BirthProto::Class(cid) if plan.class_rows.binary_search(&cid).is_ok() => cid,
+            _ => 0,
+        };
+        let list_only = class_id == 0 && !matches!(shape.proto, crate::BirthProto::Literal);
         let word = (!list_only).then(|| {
             plan.identity_word(*id)
                 .expect("seed identity in image plan")
@@ -1349,7 +1422,11 @@ pub fn static_shape_seed_ll_with_plan(
                 key_records.push(record);
                 atom_symbols.push(atom);
             }
-            if names.len() == shape.key_count as usize && atom_items.len() == names.len() {
+            // R-CLASS-ROW: a keyless class content has no list.
+            if !names.is_empty()
+                && names.len() == shape.key_count as usize
+                && atom_items.len() == names.len()
+            {
                 let list = seed_list_symbol(shape)
                     .expect("an imaged seed list has a cell symbol (seed_list_symbol)");
                 image_list = Some(list.clone());
@@ -1400,10 +1477,10 @@ pub fn static_shape_seed_ll_with_plan(
                             .get_or_insert_with(|| (plain, cell.clone()));
                     }
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
-                    if plain && seed_record_imageable(shape) {
+                    if plain && seed_record_imageable(shape, class_id != 0) {
                         let row = seed_record_row(shape, parent, &names, row_colours);
                         let word =
-                            perry_abi::LayoutWord(word.expect("a literal seed has its word"));
+                            perry_abi::LayoutWord(word.expect("an imageable record has its request"));
                         let mut record = perry_abi::shape_record::plain_seed_row(
                             0,
                             shape.key_count,
@@ -1416,6 +1493,7 @@ pub fn static_shape_seed_ll_with_plan(
                             row.2,
                         );
                         record.special_constfn_mask = mask;
+                        let record = seed_image_record(shape, record);
                         let extras = (!shape.constfn.is_empty()).then(|| {
                             assert!(shape.key_count >= 32 || shape.rep >> (2 * shape.key_count) == 0,
                                     "ConstFn representation past key count");
@@ -1433,7 +1511,7 @@ pub fn static_shape_seed_ll_with_plan(
                         });
                         seed_record = Some(row);
                     } else if !plain
-                        && seed_record_imageable(shape)
+                        && seed_record_imageable(shape, class_id != 0)
                         && shape.constfn.is_empty()
                         && seed_keys_index_listed(&names)
                     {
@@ -1445,6 +1523,30 @@ pub fn static_shape_seed_ll_with_plan(
                     }
                 }
             }
+        }
+        // R-CLASS-ROW: a keyless class content: no list and no band word (an
+        // agent's keyless family is its own), only the record and its facts.
+        if let (Some(word), true, true) = (
+            word,
+            seed_image.is_some() && class_id != 0 && shape.key_count == 0,
+            !triple.starts_with("wasm") && !crate::target_layout::target_is_ilp32(&triple),
+        ) {
+            assert!(shape.rep == 0 && shape.constfn.is_empty());
+            let word = perry_abi::LayoutWord(word);
+            image_rows.push(ImageRowSeed {
+                seed: rows.len(),
+                row: perry_abi::WordSplit::<{ perry_abi::LAYOUT_GEN_BITS }>::row(word).0,
+                keys: "null".to_owned(),
+                record: perry_abi::shape_record::keyless_class_row(
+                    class_id,
+                    shape.live,
+                    perry_abi::ShapeId(*id),
+                    word,
+                ),
+                extras: None,
+            });
+            seed_flags = perry_abi::SEED_RECORD_UNBANDED;
+            seed_record = Some((keyless_class_facts(shape), [0; 2], [0; 2]));
         }
         assert!(
             !list_only || image.is_some(),
@@ -1502,7 +1604,7 @@ pub fn static_shape_seed_ll_with_plan(
             colour_store_mask: store,
         });
         rows.push(format!(
-            "{SEED_TY} {{ i64 {}, ptr {request}, ptr @perry_static_seed_keys_{i}, {}, {constfn}, i32 {}, i32 {}, i32 {}, i32 {} }}",
+            "{SEED_TY} {{ i64 {}, ptr {request}, ptr @perry_static_seed_keys_{i}, {}, {constfn}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {class_id}, i32 0 }}",
             shape.rep as i64,
             image.unwrap_or_else(|| "ptr null, ptr null".to_string()),
             shape.keys.len(),
@@ -1583,6 +1685,10 @@ pub fn static_shape_seed_ll_with_plan(
         let mut band_records = Vec::new();
         image_rows.retain(|r| {
             let entry = &mut entries[r.seed];
+            if entry.flags & perry_abi::SEED_RECORD_UNBANDED != 0 {
+                // R-CLASS-ROW: a keyless class row; birth indexes it.
+                return true;
+            }
             let family = band_on_node.entry(entry.node).or_default();
             let bucket = band_in_bucket.entry(entry.facts).or_default();
             if *family == 3 || *bucket == 3 {
@@ -2754,7 +2860,7 @@ mod tests {
         assert!(ll.contains("c\"\\75\\00\\76\\00\""), "{ll}");
         // The row: rep, request, names, atoms, list, no bodies, 4 packed
         // bytes, 2 keys, live 3.
-        assert!(ll.contains("{ i64 0, ptr @perry_layout_request_268435522, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_75007600, i64 8), ptr null, i32 4, i32 2, i32 3, i32 0 }"), "{ll}");
+        assert!(ll.contains("{ i64 0, ptr @perry_layout_request_268435522, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_75007600, i64 8), ptr null, i32 4, i32 2, i32 3, i32 0, i32 0, i32 0 }"), "{ll}");
         // The keys as atoms and the list as an image cell of their strings.
         assert!(ll.contains("@perry_atom_75 = weak_odr"), "{ll}");
         assert!(
@@ -2855,7 +2961,7 @@ mod tests {
             "{ll}"
         );
         assert!(ll.contains("@perry_closure_m__method$info = external constant { ptr, i16, i16, i32, i32, i32, ptr, i64, ptr, i32, i16, i16, i64, i16 }"), "{ll}");
-        assert!(ll.contains("{ i64 3, ptr @perry_layout_request_268435524, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_6d6574686f6400, i64 8), ptr @perry_static_seed_constfn_0, i32 7, i32 1, i32 1, i32 1 }"), "{ll}");
+        assert!(ll.contains("{ i64 3, ptr @perry_layout_request_268435524, ptr @perry_static_seed_keys_0, ptr @perry_static_seed_atoms_0, ptr getelementptr (i8, ptr @perry_seed_list_6d6574686f6400, i64 8), ptr @perry_static_seed_constfn_0, i32 7, i32 1, i32 1, i32 1, i32 0, i32 0 }"), "{ll}");
         let rows = ll
             .lines()
             .find(|line| line.starts_with("@perry_static_band_rows = "))
@@ -2939,6 +3045,66 @@ mod tests {
     /// holds no word of (UNBANDED; INDEX_KEYS for the index list); a list
     /// with an internal or a digit-led non-index name keeps the computed
     /// path.
+    /// R-CLASS-ROW: a class content's row is a record on its class's
+    /// identity (class id in the seed row, the class word's address in the
+    /// static proto pages as the record's `proto_cell`) only where the plan
+    /// gives the class its rows; otherwise it is list-only: no request, no
+    /// record, class id 0.
+    #[test]
+    fn a_class_content_is_a_record_row_only_where_the_plan_says() {
+        let content = |keys: &[u8], key_count| crate::BirthShape {
+            keys: keys.to_vec(),
+            key_count,
+            live: 2,
+            proto: crate::BirthProto::Class(7),
+            typed: None,
+            rep: 0,
+            constfn: Vec::new(),
+            private: Vec::new(),
+            brands: Vec::new(),
+            attrs: Vec::new(),
+        };
+        let emit = |seeds: &[(u32, crate::BirthShape)], class_rows: Vec<u32>| {
+            let mut plan = crate::ProgramLayoutOrdinals::assign(
+                crate::layout_ordinals::native_inputs(),
+                seeds
+                    .iter()
+                    .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
+            )
+            .expect("standalone seed plan");
+            plan.class_rows = class_rows;
+            static_shape_seed_ll_with_plan(
+                seeds,
+                &plan,
+                true,
+                Some("x86_64-unknown-linux-gnu"),
+                true,
+                None,
+                &[],
+                Some(false),
+                None,
+            )
+        };
+        let keyed = (0x1000_0042, content(b"u\0v\0", 2));
+        let with = emit(&[keyed.clone(), (0x1000_0043, content(b"", 0))], vec![7]);
+        assert!(
+            with.contains("ptr @perry_layout_request_268435522, ptr @perry_static_seed_keys_0"),
+            "{with}"
+        );
+        assert!(with.contains("i32 4, i32 2, i32 2, i32 0, i32 7, i32 0 }"), "keyed: {with}");
+        assert!(with.contains("i32 0, i32 0, i32 2, i32 0, i32 7, i32 0 }"), "keyless: {with}");
+        let rows = with
+            .lines()
+            .find(|line| line.starts_with("@perry_static_band_rows = "))
+            .unwrap_or_else(|| panic!("the class rows are image rows: {with}"));
+        assert_eq!(rows.matches("@perry_program_proto_pages_data").count(), 2, "{rows}");
+        assert!(with.contains("@perry_program_proto_pages_data = internal global"), "{with}");
+        let without = emit(&[keyed], Vec::new());
+        assert!(without.contains("ptr null, ptr @perry_static_seed_keys_0"), "list-only: {without}");
+        assert!(without.contains("i32 4, i32 2, i32 2, i32 0, i32 0, i32 0 }"), "{without}");
+        assert!(!without.contains("perry_program_proto_pages_data"), "{without}");
+    }
+
     #[test]
     fn rows_past_the_band_and_index_key_rows_are_imaged_unbanded() {
         let seed = |keys: &[u8], count: u32, live: u32| crate::BirthShape {

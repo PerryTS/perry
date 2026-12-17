@@ -141,6 +141,8 @@ impl Seed {
             key_count: 2,
             live: 2,
             constfn_count: 0,
+            class_id: 0,
+            reserved: 0,
         }
     }
 
