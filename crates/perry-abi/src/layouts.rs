@@ -23,11 +23,13 @@ pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
 /// target with 32-bit (`ilp32`) or 64-bit pointers. It is also the first
 /// dynamic row of the process there: static rows lie below it whatever image
 /// an agent runs. A 32-bit Region holds only `1 << 16` rows, static and
-/// dynamic together. The compiler refuses a larger image for its target; the
-/// runtime asserts the same bound when an agent starts.
+/// dynamic together: `1 << 15` static rows leave the other half to run time
+/// (the Region floor, `2 *` this, is then the whole Region). The compiler
+/// refuses a larger image for its target; the runtime asserts the same bound
+/// when an agent starts.
 pub const fn static_layout_rows_limit(ilp32: bool) -> u32 {
     if ilp32 {
-        1 << 14
+        1 << 15
     } else {
         1 << 20
     }
