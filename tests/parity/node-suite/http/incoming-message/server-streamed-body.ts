@@ -28,6 +28,16 @@ const server = createServer(async (req, res) => {
     res.end(`late=${total}`);
     return;
   }
+  if (req.url === "/readable") {
+    // The first part fills the buffer before anything is read.
+    let total = 0;
+    let open = false;
+    const drain = () => { for (let c; (c = req.read()) !== null;) total += c.length; };
+    req.on("readable", () => { if (open) drain(); });
+    req.on("end", () => res.end(`readable=${total}`));
+    setTimeout(() => { open = true; drain(); }, 50);
+    return;
+  }
   let total = 0;
   for await (const c of req) total += (c as Buffer).length;
   res.end(`echo=${total}`);
@@ -90,6 +100,15 @@ server.listen(0, "127.0.0.1", async () => {
   s.write(`POST /late HTTP/1.1\r\nHost: x\r\nContent-Length: 1048576\r\n\r\n`);
   s.write(Buffer.alloc(1048576, 0x61));
   console.log(`late: ${(await got)[0]}`);
+  s.destroy();
+
+  // 1 MB whose reader listens for 'readable' but reads only once the buffer is full.
+  s = await open();
+  got = responses(s, 1);
+  s.write(`POST /readable HTTP/1.1\r\nHost: x\r\nContent-Length: 1048576\r\n\r\n${"a".repeat(70000)}`);
+  await wait(20);
+  s.write(Buffer.alloc(1048576 - 70000, 0x61));
+  console.log(`readable: ${(await got)[0]}`);
   s.destroy();
 
   // Chunked transfer coding, three chunks 20 ms apart.
