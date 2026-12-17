@@ -109,6 +109,7 @@ pub fn run_with_parse_cache(
     args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
     // The flag is folded into `target`; the build-cache key hashes the whole args.
     args.wasi_preview = None;
+    super::wasi_flavour::require_support(args.target.as_deref())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
