@@ -818,6 +818,11 @@ fn worker_method(m: &mut Model, t: Tok, n: &str, call: CallId) -> bool {
         }
         "terminate" => {
             let pr = site_tmpl(m, call, "Promise");
+            // worker_pump resolves a pending termination with the exit
+            // code. worker_terminate_by_id resolves an already stopped
+            // worker immediately with undefined.
+            let value = promise_value(m, pr);
+            m.add_prim(value, prim::NUM | prim::UNDEF);
             ret_tok(m, call, pr);
         }
         _ => return false,

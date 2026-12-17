@@ -2,3 +2,4 @@
 - Pass `undefined` when `Promise.resolve()` or `Promise.reject()` is called without an argument, including a direct `.then()` on the resolved promise.
 - Keep the original value or rejection when a promise reaction is not callable.
 - Use the shared `stream/promises` object for `Stream.promises` so its exports and their promise results are visible through the constructor.
+- Track both the worker exit code and the already stopped result of `Worker.terminate()`.

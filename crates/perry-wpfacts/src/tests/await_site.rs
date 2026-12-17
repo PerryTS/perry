@@ -118,3 +118,29 @@ fn a_non_callable_reaction_forwards_the_fulfillment() {
     prims.sort_unstable();
     assert_eq!(prims, [prim::NUM, prim::STR]);
 }
+
+#[test]
+fn terminate_fulfills_with_an_exit_code_or_undefined() {
+    let m = lower(
+        r#"
+        const wt = require("node:worker_threads");
+        const W: any = wt.Worker;
+        const w: any = new W(String(process.argv[2]));
+        async function run() {
+            console.log(await w.terminate());
+        }
+        run();
+    "#,
+    );
+    let cfg = FactsConfig {
+        verify_facts: true,
+        ..Default::default()
+    };
+    let pf = compute(&[("t.ts".into(), &m)], &cfg);
+    let mb = pf.bindings_for("t.ts").unwrap();
+    let mut results = mb.locals.iter().filter(|(_, b)| b.await_site);
+    let (_, b) = results.next().unwrap();
+    assert_eq!(b.prims, prim::NUM | prim::UNDEF);
+    assert!(!b.top && !b.other && b.class_ids.is_empty());
+    assert!(results.next().is_none());
+}
