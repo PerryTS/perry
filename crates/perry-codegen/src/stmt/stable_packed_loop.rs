@@ -1701,6 +1701,7 @@ pub(super) fn lower(
             false,
             false,
             false,
+            false,
         )
     } else {
         Vec::new()

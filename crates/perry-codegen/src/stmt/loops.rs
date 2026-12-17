@@ -62,15 +62,15 @@ use overflow_exit::{
     emit_overflow_exit_step, lower_overflow_exit_for, overflow_exit_step_operand,
     CounterEntryCheck,
 };
+pub(super) use packed_numeric::{
+    is_packed_f64_loop_foreign_read_index, local_is_number_array, local_is_untyped_candidate,
+    packed_loop_array_binding_is_eligible, packed_loop_array_binding_storage_is_addressable,
+};
 use packed_numeric::{
     local_allows_packed_f64_loop_store, local_array_element_type, local_is_guardable_untyped_array,
     lower_packed_f64_versioned_for, lower_packed_f64_versioned_for_with_protocol,
     match_indexed_store_shape, packed_loop_reject, record_packed_f64_loop_guard_artifacts,
     written_untyped_binding_is_guardable,
-};
-pub(super) use packed_numeric::{
-    local_is_number_array, local_is_untyped_candidate, packed_loop_array_binding_is_eligible,
-    packed_loop_array_binding_storage_is_addressable,
 };
 use packed_range::lower_packed_f64_range_versioned_for;
 pub(crate) use packed_range::this_field_fast_off;

@@ -156,6 +156,9 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         false,
         // And no affine reads: this tier's facts publish affine_indices:false.
         false,
+        // Its fact holds no holes and no validated window, so `a[outer]`
+        // takes the bounds-tested foreign-counter load.
+        true,
     );
     clone_body::assert_tested_as_judged(
         &acc_scope.accumulators,

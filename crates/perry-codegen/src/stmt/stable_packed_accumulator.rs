@@ -41,6 +41,10 @@ fn accumulator_rhs_is_numeric(
     offset_reads_inlined: bool,
     masked_reads_validated: bool,
     affine_reads: bool,
+    // The tier lowers `a[outer]` with `outer` an enclosing loop's i32 counter
+    // as a bounds-tested load that side-exits before producing a value
+    // (`index_get::foreign_packed_loop_read`).
+    foreign_reads_tested: bool,
     candidates: &std::collections::BTreeSet<u32>,
 ) -> bool {
     match expr {
@@ -53,7 +57,16 @@ fn accumulator_rhs_is_numeric(
                 return false;
             }
             match index.as_ref() {
-                Expr::LocalGet(i) => *i == counter_id,
+                // `a[outer]`: the same read the numeric tier's body walk
+                // admits (`is_packed_f64_loop_foreign_read_index`), lowered as
+                // a bounds-tested load of the tested array.
+                Expr::LocalGet(i) if *i != counter_id => {
+                    foreign_reads_tested
+                        && super::loops::is_packed_f64_loop_foreign_read_index(
+                            ctx, object, index, *a, counter_id,
+                        )
+                }
+                Expr::LocalGet(_) => true,
                 // `a[counter +/- c]`. Admissible only when the caller's tier
                 // emits an INLINE packed load for an offset index, because
                 // that load is what makes the value a Number: the range tier
@@ -102,6 +115,7 @@ fn accumulator_rhs_is_numeric(
                 offset_reads_inlined,
                 masked_reads_validated,
                 affine_reads,
+                foreign_reads_tested,
                 candidates,
             ) && accumulator_rhs_is_numeric(
                 ctx,
@@ -111,6 +125,7 @@ fn accumulator_rhs_is_numeric(
                 offset_reads_inlined,
                 masked_reads_validated,
                 affine_reads,
+                foreign_reads_tested,
                 candidates,
             )
         }
@@ -127,6 +142,7 @@ fn accumulator_rhs_is_numeric(
             offset_reads_inlined,
             masked_reads_validated,
             affine_reads,
+            foreign_reads_tested,
             candidates,
         ),
         Expr::NumberCoerce(operand) => accumulator_rhs_is_numeric(
@@ -137,6 +153,7 @@ fn accumulator_rhs_is_numeric(
             offset_reads_inlined,
             masked_reads_validated,
             affine_reads,
+            foreign_reads_tested,
             candidates,
         ),
         Expr::Unary { op, operand } => {
@@ -151,6 +168,7 @@ fn accumulator_rhs_is_numeric(
                 offset_reads_inlined,
                 masked_reads_validated,
                 affine_reads,
+                foreign_reads_tested,
                 candidates,
             )
         }
@@ -169,6 +187,7 @@ fn accumulator_rhs_is_numeric(
             offset_reads_inlined,
             masked_reads_validated,
             affine_reads,
+            foreign_reads_tested,
             candidates,
         ),
         Expr::MathImul(l, r) | Expr::MathPow(l, r) => {
@@ -180,6 +199,7 @@ fn accumulator_rhs_is_numeric(
                 offset_reads_inlined,
                 masked_reads_validated,
                 affine_reads,
+                foreign_reads_tested,
                 candidates,
             ) && accumulator_rhs_is_numeric(
                 ctx,
@@ -189,6 +209,7 @@ fn accumulator_rhs_is_numeric(
                 offset_reads_inlined,
                 masked_reads_validated,
                 affine_reads,
+                foreign_reads_tested,
                 candidates,
             )
         }
@@ -201,6 +222,7 @@ fn accumulator_rhs_is_numeric(
                 offset_reads_inlined,
                 masked_reads_validated,
                 affine_reads,
+                foreign_reads_tested,
                 candidates,
             )
         }),
@@ -363,6 +385,7 @@ pub(super) fn collect_numeric_accumulators(
     // must match the matcher's admission exactly (the #9259 drift rule) —
     // `affine_leaf_admissible` is shared for that reason.
     affine_reads: bool,
+    foreign_reads_tested: bool,
 ) -> Vec<u32> {
     collect_numeric_accumulators_over(
         ctx,
@@ -372,6 +395,7 @@ pub(super) fn collect_numeric_accumulators(
         offset_reads_inlined,
         masked_reads_validated,
         affine_reads,
+        foreign_reads_tested,
         &std::collections::BTreeSet::new(),
     )
 }
@@ -431,6 +455,7 @@ pub(super) fn collect_numeric_accumulators_over(
     offset_reads_inlined: bool,
     masked_reads_validated: bool,
     affine_reads: bool,
+    foreign_reads_tested: bool,
     element_lets: &std::collections::BTreeSet<u32>,
 ) -> Vec<u32> {
     if !packed_loop_numeric_accumulators_enabled() {
@@ -469,6 +494,7 @@ pub(super) fn collect_numeric_accumulators_over(
                         offset_reads_inlined,
                         masked_reads_validated,
                         affine_reads,
+                        foreign_reads_tested,
                         &leaves,
                     ),
                     // `Update` (++/--): ToNumeric(Number) ± 1 is a Number.

@@ -45,6 +45,7 @@ fn emit_range_loop_accumulator_admission(
         true,
         masked_reads_validated,
         affine_reads,
+        false,
     );
     clone_body::assert_tested_as_judged(&scope.accumulators, matched.counter_id, &matched.numbers);
     scope

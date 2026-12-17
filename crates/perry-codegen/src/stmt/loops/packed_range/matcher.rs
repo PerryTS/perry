@@ -139,6 +139,7 @@ fn clone_body_is_proven(
         true,
         accesses.values().any(|a| a.stat.is_some()),
         accesses.values().any(|a| a.affine),
+        false,
     );
     let proven = range_body_is_proven_with(ctx, body, counter_id, &arrays, &numbers);
     if !proven && !accesses.is_empty() {
@@ -369,6 +370,7 @@ pub(super) fn match_packed_f64_range_loop(
                 true,
                 masked_reads_validated,
                 affine_reads,
+                false,
             );
             if !pending_accumulators.iter().all(|id| admitted.contains(id)) {
                 return range_loop_reject("accumulator_not_provable");

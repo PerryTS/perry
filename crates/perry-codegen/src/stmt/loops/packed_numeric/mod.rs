@@ -15,6 +15,7 @@ pub(in crate::stmt) use bindings::{
     local_is_number_array, local_is_untyped_candidate, packed_loop_array_binding_is_eligible,
     packed_loop_array_binding_storage_is_addressable,
 };
+pub(in crate::stmt) use body_safety::is_packed_f64_loop_foreign_read_index;
 use body_safety::{
     exit_reads_precede_carried_writes, is_packed_f64_loop_index, stmt_is_packed_f64_loop_safe,
 };
