@@ -57,6 +57,7 @@ fn sitew_literal_accessor_captures_stay_per_run() {
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),
+        0,
     );
     let mut seen = 0;
     for (f, fi) in g.m.funcs.iter().enumerate() {
@@ -119,6 +120,7 @@ console.log(mixer.read(a), mixer.read(b));
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),
+        0,
     );
     g.m.solve();
     let total = g.m.atom("total");

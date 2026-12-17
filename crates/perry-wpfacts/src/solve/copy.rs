@@ -15,6 +15,7 @@ impl Model {
     /// Copy edge a → b (pts(a) ⊆ pts(b)).
     #[track_caller]
     pub fn edge(&mut self, a: NodeId, b: NodeId) {
+        self.gen_units.set(self.gen_units.get() + 1);
         #[cfg(test)]
         if self.packet_emit(crate::summary::packet::Emission::Edge(a, b)) {
             return;

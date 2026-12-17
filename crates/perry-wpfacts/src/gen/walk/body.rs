@@ -85,7 +85,7 @@ impl<'a> Gen<'a> {
                 _ => return any,
             };
             for f in q {
-                if self.m.aborted {
+                if self.m.past_work_bound() || self.m.aborted {
                     return any;
                 }
                 for w in self.pending_walk.remove(&f).unwrap_or_default() {

@@ -167,7 +167,7 @@ impl<'a> Gen<'a> {
         }
         for mi in 0..modules.len() {
             // Over a bound: the program gets no facts; stop generating.
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
             let mi = mi as u32;
@@ -187,7 +187,7 @@ impl<'a> Gen<'a> {
                 continue;
             }
             self.walk_module(mi, init_fn);
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
         }
@@ -539,14 +539,14 @@ impl<'a> Gen<'a> {
             }
         }
         for f in self.functions_of(mi as usize) {
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
             let fxi = self.mods[mi as usize].funcs[&f.id];
             self.walk_fn(mi, fxi, f, None, None);
         }
         for c in self.classes_of(mi as usize) {
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
             self.walk_class(mi, c, &fx);

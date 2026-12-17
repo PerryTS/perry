@@ -23,6 +23,18 @@ pub enum JavaScriptPlatform {
     Bun,
 }
 
+/// How the whole-program analysis (the facts) is used (`--facts`, owner
+/// 2026-12-17). See docs/src/cli/whole-program-analysis.md.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum FactsMode {
+    /// The default: the analysis runs within its work budget
+    /// (`--facts-budget`); past it the program is compiled without
+    /// whole-program optimization and the build still finishes.
+    Production,
+    /// No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
+    Off,
+}
+
 /// Browser parser/evaluation goal, explicit and independent of path syntax.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum NativeBrowserCodeType {
@@ -460,6 +472,22 @@ pub struct CompileArgs {
     /// See `docs/src/cli/fast-math.md` for the full behavior contract.
     #[arg(long)]
     pub fast_math: bool,
+
+    /// How the whole-program analysis is used. `production` (the default):
+    /// it runs within its work budget (`--facts-budget`); past the budget the
+    /// program is compiled without whole-program optimization (correct,
+    /// slower) and the build still finishes. `off`: no whole-program
+    /// analysis. Also `PERRY_PROGRAM_FACTS=0` for `off`. See
+    /// `docs/src/cli/whole-program-analysis.md`.
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub facts: Option<FactsMode>,
+
+    /// The whole-program analysis's work budget, in work units (default
+    /// 1000000000, about three minutes on a typical build machine), or
+    /// `unlimited`. Counted in work, not seconds, so a build gives the same
+    /// binary on every machine. Also `PERRY_FACTS_MAX_WORK` (0 = unlimited).
+    #[arg(long, value_name = "UNITS|unlimited")]
+    pub facts_budget: Option<String>,
 
     /// Turn off the prototype-pollution assumption (DECISIONS 217): by
     /// default perry assumes that a property write whose key is not the

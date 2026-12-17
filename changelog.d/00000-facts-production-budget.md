@@ -1,0 +1,1 @@
+Perry now gives whole-program analysis 1,000,000,000 work units by default. Generation, activation, restarts and all solve rounds share this budget. When it runs out, the compiler prints one warning and finishes the build without whole-program optimizations. Use `--facts-budget 4000000000` to raise it, `--facts-budget unlimited` to remove it or `--facts off` to skip analysis.

@@ -176,6 +176,7 @@
 - [Source-level Debugging](cli/debugging.md)
 - [Cache Directory](cli/cache-dir.md)
 - [Fast-math (`--fast-math`)](cli/fast-math.md)
+- [Whole-program Analysis (`--facts`)](cli/whole-program-analysis.md)
 - [Function Order (`--function-order`)](cli/function-order.md)
 - [Dynamic Stdlib Dispatch](cli/dynamic-dispatch.md)
 - [JS Runtime Opt-In](cli/allow-js-runtime.md)

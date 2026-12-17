@@ -321,6 +321,9 @@ pub struct Stats {
     pub num_runs: u64,
     /// Solve work done (see `FactsConfig::max_work`).
     pub work: u64,
+    /// The facts phase's work: `work` and every earlier pass's (the
+    /// activation pass, earlier rounds, a restart), what the budget counts.
+    pub phase_work: u64,
     /// The solve hit its budget: no facts were claimed.
     pub aborted: bool,
     /// The solve passed its work bound and finished widened
@@ -573,6 +576,7 @@ fn generate<'a>(
     act: Option<model::Act>,
     hold: Hold,
     t0: std::time::Instant,
+    work_before: u64,
 ) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
     let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
     // Node IDs name the final observed model. Never apply its diagnostic
@@ -806,6 +810,8 @@ fn generate<'a>(
     g.m.unit_mode = cfg.unit;
     g.m.family_reach.on = !cfg.unit && family_reach::enabled();
     (g.m.max_pts, g.m.max_work, g.m.max_nodes) = cfg.solve_bounds();
+    g.m.work_before = work_before;
+    g.m.gen_budget = true;
     g.m.interp_free = cfg.dynamic_code.is_none()
         && !cfg.dynamic_code_reach.globals
         && cfg.dynamic_code_reach.lexical_modules.is_empty()
@@ -964,9 +970,14 @@ fn generate<'a>(
 /// The detector is the activation-identity measurement: the one pass's active
 /// count and key digest equal the facts' own pass over the final HIR.
 pub struct Activation {
-    /// The pass stopped at an explicit limit (`FactsConfig::max_work`,
-    /// `max_pts`): the one-line error the compile fails with.
+    /// The pass stopped at its limit (`FactsConfig::max_work`, `max_pts`):
+    /// the line that names it. The facts phase then claims nothing.
     bound_error: Option<String>,
+    /// The pass's generation and solve work: the facts' work budget is one for the whole
+    /// phase, this pass included (`Model::work_before`).
+    work: u64,
+    /// The pass's wall time (the stop message names it).
+    secs: f64,
     act: Option<model::Act>,
     /// The module paths the pass's keys index (sorted).
     modules: Vec<String>,
@@ -974,10 +985,19 @@ pub struct Activation {
 }
 
 impl Activation {
-    /// The pass stopped at an explicit limit: the compile must fail with
-    /// this one-line error (owner 2026-12-12: no cheaper mode).
+    /// The pass stopped at a limit. The driver skips the precise solve.
     pub fn bound_error(&self) -> Option<&str> {
         self.bound_error.as_deref()
+    }
+
+    /// The pass's generation and solve work (part of the facts phase's one budget).
+    pub fn work(&self) -> u64 {
+        self.work
+    }
+
+    /// The pass's wall time in seconds.
+    pub fn secs(&self) -> f64 {
+        self.secs
     }
 
     /// The dynamic `import()` / `require(expr)` specifiers a body that can
@@ -986,6 +1006,13 @@ impl Activation {
     /// its target.
     pub fn live_dynamic_imports(&self) -> Option<&std::collections::BTreeSet<(String, String)>> {
         self.live.as_ref()
+    }
+
+    /// Recompute reach on the final HIR for the activation check, retaining
+    /// the work already spent on the initial pass.
+    pub fn recheck(mut self) -> Self {
+        self.act = None;
+        self
     }
 
     /// The set over `sorted`, a subset of the pass's modules (dynamic reach
@@ -1023,7 +1050,8 @@ pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activatio
     let mut sorted: Vec<(&str, &Module)> = modules.iter().map(|(p, m)| (p.as_str(), *m)).collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     let t0 = std::time::Instant::now();
-    let (result, bound_error) = match activation_pass(&sorted, cfg, t0) {
+    let mut work = 0;
+    let (result, bound_error) = match activation_pass(&sorted, cfg, t0, &mut work) {
         Ok(r) => (r, None),
         Err(e) => (None, Some(e)),
     };
@@ -1040,6 +1068,8 @@ pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activatio
     };
     Activation {
         bound_error,
+        work,
+        secs: t0.elapsed().as_secs_f64(),
         act,
         modules: sorted.iter().map(|(p, _)| (*p).to_owned()).collect(),
         live,
@@ -1050,6 +1080,7 @@ fn activation_pass<'a>(
     sorted: &[(&'a str, &'a Module)],
     cfg: &FactsConfig,
     t0: std::time::Instant,
+    work: &mut u64,
 ) -> Result<Option<(model::Act, crate::pts::FxHashSet<(u32, String)>)>, String> {
     let sabotage = cfg
         .sabotage
@@ -1060,12 +1091,13 @@ fn activation_pass<'a>(
         sabotage,
         ..Default::default()
     };
-    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, t0);
+    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, t0, 0);
     crate::diagnostics::keysnap_plan(&mut g);
     g.m.solve();
     while !g.m.aborted && g.walk_activated() {
         g.m.solve();
     }
+    *work = g.m.phase_work();
     if cfg.profile {
         // One line per pass; the key digest compares two passes' sets.
         let digest = g.m.act.as_ref().map_or(0u64, |a| {
@@ -1144,9 +1176,15 @@ fn compute_act<'a>(
             ..Default::default()
         })
     };
+    // The facts phase has one work budget: the compile's activation pass,
+    // every round below and a restart all count (`Model::work_before`).
+    let mut spent = match &gate {
+        Some(Some(given)) => given.work,
+        _ => 0,
+    };
     let mut act = match gate {
         None => None,
-        Some(Some(given)) => given.over(&sorted),
+        Some(Some(given)) => given.over(&sorted).or_else(new_act),
         Some(None) => new_act(),
     };
     // R-ACT-CLOSE-ITER: the pass seeds D2. Prepare even the dormant
@@ -1169,7 +1207,7 @@ fn compute_act<'a>(
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
         let (mut g, mut gen_ms, mut t1) =
-            generate(&sorted, cfg, published, view, act.take(), Hold::Once, t0);
+            generate(&sorted, cfg, published, view, act.take(), Hold::Once, t0, spent);
         crate::diagnostics::keysnap_plan(&mut g);
         let activation =
             activation.map(|n| format!("active={n} functions={} rounds={rounds}", g.m.funcs.len()));
@@ -1179,9 +1217,10 @@ fn compute_act<'a>(
         g.m.solve();
         if g.m.hold_restart && !g.m.work_exceeded() {
             let why = g.m.hold_why.take();
+            spent = g.m.phase_work();
             drop(g);
             let t2 = std::time::Instant::now();
-            let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), t2);
+            let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), t2, spent);
             g = g2;
             gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
             t1 = t3;
@@ -1203,8 +1242,7 @@ fn compute_act<'a>(
         }
         let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
         if g.m.work_exceeded() {
-            // An explicit limit (default none, owner 2026-12-12): the
-            // compile fails; nothing is claimed.
+            // The driver reports the stop and compiles without facts.
             if cfg.profile {
                 g.m.prof_mark(crate::model::NO_NODE, "at the limit");
                 g.m.prof_report();
@@ -1649,6 +1687,7 @@ fn compute_act<'a>(
             .filter(|i| g.m.num_run_of(i.f, i.val).is_some())
             .count() as u64,
         work: g.m.work_total(),
+        phase_work: g.m.phase_work(),
         aborted: g.m.aborted,
         widened: g.m.widened,
         widened_stop: g.m.widened_stop,
