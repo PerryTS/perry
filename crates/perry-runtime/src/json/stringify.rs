@@ -247,12 +247,28 @@ pub(crate) unsafe fn is_symbol_value(bits: u64) -> bool {
     }
 }
 
+/// The outcome of SerializeJSONProperty's `toJSON` lookup (step 2).
+///
+/// The lookup can run user code even when it finds nothing: a getter-valued
+/// `toJSON` (own or inherited), a proxy `get` trap. That code can allocate,
+/// collect and move the receiver, so the receiver the caller passed in is not
+/// an address it may read afterwards. `Absent` hands back the receiver re-read
+/// from the root the lookup held it in, and every caller continues with that
+/// one: there is no other way out of the lookup.
+#[must_use]
+pub(crate) enum ToJson<P> {
+    /// `toJSON` resolved to a callable and was called; its result.
+    Called(f64),
+    /// No callable `toJSON`: the receiver, live after the lookup.
+    Absent(P),
+}
+
 /// Check if an object has a `toJSON` method — resolved as an OWN property *or*
 /// anywhere on its prototype / class-method chain. If a callable `toJSON` is
 /// found, invoke it with `this = the object` (empty-string key arg, per the
-/// rest of Perry's JSON suite) and return its result as f64. Returns `None`
-/// when no callable `toJSON` exists (the caller then serializes the object
-/// normally).
+/// rest of Perry's JSON suite) and return its result as `Called`. Returns
+/// `Absent` with the live receiver when no callable `toJSON` exists (the
+/// caller then serializes that receiver normally).
 ///
 /// `SerializeJSONProperty` (ECMA-262 §25.5.2.2 step 2) calls `value.toJSON(key)`
 /// whenever `toJSON` resolves to a callable, regardless of whether it's an own
@@ -263,12 +279,12 @@ pub(crate) unsafe fn is_symbol_value(bits: u64) -> bool {
 /// prototype), rebind `this` to the receiver with `clone_closure_rebind_this`, and call
 /// through the canonical `js_native_call_value` dispatcher.
 #[inline]
-pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> Option<f64> {
+pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     // One-shot suppression: this object is itself the result of a `toJSON`
     // call, so per spec we serialize its own fields WITHOUT re-invoking
     // `toJSON`. Consume the flag and bail.
     if SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false)) {
-        return None;
+        return ToJson::Absent(ptr);
     }
     // Proxies resolve through [[Get]] below without a heap-layout probe.
     // Only resolve other `toJSON` methods on a genuine plain object / class instance
@@ -286,7 +302,7 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> Option<f64> {
         && (crate::gc_type_is_not_object!(gc_obj_type(ptr))
             || crate::buffer::is_registered_buffer(ptr as usize))
     {
-        return None;
+        return ToJson::Absent(ptr);
     }
     // #6009 fast path: when direct reads prove no `toJSON` can resolve
     // anywhere on this object's lookup chain, skip the generic
@@ -294,7 +310,7 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> Option<f64> {
     // re-enters itself through the subclass/prototype fallbacks) and all the
     // per-probe allocations below.
     if !is_proxy && to_json_definitely_absent(ptr) {
-        return None;
+        return ToJson::Absent(ptr);
     }
     // `js_object_get_field_by_name` expects a raw (masked) heap pointer for the
     // ordinary-object path; the receiver `this` is the same value NaN-boxed
@@ -314,10 +330,10 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> Option<f64> {
     // data field that isn't a function, returns `None` → serialize normally.
     let method_bits = method.to_bits();
     if (method_bits & 0xFFFF_0000_0000_0000) != POINTER_TAG {
-        return None;
+        return ToJson::Absent(live_receiver(&recv_handle));
     }
     if !crate::proxy::is_callable_function(method) {
-        return None;
+        return ToJson::Absent(live_receiver(&recv_handle));
     }
 
     // Rebind `this` to the receiver. For an OWN method or a class-instance
@@ -346,7 +362,7 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> Option<f64> {
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    Some(result)
+    ToJson::Called(result)
 }
 
 /// Check if an array has a callable `toJSON` method. An own expando lives in
@@ -357,39 +373,51 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> Option<f64> {
 /// 2 applies to ANY object, including arrays, BEFORE the `IsArray` check
 /// (step 10) that would otherwise route straight into `SerializeJSONArray`
 /// (test262 JSON/stringify/value-tojson-result,
-/// value-tojson-array-circular). Returns `None` when there's no callable
-/// `toJSON` (the caller then serializes the array's elements normally).
+/// value-tojson-array-circular). Returns `Absent` with the live array when
+/// there's no callable `toJSON` (the caller then serializes its elements).
 #[inline]
-pub(crate) unsafe fn array_get_to_json(arr: *const crate::ArrayHeader) -> Option<f64> {
+pub(crate) unsafe fn array_get_to_json(
+    arr: *const crate::ArrayHeader,
+) -> ToJson<*const crate::ArrayHeader> {
     // One-shot suppression — see `object_get_to_json`.
     if SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false)) {
-        return None;
+        return ToJson::Absent(arr);
     }
-    let method = match crate::array::array_named_property_get_by_name(arr, "toJSON") {
+    // An own accessor `toJSON` and an inherited one run a getter: the array
+    // is rooted from here on and read back from the root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv_handle = scope.root_nanbox_f64(f64::from_bits(make_pointer_bits(arr as *const u8)));
+    // A getter that grew the array left a forwarding stub at the rooted address.
+    let live = |recv_handle: &crate::gc::RuntimeHandle<'_>| {
+        crate::array::clean_arr_ptr(live_receiver(recv_handle) as *const crate::ArrayHeader)
+    };
+    let method = match crate::array::array_named_property_get_by_name(live(&recv_handle), "toJSON")
+    {
         Some(method) => method,
         None => {
             // Keep the common array path allocation-free. The signature probe
             // directly detects Object.prototype key changes; only a positive
             // verdict pays for the full prototype lookup and key allocation.
             if !super::stringify_tojson_probe::object_proto_may_have_to_json() {
-                return None;
+                return ToJson::Absent(live(&recv_handle));
             }
-            f64::from_bits(
-                crate::object::array_prototype_property_value("toJSON", arr as usize)?.bits(),
-            )
+            match crate::object::array_prototype_property_value(
+                "toJSON",
+                live(&recv_handle) as usize,
+            ) {
+                Some(method) => f64::from_bits(method.bits()),
+                None => return ToJson::Absent(live(&recv_handle)),
+            }
         }
     };
     let method_bits = method.to_bits();
     if (method_bits & 0xFFFF_0000_0000_0000) != POINTER_TAG {
-        return None;
+        return ToJson::Absent(live(&recv_handle));
     }
     let method_ptr = (method_bits & POINTER_MASK) as usize;
     if !crate::closure::is_closure_ptr(method_ptr) {
-        return None;
+        return ToJson::Absent(live(&recv_handle));
     }
-    let recv = f64::from_bits(make_pointer_bits(arr as *const u8));
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let recv_handle = scope.root_nanbox_f64(recv);
     // `toJSON(key)` receives the property key of this array value (#5909).
     let key_f64_arg = current_to_json_key_arg();
     let result = crate::closure::native_call_value_this(
@@ -400,7 +428,21 @@ pub(crate) unsafe fn array_get_to_json(arr: *const crate::ArrayHeader) -> Option
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    Some(result)
+    ToJson::Called(result)
+}
+
+/// The primitive a boxed primitive wrapper serializes as, read from the
+/// wrapper `object_get_to_json` handed back (its `toJSON` lookup ran first).
+#[inline]
+unsafe fn boxed_primitive_of(wrapper: *const u8) -> f64 {
+    crate::builtins::boxed_primitive_json_value(f64::from_bits(make_pointer_bits(wrapper)))
+        .unwrap_or(f64::from_bits(TAG_NULL))
+}
+
+/// The receiver a `toJSON` lookup rooted, read back after the lookup ran.
+#[inline]
+fn live_receiver(handle: &crate::gc::RuntimeHandle<'_>) -> *const u8 {
+    (handle.get_nanbox_f64().to_bits() & POINTER_MASK) as *const u8
 }
 
 /// Serialize the RESULT of a `toJSON` call. Per ECMA-262 §25.5.2.2, `toJSON`
@@ -561,18 +603,21 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         // #3857: a boxed primitive wrapper (`new String`/`Number`/`Boolean`,
         // `Object(1n)`) serializes as its underlying primitive, not the empty
         // wrapper object (which produced `{}`). Recurse on the unwrapped value.
-        if let Some(prim) = crate::builtins::boxed_primitive_json_value(value) {
+        if crate::builtins::boxed_primitive_json_value(value).is_some() {
             // An own `toJSON` expando on the wrapper itself (`str.toJSON =
             // fn`) must be honored BEFORE the primitive unwrap — a boxed
             // primitive is a real `ObjectHeader` and can carry one (test262
             // JSON/stringify/value-tojson-result).
-            if let Some(to_json_val) = object_get_to_json(ptr) {
-                arm_to_json_result_guard(to_json_val);
-                stringify_value(to_json_val, TYPE_UNKNOWN, buf);
-                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-                return;
-            }
-            stringify_value(prim, TYPE_UNKNOWN, buf);
+            let wrapper = match object_get_to_json(ptr) {
+                ToJson::Called(to_json_val) => {
+                    arm_to_json_result_guard(to_json_val);
+                    stringify_value(to_json_val, TYPE_UNKNOWN, buf);
+                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    return;
+                }
+                ToJson::Absent(wrapper) => wrapper,
+            };
+            stringify_value(boxed_primitive_of(wrapper), TYPE_UNKNOWN, buf);
             return;
         }
         // #2089: a Date is a NaN-boxed `DateCell` pointer. Apply the shared
@@ -668,14 +713,19 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                     // here — honour `toJSON` before the empty-object fallback.
                     // (#321) Plain `{}` / `Object.fromEntries([])` carry
                     // `class_id == 0`, so the probe is skipped for them.
-                    if (*(ptr as *const crate::ObjectHeader)).class_id != 0 {
-                        if let Some(to_json_val) = object_get_to_json(ptr) {
-                            arm_to_json_result_guard(to_json_val);
-                            stringify_value(to_json_val, TYPE_UNKNOWN, buf);
-                            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-                            return;
+                    let ptr = if (*(ptr as *const crate::ObjectHeader)).class_id != 0 {
+                        match object_get_to_json(ptr) {
+                            ToJson::Called(to_json_val) => {
+                                arm_to_json_result_guard(to_json_val);
+                                stringify_value(to_json_val, TYPE_UNKNOWN, buf);
+                                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                                return;
+                            }
+                            ToJson::Absent(live) => live,
                         }
-                    }
+                    } else {
+                        ptr
+                    };
                     if object_has_no_own_keys(ptr) {
                         // A valid object with no own keys (null keys_array like
                         // `Object.fromEntries([])` / `{}`, OR a valid-but-empty
@@ -854,16 +904,19 @@ pub(crate) unsafe fn stringify_value_depth(
         }
         // #3857: a boxed primitive wrapper serializes as its underlying
         // primitive (see the matching branch in `stringify_value`).
-        if let Some(prim) = crate::builtins::boxed_primitive_json_value(value) {
+        if crate::builtins::boxed_primitive_json_value(value).is_some() {
             // An own `toJSON` expando — see the matching branch in
             // `stringify_value`.
-            if let Some(to_json_val) = object_get_to_json(ptr) {
-                arm_to_json_result_guard(to_json_val);
-                stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth);
-                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-                return;
-            }
-            stringify_value_depth(prim, TYPE_UNKNOWN, buf, depth);
+            let wrapper = match object_get_to_json(ptr) {
+                ToJson::Called(to_json_val) => {
+                    arm_to_json_result_guard(to_json_val);
+                    stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth);
+                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    return;
+                }
+                ToJson::Absent(wrapper) => wrapper,
+            };
+            stringify_value_depth(boxed_primitive_of(wrapper), TYPE_UNKNOWN, buf, depth);
             return;
         }
         // A RegExp has no enumerable own properties, so Node serializes it as `{}`.
@@ -1051,12 +1104,15 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
     // before the circular-stack push below: a `toJSON` result that re-enters
     // an array still open on the stack (test262 value-tojson-array-circular)
     // needs that still-open entry to trip the check.
-    if let Some(to_json_val) = array_get_to_json(arr) {
-        arm_to_json_result_guard(to_json_val);
-        stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        return;
-    }
+    let arr = match array_get_to_json(arr) {
+        ToJson::Called(to_json_val) => {
+            arm_to_json_result_guard(to_json_val);
+            stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
+            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            return;
+        }
+        ToJson::Absent(live) => live,
+    };
     // A primitive-only array cannot recurse, invoke user code or collect.
     // Its emitter borrows the resolved element storage for this call only;
     // complex values fall back before writing any output.
@@ -1252,16 +1308,19 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             }
             // #3857: a boxed primitive wrapper element serializes as its
             // underlying primitive, not the empty wrapper object.
-            if let Some(prim) = crate::builtins::boxed_primitive_json_value(elem) {
+            if crate::builtins::boxed_primitive_json_value(elem).is_some() {
                 // An own `toJSON` expando — see the matching branch in
                 // `stringify_value` (test262 JSON/stringify/value-tojson-result).
-                if let Some(to_json_val) = object_get_to_json(elem_ptr) {
-                    arm_to_json_result_guard(to_json_val);
-                    stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-                    continue;
-                }
-                stringify_value_depth(prim, TYPE_UNKNOWN, buf, depth + 1);
+                let wrapper = match object_get_to_json(elem_ptr) {
+                    ToJson::Called(to_json_val) => {
+                        arm_to_json_result_guard(to_json_val);
+                        stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
+                        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                        continue;
+                    }
+                    ToJson::Absent(wrapper) => wrapper,
+                };
+                stringify_value_depth(boxed_primitive_of(wrapper), TYPE_UNKNOWN, buf, depth + 1);
                 continue;
             }
             // A Date element applies the shared Date.prototype.toJSON
