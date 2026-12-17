@@ -220,6 +220,9 @@ pub(super) fn assign<'a>(
         .map_err(|error| anyhow!("layout rows: {error}"))?;
         plan.dynamic_layouts = dynamic_layouts;
         let triple = target.and_then(perry_codegen::resolve_target_triple);
+        if std::env::var_os("PERRY_LAYOUT_REPORT").is_some() {
+            eprintln!("perry: layout {}", plan.row_report());
+        }
         plan.check_static_rows(triple.as_deref())
             .map_err(|error| anyhow!(error))?;
         if let Mode::Reserve { receipt, .. } = layout_bands {

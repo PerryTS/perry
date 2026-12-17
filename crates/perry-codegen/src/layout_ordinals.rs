@@ -293,6 +293,35 @@ impl ProgramLayoutOrdinals {
         self.entries.len() as u32 + self.reserved.rows
     }
 
+    /// The static rows by kind, one line (`PERRY_LAYOUT_REPORT`): what each
+    /// row of the image is for, so a new kind of row shows as a new count.
+    pub fn row_report(&self) -> String {
+        use crate::BirthProto;
+        let (mut native, mut family, mut desc, mut literal) = (0, 0, 0, 0);
+        let (mut class, mut empty, mut completed, mut prototype) = (0, 0, 0, 0);
+        for e in &self.entries {
+            match (&e.key, e.role) {
+                (LayoutKey::Native(_), _) => native += 1,
+                (_, LayoutRole::ClassFamily) => family += 1,
+                (LayoutKey::Descriptor { .. }, _) => desc += 1,
+                (LayoutKey::Identity(_, shape), _) => match shape.proto {
+                    BirthProto::Prototype(..) => prototype += 1,
+                    _ if shape.is_completed() => completed += 1,
+                    BirthProto::Literal => literal += 1,
+                    BirthProto::Class(_) if shape.key_count == 0 => empty += 1,
+                    BirthProto::Class(_) => class += 1,
+                },
+            }
+        }
+        format!(
+            "static rows {}: native {native}, family {family}, descriptor {desc}, \
+             literal birth {literal}, class birth {class}, empty-key birth {empty}, \
+             completed {completed}, prototype {prototype}, reserved {}",
+            self.static_rows(),
+            self.reserved.rows
+        )
+    }
+
     /// Refuse an image whose static rows the runtime of `target_triple`
     /// (`None` is the host) does not accept: it would panic when its first
     /// agent starts. A worker image's rows lie in the application's row
@@ -910,11 +939,14 @@ pub(crate) fn descriptor_word(
                 LayoutRole::OtherStatic
             },
         };
-        if m.collecting {
-            m.inputs.push(input);
+        // A descriptor that carries no word (`carried` false: its layout id
+        // is 0, which the runtime walk skips) is no row of the image: it is
+        // not an input of the plan, so it takes no static row.
+        if !carried {
             return 0;
         }
-        if !carried {
+        if m.collecting {
+            m.inputs.push(input);
             return 0;
         }
         if identity != 0 {
@@ -1075,6 +1107,29 @@ mod empty_ordinary_tests {
             ProgramLayoutOrdinals::assign([], [identity_input(&empty(0), 0x8000_0360)]).unwrap();
         assert_eq!(bare.static_rows(), 1);
         assert!(bare.empty_ordinary.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod descriptor_input_tests {
+    use super::*;
+
+    fn collect(module: &str, f: impl FnOnce()) -> Vec<OrdinalInput> {
+        begin_module(module, Default::default(), true);
+        f();
+        take_module_layout_inputs()
+    }
+
+    /// A descriptor whose word is not carried (layout id 0, which the
+    /// startup walk skips) is no input of the plan, so it takes no row.
+    #[test]
+    fn a_descriptor_without_a_carried_word_takes_no_row() {
+        let inputs = collect("m", || {
+            assert_eq!(descriptor_word("dead", "k".into(), 0, false, false, 0), 0);
+            assert_eq!(descriptor_word("live", "k".into(), 0, false, true, 0), 0);
+        });
+        assert_eq!(inputs.len(), 1);
+        assert!(matches!(&inputs[0].key, LayoutKey::Descriptor { symbol, .. } if symbol == "live"));
     }
 }
 
