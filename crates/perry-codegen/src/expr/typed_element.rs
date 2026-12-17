@@ -1412,6 +1412,12 @@ pub(crate) fn try_lower_read_i32(
             "js_dyn_index_get",
             &[(DOUBLE, boxed), (DOUBLE, key)],
         );
+        // Check mode: a read the facts prove a Number (never `undefined`)
+        // may be an i32 chain leaf under `+ - *` (R-TA-KIND-READ); the
+        // complete read must then give a plain Number.
+        if let Some(fact) = super::facts_canonical::element(ctx, element_offset) {
+            super::facts_canonical::witness(ctx, &fallback, fact, "typed i32 read")?;
+        }
         let number = ctx
             .block()
             .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]);

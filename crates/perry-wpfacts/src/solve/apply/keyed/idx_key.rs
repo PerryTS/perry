@@ -292,7 +292,24 @@ impl Model {
                         let floor = self.idx_done.contains(&(n, obj, dst, 0))
                             && self.elem_undef_watched(obj);
                         let undef = if floor { 0 } else { prim::UNDEF };
+                        // Rule R-TA-KIND-READ: an integer kind's element is
+                        // an integer in the kind's interval, never -0 or NaN
+                        // (10.4.5.15 TypedArrayGetElement, 25.1.3.17
+                        // RawBytesToNumeric). The interval bounds the Numbers
+                        // only: `undefined` stays the separate member above.
+                        let kind = self
+                            .typed_array_elem_range(obj)
+                            .map(|num| crate::model::Rg {
+                                num,
+                                chr: crate::model::Iv::TOP,
+                                frac: false,
+                            });
+                        let saved = match kind {
+                            Some(rg) => self.cur_range.replace(rg),
+                            None => self.cur_range,
+                        };
                         self.add_prim(dst, p | undef);
+                        self.cur_range = saved;
                     } else {
                         let f = self.num_fields(obj);
                         self.edge(f, dst);
