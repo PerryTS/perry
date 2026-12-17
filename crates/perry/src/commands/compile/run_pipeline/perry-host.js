@@ -250,6 +250,20 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
         }),
         perry_page_thenable: raising(page => Number(typeof held.get(page >>> 0).then === "function")),
         perry_page_await: raising((page, id) => answers.adopt(Promise.resolve(held.get(page >>> 0)), id)),
+        // `web_ffi/members.rs`: what the program reads, asks `in`, calls and iterates.
+        perry_page_get: raising((page, key) => encode(held.get(page >>> 0)[decode(key)])),
+        perry_page_has: raising((page, key) => Number(decode(key) in held.get(page >>> 0))),
+        // `args` is an array of the program's; its words are decoded before anything allocates.
+        perry_page_call: raising((page, self, args, construct) => {
+            const target = held.get(page >>> 0), list = elements(args).map(decode);
+            return encode(construct ? Reflect.construct(target, list) : Reflect.apply(target, decode(self), list));
+        }),
+        perry_page_iterator: raising(page => {
+            const value = held.get(page >>> 0);
+            if (typeof value?.[Symbol.iterator] !== "function") throw new TypeError("object is not iterable");
+            return encode(value[Symbol.iterator]());
+        }),
+        perry_page_kind: page => Number(typeof held.get(page >>> 0) === "function"),
         perry_page_release(page) {
             const value = held.get(page >>> 0);
             held.delete(page >>> 0);

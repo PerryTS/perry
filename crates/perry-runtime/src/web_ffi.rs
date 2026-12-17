@@ -11,6 +11,7 @@
 //! An object of the page is an ordinary object here ([`PAGE_OBJECT`]) whose payload is
 //! the id the host keeps it under. Its prototype asks the page for its text, its JSON
 //! and its `then`. [`sweep`] tells the host which ids the collector has freed.
+//! [`members`] reads, calls and iterates it on the page.
 
 use crate::closure::{ClosureHeader, JsThis};
 use crate::gc::{self, RuntimeHandleScope};
@@ -20,6 +21,7 @@ use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, SHORT_STRI
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+pub(crate) mod members;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -199,6 +201,7 @@ pub extern "C" fn perry_web_ffi_page_object(id: u32) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_web_ffi_page_new() -> u64 {
     register();
+    members::OPS.set(&members::PAGE_OPS);
     sweep();
     let id = PAGES.with(|pages| {
         let mut pages = pages.borrow_mut();
@@ -208,6 +211,12 @@ pub extern "C" fn perry_web_ffi_page_new() -> u64 {
     let scope = RuntimeHandleScope::new();
     let object = native_payload::alloc(&PAGE_OBJECT, id, PAGE_OBJECT_BYTES, &[]);
     let object = scope.root_nanbox_f64(object);
+    // The page answers reads the object's shape cannot (`members::read`).
+    unsafe {
+        crate::object::proto_validity::mark_exotic_read_receiver(js_nanbox_get_pointer(
+            object.get_nanbox_f64(),
+        ) as usize)
+    };
     let weak = crate::weakref::js_weakref_new(object.get_nanbox_f64());
     let weak = js_nanbox_pointer(weak as i64);
     PAGES.with(|pages| pages.borrow_mut().live.insert(id, weak));

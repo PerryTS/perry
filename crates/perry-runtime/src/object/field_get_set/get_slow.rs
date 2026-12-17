@@ -74,6 +74,10 @@ pub extern "C-unwind" fn js_object_get_field_slow(
     key: *const crate::StringHeader,
 ) -> f64 {
     let obj = obj_handle as usize as *const ObjectHeader;
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(value) = crate::web_ffi::members::read(obj, key) {
+        return f64::from_bits(value.bits());
+    }
     if !crate::value::addr_class::is_above_handle_band(obj as usize) || key.is_null() {
         return super::ic_miss::get_field_miss(obj, key);
     }
@@ -254,6 +258,10 @@ pub unsafe extern "C-unwind" fn js_object_get_keyed_slow(
     site_id: u64,
     dynamic: u32,
 ) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(value) = crate::web_ffi::members::read_value(obj_box, key) {
+        return value;
+    }
     crate::object::layout_probe::verify::check(
         (obj_box.to_bits() & crate::value::POINTER_MASK) as usize,
         key.to_bits(),

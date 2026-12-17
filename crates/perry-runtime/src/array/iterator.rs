@@ -1038,6 +1038,10 @@ fn spread_values_into(
             false,
         );
     }
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(iter) = crate::web_ffi::members::iterator(value.get_nanbox_f64()) {
+        return (js_iterator_to_array(iter), false);
+    }
 
     // #7533: the overwhelmingly common spread — an ordinary dense array — is a
     // straight element copy that nobody can observe as anything else. Take it

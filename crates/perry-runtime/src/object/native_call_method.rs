@@ -1385,6 +1385,10 @@ pub(crate) unsafe fn native_call_method_tower(
     } else {
         std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len)
     };
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(result) = crate::web_ffi::members::call_method(object, bytes, args_ptr, args_len) {
+        return result;
+    }
     native_call_method_tower_keyed(
         object,
         class_holder::MethodKey {
