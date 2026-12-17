@@ -3156,6 +3156,7 @@ js_perry_net_core_init	i32s	ptr,i32s
 js_perry_net_errno_for_code	i32s	ptr,usize
 js_perry_net_error_from_os	i32s	i32s,ptr,usize,ptr
 js_perry_net_is_live	i32s	i64
+js_perry_net_issue_submitted	void	
 js_perry_net_link_accept_start	i32s	ptr,usize,ptr
 js_perry_net_link_adopt_descriptor	i32s	ptr,usize,i32s,ptr
 js_perry_net_link_adopt_stream	i32s	ptr,usize,i64,ptr
