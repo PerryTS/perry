@@ -1537,16 +1537,20 @@ fn emit_number_lane_admit(
     kind: u8,
     boxed: bool,
 ) -> (String, Option<String>) {
-    let bits = blk.bitcast_double_to_i64(value);
     let integer_lane = !matches!(kind, 6 | 7 | KIND_UINT8_CLAMPED);
     let ok = if integer_lane {
-        // |v| < 2^63 (biased exponent below 1086): a finite Number whose
-        // ToInt32 is the low half of `fptosi i64`. NaN, infinities, huge
-        // values and every NaN-boxed value have a larger exponent field.
-        let doubled = blk.shl(I64, &bits, "1");
-        let exponent = blk.lshr(I64, &doubled, "53");
-        blk.icmp_ult(I64, &exponent, "1086")
+        // |v| < 2^63: a finite Number whose ToInt32 is the low half of
+        // `fptosi i64`. The compare is ordered, so NaN, and with it every
+        // NaN-boxed value, fails; so do the infinities and huge values. A
+        // float compare, not a test of the exponent bits: it needs no
+        // 64-bit immediate in a general register (a hot copy loop that had
+        // none free paid a 22-move register rotation per element for one),
+        // and LLVM folds it per incoming value of a phi, so the in-range arm
+        // of a typed read (`uitofp`) skips it.
+        let magnitude = blk.call(DOUBLE, "llvm.fabs.f64", &[(DOUBLE, value)]);
+        blk.fcmp("olt", &magnitude, "0x43E0000000000000")
     } else if boxed {
+        let bits = blk.bitcast_double_to_i64(value);
         crate::codegen::emit_plain_number_bits_test(blk, &bits)
     } else {
         "true".to_string()
