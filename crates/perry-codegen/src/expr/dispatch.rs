@@ -763,7 +763,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ReflectHasOwnMetadata { .. }
         | Expr::ReflectGetMetadataKeys { .. }
         | Expr::ReflectGetOwnMetadataKeys { .. }
-        | Expr::ReflectDeleteMetadata { .. } => super::proxy_reflect::lower(ctx, expr),
+        | Expr::ReflectDeleteMetadata { .. } => {
+            super::proxy_reflect::lower(ctx, expr, value_discarded)
+        }
         Expr::DynamicImport { .. }
         | Expr::WorkerNew { .. }
         | Expr::ExternFuncRef { .. }

@@ -961,6 +961,13 @@ fn ctx_i32_chain_env<'a>(ctx: &'a FnCtx<'_>) -> I32ChainEnv<'a> {
     }
 }
 
+/// [`can_lower_expr_as_i32_in_current_region`] with the chain's bound:
+/// `Some(bits)` when the i32 lowering of `e` is ToInt32 of its value and the
+/// exact integer value satisfies `|v| < 2^bits`.
+pub(crate) fn region_i32_chain_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    region_i32_chain_magnitude_bits(ctx, e)
+}
+
 pub(crate) fn can_lower_expr_as_i32_in_current_region(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     region_i32_chain_magnitude_bits(ctx, e).is_some()
 }

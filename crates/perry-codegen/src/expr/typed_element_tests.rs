@@ -479,3 +479,6 @@ mod ta_kind_rmw;
 
 #[path = "ta_hold_tests.rs"]
 mod ta_hold;
+
+#[path = "ta_store_lane_tests.rs"]
+mod ta_store_lane;

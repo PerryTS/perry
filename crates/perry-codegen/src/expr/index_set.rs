@@ -748,6 +748,7 @@ fn lower_unguarded(
                 value,
                 *element_offset,
                 assignment_strict,
+                value_discarded,
             )? {
                 if value_discarded {
                     return Ok(double_literal(0.0));
