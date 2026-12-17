@@ -189,9 +189,12 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
     // TypeError rather than returning undefined (test262
     // compound-assignment / prefix-increment null-base cases). Mirrors the
-    // codegen-side guard on the by-name fallback in index_get.rs.
+    // codegen-side guard on the by-name fallback in index_get.rs. Node's
+    // wording names the base and the key.
     if bits == TAG_UNDEFINED || bits == TAG_NULL {
-        crate::object::has_own_helpers::throw_to_object_nullish_type_error();
+        return crate::object::property_ops::put_value::throw_nullish_base_access(
+            bits, index, false,
+        );
     }
     // Property access on a Symbol primitive operates on a temporary boxed
     // receiver so inherited Symbol.prototype properties/accessors participate
@@ -689,6 +692,15 @@ crate::cteval!(pure);
 /// the historical sloppy-assignment behavior.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, strict: i32) -> f64 {
+    // PutValue on a `null` / `undefined` base throws in strict and sloppy
+    // code alike (ToObject, 7.1.18), after the key and the value were
+    // evaluated (the caller did that).
+    let bits = obj.to_bits();
+    if bits == TAG_UNDEFINED || bits == TAG_NULL {
+        return crate::object::property_ops::put_value::throw_nullish_base_access(
+            bits, index, true,
+        );
+    }
     #[cfg(feature = "native-host-objects")]
     if let Some(result) = crate::object::host_mutation::assign(obj, index, value, obj, strict != 0)
     {
