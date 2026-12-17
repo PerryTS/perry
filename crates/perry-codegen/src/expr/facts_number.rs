@@ -183,6 +183,14 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     if crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e) {
         return Some(Operand::Number);
     }
+    // R-CONST-OPERAND: a read the facts prove one integer Number lowers to
+    // that literal (`facts_const_number::read`, its check-mode witness
+    // included), whatever cell or global holds the binding: a Number.
+    if let Expr::LocalGet(id) = e {
+        if crate::expr::literals_vars::facts_const_number::leaf(ctx, *id).is_some() {
+            return Some(Operand::Number);
+        }
+    }
     local_operand(ctx, e)
 }
 
