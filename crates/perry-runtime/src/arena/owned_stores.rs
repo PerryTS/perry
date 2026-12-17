@@ -121,7 +121,7 @@ fn walk_block_owners(block: &ArenaBlock, visit: &mut impl FnMut(*mut GcHeader)) 
 
 /// Release the native buffers of every holder that died in the copying minor
 /// running now. Runs after the trace and rewrite, before from-space reset.
-pub(crate) fn finalize_dead_copied_minor_from_space_owned_stores() -> usize {
+pub(crate) fn finalize_dead_copied_minor_from_space_owned_stores(traced: bool) -> usize {
     let survived = YOUNG_STORES_SURVIVED.with(|survived| survived.replace(false));
     let present = YOUNG_STORES_PRESENT.with(|present| present.replace(survived));
     if !present {
@@ -131,7 +131,7 @@ pub(crate) fn finalize_dead_copied_minor_from_space_owned_stores() -> usize {
     let mut still_young = false;
     walk_from_space_owners(|header, space| unsafe {
         let user = header.cast::<u8>().add(GC_HEADER_SIZE);
-        if !crate::gc::minor_side_owner_is_dead(&*header, space) {
+        if !crate::gc::died_in_this_minor(&*header, space, traced) {
             if (*header).gc_flags & (crate::gc::GC_FLAG_FORWARDED | crate::gc::GC_FLAG_TENURED) == 0
             {
                 // A pinned or otherwise in-place young survivor stays where

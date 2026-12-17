@@ -236,9 +236,7 @@ pub(crate) use oldgen::malloc_sweep_frees;
 #[cfg(test)]
 pub(crate) use copying::MAX_YOUNG_MOVE_BYTES;
 mod dead_owner;
-pub(crate) use dead_owner::{
-    minor_side_owner_is_dead, owner_is_dead_copied_minor_from_space_of_type,
-};
+pub(crate) use dead_owner::{died_in_this_minor, owner_is_dead_copied_minor_from_space_of_type};
 mod old_free;
 use old_free::*;
 pub(crate) use old_free::{
