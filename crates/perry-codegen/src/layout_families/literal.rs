@@ -24,6 +24,42 @@ pub(super) fn own_keys(class: &Class) -> Result<OwnKeys, String> {
     })
 }
 
+/// The facts' layout of one literal class (R-LATE-SLOTS): its birth keys
+/// and the late keys after them in slot order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FactsLate {
+    pub birth: Vec<String>,
+    pub late: Vec<String>,
+}
+
+/// LAYOUT2 (one layout authority): a literal family the facts describe
+/// takes the facts' late keys verbatim, in their order, in place of the
+/// census's (`add_late_keys` sees only creation groups; the facts follow
+/// every named store, through any binding). Only where the family's own
+/// keys are the facts' birth keys.
+pub(super) fn facts_late(
+    literals: &mut [RawFamily],
+    owns: &[usize],
+    facts: &BTreeMap<u32, FactsLate>,
+) {
+    for (family, &own) in literals.iter_mut().zip(owns) {
+        let Some(f) = facts.get(&family.class_id) else {
+            continue;
+        };
+        let names: Vec<&str> = family.keys[..own]
+            .iter()
+            .filter_map(FamilyKey::name)
+            .collect();
+        if names.len() != own || names != f.birth.iter().map(String::as_str).collect::<Vec<_>>() {
+            continue;
+        }
+        family.keys.truncate(own);
+        family
+            .keys
+            .extend(f.late.iter().map(|k| FamilyKey::Name(k.clone())));
+    }
+}
+
 pub(super) fn retain_late(
     raw: &mut Vec<RawFamily>,
     owns: &mut Vec<usize>,
