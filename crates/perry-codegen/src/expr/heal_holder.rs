@@ -165,6 +165,7 @@ pub(crate) fn home(ctx: &FnCtx<'_>, receiver: Receiver) -> Option<Home> {
             Some(Home::Field { holder, slot })
         }
         Receiver::Field(None) => None,
+        Receiver::Site(_) => None,
     }
 }
 

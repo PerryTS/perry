@@ -488,6 +488,10 @@ pub struct ElisionFacts {
     /// without [[Call]]), with their primitive kinds (wpfacts `model::prim`
     /// bits): `typeof` of a read is a tag test (`expr::typeof_set`).
     pub typeof_locals: std::collections::BTreeMap<u32, u16>,
+    /// Rule R-SITE-ARR-NULLISH (wpfacts `site_reps`): by `element_offset`,
+    /// the `Arr` rep of an element read's receiver at the site, and whether
+    /// it may also be `undefined`/`null` (`index_get::proven_array`).
+    pub site_arr_reps: std::collections::BTreeMap<u32, (FactsArrRep, bool)>,
     /// Locals whose Arrays keep their length while the function that
     /// declares them runs (wpfacts `BindingFacts::stable_length`), with
     /// `stable_front` (`expr::held_len`).
@@ -826,6 +830,7 @@ impl ElisionFacts {
             && self.boolean_locals.is_empty()
             && self.nullish_boolean_locals.is_empty()
             && self.typeof_locals.is_empty()
+            && self.site_arr_reps.is_empty()
             && self.stable_length_locals.is_empty()
             && self.named_length_locals.is_empty()
             && self.generator_sources.is_empty()

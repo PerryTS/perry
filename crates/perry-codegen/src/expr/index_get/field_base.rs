@@ -319,6 +319,7 @@ fn witness(
     ctx.block().unreachable();
     ctx.current_block = next;
     let read = super::proven_array::RepRead {
+        nullish: false,
         rep: base.rep,
         in_floor: call_floor.is_some(),
         key_floor: call_floor.unwrap_or(base.rep.floor),
