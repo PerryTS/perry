@@ -22,6 +22,8 @@
 //! read from the local's plain boxed slot (`local_home`; a local in any other
 //! representation is not held). A site is an element read or store whose
 //! receiver is the binding, an untyped `a[i] = v` (`PutValueSet`) included.
+//! A `const` local (VIEWHOLD1 Q4: `const buf = out.buf`) is a body local
+//! written outside loops only, so R-TA-HOLD-LOCAL holds it already.
 //!
 //! **Which bodies.** Plain functions, methods and closures. Never a body
 //! that can be suspended and resumed in the middle of a loop: async and
@@ -121,6 +123,15 @@ pub(crate) fn enabled() -> bool {
     )
 }
 
+/// `PERRY_TA_HOLD_CONST=0`: no `const` local holds and the old serve rule
+/// (every served hold needs two sites per iteration) (A/B arm).
+fn const_enabled() -> bool {
+    !matches!(
+        std::env::var("PERRY_TA_HOLD_CONST").ok().as_deref(),
+        Some("0") | Some("off") | Some("false")
+    )
+}
+
 fn diag() -> bool {
     std::env::var("PERRY_TA_HOLD_DIAG").as_deref() == Ok("1")
 }
@@ -132,6 +143,22 @@ pub(crate) fn sabotaged_norefresh() -> bool {
 
 /// An element site `id[..]` with its element offset.
 fn site(e: &Expr) -> Option<(u32, u32)> {
+    // `id[k] = v` spelled as a reference store (an unannotated binding):
+    // the same element site when the receiver is the binding itself.
+    if let Expr::PutValueSet {
+        target,
+        receiver,
+        element_offset,
+        ..
+    } = e
+    {
+        return match (target.as_ref(), receiver.as_ref()) {
+            (Expr::LocalGet(id), Expr::LocalGet(r)) if id == r && *element_offset != 0 => {
+                Some((*id, *element_offset))
+            }
+            _ => None,
+        };
+    }
     let (object, offset) = match e {
         Expr::IndexGet {
             object,
@@ -260,8 +287,18 @@ pub(crate) fn install(
             }
         });
     }
-    let mut empty: Option<String> = None;
     for (id, kind) in kinds {
+        if diag() && !params.iter().any(|p| p.id == id) && !ctx.module_globals.contains_key(&id) {
+            eprintln!(
+                "[perry ta hold local] fn={} id={id} kind={kind:?} const_once={} boxed={} rooted={} rep={} written={}",
+                ctx.func.name,
+                const_let_once(body, id),
+                ctx.boxed_vars.contains(&id),
+                ctx.receiver_descriptors.rooted_box_slot(id).is_some(),
+                ctx.local_slot_reps.contains_key(&id),
+                written_by_expr(body, id)
+            );
+        }
         let Some(kind) = kind else { continue };
         let source = if let Some(global) = ctx.module_globals.get(&id) {
             if ctx.module_global_transfers.contains_key(&id) {
@@ -291,24 +328,14 @@ pub(crate) fn install(
         if !source.is_empty() && binding_written(body, id) {
             continue;
         }
-        let empty = empty
-            .get_or_insert_with(|| {
-                let cell = ctx.func.alloca_entry_bytes_aligned(EMPTY_BYTES, 8);
-                ctx.func
-                    .entry_allocas_push_store("[64 x i8]", "zeroinitializer", &cell);
-                cell
-            })
-            .clone();
-        let len_slot = ctx.func.alloca_entry(I32);
-        ctx.func.entry_allocas_push_store(I32, "0", &len_slot);
-        let data_slot = ctx.func.alloca_entry(I64);
-        ctx.func.entry_allocas_push_store(I64, "0", &data_slot);
+        // The frame slots are made when a region first serves the hold
+        // (`enter_loop`): a hold no loop serves costs the frame nothing.
         let hold = TaHold {
             source,
             brands: brands(kind),
-            len_slot,
-            data_slot,
-            empty,
+            len_slot: String::new(),
+            data_slot: String::new(),
+            empty: String::new(),
         };
         ctx.ta_held.insert(id, (kind, hold));
         if diag() {
@@ -320,13 +347,83 @@ pub(crate) fn install(
 /// The binding itself is assigned somewhere in the body (element writes are
 /// not binding writes).
 fn binding_written(body: &[Stmt], id: u32) -> bool {
+    written_by_expr(body, id) || has_let(body, id)
+}
+
+fn written_by_expr(body: &[Stmt], id: u32) -> bool {
     let mut written = false;
     crate::collectors::for_each_expr_in_stmts(body, &mut |e| match e {
         Expr::LocalSet(target, _) if *target == id => written = true,
         Expr::Update { id: target, .. } if *target == id => written = true,
         _ => {}
     });
-    written || has_let(body, id)
+    written
+}
+
+/// `id` is declared exactly once in `stmts`, by a `const` (`mutable: false`).
+fn const_let_once(stmts: &[Stmt], id: u32) -> bool {
+    fn count(stmts: &[Stmt], id: u32, consts: &mut u32, others: &mut u32) {
+        for s in stmts {
+            match s {
+                Stmt::Let {
+                    id: target,
+                    mutable,
+                    ..
+                } if *target == id => {
+                    if *mutable {
+                        *others += 1;
+                    } else {
+                        *consts += 1;
+                    }
+                }
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    count(then_branch, id, consts, others);
+                    if let Some(b) = else_branch {
+                        count(b, id, consts, others);
+                    }
+                }
+                Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                    count(body, id, consts, others)
+                }
+                Stmt::For { init, body, .. } => {
+                    if let Some(i) = init.as_deref() {
+                        count(std::slice::from_ref(i), id, consts, others);
+                    }
+                    count(body, id, consts, others);
+                }
+                Stmt::Switch { cases, .. } => {
+                    for c in cases {
+                        count(&c.body, id, consts, others);
+                    }
+                }
+                Stmt::Labeled { body, .. } => {
+                    count(std::slice::from_ref(body.as_ref()), id, consts, others)
+                }
+                Stmt::Try {
+                    body,
+                    catch,
+                    finally,
+                    ..
+                } => {
+                    count(body, id, consts, others);
+                    if let Some(c) = catch {
+                        count(&c.body, id, consts, others);
+                    }
+                    if let Some(f) = finally {
+                        count(f, id, consts, others);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (mut consts, mut others) = (0, 0);
+    count(stmts, id, &mut consts, &mut others);
+    consts == 1 && others == 0
 }
 
 fn has_let(stmts: &[Stmt], id: u32) -> bool {
@@ -708,11 +805,36 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     if candidates.is_empty() {
         return false;
     }
-    let serving: Vec<TaHold> = candidates
+    let strong = candidates
         .iter()
-        .filter(|(id, _)| per_iteration(stmt, *id) >= MIN_SITES_PER_ITERATION)
-        .map(|(_, hold)| hold.clone())
+        .any(|(id, _)| per_iteration(stmt, *id) >= MIN_SITES_PER_ITERATION);
+    let serving_ids: Vec<u32> = candidates
+        .iter()
+        .filter(|(id, _)| {
+            let n = per_iteration(stmt, *id);
+            n >= MIN_SITES_PER_ITERATION || (strong && n >= 1 && const_enabled())
+        })
+        .map(|(id, _)| *id)
         .collect();
+    let admitted = !serving_ids.is_empty() && call.is_none() && !ctx.block().is_terminated();
+    let mut serving: Vec<TaHold> = Vec::new();
+    for id in &serving_ids {
+        if admitted {
+            materialize_slots(ctx, *id);
+        }
+        // The candidate's hold carries this region's home (R-TA-HOLD-LOCAL:
+        // `local_home` at this entry); the frame slots are the binding's.
+        let Some((_, cand)) = candidates.iter().find(|(c, _)| c == id) else {
+            continue;
+        };
+        let mut hold = cand.clone();
+        if let Some((_, held)) = ctx.ta_held.get(id) {
+            hold.len_slot = held.len_slot.clone();
+            hold.data_slot = held.data_slot.clone();
+            hold.empty = held.empty.clone();
+        }
+        serving.push(hold);
+    }
     if diag() {
         eprintln!(
             "[perry ta hold loop] fn={} candidates={} serving={} per_iter={:?} call={}",
@@ -754,6 +876,36 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     }
     counter.set_ta_hold_depth(1);
     true
+}
+
+/// The frame slots of the hold of `id`, made on its first served region. One
+/// zeroed empty cell per function, shared by every hold.
+fn materialize_slots(ctx: &mut FnCtx<'_>, id: u32) {
+    if ctx
+        .ta_held
+        .get(&id)
+        .is_none_or(|(_, h)| !h.len_slot.is_empty())
+    {
+        return;
+    }
+    let empty = match ctx.ta_held.values().find(|(_, h)| !h.empty.is_empty()) {
+        Some((_, h)) => h.empty.clone(),
+        None => {
+            let cell = ctx.func.alloca_entry_bytes_aligned(EMPTY_BYTES, 8);
+            ctx.func
+                .entry_allocas_push_store("[64 x i8]", "zeroinitializer", &cell);
+            cell
+        }
+    };
+    let len_slot = ctx.func.alloca_entry(I32);
+    ctx.func.entry_allocas_push_store(I32, "0", &len_slot);
+    let data_slot = ctx.func.alloca_entry(I64);
+    ctx.func.entry_allocas_push_store(I64, "0", &data_slot);
+    if let Some((_, h)) = ctx.ta_held.get_mut(&id) {
+        h.len_slot = len_slot;
+        h.data_slot = data_slot;
+        h.empty = empty;
+    }
 }
 
 /// Close one loop of a live region; closing the outermost one records the
