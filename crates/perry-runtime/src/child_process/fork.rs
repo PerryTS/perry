@@ -27,6 +27,13 @@ use std::time::Duration;
 pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64) -> f64 {
     cp_require_process_support();
     let module_raw = unsafe { cp_read_string_header(module_ptr) };
+    // Every argument and option read is a Get that can run a getter and
+    // collect, and every object built below allocates: the operands, the
+    // option bag, the signal and the ChildProcess are rooted here and read
+    // back from their roots at each use, as `spawn_sync` does.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_nanbox_f64(args);
+    let options = scope.root_nanbox_f64(options);
     if module_raw.contains('\0') {
         crate::fs::validate::throw_type_error_with_code(
             "The argument must not contain null bytes",
@@ -39,9 +46,13 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     } else {
         module_raw
     };
-    let arg_strs = cp_args_from_value(args);
-    let opts_val = cp_options_from_args(args, options);
-    let abort_signal = cp_read_abort_signal(opts_val);
+    let arg_strs = cp_args_from_value(args.get_nanbox_f64());
+    let opts = scope.root_nanbox_f64(cp_options_from_args(
+        args.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let abort_signal =
+        cp_read_abort_signal(opts.get_nanbox_f64()).map(|signal| scope.root_nanbox_f64(signal));
 
     // Launch interpreter: options.execPath → $PERRY_FORK_EXECPATH → the
     // current AOT executable when it forks its own source entry → "node".
@@ -49,7 +60,7 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     // important: a compiled parent and its self-forked child must share Perry's
     // handle/liveness behavior instead of silently switching runtimes.
     let entry_path = current_entry_path();
-    let exec_path = cp_value_to_string(cp_get_field(opts_val, b"execPath"))
+    let exec_path = cp_value_to_string(cp_get_field(opts.get_nanbox_f64(), b"execPath"))
         .filter(|s| !s.is_empty())
         .or_else(|| {
             std::env::var("PERRY_FORK_EXECPATH")
@@ -66,13 +77,13 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     // V8 structured-clone framing (#2130). Node reads NODE_CHANNEL_FD and
     // NODE_CHANNEL_SERIALIZATION_MODE during bootstrap (then deletes them from
     // process.env), so a node child honors the env var below.
-    let advanced = cp_value_to_string(cp_get_field(opts_val, b"serialization"))
+    let advanced = cp_value_to_string(cp_get_field(opts.get_nanbox_f64(), b"serialization"))
         .map(|s| s == "advanced")
         .unwrap_or(false);
 
     // execArgv (defaults to `--experimental-strip-types` for a `.ts` module
     // under node, so TS workers run without extra config).
-    let mut exec_argv = cp_args_from_value(cp_get_field(opts_val, b"execArgv"));
+    let mut exec_argv = cp_args_from_value(cp_get_field(opts.get_nanbox_f64(), b"execArgv"));
     if exec_argv.is_empty() && module.ends_with(".ts") && exec_path.contains("node") {
         exec_argv.push("--experimental-strip-types".to_string());
     }
@@ -80,50 +91,57 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     // ChildProcess object: EventEmitter + stdio sub-objects + send/disconnect
     // (unix: pipe sockets, built once the spawn succeeded).
     #[cfg(not(unix))]
-    let stdout_obj = cp_build_readable();
+    let stdout_obj = scope.root_nanbox_f64(cp_build_readable());
     #[cfg(not(unix))]
-    let stderr_obj = cp_build_readable();
+    let stderr_obj = scope.root_nanbox_f64(cp_build_readable());
     #[cfg(not(unix))]
-    let stdin_obj = cp_build_writable();
-    let stdio_field = cp_get_field(opts_val, b"stdio");
-    let ipc_fd = cp_array_ptr(stdio_field)
-        .and_then(|stdio| {
-            (0..crate::array::js_array_length(stdio)).find(|&fd| {
-                cp_value_to_string(crate::array::js_array_get_f64(stdio, fd)).as_deref()
-                    == Some("ipc")
-            })
-        })
-        .unwrap_or(3) as usize;
-    let stdio_count = cp_array_ptr(stdio_field)
+    let stdin_obj = scope.root_nanbox_f64(cp_build_writable());
+    // An element read can run a getter and the string read can allocate: the
+    // list is rooted and looked up again for every element.
+    let stdio_field = scope.root_nanbox_f64(cp_get_field(opts.get_nanbox_f64(), b"stdio"));
+    let mut ipc_fd = 3;
+    let mut fd = 0;
+    while let Some(stdio) = cp_array_ptr(stdio_field.get_nanbox_f64()) {
+        if fd >= crate::array::js_array_length(stdio) {
+            break;
+        }
+        let item = crate::array::js_array_get_f64(stdio, fd);
+        if cp_value_to_string(item).as_deref() == Some("ipc") {
+            ipc_fd = fd;
+            break;
+        }
+        fd += 1;
+    }
+    let ipc_fd = ipc_fd as usize;
+    let stdio_count = cp_array_ptr(stdio_field.get_nanbox_f64())
         .map(|stdio| crate::array::js_array_length(stdio) as usize)
         .unwrap_or(4)
         .max(4);
-    let mut stdio_kinds = cp_read_stdio(opts_val, stdio_count);
+    let mut stdio_kinds = cp_read_stdio(opts.get_nanbox_f64(), stdio_count);
     // The IPC socket is installed by fork_launch after live stdio setup.
     stdio_kinds[ipc_fd] = CpStdio::Ignore;
     // Node fork semantics: `silent: false` (cluster.fork's default) inherits
     // stdin/stdout/stderr from the parent; `silent: true` pipes them. Only an
     // explicit `silent: false` overrides — an absent `silent` keeps Perry's
     // historical pipe default, and an explicit `stdio` option wins (#4914).
-    if crate::value::JSValue::from_bits(stdio_field.to_bits()).is_undefined()
-        && cp_get_field(opts_val, b"silent").to_bits() == crate::value::TAG_FALSE
+    if crate::value::JSValue::from_bits(stdio_field.get_nanbox_u64()).is_undefined()
+        && cp_get_field(opts.get_nanbox_f64(), b"silent").to_bits() == crate::value::TAG_FALSE
     {
         stdio_kinds.fill(CpStdio::Inherit);
     }
-    let timeout = cp_read_timeout(opts_val);
-    let kill_signal = cp_read_kill_signal(opts_val);
+    let timeout = cp_read_timeout(opts.get_nanbox_f64());
+    let kill_signal = cp_read_kill_signal(opts.get_nanbox_f64());
 
     // spawnargs = [argv0 ?? execPath, ...execArgv, module, ...args] (matches Node).
-    let mut spawnargs = crate::array::js_array_alloc((arg_strs.len() + exec_argv.len() + 2) as u32);
-    let argv0 = cp_spawnargs_argv0(&exec_path, opts_val);
-    spawnargs = crate::array::js_array_push_f64(spawnargs, cp_box_string(&argv0));
-    for a in &exec_argv {
-        spawnargs = crate::array::js_array_push_f64(spawnargs, cp_box_string(a));
-    }
-    spawnargs = crate::array::js_array_push_f64(spawnargs, cp_box_string(&module));
-    for a in &arg_strs {
-        spawnargs = crate::array::js_array_push_f64(spawnargs, cp_box_string(a));
-    }
+    let argv0 = cp_spawnargs_argv0(&exec_path, opts.get_nanbox_f64());
+    let spawnargs = {
+        let items: Vec<&str> = std::iter::once(argv0.as_str())
+            .chain(exec_argv.iter().map(String::as_str))
+            .chain(std::iter::once(module.as_str()))
+            .chain(arg_strs.iter().map(String::as_str))
+            .collect();
+        scope.root_nanbox_f64(cp_box_string_array(&items))
+    };
 
     let cp_methods: [(&str, CpFn); 13] = [
         ("on", crate::fn_info!(cp_method_on, 2; with_declared(2))),
@@ -166,21 +184,32 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     ];
     // Distinct shape band from spawn's ChildProcess (which carries no send/disconnect).
     let cp_obj = cp_build_object(&cp_methods, CP_SHAPE_ID + 0x20 + cp_methods.len() as u32);
-    let cp = cp_box_ptr(cp_obj as *const u8);
-    cp_install_dispose(cp);
+    let cp = scope.root_nanbox_f64(cp_box_ptr(cp_obj as *const u8));
+    cp_install_dispose(cp.get_nanbox_f64());
 
     #[cfg(not(unix))]
     let extra_streams = {
-        cp_set_field(cp, b"stdout", cp_stdio_js_value(stdio_kinds[1], stdout_obj));
-        cp_set_field(cp, b"stderr", cp_stdio_js_value(stdio_kinds[2], stderr_obj));
-        cp_set_field(cp, b"stdin", cp_stdio_js_value(stdio_kinds[0], stdin_obj));
+        for (key, kind, object) in [
+            (&b"stdout"[..], stdio_kinds[1], &stdout_obj),
+            (b"stderr", stdio_kinds[2], &stderr_obj),
+            (b"stdin", stdio_kinds[0], &stdin_obj),
+        ] {
+            let value = cp_stdio_js_value(kind, object.get_nanbox_f64());
+            cp_set_field(cp.get_nanbox_f64(), key, value);
+        }
         let mut stdio = crate::array::js_array_alloc(stdio_count as u32);
-        stdio =
-            crate::array::js_array_push_f64(stdio, cp_stdio_js_value(stdio_kinds[0], stdin_obj));
-        stdio =
-            crate::array::js_array_push_f64(stdio, cp_stdio_js_value(stdio_kinds[1], stdout_obj));
-        stdio =
-            crate::array::js_array_push_f64(stdio, cp_stdio_js_value(stdio_kinds[2], stderr_obj));
+        stdio = crate::array::js_array_push_f64(
+            stdio,
+            cp_stdio_js_value(stdio_kinds[0], stdin_obj.get_nanbox_f64()),
+        );
+        stdio = crate::array::js_array_push_f64(
+            stdio,
+            cp_stdio_js_value(stdio_kinds[1], stdout_obj.get_nanbox_f64()),
+        );
+        stdio = crate::array::js_array_push_f64(
+            stdio,
+            cp_stdio_js_value(stdio_kinds[2], stderr_obj.get_nanbox_f64()),
+        );
         let mut extra_streams = Vec::new();
         for (fd, kind) in stdio_kinds.iter().copied().enumerate().skip(3) {
             let stream = if fd != ipc_fd && kind == CpStdio::Pipe {
@@ -200,16 +229,25 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
                 },
             );
         }
-        cp_set_field(cp, b"stdio", cp_box_ptr(stdio as *const u8));
+        cp_set_field(
+            cp.get_nanbox_f64(),
+            b"stdio",
+            cp_box_ptr(stdio as *const u8),
+        );
         extra_streams
     };
-    cp_set_field(cp, b"exitCode", TAG_NULL_F64);
-    cp_set_field(cp, b"signalCode", TAG_NULL_F64);
-    cp_set_field(cp, b"killed", TAG_FALSE_F64);
-    cp_set_field(cp, b"connected", TAG_FALSE_F64);
-    cp_set_field(cp, b"channel", TAG_NULL_F64);
-    cp_set_field(cp, b"spawnargs", cp_box_ptr(spawnargs as *const u8));
-    cp_set_field(cp, b"spawnfile", cp_box_string(&exec_path));
+    cp_set_field(cp.get_nanbox_f64(), b"exitCode", TAG_NULL_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"signalCode", TAG_NULL_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"killed", TAG_FALSE_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"connected", TAG_FALSE_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"channel", TAG_NULL_F64);
+    cp_set_field(
+        cp.get_nanbox_f64(),
+        b"spawnargs",
+        spawnargs.get_nanbox_f64(),
+    );
+    let spawnfile = cp_box_string(&exec_path);
+    cp_set_field(cp.get_nanbox_f64(), b"spawnfile", spawnfile);
 
     // Build the command: <execPath> [execArgv] <module> [args].
     let native_self = crate::process::process_exec_path_string() == exec_path
@@ -225,36 +263,36 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
         command.args(&arg_strs);
         None
     };
-    cp_apply_argv0(&mut command, opts_val);
+    cp_apply_argv0(&mut command, opts.get_nanbox_f64());
     cp_apply_fork_environment(
         &mut command,
-        opts_val,
+        opts.get_nanbox_f64(),
         ipc_fd,
         advanced,
         native_exec_argv.as_deref(),
     );
-    cp_apply_detached(&mut command, opts_val);
+    cp_apply_detached(&mut command, opts.get_nanbox_f64());
     let launch = match cp_apply_live_stdio(&mut command, &stdio_kinds) {
         #[cfg(unix)]
         Ok(parents) => fork_launch(
-            cp,
+            cp.get_nanbox_f64(),
             parents,
             command,
             advanced,
             timeout,
             kill_signal,
-            abort_signal,
-            opts_val,
+            abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
+            opts.get_nanbox_f64(),
             ipc_fd,
             &stdio_kinds,
         ),
         #[cfg(not(unix))]
         Ok(extra_readers) => fork_launch(
-            cp,
+            cp.get_nanbox_f64(),
             ForkStdio {
-                stdout_obj,
-                stderr_obj,
-                stdin_obj,
+                stdout_obj: stdout_obj.get_nanbox_f64(),
+                stderr_obj: stderr_obj.get_nanbox_f64(),
+                stdin_obj: stdin_obj.get_nanbox_f64(),
                 extra_pipes: extra_readers
                     .into_iter()
                     .filter_map(|(fd, pipe)| {
@@ -269,8 +307,8 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
             advanced,
             timeout,
             kill_signal,
-            abort_signal,
-            opts_val,
+            abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
+            opts.get_nanbox_f64(),
             ipc_fd,
             &stdio_kinds,
         ),
@@ -280,23 +318,21 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
         // Spawn failure: emit a deferred `error`, leave `connected` false.
         let code = cp_io_error_code(&error);
         let syscall = format!("spawn {exec_path}");
-        let err = cp_make_error(
+        let err = cp_make_launch_error(
             &format!("{syscall} {code}"),
-            &[
-                ("errno", cp_errno_number(code)),
-                ("code", cp_box_string(code)),
-                ("syscall", cp_box_string(&syscall)),
-                ("path", cp_box_string(&exec_path)),
-            ],
+            code,
+            &syscall,
+            &exec_path,
+            None,
         );
-        cp_set_field(cp, b"__cpError", err);
+        cp_set_field(cp.get_nanbox_f64(), b"__cpError", err);
         // Node's `onexit` for a failed fork: the stdio sockets, the error,
         // and `'close'` once the exit, the readable sockets and the IPC
         // channel have closed.
         #[cfg(unix)]
         let emit_closure = {
-            cp_set_field(cp, b"exitCode", cp_errno_number(code));
-            reactor::cp_attach_failed_pipe_sockets(cp, &stdio_kinds, pipes, true);
+            cp_set_field(cp.get_nanbox_f64(), b"exitCode", cp_errno_number(code));
+            reactor::cp_attach_failed_pipe_sockets(cp.get_nanbox_f64(), &stdio_kinds, pipes, true);
             crate::closure::js_closure_alloc(
                 crate::fn_info!(super::failed_spawn::emit_error_then_close, 0; with_declared(0)),
                 1,
@@ -310,10 +346,10 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
                 1,
             )
         };
-        crate::closure::js_closure_set_capture_ptr(emit_closure, 0, cp.to_bits() as i64);
+        crate::closure::js_closure_set_capture_ptr(emit_closure, 0, cp.get_nanbox_u64() as i64);
         crate::builtins::js_queue_next_tick(emit_closure as i64);
     }
-    cp
+    cp.get_nanbox_f64()
 }
 
 /// Select the child's base before overlaying transport/bootstrap fields.
@@ -405,7 +441,14 @@ fn fork_launch(
         Ok(child) => {
             // The child now holds fd 3; the parent keeps `parent_sock`.
             drop(child_sock);
-            cp_set_field(cp, b"connected", TAG_TRUE_F64);
+            // The channel, the sockets and the registration allocate (an
+            // async-hooks `init` is user code): the ChildProcess, the signal and
+            // the options are rooted across them and read back at each use.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let cp = scope.root_nanbox_f64(cp);
+            let abort_signal = abort_signal.map(|signal| scope.root_nanbox_f64(signal));
+            let opts = scope.root_nanbox_f64(opts_val);
+            cp_set_field(cp.get_nanbox_f64(), b"connected", TAG_TRUE_F64);
             let channel = cp_build_object(
                 &[
                     ("ref", crate::fn_info!(cp_method_this0, 0; with_declared(0))),
@@ -416,10 +459,15 @@ fn fork_launch(
                 ],
                 CP_SHAPE_ID + 0x40,
             );
-            cp_set_field(cp, b"channel", cp_box_ptr(channel as *const u8));
-            let sockets = reactor::cp_attach_pipe_sockets(cp, stdio_kinds, parents);
+            cp_set_field(
+                cp.get_nanbox_f64(),
+                b"channel",
+                cp_box_ptr(channel as *const u8),
+            );
+            let sockets =
+                reactor::cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), stdio_kinds, parents);
             let handle = reactor::cp_register_live_child(
-                cp,
+                cp.get_nanbox_f64(),
                 sockets.slot(1),
                 sockets.slot(2),
                 sockets.slot(0),
@@ -431,7 +479,11 @@ fn fork_launch(
                 kill_signal,
             );
             reactor::cp_watch_pipe_closes(handle, &sockets);
-            reactor::cp_install_abort_signal(handle, abort_signal, opts_val);
+            reactor::cp_install_abort_signal(
+                handle,
+                abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
+                opts.get_nanbox_f64(),
+            );
             Ok(())
         }
         Err(error) => Err((error, parents)),

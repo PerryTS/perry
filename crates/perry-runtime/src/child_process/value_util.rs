@@ -93,9 +93,34 @@ pub(crate) fn cp_get_field(value: f64, name: &[u8]) -> f64 {
 }
 
 pub(crate) fn cp_set_field(value: f64, name: &[u8], field_value: f64) {
-    if let Some(obj) = cp_object_ptr(value) {
-        js_object_set_field_by_name(obj, cp_str_key(name), field_value);
+    if cp_object_ptr(value).is_none() {
+        return;
     }
+    // Making the key string allocates and may collect: the object and the
+    // value are rooted across it and stored from the roots' current values.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(value);
+    let field_value = scope.root_nanbox_f64(field_value);
+    let key = cp_str_key(name);
+    if let Some(obj) = cp_object_ptr(object.get_nanbox_f64()) {
+        js_object_set_field_by_name(obj, key, field_value.get_nanbox_f64());
+    }
+}
+
+/// A fresh array of fresh strings, one per item. Each string allocates and may
+/// collect: the array is rooted across it and pushed to through the root.
+pub(crate) fn cp_box_string_array(items: &[&str]) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let array = scope.root_nanbox_f64(cp_box_ptr(
+        crate::array::js_array_alloc(items.len() as u32) as *const u8
+    ));
+    for &item in items {
+        let value = cp_box_string(item);
+        let current = cp_array_ptr(array.get_nanbox_f64()).expect("fresh array");
+        let grown = crate::array::js_array_push_f64(current, value);
+        array.set_nanbox_f64(cp_box_ptr(grown as *const u8));
+    }
+    array.get_nanbox_f64()
 }
 
 #[inline]

@@ -359,49 +359,55 @@ pub extern "C" fn js_child_process_exec_file(
 ) -> f64 {
     cp_require_process_support();
     use crate::fs::extract_closure_ptr;
-    // Locate the callback and keep its NaN-boxed value for GC rooting while the
-    // async run is in flight (#4912).
-    let (cb, cb_nanbox) = {
-        let c = extract_closure_ptr(cb_val);
-        if !c.is_null() {
-            (c, cb_val)
-        } else {
-            (extract_closure_ptr(opts_val), opts_val)
-        }
-    };
+    // Every argument and option read is a Get that can run a getter and
+    // collect: the operands and the callback are rooted here and read back
+    // from their roots at each use, as `exec_file_sync` does. The callback
+    // may sit in the options slot (`execFile(file, args, cb)`).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_nanbox_f64(args_val);
+    let opts = scope.root_nanbox_f64(opts_val);
+    let cb = scope.root_nanbox_f64(if !extract_closure_ptr(cb_val).is_null() {
+        cb_val
+    } else if !extract_closure_ptr(opts_val).is_null() {
+        opts_val
+    } else {
+        cp_undefined()
+    });
+    let has_cb = !JSValue::from_bits(cb.get_nanbox_u64()).is_undefined();
 
     let file_str = unsafe { cp_read_string_header(file_ptr) };
     validate::cp_validate_no_null_bytes("file", &file_str);
-    validate::cp_validate_args(args_val);
-    validate::cp_validate_exec_file_options(opts_val);
-    let arg_strs = cp_args_from_value(args_val);
+    args.set_nanbox_f64(validate::cp_validate_args(args.get_nanbox_f64()));
+    validate::cp_validate_exec_file_options(opts.get_nanbox_f64());
+    let arg_strs = cp_args_from_value(args.get_nanbox_f64());
     // execFile defaults to utf8 (callback stdout/stderr are strings).
-    let mode = cp_read_output_mode(opts_val, true);
-    let abort_signal = cp_read_abort_signal(opts_val);
+    let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
+    let abort_signal = cp_read_abort_signal(opts.get_nanbox_f64());
 
     if abort_signal.is_some_and(cp_abort_signal_is_aborted) {
-        let stdout_box = cp_box_output(b"", &mode);
-        if cb.is_null() {
-            return stdout_box;
+        let stdout_box = scope.root_nanbox_f64(cp_box_output(b"", &mode));
+        if !has_cb {
+            return stdout_box.get_nanbox_f64();
         }
-        let stderr_box = cp_box_output(b"", &mode);
+        let stderr_box = scope.root_nanbox_f64(cp_box_output(b"", &mode));
+        let err = cp_abort_error(Some(&cp_file_cmd_display(&file_str, &arg_strs)));
         reactor::cp_defer_exec_callback(
-            cb_nanbox,
-            cp_abort_error(Some(&cp_file_cmd_display(&file_str, &arg_strs))),
-            stdout_box,
-            stderr_box,
+            cb.get_nanbox_f64(),
+            err,
+            stdout_box.get_nanbox_f64(),
+            stderr_box.get_nanbox_f64(),
         );
         return f64::from_bits(TAG_UNDEFINED_BITS);
     }
 
-    // `cwd`/`env` come from the options slot; when `opts_val` is the callback
-    // (`execFile(file, args, cb)`) it's a closure, so the helper no-ops.
-    let mut command = cp_command_for_program(&file_str, opts_val);
+    // `cwd`/`env` come from the options slot; when the options slot holds the
+    // callback (`execFile(file, args, cb)`) it's a closure, so the helper no-ops.
+    let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
     command.args(&arg_strs);
-    cp_apply_options(&mut command, opts_val);
-    let run_options = cp_read_async_run_options(opts_val);
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
+    let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
 
-    if cb.is_null() {
+    if !has_cb {
         // Legacy no-callback shape — run synchronously, return stdout.
         return cp_exec_buffered_stdout(command, run_options, mode).unwrap_or_else(
             |StringTooLong| {
@@ -412,12 +418,13 @@ pub extern "C" fn js_child_process_exec_file(
     }
 
     // With a callback, run asynchronously: off the main thread, callback on a
-    // later event-loop tick (#4912).
+    // later event-loop tick (#4912). `cp_exec_async` roots the callback
+    // until the live-child record holds it.
     reactor::cp_exec_async(
         command,
         cp_file_cmd_display(&file_str, &arg_strs),
         Some(file_str),
-        cb_nanbox,
+        cb.get_nanbox_f64(),
         run_options,
         mode,
     )

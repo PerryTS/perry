@@ -577,6 +577,12 @@ crate::realm_decl! { "node:cluster.fork", effects = { escapes(arg(0)); calls(nat
 #[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
     ensure_cluster_runtime();
+    // The setup, every settings Get (a getter), the validators, the option
+    // bag and the worker's decoration allocate or run user code: the env, the
+    // settings, the module, the args, the options and the worker are rooted
+    // and read back from their roots at each use.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let env = scope.root_nanbox_f64(env);
 
     // node's fork() always calls setupPrimary(): the first call applies the
     // default settings, every later one only emits `setup` again (one tick).
@@ -587,29 +593,36 @@ pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
         defer_cluster_setup_event(settings_value());
     }
 
-    let settings = settings_value();
-    let module = get_field(settings, b"exec");
-    if crate::value::JSValue::from_bits(module.to_bits()).is_undefined() {
+    let settings = scope.root_nanbox_f64(settings_value());
+    let module = scope.root_nanbox_f64(get_field(settings.get_nanbox_f64(), b"exec"));
+    if crate::value::JSValue::from_bits(module.get_nanbox_u64()).is_undefined() {
         return TAG_UNDEFINED_F64;
     }
 
-    // `args` is held across the option bag's allocation below: rooted.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let args = scope.root_nanbox_f64(get_field(settings, b"args"));
+    let args = scope.root_nanbox_f64(get_field(settings.get_nanbox_f64(), b"args"));
     unsafe {
-        crate::child_process::js_child_process_validate_command(module, b"exec".as_ptr(), 4);
+        crate::child_process::js_child_process_validate_command(
+            module.get_nanbox_f64(),
+            b"exec".as_ptr(),
+            4,
+        );
     }
     crate::child_process::js_child_process_validate_args(args.get_nanbox_f64());
-    let opts = build_fork_options(settings, env);
-    crate::child_process::js_child_process_validate_options(box_ptr(opts as *const u8), 0, 1);
-    let module_ptr = crate::string::js_string_materialize_to_heap(module) as i64;
-    let worker = crate::child_process::fork::js_child_process_fork(
+    let opts = scope
+        .root_nanbox_f64(box_ptr(
+            build_fork_options(settings.get_nanbox_f64(), env.get_nanbox_f64()) as *const u8,
+        ));
+    crate::child_process::js_child_process_validate_options(opts.get_nanbox_f64(), 0, 1);
+    // The heap copy of an inline module string allocates: nothing is read
+    // between it and the fork entry, which copies the string out first.
+    let module_ptr = crate::string::js_string_materialize_to_heap(module.get_nanbox_f64()) as i64;
+    let worker = scope.root_nanbox_f64(crate::child_process::fork::js_child_process_fork(
         module_ptr,
         args.get_nanbox_f64(),
-        box_ptr(opts as *const u8),
-    );
-    if object_ptr(worker).is_none() {
-        return worker;
+        opts.get_nanbox_f64(),
+    ));
+    if object_ptr(worker.get_nanbox_f64()).is_none() {
+        return worker.get_nanbox_f64();
     }
 
     let id = CLUSTER_STATE.with(|state| {
@@ -619,10 +632,10 @@ pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
         id
     });
 
-    decorate_worker(worker, id);
-    register_worker(id, worker);
-    defer_cluster_fork_event(worker);
-    worker
+    decorate_worker(worker.get_nanbox_f64(), id);
+    register_worker(id, worker.get_nanbox_f64());
+    defer_cluster_fork_event(worker.get_nanbox_f64());
+    worker.get_nanbox_f64()
 }
 
 #[unsafe(no_mangle)]
@@ -977,22 +990,29 @@ fn apply_setup_primary(settings_arg: f64) {
             "ERR_INTERNAL_ASSERTION",
         );
     }
-    let previous = settings_value();
-    let next = alloc_default_settings();
-    copy_object_fields(previous, next);
-    copy_object_fields(settings_arg, next);
+    // The new settings allocate and the copies run getters: the argument and
+    // both settings objects are rooted and read back after each step.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let settings_arg = scope.root_nanbox_f64(settings_arg);
+    let previous = scope.root_nanbox_f64(settings_value());
+    let next = scope.root_nanbox_f64(alloc_default_settings());
+    copy_object_fields(previous.get_nanbox_f64(), next.get_nanbox_f64());
+    copy_object_fields(settings_arg.get_nanbox_f64(), next.get_nanbox_f64());
 
     CLUSTER_STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.primary_policy = Some(policy);
-        state.settings_bits = next.to_bits();
+        state.settings_bits = next.get_nanbox_u64();
     });
-    defer_cluster_setup_event(next);
+    defer_cluster_setup_event(next.get_nanbox_f64());
 }
 
 fn defer_cluster_setup_event(settings: f64) {
+    // The closure allocates: the captured value is rooted across it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let settings = scope.root_nanbox_f64(settings);
     let deferred = crate::closure::js_closure_alloc(&infos::CLUSTER_SETUP_EMIT_THUNK, 1);
-    crate::closure::js_closure_set_capture_f64(deferred, 0, settings);
+    crate::closure::js_closure_set_capture_f64(deferred, 0, settings.get_nanbox_f64());
     crate::builtins::js_queue_next_tick(deferred as i64);
 }
 
@@ -1006,8 +1026,11 @@ extern "C" fn cluster_setup_emit_thunk(
 }
 
 fn defer_cluster_fork_event(worker: f64) {
+    // The closure allocates: the captured value is rooted across it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let worker = scope.root_nanbox_f64(worker);
     let deferred = crate::closure::js_closure_alloc(&infos::CLUSTER_FORK_EMIT_THUNK, 1);
-    crate::closure::js_closure_set_capture_f64(deferred, 0, worker);
+    crate::closure::js_closure_set_capture_f64(deferred, 0, worker.get_nanbox_f64());
     crate::builtins::js_queue_next_tick(deferred as i64);
 }
 
@@ -1021,12 +1044,17 @@ extern "C" fn cluster_fork_emit_thunk(
 }
 
 fn alloc_default_settings() -> f64 {
-    let settings = alloc_object_value(8);
-    set_field(settings, b"args", default_args_array_value());
-    set_field(settings, b"exec", box_string(&default_exec_path()));
-    set_field(settings, b"execArgv", alloc_array_value(0));
-    set_field(settings, b"silent", TAG_FALSE_F64);
-    settings
+    // Each value allocates: the settings object is rooted across it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let settings = scope.root_nanbox_f64(alloc_object_value(8));
+    let args = default_args_array_value();
+    set_field(settings.get_nanbox_f64(), b"args", args);
+    let exec = box_string(&default_exec_path());
+    set_field(settings.get_nanbox_f64(), b"exec", exec);
+    let exec_argv = alloc_array_value(0);
+    set_field(settings.get_nanbox_f64(), b"execArgv", exec_argv);
+    set_field(settings.get_nanbox_f64(), b"silent", TAG_FALSE_F64);
+    settings.get_nanbox_f64()
 }
 
 fn default_args_array_value() -> f64 {
@@ -1048,68 +1076,111 @@ fn copy_object_fields(src: f64, dst: f64) {
     let Some(src_obj) = object_ptr(src) else {
         return;
     };
+    // Each Get can run a getter and each key allocates: the source, the
+    // destination and the key list are rooted and read back for every key.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let src = scope.root_nanbox_f64(src);
+    let dst = scope.root_nanbox_f64(dst);
     let keys = js_object_keys(src_obj);
     if keys.is_null() {
         return;
     }
-    let n = crate::array::js_array_length(keys);
+    let keys = scope.root_raw_mut_ptr(keys);
+    let n = crate::array::js_array_length(keys.get_raw_mut_ptr::<crate::array::ArrayHeader>());
     for i in 0..n {
-        let key_val = crate::array::js_array_get_f64(keys, i);
+        let key_val =
+            crate::array::js_array_get_f64(keys.get_raw_mut_ptr::<crate::array::ArrayHeader>(), i);
         let Some(name) = value_to_string(key_val) else {
             continue;
         };
-        let value = get_field(src, name.as_bytes());
-        set_field(dst, name.as_bytes(), value);
+        let value = get_field(src.get_nanbox_f64(), name.as_bytes());
+        set_field(dst.get_nanbox_f64(), name.as_bytes(), value);
     }
 }
 
 fn build_fork_options(settings: f64, env_arg: f64) -> *mut ObjectHeader {
-    let opts = js_object_alloc(0, 10);
-    let opts_val = box_ptr(opts as *const u8);
+    // Every settings Get can run a getter and every key and value allocates:
+    // the settings, the env argument and the option bag are rooted and read
+    // back at each use.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let settings = scope.root_nanbox_f64(settings);
+    let env_arg = scope.root_nanbox_f64(env_arg);
+    let opts = scope.root_nanbox_f64(box_ptr(js_object_alloc(0, 10) as *const u8));
 
     // #4914: the default `exec` is this compiled binary itself. A native
     // executable can't be launched via `node <module>` (fork's default
     // interpreter), so when exec is the running executable and no explicit
     // execPath was configured, exec the binary directly. The module arg then
     // doubles as argv[1], matching Node's worker argv convention.
-    if JSValue::from_bits(get_field(settings, b"execPath").to_bits()).is_undefined() {
-        if let Some(exec) = value_to_string(get_field(settings, b"exec")) {
+    if JSValue::from_bits(get_field(settings.get_nanbox_f64(), b"execPath").to_bits())
+        .is_undefined()
+    {
+        if let Some(exec) = value_to_string(get_field(settings.get_nanbox_f64(), b"exec")) {
             let is_self = crate::process::process_exec_path_string() == exec;
             if is_self {
-                set_field(opts_val, b"execPath", box_string(&exec));
+                let exec = box_string(&exec);
+                set_field(opts.get_nanbox_f64(), b"execPath", exec);
             }
         }
     }
 
-    copy_setting_to_option(settings, opts_val, b"cwd");
-    copy_setting_to_option(settings, opts_val, b"execArgv");
-    copy_setting_to_option(settings, opts_val, b"execPath");
-    copy_setting_to_option(settings, opts_val, b"inspectPort");
-    copy_setting_to_option(settings, opts_val, b"serialization");
-    copy_setting_to_option(settings, opts_val, b"silent");
-    copy_setting_to_option(settings, opts_val, b"stdio");
-    copy_setting_to_option(settings, opts_val, b"uid");
-    copy_setting_to_option(settings, opts_val, b"gid");
-    copy_setting_to_option(settings, opts_val, b"windowsHide");
+    copy_setting_to_option(settings.get_nanbox_f64(), opts.get_nanbox_f64(), b"cwd");
+    copy_setting_to_option(
+        settings.get_nanbox_f64(),
+        opts.get_nanbox_f64(),
+        b"execArgv",
+    );
+    copy_setting_to_option(
+        settings.get_nanbox_f64(),
+        opts.get_nanbox_f64(),
+        b"execPath",
+    );
+    copy_setting_to_option(
+        settings.get_nanbox_f64(),
+        opts.get_nanbox_f64(),
+        b"inspectPort",
+    );
+    copy_setting_to_option(
+        settings.get_nanbox_f64(),
+        opts.get_nanbox_f64(),
+        b"serialization",
+    );
+    copy_setting_to_option(settings.get_nanbox_f64(), opts.get_nanbox_f64(), b"silent");
+    copy_setting_to_option(settings.get_nanbox_f64(), opts.get_nanbox_f64(), b"stdio");
+    copy_setting_to_option(settings.get_nanbox_f64(), opts.get_nanbox_f64(), b"uid");
+    copy_setting_to_option(settings.get_nanbox_f64(), opts.get_nanbox_f64(), b"gid");
+    copy_setting_to_option(
+        settings.get_nanbox_f64(),
+        opts.get_nanbox_f64(),
+        b"windowsHide",
+    );
 
     let worker_id = CLUSTER_STATE.with(|state| state.borrow().next_worker_id);
-    let env = build_worker_env(env_arg, worker_id);
-    set_field(opts_val, b"env", env);
-    opts
+    let env = build_worker_env(env_arg.get_nanbox_f64(), worker_id);
+    set_field(opts.get_nanbox_f64(), b"env", env);
+    object_ptr(opts.get_nanbox_f64()).expect("fresh option bag")
 }
 
 fn copy_setting_to_option(settings: f64, opts: f64, name: &[u8]) {
+    // The Get can run a getter: the option bag is rooted across it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts);
     let value = get_field(settings, name);
     if !JSValue::from_bits(value.to_bits()).is_undefined() {
-        set_field(opts, name, value);
+        set_field(opts.get_nanbox_f64(), name, value);
     }
 }
 
 fn build_worker_env(env_arg: f64, worker_id: u32) -> f64 {
-    let env = alloc_object_value(16);
-    copy_object_fields(crate::process::js_process_env(), env);
-    copy_object_fields(env_arg, env);
-    set_field(env, b"NODE_UNIQUE_ID", box_string(&worker_id.to_string()));
+    // The copies run getters and every key and value allocates: the env
+    // argument and the new env are rooted and read back at each use.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let env_arg = scope.root_nanbox_f64(env_arg);
+    let env = scope.root_nanbox_f64(alloc_object_value(16));
+    copy_object_fields(crate::process::js_process_env(), env.get_nanbox_f64());
+    copy_object_fields(env_arg.get_nanbox_f64(), env.get_nanbox_f64());
+    let unique_id = box_string(&worker_id.to_string());
+    set_field(env.get_nanbox_f64(), b"NODE_UNIQUE_ID", unique_id);
     // #4962 — forward the primary's scheduling policy so the worker selects the
     // matching listen mechanism (SCHED_RR fd-passing vs SCHED_NONE reuseport).
     let policy = if scheduling_policy_is_sched_none() {
@@ -1117,8 +1188,9 @@ fn build_worker_env(env_arg: f64, worker_id: u32) -> f64 {
     } else {
         "rr"
     };
-    set_field(env, b"NODE_CLUSTER_SCHED_POLICY", box_string(policy));
-    env
+    let policy = box_string(policy);
+    set_field(env.get_nanbox_f64(), b"NODE_CLUSTER_SCHED_POLICY", policy);
+    env.get_nanbox_f64()
 }
 
 /// Read the primary's `cluster.schedulingPolicy`. Node's non-Windows default is
@@ -1141,14 +1213,28 @@ fn scheduling_policy_value() -> i32 {
 }
 
 fn decorate_worker(worker: f64, id: u32) {
-    set_field(worker, b"id", id as f64);
-    set_field(worker, b"process", worker);
-    set_field(worker, b"state", box_string("none"));
-    set_field(worker, b"exitedAfterDisconnect", TAG_UNDEFINED_F64);
-    set_field(worker, b"__clusterWorker", TAG_TRUE_F64);
-    set_field(worker, b"__clusterState", box_string("none"));
+    // Every key, string and listener closure allocates: the worker and its
+    // prototype are rooted and read back at each use.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let worker = scope.root_nanbox_f64(worker);
+    set_field(worker.get_nanbox_f64(), b"id", id as f64);
+    set_field(worker.get_nanbox_f64(), b"process", worker.get_nanbox_f64());
+    let state = box_string("none");
+    set_field(worker.get_nanbox_f64(), b"state", state);
+    set_field(
+        worker.get_nanbox_f64(),
+        b"exitedAfterDisconnect",
+        TAG_UNDEFINED_F64,
+    );
+    set_field(worker.get_nanbox_f64(), b"__clusterWorker", TAG_TRUE_F64);
+    let state = box_string("none");
+    set_field(worker.get_nanbox_f64(), b"__clusterState", state);
 
-    if let (Some(obj), Some(proto)) = (object_ptr(worker), object_ptr(worker_prototype_value())) {
+    let proto = scope.root_nanbox_f64(worker_prototype_value());
+    if let (Some(obj), Some(proto)) = (
+        object_ptr(worker.get_nanbox_f64()),
+        object_ptr(proto.get_nanbox_f64()),
+    ) {
         crate::object::prototype_chain::object_set_static_prototype(
             obj as usize,
             box_ptr(proto as *const u8).to_bits(),
@@ -1162,30 +1248,21 @@ fn decorate_worker(worker: f64, id: u32) {
             "isDead",
         ] {
             let key = str_key(name.as_bytes());
-            js_object_delete_field(obj, key);
+            if let Some(obj) = object_ptr(worker.get_nanbox_f64()) {
+                js_object_delete_field(obj, key);
+            }
         }
     }
 
-    register_listener(
-        worker,
-        "spawn",
-        closure_value(&infos::CLUSTER_INTERNAL_ONLINE, worker),
-    );
-    register_listener(
-        worker,
-        "disconnect",
-        closure_value(&infos::CLUSTER_INTERNAL_DISCONNECT, worker),
-    );
-    register_listener(
-        worker,
-        "exit",
-        closure_value(&infos::CLUSTER_INTERNAL_EXIT, worker),
-    );
-    register_listener(
-        worker,
-        "message",
-        closure_value(&infos::CLUSTER_INTERNAL_MESSAGE, worker),
-    );
+    for (event, info) in [
+        ("spawn", &infos::CLUSTER_INTERNAL_ONLINE),
+        ("disconnect", &infos::CLUSTER_INTERNAL_DISCONNECT),
+        ("exit", &infos::CLUSTER_INTERNAL_EXIT),
+        ("message", &infos::CLUSTER_INTERNAL_MESSAGE),
+    ] {
+        let listener = closure_value(info, worker.get_nanbox_f64());
+        register_listener(worker.get_nanbox_f64(), event, listener);
+    }
 }
 
 pub(crate) fn consume_internal_message(worker: f64, message: f64) -> bool {
@@ -1325,13 +1402,17 @@ fn mark_worker_online(worker: f64) {
 }
 
 fn register_worker(id: u32, worker: f64) {
+    // The workers object and the key allocate: the worker is rooted, and the
+    // id table (a root of its own) takes its current value after them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let worker = scope.root_nanbox_f64(worker);
     let workers = workers_value();
-    set_field(workers, id.to_string().as_bytes(), worker);
+    set_field(workers, id.to_string().as_bytes(), worker.get_nanbox_f64());
     CLUSTER_STATE.with(|state| {
         state
             .borrow_mut()
             .worker_bits_by_id
-            .push((id, worker.to_bits()));
+            .push((id, worker.get_nanbox_u64()));
     });
 }
 
@@ -1544,19 +1625,27 @@ fn closure_this(closure: *const ClosureHeader) -> f64 {
 }
 
 fn closure_value(func: *const crate::closure::JsFunctionInfo, captured: f64) -> f64 {
+    // The closure allocates: the captured value is rooted across it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let captured = scope.root_nanbox_f64(captured);
     let closure = crate::closure::js_closure_alloc(func, 1);
-    crate::closure::js_closure_set_capture_f64(closure, 0, captured);
+    crate::closure::js_closure_set_capture_f64(closure, 0, captured.get_nanbox_f64());
     box_ptr(closure as *const u8)
 }
 
 fn register_listener(target: f64, event: &str, cb: f64) {
+    // The Get's key and a new list allocate: the target and the listener are
+    // rooted across them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let cb = scope.root_nanbox_f64(cb);
     let key = listener_key(event);
-    let arr = match array_ptr(get_field(target, &key)) {
+    let arr = match array_ptr(get_field(target.get_nanbox_f64(), &key)) {
         Some(a) => a,
         None => crate::array::js_array_alloc(2),
     };
-    let arr = crate::array::js_array_push_f64(arr, cb);
-    set_field(target, &key, box_ptr(arr as *const u8));
+    let arr = crate::array::js_array_push_f64(arr, cb.get_nanbox_f64());
+    set_field(target.get_nanbox_f64(), &key, box_ptr(arr as *const u8));
 }
 
 fn emit(target: f64, event: &str, args: &[f64]) -> bool {
