@@ -484,7 +484,7 @@ pub(super) fn lower(
     } else {
         guarded_pre_idx
     };
-    let slow_pre_idx = ctx.new_block("versioned_index.loop.slow.preheader");
+    let slow_pre_idx = ctx.new_cold_block("versioned_index.loop.slow.preheader");
     let merge_idx = ctx.new_block("versioned_index.loop.merge");
     let convert_idx = ctx.new_block("versioned_index.bound.convert");
     let fast_pre_label = ctx.block_label(fast_pre_idx);

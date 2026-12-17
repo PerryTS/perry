@@ -66,6 +66,10 @@ per_test_global! {
 /// node's default of 10 JS frames plus the runtime frames between them.
 pub(crate) const MAX_CAPTURED_FRAMES: usize = 16;
 
+/// Frames a diagnostic report names ([`native_stack`]).
+#[cfg(unix)]
+pub(crate) const MAX_REPORTED_FRAMES: usize = 64;
+
 /// V8's default `Error.stackTraceLimit`: the limit when no `Error`
 /// constructor exists yet, and for a payload that carries none.
 const RENDER_LIMIT: usize = 10;
@@ -173,7 +177,7 @@ fn decode_pcs(blob: &[u8]) -> Vec<usize> {
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
 mod walk {
-    use super::MAX_CAPTURED_FRAMES;
+    use super::{MAX_CAPTURED_FRAMES, MAX_REPORTED_FRAMES};
 
     /// A frame record is two words and must be word-aligned; anything else is
     /// a corrupt chain and abandons the walk, exactly as the collector's
@@ -342,13 +346,14 @@ mod walk {
     /// where the frame-pointer walk below starts.
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     #[inline(never)]
-    pub(super) fn capture(out: &mut [usize; MAX_CAPTURED_FRAMES]) -> usize {
+    pub(super) fn capture(out: &mut [usize]) -> usize {
         let top = stack_top();
         if top == 0 {
             return 0;
         }
-        let mut pcs = [0usize; MAX_CAPTURED_FRAMES + 1];
-        let n = crate::eh_walker::capture_return_addresses(&mut pcs, top);
+        let mut pcs = [0usize; MAX_REPORTED_FRAMES + 1];
+        let want = out.len().min(MAX_REPORTED_FRAMES);
+        let n = crate::eh_walker::capture_return_addresses(&mut pcs[..want + 1], top);
         if n <= 1 {
             return 0;
         }
@@ -360,7 +365,7 @@ mod walk {
     /// AArch64 Linux defaults; generated code always), so the chain is the
     /// walk: two loads per frame.
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-    pub(super) fn capture(out: &mut [usize; MAX_CAPTURED_FRAMES]) -> usize {
+    pub(super) fn capture(out: &mut [usize]) -> usize {
         let top = stack_top();
         if top == 0 {
             return 0;
@@ -381,7 +386,7 @@ mod walk {
         if fp < low {
             return 0;
         }
-        while n < MAX_CAPTURED_FRAMES && fp != 0 {
+        while n < out.len() && fp != 0 {
             if fp & FRAME_RECORD_ALIGN_MASK != 0 {
                 break;
             }
@@ -416,7 +421,7 @@ mod walk {
 
     /// Windows and the non-frame-pointer targets capture a single `<anonymous>` frame, rather
     /// than guess at a chain shape the ABI does not guarantee.
-    pub(super) fn capture(_out: &mut [usize; MAX_CAPTURED_FRAMES]) -> usize {
+    pub(super) fn capture(_out: &mut [usize]) -> usize {
         0
     }
 
@@ -573,7 +578,7 @@ fn dladdr_info(ip: usize) -> Option<libc::Dl_info> {
 /// switch once so every default-path miss pays only a cached boolean load.
 ///
 /// #11541: served by the `gc-instruments` feature. The `nm` table (process
-/// spawn, output parse, Rust demangler: ~67 KB) was linked into every binary
+/// spawn, output parse) was linked into every binary
 /// because `PERRY_GC_DIAG`'s charge report can reach it; without the feature
 /// this is a constant `false` and the table drops out of the link, and a
 /// binary built without it aborts at startup when the knob is set (see
@@ -627,22 +632,6 @@ fn relocated_address(address: usize, preferred_base: usize, image_base: usize) -
     }
 }
 
-#[cfg(unix)]
-fn demangle_nm_symbol(name: &str) -> String {
-    // Mach-O's assembler-level symbol spelling adds one leading underscore
-    // before Rust's `_R...` / `_ZN...` mangling. `nm -C` implementations that
-    // know Rust already return a readable name; `try_demangle` rejects that
-    // and we preserve it unchanged.
-    let candidate = if cfg!(target_vendor = "apple") {
-        name.strip_prefix('_').unwrap_or(name)
-    } else {
-        name
-    };
-    rustc_demangle::try_demangle(candidate)
-        .map(|symbol| symbol.to_string())
-        .unwrap_or_else(|_| name.to_string())
-}
-
 /// Read the executable's retained `t`/`T` symbols exactly once. `nm -nC`
 /// gives us the same address order and demangling a developer would use by
 /// hand, without making an object-file parser part of every shipped runtime.
@@ -682,7 +671,7 @@ fn load_static_symbol_index() -> Option<StaticSymbolIndex> {
         if !matches!(kind, "t" | "T") || name.is_empty() {
             continue;
         }
-        raw_entries.push((address, demangle_nm_symbol(&name)));
+        raw_entries.push((address, name));
     }
     if raw_entries.is_empty() {
         return None;
@@ -738,6 +727,23 @@ fn static_symbol_for_ip(ip: usize, image_base: usize) -> Option<(&'static str, u
     let at = index.entries.partition_point(|(address, _)| *address <= ip);
     let (start, name) = &index.entries[at.checked_sub(1)?];
     Some((name.as_str(), ip - *start))
+}
+
+/// The native stack for a diagnostic report: one numbered line per frame,
+/// innermost first, each named by [`describe_ip`]. It reads no symbol table, so
+/// a stripped image prints the same lines as an unstripped one.
+#[cfg(unix)]
+#[cold]
+#[inline(never)]
+pub(crate) fn native_stack() -> String {
+    let mut pcs = [0usize; MAX_REPORTED_FRAMES];
+    let n = walk::capture(&mut pcs);
+    let lines: Vec<String> = pcs[..n]
+        .iter()
+        .enumerate()
+        .map(|(i, &pc)| format!("{i:4}: {}", describe_ip(pc)))
+        .collect();
+    lines.join("\n")
 }
 
 /// `describe_ip` for a chain, innermost first, skipping frames inside `skip`
@@ -1413,6 +1419,20 @@ mod tests {
             description.ends_with("+0x0"),
             "the exact function start should have offset zero: {description}"
         );
+    }
+
+    /// The report stack names every frame (std's printed `<unknown>` for each)
+    /// and starts at the function that asked for it.
+    #[cfg(unix)]
+    #[test]
+    fn native_stack_names_the_frames_of_its_caller() {
+        let report = native_stack();
+        let lines: Vec<&str> = report.lines().collect();
+        assert!(lines.len() > 1, "{report}");
+        for (i, line) in lines.iter().enumerate() {
+            let name = line.strip_prefix(&format!("{i:4}: ")).expect(line);
+            assert!(!name.is_empty() && name != "<unknown>", "{report}");
+        }
     }
 
     /// A capture in which no address resolves must not produce an empty frame

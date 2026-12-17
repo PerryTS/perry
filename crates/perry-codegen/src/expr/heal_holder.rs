@@ -356,7 +356,7 @@ pub(crate) fn heal_argument(ctx: &mut FnCtx<'_>, arg: &Expr, value: &str) -> Res
         .and(I32, &word, super::index_get::proven_array::FORWARDED_I32);
     let live = ctx.block().icmp_eq(I32, &moved, "0");
     let entry_l = ctx.block().label.clone();
-    let heal_idx = ctx.new_block("harg.heal");
+    let heal_idx = ctx.new_cold_block("harg.heal");
     let merge_idx = ctx.new_block("harg.merge");
     let heal_l = ctx.block_label(heal_idx);
     let merge_l = ctx.block_label(merge_idx);
@@ -403,7 +403,7 @@ pub(crate) fn heal_at_entry(ctx: &mut FnCtx<'_>, id: u32, miss: &str) -> Result<
         .block()
         .icmp_eq(I64, &top, crate::nanbox::POINTER_TAG_TOP16_I64);
     let test_idx = ctx.new_block("nopoll.heal.test");
-    let heal_idx = ctx.new_block("nopoll.heal");
+    let heal_idx = ctx.new_cold_block("nopoll.heal");
     let done_idx = ctx.new_block("nopoll.healed");
     let (test_l, heal_l, done_l) = (
         ctx.block_label(test_idx),

@@ -213,7 +213,7 @@ pub(crate) fn emit_read(ctx: &mut FnCtx<'_>, t: &GlobalTransfer) -> String {
     let ready_idx = ctx.new_block("gread.ready");
     let check_idx = ctx.new_block("gread.check");
     let canonical_idx = ctx.new_block("gread.canonical");
-    let cold_idx = ctx.new_block("gread.cold");
+    let cold_idx = ctx.new_cold_block("gread.cold");
     let merge_idx = ctx.new_block("gread.merge");
     let ready_label = ctx.block_label(ready_idx);
     let check_label = ctx.block_label(check_idx);

@@ -38,6 +38,7 @@ fn load_env_file_path(value: f64) -> String {
     unsafe {
         validate_load_env_file_url(value);
         crate::fs::decode_path_value(value)
+            .and_then(crate::fs::FsPath::into_utf8)
             .unwrap_or_else(|| crate::fs::validate::throw_invalid_path_arg("path", value))
     }
 }

@@ -932,7 +932,10 @@ pub(crate) fn finish_native_pieces(
 ) -> Result<Vec<u8>> {
     let mut objs = pieces
         .into_iter()
-        .map(|piece| finish_native_emission(piece, effective_target, clang_args))
+        .map(|piece| {
+            finish_native_emission(piece, effective_target, clang_args)
+                .map(|obj| finish_object(obj, effective_target))
+        })
         .collect::<Result<Vec<_>>>()?;
     match objs.len() {
         0 => Err(anyhow!("the in-process backend emitted no object")),
@@ -1108,7 +1111,7 @@ fn compile_ll_inprocess_in(
                 // and the directory itself cannot leak (#8072).
                 let _ = fs::remove_dir_all(&paths.scratch_dir);
             }
-            Ok(obj)
+            Ok(finish_object(obj, &plan.effective_target))
         }
         Ok(mut pieces) => {
             let bytes = pieces.pop().expect("one piece");
@@ -1128,7 +1131,7 @@ fn compile_ll_inprocess_in(
                     eprintln!("[perry-codegen] kept object: {}", plan.obj_path.display());
                 }
             }
-            Ok(bytes)
+            Ok(finish_object(bytes, &plan.effective_target))
         }
         Err(e) => {
             // Preserve the detailed backend error and its source chain.
@@ -1370,7 +1373,17 @@ fn compile_input_to_object_in_with_retention(
         let _ = fs::remove_dir_all(&scratch_dir);
     }
 
-    Ok(bytes)
+    Ok(finish_object(bytes, &plan.effective_target))
+}
+
+fn finish_object(mut bytes: Vec<u8>, target: &str) -> Vec<u8> {
+    // A musl perry names its own programs `-linux-gnu` too.
+    if !cfg!(any(debug_assertions, target_env = "musl"))
+        && perry_gc_effects::callsite_cfi::applies_to(target)
+    {
+        perry_gc_effects::callsite_cfi::compact_object(&mut bytes);
+    }
+    bytes
 }
 
 /// Compile a module that was split into codegen units (#5391) to a SINGLE
@@ -1512,9 +1525,10 @@ pub(crate) fn compile_streamed_units_to_object(
 }
 
 /// Combine already-compiled codegen-unit objects into one linker input.
-/// Unix uses a relocatable partial link (`ld -r`). COFF has no equivalent,
-/// so Windows stores the objects in a static archive; the final MSVC linker
-/// accepts that archive anywhere it accepts the former single object.
+/// Mach-O and ELF use a relocatable partial link (`ld -r`). COFF has no
+/// equivalent, so its objects go into a static archive, whatever the host; the
+/// final linker (MSVC `link` or `lld-link`) accepts that archive anywhere it
+/// accepts the former single object.
 /// Shared by the text path above and the native construction path
 /// (`native_emit::compile_module_units_native`).
 pub(crate) fn merge_unit_objects(objs: &[Vec<u8>]) -> Result<Vec<u8>> {
@@ -1533,58 +1547,61 @@ pub(crate) fn merge_unit_objects(objs: &[Vec<u8>]) -> Result<Vec<u8>> {
         obj_paths.push(p);
     }
 
-    #[cfg(target_os = "windows")]
-    let combined = tmp_dir.join(format!("perry_cgu_{}_{}_combined.lib", pid, nonce));
-    #[cfg(not(target_os = "windows"))]
-    let combined = tmp_dir.join(format!("perry_cgu_{}_{}_combined.o", pid, nonce));
+    let archiver = linker_partial::coff_unit_archiver(objs);
+    let extension = if archiver.is_some() { "lib" } else { "o" };
+    let combined = tmp_dir.join(format!("perry_cgu_{pid}_{nonce}_combined.{extension}"));
     cleanup.push(&combined);
 
-    #[cfg(target_os = "windows")]
-    let tool = env::var("PERRY_LLVM_LIB").unwrap_or_else(|_| "llvm-lib".to_string());
+    let mut cmd;
+    let operation;
+    let mut hint = "";
+    // Only ld64's output refers back to the unit objects (its debug map).
     #[cfg(not(target_os = "windows"))]
-    let (tool, keep_private_externs, hint) = unix_partial_linker(objs);
-    let mut cmd = Command::new(&tool);
-    #[cfg(target_os = "windows")]
-    cmd.arg(format!("/OUT:{}", combined.display()));
-    #[cfg(not(target_os = "windows"))]
-    cmd.arg("-r").arg("-o").arg(&combined);
-    // Apple's ld64 turns private-extern (hidden) symbols into local ones in a
-    // relocatable link unless told to keep them. A hidden definition must stay
-    // visible to the other objects of the final link: the static shape-seed
-    // object (`_perry_static_shape_seeds.o`) references ConstFn bodies'
-    // `$info` records, which are emitted `hidden` for exactly that reason.
-    // Without this flag a module split into codegen units links only when it
-    // is not split. GNU ld and lld already keep hidden symbols global, and
-    // reject the flag.
-    #[cfg(not(target_os = "windows"))]
-    if keep_private_externs {
-        cmd.arg("-keep_private_externs");
-    }
-    for p in &obj_paths {
-        cmd.arg(p);
-    }
-    let out = cmd.output().with_context(|| {
+    let mut ld64 = false;
+    match archiver {
+        Some(tool) => {
+            cmd = Command::new(&tool);
+            cmd.arg(format!("/OUT:{}", combined.display()));
+            operation = format!("COFF archive `{tool}`");
+            if !cfg!(target_os = "windows") {
+                hint =
+                    " (COFF codegen units: install LLVM, or point PERRY_LLVM_LIB at an llvm-lib)";
+            }
+        }
         #[cfg(target_os = "windows")]
-        {
-            format!("failed to invoke COFF codegen-unit archiver `{}`", tool)
-        }
+        None => unreachable!("a Windows host archives every module's units"),
         #[cfg(not(target_os = "windows"))]
-        {
-            format!("failed to invoke partial linker `{} -r`{}", tool, hint)
+        None => {
+            let tool;
+            (tool, ld64, hint) = unix_partial_linker(objs);
+            cmd = Command::new(&tool);
+            cmd.arg("-r").arg("-o").arg(&combined);
+            // Apple's ld64 turns private-extern (hidden) symbols into local ones in a
+            // relocatable link unless told to keep them. A hidden definition must stay
+            // visible to the other objects of the final link: the static shape-seed
+            // object (`_perry_static_shape_seeds.o`) references ConstFn bodies'
+            // `$info` records, which are emitted `hidden` for exactly that reason.
+            // Without this flag a module split into codegen units links only when it
+            // is not split. GNU ld and lld already keep hidden symbols global, and
+            // reject the flag.
+            if ld64 {
+                cmd.arg("-keep_private_externs");
+            }
+            operation = format!("partial link `{tool} -r`");
         }
-    })?;
+    }
+    cmd.args(&obj_paths);
+    let out = cmd
+        .output()
+        .with_context(|| format!("failed to invoke {operation}{hint}"))?;
     let result = if out.status.success() {
         #[cfg(not(target_os = "windows"))]
-        if keep_private_externs && !keep && crate::debug_units::retain(&obj_paths) {
+        if ld64 && !keep && crate::debug_units::retain(&obj_paths) {
             cleanup.release(&obj_paths);
         }
         fs::read(&combined)
             .with_context(|| format!("failed to read merged object {}", combined.display()))
     } else {
-        #[cfg(target_os = "windows")]
-        let operation = format!("COFF archive `{}`", tool);
-        #[cfg(not(target_os = "windows"))]
-        let operation = format!("partial link `{} -r`", tool);
         Err(anyhow!(
             "{} of {} codegen units failed (status={}).\nstderr:\n{}",
             operation,

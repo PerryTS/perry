@@ -180,7 +180,7 @@ pub(in crate::stmt::loops) fn lower_strided_tagged_fill_loop(
     );
     let succeeded = ctx.block().icmp_sge(I64, &result, "0");
     let success_idx = ctx.new_block("strided_fill.success");
-    let fallback_idx = ctx.new_block("strided_fill.fallback");
+    let fallback_idx = ctx.new_cold_block("strided_fill.fallback");
     let merge_idx = ctx.new_block("strided_fill.merge");
     let success_label = ctx.block_label(success_idx);
     let fallback_label = ctx.block_label(fallback_idx);

@@ -257,7 +257,6 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         | Expr::ObjectCoerce(v)
         | Expr::BooleanCoerce(v)
         | Expr::IsNaN(v)
-        | Expr::IsUndefinedOrBareNan(v)
         | Expr::IsFinite(v)
         | Expr::NumberIsNaN(v)
         | Expr::NumberIsFinite(v)
@@ -1548,31 +1547,6 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         }
 
         // ─── Fetch / Net ─────────────────────────────────────────────────
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            f(url);
-            f(method);
-            f(body);
-            for (_, v) in headers {
-                f(v);
-            }
-            if let Some(hd) = headers_dynamic {
-                f(hd);
-            }
-            if let Some(s) = signal {
-                f(s);
-            }
-            if let Some(r) = redirect {
-                f(r);
-            }
-        }
         Expr::FetchGetWithAuth { url, auth_header } => {
             f(url);
             f(auth_header);

@@ -14,12 +14,23 @@
 //! the site takes the ordinary `[[Set]]`/`[[Get]]`. That compare is also
 //! what tells a read whether the key is present yet (§3.2's presence test;
 //! under coexistence presence is the layout word, not a hole in the slot).
+//!
+//! A class the program layouts lay out has one layout, which names the added
+//! key (`AddPresence::Hole`): adding the key is the slot store alone, the
+//! object keeps the word every other reader admits, and a read tells an
+//! absent key by the hole in the slot.
+//! What the store takes from that word alone (the slot is inside the object
+//! and holds the hole while the key is absent) is checked in debug builds at
+//! every runtime store of a layout word
+//! (perry-runtime `layout_desc::debug_assert_word_admits`). The word does not
+//! say that another object inherits from this one; the receiver's
+//! `Ptr<Shape>` proof does, as nothing else has ever reached the object.
 
 use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{lower_expr, FnCtx};
-use crate::layout_desc::FamilyAdd;
+use crate::layout_desc::{AddPresence, FamilyAdd};
 use crate::nanbox::POINTER_MASK_I64;
 use crate::types::{DOUBLE, I32, I64, I8};
 
@@ -42,6 +53,15 @@ pub(crate) fn site(ctx: &FnCtx<'_>, object: &Expr, property: &str, store: bool) 
         ctx.ptr_shape_receiver_fact(object)
     }?;
     let add = crate::layout_desc::family_add(&fact.class_name, property)?;
+    // Filling a slot in place puts the key at its layout position. Only an
+    // exact object proves that no later key is present yet, unless there is
+    // none; any other store is the ordinary `[[Set]]`.
+    if store
+        && matches!(add.presence, AddPresence::Hole { last: false, .. })
+        && !fact.family.as_ref().is_some_and(|p| p.exact)
+    {
+        return None;
+    }
     Some(Site {
         add,
         class_name: fact.class_name.clone(),
@@ -49,16 +69,28 @@ pub(crate) fn site(ctx: &FnCtx<'_>, object: &Expr, property: &str, store: bool) 
     })
 }
 
-/// `(birth id, state id)` operands and the receiver's layout word; the
-/// returned i1 is "the receiver is in one of the two family states" (for a
-/// store) or "the receiver holds the key" (for a read).
+/// `(test, state id)`: the i1 is "the receiver is in one of the two family
+/// states" (for a store) or "the receiver holds the key" (for a read), and
+/// the id is the word a store of the key writes. Under
+/// [`AddPresence::Hole`] the i1 is "the receiver is on the class's layout"
+/// and a store writes no word.
 fn layout_test(
     ctx: &mut FnCtx<'_>,
     site: &Site,
     obj_ptr: &str,
     store: bool,
-) -> Option<(String, String)> {
+) -> Option<(String, Option<String>)> {
     let add = &site.add;
+    if let AddPresence::Hole { class_id, .. } = add.presence {
+        let id = crate::lower_call::direct_method_guard::family_layout_id(ctx, class_id)?;
+        let blk = ctx.block();
+        let word_ptr = blk.gep(I8, obj_ptr, &[(I64, "4")]);
+        let word = blk.load(I32, &word_ptr);
+        let registered = blk.icmp_ne(I32, &id, "0");
+        let same = blk.icmp_eq(I32, &word, &id);
+        let ok = blk.and(crate::types::I1, &registered, &same);
+        return Some((ok, None));
+    }
     let class_name = site.class_name.as_str();
     let keys_global = ctx.class_keys_globals.get(class_name)?.clone();
     let birth = if store {
@@ -70,7 +102,7 @@ fn layout_test(
     } else {
         None
     };
-    let state = state_id(ctx, add);
+    let state = state_id(ctx, add)?;
     let blk = ctx.block();
     let word_ptr = blk.gep(I8, obj_ptr, &[(I64, "4")]);
     let word = blk.load(I32, &word_ptr);
@@ -85,16 +117,32 @@ fn layout_test(
         None => is_state,
     };
     let ok = blk.and(crate::types::I1, &registered, &ok);
-    Some((ok, state))
+    Some((ok, Some(state)))
 }
 
 /// The family state's layout id, loaded once at function entry (written
-/// once at startup, before any user code).
-fn state_id(ctx: &mut FnCtx<'_>, add: &FamilyAdd) -> String {
+/// once at startup, before any user code). `None`: adding the key leaves the
+/// word alone.
+fn state_id(ctx: &mut FnCtx<'_>, add: &FamilyAdd) -> Option<String> {
+    let AddPresence::Word(desc_global) = &add.presence else {
+        return None;
+    };
     let slot = ctx
         .func
-        .entry_init_load_global(&crate::layout_desc::layout_id_global(&add.desc_global), I32);
-    ctx.block().load(I32, &slot)
+        .entry_init_load_global(&crate::layout_desc::layout_id_global(desc_global), I32);
+    Some(ctx.block().load(I32, &slot))
+}
+
+/// Writes the layout word of the state that holds the key, when the family
+/// has one.
+fn store_state(ctx: &mut FnCtx<'_>, obj_ptr: &str, state: Option<&str>) {
+    let Some(state) = state else {
+        return;
+    };
+    let blk = ctx.block();
+    let word_ptr = blk.gep(I8, obj_ptr, &[(I64, "4")]);
+    // GC_STORE_AUDIT(POINTER_FREE): the layout word is a scalar.
+    blk.store(I32, state, &word_ptr);
 }
 
 /// Whether the read `expr` sees the key present by construction.
@@ -155,7 +203,8 @@ pub(crate) fn lower_set(
         let add = &site.add;
         if site.proof.as_ref().is_some_and(|p| p.exact) {
             // The object carries the birth state or this one: the store is
-            // the slot and the state word, nothing to compare.
+            // the slot and the state word (the slot alone when the layout
+            // names the key), nothing to compare.
             let state = state_id(ctx, add);
             let header =
                 crate::target_layout::object_slot_base_bytes(ctx.target_triple, add.form());
@@ -177,17 +226,14 @@ pub(crate) fn lower_set(
                 "family_set",
                 stored,
             );
-            let blk = ctx.block();
-            let word_ptr = blk.gep(I8, &obj_ptr, &[(I64, "4")]);
-            // GC_STORE_AUDIT(POINTER_FREE): the layout word is a scalar.
-            blk.store(I32, &state, &word_ptr);
+            store_state(ctx, &obj_ptr, state.as_deref());
             return Ok(val_double);
         }
         let Some((ok, state)) = layout_test(ctx, site, &obj_ptr, true) else {
             anyhow::bail!("family slot store without a Ptr<Shape> class");
         };
         let fast_idx = ctx.new_block("family_set.slot");
-        let slow_idx = ctx.new_block("family_set.generic");
+        let slow_idx = ctx.new_cold_block("family_set.generic");
         let merge_idx = ctx.new_block("family_set.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);
@@ -214,13 +260,8 @@ pub(crate) fn lower_set(
             "family_set",
             stored,
         );
-        {
-            let blk = ctx.block();
-            let word_ptr = blk.gep(I8, &obj_ptr, &[(I64, "4")]);
-            // GC_STORE_AUDIT(POINTER_FREE): the layout word is a scalar.
-            blk.store(I32, &state, &word_ptr);
-            blk.br(&merge_label);
-        }
+        store_state(ctx, &obj_ptr, state.as_deref());
+        ctx.block().br(&merge_label);
         let fast_end = ctx.block_label(ctx.current_block);
 
         ctx.current_block = slow_idx;
@@ -273,16 +314,27 @@ pub(crate) fn lower_get(
         let slot_ptr = blk.gep(I8, &obj_ptr, &[(I64, &offset)]);
         return Ok(blk.load(DOUBLE, &slot_ptr));
     }
-    let Some((present, _)) = layout_test(ctx, site, &obj_ptr, false) else {
-        anyhow::bail!("family slot read without a Ptr<Shape> class");
+    let hole = matches!(add.presence, AddPresence::Hole { .. });
+    let exact = site.proof.as_ref().is_some_and(|p| p.exact);
+    // An exact object is on the class's layout: only the hole is left to test.
+    let on_layout = if hole && exact {
+        None
+    } else {
+        let Some((ok, _)) = layout_test(ctx, site, &obj_ptr, false) else {
+            anyhow::bail!("family slot read without a Ptr<Shape> class");
+        };
+        Some(ok)
     };
     let fast_idx = ctx.new_block("family_get.slot");
-    let slow_idx = ctx.new_block("family_get.generic");
+    let slow_idx = ctx.new_cold_block("family_get.generic");
     let merge_idx = ctx.new_block("family_get.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
-    ctx.block().cond_br(&present, &fast_label, &slow_label);
+    match on_layout {
+        Some(ok) => ctx.block().cond_br(&ok, &fast_label, &slow_label),
+        None => ctx.block().br(&fast_label),
+    }
 
     ctx.current_block = fast_idx;
     let header = crate::target_layout::object_slot_base_bytes(ctx.target_triple, add.form());
@@ -291,7 +343,13 @@ pub(crate) fn lower_get(
         let blk = ctx.block();
         let slot_ptr = blk.gep(I8, &obj_ptr, &[(I64, &offset)]);
         let v = blk.load(DOUBLE, &slot_ptr);
-        blk.br(&merge_label);
+        if hole {
+            let bits = blk.bitcast_double_to_i64(&v);
+            let absent = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_HOLE_I64);
+            blk.cond_br(&absent, &slow_label, &merge_label);
+        } else {
+            blk.br(&merge_label);
+        }
         v
     };
     let fast_end = ctx.block_label(ctx.current_block);

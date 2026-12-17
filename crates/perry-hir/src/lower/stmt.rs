@@ -524,7 +524,10 @@ fn emit_for_of_pattern_binding_indexed(
             let default_val = lower_expr(ctx, &assign_pat.right)?;
             let with_default = Expr::Conditional {
                 byte_offset: assign_pat.span.lo.0,
-                condition: Box::new(Expr::IsUndefinedOrBareNan(Box::new(Expr::LocalGet(tmp_id)))),
+                condition: Box::new(crate::destructuring::is_strictly_undefined(
+                    Expr::LocalGet(tmp_id),
+                    assign_pat.span.lo.0,
+                )),
                 then_expr: Box::new(default_val),
                 else_expr: Box::new(Expr::LocalGet(tmp_id)),
             };

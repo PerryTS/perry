@@ -587,7 +587,7 @@ pub(crate) fn try_lower_default_i32(
                 (hit, idx, Some(key))
             };
             let load = ctx.new_block("rest.default.load");
-            let cold = ctx.new_block("rest.default.cold");
+            let cold = ctx.new_cold_block("rest.default.cold");
             let merge = ctx.new_block("rest.default.merge");
             let (load_l, cold_l, merge_l) = (
                 ctx.block_label(load),
@@ -711,7 +711,7 @@ fn read_slot(
     want: Want,
 ) -> String {
     let load = ctx.new_block("rest.load");
-    let cold = ctx.new_block("rest.cold");
+    let cold = ctx.new_cold_block("rest.cold");
     let merge = ctx.new_block("rest.merge");
     let (load_l, cold_l, merge_l) = (
         ctx.block_label(load),
@@ -821,7 +821,7 @@ fn store_slot(
     val: &str,
 ) -> String {
     let store = ctx.new_block("rest.store");
-    let cold = ctx.new_block("rest.store_cold");
+    let cold = ctx.new_cold_block("rest.store_cold");
     let merge = ctx.new_block("rest.stored");
     let (store_l, cold_l, merge_l) = (
         ctx.block_label(store),
@@ -938,7 +938,7 @@ fn witness_capacity(ctx: &mut FnCtx<'_>, arr: &str, key: &str) {
 /// Report a false proof (exit 86) unless `ok`.
 pub(crate) fn miss_unless(ctx: &mut FnCtx<'_>, ok: &str, value: &str, what: &str) {
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("rest.verify_miss");
+    let miss = ctx.new_cold_block("rest.verify_miss");
     let next = ctx.new_block("rest.verify_ok");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(ok, &next_l, &miss_l);

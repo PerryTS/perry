@@ -53,7 +53,9 @@
 //!
 //! # What is deliberately NOT done
 //!
-//! Unmarked objects on a promoted block are dead. They are neither swept nor
+//! Unmarked objects on a promoted block are dead (`gc::died_in_this_minor`):
+//! the minor clears the weak references and address-keyed side-table entries
+//! that name them, as it does for its from-space dead. They are neither swept nor
 //! registered — they stay as old-gen garbage until the next full mark-sweep,
 //! which finds them through the ordinary linear old-arena walk. That retention
 //! is the entire footprint cost of the technique, it is bounded by

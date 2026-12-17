@@ -84,7 +84,7 @@ fn own_property_value(target: f64, key: f64, receiver: f64) -> Option<f64> {
     ))
 }
 
-fn inherited_property(target: f64, key: f64, receiver: f64) -> f64 {
+pub(crate) fn inherited_property(target: f64, key: f64, receiver: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let receiver = scope.root_nanbox_f64(receiver);

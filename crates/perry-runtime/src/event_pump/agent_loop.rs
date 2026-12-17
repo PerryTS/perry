@@ -530,7 +530,7 @@ fn route(completion: turnloop::Completion) {
         // the wake, and the timers phase reads the heap. Counted so a
         // `PERRY_LOOP_STATS` line can say the arming was live.
         if matches!(completion.result, turnloop::OpResult::Timer) {
-            note_timer_expiry();
+            note_timer_expiry(completion.handle);
         }
         return;
     }
@@ -653,7 +653,7 @@ pub(crate) fn take_closed_completions<K: Eq + std::hash::Hash>(
     });
     for expiry in expiries {
         if matches!(expiry.result, turnloop::OpResult::Timer) {
-            note_timer_expiry();
+            note_timer_expiry(expiry.handle);
         }
     }
     let net_cell = |c: &turnloop::Completion| {
@@ -1099,8 +1099,10 @@ fn park_turn(deadline: Instant) -> Park {
     })
 }
 
-/// Count one expiry of the armed JS-timer deadline.
-fn note_timer_expiry() {
+/// Count one expiry of the JS-timer deadline `expired`, and retire it if it is
+/// still the armed one: JS that ran since the expiry was staged may have armed
+/// another.
+fn note_timer_expiry(expired: Option<Handle>) {
     AGENT_LOOP.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
             if let Some(agent) = slot.as_mut() {
@@ -1108,7 +1110,7 @@ fn note_timer_expiry() {
                 // A one-shot timer's expiry is terminal: its operation retired,
                 // so the handle can no longer be reset and must be closed
                 // before the next deadline is armed.
-                if let Some((handle, _)) = agent.timer.take() {
+                if let Some((handle, _)) = agent.timer.take_if(|(h, _)| Some(*h) == expired) {
                     let _ = agent.driver.close(handle, TIMER_TOKEN);
                 }
             }
@@ -1231,6 +1233,31 @@ fn staged_for_dispatch() -> bool {
             .try_borrow()
             .is_ok_and(|staged| staged.iter().any(|c| !is_component_io(c)))
     })
+}
+
+/// One nonblocking turn whose completions are staged, not dispatched.
+///
+/// libuv's `uv_tcp_connect` calls `connect(2)` before it returns, so by the
+/// poll phase of the same iteration a loopback handshake has completed and the
+/// connect callback runs there, ahead of the close phase. turnloop issues a
+/// submitted operation at its next turn, and the poll phase's own turn comes
+/// immediately before the OS wait: too late for that iteration. What this turn
+/// collects waits in STAGED for the poll phase, as if its turn had collected it.
+pub(super) fn issue_turn() {
+    if STATE.with(Cell::get) != LoopState::Owner {
+        return;
+    }
+    AGENT_LOOP.with(|slot| {
+        // Re-entry from a pass that holds the loop: that pass turns anyway.
+        let Ok(mut slot) = slot.try_borrow_mut() else {
+            return;
+        };
+        if let Some(agent) = slot.as_mut() {
+            if let Ok(info) = agent.driver.turn(Timeout::Now, &mut agent.completions) {
+                agent.record(&info);
+            }
+        }
+    });
 }
 
 /// One nonblocking turn plus its dispatch, *without* the `alive()` gate.

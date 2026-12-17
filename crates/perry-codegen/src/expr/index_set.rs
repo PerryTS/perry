@@ -406,6 +406,104 @@ fn lower_array_index_set_via_runtime_key(
     )
 }
 
+/// The stores a loop copy proved, in their order: the guard-free
+/// `Ptr<NumArray>` store, the masked-window store and the packed-loop store.
+/// Each is a bare store on proven storage (or takes its fact's side exit), so
+/// they go before the rep-keyed store, whose cold arm is a runtime call: a copy
+/// that kept that call would not be entered at all.
+fn try_lower_loop_proven_array_store(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    value: &Expr,
+) -> Result<Option<String>> {
+    // Repsel Phase 4a.3: guard-free `Ptr<NumArray>` store — the
+    // local proof (raw-f64-or-hole slots forever, length never
+    // shrinks, binding never stale) + a per-site in-bounds proof
+    // + a canonical-raw-f64 RHS lower `a[i] = v` to slot reload →
+    // mask → gep → `store double`, with no guard tier, no bounds
+    // arms, no barrier, no note, no length bump (in-bounds ⇒
+    // length unchanged). Anything unproven falls to the guarded
+    // tiers below, which maintain the same invariants.
+    if let Some(value) =
+        super::ptr_numarray_access::try_lower_num_array_guard_free_set(ctx, object, index, value)?
+    {
+        return Ok(Some(value));
+    }
+    // Masked-window dense store: the dense range guard proved
+    // the whole static index window in bounds and hole-free on a
+    // plain raw-f64 array at loop entry, the matcher admitted
+    // this store's RHS as a provably genuine double, and the
+    // fact's scope allows stores — so the store is a bare
+    // in-window `store double`, no guard, no value check, no
+    // barrier. Mirrors the masked-window read lane in
+    // `index_get.rs`.
+    if let Expr::LocalGet(arr_id) = object {
+        if let Some(fact) =
+            super::masked_window::masked_window_store_fact_for_index(ctx, *arr_id, index)
+        {
+            if super::masked_window::masked_store_rhs_is_genuine_f64(ctx, value) {
+                let arr_box = lower_expr(ctx, object)?;
+                let idx_i32 = super::lower_expr_as_i32(ctx, index)?;
+                let val_double = lower_expr(ctx, value)?;
+                super::masked_window::lower_masked_window_index_set(
+                    ctx,
+                    *arr_id,
+                    &arr_box,
+                    &idx_i32,
+                    &val_double,
+                    &fact,
+                );
+                return Ok(Some(val_double));
+            }
+        }
+    }
+    // The packed-loop store: the copy's entry guard proved the receiver; an
+    // offset or hole-tolerant store takes the fact's side exit.
+    if let Expr::LocalGet(arr_id) = object {
+        if let Some((fact, idx_id, offset)) = packed_f64_loop_fact_for_index(ctx, *arr_id, index) {
+            // Packed-U32 typed-slot stores are not implemented; rather
+            // than abort codegen, let U32 facts fall through to the
+            // generic/bounded array-store path below (correct, just
+            // not the packed fast path).
+            // A dense range copy has no side exit to take: an
+            // iteration must run entirely in one copy, because a
+            // multi-statement body may already have stored. The
+            // matcher admits a store there only with a statically
+            // genuine RHS (`dense_masked_store_rhs_is_admissible`,
+            // this predicate's match-time twin); a store that
+            // reaches here without that proof is matcher/lowering
+            // drift and must not get a side-exiting store.
+            let dense_copy = !fact.allow_holes && fact.window_validated && !fact.affine_indices;
+            let side_exit_forbidden_but_needed =
+                dense_copy && !super::masked_window::masked_store_rhs_is_genuine_f64(ctx, value);
+            debug_assert!(
+                !side_exit_forbidden_but_needed,
+                "dense range store without a genuine-f64 RHS proof"
+            );
+            if !matches!(fact.array_kind, PackedNumericLoopKind::U32)
+                && !side_exit_forbidden_but_needed
+            {
+                if let Some(i32_slot) = ctx.i32_counter_slots.get(&idx_id).cloned() {
+                    let idx_i32 = load_packed_loop_index_i32(ctx, &i32_slot, offset);
+                    return lower_packed_numeric_loop_index_set(
+                        ctx,
+                        *arr_id,
+                        &idx_i32,
+                        value,
+                        &fact.guard_id,
+                        &fact.store_side_exit_label,
+                        fact.array_kind,
+                        fact.allow_holes,
+                    )
+                    .map(Some);
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Write the live array head `new_handle` back to the binding of local `id`:
 /// through its box, else its stack slot, else its module-global root. A
 /// binding with none of these (a closure capture) is left alone and keeps
@@ -1126,6 +1224,11 @@ fn lower_unguarded(
                     )
                 });
             }
+            if is_array_expr(ctx, object) {
+                if let Some(value) = try_lower_loop_proven_array_store(ctx, object, index, value)? {
+                    return Ok(value);
+                }
+            }
             if rep_store.is_some() && !is_string_expr(ctx, index)
                 || is_array_expr(ctx, object)
                     && numeric_index_needs_runtime_key(ctx, object.as_ref(), index.as_ref())
@@ -1145,55 +1248,6 @@ fn lower_unguarded(
             // string key on dynamic receiver → object field set, otherwise
             // bail with a clear error.
             if is_array_expr(ctx, object) {
-                // Repsel Phase 4a.3: guard-free `Ptr<NumArray>` store — the
-                // local proof (raw-f64-or-hole slots forever, length never
-                // shrinks, binding never stale) + a per-site in-bounds proof
-                // + a canonical-raw-f64 RHS lower `a[i] = v` to slot reload →
-                // mask → gep → `store double`, with no guard tier, no bounds
-                // arms, no barrier, no note, no length bump (in-bounds ⇒
-                // length unchanged). Anything unproven falls to the guarded
-                // tiers below, which maintain the same invariants.
-                if let Some(value) = super::ptr_numarray_access::try_lower_num_array_guard_free_set(
-                    ctx,
-                    object.as_ref(),
-                    index,
-                    value,
-                )? {
-                    return Ok(value);
-                }
-                // Masked-window dense store: the dense range guard proved
-                // the whole static index window in bounds and hole-free on a
-                // plain raw-f64 array at loop entry, the matcher admitted
-                // this store's RHS as a provably genuine double, and the
-                // fact's scope allows stores — so the store is a bare
-                // in-window `store double`, no guard, no value check, no
-                // barrier. Mirrors the masked-window read lane in
-                // `index_get.rs`.
-                if let Expr::LocalGet(arr_id) = object.as_ref() {
-                    if let Some(fact) = super::masked_window::masked_window_store_fact_for_index(
-                        ctx,
-                        *arr_id,
-                        index.as_ref(),
-                    ) {
-                        if super::masked_window::masked_store_rhs_is_genuine_f64(
-                            ctx,
-                            value.as_ref(),
-                        ) {
-                            let arr_box = lower_expr(ctx, object.as_ref())?;
-                            let idx_i32 = super::lower_expr_as_i32(ctx, index.as_ref())?;
-                            let val_double = lower_expr(ctx, value.as_ref())?;
-                            super::masked_window::lower_masked_window_index_set(
-                                ctx,
-                                *arr_id,
-                                &arr_box,
-                                &idx_i32,
-                                &val_double,
-                                &fact,
-                            );
-                            return Ok(val_double);
-                        }
-                    }
-                }
                 // Bounded-index fast-fast path: when the surrounding
                 // for-loop has registered `(counter_id, arr_id)` as a
                 // bounded pair (via `lower_for`'s
@@ -1203,52 +1257,6 @@ fn lower_unguarded(
                 // for-loop already proved `i < arr.length` and the
                 // body provably can't change `arr.length`, so the
                 // IndexSet at `arr[i]` is statically inbounds.
-                if let Expr::LocalGet(arr_id) = object.as_ref() {
-                    if let Some((fact, idx_id, offset)) =
-                        packed_f64_loop_fact_for_index(ctx, *arr_id, index.as_ref())
-                    {
-                        // Packed-U32 typed-slot stores are not implemented; rather
-                        // than abort codegen, let U32 facts fall through to the
-                        // generic/bounded array-store path below (correct, just
-                        // not the packed fast path).
-                        // A dense range copy has no side exit to take: an
-                        // iteration must run entirely in one copy, because a
-                        // multi-statement body may already have stored. The
-                        // matcher admits a store there only with a statically
-                        // genuine RHS (`dense_masked_store_rhs_is_admissible`,
-                        // this predicate's match-time twin); a store that
-                        // reaches here without that proof is matcher/lowering
-                        // drift and must not get a side-exiting store.
-                        let dense_copy =
-                            !fact.allow_holes && fact.window_validated && !fact.affine_indices;
-                        let side_exit_forbidden_but_needed = dense_copy
-                            && !super::masked_window::masked_store_rhs_is_genuine_f64(
-                                ctx,
-                                value.as_ref(),
-                            );
-                        debug_assert!(
-                            !side_exit_forbidden_but_needed,
-                            "dense range store without a genuine-f64 RHS proof"
-                        );
-                        if !matches!(fact.array_kind, PackedNumericLoopKind::U32)
-                            && !side_exit_forbidden_but_needed
-                        {
-                            if let Some(i32_slot) = ctx.i32_counter_slots.get(&idx_id).cloned() {
-                                let idx_i32 = load_packed_loop_index_i32(ctx, &i32_slot, offset);
-                                return lower_packed_numeric_loop_index_set(
-                                    ctx,
-                                    *arr_id,
-                                    &idx_i32,
-                                    value.as_ref(),
-                                    &fact.guard_id,
-                                    &fact.store_side_exit_label,
-                                    fact.array_kind,
-                                    fact.allow_holes,
-                                );
-                            }
-                        }
-                    }
-                }
                 if let (Expr::LocalGet(arr_id), Expr::LocalGet(idx_id)) =
                     (object.as_ref(), index.as_ref())
                 {
@@ -1302,7 +1310,8 @@ fn lower_unguarded(
                                     TypedFeedbackContract::numeric_array_set_index(),
                                 );
                                 let fast_idx = ctx.new_block("idxset.bounded_numeric_fast");
-                                let fallback_idx = ctx.new_block("idxset.bounded_numeric_fallback");
+                                let fallback_idx =
+                                    ctx.new_cold_block("idxset.bounded_numeric_fallback");
                                 let merge_idx = ctx.new_block("idxset.bounded_numeric_merge");
                                 let fast_label = ctx.block_label(fast_idx);
                                 let fallback_label = ctx.block_label(fallback_idx);

@@ -55,6 +55,9 @@ pub(super) fn strip_final_binary(
         // Android and Wear OS ship a dlopen'd .so — stripping would drop the
         // no_mangle JNI/FFI symbols PerryActivity resolves at load.
         || is_android_target(target)
+        // A PE image: the host `strip` of macOS or Linux cannot read it, and
+        // lld-link puts debug data in a PDB, not in the image.
+        || target.is_some_and(|t| target_os_of(t) == Some("windows"))
         || std::env::var("PERRY_DEBUG_SYMBOLS").is_ok()
         // #7803 tooling: keep the symbol table WITHOUT asking for DWARF.
         //

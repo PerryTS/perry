@@ -136,7 +136,7 @@ fn witness(ctx: &mut FnCtx<'_>, value: &str) {
     let nz = ctx.block().icmp_eq(I64, &bits, "-9223372036854775808");
     let ok = ctx.block().or(I1, &exact, &nz);
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("int32.operand.verify_miss");
+    let miss = ctx.new_cold_block("int32.operand.verify_miss");
     let next = ctx.new_block("int32.operand.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&ok, &next_l, &miss_l);

@@ -156,6 +156,14 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         false,
         // And no affine reads: this tier's facts publish affine_indices:false.
         false,
+        // Its fact holds no holes and no validated window, so `a[outer]`
+        // takes the bounds-tested foreign-counter load.
+        true,
+    );
+    clone_body::assert_tested_as_judged(
+        &acc_scope.accumulators,
+        matched.counter_id,
+        &matched.numbers,
     );
     acc_scope.hoist_receivers(ctx, &[matched.array_id]);
     ctx.receiver_descriptors
@@ -203,15 +211,19 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         };
     let saved_stride = ctx.poll_stride_counter_slot.take();
     ctx.poll_stride_counter_slot = ctx.i32_counter_slots.get(&matched.counter_id).cloned();
-    lower_for_after_init_with_i32_bound(
-        ctx,
-        init,
-        condition,
-        update,
-        body,
-        &format!("for.{loop_label}_fast"),
-        Some((matched.counter_id, hoisted_len_i32)),
-    )?;
+    let copy = clone_body::begin_copy(ctx);
+    clone_body::lower_checked_copy(ctx, |ctx| {
+        lower_for_after_init_with_i32_bound(
+            ctx,
+            init,
+            condition,
+            update,
+            body,
+            &format!("for.{loop_label}_fast"),
+            Some((matched.counter_id, hoisted_len_i32)),
+        )
+    })?;
+    clone_body::enter_only_if_leaf(ctx, copy, "numeric", matched.counter_id, &slow_pre_label);
     ctx.poll_stride_counter_slot = saved_stride;
     // The bounded private record counter uses the same canonical i32 view
     // as a counted loop. Close reads that view while inside the native copy;

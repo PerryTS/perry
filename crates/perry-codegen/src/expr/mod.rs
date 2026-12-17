@@ -65,7 +65,7 @@ pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> Str
     let bits = ctx.block().bitcast_double_to_i64(&cached);
     let empty = ctx.block().icmp_eq(I64, &bits, "0");
     let from_l = ctx.block_label(ctx.current_block);
-    let miss_idx = ctx.new_block("classval.miss");
+    let miss_idx = ctx.new_cold_block("classval.miss");
     let join_idx = ctx.new_block("classval.join");
     let miss_l = ctx.block_label(miss_idx);
     let join_l = ctx.block_label(join_idx);
@@ -1443,6 +1443,10 @@ pub(crate) struct FnCtx<'a> {
     /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
     /// call blocks are cut afterwards.
     pub nopoll_clone_depth: u32,
+    /// Depth of loop copies being lowered whose emitted blocks
+    /// `clone_body::enter_only_if_leaf` checks afterwards: a copy that keeps
+    /// a collecting call is never entered.
+    pub leaf_checked_copy_depth: u32,
     /// Typed receivers a nopoll fast copy loaded once at its entry
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.
@@ -1662,6 +1666,9 @@ pub(crate) struct FnCtx<'a> {
     /// an I32 `return` hands back the raw i32, and check
     /// mode witnesses every returned value against it (§5).
     pub sig_return: Option<crate::codegen::FactsRep>,
+    /// Check mode: the typed entry's I32 result is tolerated
+    /// (`FactsSignature::ret_zero_tol`): its witness admits `-0`.
+    pub sig_return_zero_tol: bool,
     /// VR-3b: the value record this typed entry returns as its
     /// lanes (`codegen::record_sig::lower_return`).
     pub sig_record_return: Option<crate::codegen::FactsRecRep>,
@@ -2845,7 +2852,7 @@ pub(crate) fn emit_versioned_loop_callback_deopt(ctx: &mut FnCtx<'_>) {
     let resume_ptr = ctx.block().gep(I64, &context, &[(I64, "2")]);
     let resume = ctx.block().load(I64, &resume_ptr);
     let unmarked = ctx.block().icmp_eq(I64, &resume, "-1");
-    let mark_idx = ctx.new_block("versioned_callback.deopt.mark");
+    let mark_idx = ctx.new_cold_block("versioned_callback.deopt.mark");
     let continue_idx = ctx.new_block("versioned_callback.deopt.continue");
     let mark_label = ctx.block_label(mark_idx);
     let continue_label = ctx.block_label(continue_idx);
@@ -3397,6 +3404,15 @@ impl<'a> FnCtx<'a> {
         self.func.num_blocks() - 1
     }
 
+    /// [`Self::new_block`] for a slow arm this emitter creates itself: a guard
+    /// miss, a generic fallback, a cold or deopt path. A conditional branch
+    /// into it from a non-cold block carries `!prof` weights marking it
+    /// unlikely ([`crate::inst::COLD_ARM_WEIGHTS`]).
+    pub fn new_cold_block(&mut self, name: &str) -> usize {
+        let _ = self.func.create_cold_block(name);
+        self.func.num_blocks() - 1
+    }
+
     /// Label of a block by index — needed when emitting a branch.
     pub fn block_label(&self, idx: usize) -> String {
         self.func
@@ -3492,6 +3508,8 @@ pub(crate) mod suffix_cursor;
 
 #[cfg(test)]
 mod bigint_bitwise_tests;
+#[cfg(test)]
+mod bitwise_i32_merge_tests;
 pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
@@ -4198,6 +4216,7 @@ fn finish_numeric_binary(
         }
     };
 
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left_expr, right, &left_value, &right_value);
     let value = match op {
         BinaryOp::Add => ctx.block().fadd(&left_value, &right_value),
         BinaryOp::Sub => ctx.block().fsub(&left_value, &right_value),

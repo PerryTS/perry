@@ -61,7 +61,7 @@ pub(super) fn emit_record_length(
     let check = ctx.new_block("plen.check_gc");
     let fast = ctx.new_block("plen.fast");
     let typed = ctx.new_block("plen.typed");
-    let slow = ctx.new_block("plen.slow");
+    let slow = ctx.new_cold_block("plen.slow");
     let merge = ctx.new_block("plen.merge");
     let cl = ctx.block_label(check);
     let fl = ctx.block_label(fast);

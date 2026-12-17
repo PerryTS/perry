@@ -28,6 +28,7 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     crate::verify_facts::dead_site(ctx, expr);
     crate::verify_facts::zero_sign::witness(ctx, expr);
+    let _absorb = crate::verify_facts::zero_sign::enter(ctx, expr);
     // What the expression does to the receiver run in flight.
     let run = crate::expr::layout_read::run_transparency(expr);
     crate::expr::layout_read::run_enter(ctx, &run);
@@ -288,7 +289,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ThisProvenClass(_)
         | Expr::Logical { .. }
         | Expr::ArrayFilter { .. }
-        | Expr::FetchWithOptions { .. }
         | Expr::ArraySome { .. }
         | Expr::ArrayEvery { .. }
         | Expr::ArrayJoin { .. }
@@ -297,7 +297,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ForInKeys(..)
         | Expr::IsFinite(..)
         | Expr::NumberIsFinite(..)
-        | Expr::IsUndefinedOrBareNan(..)
         | Expr::MathMin(..)
         | Expr::MathMinSpread(..)
         | Expr::MathMax(..)
@@ -921,7 +920,7 @@ pub(crate) fn math_operand_is_proven_number(ctx: &FnCtx<'_>, expr: &Expr) -> boo
 pub(crate) fn emit_math_to_number(ctx: &mut FnCtx<'_>, raw: &str) -> String {
     let plain = crate::codegen::emit_plain_number_test(ctx.block(), raw);
     let entry_label = ctx.block().label.clone();
-    let slow_idx = ctx.new_block("math.tonum.slow");
+    let slow_idx = ctx.new_cold_block("math.tonum.slow");
     let merge_idx = ctx.new_block("math.tonum.merge");
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);

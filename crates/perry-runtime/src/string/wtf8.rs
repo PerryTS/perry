@@ -42,10 +42,6 @@ pub(crate) struct Wtf8Str<'a> {
 
 impl<'a> Wtf8Str<'a> {
     /// Borrow a Rust `&str`. Valid UTF-8 by construction, so never WTF-8.
-    ///
-    /// Only the NFC re-borrow in `locale_compare_canonical` needs this in a
-    /// product build, and that is behind `string-normalize`; without the
-    /// feature it would be dead code, which `-D warnings` rejects.
     #[inline]
     pub(crate) fn from_str(s: &'a str) -> Self {
         Wtf8Str {
@@ -56,9 +52,7 @@ impl<'a> Wtf8Str<'a> {
     }
 
     /// Borrow bytes that are known to be a WTF-8 payload with lone surrogates.
-    /// Used for the intermediate buffers the run-splitting transforms produce
-    /// — which, like [`Wtf8Str::from_str`], only exist under
-    /// `string-normalize` outside of tests.
+    /// Used for the intermediate buffers the run-splitting transforms produce.
     #[inline]
     pub(crate) fn from_wtf8_bytes(bytes: &'a [u8]) -> Self {
         Wtf8Str {
@@ -221,6 +215,58 @@ pub(crate) fn to_lowercase(subject: Wtf8Str<'_>) -> Vec<u8> {
         Some(s) => s.to_lowercase().into_bytes(),
         None => transform_runs(subject.bytes(), &mut |run, out| {
             out.extend_from_slice(run.to_lowercase().as_bytes())
+        }),
+    }
+}
+
+/// Byte offsets of the non-overlapping occurrences of the non-empty `needle`.
+/// A payload holding a lone surrogate is not UTF-8, so it is compared byte by
+/// byte; WTF-8 is self-synchronizing, so both scans find the same occurrences.
+pub(crate) fn match_positions<'a>(
+    haystack: Wtf8Str<'a>,
+    needle: &'a [u8],
+) -> impl Iterator<Item = usize> + 'a {
+    let mut text = haystack
+        .as_str()
+        .zip(str::from_utf8(needle).ok())
+        .map(|(h, n)| h.match_indices(n));
+    let bytes = haystack.bytes();
+    let mut from = 0usize;
+    std::iter::from_fn(move || match &mut text {
+        Some(matches) => matches.next().map(|(i, _)| i),
+        None => {
+            let last = bytes.len().checked_sub(needle.len())?;
+            let i = (from..=last).find(|&i| bytes[i..].starts_with(needle))?;
+            from = i + needle.len();
+            Some(i)
+        }
+    })
+}
+
+/// `bytes` as text, with one U+FFFD per lone surrogate (what Node writes when
+/// it encodes one as UTF-8) or ill-formed sequence.
+pub(crate) fn to_string_lossy(mut bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    while let Some(chunk) = bytes.utf8_chunks().next() {
+        out.push_str(chunk.valid());
+        let rest = &bytes[chunk.valid().len()..];
+        let ill_formed = match rest {
+            [] => break,
+            [0xED, 0xA0..=0xBF, 0x80..=0xBF, ..] => 3,
+            _ => chunk.invalid().len(),
+        };
+        out.push(char::REPLACEMENT_CHARACTER);
+        bytes = &rest[ill_formed..];
+    }
+    out
+}
+
+/// `transform` over a payload's text, preserving lone surrogates verbatim.
+pub(crate) fn map_text(subject: Wtf8Str<'_>, transform: &mut dyn FnMut(&str) -> String) -> Vec<u8> {
+    match subject.as_str() {
+        Some(s) => transform(s).into_bytes(),
+        None => transform_runs(subject.bytes(), &mut |run, out| {
+            out.extend_from_slice(transform(run).as_bytes())
         }),
     }
 }

@@ -681,22 +681,17 @@ class SourcePatterns(Repo):
 
 
 class ArchivePreflight(Repo):
-    def test_wrapper_archives_follow_the_subject_and_the_imports(self):
-        every = ("perry_ext_http", "perry_ext_net", "perry_ext_ws")
-        for cid, text, stems in [
-                ("test_gap_x", 'import * as http from "node:http";\n', every),
-                ("npm/ws/test_gap_x", 'import { WebSocketServer } from "ws";\n', every),
-                ("node-suite/globals/test_x", "const net = require('net');\n", ("perry_ext_net",)),
-                ("node-suite/http/test_regular", "", every)]:
-            path = write(self.root / "tests/parity" / f"{cid}.ts", text)
-            with self.subTest(case_id=cid):
-                with self.assertRaises(parity.HarnessError) as error:
-                    parity.check_toolchain(self.root, "fast", [(cid, path)])
-                for stem in stems:
-                    self.assertIn(stem, str(error.exception))
+    def test_a_missing_archive_is_named(self):
+        (self.root / "rt/libperry_stdlib.a").unlink()
+        path = write(self.root / "tests/parity/test_gap_x.ts", 'import * as http from "node:http";\n')
+        with self.assertRaises(parity.HarnessError) as error:
+            parity.check_toolchain(self.root, "fast", [("test_gap_x", path)])
+        self.assertIn("libperry_stdlib.a", str(error.exception))
+        self.assertIn("-p perry-stdlib-static", str(error.exception))
 
-    def test_regular_archive_requirements_stay_unchanged(self):
+    def test_every_subject_needs_only_the_runtime_and_stdlib_archives(self):
         for cid, relative in [
+                ("node-suite/http/test_regular", "tests/parity/node-suite/http/test_regular.ts"),
                 ("test_regular", "tests/fixtures/programs/test_regular.ts"),
                 ("language/object/test_regular", "tests/parity/language/object/test_regular.ts"),
                 ("node-suite/crypto/test_regular", "tests/parity/node-suite/crypto/test_regular.ts")]:
@@ -863,13 +858,6 @@ class ReviewFixes(Repo):
         with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             self.assertEqual(parity.main(["accept", str(path)], root=self.root), 2)
         self.assertFalse((self.root / "tests/parity/snapshots").exists())
-
-    def test_fast_preflight_needs_ext_archives_for_forced_no_auto_cases(self):
-        name = sorted(parity.FORCE_NO_AUTO)[0]
-        case = self.root / "tests/fixtures/programs" / f"{name}.ts"
-        write(case, 'import http from "node:http";\n')
-        with self.assertRaises(parity.HarnessError):
-            parity.check_toolchain(self.root, "fast", [(name, case)])
 
     def test_submodule_imports_and_nested_node_suite_cases_run_serially(self):
         self.assertTrue(parity.runs_serially(

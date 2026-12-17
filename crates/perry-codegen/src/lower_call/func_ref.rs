@@ -209,7 +209,7 @@ fn try_emit_spec_static_call(
         }
         let guard = guard?;
         let fast_idx = ctx.new_block("spec_checked_call.fast");
-        let fallback_idx = ctx.new_block("spec_checked_call.fallback");
+        let fallback_idx = ctx.new_cold_block("spec_checked_call.fallback");
         let merge_idx = ctx.new_block("spec_checked_call.merge");
         let fast_label = ctx.block_label(fast_idx);
         let fallback_label = ctx.block_label(fallback_idx);
@@ -1159,7 +1159,7 @@ pub fn try_lower_func_ref_call(
             });
         }
         let fast_idx = ctx.new_block("typed_f64_call.fast");
-        let fallback_idx = ctx.new_block("typed_f64_call.fallback");
+        let fallback_idx = ctx.new_cold_block("typed_f64_call.fallback");
         let merge_idx = ctx.new_block("typed_f64_call.merge");
         let fast_label = ctx.block_label(fast_idx);
         let fallback_label = ctx.block_label(fallback_idx);
@@ -1233,7 +1233,7 @@ pub fn try_lower_func_ref_call(
             });
         }
         let fast_idx = ctx.new_block("typed_i32_call.fast");
-        let fallback_idx = ctx.new_block("typed_i32_call.fallback");
+        let fallback_idx = ctx.new_cold_block("typed_i32_call.fallback");
         let merge_idx = ctx.new_block("typed_i32_call.merge");
         let fast_label = ctx.block_label(fast_idx);
         let fallback_label = ctx.block_label(fallback_idx);
@@ -1309,7 +1309,7 @@ pub fn try_lower_func_ref_call(
             });
         }
         let fast_idx = ctx.new_block("typed_string_call.fast");
-        let fallback_idx = ctx.new_block("typed_string_call.fallback");
+        let fallback_idx = ctx.new_cold_block("typed_string_call.fallback");
         let merge_idx = ctx.new_block("typed_string_call.merge");
         let fast_label = ctx.block_label(fast_idx);
         let fallback_label = ctx.block_label(fallback_idx);
@@ -1387,7 +1387,7 @@ pub fn try_lower_func_ref_call(
             });
         }
         let fast_idx = ctx.new_block("typed_i1_call.fast");
-        let fallback_idx = ctx.new_block("typed_i1_call.fallback");
+        let fallback_idx = ctx.new_cold_block("typed_i1_call.fallback");
         let merge_idx = ctx.new_block("typed_i1_call.merge");
         let fast_label = ctx.block_label(fast_idx);
         let fallback_label = ctx.block_label(fallback_idx);

@@ -174,7 +174,7 @@ pub(crate) fn witness_exact(ctx: &mut crate::expr::FnCtx<'_>, value: &str, id: u
         exact = blk.and(I1, &exact, &inside);
     }
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("int32.input.verify_miss");
+    let miss = ctx.new_cold_block("int32.input.verify_miss");
     let next = ctx.new_block("int32.input.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);

@@ -59,16 +59,28 @@ fn metadata_tuple<'ctx, 's>(
         if let Some(rest) = s.strip_prefix('}') {
             return Ok((ctx.metadata_node(&elems), rest));
         }
-        let (elem, rest) = if let Some(body) = s.strip_prefix("!\"") {
-            let end = body
-                .find('"')
-                .ok_or_else(|| anyhow!("unterminated metadata string"))?;
-            let text = unescape_llvm_bytes(&body[..end])?;
-            (ctx.metadata_string(&text), &body[end + 1..])
-        } else {
-            metadata_tuple(ctx, s)?
-        };
-        elems.push(elem.into());
+        let (elem, rest): (BasicMetadataValueEnum<'ctx>, &str) =
+            if let Some(body) = s.strip_prefix("!\"") {
+                let end = body
+                    .find('"')
+                    .ok_or_else(|| anyhow!("unterminated metadata string"))?;
+                let text = unescape_llvm_bytes(&body[..end])?;
+                (ctx.metadata_string(&text).into(), &body[end + 1..])
+            } else if let Some(body) = s.strip_prefix("i32 ") {
+                // An `i32` constant operand (`!prof` branch weights).
+                let body = body.trim_start();
+                let end = body
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(body.len());
+                let value: u64 = body[..end]
+                    .parse()
+                    .map_err(|_| anyhow!("bad i32 metadata operand `{s}`"))?;
+                (ctx.i32_type().const_int(value, false).into(), &body[end..])
+            } else {
+                let (node, rest) = metadata_tuple(ctx, s)?;
+                (node.into(), rest)
+            };
+        elems.push(elem);
         s = rest.trim_start();
         if let Some(rest) = s.strip_prefix(',') {
             s = rest;

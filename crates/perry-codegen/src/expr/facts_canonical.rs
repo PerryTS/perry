@@ -117,7 +117,7 @@ pub(crate) fn witness(ctx: &mut FnCtx<'_>, value: &str, fact: Num, what: &str) -
         plain
     };
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("canonical_number.verify_miss");
+    let miss = ctx.new_cold_block("canonical_number.verify_miss");
     let next = ctx.new_block("canonical_number.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&ok, &next_l, &miss_l);

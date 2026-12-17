@@ -21,6 +21,9 @@
 //!   one `.eh_frame_hdr` search in the object `_dl_find_object` names. Only
 //!   `rsp`, `rbp` and the return address are tracked; nothing outlives the
 //!   walk. A row the decoder cannot follow fails the walk closed.
+//! * **Hole.** A frame in this image without an unwind row ends neither walk:
+//!   leaf functions have no FDE, so a wrong one among them would hide every
+//!   frame outward of it. The fallback aborts there ([`RootFrames::lost_frames`]).
 //! * **End.** After `main`'s frame, or at the worker base trap
 //!   `perry_trap_call_base`: everything outward of either is the C runtime or
 //!   std's thread start. Both ranges are resolved once with the index; a frame
@@ -33,7 +36,9 @@
 //! real slots of validated frames, and visiting a slot twice is idempotent.
 
 use super::*;
-use crate::eh_walker::{gc_cfi_object, gc_cfi_step, GcCfiObject, GcCfiScratch, GcCfiStep};
+use crate::eh_walker::{
+    gc_cfi_hole, gc_cfi_object, gc_cfi_step, GcCfiObject, GcCfiScratch, GcCfiStep,
+};
 
 const DWARF_REG_RBP: u16 = 6;
 
@@ -73,10 +78,21 @@ impl RootFrames {
         }
     }
 
+    /// Whether the frame with return address `pc` is a root frame. The call
+    /// is what lies inside the function: a final call that never returns has
+    /// its return address at the end, on whatever the linker put there.
     #[inline(always)]
-    fn contains(&self, pc: usize) -> bool {
+    pub(super) fn contains(&self, pc: usize) -> bool {
+        let site = pc.wrapping_sub(1);
         let [(a, b), (c, d)] = self.ranges;
-        pc.wrapping_sub(a) < b.wrapping_sub(a) || pc.wrapping_sub(c) < d.wrapping_sub(c)
+        site.wrapping_sub(a) < b.wrapping_sub(a) || site.wrapping_sub(c) < d.wrapping_sub(c)
+    }
+
+    /// Whether a walk whose outermost frame returns to `pc` lost the frames
+    /// beyond it. It did unless it `passed_root`, left this image, or ended at
+    /// a frame the tables mark outermost.
+    pub(super) fn lost_frames(&self, passed_root: bool, pc: usize) -> bool {
+        !passed_root && gc_cfi_hole(pc as u64, &self.runtime)
     }
 }
 
@@ -196,7 +212,8 @@ pub(super) fn visit(
                 unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
             stats.record_steps = stats.record_steps.saturating_add(1);
             if caller_pc == 0 {
-                break;
+                // No compiled function starts a thread.
+                return None;
             }
             pc = caller_pc;
             sp = fp + 16;

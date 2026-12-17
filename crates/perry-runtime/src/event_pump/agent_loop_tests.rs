@@ -1251,3 +1251,28 @@ fn the_close_phase_turn_retires_a_timer_expiry() {
     .join()
     .unwrap();
 }
+
+/// An expiry staged by [`issue_turn`] outlives the JS that runs after it, which
+/// may arm another deadline: dispatching it must leave that deadline armed.
+#[test]
+fn a_staged_expiry_leaves_a_replacement_timer_armed() {
+    let _g = serial();
+    std::thread::spawn(|| {
+        install_unrouted();
+        let at = Instant::now() + Duration::from_millis(1);
+        arm_timer(Some(at));
+        while Instant::now() <= at {
+            std::thread::yield_now();
+        }
+        issue_turn();
+        assert!(staged_for_dispatch(), "the expiry was never staged");
+        let replacement = Instant::now() + Duration::from_secs(60);
+        arm_timer(Some(replacement));
+        dispatch_staged();
+        assert_eq!(stats().timer_expiries, 1);
+        assert_eq!(loop_deadline(), Some(replacement));
+        shutdown_current_thread();
+    })
+    .join()
+    .unwrap();
+}

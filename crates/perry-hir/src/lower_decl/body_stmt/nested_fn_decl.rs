@@ -307,16 +307,11 @@ pub(super) fn lower_nested_fn_decl(
     // `module.functions`. Preserve the declared name for function.name;
     // codegen cannot infer it from a Let inside another closure's body.
     //
-    // The CommonJS wrapper's `__perry_cjs_factory` is the module's top level.
-    // Node renders that frame as `Object.<anonymous> (<absolute file path>)`
-    // and stack-parsing libraries read the file name out of it (fastify-plugin
-    // names an anonymous plugin from the caller frame's path), so label it
-    // that way instead of with a synthetic name nothing can parse.
+    // The CommonJS wrapper's `__perry_cjs_factory` is the module's top level:
+    // label it as Node names that frame (`commonjs_frame_label`) instead of
+    // with a synthetic name nothing can parse.
     let display_name = if func_name == "__perry_cjs_factory" {
-        format!(
-            "Object.<anonymous> ({})",
-            ctx.baked_source_path().replace('\\', "/")
-        )
+        crate::source_remap::commonjs_frame_label(&ctx.baked_source_path())
     } else {
         func_name.clone()
     };

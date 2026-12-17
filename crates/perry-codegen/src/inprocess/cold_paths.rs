@@ -30,10 +30,9 @@ use llvm_sys::prelude::*;
 use llvm_sys::LLVMAttributeFunctionIndex;
 use std::collections::HashSet;
 
-/// LLVM's own `llvm.expect` weights (`-likely-branch-weight`,
-/// `-unlikely-branch-weight`).
-const LIKELY: u64 = 2000;
-const UNLIKELY: u64 = 1;
+/// The emitter's one cold-arm ratio ([`crate::inst::COLD_ARM_WEIGHTS`]).
+const LIKELY: u64 = crate::inst::COLD_ARM_WEIGHTS.0 as u64;
+const UNLIKELY: u64 = crate::inst::COLD_ARM_WEIGHTS.1 as u64;
 
 pub(super) fn apply(module: &Module<'_>) -> (usize, usize) {
     if !crate::module::cold_paths_enabled() {

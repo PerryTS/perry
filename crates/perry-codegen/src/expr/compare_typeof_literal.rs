@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// perry-runtime `string/mod.rs` `KEY_OBJECT_KIND_MASK`: non-zero for an
+/// asymmetric `KeyObject`, which is stored as a heap string.
+const STRING_FLAG_KEY_OBJECT_KIND: &str = "96";
+
 /// `typeof v === "number"` (or `!==`) with the definitely-a-Number cases
 /// decided inline and everything else deferred to the shared classifier.
 ///
@@ -19,7 +23,7 @@ use super::*;
 /// check.
 fn lower_typeof_number_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) -> String {
     let fast_idx = ctx.new_block("typeof.num.fast");
-    let slow_idx = ctx.new_block("typeof.num.slow");
+    let slow_idx = ctx.new_cold_block("typeof.num.slow");
     let merge_idx = ctx.new_block("typeof.num.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
@@ -71,13 +75,53 @@ fn lower_typeof_number_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) ->
         .phi(I1, &[(fast_bit, &fast_end), (&slow_bit, &slow_end)])
 }
 
+/// `typeof v === "string"` (or `!==`): either string tag, except a heap string
+/// branded as an asymmetric `KeyObject`, whose `typeof` is `"object"`.
+fn lower_typeof_string_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) -> String {
+    let heap_idx = ctx.new_block("typeof.str.heap");
+    let merge_idx = ctx.new_block("typeof.str.merge");
+    let heap_label = ctx.block_label(heap_idx);
+    let merge_label = ctx.block_label(merge_idx);
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(value);
+    let top16 = blk.lshr(I64, &bits, "48");
+    let short = blk.icmp_eq(I64, &top16, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
+    let heap = blk.icmp_eq(I64, &top16, crate::nanbox::STRING_TAG_TOP16_I64);
+    let string = blk.or(I1, &heap, &short);
+    let addr = blk.and(I64, &bits, POINTER_MASK_I64);
+    // A `STRING_TAG` value with a null or tiny payload has no header to read.
+    let has_header = blk.icmp_ugt(I64, &addr, "4095");
+    let readable = blk.and(I1, &heap, &has_header);
+    let entry_end = blk.label.clone();
+    blk.cond_br(&readable, &heap_label, &merge_label);
+
+    ctx.current_block = heap_idx;
+    let blk = ctx.block();
+    let header = blk.inttoptr(I64, &addr);
+    let flags_ptr = blk.gep_inbounds(I8, &header, &[(I64, STRING_HEADER_FLAGS_OFFSET)]);
+    let flags = blk.load(I32, &flags_ptr);
+    let kind = blk.and(I32, &flags, STRING_FLAG_KEY_OBJECT_KIND);
+    let plain = blk.icmp_eq(I32, &kind, "0");
+    let heap_end = blk.label.clone();
+    blk.br(&merge_label);
+
+    ctx.current_block = merge_idx;
+    let blk = ctx.block();
+    let is_string = blk.phi(I1, &[(&string, &entry_end), (&plain, &heap_end)]);
+    if negate {
+        blk.xor(I1, &is_string, "true")
+    } else {
+        is_string
+    }
+}
+
 /// `typeof value === <literal>` as an `i1`.
 ///
 /// The classifier (`classify_value_typeof` in `perry-runtime/src/builtins/
-/// arithmetic.rs`) decides `undefined` (including the hole sentinel), the two
-/// booleans and both string tags with exact bit tests before any registry or
-/// heap lookup, so `"undefined"`, `"boolean"` and `"string"` never need the
-/// call, and `"number"` keeps its inline definitely-a-Number arm. `"object"` and
+/// arithmetic.rs`) decides `undefined` (including the hole sentinel) and the
+/// two booleans with exact bit tests, and a string with its tag plus one flags
+/// load, so `"undefined"`, `"boolean"` and `"string"` never need the call, and
+/// `"number"` keeps its inline definitely-a-Number arm. `"object"` and
 /// `"function"` read heap callability inline; `"symbol"` and `"bigint"` use the
 /// shared classifier.
 pub(super) fn lower_typeof_literal_inline(
@@ -96,7 +140,6 @@ pub(super) fn lower_typeof_literal_inline(
                 Some(blk.or(I1, &undefined, &hole))
             }
             2 => Some(crate::codegen::emit_typed_i1_guard(blk, value)),
-            4 => Some(crate::codegen::emit_typed_string_guard(blk, value)),
             _ => None,
         }
     };
@@ -106,6 +149,9 @@ pub(super) fn lower_typeof_literal_inline(
         } else {
             bit
         };
+    }
+    if expected_tag == 4 {
+        return lower_typeof_string_inline(ctx, value, negate);
     }
     if expected_tag == 1 || expected_tag == 5 {
         return lower_typeof_object_inline(ctx, value, expected_tag, negate);

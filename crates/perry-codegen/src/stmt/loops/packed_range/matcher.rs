@@ -63,6 +63,12 @@ pub(super) struct PackedF64RangeLoop {
     /// original body, so a failed guard executes the specified evaluation
     /// order.
     pub(super) fast_body: Option<Vec<Stmt>>,
+    /// The locals the body was judged with as Numbers
+    /// ([`clone_body::CloneScope::numbers`]): what the preheader must test.
+    pub(super) numbers: std::collections::BTreeSet<u32>,
+    /// The body needs none of those tests: a copy that tests only its arrays
+    /// (the typed-array tiers) may run it too.
+    pub(super) proven_without_number_tests: bool,
 }
 
 /// #6011: range-preguarded packed-f64 versioned loop.
@@ -110,6 +116,52 @@ fn range_loop_trace(what: &str) {
     if *ON.get_or_init(|| std::env::var("PERRY_PACKED_LOOP_TRACE").as_deref() == Ok("1")) {
         eprintln!("[range-loop] admitted: {what}");
     }
+}
+
+/// The walks are structural: they name the tested windows and order the side
+/// effects. That the rest of the body keeps what the entry guard
+/// proved is [`clone_body`]'s question, asked for the exact copy the lowering
+/// emits (same accumulators, same element bindings).
+///
+/// Returns the locals judged as Numbers.
+fn clone_body_is_proven(
+    ctx: &FnCtx<'_>,
+    body: &[Stmt],
+    counter_id: u32,
+    accesses: &std::collections::BTreeMap<u32, PackedF64RangeArrayAccess>,
+) -> Option<std::collections::BTreeSet<u32>> {
+    let arrays: std::collections::BTreeSet<u32> = accesses.keys().copied().collect();
+    let numbers = clone_body::clone_numbers(
+        ctx,
+        body,
+        &arrays,
+        counter_id,
+        true,
+        accesses.values().any(|a| a.stat.is_some()),
+        accesses.values().any(|a| a.affine),
+        false,
+    );
+    let proven = range_body_is_proven_with(ctx, body, counter_id, &arrays, &numbers);
+    if !proven && !accesses.is_empty() {
+        clone_body::trace_unproven(ctx, "range", counter_id);
+    }
+    proven.then_some(numbers)
+}
+
+fn range_body_is_proven_with(
+    ctx: &FnCtx<'_>,
+    body: &[Stmt],
+    counter_id: u32,
+    arrays: &std::collections::BTreeSet<u32>,
+    numbers: &std::collections::BTreeSet<u32>,
+) -> bool {
+    let scope = clone_body::CloneScope {
+        arrays,
+        counter: Some(counter_id),
+        length_of: &[],
+        numbers,
+    };
+    clone_body::statements_are_proven(ctx, body, &scope)
 }
 
 pub(super) fn match_packed_f64_range_loop(
@@ -235,7 +287,8 @@ pub(super) fn match_packed_f64_range_loop(
         bound_local,
         &mut accesses,
         Some(&affine_leaf_ok),
-    ) {
+    ) && clone_body_is_proven(ctx, body, counter_id, &accesses).is_some()
+    {
         false
     } else if let Some(folded) = packed_f64_range_loop_compound_alias_fold(body).filter(|folded| {
         // #10743: `a[i] += 1` is three statements only because of its
@@ -248,7 +301,7 @@ pub(super) fn match_packed_f64_range_loop(
             bound_local,
             &mut accesses,
             Some(&affine_leaf_ok),
-        )
+        ) && clone_body_is_proven(ctx, folded, counter_id, &accesses).is_some()
     }) {
         range_loop_trace("compound_assign_alias_fold");
         fast_body = Some(folded);
@@ -317,6 +370,7 @@ pub(super) fn match_packed_f64_range_loop(
                 true,
                 masked_reads_validated,
                 affine_reads,
+                false,
             );
             if !pending_accumulators.iter().all(|id| admitted.contains(id)) {
                 return range_loop_reject("accumulator_not_provable");
@@ -465,7 +519,22 @@ pub(super) fn match_packed_f64_range_loop(
             return range_loop_reject("array_static_type_excluded");
         }
     }
+    // The copy's whole question, for the body it is lowered from and the arrays
+    // its guard tests.
+    let copied = fast_body.as_deref().unwrap_or(body);
+    let Some(numbers) = clone_body_is_proven(ctx, copied, counter_id, &accesses) else {
+        return range_loop_reject("operand_not_proven");
+    };
+    let proven_without_number_tests = range_body_is_proven_with(
+        ctx,
+        copied,
+        counter_id,
+        &accesses.keys().copied().collect(),
+        &std::collections::BTreeSet::from([counter_id]),
+    );
     Some(PackedF64RangeLoop {
+        numbers,
+        proven_without_number_tests,
         counter_id,
         start,
         bound,

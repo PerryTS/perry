@@ -138,7 +138,7 @@ fn emit(
     claimed: bool,
     what: &str,
 ) {
-    let miss = ctx.new_block("arr_rep.verify_miss");
+    let miss = ctx.new_cold_block("arr_rep.verify_miss");
     let next = ctx.new_block("arr_rep.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -239,7 +239,7 @@ pub(in crate::expr) fn witness_read(
         crate::verify_facts::Fact::ArrayRep,
         || serde_json::json!({ "receiver": read.receiver.label(), "floor": r.floor, "read": true }),
     );
-    let miss = ctx.new_block("arep.verify_miss");
+    let miss = ctx.new_cold_block("arep.verify_miss");
     let next = ctx.new_block("arep.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -392,7 +392,7 @@ fn elem_test(
             let not_negative_zero = ctx.block().icmp_ne(I64, raw, "-9223372036854775808");
             let mut ok = ctx.block().and(I1, &exact, &not_negative_zero);
             // −0 tolerance (wpfacts PR D): a tolerated element may be `-0`.
-            if ctx.wpfacts.zero_sign_tolerated {
+            if ctx.wpfacts.zero_tolerant_elems {
                 ok = ctx.block().or(I1, &ok, &exact);
             }
             ctx.block().cond_br(&ok, next_l, miss_l);
@@ -436,7 +436,7 @@ pub(in crate::expr) fn witness_in_bounds_store(
     );
     let recv = crate::expr::lower_expr(ctx, target)?;
     let key = crate::expr::lower_expr(ctx, key)?;
-    let miss = ctx.new_block("inbounds.verify_miss");
+    let miss = ctx.new_cold_block("inbounds.verify_miss");
     let next = ctx.new_block("inbounds.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);

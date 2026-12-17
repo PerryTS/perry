@@ -59,8 +59,8 @@ fn js_fs_opendir_value_inner(
         let mut entries = Vec::new();
         let mut items: Vec<(String, std::fs::FileType)> = Vec::new();
         for entry in read_dir.flatten() {
-            if let (Some(name), Ok(ft)) = (entry.file_name().to_str(), entry.file_type()) {
-                items.push((name.to_string(), ft));
+            if let Ok(ft) = entry.file_type() {
+                items.push((entry.file_name().to_string_lossy().into_owned(), ft));
             }
         }
         crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));

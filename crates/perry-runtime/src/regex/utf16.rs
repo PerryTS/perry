@@ -29,7 +29,7 @@ pub(super) fn utf16_index_to_byte(s: &str, utf16_index: usize) -> usize {
 }
 
 /// Byte offset -> UTF-16 code-unit index.
-#[cfg(any(test, not(feature = "regex-engine")))]
+#[cfg(all(test, feature = "regex-engine"))]
 pub(super) fn byte_index_to_utf16_index(s: &str, byte_index: usize) -> usize {
     s[..byte_index.min(s.len())]
         .chars()
