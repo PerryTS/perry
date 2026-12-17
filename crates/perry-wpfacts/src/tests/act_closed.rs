@@ -5,6 +5,8 @@
 //! the solve claims no fact (it solved without what the missed body does).
 //!
 //! R-ACT-CLOSE-ITER: activate missed bodies in the same solve.
+//! A solve stopped at an explicit limit names it: the driver then compiles
+//! without facts.
 
 use super::*;
 
@@ -288,7 +290,7 @@ fn call_missed(max_work: Option<u64>) -> ProgramFacts {
 
 /// A facts solve that misses closes the set in place (R-ACT-CLOSE-ITER):
 /// nothing is missed, the facts are kept. Under an explicit limit it stops
-/// and names it (the compile fails; owner 2026-12-12: no D2 fallback).
+/// and names it (the driver then compiles without facts).
 #[test]
 fn precise_miss_closes_in_place_or_fails_at_a_limit() {
     let pf = call_missed(None);
@@ -392,4 +394,36 @@ run({f:true});
     assert_ne!(at(&pf, "extra"), Verdict::Dead);
     let live = precise(&SRC.replace("\"grouped\"", "\"ordered\""));
     assert_ne!(at(&live, "orderedOnly"), Verdict::Dead);
+}
+
+#[test]
+fn work_budget_covers_activation_and_the_solve() {
+    let full = call_missed(None);
+    assert_eq!(full.activation_rounds, 1);
+    assert!(full.stats.phase_work > full.stats.work);
+    let exact = call_missed(Some(full.stats.phase_work));
+    assert!(!exact.stats.aborted);
+    let last = call_missed(Some(full.stats.phase_work - 1));
+    assert_eq!(last.activation_rounds, full.activation_rounds);
+    assert!(last.stats.aborted && last.sites.is_empty());
+    assert!(last.bound_error.is_some());
+
+    // The amount charged to the next round must match the activation
+    // pass's own bound, including generation.
+    let parsed = perry_parser::parse_typescript(PARAM, "t.ts").unwrap();
+    let hir = perry_hir::lower_module(&parsed, "t", "t.ts").unwrap();
+    let list = [("t.ts".to_owned(), &hir)];
+    let work = crate::activation(&list, &FactsConfig::default()).work();
+    for (limit, stopped) in [(work, false), (work - 1, true)] {
+        let cfg = FactsConfig {
+            max_work: Some(limit),
+            ..Default::default()
+        };
+        let pass = crate::activation(&list, &cfg);
+        assert_eq!(pass.bound_error().is_some(), stopped);
+        if !stopped {
+            let pf = crate::compute_with(&list, &cfg, Some(pass));
+            assert!(pf.stats.aborted && pf.stats.phase_work > limit);
+        }
+    }
 }

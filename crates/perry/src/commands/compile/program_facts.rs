@@ -13,10 +13,17 @@
 //!   runtime (feature `contract-checks`) checks every dynamic operation
 //!   against them;
 //! - `PERRY_FACTS_REPORT=1` prints the pass statistics and wall time;
-//! - `PERRY_FACTS_MAX_WORK` (default none): an explicit deterministic work
-//!   limit on the solve (token propagations). The analysis has no cheaper
-//!   mode (owner 2026-12-12): it runs to its fixpoint, and past a set limit
-//!   the compile fails with an error naming the limit. 0 = none;
+//! - `PERRY_FACTS_MAX_WORK` (default [`DEFAULT_WORK_BUDGET`], 0 = none;
+//!   `--facts-budget <n|unlimited>` sets it): the facts phase's work budget,
+//!   counted in generation and solve work (token propagations and the solver's other
+//!   steps) over the whole phase (the activation pass, every round, a
+//!   restart), never in seconds: the same source gives the same binary on
+//!   every machine. Production mode (owner 2026-12-17): the solve starts
+//!   optimistic and grows to its fixpoint, so a stopped solve proves
+//!   nothing; past the budget the program is compiled with no facts (correct,
+//!   slower), the build finishes (exit 0) and one warning says so
+//!   ([`budget_warning`]). There is no cheaper mode to switch to (owner
+//!   2026-12-12).
 //! - `PERRY_FACTS_MAX_PTS` (default none): the same limit on points-to
 //!   entries (and nodes = entries / 8);
 //! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
@@ -200,29 +207,98 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
     out
 }
 
-/// The solve's explicit limits (work, points-to entries), default none
-/// (owner 2026-12-12: the precise analysis runs to its fixpoint, or the
-/// compile fails at a limit set here; there is no fallback to switch to).
+/// The facts phase's default work budget (owner 2026-12-17: about three
+/// minutes of analysis on a build machine). Work units, not seconds, so the
+/// same source gives the same binary on every machine.
+pub(crate) const DEFAULT_WORK_BUDGET: u64 = 1_000_000_000;
+
+/// The facts phase's work budget: `PERRY_FACTS_MAX_WORK` (0 = none), else
+/// [`DEFAULT_WORK_BUDGET`].
+pub(crate) fn work_budget() -> u64 {
+    env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_WORK_BUDGET)
+}
+
+/// The solve's limits (work, points-to entries): the work budget, and no
+/// points-to limit unless one is set (owner 2026-12-12: the precise
+/// analysis runs to its fixpoint or stops; there is no fallback to switch
+/// to).
 fn precise_bounds() -> (Option<u64>, Option<u64>) {
-    (
-        env_count("PERRY_FACTS_MAX_WORK"),
-        env_count("PERRY_FACTS_MAX_PTS"),
+    (Some(work_budget()), env_count("PERRY_FACTS_MAX_PTS"))
+}
+
+/// A diagnostic activation limit can stop the pass earlier, never extend
+/// the shared budget. Zero disables only the diagnostic limit.
+fn activation_budget() -> u64 {
+    let budget = work_budget();
+    match env_count("PERRY_DYNAMIC_REACH_MAX_WORK") {
+        Some(n) if n != 0 && (budget == 0 || n < budget) => n,
+        _ => budget,
+    }
+}
+
+/// `n` with thousands separators (`1,000,000,000`).
+fn grouped(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The one message of a facts phase stopped at its limit (production mode,
+/// owner 2026-12-17): what happened, what it means for the program, how to
+/// raise the limit, and how far the analysis got. Plain words: it is read
+/// by application developers.
+pub(crate) fn budget_warning(budget: u64, work: u64, secs: f64, pts_limit: bool) -> String {
+    let what = if pts_limit {
+        format!(
+            "at its size limit (PERRY_FACTS_MAX_PTS={}), after {} units of work in {secs:.0} s",
+            env_count("PERRY_FACTS_MAX_PTS").unwrap_or(0),
+            grouped(work)
+        )
+    } else {
+        format!(
+            "at its work budget of {} units, after {} units of work in {secs:.0} s",
+            grouped(budget),
+            grouped(work)
+        )
+    };
+    let raise = if pts_limit {
+        "To let it finish, unset PERRY_FACTS_MAX_PTS.".to_string()
+    } else {
+        format!(
+            "To let it finish, raise the budget: --facts-budget {} (or --facts-budget unlimited);\n  \
+             the environment variable PERRY_FACTS_MAX_WORK does the same (0 = unlimited).",
+            budget.saturating_mul(4).max(4)
+        )
+    };
+    format!(
+        "warning: perry stopped the whole-program analysis of this program {what}, before it was done.\n  \
+         The program is compiled without whole-program optimization: it runs correctly, but slower.\n  \
+         {raise}"
     )
 }
 
-/// The activation pass's explicit limits: the solve's (`precise_bounds`);
-/// `PERRY_DYNAMIC_REACH_MAX_WORK` sets its work limit alone.
-fn activation_bounds() -> (Option<u64>, Option<u64>) {
-    let (work, pts) = precise_bounds();
-    (env_count("PERRY_DYNAMIC_REACH_MAX_WORK").or(work), pts)
+/// The wall-clock bound's message (`PERRY_FACTS_BUDGET_SECS`).
+fn time_budget_warning(secs: u64) -> String {
+    format!(
+        "warning: perry stopped the whole-program analysis of this program at its time limit \
+         (PERRY_FACTS_BUDGET_SECS={secs}), before it was done.\n  \
+         The program is compiled without whole-program optimization: it runs correctly, but slower.\n  \
+         To let it finish, raise or unset PERRY_FACTS_BUDGET_SECS."
+    )
 }
 
-/// A solve stopped at an explicit limit: the compile fails with its
-/// one-line error (it never continues in a cheaper analysis).
-fn fail_at_limit(error: Option<&str>) {
-    if let Some(e) = error {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+/// A facts phase stopped before its end: the warning, and, in an
+/// analysis-only run, the end of the compile (there is nothing to dump).
+fn stopped(message: String, report: &str) {
+    eprintln!("{message}");
+    if std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1") {
+        eprintln!("perry: wpfacts: {report}: no facts");
     }
 }
 
@@ -241,6 +317,15 @@ fn env_count(name: &str) -> Option<u64> {
             std::process::exit(2);
         }
     }
+}
+
+/// `--facts-budget`'s value: a count ([`parse_count`]) or `unlimited` (0,
+/// no budget).
+pub(crate) fn parse_budget(v: &str) -> Option<u64> {
+    if v.trim().eq_ignore_ascii_case("unlimited") {
+        return Some(0);
+    }
+    parse_count(v)
 }
 
 /// A non-negative integer written as digits (`_` separators allowed) or in
@@ -298,6 +383,19 @@ pub(crate) fn run(
         return None;
     }
     let started = std::time::Instant::now();
+    // The compile's activation pass stopped at the limit (`activation`):
+    // the phase claims nothing, so the solve is not run.
+    if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
+        let pts = a.bound_error().is_some_and(|e| !e.contains("max_work"));
+        stopped(
+            budget_warning(activation_budget(), a.work(), a.secs(), pts),
+            "the activation pass stopped at its limit",
+        );
+        if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
+            std::process::exit(0);
+        }
+        return None;
+    }
     let dump = std::env::var_os("PERRY_FACTS_DUMP").map(PathBuf::from);
     let relations = dump.is_some()
         && (std::env::var("PERRY_FACTS_RELATIONS").is_ok_and(|v| v == "1")
@@ -431,8 +529,28 @@ pub(crate) fn run(
     // the final HIR (the `Activation` invariant's detector: both passes'
     // profile lines must agree).
     let check = std::env::var("PERRY_FACTS_ACTIVATION_CHECK").is_ok_and(|v| v == "1");
-    let pf = perry_wpfacts::compute_with(&list, &cfg, activation.filter(|_| !check));
-    fail_at_limit(pf.bound_error.as_deref());
+    let activation_secs = activation.as_ref().map_or(0.0, |a| a.secs());
+    let activation_work = activation.as_ref().map_or(0, |a| a.work());
+    let activation = activation.map(|a| if check { a.recheck() } else { a });
+    let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
+    // Production mode (owner 2026-12-17): past its limit the program is
+    // compiled with no facts (`stats.aborted`; `run` returns `None` below,
+    // as with the pass off) and the build goes on.
+    if let Some(e) = pf.bound_error.as_deref() {
+        stopped(
+            budget_warning(
+                work_budget(),
+                pf.stats.phase_work,
+                activation_secs + started.elapsed().as_secs_f64(),
+                !e.contains("max_work"),
+            ),
+            "stopped at its limit",
+        );
+    } else if let Some(secs) = cfg.budget_secs.filter(|&s| {
+        pf.stats.aborted && started.elapsed() >= std::time::Duration::from_secs(s)
+    }) {
+        stopped(time_budget_warning(secs), "stopped at its time limit");
+    }
     // The blocker ledger (`PERRY_FACTS_LEDGER`) solved with the realm never
     // held: its facts never reach codegen; the compile stops here.
     if std::env::var_os("PERRY_FACTS_LEDGER").is_some_and(|v| !v.is_empty()) {
@@ -454,7 +572,7 @@ pub(crate) fn run(
             pf.frame_closures.ms
         );
     }
-    if perry_codegen::verify_facts::enabled() {
+    if perry_codegen::verify_facts::enabled() && !pf.stats.aborted {
         perry_codegen::verify_facts::register_site_claims(verification_sites(&pf, None));
     }
     if let Some(path) = &dump {
@@ -552,6 +670,13 @@ pub(crate) fn run(
             .iter()
             .filter(|s| matches!(s.verdict, perry_wpfacts::Verdict::KnownObjectStore))
             .count();
+        eprintln!(
+            "perry: wpfacts: facts phase {} units of the budget {} (0 = none), activation {activation_work} units, {} precise rounds, total wall {:.0} ms",
+            s.phase_work,
+            work_budget(),
+            pf.activation_rounds.max(1),
+            elapsed + activation_secs * 1000.0
+        );
         eprintln!("perry: wpfacts: {st_known} known-object stores");
         eprintln!("perry: wpfacts: {} runs of one Number literal", s.num_runs);
         // NXINTERP1: what the driver publishes per module (every binding:
@@ -606,6 +731,11 @@ pub(crate) fn run(
         // Analysis-only run (precision reports, checkers): stop after the
         // dump, before codegen.
         std::process::exit(0);
+    }
+    // A phase that claims nothing (past its limit, R-ACT-CLOSED) hands
+    // codegen what the pass off hands it: every reader fails closed.
+    if pf.stats.aborted {
+        return None;
     }
     Some(Arc::new(pf))
 }
@@ -1986,8 +2116,8 @@ pub(crate) fn activation(
             .filter(|s| !s.is_empty()),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: activation_bounds().0,
-        max_pts: activation_bounds().1,
+        max_work: Some(activation_budget()),
+        max_pts: precise_bounds().1,
         export_sources,
         dynamic_code_reach: dynamic_code_reach.clone(),
         data_url_import,
@@ -2005,7 +2135,6 @@ pub(crate) fn activation(
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
     let activation = perry_wpfacts::activation(&list, &cfg);
-    fail_at_limit(activation.bound_error());
     Some(activation)
 }
 
@@ -2174,3 +2303,7 @@ mod method_call_tests;
 #[cfg(test)]
 #[path = "program_facts/accessor_kind_tests.rs"]
 mod accessor_kind_tests;
+
+#[cfg(test)]
+#[path = "program_facts/budget_tests.rs"]
+mod budget_tests;

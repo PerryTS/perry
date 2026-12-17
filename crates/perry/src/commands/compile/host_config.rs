@@ -736,6 +736,26 @@ pub(super) fn apply_pkg_and_toml_config(
     if args.allow_computed_proto_writes {
         unsafe { std::env::set_var(perry_codegen::proto_guard_flag::ENV, "1") };
     }
+    // `--facts` / `--facts-budget` (owner 2026-12-17): read by the facts
+    // through their environment forms, which are build-cache inputs
+    // (`compile_env`). The flag wins over the variable.
+    match args.facts {
+        Some(super::types::FactsMode::Off) => unsafe {
+            std::env::set_var("PERRY_PROGRAM_FACTS", "0")
+        },
+        Some(super::types::FactsMode::Production) => unsafe {
+            std::env::set_var("PERRY_PROGRAM_FACTS", "1")
+        },
+        None => {}
+    }
+    if let Some(budget) = args.facts_budget.as_deref() {
+        let units = super::program_facts::parse_budget(budget).ok_or_else(|| {
+            anyhow::anyhow!(
+                "--facts-budget {budget}: expected a number of work units (1000000000, 1e9) or `unlimited`"
+            )
+        })?;
+        unsafe { std::env::set_var("PERRY_FACTS_MAX_WORK", units.to_string()) };
+    }
     match std::env::var("PERRY_FP_CONTRACT") {
         Ok(v) => {
             ctx.fp_contract_mode = parse_fp_contract_mode(&v, "PERRY_FP_CONTRACT")?;

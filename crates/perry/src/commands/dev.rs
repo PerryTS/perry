@@ -341,6 +341,8 @@ fn build_once(
         // package.json `perry.cacheDir`.
         cache_dir: None,
         fast_math: false,
+        facts: None,
+        facts_budget: None,
         allow_computed_proto_writes: false,
         fp_contract: None,
         verify_native_regions: false,

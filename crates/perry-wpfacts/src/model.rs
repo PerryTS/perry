@@ -2398,6 +2398,20 @@ pub struct Model {
     pub rest_tmpls: crate::pts::FxHashSet<TmplId>,
     pub rest_refused: FxHashMap<TmplId, String>,
     pub max_work: u64,
+    /// Work the compile's earlier passes over the same program already did
+    /// (the activation pass, an earlier round, a restart): `max_work` is one
+    /// budget for the whole facts phase (`Model::phase_work`).
+    pub work_before: u64,
+    /// Generation's steps (a constraint attached, an edge made), in
+    /// generation and in the solve: part of the facts phase's budget
+    /// (`Model::phase_work`) beside `work`, so a phase whose cost is in
+    /// building the graph stops at the budget too. Not in `Stats::work`.
+    pub gen_units: std::cell::Cell<u64>,
+    /// `gen_units` count toward the budget: a model the compile's pipeline
+    /// generated (`generate`); a model a unit test builds by hand measures
+    /// the solver's `work` alone. `PERRY_FACTS_SABOTAGE=work` (the old
+    /// accounting) leaves them out too.
+    pub gen_budget: bool,
     pub max_nodes: usize,
     pub atoms: Vec<String>,
     pub atom_index: FxHashMap<String, Atom>,
