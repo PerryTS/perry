@@ -91,6 +91,11 @@ impl<'a> Gen<'a> {
                 self.exit_arm_written = exit_arm;
                 if narrow::always_exits(then_branch) && !else_exits {
                     pushed += self.narrow_guard(&cur, condition, false);
+                    // Rule R-GUARD-BACKEDGE: the back edge carries the
+                    // narrowed value (`webs::guard_pi`).
+                    if else_branch.is_none() {
+                        self.guard_pi(&cur, condition);
+                    }
                 } else if else_exits && !narrow::always_exits(then_branch) {
                     pushed += self.narrow_guard(&cur, condition, true);
                 }
