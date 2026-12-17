@@ -111,10 +111,58 @@ fn hir_fn<'a>(g: &'a Gen<'_>, mi: u32, id: u32) -> Option<&'a perry_hir::Functio
         .find(|f| f.id == id)
 }
 
+/// A body a signature types: a function or class method, or a closure
+/// (R-CLOSURE-SIG: a closure's parameters and result have the same facts a
+/// function's have, so it gets the same signature).
+#[derive(Clone, Copy)]
+struct SigBody<'a> {
+    params: &'a [perry_hir::Param],
+    body: &'a [perry_hir::Stmt],
+    is_async: bool,
+    is_generator: bool,
+    closure: bool,
+}
+
+impl<'a> SigBody<'a> {
+    fn of_fn(f: &'a perry_hir::Function) -> Self {
+        SigBody {
+            params: &f.params,
+            body: &f.body,
+            is_async: f.is_async,
+            is_generator: f.is_generator,
+            closure: false,
+        }
+    }
+}
+
+/// The body of `(module, func_id)`: a function or method, else the closure
+/// the module emits under that id.
+fn sig_body<'a>(g: &'a Gen<'_>, mi: u32, id: u32) -> Option<SigBody<'a>> {
+    if let Some(f) = hir_fn(g, mi, id) {
+        return Some(SigBody::of_fn(f));
+    }
+    match g.emitted_closure(mi, id)? {
+        perry_hir::Expr::Closure {
+            params,
+            body,
+            is_async,
+            is_generator,
+            ..
+        } => Some(SigBody {
+            params,
+            body,
+            is_async: *is_async,
+            is_generator: *is_generator,
+            closure: true,
+        }),
+        _ => None,
+    }
+}
+
 /// Whether `f` may get a typed signature at all (§1 exclusions). Direct
 /// `eval` needs no rule here: it writes the caller's locals as ⊤, so their
 /// parameters are Boxed (REVIEW-p2, checked).
-fn excluded(f: &perry_hir::Function) -> bool {
+fn excluded(f: SigBody<'_>) -> bool {
     // A generator the transform lowered no longer says `is_generator`; its
     // body returns the generator object it links to the function's
     // `prototype`.
@@ -185,7 +233,7 @@ pub(crate) fn collect(
         if f.func_id == u32::MAX {
             continue;
         }
-        let Some(hir) = hir_fn(g, f.module, f.func_id) else {
+        let Some(hir) = sig_body(g, f.module, f.func_id) else {
             continue;
         };
         if excluded(hir) || f.has_arguments {
@@ -197,7 +245,7 @@ pub(crate) fn collect(
         // E1: a literal default is applied outside the body only when no
         // earlier parameter has a non-literal default.
         let mut earlier_nonliteral = false;
-        for p in &hir.params {
+        for p in hir.params {
             // The parameter local's own fact, exactly P1's
             // `BindingFacts`: the binding over its nodes
             // (`BindingNodes`). The callers' arguments flow into the shared
@@ -226,8 +274,9 @@ pub(crate) fn collect(
             params.push(rep);
         }
         // VR-3b: a Record slot exists only with record
-        // signatures on.
-        if !m.record_signatures {
+        // signatures on, and only in a function's signature (a closure's
+        // calls pass no record).
+        if !m.record_signatures || hir.closure {
             for p in &mut params {
                 if matches!(p, Rep::Record(_)) {
                     *p = Rep::Boxed;
@@ -242,10 +291,15 @@ pub(crate) fn collect(
                 this_nodes.push(it.this);
             }
         }
-        if !m.record_signatures && matches!(ret, Rep::Record(_)) {
+        if (!m.record_signatures || hir.closure) && matches!(ret, Rep::Record(_)) {
             ret = Rep::Boxed;
         }
-        let this_class = one_class(g, &this_nodes);
+        // A closure's entry takes no class layout for `this`.
+        let this_class = if hir.closure {
+            None
+        } else {
+            one_class(g, &this_nodes)
+        };
         let ret_zero_tol = m.zs_record
             && matches!(ret, Rep::I32)
             && std::iter::once(f.ret)
@@ -266,7 +320,7 @@ pub(crate) fn collect(
             ret_zero_tol,
         };
         if !sig.is_boxed() {
-            defaults.insert((f.module, f.func_id), literal_defaults(hir));
+            defaults.insert((f.module, f.func_id), literal_defaults(hir.params));
             sigs.insert((f.module, f.func_id), sig);
         }
     }
@@ -509,16 +563,16 @@ fn target_of(
 /// generator or async function, no rest parameter, no `arguments`.
 pub(crate) fn may_type(g: &Gen<'_>, f: &crate::model::FuncInfo) -> bool {
     match hir_fn(g, f.module, f.func_id) {
-        Some(hir) => !excluded(hir) && !f.has_arguments,
+        Some(hir) => !excluded(SigBody::of_fn(hir)) && !f.has_arguments,
         None => false,
     }
 }
 
 /// Each parameter's literal default when the caller applies it (§4.1, E1):
 /// a literal default with no earlier non-literal one.
-fn literal_defaults(f: &perry_hir::Function) -> Vec<Option<f64>> {
+fn literal_defaults(params: &[perry_hir::Param]) -> Vec<Option<f64>> {
     let mut earlier_nonliteral = false;
-    f.params
+    params
         .iter()
         .map(|p| match &p.default {
             Some(d) if !is_literal(d) || earlier_nonliteral => {

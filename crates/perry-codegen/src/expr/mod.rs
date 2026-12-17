@@ -1956,6 +1956,8 @@ pub(crate) struct FnCtx<'a> {
     pub typed_i1_method_param_reps:
         &'a std::collections::HashMap<(String, String), Vec<crate::codegen::TypedParamRep>>,
     pub typed_f64_closures: &'a std::collections::HashSet<u32>,
+    /// R-CLOSURE-SIG: closures with a typed `C$sig` body (CrossModuleCtx).
+    pub closure_signatures: &'a std::collections::HashMap<u32, crate::codegen::FactsSignature>,
     pub typed_i32_closures: &'a std::collections::HashSet<u32>,
     pub typed_i1_closures: &'a std::collections::HashSet<u32>,
     pub typed_i1_closure_param_reps:
