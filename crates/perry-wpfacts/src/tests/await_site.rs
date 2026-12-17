@@ -90,3 +90,31 @@ fn generator_inputs_are_not_await_results() {
     let m = lower("function* g() { const n = yield 1; return n; } g().next();");
     assert_eq!(pairs(&m), 0);
 }
+
+#[test]
+fn a_non_callable_reaction_forwards_the_fulfillment() {
+    let m = lower(
+        r#"
+        async function run() {
+            const pass = Promise.resolve("pass").then(7 as any);
+            const changed = Promise.resolve("input").then(() => 3);
+            console.log(await pass, await changed);
+        }
+        run();
+    "#,
+    );
+    let cfg = FactsConfig {
+        verify_facts: true,
+        ..Default::default()
+    };
+    let pf = compute(&[("t.ts".into(), &m)], &cfg);
+    let mb = pf.bindings_for("t.ts").unwrap();
+    let mut prims: Vec<_> = mb
+        .locals
+        .iter()
+        .filter(|(_, b)| b.await_site)
+        .map(|(_, b)| b.prims)
+        .collect();
+    prims.sort_unstable();
+    assert_eq!(prims, [prim::NUM, prim::STR]);
+}
