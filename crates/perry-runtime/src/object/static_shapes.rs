@@ -866,9 +866,13 @@ fn install_image_seeds(
             shapes::verify_extras_owners();
             if verify {
                 let (extended, image) = shapes::verify_extras_owners();
-                eprintln!(
-                    "perry-seed-image: extension owners verified ({extended} records, {image} in the image)"
-                );
+                crate::raw_stderr::Line::new()
+                    .str("perry-seed-image: extension owners verified (")
+                    .dec(u64::from(extended))
+                    .str(" records, ")
+                    .dec(u64::from(image))
+                    .str(" in the image)")
+                    .emit();
                 eprintln!(
                     "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
