@@ -314,6 +314,16 @@ pub(crate) fn make_unique_owner_global(line: &str) -> String {
 /// The aliasee symbol (`@name`) of an alias definition
 /// (`@a = [linkage] ... alias TY, <constant naming @aliasee>`), or `None`
 /// when `line` is not an alias.
+/// The COMDAT of a global definition when it is another global's
+/// (`@leader`), not its own.
+pub(crate) fn comdat_leader(line: &str) -> Option<String> {
+    let (lhs, rhs) = line.split_once(" = ")?;
+    let at = rhs.rfind(", comdat($")?;
+    let rest = &rhs[at + ", comdat($".len()..];
+    let leader = &rest[..rest.find(')')?];
+    (lhs.trim().strip_prefix('@')? != leader).then(|| format!("@{leader}"))
+}
+
 pub(crate) fn alias_target(line: &str) -> Option<&str> {
     let (_, rhs) = line.split_once(" = ")?;
     let rest = &rhs[rhs.find("alias ")?..];

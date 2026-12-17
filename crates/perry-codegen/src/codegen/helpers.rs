@@ -1335,13 +1335,13 @@ pub(super) fn emit_namespace_populator(
     let buf_len = n.max(1);
     // The namespace's compiler-owned layout, when it has one: the object is
     // born in its final shape and only the values are passed.
-    let layout = crate::layout_desc::namespace_layout(
+    let layout_keys = crate::layout_desc::namespace_layout(
         entries,
         permanent_image,
         ctx.target_triple,
         adopt_cjs_exports,
-    )
-    .is_some();
+    );
+    let layout = layout_keys.is_some();
 
     // Alloca the four parallel buffers — in the entry block, like every
     // alloca (#10463).
@@ -1514,7 +1514,9 @@ pub(super) fn emit_namespace_populator(
         blk.store(DOUBLE, &tag_value, &tag_slot);
         let desc = format!(
             "@{}",
-            crate::layout_desc::namespace_desc_symbol(module_prefix)
+            crate::layout_desc::namespace_desc_symbol(
+                layout_keys.as_deref().expect("a namespace layout has keys")
+            )
         );
         blk.call(
             DOUBLE,

@@ -922,11 +922,27 @@ pub(crate) fn descriptor_word(
     carried: bool,
     identity: u32,
 ) -> u32 {
+    descriptor_word_in(None, symbol, content, kind, family, carried, identity)
+}
+
+/// [`descriptor_word`] keyed under `module` instead of the module being
+/// compiled: `Some("")` for a descriptor that is one definition per program
+/// (a namespace layout named by its content), so every module that emits
+/// it reports one key and the plan gives it one row.
+pub(crate) fn descriptor_word_in(
+    module: Option<&str>,
+    symbol: &str,
+    content: String,
+    kind: u8,
+    family: bool,
+    carried: bool,
+    identity: u32,
+) -> u32 {
     MODULE.with(|m| {
         let mut m = m.borrow_mut();
         let input = OrdinalInput {
             key: LayoutKey::Descriptor {
-                module: m.module.clone(),
+                module: module.map_or_else(|| m.module.clone(), str::to_owned),
                 symbol: symbol.into(),
                 content: content.into_bytes(),
             },
@@ -1130,6 +1146,30 @@ mod descriptor_input_tests {
         });
         assert_eq!(inputs.len(), 1);
         assert!(matches!(&inputs[0].key, LayoutKey::Descriptor { symbol, .. } if symbol == "live"));
+    }
+
+    /// A descriptor keyed program-wide (`descriptor_word_in(Some(""))`)
+    /// reported by two modules is one row; a module-keyed one is two.
+    #[test]
+    fn a_program_wide_descriptor_reported_by_two_modules_is_one_row() {
+        let mut inputs = Vec::new();
+        for module in ["a", "b"] {
+            inputs.extend(collect(module, || {
+                descriptor_word_in(Some(""), "shared", "k".into(), 2, false, true, 0);
+                descriptor_word("own", "k".into(), 2, false, true, 0);
+            }));
+        }
+        let plan = ProgramLayoutOrdinals::assign([], inputs).unwrap();
+        let symbols: Vec<_> = plan
+            .entries
+            .iter()
+            .map(|e| match &e.key {
+                LayoutKey::Descriptor { module, symbol, .. } => format!("{module}:{symbol}"),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(symbols.len(), 3, "{symbols:?}");
+        assert_eq!(symbols.iter().filter(|s| *s == ":shared").count(), 1);
     }
 }
 
