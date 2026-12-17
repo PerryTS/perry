@@ -402,13 +402,19 @@ pub(crate) fn verify_extras_owners() -> (u32, u32) {
     match crate::state::state().shapes.slab().extras_owners() {
         Ok(owners) => owners,
         Err([a, b]) => {
-            eprintln!(
-                "Perry internal error: two live shape records hold one extension (words {:#x}, {:#x})",
-                a.0, b.0
-            );
-            crate::object::canonical_keys::broken_seed_image(
-                "two live shape records hold one extension",
-            )
+            // Through `raw_stderr`, not `eprintln!`: adoption runs under GC-leaf
+            // helpers, as the first touch of the shape table does.
+            crate::raw_stderr::Line::new()
+                .str("Perry internal error: two live shape records hold one extension (words ")
+                .hex(a.0 as u64)
+                .str(", ")
+                .hex(b.0 as u64)
+                .str(")")
+                .emit();
+            #[cfg(test)]
+            panic!("broken seed image: two live shape records hold one extension");
+            #[cfg(not(test))]
+            std::process::abort();
         }
     }
 }
