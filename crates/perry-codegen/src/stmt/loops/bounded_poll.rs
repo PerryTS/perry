@@ -334,9 +334,17 @@ pub(crate) fn end(ctx: &mut FnCtx<'_>, opened: bool) {
                 .any(|p| idx >= p.check && idx < p.end && idx != p.done)
     };
     let effects = ctx.func.gc_effects();
+    // The same leaves as the call-free copies' scan (`clone_body`): one
+    // classifier for every "this loop makes no collecting call" decision.
     let call = (scope.start..stop)
         .filter(|&idx| !own(idx))
-        .find_map(|idx| collecting_call(&ctx.func.blocks()[idx], &effects, &[]));
+        .find_map(|idx| {
+            collecting_call(
+                &ctx.func.blocks()[idx],
+                &effects,
+                &super::clone_body::MODULE_LEAVES,
+            )
+        });
     let needs_entry = !scope.polls.is_empty() || !scope.child_entries.is_empty();
     let bounded = scope
         .trip
@@ -426,8 +434,10 @@ pub(super) fn collecting_call(
     // roots lower to stack maps drops them (`gc_call_effects::effects_of_ignoring`).
     let leaf = |callee: &str| {
         // LLVM intrinsics are leaves, except a statepoint/patchpoint wrapper
-        // (`llvm.experimental.*`), which can wrap a collecting call.
+        // (`llvm.experimental.*`), which can wrap a collecting call. A noalias
+        // scope declaration (`indexed_owner_loop`) is metadata only: no code.
         (callee.starts_with("llvm.") && !callee.starts_with("llvm.experimental."))
+            || callee == "llvm.experimental.noalias.scope.decl"
             || matches!(callee, "js_shadow_slot_set" | "js_shadow_slot_bind")
             || module_leaves.contains(&callee)
             || effects.classify_direct_callee(callee) == GcCallEffect::CannotCollect
