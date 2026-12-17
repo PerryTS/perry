@@ -5,6 +5,10 @@
 pub enum NativeParam {
     /// Checked scalar or ToBoolean.
     Checked,
+    /// Run JSON.stringify and pass only its text.
+    Json,
+    /// Native code can retain the value or its pointer.
+    Foreign,
 }
 
 /// The value that the caller receives after ABI conversion.
@@ -18,6 +22,10 @@ pub enum NativeResult {
     Boolean,
     /// Void call.
     Undefined,
+    /// Promise handle with unrestricted settlement.
+    Promise,
+    /// Unconverted JS value.
+    Foreign,
 }
 
 /// The claim made at one direct call of a manifest symbol.
