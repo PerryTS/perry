@@ -277,3 +277,27 @@ fn sabotaged_discovery_leaves_the_dead_pair_in_grown_storage() {
         "without discovery the grown table is never processed"
     );
 }
+
+/// The strict element store's number lane admits a tag-scanned (UNKNOWN
+/// layout) array, whose slot may hold a pointer: a number over it drops that
+/// pointer, so the lane logs it before the write.
+#[test]
+fn a_strict_number_store_over_a_pointer_element_logs_the_dropped_word() {
+    let _guard = GcTestIsolationGuard::new();
+    incremental_mark_barrier_disable();
+    unsafe {
+        let (child, _) = alloc_old_test_object(0);
+        let child_bits = ptr_bits(child as usize);
+        let mut arr = crate::array::js_array_alloc(4);
+        arr = crate::array::js_array_push_f64(arr, 1.0);
+        arr = crate::array::js_array_push_f64(arr, f64::from_bits(child_bits));
+        let valid_ptrs = ValidPointerSet::new();
+        let _marking = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
+        assert!(
+            crate::array::test_strict_dense_number_store(arr, 1, 42.0),
+            "the lane admits the pointer slot"
+        );
+        assert_eq!(crate::array::js_array_get_f64(arr, 1), 42.0);
+        assert_eq!(satb_logged_for_tests(), vec![child_bits]);
+    }
+}
