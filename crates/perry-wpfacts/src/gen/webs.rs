@@ -462,6 +462,78 @@ pub(crate) fn sabotage(kind: &str) -> bool {
     S.get_or_init(|| std::env::var("PERRY_FACTS_WEBS_SABOTAGE").unwrap_or_default()) == kind
 }
 
+/// Rule R-GUARD-BACKEDGE: `PERRY_FACTS_GUARD_BACKEDGE=0` turns it off.
+fn guard_backedge_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_GUARD_BACKEDGE").as_deref() != Ok("0"))
+}
+
+/// Rule R-GUARD-BACKEDGE: the local `x` an `if (test) <leave>` in a loop
+/// body narrows, and the read of `x` in the test (the pi def's site).
+///
+/// After `if (test) <leave>` with no `else`, where the `then` branch always
+/// leaves (`narrow::always_exits`), the statements that follow, and the
+/// loop's back edge from them, run only when `test` was false: `x` holds a
+/// value the test let through (the narrowing `narrow_guard(test, false)`
+/// pushes for the rest). In SSA terms that is a pi def of `x` on the
+/// fall-through edge: the SSA walk (`Ssa`) puts a def of `x` there, so the
+/// loop-head phi's back-edge operand is the pi, not the raw def before the
+/// test, and the gen walk (`Gen::guard_pi`) feeds the pi's web the node a
+/// read of `x` right after the `if` sees (the narrowed one). A way out of
+/// the `then` branch that reaches the loop head (`continue`) carries the
+/// value before the pi, as the SSA walk's jump does.
+///
+/// Only a test that writes nothing and reads one local, `x`: `typeof x OP
+/// s` (`s` a String) or `x OP null|undefined` (`OP` one of `===`, `!==`,
+/// `==`, `!=`), under any `!`. A guard that does not leave narrows nothing
+/// after it (its `then` branch joins the fall-through with the value before
+/// the test), so it gets no pi. A local a closure captures or a box holds
+/// is not tracked (`ModuleElig`): no pi.
+pub(crate) fn guard_pi(cond: &Expr) -> Option<(Local, &Expr)> {
+    use perry_hir::{CompareOp, UnaryOp};
+    if !guard_backedge_on() {
+        return None;
+    }
+    match cond {
+        Expr::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } => guard_pi(operand),
+        Expr::Compare {
+            op: CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe,
+            left,
+            right,
+            ..
+        } => {
+            let pick = |a: &'_ Expr, b: &Expr| -> bool {
+                match a {
+                    Expr::TypeOf(o) => {
+                        matches!(o.as_ref(), Expr::LocalGet(_)) && matches!(b, Expr::String(_))
+                    }
+                    Expr::LocalGet(_) => matches!(b, Expr::Null | Expr::Undefined),
+                    _ => false,
+                }
+            };
+            let side = if pick(left, right) {
+                left.as_ref()
+            } else if pick(right, left) {
+                right.as_ref()
+            } else {
+                return None;
+            };
+            let g = match side {
+                Expr::TypeOf(o) => o.as_ref(),
+                g => g,
+            };
+            match g {
+                Expr::LocalGet(x) => Some((*x, g)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 const RED_ZONE: usize = 256 * 1024;
 const SEGMENT: usize = 2 * 1024 * 1024;
 
@@ -524,6 +596,8 @@ pub(crate) struct Ssa {
     pub(crate) uses: Vec<(Site, Local, ValId)>,
     /// In evaluation order: (site, local, the value stored).
     pub(crate) defs: Vec<(Site, Local, ValId)>,
+    /// Rule R-GUARD-BACKEDGE: the pi defs (`guard_pi`), by the test's read.
+    pub(crate) pis: Vec<(Site, Local)>,
 }
 
 /// One def-use web of a local.
@@ -1417,6 +1491,23 @@ impl Builder {
     fn stmts(&mut self, ss: &[Stmt]) {
         for s in ss {
             self.stmt(s);
+            // Rule R-GUARD-BACKEDGE (`guard_pi`): in a loop, the value the
+            // fall-through of `if (test of x) <leave>` carries is a def of
+            // its own. Only in a statement list, as the gen walk's
+            // (`Gen::guard_pi`, `walk/stmt.rs`).
+            if let Stmt::If {
+                condition,
+                then_branch,
+                else_branch: None,
+            } = s
+                && super::narrow::always_exits(then_branch)
+                && self.targets.iter().any(|t| t.cont.is_some())
+                && let Some((x, g)) = guard_pi(condition)
+                && self.tracked.contains(&x)
+            {
+                self.def(x, Site::expr(g));
+                self.ssa.pis.push((Site::expr(g), x));
+            }
         }
     }
 
@@ -2154,6 +2245,8 @@ impl Tot {
 struct Frame {
     mi: u32,
     bw: BodyWebs,
+    /// Rule R-GUARD-BACKEDGE: the pi defs `Gen::guard_pi` fed.
+    fed: FxHashSet<Site>,
     /// The split locals (two or more read webs, one with a node of its
     /// own): per web, whether its reads see its own node (else the local's
     /// join node).
@@ -2325,6 +2418,7 @@ impl<'a> super::Gen<'a> {
         c.stack.push(Frame {
             mi,
             bw,
+            fed: FxHashSet::default(),
             split,
             var_dead,
         });
@@ -2340,6 +2434,30 @@ impl<'a> super::Gen<'a> {
     }
 
     pub(crate) fn webs_exit(&mut self) {
+        // R-GUARD-BACKEDGE: a pi def the gen walk did not feed (its `if`
+        // was walked by no statement list of `Gen::stmts`) takes the
+        // local's join node, which holds every def of the local.
+        let unfed: Vec<(u32, Site, Local)> = self
+            .webs
+            .as_ref()
+            .and_then(|c| c.stack.last())
+            .map(|f| {
+                f.bw.ssa
+                    .pis
+                    .iter()
+                    .filter(|(s, _)| !f.fed.contains(s))
+                    .map(|&(s, x)| (f.mi, s, x))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (mi, site, x) in unfed {
+            let src = self.local(mi, x);
+            for d in self.local_def(mi, site, x) {
+                self.m.edge(src, d);
+            }
+            let web = self.def_web(mi, site, x);
+            self.narrowed_write_web(mi, x, src, web);
+        }
         if let Some(c) = self.webs.as_mut() {
             c.stack.pop();
         }
@@ -2482,6 +2600,39 @@ impl<'a> super::Gen<'a> {
                 None => self.local(mi, id),
             },
         }
+    }
+
+    /// Rule R-GUARD-BACKEDGE (`guard_pi`): after `if (cond) <leave>` in a
+    /// loop body, the pi def of the local `cond` tests takes what a read of
+    /// it right after the `if` sees: the narrowing `narrow_guard` pushed for
+    /// the rest (`local_read` at the test's read finds it), or, with no
+    /// narrowing, the value the test read. The negative control
+    /// `PERRY_FACTS_WEBS_SABOTAGE=guardpi` feeds it nothing: the loop head
+    /// then holds the entry value alone, a false fact check mode must catch.
+    pub(crate) fn guard_pi(&mut self, fx: &super::Fx, cond: &Expr) {
+        let Some((x, g)) = guard_pi(cond) else {
+            return;
+        };
+        let mi = fx.module;
+        let site = Site::expr(g);
+        let Some(f) = self.webs.as_mut().and_then(|c| c.stack.last_mut()) else {
+            return;
+        };
+        if !f.bw.ssa.pis.contains(&(site, x)) {
+            return;
+        }
+        f.fed.insert(site);
+        if sabotage("guardpi") {
+            return;
+        }
+        let src = self.local_read(mi, site, x);
+        for d in self.local_def(mi, site, x) {
+            self.m.edge(src, d);
+        }
+        // The pi is a write of its web: it reaches that web's versions
+        // (an assignment's, `narrow_assigned`) as any def does.
+        let web = self.def_web(mi, site, x);
+        self.narrowed_write_web(mi, x, src, web);
     }
 
     /// Where the value of a def of local `id` at `site` goes.

@@ -567,12 +567,24 @@ impl<'a> Gen<'a> {
     /// too, as a capture of their nodes (the body's runs copy them per run
     /// of the enclosing function, as they do the local's node).
     pub(crate) fn narrowed_write(&mut self, mi: u32, id: u32, vn: NodeId) {
+        self.narrowed_write_web(mi, id, vn, None);
+    }
+
+    /// `narrowed_write` of a def whose web (rule WEB) is `web`: a
+    /// narrowing of another web is read only by reads of that web, which
+    /// this def does not reach (each read's web holds every def reaching
+    /// it), so the def neither reaches its end node nor ends its start
+    /// reads (rule R-GUARD-BACKEDGE needs it: a loop's raw def stays out
+    /// of the loop-head web's version). A narrowing of no one web
+    /// (`Narrow::web` `None`) still takes it.
+    pub(crate) fn narrowed_write_web(&mut self, mi: u32, id: u32, vn: NodeId, web: Option<u32>) {
         let cur = self.m.cur_fn;
         let fs = self.write_fns(cur);
         let ends: Vec<NodeId> = self
             .narrow
             .iter_mut()
             .filter(|n| n.mi == mi && n.id == id && fs.contains(&n.f) && !n.in_update)
+            .filter(|n| web.is_none() || n.web.is_none() || n.web == web)
             .map(|n| {
                 n.written = true;
                 n.end
