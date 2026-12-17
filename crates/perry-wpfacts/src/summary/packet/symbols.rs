@@ -58,6 +58,7 @@ impl Model {
             } => format!("SameObject {left} {right} {dst} {same_binding} {primitives}"),
             Cons::GreaterThan { left, right, dst } => format!("GreaterThan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("IntegerEqual {value} {dst}"),
+            Cons::PrimEqual { lit, ne, dst } => format!("PrimEqual {lit} {ne} {dst}"),
             Cons::ProxyArmTarget {
                 owner,
                 index,

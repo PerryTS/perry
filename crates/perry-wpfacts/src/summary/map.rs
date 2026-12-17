@@ -76,6 +76,11 @@ pub fn map_cons(
             dst: n(dst),
         },
         IntegerEqual { value, dst } => IntegerEqual { value, dst: n(dst) },
+        PrimEqual { lit, ne, dst } => PrimEqual {
+            lit,
+            ne,
+            dst: n(dst),
+        },
         ProxyArmTarget {
             owner,
             index,
@@ -925,6 +930,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | TypeIs { .. }
             | Objects { .. }
             | TypeofObject { .. }
+            | PrimEqual { .. }
             | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
