@@ -7,6 +7,9 @@
 //!
 //! The wrappers named below are in the archive too, so that they share the one
 //! copy of every static with the stdlib (see `Cargo.toml`).
+
+#![forbid(unsafe_code)]
+
 extern crate perry_ext_bcrypt;
 extern crate perry_ext_http;
 extern crate perry_ext_net;
