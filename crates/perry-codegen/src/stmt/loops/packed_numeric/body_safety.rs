@@ -372,3 +372,100 @@ pub(super) fn is_packed_f64_loop_index(
             if *object_id == arr_id && *index_id == counter_id
     )
 }
+
+/// Whether every read of `arr_id` that can leave the copy mid-iteration runs
+/// before any write to a local that outlives the iteration.
+///
+/// A read other than `arr[counter]` (`a[k - 1]`, `a[outer]`) tests its index
+/// and, out of range, takes the fact's side exit, which re-runs the WHOLE
+/// iteration in the ordinary loop. A write to a carried local that already ran
+/// in that iteration (`c = c + 1; s = s + a[k - 1]`) would then run twice. A
+/// binding the re-run gives the same value again is not carried
+/// (`nopoll_clone::per_iteration_bindings`); the `Let` of any other binding
+/// (a `var` that reads itself or sits in a branch) is a write after its
+/// initializer.
+/// Evaluation order is followed through expressions and statements; a write
+/// in either branch of an `if` or `?:` counts as having run after it.
+pub(super) fn exit_reads_precede_carried_writes(
+    condition: Option<&perry_hir::Expr>,
+    body: &[Stmt],
+    arr_id: u32,
+    counter_id: u32,
+) -> bool {
+    use perry_hir::Expr;
+    struct Walk {
+        arr_id: u32,
+        counter_id: u32,
+        declared: std::collections::HashSet<u32>,
+        written: bool,
+        ok: bool,
+    }
+    fn expr(w: &mut Walk, e: &Expr) {
+        match e {
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+                expr(w, object);
+                expr(w, index);
+                let exits = matches!(object.as_ref(), Expr::LocalGet(id) if *id == w.arr_id)
+                    && !matches!(index.as_ref(), Expr::LocalGet(id) if *id == w.counter_id);
+                if exits && w.written {
+                    w.ok = false;
+                }
+            }
+            Expr::LocalSet(id, value) => {
+                expr(w, value);
+                if !w.declared.contains(id) {
+                    w.written = true;
+                }
+            }
+            Expr::Update { id, .. } => {
+                if !w.declared.contains(id) {
+                    w.written = true;
+                }
+            }
+            other => perry_hir::walker::walk_expr_children(other, &mut |child| expr(w, child)),
+        }
+    }
+    fn stmts(w: &mut Walk, body: &[Stmt]) {
+        for stmt in body {
+            match stmt {
+                Stmt::Expr(e) | Stmt::Throw(e) => expr(w, e),
+                Stmt::Let { id, init, .. } => {
+                    if let Some(e) = init {
+                        expr(w, e);
+                    }
+                    if !w.declared.contains(id) {
+                        w.written = true;
+                    }
+                }
+                Stmt::Return(value, _) => {
+                    if let Some(e) = value {
+                        expr(w, e);
+                    }
+                }
+                Stmt::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    expr(w, condition);
+                    stmts(w, then_branch);
+                    if let Some(branch) = else_branch {
+                        stmts(w, branch);
+                    }
+                }
+                Stmt::Labeled { body, .. } => stmts(w, std::slice::from_ref(body.as_ref())),
+                // Any other statement is outside the tier's body walk.
+                _ => {}
+            }
+        }
+    }
+    let mut w = Walk {
+        arr_id,
+        counter_id,
+        declared: super::super::nopoll_clone::per_iteration_bindings(condition, body),
+        written: false,
+        ok: true,
+    };
+    stmts(&mut w, body);
+    w.ok
+}

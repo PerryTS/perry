@@ -662,7 +662,7 @@ fn admit(
         written: false,
         ok: true,
     };
-    collect_lets(body, &mut walk.body_locals);
+    walk.body_locals = per_iteration_bindings(Some(condition), body);
     walk.expr(condition);
     if walk.written || !walk.ok {
         return false;
@@ -930,11 +930,16 @@ impl Walk {
 
     fn stmt(&mut self, s: &Stmt) {
         match s {
-            Stmt::Let { init, .. } => {
+            Stmt::Let { id, init, .. } => {
                 if let Some(e) = init {
                     self.expr(e);
                 } else if self.written {
                     self.ok = false;
+                }
+                // A binding not given afresh by every iteration (a `var`)
+                // is an outer local: its declaration writes it.
+                if self.ok && !self.body_locals.contains(id) {
+                    self.local_write(*id);
                 }
             }
             Stmt::Expr(e) => self.expr(e),
@@ -968,4 +973,103 @@ impl Walk {
             _ => self.ok = false,
         }
     }
+}
+
+/// The bindings a replayed iteration gives the same value again, so writing
+/// them before a cut or side exit is unobservable: every `let`/`const` the
+/// body declares, and a binding not known lexical (a `var`, for-of's element,
+/// a compiler temporary) whose `Let` stands at the top level of the body, has
+/// an initializer, and is not mentioned by anything the iteration evaluates
+/// before it (the condition, an earlier statement, its own initializer). Any
+/// other binding keeps its value between iterations.
+pub(super) fn per_iteration_bindings(condition: Option<&Expr>, body: &[Stmt]) -> HashSet<u32> {
+    fn lexical(stmts: &[Stmt], out: &mut HashSet<u32>) {
+        for s in stmts {
+            match s {
+                Stmt::Let {
+                    id, lexical: true, ..
+                } => {
+                    out.insert(*id);
+                }
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    lexical(then_branch, out);
+                    if let Some(b) = else_branch {
+                        lexical(b, out);
+                    }
+                }
+                Stmt::Labeled { body, .. } => lexical(std::slice::from_ref(body.as_ref()), out),
+                _ => {}
+            }
+        }
+    }
+    fn mentions(e: &Expr, out: &mut HashSet<u32>) {
+        match e {
+            Expr::LocalGet(id) | Expr::Update { id, .. } => {
+                out.insert(*id);
+            }
+            Expr::LocalSet(id, _) => {
+                out.insert(*id);
+            }
+            _ => {}
+        }
+        perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| mentions(c, out));
+    }
+    /// False for a statement whose mentions this does not enumerate.
+    fn stmt_mentions(s: &Stmt, out: &mut HashSet<u32>) -> bool {
+        match s {
+            Stmt::Let { id, init, .. } => {
+                out.insert(*id);
+                if let Some(e) = init {
+                    mentions(e, out);
+                }
+                true
+            }
+            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => {
+                mentions(e, out);
+                true
+            }
+            Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => true,
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                mentions(condition, out);
+                then_branch.iter().all(|s| stmt_mentions(s, out))
+                    && else_branch
+                        .as_ref()
+                        .is_none_or(|b| b.iter().all(|s| stmt_mentions(s, out)))
+            }
+            Stmt::Labeled { body, .. } => stmt_mentions(body, out),
+            _ => false,
+        }
+    }
+    let mut fresh = HashSet::new();
+    lexical(body, &mut fresh);
+    let mut mentioned = HashSet::new();
+    if let Some(c) = condition {
+        mentions(c, &mut mentioned);
+    }
+    for s in body {
+        if let Stmt::Let {
+            id,
+            init: Some(init),
+            lexical: false,
+            ..
+        } = s
+        {
+            mentions(init, &mut mentioned);
+            if !mentioned.contains(id) {
+                fresh.insert(*id);
+            }
+            mentioned.insert(*id);
+        } else if !stmt_mentions(s, &mut mentioned) {
+            break;
+        }
+    }
+    fresh
 }

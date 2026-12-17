@@ -108,7 +108,8 @@ pub(super) fn match_packed_f64_versioned_loop(
     let read_body_is_safe = store_array_kind.is_none()
         && body
             .iter()
-            .all(|stmt| stmt_is_packed_f64_loop_safe(ctx, stmt, hoist.arr_id, hoist.counter_id));
+            .all(|stmt| stmt_is_packed_f64_loop_safe(ctx, stmt, hoist.arr_id, hoist.counter_id))
+        && exit_reads_precede_carried_writes(condition, body, hoist.arr_id, hoist.counter_id);
     if !clone_body_is_proven {
         if store_array_kind.is_some() || read_body_is_safe {
             clone_body::trace_unproven(ctx, "numeric", hoist.counter_id);
