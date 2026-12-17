@@ -646,7 +646,6 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::IndexUpdate { .. }
         | Expr::InstanceOf { .. }
         | Expr::Integer { .. }
-        | Expr::IsUndefinedOrBareNan { .. }
         | Expr::IteratorToArray { .. }
         | Expr::IterResultGetDone { .. }
         | Expr::IterResultGetValue { .. }

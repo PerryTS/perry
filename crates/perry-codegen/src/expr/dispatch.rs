@@ -298,7 +298,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ForInKeys(..)
         | Expr::IsFinite(..)
         | Expr::NumberIsFinite(..)
-        | Expr::IsUndefinedOrBareNan(..)
         | Expr::MathMin(..)
         | Expr::MathMinSpread(..)
         | Expr::MathMax(..)

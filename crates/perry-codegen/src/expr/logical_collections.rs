@@ -971,14 +971,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 .call(DOUBLE, "js_number_is_finite", &[(DOUBLE, &v)]))
         }
 
-        // -------- internal: is value === undefined OR a bare-NaN double --------
-        Expr::IsUndefinedOrBareNan(operand) => {
-            let v = lower_expr(ctx, operand)?;
-            let blk = ctx.block();
-            let i32_v = blk.call(I32, "js_is_undefined_or_bare_nan", &[(DOUBLE, &v)]);
-            Ok(i32_bool_to_nanbox(blk, &i32_v))
-        }
-
         // -------- Math.min(...args) --------
         // Two HIR shapes: variadic (Vec<Expr>) and spread-from-array
         // (single Expr that is an array). Both build/use an array and

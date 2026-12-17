@@ -1135,7 +1135,6 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
         | Expr::ReflectDeleteMetadata { .. }
         | Expr::UrlSearchParamsHas { .. }
         | Expr::IsNaN(_)
-        | Expr::IsUndefinedOrBareNan(_)
         | Expr::IsFinite(_)
         | Expr::NumberIsNaN(_)
         | Expr::NumberIsFinite(_)
