@@ -136,6 +136,10 @@ pub enum NativeRecv {
     Prim(u16),
 }
 
+/// Slot, tokens, primitive mask, own-test refutation, and the string
+/// component for a synthetic slot without an observation node.
+pub type Seed = (u32, Vec<Tok>, u16, bool, StrSet);
+
 #[derive(Default, Clone, Debug)]
 pub struct Summary {
     pub nslots: u32,
@@ -155,7 +159,7 @@ pub struct Summary {
     /// BindingRestElement, 8.6.3: ArrayCreate on every [[Call]]).
     pub rest: NodeId,
     /// Value seeds and the independent own-test refutation marker.
-    pub seeds: Vec<(u32, Vec<Tok>, u16, bool)>,
+    pub seeds: Vec<Seed>,
     pub edges: Vec<(NodeId, NodeId)>,
     pub cons: Vec<(NodeId, Cons)>,
     /// (template call, the call with terms in place of nodes).
@@ -463,7 +467,7 @@ pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
         outer[o as usize] = true;
     }
     let mut konst = vec![false; n];
-    for (sl, toks, _, _) in &s.seeds {
+    for (sl, toks, ..) in &s.seeds {
         if toks.is_empty() {
             konst[*sl as usize] = true;
         }

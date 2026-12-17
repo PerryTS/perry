@@ -267,8 +267,8 @@ pub(super) fn expand(
     };
     s.nslots += g.nslots;
     s.orig.extend_from_slice(&g.orig);
-    for (i, t, p, refuted) in &g.seeds {
-        s.seeds.push((off + i, t.clone(), *p, *refuted));
+    for (i, t, p, refuted, strs) in &g.seeds {
+        s.seeds.push((off + i, t.clone(), *p, *refuted, *strs));
     }
     for &(a, b) in &g.edges {
         s.edges.push((tr(a), tr(b)));
@@ -323,7 +323,7 @@ pub(super) fn expand(
                 if undef == NO_NODE {
                     undef = fresh(s);
                     s.seeds
-                        .push((undef & !SLOT, Vec::new(), prim::UNDEF, false));
+                        .push((undef & !SLOT, Vec::new(), prim::UNDEF, false, STRS_NONE));
                 }
                 s.edges.push((undef, d));
             }
@@ -440,12 +440,13 @@ pub(super) fn expand(
             ThisArg::Node(n) => n,
             ThisArg::Tok(x) => {
                 let n = fresh(s);
-                s.seeds.push((n & !SLOT, vec![x], 0, false));
+                s.seeds.push((n & !SLOT, vec![x], 0, false, STRS_NONE));
                 n
             }
             ThisArg::Undef => {
                 let n = fresh(s);
-                s.seeds.push((n & !SLOT, Vec::new(), prim::UNDEF, false));
+                s.seeds
+                    .push((n & !SLOT, Vec::new(), prim::UNDEF, false, STRS_NONE));
                 n
             }
         };
@@ -467,7 +468,7 @@ pub(super) fn expand(
                 if undef == NO_NODE {
                     undef = fresh(s);
                     s.seeds
-                        .push((undef & !SLOT, Vec::new(), prim::UNDEF, false));
+                        .push((undef & !SLOT, Vec::new(), prim::UNDEF, false, STRS_NONE));
                 }
                 s.edges.push((undef, call.ret));
             }

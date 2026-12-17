@@ -124,7 +124,7 @@ impl Model {
             self.sum.composed.insert((kmap[i as usize], g));
             self.activate(g, "composed");
         }
-        for &(slot, ref toks, prim, refuted) in &s.seeds {
+        for &(slot, ref toks, prim, refuted, seed_strs) in &s.seeds {
             // The summary's own slot is where the instance's seed came from
             // (the dump follows it to the ⊤'s origin).
             let saved = (self.cur_src, self.cur_why);
@@ -136,14 +136,14 @@ impl Model {
             let saved_range = self.cur_range;
             self.cur_range = (self.cur_src != NO_NODE).then(|| self.rg(self.cur_src));
             // Its Strings likewise: that node's constants cover them
-            // (`Node::strs` only grows). A seed without an original node (a
-            // birth field's) is any string.
+            // (`Node::strs` only grows). A birth field's synthetic seed
+            // carries its generation strings directly.
             let (strs, syms) = match self.cur_src {
                 src if src != NO_NODE => {
                     let n = &self.nodes[src as usize];
                     (n.strs, n.syms)
                 }
-                _ => (crate::model::STRS_TOP, crate::model::STRS_TOP),
+                _ => (seed_strs, STRS_TOP),
             };
             let pm = self.prov_mode;
             self.prov_mode = crate::provenance::PM_SEED;

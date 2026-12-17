@@ -1861,7 +1861,7 @@ fn written_slots(s: &Summary) -> FxHashSet<NodeId> {
     for (_, cs) in &s.calls {
         written.insert(cs.ret);
     }
-    for (sl, toks, _, _) in &s.seeds {
+    for (sl, toks, ..) in &s.seeds {
         if !toks.is_empty() {
             written.insert(SLOT | sl);
         }
@@ -1958,7 +1958,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         for &h in &roots {
             s.births.push((slot[&h], b.tm));
         }
-        for (k, _, ws, prim, direct) in &b.fields {
+        for (k, field, ws, prim, direct) in &b.fields {
             let mut srcs: Vec<Operand> = ws.iter().map(|&w| enc(w)).collect();
             // What a call of the body made in the template run is that run's
             // object (as for the slice's seeds below).
@@ -1970,7 +1970,12 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             if *prim != 0 || !toks.is_empty() {
                 let sl = s.orig.len() as u32;
                 s.orig.push(NO_NODE);
-                s.seeds.push((sl, toks, *prim, false));
+                // Keep the string component of the generation value with
+                // its primitive mask. This slot has no observation node:
+                // each run writes to its own born object, never back to
+                // the template field. Later writes have their own edges.
+                let strs = m.nodes[*field as usize].strs;
+                s.seeds.push((sl, toks, *prim, false, strs));
                 srcs.push(Operand::Slot(sl));
             }
             for &h in &roots {
@@ -2044,7 +2049,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             .collect();
         if !toks.is_empty() || node.prim != 0 || node.own_refuted() {
             s.seeds
-                .push((slot[&x], toks, node.prim, node.own_refuted()));
+                .push((slot[&x], toks, node.prim, node.own_refuted(), STRS_NONE));
         }
         for &y in node.succ.iter() {
             if !lit_own.contains(&y) && role(&lex, &dof, &oset, f, y) != Role::Inner {
