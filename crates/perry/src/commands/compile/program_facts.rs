@@ -43,20 +43,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// ASSUMED (owner 2026-11-16, "Assume it for now", interim until an exact
-/// link-time check of each library's imports): the native-library externs
-/// whose manifest parameters and result are all primitives, with the JS kind
-/// of the result, keyed as the codegen's `ffi_signatures` (a later manifest
-/// entry of a name replaces an earlier one). Perry lowers such a parameter by
-/// a check (`js_native_abi_check_*`: a TypeError, never ToNumber / ToString)
-/// or by ToBoolean (`bool`), so no program code runs at the call
-/// (perry-codegen `lower_call/extern_func.rs`, `lower_manifest_param`).
-/// `PERRY_FACTS_NATIVE_EXTERN=0`: none (every extern call is unknown code).
-pub(crate) fn native_externs<'a>(
-    functions: impl Iterator<Item = &'a super::types::NativeFunctionDecl>,
-) -> BTreeMap<String, perry_wpfacts::NativeResult> {
+/// Use the same link symbols, alias derivation and last signature as codegen.
+/// A descriptor outside the modeled ABI leaves its entire call foreign.
+pub(crate) fn native_externs(
+    libraries: &[super::types::NativeLibraryManifest],
+) -> perry_wpfacts::NativeExterns {
     use perry_api_manifest::NativeAbiType as T;
-    use perry_wpfacts::NativeResult as K;
+    use perry_wpfacts::{NativeParam as P, NativeResult as R, NativeSignature};
     let mut out = BTreeMap::new();
     if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
         return out;
@@ -78,24 +71,53 @@ pub(crate) fn native_externs<'a>(
                 | T::ISize
         )
     };
-    for f in functions {
+    for f in libraries.iter().flat_map(|l| &l.functions) {
+        let key = (String::new(), f.name.clone());
+        out.remove(&key);
         let result = match &f.returns {
-            T::Void => Some(K::Undefined),
-            T::String | T::I64String => Some(K::String),
-            T::Bool => Some(K::Boolean),
-            t if numeric(t) => Some(K::Number),
-            _ => None,
+            T::Void => R::Undefined,
+            T::String | T::I64String => R::String,
+            T::Bool => R::Boolean,
+            t if numeric(t) => R::Number,
+            _ => continue,
         };
         let params = f
             .params
             .iter()
-            .all(|t| numeric(t) || matches!(t, T::String | T::I64String | T::Bool));
-        match result {
-            Some(r) if params => {
-                out.insert(f.name.clone(), r);
+            .map(|t| match t {
+                T::String | T::I64String | T::Bool => Some(P::Checked),
+                t if numeric(t) => Some(P::Checked),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(params) = params {
+            out.insert(
+                key,
+                NativeSignature {
+                    symbol: f.name.clone(),
+                    params,
+                    result,
+                },
+            );
+        }
+    }
+    for lib in libraries {
+        let mut aliases = BTreeMap::new();
+        for f in &lib.functions {
+            if let Some(alias) = super::resolve::ergonomic_export_alias(&lib.module, &f.name) {
+                aliases
+                    .entry(alias)
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(&f.name));
             }
-            _ => {
-                out.remove(&f.name);
+        }
+        for (alias, symbol) in aliases {
+            let Some(symbol) = symbol else { continue };
+            if lib.functions.iter().any(|f| f.name == alias) {
+                continue;
+            }
+            if let Some(sig) = out.get(&(String::new(), symbol.clone())).cloned() {
+                out.entry((lib.module.clone(), alias)).or_insert(sig);
             }
         }
     }
@@ -253,7 +275,7 @@ pub(crate) fn run(
     roots: Vec<String>,
     cache_dir: &Path,
     activation: Option<perry_wpfacts::Activation>,
-    native_externs: BTreeMap<String, perry_wpfacts::NativeResult>,
+    native_externs: perry_wpfacts::NativeExterns,
     node_addons: bool,
     host: Option<&'static perry_wpfacts::host::HostTable>,
 ) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
@@ -715,6 +737,22 @@ pub(crate) fn view_for(
             })
         } else {
             None
+        },
+        verification_native: if perry_codegen::verify_facts::enabled() {
+            Arc::new(
+                pf.native_extern_sites
+                    .iter()
+                    .filter_map(|(path, offset, sig)| {
+                        if path == &key {
+                            Some(((*offset)?, sig.clone()))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect(),
+            )
+        } else {
+            Default::default()
         },
         verification_module: (perry_codegen::verify_facts::enabled()
             || perry_codegen::verify_facts::dce_enabled())
@@ -1856,6 +1894,7 @@ pub(crate) fn activation(
     dynamic_code_reach: &perry_hir::dynamic_code::DynamicCodeReach,
     roots: Vec<String>,
     node_addons: bool,
+    native_externs: perry_wpfacts::NativeExterns,
 ) -> Option<perry_wpfacts::Activation> {
     if !perry_wpfacts::enabled_from_env() {
         return None;
@@ -1926,6 +1965,7 @@ pub(crate) fn activation(
         computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
+        native_externs,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
             .ok()
             .filter(|s| !s.is_empty()),

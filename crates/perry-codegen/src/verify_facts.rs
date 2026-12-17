@@ -255,6 +255,7 @@ pub(crate) fn witnesses() -> bool {
 
 #[derive(Clone)]
 struct Module {
+    native: std::sync::Arc<std::collections::BTreeMap<u32, perry_api_manifest::NativeSignature>>,
     name: String,
     line_starts: Vec<usize>,
     prefix_lines: u32,
@@ -299,6 +300,7 @@ pub(crate) fn begin_module(name: &str, source: Option<&str>, prefix_lines: u32) 
         .unwrap_or_default();
     MODULE.with(|m| {
         *m.borrow_mut() = Some(Module {
+            native: Default::default(),
             name: name.to_owned(),
             line_starts,
             prefix_lines,
@@ -607,6 +609,9 @@ pub(crate) fn check(
     ctx.block().call(result, name, &operands)
 }
 
+mod native;
+pub(crate) use native::native_return;
+
 pub(crate) fn finish(llmod: &mut LlModule) {
     if !enabled() {
         return;
@@ -625,6 +630,7 @@ pub(crate) fn bodies(view: &crate::codegen::ProgramFactsView) {
         MODULE.with(|m| {
             let mut m = m.borrow_mut();
             let m = m.as_mut().expect("verification module initialized");
+            m.native = view.verification_native.clone();
             if let Some(path) = &view.verification_module {
                 m.name = path.clone();
             }
