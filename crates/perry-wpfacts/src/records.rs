@@ -249,6 +249,8 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::Load { key: k, .. } | Cons::ExportsLoad { key: k, .. } | Cons::FieldTruthy { key: k, .. } => Reject(R5Load(key(k))),
         // A resolution reads `then` (a protocol, 27.2.1.3.2 step 9).
         Cons::Fulfil { .. } => Reject(R5Load("then".into())),
+        // GetIterator reads `@@iterator` (R-ITER-SELF, `Cons::IterSelf`).
+        Cons::IterSelf { .. } => Reject(R5Load("@@iterator".into())),
         Cons::BirthField { key: k, .. } if layout(k) => Allowed,
         Cons::BirthField { key: k, .. } => Reject(R2Write(key(k))),
         Cons::ArgInto { call, .. } | Cons::RetInto { call, .. } => TypedCall(*call),
@@ -476,6 +478,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::ExportsLoad { key, .. }
         | Cons::FieldTruthy { key, .. } => op(named(key)),
         Cons::Fulfil { .. } => op("then".into()),
+        Cons::IterSelf { .. } => op("@@iterator".into()),
         Cons::IdxLoad { .. }
         | Cons::IdxOwnLoad { .. }
         | Cons::EnumLoad { .. }
@@ -1982,6 +1985,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::ExportsLoad { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::Falsy { .. }
                 | Cons::Objects { .. }
                 | Cons::TypeofObject { .. }

@@ -209,6 +209,7 @@ pub fn map_cons(
             dst: n(dst),
         },
         Fulfil { dst } => Fulfil { dst: n(dst) },
+        IterSelf { dst } => IterSelf { dst: n(dst) },
         Falsy { dst } => Falsy { dst: n(dst) },
         NotUndefined { dst } => NotUndefined { dst: n(dst) },
         NotNull { dst } => NotNull { dst: n(dst) },
@@ -922,6 +923,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | NotNullish { .. }
             | FieldTruthy { .. }
             | Fulfil { .. }
+            | IterSelf { .. }
             | Falsy { .. }
             | NotBuffer { .. }
             | CallableValues { .. }

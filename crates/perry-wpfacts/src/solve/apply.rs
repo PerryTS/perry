@@ -105,6 +105,7 @@ impl Model {
             | Cons::Objects { .. }
             | Cons::TypeofObject { .. }
             | Cons::Fulfil { .. }
+            | Cons::IterSelf { .. }
             | Cons::Falsy { .. }
             | Cons::TopIfAny { .. }
             | Cons::RequireSpec { .. }

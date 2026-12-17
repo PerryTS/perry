@@ -462,6 +462,19 @@ pub enum Cons {
     /// (`builtins::adopt`: its [[PromiseResult]], its `then` called with
     /// resolve functions). One predicate for every resolution.
     Fulfil { dst: NodeId },
+    /// R-ITER-SELF: the value GetIterator leaves as its own iterator. The
+    /// runtime's `js_get_iterator` returns a value itself (the for-of then
+    /// steps `v.next()` on it) only where its `@@iterator` read finds
+    /// `undefined` (perry-runtime symbol/iterator.rs `iterator_from_method`;
+    /// any other non-callable value throws, and a method whose closure
+    /// pointer is null, a non-pointer callable such as a class ref, also
+    /// leaves the value). Its primitives, ⊤, markers and array-likes (the
+    /// array arm's, or a for-of record's payload) flow into `dst`; an
+    /// object token flows once its `@@iterator` read (own field, chain,
+    /// accessor; `Model::load_from`) may hold a value that is no program,
+    /// native or bound function (`guard::ITER_SELF`), re-checked as the
+    /// read grows (monotone). A Proxy always flows (its get trap decides).
+    IterSelf { dst: NodeId },
     /// The left operand of `l && r`: its falsy part flows into `dst` (the
     /// result is `l` only when it is falsy, and every object is truthy):
     /// its primitive kinds that have a falsy value, ⊤ as those kinds only,
@@ -1493,6 +1506,7 @@ impl Cons {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
@@ -1571,6 +1585,7 @@ impl Cons {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
@@ -1646,6 +1661,7 @@ impl Cons {
             Cons::NotNullish { .. } => "notnullish",
             Cons::FieldTruthy { .. } => "fieldtruthy",
             Cons::Fulfil { .. } => "fulfil",
+            Cons::IterSelf { .. } => "iterself",
             Cons::Falsy { .. } => "falsy",
             Cons::NotUndefined { .. } => "notundefined",
             Cons::NotNull { .. } => "notnull",
@@ -2002,6 +2018,7 @@ impl Cons {
             // Proxy `this` (AnnexBDefine: the defineProperty trap; AnnexBLookup: the
             // getOwnPropertyDescriptor and getPrototypeOf traps).
             Cons::Fulfil { .. }
+            | Cons::IterSelf { .. }
             | Cons::ProtoKey { .. }
             | Cons::DefineDesc { .. }
             | Cons::EnumLoad { .. }
