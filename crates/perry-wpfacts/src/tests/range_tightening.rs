@@ -199,3 +199,24 @@ fn the_version_relay_switch_off_widens_the_version_again() {
     let (k, in_floor) = call(&calls, "at(row + 7)");
     assert!(k.is_some_and(|(_, hi)| hi > 63) && !in_floor, "{k:?}");
 }
+
+/// R-WEB-DERIVED's termination: a parameter stepped and written back
+/// through the recursive call's parameter makes a cycle of relays (the
+/// version start, the parameter) with one step rule on it. The solve ends;
+/// where no test bounds the stepped value the read is wide (the step's
+/// result widens past `WIDEN_LIMIT`), and where one does it still holds the
+/// value the run reads.
+#[test]
+fn a_parameter_stepped_through_recursion_terminates_wide() {
+    let src = program(
+        "  rec(n: number, d: number): number { n = n + 1; if (d > 5) return this.at(n - 0); return this.rec(n, d + 1); }\n\
+           rec2(n: number, m: number): number { n = n + 2; m = n; if (m > 9) return this.at(m * 1); return this.rec2(m, n); }",
+        "b.rec(0, 0), b.rec2(1, 0)",
+    );
+    let calls = keys(&src, FactsConfig::default());
+    let (k, in_floor) = call(&calls, "at(n - 0)");
+    assert!(k.is_none_or(|(_, hi)| hi > 127) && !in_floor, "{k:?}");
+    // rec2(1, 0) reads at(11).
+    let (k, _) = call(&calls, "at(m * 1)");
+    assert!(k.is_none_or(|(lo, hi)| lo <= 11 && 11 <= hi), "{k:?}");
+}

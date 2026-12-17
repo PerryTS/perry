@@ -2680,12 +2680,20 @@ impl<'a> Gen<'a> {
     /// into an argument's node), as it does to a gate relay. A relay keeps
     /// every value that arrives (only its interval's widening changes), so
     /// its interval is the join of what arrives, not that join widened.
-    /// `vn` is made before `start`, so every cycle
-    /// through `start` also passes a node that receives an edge from a node
-    /// made after it (the local's node, an `end`, a field, a parameter, a
-    /// return): a copy target, which widens (the R1 argument,
-    /// `solve::range_inputs`). Past `WIDEN_LIMIT` growths `grow_rule_range`
-    /// widens as a backstop. Which reads see the version is unchanged
+    ///
+    /// Termination. A cycle through `start` may consist of relays only: the
+    /// instance slots of a called summary write back into `start`, and an
+    /// instance of a relay is a relay (`summary/bind.rs`, R-GATE-RANGE), so
+    /// nothing guarantees a widening copy target on the cycle. It needs none:
+    /// a cycle of copies (edges, guards) only moves intervals that are
+    /// already there, and each relay keeps the join of its inputs, so such a
+    /// cycle reaches its join in finitely many steps and cannot grow it.
+    /// Growth past every input needs a `Range` rule on the cycle (a step, an
+    /// arithmetic result); a rule's result goes through `grow_rule_range`,
+    /// which counts its growths and past `WIDEN_LIMIT` (80) widens it up the
+    /// finite threshold ladder to ⊤. So every cycle settles, at the cost of
+    /// up to `WIDEN_LIMIT` rounds per rule node on it where a copy target
+    /// would widen after a few. Which reads see the version is unchanged
     /// (R-ASSIGNED); only how its interval is computed. The `end` node and
     /// the local's node stay copy targets. `PERRY_FACTS_VERSION_RELAY=0`
     /// turns it off.
