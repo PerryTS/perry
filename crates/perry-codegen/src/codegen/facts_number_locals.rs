@@ -151,8 +151,11 @@ pub(crate) fn accept_let_value(
     // clears a destructuring temp with `x = undefined` after its last read)
     // is not a value of the binding: wpfacts skips exactly this write
     // (`gen_expr/bindings.rs`, `LocalSet` of `Undefined` into an initialized const).
+    // The other is a `var`'s hoisted placeholder (`Let { init: Some(Undefined) }`)
+    // that no read observes: wpfacts leaves it out (R-VAR-INIT,
+    // `webs::var_init_dead`), and the slot is written again before any read.
     // Any other `undefined` write would have put UNDEF in the binding's node,
-    // so a proven binding meets a literal `undefined` only here.
+    // so a proven binding meets a literal `undefined` only in these two.
     if matches!(source, perry_hir::Expr::Undefined) {
         return value;
     }

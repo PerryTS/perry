@@ -787,6 +787,7 @@ impl<'a> Gen<'a> {
             is_arrow,
             is_strict,
             captures,
+            func_id,
             ..
         } = e
         else {
@@ -825,7 +826,14 @@ impl<'a> Gen<'a> {
         #[cfg(test)]
         self.m.packet_declarations(body);
         // Rule WEB: the body's webs before its parameters are walked.
-        self.webs_enter(cfx.module, params, body);
+        let resumable = *is_async
+            || *is_generator
+            || self.modules[cfx.module as usize]
+                .1
+                .async_step_closures
+                .contains(func_id)
+            || perry_hir::fn_proto::function_body_returns_generator_object(body);
+        self.webs_enter(cfx.module, params, body, resumable);
         self.params(cfx, params);
         self.step_register(cfx.module, params, body);
         if *is_generator {
