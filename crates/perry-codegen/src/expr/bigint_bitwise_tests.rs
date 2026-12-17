@@ -8,11 +8,11 @@ use crate::{compile_module, CompileOptions};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 
-const A: u32 = 1;
-const B: u32 = 2;
+pub(super) const A: u32 = 1;
+pub(super) const B: u32 = 2;
 const X: u32 = 3;
 
-fn param(id: u32, ty: Type) -> Param {
+pub(super) fn param(id: u32, ty: Type) -> Param {
     Param {
         byte_offset: 0,
         id,
@@ -25,7 +25,7 @@ fn param(id: u32, ty: Type) -> Param {
     }
 }
 
-fn bin(op: BinaryOp, left: Expr, right: Expr) -> Expr {
+pub(super) fn bin(op: BinaryOp, left: Expr, right: Expr) -> Expr {
     Expr::Binary {
         byte_offset: 0,
         op,
@@ -35,7 +35,7 @@ fn bin(op: BinaryOp, left: Expr, right: Expr) -> Expr {
 }
 
 /// `function f(a, b) { <body> }`, called once from module init, as IR.
-fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
+pub(super) fn function_ir(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> String {
     let mut module = Module::new(name);
     module.init.push(Stmt::Expr(Expr::Call {
         byte_end: 0,

@@ -127,6 +127,7 @@ pub(crate) fn expand(
     let mut slots = Vec::with_capacity(sig.params.len());
     let mut params = Vec::new();
     let mut ranges = Vec::new();
+    let mut zero_tol = Vec::new();
     for (i, lanes) in fact.params.iter().enumerate() {
         let layout = lanes
             .as_ref()
@@ -136,10 +137,12 @@ pub(crate) fn expand(
                 if l.present.is_some() {
                     params.push(FactsRep::Boxed);
                     ranges.push(None);
+                    zero_tol.push(false);
                 }
                 for n in &layout.numeric {
                     params.push(if *n { FactsRep::F64 } else { FactsRep::Boxed });
                     ranges.push(None);
+                    zero_tol.push(false);
                 }
                 slots.push(Slot::Lanes {
                     present: l.present.is_some(),
@@ -149,6 +152,7 @@ pub(crate) fn expand(
             _ => {
                 params.push(sig.params[i]);
                 ranges.push(sig.ranges[i]);
+                zero_tol.push(sig.zero_ok(i));
                 slots.push(Slot::Plain);
             }
         }
@@ -162,7 +166,8 @@ pub(crate) fn expand(
             ranges,
             ret: sig.ret,
             this_class: sig.this_class,
-            zero_ok: sig.zero_ok,
+            zero_tol,
+            ret_zero_tol: sig.ret_zero_tol,
             record_params: Vec::new(),
             record_ret: None,
         },
@@ -563,6 +568,7 @@ pub(crate) fn try_lower_call(
                         None,
                         v,
                         &format!("signature argument {i} lane {j} @{offset}"),
+                        site.sig.zero_ok(lane + j),
                     );
                     raw.push((DOUBLE, v.clone()));
                 }
@@ -594,6 +600,7 @@ pub(crate) fn try_lower_call(
                     site.sig.ranges[lane],
                     &value,
                     &format!("signature argument {i} @{offset}"),
+                    site.sig.zero_ok(lane),
                 );
                 raw.push(match rep.encoding() {
                     super::FactsEnc::I32 => (I32, ctx.block().fptosi(DOUBLE, &value, I32)),

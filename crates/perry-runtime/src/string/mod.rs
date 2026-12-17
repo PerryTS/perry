@@ -185,7 +185,7 @@ pub use alloc::{
     js_string_length, js_string_materialize_to_heap, js_string_new_sso,
 };
 pub use append::{js_string_append, js_string_append_known_heap};
-pub use base64_codec::{js_atob, js_btoa};
+pub use base64_codec::{forgiving_base64_decode, js_atob, js_btoa};
 #[cfg(test)]
 pub(crate) use char_ops::test_string_to_char_array_with_pre_element_alloc_hook;
 pub use char_ops::{

@@ -705,6 +705,7 @@ fn allocate_fields(count: u32, tail: u32) -> *mut ObjectHeader {
 #[inline]
 unsafe fn finish_header(object: *mut ObjectHeader, shape: LayoutWord) -> *mut ObjectHeader {
     (*object).class_id = 0;
+    super::layout_desc::debug_assert_word_admits(object, 0, shape);
     (*object).parent_class_id = shape.0;
     shapes::log_stamped_shape_keys(shape.0);
     // GC_STORE_AUDIT(INIT): unpublished fresh object has no metadata.

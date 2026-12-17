@@ -142,14 +142,14 @@ fn the_protocol_itself_reached_the_generator_before() {
     assert!(bad.is_empty(), "lost: {bad:?}\nall: {t:?}");
 }
 
-/// A program that only steps its generators (for-of, `next`, spread,
-/// `yield*`) names none of the inherited members: same facts.
+/// A program that only steps its generators (for-of, `next`, spread) names
+/// none of the inherited members: same facts.
 #[test]
 fn a_program_that_only_steps_keeps_its_facts() {
     let src = r#"
 class P { x = 1; }
 function* inner() { yield new P(); }
-function* outer() { yield* inner(); yield new P(); }
+function* outer() { for (const p of inner()) yield p; yield new P(); }
 let s = 0;
 for (const p of outer()) s += p.x;
 const g = outer();
@@ -168,4 +168,46 @@ console.log(s, [...inner()].length);
             .join("\n")
     };
     assert_eq!(dump(true), dump(false));
+}
+
+/// `yield*` is no plain step: its lowering gets the delegate's iterator
+/// through the inherited `[Symbol.iterator]` (GetIterator, ECMA-262 7.4.3)
+/// and pulls with the delegate's captured `next` only when `typeof next
+/// === "function"` (`perry-transform` `generator/linearize.rs`). With the
+/// rules that arm runs and the IterResults of its pulls reach `outer`'s
+/// values; without them the inherited member reads no value, `typeof` of
+/// it is no type name, and the arm never runs (the yielded values still
+/// arrive by the other route). Before R-TYPEOF-STR `typeof` was any
+/// String, which kept that arm open in the control too and hid it.
+#[test]
+fn yield_star_reaches_the_delegate_through_its_inherited_members() {
+    let src = r#"
+function hit() {}
+class P { x = 1; }
+class Q { x = 2; }
+function* inner() { yield new Q(); }
+function* outer() { yield* inner(); yield new P(); }
+let s = 0;
+for (const p of outer()) s += p.x;
+console.log(s);
+"#;
+    let recv = |rule: bool| {
+        let (pf, _) = solved(src, rule);
+        let at = src.find("p.x").expect("site") as u32;
+        let site = pf
+            .sites
+            .iter()
+            .find(|s| s.key == "x" && !s.is_call && (at..=at + 4).contains(&s.byte_offset))
+            .unwrap_or_else(|| panic!("no .x site at {at}\n{}", pf.dump_text()));
+        site.receivers.clone()
+    };
+    let on = recv(true);
+    let off = recv(false);
+    assert!(on.iter().any(|r| r == "t.ts:Q"), "with the rules: {on:?}");
+    assert!(off.iter().all(|r| on.contains(r)), "the control adds nothing: {off:?} vs {on:?}");
+    let extra: Vec<_> = on.iter().filter(|r| !off.contains(r)).collect();
+    assert!(
+        !extra.is_empty() && extra.iter().all(|r| r.starts_with("obj:IterResult@")),
+        "with the rules the delegate's pulls add their IterResults: {extra:?}"
+    );
 }

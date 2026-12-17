@@ -856,7 +856,8 @@ fn run_startup_notice(config: &EmbeddedUpdateConfig) {
     // `args()` panic-drops the process on a non-UTF-8 argument, and this runs
     // from `main` before any app code. An argument we cannot read is simply not
     // the update command.
-    let first_arg = std::env::args_os()
+    let first_arg = crate::process::host_args_os()
+        .into_iter()
         .nth(1)
         .and_then(|raw| raw.into_string().ok());
     let env = CheckEnv {

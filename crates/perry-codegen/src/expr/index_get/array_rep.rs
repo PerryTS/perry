@@ -392,7 +392,7 @@ fn elem_test(
             let not_negative_zero = ctx.block().icmp_ne(I64, raw, "-9223372036854775808");
             let mut ok = ctx.block().and(I1, &exact, &not_negative_zero);
             // −0 tolerance (wpfacts PR D): a tolerated element may be `-0`.
-            if ctx.wpfacts.zero_sign_tolerated {
+            if ctx.wpfacts.zero_tolerant_elems {
                 ok = ctx.block().or(I1, &ok, &exact);
             }
             ctx.block().cond_br(&ok, next_l, miss_l);

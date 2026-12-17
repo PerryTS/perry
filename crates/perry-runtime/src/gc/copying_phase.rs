@@ -144,22 +144,24 @@ pub(super) struct CopiedMinorFinalizationDiag {
 /// performs the original calls without reading the clock or building strings.
 pub(super) fn finalize_dead_copied_minor_from_space_side_allocations<const DIAGNOSTICS: bool>(
     malloc_swept: bool,
+    traced: bool,
 ) -> CopiedMinorFinalizationDiag {
     let diag = DIAGNOSTICS && super::gc_diag_enabled();
     let total_start = diag.then(Instant::now);
     let mut out = CopiedMinorFinalizationDiag::default();
 
     let start = diag.then(Instant::now);
-    out.stores = crate::arena::finalize_dead_copied_minor_from_space_owned_stores();
+    out.stores = crate::arena::finalize_dead_copied_minor_from_space_owned_stores(traced);
     out.stores_ns = start.map_or(0, |start| start.elapsed().as_nanos() as u64);
 
     let start = diag.then(Instant::now);
-    out.lazy_tapes = crate::json_tape_store::finalize_dead_copied_minor_from_space_lazy_tapes();
+    out.lazy_tapes =
+        crate::json_tape_store::finalize_dead_copied_minor_from_space_lazy_tapes(traced);
     out.lazy_tape_ns = start.map_or(0, |start| start.elapsed().as_nanos() as u64);
 
     let start = diag.then(Instant::now);
     out.dead_owner_detail =
-        super::dead_owner::prune_dead_owner_side_tables_copied_minor(malloc_swept);
+        super::dead_owner::prune_dead_owner_side_tables_copied_minor(malloc_swept, traced);
     out.dead_owner_ns = start.map_or(0, |start| start.elapsed().as_nanos() as u64);
     out.total_ns = total_start.map_or(0, |start| start.elapsed().as_nanos() as u64);
     out

@@ -147,8 +147,11 @@ pub fn collect_loop_bounded_i32_locals(
     st.module_consts = compile_time_constants
         .iter()
         .filter_map(|(&id, &v)| {
-            (v.is_finite() && v.fract() == 0.0 && v.abs() <= i32::MAX as f64)
-                .then_some((id, v as i64))
+            (v.is_finite()
+                && v.fract() == 0.0
+                && v.abs() <= i32::MAX as f64
+                && !(v == 0.0 && v.is_sign_negative()))
+            .then_some((id, v as i64))
         })
         .collect();
     collect_declarations(stmts, &mut st);
@@ -263,8 +266,11 @@ fn analysed_state(stmts: &[Stmt], compile_time_constants: &HashMap<u32, f64>) ->
     st.module_consts = compile_time_constants
         .iter()
         .filter_map(|(&id, &v)| {
-            (v.is_finite() && v.fract() == 0.0 && v.abs() <= i32::MAX as f64)
-                .then_some((id, v as i64))
+            (v.is_finite()
+                && v.fract() == 0.0
+                && v.abs() <= i32::MAX as f64
+                && !(v == 0.0 && v.is_sign_negative()))
+            .then_some((id, v as i64))
         })
         .collect();
     collect_declarations(stmts, &mut st);
@@ -307,8 +313,12 @@ fn fits_i32(n: i64) -> bool {
 fn integer_literal(e: &Expr) -> Option<i64> {
     match e {
         Expr::Integer(n) => Some(*n),
+        // `-0` is integral but an i32 slot would hold `+0`.
         Expr::Number(f)
-            if f.is_finite() && f.fract() == 0.0 && f.abs() <= 9.007_199_254_740_992e15 =>
+            if f.is_finite()
+                && f.fract() == 0.0
+                && f.abs() <= 9.007_199_254_740_992e15
+                && !(*f == 0.0 && f.is_sign_negative()) =>
         {
             Some(*f as i64)
         }

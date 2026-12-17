@@ -109,6 +109,7 @@ pub fn run_with_parse_cache(
     args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
     // The flag is folded into `target`; the build-cache key hashes the whole args.
     args.wasi_preview = None;
+    super::wasi_flavour::require_support(args.target.as_deref())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
@@ -905,7 +906,8 @@ fn compile_target(
     }
     #[cfg(feature = "target-wasi")]
     if web_runtime {
-        ctx.web_ffi = web_ffi::bind_declares(&ctx, &codegen_modules, &mut prepared_options);
+        ctx.web_ffi =
+            web_ffi::bind_declares(&ctx, &codegen_modules, &mut prepared_options, args.quiet);
     }
     let mut owned_modules = std::mem::take(&mut ctx.native_modules);
     for (path, module) in &owned_modules {

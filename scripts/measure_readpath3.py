@@ -74,9 +74,7 @@ def compile_arm(root, out, arm, names):
         return {filename: {
             'sha256': hashlib.sha256((lane / 'target/release' / filename).read_bytes()).hexdigest(),
             'mtime_ns': (lane / 'target/release' / filename).stat().st_mtime_ns,
-        } for filename in ['perry', 'libperry_runtime.a', 'libperry_stdlib.a',
-                           'libperry_ext_http.a', 'libperry_ext_net.a',
-                           'libperry_ext_ws.a', 'libperry_ext_zlib.a']}
+        } for filename in ['perry', 'libperry_runtime.a', 'libperry_stdlib.a']}
 
     before = archives()
     status = {}

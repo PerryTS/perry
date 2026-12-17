@@ -1045,31 +1045,20 @@ pub(super) fn cp_ipc_disconnect(handle: u64) -> bool {
 // or the sync result fields, so it is `unknown` too.
 crate::realm_decl! { "node:child_process.spawn", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.spawn(command[, args][, options])` — returns a live streaming
-/// ChildProcess (#1934). `cmd_ptr`/`args_ptr` are raw (unboxed) `StringHeader`
-/// / `ArrayHeader` pointers; `opts_ptr` is a raw heap pointer (or 0). The
+/// ChildProcess (#1934). `cmd_ptr` is a raw `StringHeader` pointer; `args` and
+/// `options` are the operands' JS values (`undefined` when absent). The
 /// object SHAPE matches the former buffered implementation (`pid`, `exitCode`,
 /// `signalCode`, `killed`, `connected`, `spawnargs`, `spawnfile`, `stdout`,
 /// `stderr`, `stdin`, `stdio`) plus the hidden `__cpHandle` registry key.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_child_process_spawn_streams(
-    cmd_ptr: i64,
-    args_ptr: i64,
-    opts_ptr: i64,
-) -> f64 {
+pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, options: f64) -> f64 {
     cp_require_process_support();
-    let (cmd_str, arg_strs) = unsafe {
-        (
-            cp_read_string_header(cmd_ptr),
-            cp_read_arg_strings(args_ptr),
-        )
-    };
+    let cmd_str = unsafe { cp_read_string_header(cmd_ptr) };
+    let arg_strs = cp_args_from_value(args);
     validate::cp_validate_no_null_bytes("file", &cmd_str);
-    unsafe { validate::cp_validate_raw_args(args_ptr) };
+    let args = validate::cp_validate_args(args);
 
-    // `opts_ptr` arrives as a raw (unboxed) heap pointer; re-box it so the
-    // options helpers can read `cwd`/`env`/`shell`. Small values mean
-    // no-options (codegen passes 0) — leave it undefined then.
-    let opts_val = cp_options_from_raw_args(args_ptr, opts_ptr);
+    let opts_val = cp_options_from_args(args, options);
     let abort_signal = cp_read_abort_signal(opts_val);
 
     // stdout/stderr Readable + stdin Writable sub-objects (unix: pipe

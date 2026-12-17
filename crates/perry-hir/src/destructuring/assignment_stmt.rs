@@ -8,9 +8,21 @@ use swc_common::Spanned;
 
 #[derive(Clone)]
 enum PreparedTarget {
-    Local(LocalId),
-    Property { object: Expr, property: String },
-    Index { object: Expr, index: Expr },
+    /// An identifier leaf, stored through `lower_ident_assignment` so a
+    /// `const` throws TypeError and an unresolvable name follows the same
+    /// sloppy-global / strict ReferenceError rules as `name = v` (#16804, #16805).
+    Ident {
+        name: String,
+        byte_offset: u32,
+    },
+    Property {
+        object: Expr,
+        property: String,
+    },
+    Index {
+        object: Expr,
+        index: Expr,
+    },
     Array(ast::ArrayPat),
     Object(ast::ObjectPat),
     Skip,
@@ -380,34 +392,35 @@ fn lower_object_assignment_from_expr(
                     }),
                 });
 
-                if let Some(id) = ctx.lookup_local(&name) {
-                    // `{ name = init }` (#14732): as in the declaration form, the
-                    // initializer runs only when the read is `undefined` (a NaN keeps
-                    // its value), and an anonymous function takes `name`.
-                    let read = Expr::LocalGet(value_id);
-                    let assigned = match &assign.value {
-                        Some(init) => Expr::Conditional {
-                            byte_offset: assign.span.lo.0,
-                            condition: Box::new(super::pattern_binding::is_strictly_undefined(
-                                read.clone(),
-                                assign.span.lo.0,
-                            )),
-                            then_expr: Box::new(super::pattern_binding::lower_default_named(
-                                ctx,
-                                init,
-                                Some(name.as_str()),
-                            )?),
-                            else_expr: Box::new(read),
-                        },
-                        None => read,
-                    };
-                    result.push(Stmt::Expr(Expr::LocalSet(id, Box::new(assigned))));
-                } else {
-                    return Err(anyhow!(
-                        "Assignment to undeclared variable in destructuring: {}",
-                        name
-                    ));
-                }
+                // `{ name = init }` (#14732): as in the declaration form, the
+                // initializer runs only when the read is `undefined` (a NaN keeps
+                // its value), and an anonymous function takes `name`.
+                let read = Expr::LocalGet(value_id);
+                let assigned = match &assign.value {
+                    Some(init) => Expr::Conditional {
+                        byte_offset: assign.span.lo.0,
+                        condition: Box::new(super::pattern_binding::is_strictly_undefined(
+                            read.clone(),
+                            assign.span.lo.0,
+                        )),
+                        then_expr: Box::new(super::pattern_binding::lower_default_named(
+                            ctx,
+                            init,
+                            Some(name.as_str()),
+                        )?),
+                        else_expr: Box::new(read),
+                    },
+                    None => read,
+                };
+                let byte_offset = assign.key.span.lo.0;
+                result.push(Stmt::Expr(
+                    crate::lower::expr_assign::lower_ident_assignment(
+                        ctx,
+                        name,
+                        Box::new(assigned),
+                        byte_offset,
+                    )?,
+                ));
             }
             ast::ObjectPatProp::Rest(rest) => {
                 // `{ ...rest } = source` → rest = ObjectRest(source, [named keys]).
@@ -525,14 +538,14 @@ fn prepare_assignment_target(
     match pat {
         ast::Pat::Ident(ident) => {
             let name = ident.id.sym.to_string();
-            if let Some(id) = ctx.lookup_local(&name) {
-                Ok((Vec::new(), PreparedTarget::Local(id), None))
-            } else {
-                Err(anyhow!(
-                    "Assignment to undeclared variable in destructuring: {}",
-                    name
-                ))
-            }
+            Ok((
+                Vec::new(),
+                PreparedTarget::Ident {
+                    name,
+                    byte_offset: ident.span.lo.0,
+                },
+                None,
+            ))
         }
         ast::Pat::Array(nested_arr) => {
             Ok((Vec::new(), PreparedTarget::Array(nested_arr.clone()), None))
@@ -629,7 +642,10 @@ fn value_with_default(
 
     Ok(Expr::Conditional {
         byte_offset,
-        condition: Box::new(Expr::IsUndefinedOrBareNan(Box::new(value.clone()))),
+        condition: Box::new(super::pattern_binding::is_strictly_undefined(
+            value.clone(),
+            byte_offset,
+        )),
         then_expr: Box::new(default_value),
         else_expr: Box::new(value),
     })
@@ -641,7 +657,14 @@ fn assign_prepared_target(
     value: Expr,
 ) -> Result<Vec<Stmt>> {
     match target {
-        PreparedTarget::Local(id) => Ok(vec![Stmt::Expr(Expr::LocalSet(id, Box::new(value)))]),
+        PreparedTarget::Ident { name, byte_offset } => Ok(vec![Stmt::Expr(
+            crate::lower::expr_assign::lower_ident_assignment(
+                ctx,
+                name,
+                Box::new(value),
+                byte_offset,
+            )?,
+        )]),
         PreparedTarget::Property { object, property } => Ok(vec![Stmt::Expr(Expr::PutValueSet {
             target: Box::new(object.clone()),
             key: Box::new(Expr::String(property)),
@@ -883,5 +906,48 @@ mod shorthand_default_tests {
     fn nested_shorthand_default_is_applied() {
         let stmts = lower("let q: any, r: any; [[q = 1], { r = 2 }] = [[], {}];");
         assert_defaulted(&stmts, "r", 2);
+    }
+}
+
+#[cfg(test)]
+mod ident_target_tests {
+    fn lower_debug(source: &str) -> anyhow::Result<String> {
+        let parsed = perry_parser::parse_typescript(source, "ident_target.ts").unwrap();
+        let hir = crate::lower_module(&parsed, "ident_target", "ident_target.ts")?;
+        Ok(format!("{:?}", hir.init))
+    }
+
+    /// #16804: every identifier leaf goes through `lower_ident_assignment`,
+    /// so a `const` leaf lowers to the const-assignment throw.
+    #[test]
+    fn const_leaf_throws() {
+        for source in [
+            "const c = 0; let a: any; [a, c] = [1, 2];",
+            "const c = 0; ({ c } = { c: 1 });",
+            "const c = 0; ({ k: c = 1 } = {});",
+            "const c = 0; let a: any; [a, ...c] = [1, 2];",
+            "const c = 0; for ([c] of [[1]]) {}",
+            "const c = 0; for ({ c } of [{ c: 1 }]) {}",
+        ] {
+            let hir = lower_debug(source).unwrap();
+            assert!(
+                hir.contains("js_throw_type_error_const_assignment"),
+                "{source}: const leaf must lower to the TypeError throw"
+            );
+        }
+    }
+
+    /// #16805: an undeclared identifier leaf is a run-time reference, not a
+    /// compile error.
+    #[test]
+    fn undeclared_leaf_compiles() {
+        for source in [
+            "for ([missing] of []) {}",
+            "[u1, ...u2] = [1, 2];",
+            "({ u3, k: u4 = 1 } = {});",
+            "function f() { 'use strict'; [s1] = [1]; }",
+        ] {
+            lower_debug(source).unwrap_or_else(|e| panic!("{source}: {e}"));
+        }
     }
 }

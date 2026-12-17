@@ -160,6 +160,9 @@ pub struct StopTop {
     /// solve goes on (nothing printed, no exit).
     #[cfg(test)]
     pub(crate) flow: Option<Vec<FlowArrival>>,
+    /// `PERRY_FACTS_STOP_AT_UNKNOWN` / `PERRY_FACTS_UNKNOWN_SEEDS`
+    /// (`unknown_seeds`): where each ⊤ is born and what it reaches.
+    pub(crate) seeds: Option<Box<crate::unknown_seeds::Seeds>>,
 }
 
 /// One ⊤ creation in flow record mode: its class (1 S, 2 A, 4 M), the node
@@ -249,7 +252,8 @@ impl StopTop {
             || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").ok().as_deref() == Some("1");
         let top = (capture && !anykey_capture)
             || std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() == Some("1");
-        if !top && !anykey {
+        let seeds = crate::unknown_seeds::Seeds::from_env();
+        if !top && !anykey && seeds.is_none() {
             return None;
         }
         let anykey_skip = std::env::var("PERRY_FACTS_STOP_ON_ANYKEY_SKIP")
@@ -280,7 +284,7 @@ impl StopTop {
             }
             _ => 7,
         };
-        // Any-key check alone: no ⊤ creation stops.
+        // Any-key check or seeds alone: no ⊤ creation stops here.
         let class = if top { class } else { 0 };
         Some(Box::new(StopTop {
             skip,
@@ -293,6 +297,7 @@ impl StopTop {
             rule_pos: NOPOS,
             topfrom: std::env::var_os("PERRY_TOPSTOP_TOPFROM").is_some(),
             shared_pos: NOPOS,
+            seeds,
             ..Default::default()
         }))
     }
@@ -942,6 +947,7 @@ impl Model {
                 }
             } else if src_top {
                 // An edge copy from a node that holds ⊤: propagation.
+                self.seed_copied(n, src);
                 return;
             } else if src == NO_NODE {
                 (1, "direct ⊤ token".into(), None)
@@ -952,6 +958,26 @@ impl Model {
                     Some(format!("sender: {}", self.node_words(src))),
                 )
             };
+        if self.seeds_on() {
+            let st = self.stop_top.as_ref().unwrap();
+            let named = st
+                .topvals
+                .get(&src)
+                .filter(|_| src_ok)
+                .map(|(w, l, p)| (src, *l, *p, w.clone()));
+            let pos = named.as_ref().map_or_else(|| st.cur_pos(), |v| v.2);
+            let why = named.as_ref().map_or(rule_name.as_str(), |v| v.3.as_str());
+            let why = why.to_string();
+            self.seed_made(
+                n,
+                class == 1,
+                named.map(|v| (v.0, v.1)),
+                &why,
+                rule_any,
+                pos,
+                at,
+            );
+        }
         let s = self.stop_top.as_mut().unwrap();
         #[cfg(test)]
         if let Some(f) = s.flow.as_mut() {
@@ -1338,6 +1364,9 @@ impl Model {
         what: &str,
         at: &'static Location<'static>,
     ) {
+        if self.seeds_on() {
+            self.seed_marker(t, what, at);
+        }
         let Some(s) = self.stop_top.as_mut() else {
             return;
         };
@@ -1502,7 +1531,7 @@ impl Model {
         }
     }
 
-    fn source_line(&self, p: (u32, u32)) -> Option<String> {
+    pub(crate) fn source_line(&self, p: (u32, u32)) -> Option<String> {
         let s = self.stop_top.as_ref()?;
         if p == NOPOS || p.0 == SHARED {
             return None;
