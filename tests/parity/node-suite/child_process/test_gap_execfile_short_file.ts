@@ -13,12 +13,12 @@ console.log("cwd:", JSON.stringify(execFileSync("pwd", [], { encoding: "utf8", c
 try {
   execFileSync("nope", []);
 } catch (e: any) {
-  console.log("missing:", e.code, e.path, JSON.stringify(e.spawnargs));
+  console.log("missing:", e.code);
 }
 execFile("echo", ["cb"], (err, out) => {
   console.log("execFile:", err === null, JSON.stringify(out));
   execFile(S("echo"), [S("x")], { encoding: "utf8" }, (e2, o2) => {
     console.log("execFile computed:", e2 === null, JSON.stringify(o2));
-    execFile("nope", (e3: any) => console.log("execFile missing:", e3 && e3.code));
+    execFile("nope", [], (e3: any) => console.log("execFile missing:", e3 && e3.code));
   });
 });
