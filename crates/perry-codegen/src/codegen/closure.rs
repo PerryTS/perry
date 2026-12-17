@@ -1015,6 +1015,41 @@ pub(super) fn compile_closure(
             .return_shape_class(func_id)
             .is_some(),
     );
+    // R-CLOSURE-LETS: the closure's own `let`s take the facts' Number and
+    // int32 proofs exactly as a function body's do (`codegen/function.rs`).
+    // wpfacts' node for a binding takes every write through the declaring
+    // body and every closure capturing it, so a plain local of this body is
+    // the same object as a function's. Boxed bindings and the bindings this
+    // closure captures keep their cells (R-NUM-CELL); `collect_let_ids`
+    // stops at expressions, so a nested closure's `let`s are its own. A
+    // versioned-loop clone, a resume frame, a generator wrapper and an async
+    // body keep their locals generic (resumable or scratch state).
+    let closure_lets_proven = !(versioned_loop_callback
+        || private_resume_frame
+        || private_async_resume_frame
+        || is_async
+        || is_generator
+        || cross_module.local_generator_funcs.contains(&func_id)
+        || cross_module.async_step_closures.contains(&func_id));
+    let (facts_number_lets, facts_int32_lets) = if closure_lets_proven {
+        let mut number = super::facts_number_locals::facts_number_lets(
+            &cross_module.wpfacts,
+            body,
+            &closure_boxed_vars,
+            module_globals,
+        );
+        let mut int32 = super::facts_int32_locals::lets(
+            &cross_module.wpfacts,
+            body,
+            &closure_boxed_vars,
+            module_globals,
+        );
+        number.retain(|id| !closure_captures.contains_key(id));
+        int32.retain(|id| !closure_captures.contains_key(id));
+        (number, int32)
+    } else {
+        (HashSet::new(), HashSet::new())
+    };
     let mut native_facts = crate::collectors::collect_native_region_fact_graph(
         body,
         &[],
@@ -1030,7 +1065,7 @@ pub(super) fn compile_closure(
         &cross_module.module_dispatch,
         // #9363: a closure body reads the same module-scope views.
         &cross_module.module_global_proven_types,
-        crate::codegen::facts_int32_locals::none(),
+        &facts_int32_lets,
     );
     if !versioned_loop_callback {
         if let Some(callback_shapes) = cross_module.array_callback_shapes.get(&func_id) {
@@ -1058,6 +1093,8 @@ pub(super) fn compile_closure(
         &mut shadow_slot_map,
         native_facts.number_by_construction_locals(),
     );
+    // A facts-proven Number `let` never holds a pointer either.
+    shadow_slot_map.retain(|id, _| !facts_number_lets.contains(id));
     let shadow_slot_clears_after_stmt = crate::collectors::collect_shadow_slot_clear_points(
         body,
         &shadow_slot_map,
@@ -1521,9 +1558,9 @@ pub(super) fn compile_closure(
         int_valued_i64_locals: native_facts.int_valued_i64_locals(),
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
-        facts_number_locals: crate::codegen::facts_number_locals::none(),
+        facts_number_locals: &facts_number_lets,
         facts_number_cells: &facts_number_cells,
-        facts_int32_locals: crate::codegen::facts_int32_locals::none(),
+        facts_int32_locals: &facts_int32_lets,
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         // Conservative: treat every slot as possibly-bound (param binds are
         // emitted before FnCtx exists here), so clears never get skipped.
