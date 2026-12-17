@@ -1425,6 +1425,15 @@ fn elision_for(
     if perry_wpfacts::ta_elements_enabled() {
         out.ta_elements.extend(mb.ta_elements.iter().copied());
     }
+    // R-SITE-ARR-NULLISH (wpfacts `site_reps`): empty with
+    // `PERRY_FACTS_SITE_ARR_REPS=0`.
+    if perry_wpfacts::site_arr_reps_enabled() {
+        for (offset, rep, nullish) in &mb.site_arr_reps {
+            if let perry_codegen::FactsRep::Arr(r) = facts_rep(perry_wpfacts::Rep::Arr(*rep)) {
+                out.site_arr_reps.insert(*offset, (r, *nullish));
+            }
+        }
+    }
     // R-TOINT-USES (wpfacts `toint_uses`).
     out.toint32_inputs.extend(mb.toint_locals.iter().copied());
     for (id, b) in &mb.locals {

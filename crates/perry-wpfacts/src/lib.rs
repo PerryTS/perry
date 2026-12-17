@@ -68,6 +68,7 @@ mod rest_elems;
 mod rest_fields;
 mod rooted;
 mod shadow_writes;
+mod site_reps;
 mod ta_elements;
 mod typeof_kinds;
 pub use shadow_writes::{ShadowLists, ShadowWrites};
@@ -1645,6 +1646,12 @@ fn compute_act<'a>(
         cfg.sabotage.as_deref() == Some("taelement"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    site_reps::collect(
+        &g,
+        &mut bindings,
+        cfg.sabotage.as_deref() == Some("sitearr"),
+        cfg.diagnostics.then_some(&mut rep_probe),
+    );
     element_keys::collect(&g, &mut bindings);
     element_keys::collect_signs(&g, &mut bindings);
     element_keys::collect_wide(&g, &mut bindings);
@@ -1985,6 +1992,12 @@ pub fn quiet_sites_enabled() -> bool {
 /// `PERRY_FACTS_TYPEOF_KINDS=0` turns rule R-TYPEOF-SET off (`typeof_kinds`).
 pub fn typeof_kinds_enabled() -> bool {
     typeof_kinds::enabled()
+}
+
+/// `PERRY_FACTS_SITE_ARR_REPS=0` turns rule R-SITE-ARR-NULLISH off
+/// (`site_reps`).
+pub fn site_arr_reps_enabled() -> bool {
+    site_reps::enabled()
 }
 
 /// `PERRY_FACTS_TA_ELEMENTS=0` turns the typed-array element-site fact off

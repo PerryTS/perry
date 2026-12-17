@@ -873,6 +873,10 @@ pub struct ModuleBindings {
     /// every copy, with bit `ta_elements::NULLISH` when the receiver may
     /// also be `null` or `undefined` (R-TA-SITE-NULLISH). Sorted.
     pub ta_elements: Vec<(u32, u8)>,
+    /// Rule R-SITE-ARR-NULLISH (`site_reps`): by `element_offset`, the
+    /// `Arr` rep of an element read's receiver at every copy of the site,
+    /// and whether it may also be `undefined` or `null`. Sorted.
+    pub site_arr_reps: Vec<(u32, ArrRep, bool)>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
     /// Index stores by `element_offset` whose key the facts took to be at
