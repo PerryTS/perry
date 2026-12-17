@@ -212,7 +212,8 @@ pub(super) fn rewrite_mutable_registered_roots_with_sources(
     valid_ptrs: &ValidPointerSet,
     mut root_sources: Option<&mut RootSourcesTraceStats>,
 ) {
-    let scanners: Vec<MutableRootScannerEntry> = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    let scanners: Vec<MutableRootScannerEntry> =
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
     let mut visitor = RuntimeRootVisitor::for_rewrite(valid_ptrs);
     for entry in scanners {
         let stats = match &mut root_sources {

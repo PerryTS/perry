@@ -94,6 +94,14 @@ struct Seed {
     packed: &'static [u8],
 }
 
+/// The `{value, done}` image list cell (its user address). Used by the
+/// external-gc weak-host fixtures (`gc/external_weak_tests.rs`).
+#[cfg(feature = "external-gc")]
+pub(in crate::gc) fn value_done_list() -> u64 {
+    let _list = hold_list();
+    image_list([0, 1]) as u64
+}
+
 /// Install the `{value, done}` seed on the image list under fixture content
 /// `content`, for an image object to carry: its layout word.
 pub(in crate::gc) fn install_value_done_seed(content: u32) -> LayoutWord {
@@ -621,7 +629,7 @@ fn born_seed_record(
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
         assert_eq!(
-            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false, None),
             1
         );
         assert_eq!(born[0], 1);
@@ -687,7 +695,7 @@ fn copied_seed_record(
         assert_eq!(published.node(), 2);
         let mut born = [0u64];
         let before = shapes::shapes_store::written_calls();
-        let copied = shapes::birth_seed_records(&[row], &[entry], &mut born, true);
+        let copied = shapes::birth_seed_records(&[row], &[entry], &mut born, true, None);
         let derived = shapes::shapes_store::written_calls() - before;
         (
             copied,
@@ -880,9 +888,7 @@ extern "C" fn constfn_fixture_body(
 }
 
 /// R-STATIC-BAND S2: the `{value, done}` seed with a ConstFn body at slot 1
-/// (rep lane 1 SPECIAL) born from its image row: the row carries no facts key
-/// (the runtime folds the body's metadata identity), and birth indexes the
-/// record itself. Answers the verifier's difference (`None`: the born record
+/// (rep lane 1 SPECIAL). Answers the verifier's difference (`None`: the born record
 /// is the record `final_layout_constfn` publishes, same body list, indexed,
 /// in its family) and whether the static ConstFn intern of the same facts
 /// answers the born word without minting.
@@ -929,7 +935,20 @@ fn born_constfn_seed_record(
     let entry = PerrySeedImageEntryV2 {
         node: 1,
         flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
-        facts: 0,
+        facts: perry_abi::facts::facts_finish(perry_abi::facts::facts_fold_constfn(
+            perry_abi::facts::facts_fold_scalars(
+                perry_abi::facts::list_identity(2, 0),
+                2,
+                2,
+                0,
+                perry_abi::ShapeObjectKind::Ordinary.code(),
+                0,
+                perry_abi::facts::PROTO_ID_DEFAULT,
+                0,
+                row.rep,
+            ),
+            [(1, 0)].into_iter(),
+        )),
         colour_mask: [0; 2],
         colour_store_mask: [0; 2],
     };
@@ -942,11 +961,16 @@ fn born_constfn_seed_record(
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
         assert_eq!(
-            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false, None),
             1
         );
         assert_eq!(born[0], 1);
-        shapes::born_constfn_record_differs(&row, word, &infos)
+        let key = if sabotage == Some(shapes::SeedRecordSabotage::WrongFactsKey) {
+            entry.facts ^ 1
+        } else {
+            entry.facts
+        };
+        shapes::born_constfn_record_differs(&row, word, &infos, key)
     };
     let differs = match sabotage {
         Some(which) => shapes::with_seed_record_sabotage(which, birth),
@@ -992,6 +1016,12 @@ fn born_constfn_seed_records_are_the_computed_records() {
         interned,
         "the static ConstFn publication answers the born word"
     );
+}
+
+#[test]
+fn a_constfn_image_with_the_wrong_link_time_key_differs() {
+    let (differs, _) = born_constfn_seed_record(Some(shapes::SeedRecordSabotage::WrongFactsKey));
+    assert_eq!(differs, Some("ConstFn link-time facts key"));
 }
 
 /// Twin: a ConstFn record born outside the exact-facts index is not found
@@ -1156,7 +1186,13 @@ fn band_for(
         desc_row_count: 0,
         desc_rows: std::ptr::null(),
         complete: 0,
-        _pad: 0,
+        builtins: 0,
+        family_nodes: [0, 0],
+        row_first: 0,
+        row_count: 0,
+        rows: std::ptr::null(),
+        row_seeds: std::ptr::null(),
+        desc_records: std::ptr::null(),
     }))
 }
 
@@ -1407,6 +1443,15 @@ fn value_done_facts() -> u64 {
 /// `birth_declared_row`: (born, records `ShapeSlab::written` derived during
 /// the birth, the verifier's verdict against the computed record).
 fn born_desc_row(sabotage: bool, flags: u32) -> (bool, u32, Option<String>) {
+    born_desc_row_from(sabotage, flags, None)
+}
+
+/// [`born_desc_row`], the record copied from `image` when given (R-ROW-IMAGE).
+fn born_desc_row_from(
+    sabotage: bool,
+    flags: u32,
+    image: Option<perry_abi::shape_record::PerryShapeRecordV1>,
+) -> (bool, u32, Option<String>) {
     use crate::codegen_abi::{PerryBandDescRowV1, ShapeId};
     use crate::object::canonical_keys as ck;
     let _list = hold_list();
@@ -1448,6 +1493,7 @@ fn born_desc_row(sabotage: bool, flags: u32) -> (bool, u32, Option<String>) {
             shapes::PROTO_ID_DEFAULT,
             0,
             &row,
+            image.as_ref(),
         );
         shapes::DESC_ROW_SABOTAGE.with(|s| s.set(false));
         let derived = shapes::shapes_store::written_calls() - before;
@@ -1477,6 +1523,46 @@ fn a_desc_row_record_is_copied_not_derived() {
 #[test]
 fn sabotaged_desc_row_birth_dropping_enum_bits_differs_from_the_computed_record() {
     let (born, _, differs) = born_desc_row(true, DESC_ROW_PLAIN);
+    assert!(born);
+    assert!(differs.is_some(), "the twin must go red");
+}
+
+/// R-ROW-IMAGE (desc rows): the driver's record of the `{value, done}` row
+/// (`desc_seed_row` over the row's facts), with `enum_bits` as the row's.
+fn desc_image_row(enum_bits: u32) -> perry_abi::shape_record::PerryShapeRecordV1 {
+    perry_abi::shape_record::desc_seed_row(perry_abi::shape_record::DescRowInputs {
+        count: 2,
+        slot_count: 2,
+        rep: 0,
+        node: 2,
+        proto_id: shapes::PROTO_ID_DEFAULT,
+        summary: 0,
+        no_function_method: true,
+        element_descriptors: false,
+        enum_bits,
+        mapped: false,
+        optional_trail: false,
+        colour_mask: [1 << 5, 0],
+        colour_store_mask: [1 << 5, 0],
+    })
+}
+
+/// R-ROW-IMAGE (desc rows): a descriptor row's record copied from the
+/// driver's image record is the computed one, indexed and in its family,
+/// with no list derivation.
+#[test]
+fn a_desc_image_row_is_the_computed_record() {
+    let (born, derived, differs) =
+        born_desc_row_from(false, DESC_ROW_PLAIN, Some(desc_image_row(perry_abi::facts::ENUM_ANY)));
+    assert!(born, "the row's record is born");
+    assert_eq!(derived, 0, "a copied row derives nothing from its list");
+    assert_eq!(differs, None, "the copied record is the computed one");
+}
+
+/// Twin: an image record that lost the enumeration bits differs.
+#[test]
+fn a_desc_image_row_without_its_enum_bits_differs_from_the_computed_record() {
+    let (born, _, differs) = born_desc_row_from(false, DESC_ROW_PLAIN, Some(desc_image_row(0)));
     assert!(born);
     assert!(differs.is_some(), "the twin must go red");
 }
@@ -1521,9 +1607,9 @@ fn born_unbanded_row(sabotage: Option<shapes::SeedRecordSabotage>) -> (u32, bool
         let _no_gc = GcSuppressScope::new();
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
-        let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false);
+        let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false, None);
         let before = shapes::shapes_store::written_calls();
-        let unbanded = shapes::birth_unbanded_row(&row, &entry);
+        let unbanded = shapes::birth_unbanded_row(&row, &entry, false);
         let derived = shapes::shapes_store::written_calls() - before;
         (banded + born[0] as u32, unbanded, derived, shapes::born_seed_record_differs(&row, &entry, word))
     };
@@ -1535,6 +1621,7 @@ fn born_unbanded_row(sabotage: Option<shapes::SeedRecordSabotage>) -> (u32, bool
 
 #[test]
 fn an_unbanded_row_is_born_after_the_band_rows_as_the_computed_record() {
+
     let (banded, unbanded, derived, differs) = born_unbanded_row(None);
     assert_eq!(banded, 0, "birth_seed_records leaves an unbanded row");
     assert!(unbanded, "birth_unbanded_row bears it");
@@ -1551,3 +1638,129 @@ fn sabotaged_unbanded_birth_without_the_facts_index_differs() {
     assert_eq!(differs, Some("exact-facts index"), "the twin must go red");
 }
 
+/// A ConstFn seed's image storage as the driver lays it out: the bodies, then
+/// the writable extension. Never freed, as the program image.
+#[repr(C)]
+struct ConstFnStorage {
+    entries: [crate::codegen_abi::ConstFnStaticEntry; 1],
+    header: perry_abi::shape_record::PerryShapeExtrasV1<usize>,
+}
+
+fn constfn_storage() -> &'static mut ConstFnStorage {
+    use perry_abi::shape_record::{ConstFnSlotInfo, PerryShapeExtrasV1};
+    let info = crate::fn_info!(constfn_fixture_body, 0;
+        with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE));
+    Box::leak(Box::new(ConstFnStorage {
+        entries: [crate::codegen_abi::ConstFnStaticEntry { slot: 1, info }],
+        header: PerryShapeExtrasV1 {
+            constfn_infos: Box::<[ConstFnSlotInfo]>::from([ConstFnSlotInfo {
+                slot: 1,
+                info: info as usize as u64,
+            }])
+            .into(),
+            brands: Box::<[u64]>::default().into(),
+            tail_to_any: Box::<[std::sync::atomic::AtomicU32]>::default().into(),
+            to_nopointer: 0.into(),
+            to_any: 0.into(),
+            rollback_parent: 0.into(),
+            created_birth_shape: 0.into(),
+            field_define_target: 0,
+            integrity_targets: [0; 3],
+            integrity_flags: 0,
+            steps: 0,
+        },
+    }))
+}
+
+/// The primary's adoption of two ConstFn seeds on `storage`, then `after`
+/// with the two seed rows and their words.
+fn adopted_constfn_seeds(
+    storage: [*mut ConstFnStorage; 2],
+    after: impl FnOnce(&[PerryStaticSeedV1; 2], [LayoutWord; 2]),
+) {
+    use crate::codegen_abi::{PerrySeedImageEntryV2, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED};
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let nodes = value_done_nodes(list, k);
+    ck::reset_for_test();
+    let mut seeds = [
+        Seed::new(0x3b1, b"value\0done\0"),
+        Seed::new(0x3b2, b"value\0done\0"),
+    ];
+    let words = [seeds[0].word(), seeds[1].word()];
+    let mut storage = storage.into_iter();
+    let rows = seeds.each_mut().map(|seed| {
+        let mut row = seed.row(Some(k), list);
+        row.rep = 0b11 << 2;
+        row.constfn = storage.next().unwrap().cast();
+        row.constfn_count = 1;
+        row
+    });
+    // The band indexes an adopted row; birth reads no facts key here.
+    let entries = [(); 2].map(|()| PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
+        facts: 0,
+        colour_mask: [0; 2],
+        colour_store_mask: [0; 2],
+    });
+    crate::object::layout_probe::with_driver_colouring_for_test(Some(false), || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&nodes));
+        ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        let mut born = [0u64];
+        assert_eq!(
+            shapes::birth_seed_records(&rows, &entries, &mut born, true, None),
+            2
+        );
+        after(&rows, words);
+    });
+}
+
+/// `perry_image_restart_v1` and the next run's seeds: both first-run records
+/// are still present, so the seeds answer from them. Each keeps its own image
+/// header and learned bit, and no header gets a second record.
+#[test]
+fn a_restart_reseeds_on_the_kept_image_records() {
+    let storage = [constfn_storage(), constfn_storage()].map(|s| &raw mut *s);
+    adopted_constfn_seeds(storage, |rows, words| {
+        let to_any = || {
+            storage.map(|s| unsafe { &(*s).header.to_any }.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        let owners = shapes::verify_extras_owners();
+        assert!(owners.1 >= 2, "both records are image-owned: {owners:?}");
+        // The second record learns through its header; the first does not.
+        assert!(shapes::shape_record_for_word(words[1])
+            .unwrap()
+            .deprecate_special_to_any(1));
+        assert_eq!(to_any(), [0, 2]);
+        crate::image_restart::perry_image_restart_v1();
+        for row in rows {
+            static_shapes::install_image_seed(row);
+        }
+        assert_eq!(shapes::verify_extras_owners(), owners);
+        assert_eq!(to_any(), [0, 2], "the restart and the seeds keep the bits");
+        // The live records still read and write these headers: the second
+        // knows its bit, the first learns it now.
+        let learns = words.map(|word| {
+            shapes::shape_record_for_word(word)
+                .unwrap()
+                .deprecate_special_to_any(1)
+        });
+        assert_eq!((learns, to_any()), ([true, false], [2, 2]));
+    });
+}
+
+/// Twin: two seeds whose rows name one header (a copied record that keeps the
+/// tagged word) are refused at adoption.
+#[test]
+#[should_panic(expected = "two live shape records hold one extension")]
+fn sabotaged_adoption_of_one_header_by_two_records_is_refused() {
+    let one = &raw mut *constfn_storage();
+    adopted_constfn_seeds([one; 2], |_, _| {
+        shapes::verify_extras_owners();
+    });
+}

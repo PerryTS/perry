@@ -450,3 +450,64 @@ fn a_nullable_data_view_parameter_in_a_loop_gets_the_proof_and_null_takes_the_ru
     assert!(ir.contains("dv.hoisted"), "{ir}");
     assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
 }
+
+/// NULLDV: a nullish receiver throws before an argument that can run code
+/// (13.3.6.1 EvaluateCall). An argument that may run code gets the receiver
+/// test (`dv.nullish`, the runtime entry, `unreachable`) before it is
+/// evaluated, at proven, declared and unknown receivers alike; literals,
+/// plain locals and Number arithmetic over them get none.
+#[test]
+fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
+    let add = |l: Expr, r: Expr| Expr::Binary {
+        op: perry_hir::BinaryOp::Add,
+        left: Box::new(l),
+        right: Box::new(r),
+        byte_offset: 0,
+    };
+    let inert = [
+        vec![Expr::LocalGet(KEY), Expr::Bool(true)],
+        vec![add(Expr::LocalGet(KEY), Expr::Integer(4))],
+        vec![Expr::Integer(0)],
+    ];
+    for proven in [true, false] {
+        for args in inert.clone() {
+            let ir = body(&compile("getUint32", args.clone(), proven));
+            assert!(!ir.contains("dv.nullish"), "{args:?} is inert:\n{ir}");
+        }
+    }
+    // `le + p` (le: any) may run valueOf; `le.x` may run a getter.
+    let reads = [
+        add(Expr::LocalGet(ORDER), Expr::LocalGet(KEY)),
+        Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(ORDER)),
+            property: "x".to_string(),
+            byte_offset: 90,
+        },
+    ];
+    for (proven, ty) in [
+        (true, Type::Named("DataView".to_string())),
+        (false, Type::Named("DataView".to_string())),
+        (false, Type::Any),
+    ] {
+        for arg in reads.clone() {
+            let ir = body(&compile_typed("getUint32", vec![arg.clone()], proven, ty.clone()));
+            let test = ir.find("\ndv.nullish").unwrap_or_else(|| panic!("{arg:?}: no receiver test:\n{ir}"));
+            assert!(
+                ir.contains(crate::nanbox::TAG_NULL_I64) && ir.contains("unreachable"),
+                "{arg:?}: null test and no continuation:\n{ir}"
+            );
+            // The argument is lowered in the receiver's continuation.
+            let cont = ir.find("\ndv.recv").expect("continuation block");
+            assert!(test < cont, "{ir}");
+        }
+        let ir = body(&compile_typed(
+            "setUint32",
+            vec![Expr::LocalGet(KEY), add(Expr::LocalGet(ORDER), Expr::LocalGet(KEY))],
+            proven,
+            ty.clone(),
+        ));
+        assert!(ir.contains("dv.nullish"), "set:\n{ir}");
+        assert!(ir.contains("js_data_view_set_direct"), "set:\n{ir}");
+    }
+}

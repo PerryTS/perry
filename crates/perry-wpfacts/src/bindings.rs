@@ -326,6 +326,16 @@ pub struct ArrRep {
     /// `rest_elems`): each element slot holds an I32 word
     /// `INT32_TAG | (u32)v` for the Array's whole life.
     pub at_rest: bool,
+    /// R-NOPTR-ELEM: no element word of any token is ever a pointer. The
+    /// element node (`Model::all_fields`, the node `elem` reads) holds no
+    /// object, String, BigInt or Symbol value and no ⊤: every element word
+    /// is a double, an INT32 box, a singleton special or the hole. The same
+    /// claim on the same node under the same token admission as `elem` F64
+    /// ("only Numbers"), asking "no pointer kind" instead; true whenever
+    /// `elem` is F64 or I32. A Boxed store over such an Array retires no
+    /// pointer, so it needs no test of the old word
+    /// (`perry-codegen expr::index_set_rep`).
+    pub noptr: bool,
 }
 
 /// The encoding of a value's slot: how its word is stored and passed.
@@ -368,6 +378,7 @@ impl ArrRep {
             fixed: a.fixed && b.fixed,
             im: a.im && b.im,
             at_rest: a.at_rest && b.at_rest,
+            noptr: a.noptr && b.noptr,
         }
     }
 }
@@ -409,20 +420,27 @@ impl Rep {
         }
     }
 
-    /// `boxed`, `f64`, `i32`, or `arr<elem,floor[,dense][,fixed]>`.
+    /// `boxed`, `f64`, `i32`, or
+    /// `arr<elem,floor[,dense][,fixed][,im][,rest][,np]>` (`np`: `noptr`,
+    /// named only beside Boxed elements, where it is not implied).
     pub fn name(self) -> String {
         match self {
             Rep::Boxed => "boxed".into(),
             Rep::F64 => "f64".into(),
             Rep::I32 => "i32".into(),
             Rep::Arr(r) => format!(
-                "arr<{},{}{}{}{}{}>",
+                "arr<{},{}{}{}{}{}{}>",
                 r.elem.name(),
                 r.floor,
                 if r.dense { ",dense" } else { "" },
                 if r.fixed { ",fixed" } else { "" },
                 if r.im { ",im" } else { "" },
-                if r.at_rest { ",rest" } else { "" }
+                if r.at_rest { ",rest" } else { "" },
+                if r.noptr && r.elem == ElemRep::Boxed {
+                    ",np"
+                } else {
+                    ""
+                }
             ),
             Rep::Record(r) => format!("rec<{}{}>", r.tmpl, if r.opt { ",opt" } else { "" }),
         }
@@ -745,6 +763,13 @@ pub struct ModuleBindings {
     /// of the call the program holds (inlining duplicates a site); `None`
     /// for an argument that may be anything but such a Number.
     pub call_arg_ranges: Vec<(u32, Vec<Option<(i64, i64)>>)>,
+    /// R-NEW-CLASS: `new f(..)` sites (`Expr::NewDynamic::byte_offset`)
+    /// whose callee value is one class object and nothing else at every copy
+    /// of the site the program holds (`class_object_of` of the callee read:
+    /// no primitive, no dead-zone value, no other object, a class evaluated
+    /// at most once): the class id, sorted by offset. The construct is that
+    /// class's, with new.target = it.
+    pub new_classes: Vec<(u32, u32)>,
     /// Element reads by `IndexGet::element_offset` whose receiver is proven
     /// (`ElementRead`), joined over every copy of the read the program holds.
     pub element_reads: Vec<(u32, ElementRead)>,
@@ -788,6 +813,10 @@ pub struct ModuleBindings {
     /// PR-C1), with the least length lower bound of their receivers; sorted
     /// (`element_floors`).
     pub element_floors: Vec<(u32, u32)>,
+    /// Check mode (VFZERO1): the `+`/`-`/`*` sites whose result the
+    /// zero-sign solve claimed never `-0` over a tolerated operand,
+    /// `(byte offset, operator, nest, side mask)` (`zero_absorbs`).
+    pub zero_absorbs: Vec<(u32, u8, u8, u8)>,
     /// Module-scope bindings (by local id) whose every value is this one
     /// integer Number, sorted (`const_numbers`, N6).
     pub const_numbers: Vec<(u32, i64)>,
@@ -1188,7 +1217,11 @@ pub(crate) fn arr_rep_beside(m: &Model, nodes: &[NodeId], ignored: u16) -> Optio
 /// - `fixed`: that interval is one value;
 /// - `dense`: born hole-free with `floor > 0` (Invariant D);
 /// - `elem`: `rep_of` of its element node (`all_fields`), I32 for int32
-///   Numbers with int demand, F64 for Numbers, else Boxed.
+///   Numbers with int demand, F64 for Numbers, else Boxed;
+/// - `noptr`: that node holds no pointer kind (R-NOPTR-ELEM,
+///   `ArrRep::noptr`): no points-to token (so no object, Symbol or ⊤) and no
+///   String, BigInt or other non-Number primitive but `true`, `false`,
+///   `null` and `undefined`. A token with no element node proves nothing.
 pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep {
     let (lo, fixed) = match m.arr_len.get(&t) {
         Some(&ln) => {
@@ -1205,6 +1238,11 @@ pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep
         },
     };
     let floor = u32::try_from(lo.max(0)).unwrap_or(u32::MAX);
+    let noptr = m.all_fields.get(&t).is_some_and(|&e| {
+        use crate::model::prim::{BOOL, NULL, NUM, UNDEF};
+        let node = &m.nodes[e as usize];
+        node.pts.is_empty() && node.prim & !(NUM | BOOL | NULL | UNDEF) == 0
+    });
     let elem = match m.all_fields.get(&t) {
         Some(&e) => {
             let node = &m.nodes[e as usize];
@@ -1247,6 +1285,7 @@ pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep
         fixed,
         im: fixed && m.arr_immutable(t),
         at_rest: m.rest_tmpls.contains(&tm),
+        noptr,
     }
 }
 
@@ -1527,6 +1566,28 @@ pub(crate) fn collect(g: &Gen) -> Vec<ModuleBindings> {
             .map(|&n| number_range_of(&g.m, &nodes.of(n)))
             .collect();
         out[mi as usize].call_arg_ranges.push((offset, iv));
+    }
+    let mut news: Vec<Vec<(u32, Option<u32>)>> = vec![Vec::new(); out.len()];
+    for &(mi, offset, c) in &g.new_callees_at {
+        news[mi as usize].push((offset, class_object_of(&g.m, &nodes.of(c))));
+    }
+    for (mb, mut ns) in out.iter_mut().zip(news) {
+        ns.sort_unstable();
+        let mut joined: Vec<(u32, Option<u32>)> = Vec::new();
+        for (o, c) in ns {
+            match joined.last_mut() {
+                Some((lo, prev)) if *lo == o => {
+                    if *prev != c {
+                        *prev = None;
+                    }
+                }
+                _ => joined.push((o, c)),
+            }
+        }
+        mb.new_classes = joined
+            .into_iter()
+            .filter_map(|(o, c)| Some((o, c?)))
+            .collect();
     }
     let mut reads: Vec<Vec<(u32, Option<ElementRead>)>> = vec![Vec::new(); out.len()];
     for site in &g.element_sites {

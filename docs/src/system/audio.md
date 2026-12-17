@@ -43,9 +43,9 @@ indicators without dB conversion.
 
 ### `audioGetWaveform(sampleCount)`
 
-Get recent waveform samples for visualization. Pass the number of samples you
-want; the runtime returns the most recent N readings from its internal ring
-buffer. Useful for drawing waveform displays or level history charts.
+Get the last `sampleCount` sound levels (up to 256), oldest first, as an array
+of the values `audioGetLevel()` had after each buffer of audio. Useful for
+drawing level history charts.
 
 ### `audioSetOutputFilename(filename)`
 
@@ -116,8 +116,7 @@ The capture sample rate, which is also the one written to the WAV header:
 - **Android and Linux:** 48 kHz.
 - **Web:** the rate of the browser's `AudioContext`.
 
-Every platform applies the same A-weighting filter (IEC 61672 standard,
-3 cascaded biquad sections).
+Every platform applies the same A-weighting curve (IEC 61672 standard).
 
 ## Next Steps
 

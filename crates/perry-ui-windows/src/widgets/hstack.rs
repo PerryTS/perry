@@ -1,27 +1,17 @@
 //! HStack widget — custom window class for horizontal layout container
 
-#[cfg(target_os = "windows")]
+use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, FillRect, SetBkMode, COLOR_WINDOW, HBRUSH, HDC, TRANSPARENT,
 };
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{register_widget_with_layout, WidgetKind};
 
-#[cfg(target_os = "windows")]
 static HSTACK_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
 
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-#[cfg(target_os = "windows")]
 fn ensure_class_registered() {
     HSTACK_CLASS_REGISTERED.call_once(|| unsafe {
         let hinstance = GetModuleHandleW(None).unwrap();
@@ -42,7 +32,6 @@ fn ensure_class_registered() {
     });
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn container_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -153,7 +142,6 @@ unsafe extern "system" fn container_wnd_proc(
 }
 
 /// Walk the HWND parent chain to find the nearest ancestor with a background brush.
-#[cfg(target_os = "windows")]
 fn find_ancestor_brush(mut hwnd: HWND) -> Option<HBRUSH> {
     for _ in 0..10 {
         if let Ok(parent) = unsafe { GetParent(hwnd) } {
@@ -181,42 +169,34 @@ pub fn create(spacing: f64) -> i64 {
 
 /// Create an HStack with custom insets. Returns widget handle.
 pub fn create_with_insets(spacing: f64, top: f64, left: f64, bottom: f64, right: f64) -> i64 {
-    #[cfg(target_os = "windows")]
-    {
-        ensure_class_registered();
-        let class_name = to_wide("PerryHStack");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                // WS_EX_CONTROLPARENT: dialog manager recurses into
-                // containers for Tab navigation (see vstack.rs).
-                WINDOW_EX_STYLE(WS_EX_CONTROLPARENT.0),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
-                0,
-                0,
-                100,
-                100,
-                Some(super::get_parking_hwnd()),
-                None,
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    ensure_class_registered();
+    let class_name = to_wide("PerryHStack");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            // WS_EX_CONTROLPARENT: dialog manager recurses into
+            // containers for Tab navigation (see vstack.rs).
+            WINDOW_EX_STYLE(WS_EX_CONTROLPARENT.0),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+            0,
+            0,
+            100,
+            100,
+            Some(super::get_parking_hwnd()),
+            None,
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            register_widget_with_layout(
-                hwnd,
-                WidgetKind::HStack,
-                spacing,
-                (top, left, bottom, right),
-            )
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        register_widget_with_layout(0, WidgetKind::HStack, spacing, (top, left, bottom, right))
+        register_widget_with_layout(
+            hwnd,
+            WidgetKind::HStack,
+            spacing,
+            (top, left, bottom, right),
+        )
     }
 }

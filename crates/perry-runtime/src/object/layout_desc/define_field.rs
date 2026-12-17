@@ -62,10 +62,7 @@ pub(super) unsafe fn family_define_own(
     use crate::object::object_ops::{
         DESC_CONFIGURABLE, DESC_ENUMERABLE, DESC_GET, DESC_SET, DESC_VALUE, DESC_WRITABLE,
     };
-    if descriptor.has(DESC_GET)
-        || descriptor.has(DESC_SET)
-        || !crate::JSValue::from_bits(key.to_bits()).is_any_string()
-    {
+    if descriptor.has(DESC_GET) || descriptor.has(DESC_SET) {
         return false;
     }
     // A decoded true clears its bit. An omitted flag defaults to false for
@@ -92,6 +89,12 @@ pub(super) unsafe fn family_define_own(
     } else {
         crate::value::TAG_UNDEFINED
     };
+    if crate::symbol::js_is_symbol(key) != 0 {
+        let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
+        let symbol = (key.to_bits() & crate::value::POINTER_MASK) as usize;
+        return (*gc)._reserved & crate::gc::OBJ_FLAG_NO_EXTEND == 0
+            && super::super::shaped_symbols::fill_listed_hole(obj, symbol, value, entry);
+    }
     match fill_defined(obj, key, LAYOUT_KEY_LATE | entry, f64::from_bits(value)) {
         DefinedFill::Filled => true,
         DefinedFill::MoveLast { pos, slot } => {

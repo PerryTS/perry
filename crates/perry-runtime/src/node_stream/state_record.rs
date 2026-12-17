@@ -570,12 +570,71 @@ pub(crate) fn test_read_inert_slot(stream: f64) -> f64 {
         .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-/// Binding access to HTTP response state through the existing traced record.
+/// The state a response was born with, in its layout's private slot: `Some` on
+/// the layout (the hole when it has none) and, once the program took the
+/// object off the layout, while the private key holds one.
+pub(crate) fn response_own_state(obj: *const ObjectHeader) -> Option<u64> {
+    use crate::object::{layout_desc::layout_id_of_word, runtime_layouts as rl};
+    // SAFETY: a live object; a word naming the layout proves its fixed slots.
+    unsafe {
+        if layout_id_of_word((*obj).parent_class_id) == rl::SERVER_RESPONSE::WORD {
+            let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+            return Some(*fields.add(rl::response_slot::STATE as usize));
+        }
+        let key = rl::bound_runtime_symbol(&rl::NP_SYMBOL_HTTP_RESPONSE_STATE)?;
+        crate::object::shaped_symbols::own_private(obj, key)
+    }
+}
+/// The response's private state. Any other carrier (a subclass instance,
+/// `ServerResponse.call(this, req)`) holds it in its traced record.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_state_get(owner: f64) -> f64 {
-    read_slot(owner, Slot::HttpResponseState).unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
+    crate::object::field_get_set::runtime_read_site::object_receiver(owner)
+        .and_then(|obj| response_own_state(obj))
+        .filter(|bits| *bits != crate::value::TAG_HOLE)
+        .map(f64::from_bits)
+        .or_else(|| read_slot(owner, Slot::HttpResponseState))
+        .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_response_state_set(owner: f64, state: f64) {
+    use crate::object::{layout_desc::layout_id_of_word, runtime_layouts as rl};
+    let obj = crate::object::field_get_set::runtime_read_site::object_receiver(owner);
+    // SAFETY: a live object; a word naming the layout proves its inline slot.
+    unsafe {
+        if let Some(obj) = obj
+            && layout_id_of_word((*obj).parent_class_id) == rl::SERVER_RESPONSE::WORD
+        {
+            crate::object::store_object_field_slot(
+                obj,
+                rl::response_slot::STATE as usize,
+                state.to_bits(),
+            );
+            return;
+        }
+    }
     write_slot(owner, Slot::HttpResponseState, state);
+}
+
+/// The private flags of a server request that has no native payload (its
+/// object is its only state), else `undefined`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_request_lean_flags(request: f64) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(request)
+    else {
+        return undefined;
+    };
+    // SAFETY: a live ordinary object.
+    if unsafe { crate::native_payload::payload_cell_of_object(obj) }.is_some() {
+        return undefined;
+    }
+    // A response keeps an array in this slot; only a request keeps a number.
+    read_slot(request, Slot::HttpResponseState)
+        .filter(|flags| crate::value::JSValue::from_bits(flags.to_bits()).is_number())
+        .unwrap_or(undefined)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_request_set_lean_flags(request: f64, flags: f64) {
+    write_slot(request, Slot::HttpResponseState, flags);
 }

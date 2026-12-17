@@ -7,7 +7,6 @@ use jni::{
 unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, row: f64, col: f64) -> f64;
-    fn js_string_from_bytes(bytes: *const u8, len: i64) -> *const u8;
 }
 fn with_table<R>(handle: i64, default: R, f: impl FnOnce(&mut Env, &JObject) -> R) -> R {
     let Some(view) = super::get_widget(handle) else {
@@ -67,35 +66,30 @@ pub extern "system" fn Java_com_perry_app_PerryBridge_nativeTableRenderCell(
     row: i32,
     col: i32,
 ) -> jni::sys::jobject {
-    crate::catch_panic(
-        "Table renderCell",
-        std::panic::AssertUnwindSafe(|| {
-            let Some(closure) = callback::get(key) else {
-                return 0;
-            };
-            let value = unsafe {
-                js_closure_call2(
-                    js_nanbox_get_pointer(closure) as *const u8,
-                    perry_ffi::JsThis::UNDEFINED,
-                    row as f64,
-                    col as f64,
-                )
-            };
-            let Some(view) = super::get_widget(value.to_bits() as i64) else {
-                return 0;
-            };
-            jni_bridge::with_unowned_env(&mut raw, |env| {
-                env.new_local_ref(view.as_obj()).unwrap().into_raw() as i64
-            })
-        }),
-    ) as jni::sys::jobject
+    let Some(closure) = callback::get(key) else {
+        return std::ptr::null_mut();
+    };
+    let value = unsafe {
+        js_closure_call2(
+            js_nanbox_get_pointer(closure) as *const u8,
+            perry_ffi::JsThis::UNDEFINED,
+            row as f64,
+            col as f64,
+        )
+    };
+    let Some(view) = super::get_widget(value.to_bits() as i64) else {
+        return std::ptr::null_mut();
+    };
+    jni_bridge::with_unowned_env(&mut raw, |env| {
+        env.new_local_ref(view.as_obj()).unwrap().into_raw()
+    })
 }
 
-pub fn set_column_header(handle: i64, col: i64, title: i64) {
+pub fn set_column_header(handle: i64, col: i64, title: *const u8) {
     let Ok(col) = i32::try_from(col) else {
         return;
     };
-    let title = unsafe { crate::app::str_from_header(title as *const u8) };
+    let title = unsafe { crate::app::str_from_header(title) };
     with_table(handle, (), |env, view| {
         let text = env.new_string(title).unwrap();
         env.call_method(
@@ -178,13 +172,13 @@ pub fn set_on_sort_change(handle: i64, closure: f64) {
     })
 }
 
-pub fn set_allows_multiple_selection(handle: i64, allow: i64) {
+pub fn set_allows_multiple_selection(handle: i64, allow: bool) {
     with_table(handle, (), |env, view| {
         env.call_method(
             view,
             jni::jni_str!("setMultiple"),
             jni::jni_sig!("(Z)V"),
-            &[JValue::Bool(allow != 0)],
+            &[JValue::Bool(allow)],
         )
         .expect("Table setMultiple failed");
     })
@@ -221,8 +215,8 @@ pub fn get_selected_row_at(handle: i64, index: i64) -> i64 {
     })
 }
 
-pub fn set_filter_text(handle: i64, title: i64) {
-    let title = unsafe { crate::app::str_from_header(title as *const u8) };
+pub fn set_filter_text(handle: i64, title: *const u8) {
+    let title = unsafe { crate::app::str_from_header(title) };
     with_table(handle, (), |env, view| {
         let text = env.new_string(title).unwrap();
         env.call_method(
@@ -251,5 +245,5 @@ pub fn get_filter_text(handle: i64) -> i64 {
         text.try_to_string(env)
             .expect("Table filter is not a string")
     });
-    unsafe { js_string_from_bytes(text.as_ptr(), text.len() as i64) as i64 }
+    perry_ui::js::raw_string(&text)
 }

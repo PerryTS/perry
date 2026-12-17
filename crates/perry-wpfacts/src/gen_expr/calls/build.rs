@@ -34,6 +34,11 @@ impl<'a> Gen<'a> {
             _ => None,
         };
         self.m.calls.push(CallSite {
+            arg_list: if spread.is_empty() {
+                crate::model::ArgList::Complete
+            } else {
+                crate::model::ArgList::Projected
+            },
             ordered_spreads: spread
                 .iter()
                 .map(|s| self.spread_operand.get(s).cloned())

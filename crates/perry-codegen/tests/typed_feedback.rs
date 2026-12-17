@@ -390,10 +390,10 @@ fn typed_feedback_trace_dump_runs_before_entry_return() {
 /// attribute-free header (which failed the whole test on unrelated attribute
 /// changes, #7490).
 fn entry_fn_body(ir: &str) -> &str {
-    let sig = "define i32 @main()";
+    let sig = "define i32 @main(";
     let sig_start = ir
         .find(sig)
-        .expect("entry module should define `i32 @main()`");
+        .expect("entry module should define `i32 @main`");
     let line_end = sig_start
         + ir[sig_start..]
             .find('\n')
@@ -1139,8 +1139,8 @@ fn typed_feedback_guards_direct_class_method_specialization() {
         )],
     ));
 
-    assert!(ir.contains("method_direct_call_guard"));
-    assert!(ir.contains("js_typed_feedback_method_direct_call_guard"));
+    assert!(ir.contains("method_direct.guard"));
+    assert!(ir.contains("__Point__inc$typed_f64(double 5.0)"));
     assert!(ir.contains("method_direct.fast"));
     assert!(ir.contains("method_direct.fallback"));
     // Class field initialization follows DefineField semantics, and a class
@@ -1402,12 +1402,11 @@ fn typed_feedback_guards_array_index_specialization() {
         ],
     ));
 
-    assert!(ir.contains("numeric_array_index_set_guard"));
-    assert!(ir.contains("numeric_array_index_get_guard"));
-    assert!(ir.contains("js_typed_feedback_numeric_array_index_set_guard"));
-    assert!(ir.contains("js_typed_feedback_array_index_set_fallback_boxed"));
-    assert!(ir.contains("js_typed_feedback_numeric_array_index_get_guard"));
-    assert!(ir.contains("js_typed_feedback_array_index_get_fallback_boxed"));
+    assert!(ir.contains("call i32 @js_typed_feedback_numeric_array_index_set_guard("));
+    assert!(ir.contains("call double @js_typed_feedback_array_index_set_fallback_boxed("));
+    // The read checks its receiver inline and shares one cold arm.
+    assert!(ir.contains("arr.guard.deref"));
+    assert!(ir.contains("call double @perry_array_read_cold_shared("));
     assert!(ir.contains("idxset.inbounds"));
     assert!(ir.contains("store double"));
     assert!(!ir.contains("call i32 @js_array_numeric_set_f64_unboxed"));
@@ -1440,11 +1439,11 @@ fn typed_feedback_guards_numeric_array_push_specialization() {
         ],
     ));
 
-    assert!(ir.contains("numeric_array_push_guard"));
-    assert!(ir.contains("js_typed_feedback_numeric_array_push_guard"));
-    assert!(ir.contains("js_array_numeric_push_f64_unboxed"));
-    assert!(ir.contains("js_typed_feedback_record_fallback_call"));
-    assert!(ir.contains("call i64 @js_array_push_f64"));
+    // A push within capacity stores the double inline; every other receiver
+    // takes the runtime push.
+    assert!(ir.contains("apush.inbounds"));
+    assert!(ir.contains("store double 7.0"));
+    assert!(ir.contains("call i64 @js_array_push_f64_spec_or_method("));
 }
 
 #[test]

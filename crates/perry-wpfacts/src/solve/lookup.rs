@@ -263,7 +263,7 @@ impl Model {
         if matches!(key, Key::Named(a) if self.atoms[a as usize] == "length")
             && self.ta_length_getter(t)
         {
-            self.add_prim(dst, prim::NUM);
+            self.len_u32_into(dst);
             let g = self.ta_len_gate(t);
             self.edge(g, dst);
             return;
@@ -287,10 +287,15 @@ impl Model {
                         && (self.tmpls[tm as usize].definite.contains(&a)
                             || self.spread_sure(tm, a)
                             || self.inert_sure(tm, a));
-                    if sure && self.present_seen.insert((tm, a, dst)) {
-                        self.present_reads.entry(tm).or_default().push((a, dst));
+                    let exports =
+                        !sure && self.exports_load == Some((key, dst)) && self.exports_sure(tm, a);
+                    if (sure || exports) && self.present_seen.insert((tm, a, dst)) {
+                        self.present_reads
+                            .entry(tm)
+                            .or_default()
+                            .push((a, dst, exports));
                     }
-                    sure
+                    sure || exports
                 }
                 _ => false,
             };

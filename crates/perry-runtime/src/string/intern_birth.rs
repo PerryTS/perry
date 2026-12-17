@@ -47,6 +47,7 @@ impl AtomTable {
             let text = [byte as u8];
             self.seed_if_absent(&text, atom_hash(&text), string);
         }
+        self.seed_empty_string();
         for atom in image_atoms() {
             if let Some(bytes) = atom_bytes(atom)
                 && !bytes.is_empty()
@@ -162,9 +163,26 @@ impl AtomTable {
                 self.seed_if_absent(bytes, property_atom_hash(string), string);
             }
         }
+        // The image's names are 1..=64 bytes: the empty text is absent and
+        // placed without a probe.
+        self.insert(
+            crate::object::runtime_layouts::atom_hash(&[]),
+            crate::object::runtime_layouts::empty_string_atom(),
+        );
         if image.verify != 0 {
             self.verify_against_computed();
         }
+    }
+
+    /// The empty text's atom: the runtime's `""` image, which the program
+    /// literal `""` folds with. Codegen writes no key record for a 0-byte
+    /// string and the driver's image does not place one, so both birth paths
+    /// add it (the image path without a probe). Without it the first computed `""` key minted a heap
+    /// atom while the literal `""` (an image, taken as its own atom) named a
+    /// second key for the same text.
+    unsafe fn seed_empty_string(&mut self) {
+        use crate::object::runtime_layouts::{atom_hash, empty_string_atom};
+        self.seed_if_absent(&[], atom_hash(&[]), empty_string_atom());
     }
 
     /// A name the caller proved absent from the table (born empty, distinct
@@ -178,9 +196,12 @@ impl AtomTable {
     /// The image birth's table holds the same atoms as the table the sections
     /// compute: the same count, and every spelling names the same string under
     /// the same hash in both. Slots may differ (placement order).
-    pub(super) unsafe fn same_atoms_as(&self, other: &Self) -> Result<(), String> {
+    pub(super) unsafe fn same_atoms_as(&self, other: &Self) -> Result<(), AtomsDiffer<'_>> {
         if self.len != other.len {
-            return Err(format!("atom count {} != computed {}", self.len, other.len));
+            return Err(AtomsDiffer::Count {
+                image: self.len,
+                computed: other.len,
+            });
         }
         for entry in other.slots.iter().filter(|e| e.string_ptr != 0) {
             let string = entry.string_ptr as *const StringHeader;
@@ -190,11 +211,12 @@ impl AtomTable {
             // is the same spelling under the same hash.
             let found = self.lookup(bytes, entry.hash);
             if found != Some(string) {
-                return Err(format!(
-                    "atom {:?} (hash {:#x}): image {found:?}, computed {string:?}",
-                    String::from_utf8_lossy(bytes),
-                    entry.hash
-                ));
+                return Err(AtomsDiffer::Atom {
+                    bytes,
+                    hash: entry.hash,
+                    image: found,
+                    computed: string,
+                });
             }
         }
         Ok(())
@@ -205,22 +227,76 @@ impl AtomTable {
     unsafe fn verify_against_computed(&self) {
         let mut computed = Self::new();
         computed.seed_program_names();
+        // Through `raw_stderr`, not `eprintln!`: the atom table's first touch
+        // runs this under GC-leaf helpers (a layout probe's `derive`).
         if let Err(difference) = self.same_atoms_as(&computed) {
-            eprintln!(
-                "Perry internal error: the atom image differs from the sections: {difference}"
-            );
+            let mut line = crate::raw_stderr::Line::new();
+            line.str("Perry internal error: the atom image differs from the sections: ");
+            difference.report(&mut line);
+            line.emit();
             std::process::abort();
         }
-        eprintln!(
-            "perry-seed-image: atoms verified ({} atoms, {} slots, {} storage)",
-            self.len,
-            self.slots.len(),
-            if self.slots.is_image() {
+        crate::raw_stderr::Line::new()
+            .str("perry-seed-image: atoms verified (")
+            .dec(self.len as u64)
+            .str(" atoms, ")
+            .dec(self.slots.len() as u64)
+            .str(" slots, ")
+            .str(if self.slots.is_image() {
                 "image"
             } else {
                 "heap"
+            })
+            .str(" storage)")
+            .emit();
+    }
+}
+
+/// The first way an image birth's atom table differs from the computed one
+/// ([`AtomTable::same_atoms_as`]).
+#[derive(Debug)]
+pub(super) enum AtomsDiffer<'a> {
+    Count {
+        image: usize,
+        computed: usize,
+    },
+    Atom {
+        bytes: &'a [u8],
+        hash: u64,
+        image: Option<*const StringHeader>,
+        computed: *const StringHeader,
+    },
+}
+
+impl AtomsDiffer<'_> {
+    /// The difference onto a diagnostic line that formats nothing through
+    /// `core::fmt`.
+    fn report(&self, line: &mut crate::raw_stderr::Line) {
+        match *self {
+            AtomsDiffer::Count { image, computed } => {
+                line.str("atom count ")
+                    .dec(image as u64)
+                    .str(" != computed ")
+                    .dec(computed as u64);
             }
-        );
+            AtomsDiffer::Atom {
+                bytes,
+                hash,
+                image,
+                computed,
+            } => {
+                line.str("atom \"")
+                    .str(std::str::from_utf8(bytes).unwrap_or("<not UTF-8>"))
+                    .str("\" (hash ")
+                    .hex(hash)
+                    .str("): image ");
+                match image {
+                    Some(p) => line.hex(p as u64),
+                    None => line.str("none"),
+                };
+                line.str(", computed ").hex(computed as u64);
+            }
+        }
     }
 }
 
@@ -757,7 +833,7 @@ mod tests {
     /// births a table without that atom: the comparison verify mode makes
     /// goes red (verify aborts there).
     #[test]
-    #[should_panic(expected = "atom count")]
+    #[should_panic(expected = "Count { image")]
     fn twin_image_without_one_runtime_row_differs_from_computed() {
         unsafe {
             let mut computed = AtomTable::new();

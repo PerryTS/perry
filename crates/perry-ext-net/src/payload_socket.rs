@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn js_net_validate_connect_port(port: f64);
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     fn js_array_shift_f64(array: *mut ArrayHeader) -> f64;
+    fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mut ArrayHeader;
     fn js_queue_next_tick(callback: i64);
     fn js_is_truthy(value: f64) -> i32;
 }
@@ -1024,27 +1025,21 @@ fn register_callback(owner: f64, callback: f64, kind: CallbackKind) -> u64 {
     };
     let state = scope.root_nanbox(state(owner.get()));
     let callbacks = scope.root_nanbox(p::record_get(state.get(), "callbacks"));
-    // SAFETY: This allocation runs on the owning agent; its array result is rooted or installed
-    // into a rooted record before further allocation.
-    let entry = scope.root_addr(unsafe { perry_ffi::js_array_alloc(3) } as i64);
-    // SAFETY: The binding-created arrays and each element are rooted; push reloads their addresses
-    // and its result is rooted before another allocation.
+    // SAFETY: the new entry and the queue are rooted; each call reloads their addresses, and the
+    // callback's word is written into the entry before anything can move it.
     unsafe {
-        let entry_ptr = perry_ffi::js_array_push(
-            entry.get() as *mut ArrayHeader,
+        let entry = [
             JsValue::from_number(user as f64),
-        );
-        let entry = scope.root_addr(entry_ptr as i64);
-        let entry_ptr = perry_ffi::js_array_push(
+            JsValue::UNDEFINED,
+            JsValue::from_bool(matches!(kind, CallbackKind::End)),
+        ]
+        .map(|v| v.bits());
+        let entry = scope.root_addr(js_array_from_jsvalue(entry.as_ptr(), 3) as i64);
+        perry_ffi::js_array_set(
             entry.get() as *mut ArrayHeader,
+            1,
             JsValue::from_bits(callback.get().to_bits()),
         );
-        let entry = scope.root_addr(entry_ptr as i64);
-        let entry_ptr = perry_ffi::js_array_push(
-            entry.get() as *mut ArrayHeader,
-            JsValue::from_bool(matches!(kind, CallbackKind::End)),
-        );
-        let entry = scope.root_addr(entry_ptr as i64);
         let updated = perry_ffi::js_array_push(
             array_ptr(callbacks.get()),
             JsValue::from_object_ptr(entry.get() as *mut ArrayHeader),

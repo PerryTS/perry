@@ -111,10 +111,15 @@ pub const NO_CTX: CallId = u32::MAX;
 /// target, type, listener) and the event key its registrations named.
 #[derive(Clone, Debug)]
 pub struct OnceWrap {
+    /// The emitter of the first registration.
+    pub origin: Tok,
     pub target: NodeId,
     pub ty: NodeId,
     pub listener: NodeId,
     pub key: Key,
+    /// The call that removes the wrapper, and the key it removes it under
+    /// (`builtins::once_removal`).
+    pub removal: Option<(CallId, Key)>,
 }
 
 /// The parts `Cons::EventsPart` keeps (rule EE-ADD).
@@ -891,8 +896,33 @@ pub enum ArgumentPosition {
     Last,
 }
 
+/// What the maker knows about the arguments of this invocation. Independent
+/// of the receiver, throw region and the root used to share made calls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ArgList {
+    /// All actual positions in order. Only this form proves an end.
+    Complete,
+    /// Spread operands or a positional projection, e.g. Function.apply.
+    Projected,
+    /// A model describes some operands without specifying the whole list.
+    Unstated,
+}
+
+impl ArgList {
+    /// Bound arguments precede the invocation arguments. Either part may
+    /// leave the tail open, even when there is no explicit spread node.
+    pub(crate) fn prepend(self, prefix: Self) -> Self {
+        match (prefix, self) {
+            (Self::Complete, list) | (list, Self::Complete) => list,
+            (Self::Unstated, _) | (_, Self::Unstated) => Self::Unstated,
+            _ => Self::Projected,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CallSite {
+    pub arg_list: ArgList,
     pub ordered_spreads: Vec<SpreadOperand>,
     pub this: ThisArg,
     pub args: Vec<NodeId>,
@@ -1148,21 +1178,6 @@ pub enum NativeMiss {
     /// accessor (`builtins::getter_only`) and wrote nothing: once the key
     /// may be written natively (the accessor replaced), it is stored again.
     Store(NodeId, SiteId),
-}
-
-/// The lookups filed on one token (`Model::own_stopped`), in filing order,
-/// and the same entries as a set for the filing's duplicate check.
-#[derive(Default, Clone)]
-pub struct OwnStopped {
-    pub list: Vec<(Tok, Atom, ChainAct)>,
-    pub seen: crate::pts::FxHashSet<(Tok, Atom, ChainAct)>,
-}
-
-impl OwnStopped {
-    pub fn push(&mut self, e: (Tok, Atom, ChainAct)) {
-        self.seen.insert(e);
-        self.list.push(e);
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1656,10 +1671,12 @@ pub enum GuardWake {
     Rule(NodeId, Cons),
 }
 
+mod filed;
 mod node_constraints;
 mod node_vec;
 mod succ_list;
 pub use cons::*;
+pub use filed::Filed;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
@@ -1869,6 +1886,12 @@ node_flags! {
     /// The result node of a run: what it returns of no parameter of the
     /// run leaves through it as one marker (MRK, `Model::crosses`).
     22 result set_result;
+    /// Rule R-GATE-RANGE: a gate relay (DEADARM `live-read`, R2
+    /// `guard-read`, `gen_expr/regions.rs`). Once its gate opens it holds
+    /// its one source's values unchanged, so it holds its source's interval:
+    /// a delivery grows it like a rule result (`solve::grow_rule_range`), with
+    /// no widening of its own. The source widens where a cycle needs it.
+    23 relay set_relay;
 }
 
 /// A store site: where, and whether it is a construction-phase writer for
@@ -2106,6 +2129,26 @@ pub struct Model {
     /// operands are no sign-observing uses, a wrong classification the
     /// sign witness must catch.
     pub zero_sign_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign-top`): an integer
+    /// rule whose result is ⊤ absorbs its operand's zero-sign demand (the
+    /// rule before NEGZERO1), a wrong classification the sign witness must
+    /// catch.
+    pub zero_sign_top_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign-nz`): a product's
+    /// tolerant interval drops its `-0` bit, so a `-0` product is claimed
+    /// never `-0`; the check-mode slot witnesses must catch it.
+    pub zero_sign_nz_sabotage: bool,
+    /// Check mode (`FactsConfig::verify_facts`): `zero_sign::solve` records
+    /// its absorb claims (`zs_absorbs`) for `zero_absorbs::collect`.
+    pub zs_record: bool,
+    /// Check mode: the absorb claims of the zero-sign solve, `(operand,
+    /// result)`: a pass-through integer rule whose operand becomes
+    /// tolerated (it may be `-0`, no demand) and whose result the solve took
+    /// to be never `-0` (`zero_sign::classify`, Range arm, `Absorb`).
+    pub zs_absorbs: std::collections::HashSet<(NodeId, NodeId)>,
+    /// Check mode: the absorb claims by operation, `[binary, step, other]`
+    /// (`Add`/`Sub`/`Mul`; `Step`; any other pass-through rule).
+    pub zs_absorb_kinds: [u32; 3],
     /// Negative control (`PERRY_FACTS_SABOTAGE=exactrule`): with the exact
     /// rule results, a sum is the hull of its operands instead of their
     /// sum, a claim too narrow that the witnesses must catch.
@@ -2362,7 +2405,7 @@ pub struct Model {
     pub calls: Vec<CallSite>,
     pub stores: Vec<StoreSite>,
     /// (target fns node, bound this, bound args)
-    pub bound: Vec<(NodeId, NodeId, Vec<NodeId>)>,
+    pub bound: Vec<(NodeId, NodeId, Vec<NodeId>, ArgList)>,
     /// Per bound value, its root target: the one function value that is no
     /// bound function at the end of its target links (`bound_into_result`
     /// keys a bound value by it). BoundFunctionCreate (ECMA-262 10.4.1.3
@@ -2518,6 +2561,15 @@ pub struct Model {
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
+    /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
+    /// off): a length read is `[0, 2^32 - 1]` where nothing narrower is
+    /// known.
+    pub len_u32: bool,
+    /// Rule R-LEN: the one source of a length below 2^32 (`len_u32_into`).
+    pub(crate) len_u32_src: Option<NodeId>,
+    /// Rule R-LEN: per Array token, its length as a read sees it
+    /// (`arr_len_into`).
+    pub(crate) arr_len_u32: FxHashMap<Tok, NodeId>,
     /// The birth length of an array literal template (`solve::arr_len`).
     pub arr_birth_len: FxHashMap<TmplId, i64>,
     /// Rule COPY-LEN (`solve::arr_len`, `Model::arr_copy_len`): an Array
@@ -2855,6 +2907,13 @@ pub struct Model {
     /// where only a node's constants or interval grew skips the rules
     /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
     pub rerun_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeq`): rule
+    /// R-PRIM-EQ never finds a String equal to a String literal
+    /// (`prim_equal`), so an arm such a compare opens is declared dead.
+    pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `typeofstr`): rule
+    /// R-TYPEOF-STR never gives "function" (`typeof_value`).
+    pub typeof_str_sabotage: bool,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,
@@ -2886,7 +2945,7 @@ pub struct Model {
     pub has_instance_arg: crate::pts::FxHashMap<Tok, NodeId>,
     pub construct_done: crate::pts::FxHashSet<(CallId, Tok)>,
     /// Rule PXNEWT: the object `Reflect.construct( T, args, P )` with a Proxy
-    /// new target P makes, per (call, Proxy, T) (`proxy_nt_inst`).
+    /// new target P makes, per (birth context, Proxy, T) (`proxy_nt_inst`).
     pub proxy_nt_inst: crate::pts::FxHashMap<(CallId, u32, Tok), Tok>,
     /// Rule PXNEWT: those objects. Their prototype is what
     /// Get(P, "prototype") returns alone (10.1.14), so `proto_node` seeds
@@ -3092,7 +3151,7 @@ pub struct Model {
     /// Reads of a key a fact unit surely holds (they read no `undefined`),
     /// by template: when the key stops being sure (a spread source that
     /// lacks it, a `delete`), each gets `undefined` after all.
-    pub present_reads: FxHashMap<TmplId, Vec<(Atom, NodeId)>>,
+    pub present_reads: FxHashMap<TmplId, Vec<(Atom, NodeId, bool)>>,
     /// Rule 3: reads that took no `undefined` because the key's holder is
     /// a prototype the program fills before any receiver exists
     /// (`proto_first_holds`); checked again whenever the worklist empties.
@@ -3113,6 +3172,17 @@ pub struct Model {
     /// Gen: (class, key) of each rule 3 store statement.
     pub proto_first_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
     pub present_seen: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
+    /// Rule R-EXPORTS-KEY: the exports literal templates of the bundler
+    /// CommonJS wrapper helpers (`gen/exports_key.rs`).
+    pub exports_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// The `Cons::ExportsLoad` being applied: its key and destination.
+    pub exports_load: Option<(Key, NodeId)>,
+    /// Exports literals reached by a define, freeze, seal or preventExtensions
+    /// (a later store may create no key).
+    pub exports_blocked: crate::pts::FxHashSet<TmplId>,
+    /// A freeze, seal or preventExtensions of a value ⊤ denotes (an escaped
+    /// object may be one).
+    pub top_frozen: bool,
     /// Rule CHAN sabotage: channel reads routed through ordinary property lookup.
     pub ordinary_channel_reads: crate::pts::FxHashSet<NodeId>,
     /// The `Cons::Defined` node a present read's chain flows through, by
@@ -3147,7 +3217,7 @@ pub struct Model {
     /// whether the receiver's own builtin members were skipped too).
     /// Once the key no longer shadows,
     /// the lookup takes them.
-    pub shadowed: FxHashMap<Tok, Vec<(Atom, ChainAct, bool)>>,
+    pub shadowed: FxHashMap<Tok, Filed<(Atom, ChainAct, bool)>>,
     /// The receivers of `shadowed` by the key they skipped and by each class
     /// `Model::shadows` consults for them (the template of an object; the
     /// classes a receiver token or marker stands for, also those
@@ -3165,7 +3235,7 @@ pub struct Model {
     /// receiver, answered by its own field alone. Filed with
     /// `note_shadowed`, so every event that revokes the key re-checks them
     /// (`flush_own_stopped`): the lookup then runs again, chain included.
-    pub own_stopped: FxHashMap<Tok, OwnStopped>,
+    pub own_stopped: FxHashMap<Tok, Filed<(Tok, Atom, ChainAct)>>,
     /// Rule C1: by typed array, the node its `length` loads read beside the
     /// %TypedArray%.prototype getter's Number while `Model::ta_length_getter`
     /// holds, and whether it has taken the own `length` field
@@ -3499,7 +3569,7 @@ pub struct Model {
     pub interp_free: bool,
     /// The bound value per (birth site, root target, whether the target is
     /// itself a bound value).
-    pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool), u32>,
+    pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool, ArgList), u32>,
     /// PROXY2: the Proxy objects, one per birth context of a `new Proxy`.
     pub proxies: Vec<crate::solve::proxy::ProxyRec>,
     pub proxy_index: FxHashMap<CallId, u32>,
@@ -3548,6 +3618,9 @@ pub struct Model {
     /// one per registration site (`once_wrap_index`).
     pub once_wraps: Vec<OnceWrap>,
     pub once_wrap_index: FxHashMap<CallId, u32>,
+    /// Emitter -> the one map that stands for every `_events` the runtime
+    /// makes for it (`builtins::program_events`, `fresh_events`).
+    pub fresh_events: FxHashMap<Tok, Tok>,
     /// A spread source node -> the one node holding its elements
     /// (`Model::spread_elems_of`).
     pub spread_elems: FxHashMap<NodeId, NodeId>,
@@ -3564,14 +3637,15 @@ pub struct Model {
     /// solver-made call a maker passes its own id as site
     /// (`Model::solver_call_raw`, FRESHSITE R1).
     pub made_sites: FxHashMap<(CallId, &'static std::panic::Location<'static>), CallId>,
-    /// (root, maker, aux, aux2, args, spreads) → the one call that maker
+    /// (root, maker, aux, aux2, args, spreads, list, under chain) → the one call that maker
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
-    pub solver_keyed: FxHashMap<(CallId, u8, u32, u32, u32, u32), (CallId, Option<NodeId>)>,
+    pub solver_keyed:
+        FxHashMap<(CallId, u8, u32, u32, u32, u32, ArgList, bool), (CallId, Option<NodeId>)>,
     /// One call of each declared accessor on a receiver under a property key.
     pub recv_calls: FxHashMap<(Tok, Atom, &'static str), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
-    /// count, `this` undefined) → the one call natives make there while
+    /// count, list, under chain, `this` undefined, target) → the one call natives make there while
     /// they run under that root (`Model::chain_call`).
     /// The value: (the call, its own target node, which every run's
     /// callee node flows into and the callee constraint sits on).
@@ -3582,6 +3656,8 @@ pub struct Model {
             u32,
             u32,
             u32,
+            ArgList,
+            bool,
             bool,
             NodeId,
         ),
@@ -3734,6 +3810,8 @@ pub struct Model {
     pub key_nodes: FxHashMap<NodeId, Atom>,
     /// Interned computed-key shapes (`model/key_shape.rs`; 0 is none).
     pub key_shapes: Vec<KeyShape>,
+    /// `any_symbol_shape`, which every step of an accessor walk asks for.
+    pub any_symbol_key: Option<KeyShapeId>,
     pub key_shape_ids: FxHashMap<KeyShape, KeyShapeId>,
     /// Computed-key sites generated, those with a shape, and those whose
     /// shape excludes `constructor` (the profile's `key shapes` line).
@@ -3937,6 +4015,11 @@ pub struct Model {
     /// an "arraybox" / "stringrecord", or what the program stores there) and
     /// that object.
     pub process_arrays: Vec<(Atom, NodeId, Tok)>,
+    /// The host arrays of strings a node module namespace declares by
+    /// reference (`strings` rows: `tls.rootCertificates`,
+    /// `module.globalPaths`): per declaration, its property node and the
+    /// one array the runtime makes (`Model::namespace_string_array`).
+    pub ns_string_arrays: Vec<(&'static str, NodeId, Tok)>,
     /// Fields of the global object under program-owned keys.
     pub global_fields: Vec<(Atom, NodeId)>,
     /// GLOBS1: the computed reads of the global object under a known key

@@ -292,6 +292,13 @@ fn state_owner(obj: *mut ObjectHeader) -> Option<f64> {
     crate::native_payload::is_payload_state_word(owner).then_some(f64::from_bits(owner))
 }
 
+/// Whether `state` is the state view of `stream`.
+pub(super) fn is_view_of(state: f64, stream: f64) -> bool {
+    object_ptr_from_value(state)
+        .and_then(state_owner)
+        .is_some_and(|owner| owner.to_bits() == stream.to_bits())
+}
+
 fn hidden_array_or_empty(stream: f64, key: impl StateKey) -> f64 {
     match get_hidden_value(stream, key) {
         Some(value) if is_array_like_value(value) => value,
@@ -636,9 +643,27 @@ pub(super) fn read_birth_data(obj: *const ObjectHeader, data: StateData) -> Opti
     Some(f64::from_bits(bits))
 }
 
+/// `state.highWaterMark` of a `_readableState` still on its birth shape.
+pub(crate) fn birth_high_water_mark(state: f64) -> Option<f64> {
+    let obj = crate::object::field_get_set::runtime_read_site::object_receiver(state)?;
+    read_birth_data(obj, StateData::ReadableHwm)
+}
+
 /// Node's own data properties are the state shape. Its owner is a traced
 /// native_state edge, so reflection needs no hidden-key filter.
 fn install_state_view(stream: f64, kind: usize, property: crate::runtime_state_key::NamedStateKey) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let view = new_state_view(stream.get_nanbox_f64(), kind);
+    super::constructors::birth::stream_birth_field!(stream.get_nanbox_f64(), property, view);
+}
+
+/// A `_readableState` for `stream`, from the values its record holds.
+pub(super) fn new_readable_state_view(stream: f64) -> f64 {
+    new_state_view(stream, READABLE_KIND)
+}
+
+fn new_state_view(stream: f64, kind: usize) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     // Materialize the shared prototype identity before the newborn escapes.
@@ -722,11 +747,7 @@ fn install_state_view(stream: f64, kind: usize, property: crate::runtime_state_k
             init_key::<write::ATOM_10>(obj, Num(0.0));
         }
     }
-    super::constructors::birth::stream_birth_field!(
-        stream.get_nanbox_f64(),
-        property,
-        view.get_nanbox_f64()
-    );
+    view.get_nanbox_f64()
 }
 
 extern "C" fn state_onwrite(c: *const ClosureHeader, _: crate::closure::JsThis, err: f64) -> f64 {

@@ -565,12 +565,6 @@ impl CoreError {
         Self::of(js_syntaxerror_new(message))
     }
 
-    /// `EvalError(message)`.
-    #[inline]
-    pub fn eval_error(message: *mut StringHeader) -> Self {
-        Self::of(js_evalerror_new(message))
-    }
-
     /// `URIError(message)`.
     #[inline]
     pub fn uri_error(message: *mut StringHeader) -> Self {
@@ -2034,6 +2028,8 @@ static KEEP_ERROR_IS_ERROR: extern "C" fn(f64) -> f64 = js_error_is_error;
 
 #[path = "error_stack_frames.rs"]
 mod stack_frames;
+#[cfg(unix)]
+pub(crate) use stack_frames::native_stack;
 pub(crate) use stack_frames::{
     capture_frames_payload, capture_ips, describe_chain, frames_payload_to_lines, join_stack,
     materialize_error_stack, MAX_CAPTURED_FRAMES,

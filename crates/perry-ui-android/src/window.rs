@@ -2,6 +2,7 @@
 
 use crate::jni_bridge;
 use crate::jni_bridge::GlobalRef;
+use jni::objects::JObject;
 use jni::JValue;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,17 +19,20 @@ struct WindowState {
 
 thread_local! {
     static WINDOWS: RefCell<HashMap<i64, WindowState>> = RefCell::new(HashMap::new());
-    static NEXT_WINDOW_ID: RefCell<i64> = RefCell::new(1);
 }
+
+static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
+    set_body,
+    show,
+    hide: crate::unsupported::perry_ui_window_hide,
+    close,
+    set_size: crate::unsupported::perry_ui_window_set_size,
+    on_focus_lost: crate::unsupported::perry_ui_window_on_focus_lost,
+};
 
 pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     let title = unsafe { str_from_header(title_ptr) }.to_string();
-    let id = NEXT_WINDOW_ID.with(|n| {
-        let mut n = n.borrow_mut();
-        let id = *n;
-        *n += 1;
-        id
-    });
+    let id = perry_ui::window::next_id(&WINDOW_OPS);
 
     WINDOWS.with(|w| {
         w.borrow_mut().insert(
@@ -46,16 +50,36 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     id
 }
 
-pub fn set_body(window_handle: i64, widget_handle: i64) {
-    WINDOWS.with(|w| {
-        let mut windows = w.borrow_mut();
-        if let Some(state) = windows.get_mut(&window_handle) {
-            state.body_handle = Some(widget_handle);
-        }
-    });
+pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
+    crate::toolbar::set_body(Some(window_handle), widget_handle);
 }
 
-pub fn show(window_handle: i64) {
+/// Show a widget as the whole content of a window, at once if it is open.
+pub(crate) fn show_body(window_handle: i64, widget_handle: i64) {
+    let open = WINDOWS.with_borrow_mut(|windows| {
+        let state = windows.get_mut(&window_handle)?;
+        state.body_handle = Some(widget_handle);
+        state.dialog_ref.clone()
+    });
+    if let Some(dialog) = open {
+        jni_bridge::with_env(|env| set_content(env, dialog.as_obj(), widget_handle));
+    }
+}
+
+fn set_content(env: &mut jni::Env, dialog: &JObject, body_handle: i64) {
+    let Some(view) = crate::widgets::get_widget(body_handle) else {
+        return;
+    };
+    crate::widgets::leave_parent(body_handle);
+    let _ = env.call_method(
+        dialog,
+        jni::jni_str!("setContentView"),
+        jni::jni_sig!("(Landroid/view/View;)V"),
+        &[JValue::Object(view.as_obj())],
+    );
+}
+
+pub extern "C" fn show(window_handle: i64) {
     let (body, title) = WINDOWS.with(|w| {
         let windows = w.borrow();
         windows
@@ -65,7 +89,7 @@ pub fn show(window_handle: i64) {
     });
 
     if let Some(body_handle) = body {
-        if let Some(view_ref) = crate::widgets::get_widget(body_handle) {
+        if crate::widgets::get_widget(body_handle).is_some() {
             jni_bridge::with_env(|env| {
                 let _ = jni_bridge::push_local_frame(env, 32);
 
@@ -91,12 +115,7 @@ pub fn show(window_handle: i64) {
                 }
 
                 // Set content
-                let _ = env.call_method(
-                    &dialog,
-                    jni::jni_str!("setContentView"),
-                    jni::jni_sig!("(Landroid/view/View;)V"),
-                    &[JValue::Object(view_ref.as_obj())],
-                );
+                set_content(env, &dialog, body_handle);
 
                 let _ = env.call_method(&dialog, jni::jni_str!("show"), jni::jni_sig!("()V"), &[]);
 
@@ -117,7 +136,7 @@ pub fn show(window_handle: i64) {
     }
 }
 
-pub fn close(window_handle: i64) {
+pub extern "C" fn close(window_handle: i64) {
     let dialog = WINDOWS.with(|w| {
         let mut windows = w.borrow_mut();
         windows

@@ -440,6 +440,8 @@ mod builders;
 mod event_emitter_new;
 #[path = "node_stream_constructors/instance_birth.rs"]
 pub(crate) mod instance_birth;
+#[path = "node_stream_constructors/native_birth.rs"]
+mod native_birth;
 #[cfg(test)]
 pub(crate) use event_emitter_new::new_event_emitter;
 pub(crate) use event_emitter_new::{new_legacy_stream, own_prototype_by_bag};
@@ -467,6 +469,7 @@ pub use event_emitter_new::{
     js_event_emitter_async_resource_call, js_event_emitter_async_resource_object_new,
     js_event_emitter_object_new,
 };
+pub(crate) use native_birth::init_readable_in_slots;
 
 pub use introspection::{
     js_node_stream_add_abort_signal, js_node_stream_get_default_hwm,

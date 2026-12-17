@@ -178,7 +178,7 @@ fn publish_payload<T: 'static + Send + Sync>(
 /// (closure pointers, NaN-boxed values, promise pointers) of the thread that
 /// created or mutated them. When that thread exits its arena is freed and a
 /// surviving thread may reuse the addresses, while every thread's GC scanner
-/// still walks those payloads through `for_each_handle_mut_of`.
+/// still walks `HANDLES` (`scan_native_payload_roots`).
 ///
 /// The registry is type-erased, so it cannot see inside a payload itself. A
 /// payload type that holds GC values registers a releaser here (from a `Once`
@@ -324,58 +324,6 @@ pub fn handle_exists(handle: Handle) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_handle_count() -> i64 {
     HANDLES.len() as i64
-}
-
-/// Walk every registered handle whose value downcasts to `T`, calling
-/// `f(&T)` for each match. Used by stdlib GC root scanners (ws, http,
-/// events, fastify) to mark user closures stored in handle-registered
-/// structs — without this, a malloc-triggered GC between closure
-/// registration and dispatch would sweep them (issue #35 pattern).
-pub fn for_each_handle_of<T, F>(mut f: F)
-where
-    T: 'static + Send + Sync,
-    F: FnMut(&T),
-{
-    for entry in HANDLES.iter() {
-        if let Some(v) = entry.value().downcast_ref::<T>() {
-            f(v);
-        }
-    }
-}
-
-/// Like `for_each_handle_of`, but yields handle ids instead of refs.
-/// Callers need the id so they can later mutate the entry (`get_handle_mut`)
-/// or call `take_handle`/`drop_handle` — neither of which is possible
-/// while holding the iterator's read lock on the DashMap. The fastify
-/// pump uses this to drain per-server `request_rx` channels without
-/// keeping the registry locked across the dispatch (which may itself
-/// register/drop handles).
-pub fn iter_handle_ids_of<T, F>(mut f: F)
-where
-    T: 'static + Send + Sync,
-    F: FnMut(Handle),
-{
-    for entry in HANDLES.iter() {
-        if entry.value().downcast_ref::<T>().is_some() {
-            f(*entry.key());
-        }
-    }
-}
-
-/// Walk every registered handle whose value downcasts to `T`, calling
-/// `f(&mut T)` for each match. Mutable GC root scanners use this to
-/// expose stdlib-owned handle slots so copied minor GC can rewrite moved
-/// references in place.
-pub fn for_each_handle_mut_of<T, F>(mut f: F)
-where
-    T: 'static + Send + Sync,
-    F: FnMut(&mut T),
-{
-    for mut entry in HANDLES.iter_mut() {
-        if let Some(v) = entry.value_mut().downcast_mut::<T>() {
-            f(v);
-        }
-    }
 }
 
 /// Clone a handle's value if it implements Clone

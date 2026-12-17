@@ -223,7 +223,7 @@ pub(crate) use logical_collections::{
 };
 pub(crate) use nanbox_inline::{
     i32_bool_to_nanbox, i32_to_nanbox, nanbox_bigint_inline, nanbox_pointer_inline,
-    nanbox_pointer_inline_pub, nanbox_string_inline,
+    nanbox_pointer_inline_pub, nanbox_string_inline, nanbox_string_result,
 };
 pub(crate) use native_record::{array_kind_fact, effect_fact, raw_f64_layout_fact};
 pub(crate) use object_literal::lower_object_literal;
@@ -313,13 +313,15 @@ mod index_append_layout_note_tests;
 #[cfg(test)]
 mod index_set_add_tests;
 #[cfg(test)]
-mod index_set_boxed_tests;
-#[cfg(test)]
 mod index_set_barrier_tests;
+#[cfg(test)]
+mod index_set_boxed_tests;
 #[cfg(test)]
 mod instanceof_imported_rhs_tests;
 #[cfg(test)]
 mod method_value_shape_tests;
+#[cfg(test)]
+mod oob_nan_tests;
 #[cfg(test)]
 mod private_field_site_tests;
 #[cfg(test)]
@@ -331,8 +333,6 @@ mod region_loop_tests;
 mod repsel_gates;
 mod scalar_slot_root;
 pub(crate) mod shadow_inline;
-#[cfg(test)]
-mod oob_nan_tests;
 #[cfg(test)]
 mod typed_element_tests;
 #[cfg(all(test, feature = "target-wasi"))]
@@ -1447,6 +1447,10 @@ pub(crate) struct FnCtx<'a> {
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.
     pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// R-TA-HOLD: binding -> (kind, length slot, base slot).
+    pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
+    /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
+    pub ta_hold_regions: Vec<crate::expr::ta_hold::Region>,
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
     /// path, so that lowering does not take the rule again and recurse.
     pub ta_int_cmp_off: bool,
@@ -1658,6 +1662,9 @@ pub(crate) struct FnCtx<'a> {
     /// an I32 `return` hands back the raw i32, and check
     /// mode witnesses every returned value against it (§5).
     pub sig_return: Option<crate::codegen::FactsRep>,
+    /// Check mode: the typed entry's I32 result is tolerated
+    /// (`FactsSignature::ret_zero_tol`): its witness admits `-0`.
+    pub sig_return_zero_tol: bool,
     /// VR-3b: the value record this typed entry returns as its
     /// lanes (`codegen::record_sig::lower_return`).
     pub sig_record_return: Option<crate::codegen::FactsRecRep>,
@@ -3489,13 +3496,16 @@ pub(crate) mod suffix_cursor;
 #[cfg(test)]
 mod bigint_bitwise_tests;
 #[cfg(test)]
-mod neg_clz_coerce_tests;
+mod bitwise_i32_merge_tests;
 pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
-mod ptr_numarray_access;
+#[cfg(test)]
+mod neg_clz_coerce_tests;
 pub(crate) mod oob_nan;
+mod ptr_numarray_access;
 pub(crate) mod ta_element_read;
+pub(crate) mod ta_hold;
 mod ta_param_f64_read;
 mod toint32;
 #[cfg(test)]
@@ -4193,6 +4203,7 @@ fn finish_numeric_binary(
         }
     };
 
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left_expr, right, &left_value, &right_value);
     let value = match op {
         BinaryOp::Add => ctx.block().fadd(&left_value, &right_value),
         BinaryOp::Sub => ctx.block().fsub(&left_value, &right_value),
@@ -4376,8 +4387,7 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
         operand,
     } = expr
     {
-        return Ok(lower_bitwise_operand_i32(ctx, operand)?
-            .map(|v| ctx.block().sub(I32, "0", &v)));
+        return Ok(lower_bitwise_operand_i32(ctx, operand)?.map(|v| ctx.block().sub(I32, "0", &v)));
     }
     if matches!(expr, Expr::IterResultGetValue) {
         return Ok(Some(

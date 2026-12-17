@@ -45,6 +45,21 @@ fn sees(pf: &ProgramFacts, key: &str, class: &str) {
 }
 
 #[test]
+fn static_string_array_elements_reach_map() {
+    let pf = facts(
+        r#"
+import http from "node:http";
+const methods = http.METHODS;
+console.log(methods.map(method => method.toLowerCase())[0]);
+"#,
+    );
+    for site in sites(&pf, "toLowerCase") {
+        assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
+        assert_ne!(site.receiver_prims & crate::model::prim::STR, 0);
+    }
+}
+
+#[test]
 fn identity_callers_keep_their_own_class() {
     let pf = facts(&format!(
         "{CLASSES}
@@ -411,5 +426,24 @@ fn interrupted_solve_exports_incomplete_body_reach() {
             !pf.dead_site("t.ts", s),
             "incomplete reach treats every body as active"
         );
+    }
+}
+
+#[test]
+fn descriptor_births_receive_the_prototypes_getters() {
+    let pf = facts(
+        r#"
+const G: any = globalThis as any;
+function kind(d: any) { return d.get ? d.get.name : "-"; }
+function dump(name: string) {
+  const P = G[name].prototype;
+  for (const k of Reflect.ownKeys(P)) console.log(kind(Object.getOwnPropertyDescriptor(P, k)!));
+}
+for (const n of ["Blob"]) dump(n);
+"#,
+    );
+    for site in sites(&pf, "name") {
+        assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
+        assert!(!site.receiver_values.is_empty(), "{site:?}");
     }
 }

@@ -577,36 +577,6 @@ pub fn registered_symbol_id_for_test(ptr: usize) -> Option<u64> {
     is_registered_symbol(ptr).then(|| unsafe { (*(ptr as *const SymbolHeader)).id })
 }
 
-/// Test probe (#11471): does `owner` have a `SYMBOL_PROPERTIES` record, and a
-/// symbol descriptor entry for `sym` in its own shape?
-#[doc(hidden)]
-pub fn symbol_property_tables_hold_for_test(owner: usize, sym: usize) -> (bool, bool) {
-    let props = false; // The owner-keyed data table has been deleted.
-    let attrs = get_symbol_property_attrs(owner, sym).is_some();
-    (props, attrs)
-}
-
-/// Test probe (#11471): the owner key class `class_id`'s static symbol
-/// members are stored under in the calling agent — its function object.
-#[doc(hidden)]
-pub fn class_static_symbol_owner_for_test(class_id: u32) -> usize {
-    crate::object::class_value::class_value_ptr(class_id) as usize
-}
-
-/// Test probe (#11696): is `sym` an own key of the ordinary object `owner`'s
-/// shape (#11682 stores those on the object, not in `SYMBOL_PROPERTIES`)?
-/// `Some(is_accessor)` when it is, `None` when `owner` is not an ordinary
-/// object or has no such key.
-#[doc(hidden)]
-pub fn symbol_on_object_for_test(owner: usize, sym: usize) -> Option<bool> {
-    // SAFETY: `owner` validates the address as a tracked GC object first.
-    unsafe {
-        crate::object::shaped_symbols::owner(owner)?;
-        crate::object::shaped_symbols::entry(owner, sym)
-            .map(|entry| entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0)
-    }
-}
-
 // The counter provides uniqueness only; symbol publication has its own locks.
 // Dynamic births count up from 1; image symbols own the top ordinals.
 static NEXT_SYMBOL_ID: AtomicU64 = AtomicU64::new(1);

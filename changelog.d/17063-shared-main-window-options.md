@@ -1,0 +1,1 @@
+`appSetActivationPolicy` also works while the app runs, on macOS, Windows and GTK4. An accessory or background app does not show its main window at launch on any desktop, also when the policy is an option of `App`. On macOS `appSetSize` keeps the top left corner of the window.

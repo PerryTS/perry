@@ -5,6 +5,7 @@
 //! the parent `link` module and are pulled in via `use super::*`.
 
 use super::*;
+use rayon::prelude::*;
 
 /// Construct the platform-specific linker command, append every required
 /// argument (object files, libraries, frameworks, system libs, native libs,
@@ -346,21 +347,6 @@ pub(crate) fn build_and_run_link(
                 && matches!(target, None | Some("linux")),
             verbose,
         )?;
-        super::wrapper_hooks::add_link_args(
-            &mut cmd,
-            !(is_linux || is_android || is_harmonyos),
-            is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos,
-            is_watchos || is_visionos,
-            well_known_libs,
-        );
-        if let Some(object) = super::wrapper_hooks::absent_hook_object(
-            !(is_linux || is_android || is_harmonyos),
-            target,
-            well_known_libs,
-            &ctx.cache_dir,
-        )? {
-            cmd.arg(object);
-        }
         // PERRY_LINK_MAP=<path> — emit a linker map (which archive each symbol
         // resolves from) for diagnosing dup-symbol / shadowing bugs. Honor it on
         // every non-Windows linker, not just native macOS. GNU ld (ELF) spells
@@ -436,24 +422,11 @@ pub(crate) fn build_and_run_link(
             || is_watchos
             || is_tvos
             || is_windows);
-    // Install hooks of the linked wrappers, named from the SOURCE archives:
-    // `prepare_well_known` below rewrites them into cache files whose names
-    // no longer map to a hook (#Windows: no /INCLUDE was emitted, the weak
-    // stdlib defaults won, and the first call through a routed wrapper
-    // aborted with "wrapper archive is not linked").
-    let wrapper_install_hooks: Vec<&'static str> = source_well_known_libs
-        .iter()
-        .filter_map(|wk| {
-            wk.file_stem()
-                .and_then(|stem| stem.to_str())
-                .map(|stem| stem.trim_start_matches("lib"))
-                .and_then(perry_codegen::ext_registry::wrapper_install_hook)
-        })
-        .collect();
     let prepare_well_known = || {
-        let cacheable = std::cell::Cell::new(true);
+        let cacheable = std::sync::atomic::AtomicBool::new(true);
+        let failed = || cacheable.store(false, std::sync::atomic::Ordering::Relaxed);
         let paths = source_well_known_libs
-            .iter()
+            .par_iter()
             .map(|wk| {
                 // Wrappers precede stdlib here, so a wrapper's bundled
                 // perry-runtime copy would win first-definition over stdlib's
@@ -467,7 +440,7 @@ pub(crate) fn build_and_run_link(
                 let wk = match stdlib_lib {
                     Some(stdlib) => strip_bundled_runtime_from_well_known_lib(wk, stdlib)
                         .unwrap_or_else(|e| {
-                            cacheable.set(false);
+                            failed();
                             eprintln!(
                                 "[strip-dedup] bundled-runtime drop skipped for {} (non-fatal): {e}",
                                 wk.display()
@@ -501,7 +474,7 @@ pub(crate) fn build_and_run_link(
                         stdlib_resolves_retained_wrapper_refs,
                     )
                     .unwrap_or_else(|e| {
-                        cacheable.set(false);
+                        failed();
                         eprintln!(
                             "[strip-dedup] shared-deps drop skipped for {} (non-fatal): {e}",
                             wk.display()
@@ -511,7 +484,7 @@ pub(crate) fn build_and_run_link(
                     None => wk.clone(),
                 };
                 strip_duplicate_objects_from_well_known_lib(&wk).unwrap_or_else(|error| {
-                    cacheable.set(false);
+                    failed();
                     eprintln!(
                         "[strip-dedup] wrapper symbol rewrite skipped for {} (non-fatal): {error}",
                         wk.display()
@@ -520,7 +493,7 @@ pub(crate) fn build_and_run_link(
                 })
             })
             .collect();
-        (paths, cacheable.get())
+        (paths, cacheable.into_inner())
     };
     let (well_known_libs, wrappers_may_precede_stdlib): (Vec<PathBuf>, bool) =
         if prefer_well_known_before_stdlib && !source_well_known_libs.is_empty() {
@@ -585,17 +558,6 @@ pub(crate) fn build_and_run_link(
                 if wrappers_precede_stdlib {
                     for wk in &well_known_libs {
                         cmd.arg(wk);
-                    }
-                }
-                // The stdlib's `external-*` adapters name wrapper symbols that
-                // carry weak defaults on MSVC (perry-stdlib
-                // `common::wrapper_imports`), and a weak reference does not
-                // pull an archive member. Force each linked wrapper's own
-                // object in through its install hook, so its definitions
-                // always replace the defaults whatever else references it.
-                if is_windows {
-                    for hook in &wrapper_install_hooks {
-                        cmd.arg(format!("/INCLUDE:{hook}"));
                     }
                 }
                 // Tier-3 (tvOS/watchOS) std-duplication dedup; no-op elsewhere.
@@ -1413,6 +1375,10 @@ pub(crate) fn build_and_run_link(
                         }
                     }
 
+                    crate::commands::cargo_paths::remap_paths(
+                        &mut cargo_cmd,
+                        rust_target_triple(target),
+                    );
                     let cargo_status =
                         super::super::tool_output::run_internal_tool(&mut cargo_cmd, verbose)?;
                     if !cargo_status.success() {
@@ -1863,8 +1829,11 @@ pub(crate) fn build_and_run_link(
     // before `main`. After the link-cache key: the stubs follow from the
     // inputs the key covers.
     let mut lazy_stubs_to_clean: Option<PathBuf> = None;
-    if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
-        && is_native_glibc_executable(is_linux, is_musl, is_android, is_harmonyos, target)
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) && is_native_glibc_executable(is_linux, is_musl, is_android, is_harmonyos, target)
     {
         let names = super::lazy_imports::wrapped_functions(lazy_import_candidates, cmd.get_args());
         if !names.is_empty() {
@@ -2019,7 +1988,13 @@ mod native_glibc_link_tests {
         assert!(!native(true, false, true, false, None));
         assert!(!native(true, false, false, true, None));
         assert!(!native(false, false, false, false, None));
-        assert!(!native(true, false, false, false, Some("aarch64-linux-android")));
+        assert!(!native(
+            true,
+            false,
+            false,
+            false,
+            Some("aarch64-linux-android")
+        ));
     }
 }
 

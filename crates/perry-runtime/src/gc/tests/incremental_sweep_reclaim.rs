@@ -160,7 +160,6 @@ fn budgeted_malloc_sweep_revalidates_live_malloc_moved_by_realloc() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     reset_old_reclaim_pressure();
 
-    let dead_headers = allocate_dead_malloc_churn_headers(32);
     let mut live_malloc = gc_malloc(
         std::mem::size_of::<crate::closure::ClosureHeader>(),
         GC_TYPE_CLOSURE,
@@ -169,6 +168,8 @@ fn budgeted_malloc_sweep_revalidates_live_malloc_moved_by_realloc() {
         init_test_closure(live_malloc);
     }
     js_shadow_slot_set(0, ptr_bits(live_malloc as usize));
+    // The sweep visits the newest allocation first.
+    let dead_headers = allocate_dead_malloc_churn_headers(32);
     GC_NEXT_MALLOC_TRIGGER.with(|trigger| trigger.set(malloc_object_count().saturating_sub(1)));
     gc_check_trigger();
 

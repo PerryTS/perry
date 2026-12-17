@@ -3,6 +3,8 @@
 //! Compiles WidgetDecl HIR nodes to Kotlin Compose for Wear Tiles source code.
 //! Produces Kotlin files that can be compiled with Gradle for Wear OS tile services.
 
+#![forbid(unsafe_code)]
+
 mod emit;
 mod emit_glue;
 

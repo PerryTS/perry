@@ -629,7 +629,10 @@ fn value_with_default(
 
     Ok(Expr::Conditional {
         byte_offset,
-        condition: Box::new(Expr::IsUndefinedOrBareNan(Box::new(value.clone()))),
+        condition: Box::new(super::pattern_binding::is_strictly_undefined(
+            value.clone(),
+            byte_offset,
+        )),
         then_expr: Box::new(default_value),
         else_expr: Box::new(value),
     })

@@ -124,6 +124,41 @@ fn check_native() {
     assert!(crate::async_hooks::resource_state::get(id).is_none());
 }
 
+/// A state cell is old from birth, so a provider made and destroyed once per
+/// request must not have one unless a hook can observe it.
+#[test]
+fn one_scope_provider_has_a_state_cell_only_under_hooks() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    crate::async_hooks::reset_for_tests();
+    let outer = crate::async_hooks::execution_async_id_u64();
+    for hooked in [false, true] {
+        crate::async_hooks::test_set_hooks_active(hooked);
+        let mark = crate::exception::frame_mark();
+        let id = unsafe {
+            crate::async_hooks::provider_ffi::provider_begin_at(mark, b"one-scope".as_ptr(), 9)
+        };
+        assert_eq!(
+            crate::async_hooks::resource_state::get(id).is_some(),
+            hooked
+        );
+        assert_eq!(crate::async_hooks::execution_async_id_u64(), id);
+        let resource = crate::async_hooks::js_async_hooks_execution_async_resource();
+        assert!(crate::value::JSValue::from_bits(resource.to_bits()).is_pointer());
+        assert_eq!(
+            crate::async_hooks::js_async_hooks_execution_async_resource().to_bits(),
+            resource.to_bits(),
+            "the scope keeps one resource"
+        );
+        crate::async_hooks::provider_ffi::js_async_hooks_provider_end(id);
+        assert_eq!(crate::async_hooks::execution_async_id_u64(), outer);
+        js_gc_collect();
+        assert!(crate::async_hooks::resource_state::get(id).is_none());
+    }
+    crate::async_hooks::reset_for_tests();
+}
+
 #[test]
 fn native_async_context_without_resource_retains_its_captured_store() {
     crate::feature_hooks::js_runtime_install_node_api_host();

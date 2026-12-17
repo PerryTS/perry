@@ -239,14 +239,14 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
             r => Reject(R4Identity(r.name().into())),
         },
         // Value flow and field reads.
-        Cons::Load { key: k, .. } | Cons::FieldTruthy { key: k, .. } if layout(k) => Allowed,
+        Cons::Load { key: k, .. } | Cons::ExportsLoad { key: k, .. } | Cons::FieldTruthy { key: k, .. } if layout(k) => Allowed,
         // A protocol's well-known-symbol lookup (`@@toStringTag` of
         // `Object.prototype.toString`, `@@toPrimitive`): a miss on a literal
         // (R1 admits only never-written `undefined` keys beside the layout).
         Cons::Load {
             key: Key::Named(a), ..
         } if m.atoms[*a as usize].starts_with("@@__perry_wk_") => Allowed,
-        Cons::Load { key: k, .. } | Cons::FieldTruthy { key: k, .. } => Reject(R5Load(key(k))),
+        Cons::Load { key: k, .. } | Cons::ExportsLoad { key: k, .. } | Cons::FieldTruthy { key: k, .. } => Reject(R5Load(key(k))),
         // A resolution reads `then` (a protocol, 27.2.1.3.2 step 9).
         Cons::Fulfil { .. } => Reject(R5Load("then".into())),
         Cons::BirthField { key: k, .. } if layout(k) => Allowed,
@@ -286,7 +286,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
  | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
         | Cons::NotUndefined { .. }
-        | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+        | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
         | Cons::DeclaredArm { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
@@ -471,9 +471,10 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::Raise { .. }
         | Cons::HandRaise { .. } => Use::Allowed,
         Cons::ArgInto { call, .. } | Cons::RetInto { call, .. } => Use::TypedCall(*call),
-        Cons::MCall { key, .. } | Cons::Load { key, .. } | Cons::FieldTruthy { key, .. } => {
-            op(named(key))
-        }
+        Cons::MCall { key, .. }
+        | Cons::Load { key, .. }
+        | Cons::ExportsLoad { key, .. }
+        | Cons::FieldTruthy { key, .. } => op(named(key)),
         Cons::Fulfil { .. } => op("then".into()),
         Cons::IdxLoad { .. }
         | Cons::IdxOwnLoad { .. }
@@ -1978,6 +1979,7 @@ impl<'a, 'g> Scan<'a, 'g> {
             let use_kind = match c {
                 Cons::Identity { .. } => "identity",
                 Cons::Load { .. }
+                | Cons::ExportsLoad { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
                 | Cons::Falsy { .. }

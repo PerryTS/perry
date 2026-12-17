@@ -592,34 +592,48 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             buffer: Shallow::shallow(buffer, n),
             other: Shallow::shallow(other, n),
         },
-        Expr::BufferIndexGet { buffer, index } => Expr::BufferIndexGet {
+        Expr::BufferIndexGet {
+            buffer,
+            index,
+            element_offset,
+        } => Expr::BufferIndexGet {
             buffer: Shallow::shallow(buffer, n),
             index: Shallow::shallow(index, n),
+            element_offset: *element_offset,
         },
         Expr::BufferIndexSet {
             buffer,
             index,
             value,
+            element_offset,
         } => Expr::BufferIndexSet {
             buffer: Shallow::shallow(buffer, n),
             index: Shallow::shallow(index, n),
             value: Shallow::shallow(value, n),
+            element_offset: *element_offset,
         },
         Expr::Uint8ArrayNew(a0) => Expr::Uint8ArrayNew(Shallow::shallow(a0, n)),
         Expr::Uint8ArrayFrom(a0) => Expr::Uint8ArrayFrom(Shallow::shallow(a0, n)),
         Expr::Uint8ArrayLength(a0) => Expr::Uint8ArrayLength(Shallow::shallow(a0, n)),
-        Expr::Uint8ArrayGet { array, index } => Expr::Uint8ArrayGet {
+        Expr::Uint8ArrayGet {
+            array,
+            index,
+            element_offset,
+        } => Expr::Uint8ArrayGet {
             array: Shallow::shallow(array, n),
             index: Shallow::shallow(index, n),
+            element_offset: *element_offset,
         },
         Expr::Uint8ArraySet {
             array,
             index,
             value,
+            element_offset,
         } => Expr::Uint8ArraySet {
             array: Shallow::shallow(array, n),
             index: Shallow::shallow(index, n),
             value: Shallow::shallow(value, n),
+            element_offset: *element_offset,
         },
         Expr::TypedArrayNew { kind, arg } => Expr::TypedArrayNew {
             kind: kind.clone(),

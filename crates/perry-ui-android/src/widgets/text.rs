@@ -75,11 +75,7 @@ pub fn set_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
-            let ai = (a * 255.0) as i32;
-            let ri = (r * 255.0) as i32;
-            let gi = (g * 255.0) as i32;
-            let bi = (b * 255.0) as i32;
-            let color = (ai << 24) | (ri << 16) | (gi << 8) | bi;
+            let color = super::argb([r, g, b, a]);
             let _ = env.call_method(
                 view_ref.as_obj(),
                 jni::jni_str!("setTextColor"),
@@ -139,17 +135,16 @@ pub fn set_font_weight(handle: i64, size: f64, weight: f64) {
 }
 
 /// Set the font family of a TextView.
-pub fn set_font_family(handle: i64, family_ptr: *const u8) {
-    let family = unsafe { str_from_header(family_ptr) };
+pub fn set_font_family(handle: i64, family: &str) {
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 16);
 
-            let family_name = match family.as_str() {
+            let family_name = match family {
                 "monospace" | "monospaced" => "monospace",
                 "system" | "default" => "sans-serif",
                 "serif" => "serif",
-                other => &other,
+                other => other,
             };
 
             let jfamily = env.new_string(family_name).expect("family string");

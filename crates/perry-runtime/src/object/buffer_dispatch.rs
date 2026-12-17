@@ -823,7 +823,7 @@ pub(crate) type BufferDispatch = unsafe fn(usize, &str, *const f64, usize) -> f6
 /// bytes the view spans after them, not to the length read before.
 pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, end: f64) -> f64 {
     let addr = (view.to_bits() & crate::value::POINTER_MASK) as usize;
-    let len = crate::buffer::store::raw_length(addr) as i64;
+    let len = crate::buffer::store::validated_length(addr) as i64;
     let rel = |v: f64| -> i64 {
         let n = crate::builtins::js_number_coerce(v);
         if n.is_nan() {
@@ -849,14 +849,15 @@ pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, e
     let count = (final_ - from).min(len - to);
     if count > 0 {
         crate::buffer::bytes::no_gc(|scope| {
-            if let Ok(data) = crate::buffer::bytes::bytes_mut(view, scope) {
+            crate::buffer::bytes::bytes_mut(view, scope).map(|data| {
                 let span = data.len() as i64;
                 let count = count.min(span - from).min(span - to);
                 if count > 0 {
                     data.copy_within(from as usize..(from + count) as usize, to as usize);
                 }
-            }
-        });
+            })
+        })
+        .unwrap_or_else(|_| crate::buffer::store::invalid_view());
     }
     view
 }
@@ -1318,18 +1319,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
             .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
         }
         "indexOf" | "lastIndexOf" | "includes" => node_buffer_search(addr, method_name, args),
-        // `buf.at(i)` — supports negative indices like Array.prototype.at.
-        "at" => {
-            let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
-            let mut idx = arg_i32(0);
-            if idx < 0 {
-                idx += len;
-            }
-            if idx < 0 || idx >= len {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
-            }
-            crate::buffer::js_buffer_get(buf_ptr, idx) as f64
-        }
+        "at" => crate::buffer::buffer_at(addr, arg_or_zero(0)),
         "swap16" => {
             crate::buffer::js_buffer_swap16(buf_f64);
             buf_f64

@@ -2202,3 +2202,12 @@ mod canonical_keys_tests;
 #[cfg(test)]
 #[path = "canonical_keys_backing_tests.rs"]
 mod canonical_keys_backing_tests;
+
+/// RELOADLEAK1 fixture (test only): (published nodes, backings).
+#[cfg(test)]
+pub(crate) fn reloadleak_canon_counts() -> (u64, u64) {
+    (
+        CANON_PUBLISHED.load(std::sync::atomic::Ordering::Relaxed),
+        CANON_BACKINGS.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}

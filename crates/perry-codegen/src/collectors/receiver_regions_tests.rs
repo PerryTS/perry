@@ -615,10 +615,12 @@ fn typed_array_element_access_is_not_an_ender() {
     // A fixed-layout numeric load, and a store into a buffer that never grows.
     let body = vec![
         Stmt::Expr(Expr::Uint8ArrayGet {
+            element_offset: 0,
             array: Box::new(num(OBJ)),
             index: Box::new(num(NUM)),
         }),
         Stmt::Expr(Expr::BufferIndexSet {
+            element_offset: 0,
             buffer: Box::new(num(OBJ)),
             index: Box::new(num(NUM)),
             value: Box::new(Expr::Number(0.0)),
@@ -803,9 +805,11 @@ fn battery() -> Vec<(&'static str, Vec<Stmt>)> {
         (
             "typed-array copy",
             vec![Stmt::Expr(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(num(OBJ)),
                 index: Box::new(num(NUM)),
                 value: Box::new(Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: Box::new(num(OBJ)),
                     index: Box::new(num(NUM2)),
                 }),

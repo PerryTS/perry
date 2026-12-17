@@ -62,6 +62,8 @@ fn function_with_prototype_slot() -> usize {
     let info = *INFO.get_or_init(|| {
         let mut info = unsafe { std::ptr::read(crate::fn_info!(body, 0)) };
         info.own_slots = 1;
+        // The copy leaves the metadata tail behind.
+        info.flags &= !crate::codegen_abi::FN_HAS_METADATA;
         Box::leak(Box::new(info)) as *const crate::closure::JsFunctionInfo as usize
     });
     crate::closure::js_closure_alloc(info as *const crate::closure::JsFunctionInfo, 0) as usize

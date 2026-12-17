@@ -43,6 +43,7 @@ fn idx_get(arr_id: u32, idx: Expr) -> Expr {
 
 fn u8_get(arr_id: u32, idx: Expr) -> Expr {
     Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(arr_id)),
         index: Box::new(idx),
     }
@@ -291,6 +292,7 @@ fn buffer_read_uses_observation_constrained_i32_proof() {
     // Buffer has the same OOB value contract and native byte sentinel as
     // Uint8Array, so it must follow the same representation proof.
     assert_byte_read_uses_observation_constrained_i32_proof(Expr::BufferIndexGet {
+        element_offset: 0,
         buffer: Box::new(Expr::LocalGet(0)),
         index: Box::new(Expr::Integer(99)),
     });

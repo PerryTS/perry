@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Print the explicitly governed perry-ext-* package set for release builds.
+# Print the explicitly governed perry-ext-* packages a release builds archives
+# of: the ones that emit a staticlib. The others are in the stdlib archive.
 
 set -euo pipefail
 
@@ -9,7 +10,12 @@ registry="$repo_root/workspace-architecture.json"
 packages=$(
   sed -n \
     's/^[[:space:]]*"\(perry-ext-[A-Za-z0-9-]*\)"[[:space:]]*:[[:space:]]*{[[:space:]]*$/\1/p' \
-    "$registry" | sort
+    "$registry" | sort |
+    while IFS= read -r name; do
+      if grep -q '^crate-type = .*"staticlib"' "$repo_root/crates/$name/Cargo.toml"; then
+        printf '%s\n' "$name"
+      fi
+    done
 )
 if [ -z "$packages" ]; then
   echo "no release extension packages found in $registry" >&2

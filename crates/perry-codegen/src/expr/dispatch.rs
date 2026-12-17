@@ -28,6 +28,7 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     crate::verify_facts::dead_site(ctx, expr);
     crate::verify_facts::zero_sign::witness(ctx, expr);
+    let _absorb = crate::verify_facts::zero_sign::enter(ctx, expr);
     // What the expression does to the receiver run in flight.
     let run = crate::expr::layout_read::run_transparency(expr);
     crate::expr::layout_read::run_enter(ctx, &run);
@@ -288,7 +289,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ThisProvenClass(_)
         | Expr::Logical { .. }
         | Expr::ArrayFilter { .. }
-        | Expr::FetchWithOptions { .. }
         | Expr::ArraySome { .. }
         | Expr::ArrayEvery { .. }
         | Expr::ArrayJoin { .. }
@@ -297,7 +297,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::ForInKeys(..)
         | Expr::IsFinite(..)
         | Expr::NumberIsFinite(..)
-        | Expr::IsUndefinedOrBareNan(..)
         | Expr::MathMin(..)
         | Expr::MathMinSpread(..)
         | Expr::MathMax(..)

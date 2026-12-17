@@ -1180,7 +1180,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 if let Some(value) = crate::try_lower!(
                     ctx,
-                    super::ta_element_read::try_lower(ctx, object, index, false)
+                    super::ta_element_read::try_lower(
+                        ctx,
+                        object,
+                        index,
+                        super::ta_element_read::element_offset_of(expr),
+                        false,
+                    )
                 )? {
                     return Ok(value);
                 }
@@ -1271,7 +1277,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
             if let Some(value) = crate::try_lower!(
                 ctx,
-                super::ta_element_read::try_lower(ctx, object, index, false)
+                super::ta_element_read::try_lower(
+                    ctx,
+                    object,
+                    index,
+                    super::ta_element_read::element_offset_of(expr),
+                    false,
+                )
             )? {
                 return Ok(value);
             }

@@ -212,7 +212,7 @@ fn module_with_hoisted_block_fn(prealloc: bool) -> Module {
 /// fix, so an assertion over the whole module would have been green throughout.
 fn main_body(ir: &str) -> &str {
     let start = ir
-        .find("define i32 @main()")
+        .find("define i32 @main(")
         .expect("entry module must emit main()");
     let rest = &ir[start..];
     let end = rest.find("\n}\n").map(|e| e + start).unwrap_or(ir.len());
@@ -349,8 +349,8 @@ fn a_function_local_prealloc_still_gets_its_box() {
     m.init_kind = ModuleInitKind::Eager;
     let ir = emit(&m);
     assert!(
-        ir.contains("js_box_alloc_bits"),
+        ir.contains("call i64 @js_scope_alloc("),
         "#569/#6044: a prealloc'd id with no module global must still get a \
-         heap box — the #7521 guard is scoped to promoted ids only"
+         heap cell — the #7521 guard is scoped to promoted ids only"
     );
 }

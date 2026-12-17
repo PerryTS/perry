@@ -77,7 +77,7 @@ struct PostTraceProbe {
     /// This cycle sweeps the malloc-tracked objects, so a malloc owner it
     /// leaves unmarked is freed by it (`oldgen::malloc_sweep_frees`).
     malloc_swept: bool,
-    malloc_headers: RefCell<Option<std::collections::HashSet<usize>>>,
+    malloc_headers: RefCell<Option<crate::fast_hash::PtrHashSet<usize>>>,
 }
 
 impl PostTraceProbe {

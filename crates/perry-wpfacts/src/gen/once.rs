@@ -104,10 +104,13 @@ enum Kind {
 /// The once and at-most-once closures and functions of `module` by function
 /// id. Empty for a module with top-level await (its evaluation interleaves
 /// with other modules') or with a `with` statement.
-pub(crate) fn once_closures(module: &Module) -> FxHashMap<u32, Once> {
+pub(crate) fn once_closures(
+    module: &Module,
+    guard: bool,
+) -> (FxHashMap<u32, Once>, super::exports_key::ModuleExports) {
     let mut out = FxHashMap::default();
     if module.has_top_level_await {
-        return out;
+        return Default::default();
     }
     let mut refs = Refs::default();
     let mut with = false;
@@ -146,7 +149,7 @@ pub(crate) fn once_closures(module: &Module) -> FxHashMap<u32, Once> {
         _ => {}
     });
     if with {
-        return out;
+        return Default::default();
     }
     perry_hir::tdz_check::for_each_module_stmt_list(module, &mut |list| {
         for s in list {
@@ -173,21 +176,22 @@ pub(crate) fn once_closures(module: &Module) -> FxHashMap<u32, Once> {
     if at_most {
         w.regions(module);
     }
-    out
+    let exports = super::exports_key::module_exports(module, &out, &refs, &wrappers, guard);
+    (out, exports)
 }
 
 #[derive(Default)]
-struct Refs {
-    reads: FxHashMap<u32, u32>,
-    writes: FxHashMap<u32, u32>,
+pub(super) struct Refs {
+    pub(super) reads: FxHashMap<u32, u32>,
+    pub(super) writes: FxHashMap<u32, u32>,
     /// Locals some `LocalSet` writes a value to that is not an inert truthy
     /// (`not_on`) / inert falsy (`not_off`) literal.
     not_on: FxHashSet<u32>,
     not_off: FxHashSet<u32>,
     /// Locals some other operation writes (`++`, array/set operations).
-    opaque: FxHashSet<u32>,
+    pub(super) opaque: FxHashSet<u32>,
     /// `Stmt::Let` declarations per local.
-    lets: FxHashMap<u32, u32>,
+    pub(super) lets: FxHashMap<u32, u32>,
     /// Reads as the registry's factory argument (also counted in `reads`).
     registry: FxHashMap<u32, u32>,
 }

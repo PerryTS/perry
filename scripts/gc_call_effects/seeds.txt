@@ -230,10 +230,11 @@ indirect regex ^perry_runtime::object::shapes::stamp_object_shape_id_with_carrie
 idiom io_os_functions => regex ^std::sys::(io::error|pal)::\w+::(decode_error_kind|error_string|is_interrupted) -- the OS_FUNCTIONS table only ever holds std's own errno helpers
 idiom io_error_drop => regex ^alloc::io::error::custom_owner_from_box::drop_box_raw -- dropping an io::Error's custom payload calls the owner-drop fn std stored in the box: always a drop_box_raw::<T> instantiation. Same bit-packed repr on every 64-bit target; on x86_64-pc-windows-msvc the box is passed in %rcx (`movq %r, %rcx ; decq %rcx ; callq *0x17(%r)`), which covers the stdio / fs / child-process result drops of js_console_*, js_checkpoint and the tui writers (#12479)
 #
+# An out-of-line std `LocalKey<T>` method needs no rule here: the analyzer resolves its `inner` call to
+# the thread_local! accessors of type T (crates/perry-gc-effects/src/local_key.rs).
 # Perry's own dispatch.
 forbid regex ^std::io::stdio::set_output_capture$ -- the stdio exemption assumes no output-capture sink is installed
-indirect regex ^<std::thread::local::LocalKey<core::cell::Cell<\(u64, u64\)>>>:: -- std's RandomState KEYS thread-local (initializer: hashmap_random_keys -> getrandom); no Perry thread-local has this type
-indirect regex ^perry_runtime::gc::full_trace:: -- the full-trace fetch hook (audited, not delegated): its only registration (perry_ffi_gc_register_fetch_trace from perry-stdlib fetch/lifecycle.rs) installs `phase` / `observe`, which update the per-thread fetch epoch and mark fetch handles through the runtime's `mark` -- heap-only marking during an active full trace; they run no JS and start no collection. Delegating would drag in the std LocalKey accessor pointers the graph cannot resolve
+indirect regex ^perry_runtime::gc::full_trace:: -- the full-trace fetch hook (audited, not delegated): its only registration (perry_ffi_gc_register_fetch_trace from perry-stdlib fetch/lifecycle.rs) installs `phase` / `observe`, which update the per-thread fetch epoch and mark fetch handles through the runtime's `mark` -- heap-only marking during an active full trace; they run no JS and start no collection. Not delegated: the functions it can hold live in perry-stdlib, which the runtime-only archive set does not contain
 #
 # Link-time feature Hook slots (#11605, perry-runtime `feature_hooks`). A hub
 # that must not name an optional subsystem calls it through a Hook fn-pointer
@@ -384,6 +385,8 @@ indirect exact js_async_hooks_provider_run_catching => exact perry_runtime::asyn
 indirect exact js_async_hooks_provider_run_catching_deferred_destroy => exact perry_runtime::async_hooks::provider_ffi::js_async_hooks_provider_run_catching_deferred_destroy -- the selected async installer fills this typed callback; follow its actual target
 indirect exact js_async_hooks_provider_run_catching_deferred_destroy_on_error => exact perry_runtime::async_hooks::provider_ffi::js_async_hooks_provider_run_catching_deferred_destroy_on_error -- the selected async installer fills this typed callback; follow its actual target
 indirect exact js_async_hooks_provider_run_catching_with_this => exact perry_runtime::async_hooks::provider_ffi::js_async_hooks_provider_run_catching_with_this -- the selected async installer fills this typed callback; follow its actual target
+indirect exact js_async_hooks_provider_begin => exact perry_runtime::async_hooks::provider_ffi::provider_begin_at -- the provider scope passes its original caller frame mark across the selected slot
+indirect exact js_async_hooks_provider_end => exact perry_runtime::async_hooks::provider_ffi::js_async_hooks_provider_end -- the selected async installer fills this typed callback; follow its actual target
 indirect exact perry_runtime::async_hook_slots::js_async_hooks_trigger_async_id => exact js_async_hooks_trigger_async_id -- the selected async installer fills this typed callback; follow its actual target
 indirect exact perry_runtime::async_hook_slots::js_async_local_storage_static_bind_method => exact perry_runtime::async_hooks::js_async_local_storage_static_bind_method -- the selected async installer fills this typed callback; follow its actual target
 indirect exact perry_runtime::async_hook_slots::js_async_local_storage_static_snapshot_method => exact perry_runtime::async_hooks::context_snapshots::js_async_local_storage_static_snapshot_method -- the selected async installer fills this typed callback; follow its actual target

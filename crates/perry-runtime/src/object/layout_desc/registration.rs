@@ -647,13 +647,19 @@ pub(crate) unsafe fn birth_band_desc_rows(
     let verify = super::super::canonical_keys::seed_image_verifies();
     let mut born = 0;
     let mut copied_rows = 0;
-    for row in band.desc_rows() {
+    // R-ROW-IMAGE: the rows' records the driver wrote whole; a vacant one
+    // (no present flag) is derived as before.
+    let images = band.desc_records();
+    for (i, row) in band.desc_rows().iter().enumerate() {
+        let image = images
+            .and_then(|images| images.get(i))
+            .filter(|image| image.flags_and_kind & 1 != 0);
         let addr = row.desc as usize;
         if addr < start || addr >= end || (addr - start) % size != 0 {
             continue;
         }
         let desc = row.desc as *mut PerryLayoutDesc;
-        let Some(copied) = birth_desc_row(desc, ((addr - start) / size) as u32, row) else {
+        let Some(copied) = birth_desc_row(desc, ((addr - start) / size) as u32, row, image) else {
             continue;
         };
         born += 1;
@@ -704,6 +710,7 @@ unsafe fn birth_desc_row(
     desc: *mut PerryLayoutDesc,
     index: u32,
     row: &crate::codegen_abi::PerryBandDescRowV1,
+    image: Option<&perry_abi::shape_record::PerryShapeRecordV1>,
 ) -> Option<bool> {
     let node = row.node;
     use std::sync::atomic::Ordering;
@@ -763,6 +770,7 @@ unsafe fn birth_desc_row(
             proto_id,
             d.rep,
             row,
+            image,
         )
     {
         return Some(true);

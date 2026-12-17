@@ -33,9 +33,6 @@ unsafe extern "C" {
     /// `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` macro expands to a pointer to
     /// this symbol.
     static _dispatch_source_type_memorypressure: DispatchOpaque;
-    /// The process-wide main serial queue; `dispatch_get_main_queue()` expands
-    /// to `&_dispatch_main_q`.
-    static _dispatch_main_q: DispatchOpaque;
 
     fn dispatch_source_create(
         type_: DispatchSourceType,
@@ -97,7 +94,7 @@ pub fn install() {
             &_dispatch_source_type_memorypressure as *const _ as DispatchSourceType,
             0,
             DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
-            &_dispatch_main_q as *const _ as DispatchObject,
+            perry_ui_apple::queue::main(),
         );
         if source.is_null() {
             return;

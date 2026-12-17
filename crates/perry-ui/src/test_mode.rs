@@ -5,13 +5,45 @@
 //! of the main window before exiting. This exists so documentation-example
 //! programs can be compiled and launched in CI without a human.
 
-pub const ENV_TEST_MODE: &str = "PERRY_UI_TEST_MODE";
-pub const ENV_EXIT_DELAY_MS: &str = "PERRY_UI_TEST_EXIT_AFTER_MS";
-pub const ENV_SCREENSHOT_PATH: &str = "PERRY_UI_SCREENSHOT_PATH";
+use crate::screenshot::Capture;
+use std::io::Write;
+use std::time::Duration;
+
+const ENV_TEST_MODE: &str = "PERRY_UI_TEST_MODE";
+const ENV_EXIT_DELAY_MS: &str = "PERRY_UI_TEST_EXIT_AFTER_MS";
+const ENV_SCREENSHOT_PATH: &str = "PERRY_UI_SCREENSHOT_PATH";
 
 const DEFAULT_EXIT_DELAY_MS: u32 = 200;
 
-pub fn is_test_mode() -> bool {
+/// How long the program runs before it ends by itself, or `None` outside of the test mode. A
+/// backend then calls [`save_screenshot`] and ends the program, with [`exit`] where its run loop
+/// has no end.
+pub fn exit_delay() -> Option<Duration> {
+    is_test_mode().then(|| Duration::from_millis(exit_delay_ms().into()))
+}
+
+/// Write the picture of the window to `PERRY_UI_SCREENSHOT_PATH`, when that is set.
+pub fn save_screenshot(capture: Capture) {
+    let Some(path) = screenshot_path() else {
+        return;
+    };
+    let Some(png) = crate::screenshot::png(capture) else {
+        eprintln!("perry/ui: no window to write to {path}");
+        return;
+    };
+    if let Err(error) = std::fs::write(&path, png) {
+        eprintln!("perry/ui: {path}: {error}");
+    }
+}
+
+pub fn exit() -> ! {
+    // What the program printed is what a test reads.
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    std::process::exit(0);
+}
+
+fn is_test_mode() -> bool {
     match std::env::var(ENV_TEST_MODE) {
         Ok(v) => {
             let v = v.trim();
@@ -21,31 +53,18 @@ pub fn is_test_mode() -> bool {
     }
 }
 
-pub fn exit_delay_ms() -> u32 {
+fn exit_delay_ms() -> u32 {
     std::env::var(ENV_EXIT_DELAY_MS)
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
         .unwrap_or(DEFAULT_EXIT_DELAY_MS)
 }
 
-pub fn screenshot_path() -> Option<String> {
+fn screenshot_path() -> Option<String> {
     std::env::var(ENV_SCREENSHOT_PATH)
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-}
-
-/// Write a malloc'd PNG buffer (as returned by `perry_ui_screenshot_capture`)
-/// to the path from `PERRY_UI_SCREENSHOT_PATH`. Caller retains ownership of
-/// the buffer; this function reads and ignores it on failure.
-///
-/// Safe to call on any platform — no-op if `ptr.is_null()` or `len == 0`.
-pub fn write_screenshot_bytes(path: &str, ptr: *const u8, len: usize) -> bool {
-    if ptr.is_null() || len == 0 {
-        return false;
-    }
-    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
-    std::fs::write(path, slice).is_ok()
 }
 
 #[cfg(test)]
@@ -128,5 +147,18 @@ mod tests {
         with_env(ENV_SCREENSHOT_PATH, Some("/tmp/foo.png"), || {
             assert_eq!(screenshot_path().as_deref(), Some("/tmp/foo.png"));
         });
+    }
+
+    #[test]
+    fn the_screenshot_is_written_where_the_variable_says() {
+        use crate::screenshot::tests::{no_window, picture};
+        let path = std::env::temp_dir().join(format!("perry-ui-shot-{}.png", std::process::id()));
+        with_env(ENV_SCREENSHOT_PATH, path.to_str(), || {
+            save_screenshot(no_window);
+            assert!(!path.exists());
+            save_screenshot(picture);
+            assert_eq!(std::fs::read(&path).unwrap(), b"png");
+        });
+        std::fs::remove_file(&path).unwrap();
     }
 }

@@ -251,7 +251,7 @@ crate::perry_thread_local! {
 #[inline]
 pub fn regexp_data_of(value: f64) -> Option<*const RegExpData> {
     #[cfg(test)]
-    REGEX_PTR_VALIDATION_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    REGEX_PTR_VALIDATION_CALLS.with(|calls| calls.set(calls.get() + 1));
     let slot = MATCHER_READ.read(value)?;
     let slot = crate::value::JSValue::from_bits(slot.to_bits());
     slot.is_pointer().then(|| slot.as_pointer::<RegExpData>())
@@ -593,19 +593,8 @@ pub extern "C" fn js_regexp_exec_get_groups() -> i64 {
     })
 }
 
-/// GC root scanner for `LAST_EXEC_GROUPS`. The groups object built by
-/// `js_regexp_exec` / `js_string_match` is stashed in this thread-local
-/// for later `m.groups` reads — without scanning it as a root, a GC
-/// firing between the match call and the property read can reclaim the
-/// object, and subsequent reads dereference freed memory. Surfaced when
-/// the `m.groups` fold was extended to cover `str.match(regex)` results
-/// alongside `regex.exec(str)`: a sequence of match calls plus
-/// allocations between them was enough to trigger nursery GC mid-test.
-pub fn scan_last_exec_groups_root(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_last_exec_groups_root_mut(&mut visitor);
-}
-
+/// `LAST_EXEC_GROUPS` is the only root of a match's groups object between the
+/// match call and the `m.groups` read.
 pub fn scan_last_exec_groups_root_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     LAST_EXEC_GROUPS.with(|g| {
         visitor.visit_raw_mut_ptr_slot(&mut g.borrow_mut());
@@ -746,10 +735,12 @@ mod tests;
 #[cfg(all(test, feature = "regex-engine"))]
 mod tests_part2;
 
+// Per thread, so a test counts only the lookups its own thread makes.
 #[cfg(test)]
-static REGEX_PTR_VALIDATION_CALLS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static REGEX_PTR_VALIDATION_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 #[cfg(test)]
 pub(crate) fn test_regex_ptr_validation_calls() -> u64 {
-    REGEX_PTR_VALIDATION_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+    REGEX_PTR_VALIDATION_CALLS.with(|calls| calls.get())
 }

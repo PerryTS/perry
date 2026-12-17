@@ -262,7 +262,7 @@ pub enum PayloadMiss {
 /// `class_id - WEB_BUILTIN_BLOCK_START`; a slot is a GC root (scanned by
 /// [`scan_payload_prototype_roots_mut`]) because every instance's
 /// `[[Prototype]]` points there.
-const PROTOTYPE_SLOTS: usize = 64;
+const PROTOTYPE_SLOTS: usize = 72;
 
 crate::perry_thread_local! {
     static PAYLOAD_PROTOTYPES: [AtomicI64; PROTOTYPE_SLOTS] =
@@ -270,8 +270,7 @@ crate::perry_thread_local! {
 }
 
 const _: () = assert!(
-    crate::native_class_ids::COMPONENT_HTTP_OPERATION
-        - crate::native_class_ids::WEB_BUILTIN_BLOCK_START
+    crate::native_class_ids::PAGE_OBJECT - crate::native_class_ids::WEB_BUILTIN_BLOCK_START
         < (PROTOTYPE_SLOTS - 2) as u32,
     "a native-payload family id outgrew the prototype slot array"
 );

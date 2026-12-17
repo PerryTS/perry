@@ -879,14 +879,11 @@ pub(crate) fn enqueue_queue_microtask(callback: i64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle =
         scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
-    let resource = crate::object::js_object_alloc(0, 0);
-    let resource_handle = scope.root_raw_mut_ptr(resource);
     let mut context = capture_context();
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
-    let resource_value = resource_handle
-        .with_mut_ptr::<u8, _>(|resource| crate::value::js_nanbox_pointer(resource as i64));
+    let resource = f64::from_bits(crate::value::TAG_HOLE);
     let (ids, callback) = callback_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
-        crate::async_hook_slots::init_scheduled_resource("Microtask", resource_value, None)
+        crate::async_hook_slots::init_scheduled_resource("Microtask", resource, None)
     });
     // The queue entry owns the job's state; keep it reachable until queued.
     if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
@@ -899,8 +896,7 @@ pub(crate) fn enqueue_queue_microtask(callback: i64) {
             context,
             async_id: ids.async_id,
             trigger_async_id: ids.trigger_async_id,
-            resource: resource_handle
-                .with_mut_ptr::<u8, _>(|resource| crate::value::js_nanbox_pointer(resource as i64)),
+            resource,
         });
     });
     crate::event_pump::js_notify_promise_progress();

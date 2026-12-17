@@ -70,6 +70,7 @@ impl<'a> Gen<'a> {
         };
         let g = self.tmp("live-read");
         self.zs_carrier(g);
+        self.m.nodes[g as usize].set_relay(true);
         self.m.cons(
             l,
             Cons::Guard {
@@ -108,6 +109,7 @@ impl<'a> Gen<'a> {
         }
         let g = self.tmp("guard-read");
         self.zs_carrier(g);
+        self.m.nodes[g as usize].set_relay(true);
         self.m.cons(
             t,
             Cons::Guard {

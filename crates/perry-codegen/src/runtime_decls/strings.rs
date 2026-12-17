@@ -383,7 +383,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_for_in_loop_fact", I64, &[DOUBLE, I64]);
     module.declare_function("js_for_in_key_live", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     module.declare_function("js_is_finite", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_is_undefined_or_bare_nan", I32, &[DOUBLE]);
     module.declare_function("js_math_min_array", DOUBLE, &[I64]);
     module.declare_function("js_math_max_array", DOUBLE, &[I64]);
     module.declare_function("js_math_min_n", DOUBLE, &[PTR, I32]);

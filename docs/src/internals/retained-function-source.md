@@ -40,6 +40,22 @@ In a native browser realm, calls through the global `String` binding and through
 source for values passed through these calls. The realm's own
 `Function.prototype.toString` reads the receiver's function or class record.
 
+## Compiler census
+
+Set `PERRY_SOURCE_NEED_REPORT=owners.tsv` when compiling to write owner
+ranges, `owners.modules.tsv` and `owners.summary.tsv`. The report bypasses
+object caches and compares each module's retained-source section with the
+final image. A module discarded by section garbage collection contributes
+neither owners nor bytes. The linker concatenates the surviving input
+sections in object order. If identical inputs admit multiple matches, the
+first complete match gets the charge.
+
+The module column `blob_bytes` counts decoded bytes. Owner ranges can
+overlap. The `physical_bytes` column counts raw bytes and compressed frames
+including headers. Its sum must equal the size of the linked `.perry_src`
+section. An accounting or report I/O error produces a warning and leaves
+the compile result intact.
+
 ## Reflection census
 
 Set `PERRY_SOURCE_READ_COUNT=1` when running a program to report these counters

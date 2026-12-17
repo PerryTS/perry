@@ -12,6 +12,7 @@ mod compare;
 mod define_keys;
 mod export;
 pub(crate) use export::UNDESCRIBED;
+mod exports_key;
 mod for_in;
 mod glue;
 pub(crate) mod in_bounds;
@@ -20,6 +21,7 @@ mod native_result;
 mod once;
 mod own_guard;
 mod own_store;
+mod owner_cv;
 mod param_key;
 pub(crate) mod ret_param;
 pub(crate) mod settled;
@@ -202,6 +204,8 @@ pub struct Gen<'a> {
     /// NDISP2: every HIR-specialized member op (`member_ops`).
     pub(crate) member_ops: Vec<crate::member_ops::MemberOp>,
     pub(crate) element_sites: Vec<ElementSite>,
+    /// Check mode: every `+`, `-`, `*` operation (`zero_absorbs`).
+    pub(crate) binary_sites: Vec<crate::zero_absorbs::BinarySite>,
     /// `(module, element_offset, value node)` of every `IndexGet` copy
     /// (`canonical_numbers`, P3 B1).
     pub(crate) element_values: Vec<(u32, u32, NodeId)>,
@@ -383,6 +387,12 @@ pub struct Gen<'a> {
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
+    /// R-NEW-CLASS: `(module, byte offset, callee node)` of each `new f(..)`
+    /// whose callee is a value (`Expr::NewDynamic`;
+    /// `bindings::ModuleBindings::new_classes`).
+    pub(crate) new_callees_at: Vec<(u32, u32, NodeId)>,
+    /// Rule R-OWNER-CV (`gen/owner_cv.rs`), per module, computed on first use.
+    pub(crate) owner_facts: FxHashMap<u32, owner_cv::OwnerFacts>,
     /// `(module, byte offset, byte end, result node)` of every call with a
     /// source offset, whatever its callee (`call_kinds`).
     pub(crate) call_kinds_at: Vec<(u32, u32, u32, NodeId)>,
@@ -485,6 +495,9 @@ pub struct Gen<'a> {
     /// handle-free hash call is read as a member of the `crypto` namespace
     /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
     pub chain_call_sabotage: bool,
+    /// Negative control `nativeexport`: an import of a body-less extern
+    /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
+    pub native_export_sabotage: bool,
     /// Integer intervals are generated (`FactsConfig::no_int_ranges`).
     pub int_ranges: bool,
     /// Array literals record their birth length (`solve::arr_len`;
@@ -575,6 +588,11 @@ pub struct Gen<'a> {
     /// `Model::once_fns`, every at-most-once body (rule ONCE) to
     /// `FuncInfo::at_most_once`.
     pub(crate) once_ids: Vec<FxHashMap<u32, once::Once>>,
+    /// Rule R-EXPORTS-KEY: per module, the reads tied to one `require_x()`
+    /// (`exports_key::module_exports`), emitted as `Cons::ExportsLoad`.
+    pub(crate) exports_keys: Vec<exports_key::ModuleExports>,
+    /// Sabotage `exportskey-guard`: R-EXPORTS-KEY skips its cycle guard (G).
+    pub exportskey_sabotage: bool,
     /// RPG1b: the walk is at a statement of a function body (`order_ok`),
     /// inside that many loops of it (`StoreSite::in_loop`).
     pub order_ok: bool,
@@ -926,6 +944,7 @@ impl<'a> Gen<'a> {
             folded_sites: Vec::new(),
             member_ops: Vec::new(),
             element_sites: Vec::new(),
+            binary_sites: Vec::new(),
             element_values: Vec::new(),
             field_reads: Vec::new(),
             load_sites: Vec::new(),
@@ -991,6 +1010,8 @@ impl<'a> Gen<'a> {
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),
+            new_callees_at: Vec::new(),
+            owner_facts: Default::default(),
             call_kinds_at: Vec::new(),
             spread_operand: Default::default(),
             fixed_spreads: None,
@@ -1033,6 +1054,7 @@ impl<'a> Gen<'a> {
             export_sources: Default::default(),
             dynimport_sabotage: false,
             chain_call_sabotage: false,
+            native_export_sabotage: false,
             int_ranges: true,
             arr_lengths: true,
             new_array_site: None,
@@ -1059,6 +1081,8 @@ impl<'a> Gen<'a> {
             roots: Vec::new(),
             init_fn_of: FxHashMap::default(),
             once_ids: Vec::new(),
+            exports_keys: Vec::new(),
+            exportskey_sabotage: false,
             order_ok: false,
             loop_depth: 0,
             at_most_once_pos: false,
@@ -1124,6 +1148,7 @@ impl<'a> Gen<'a> {
                 iterout: FxHashMap::default(),
                 stepyield: FxHashMap::default(),
             });
+            self.register_shared_captures(mi);
             for f in self.functions_of(mi as usize) {
                 let kind = Some(perry_hir::fn_proto::FnProtoKind::of_function(
                     self.modules[mi as usize].1,
@@ -2178,11 +2203,29 @@ impl<'a> Gen<'a> {
             // `extends` value is that parent unless the binding changed.
             // The value is checked after the solve (`settle_parent_values`),
             // not given to unknown code (§17.4, DECISIONS 48).
+            //
+            // Rule REBOUND: until the check, the solve still runs what
+            // ClassDefinitionEvaluation does with `v` (ECMA-262 15.7.14
+            // steps 5-8): the class object's [[Prototype]] is `v` and its
+            // `prototype` object's is `v.prototype`. A heritage binding the
+            // program rebound (`P = class extends P0 {}; class K extends P
+            // {}`) then reaches `super()` and the inherited members through
+            // every class the binding holds, not only the linked one. With
+            // the binding unchanged `v` is the linked class, which the
+            // static link already put there: nothing new.
             None if tm.is_some_and(|tm| self.m.tmpls[tm as usize].parent.is_some()) => {
                 let tm = tm.unwrap();
                 let chk = self.m.node_l("parent-check");
                 self.m.edge(v, chk);
                 self.m.parent_checks.push((tm, chk));
+                let c = self.m.tok(TokKind::ClassObj(tm));
+                let cp = self.m.proto_node(c);
+                self.m.edge(v, cp);
+                let pa = self.m.atom("prototype");
+                let vp = self.load(v, Key::Named(pa));
+                let p = self.m.tok(TokKind::Proto(tm));
+                let pp = self.m.proto_node(p);
+                self.m.edge(vp, pp);
             }
             // A class linked by name to a built-in parent (`extends Error`):
             // `super()` runs the evaluated `extends` value with `this` = the
@@ -2416,6 +2459,10 @@ impl<'a> Gen<'a> {
     /// TDZ-suppression window): what the read sees, and when `e` reads a
     /// local, the `undefined` its cell holds in the dead zone.
     pub(crate) fn snapshot_read(&mut self, fx: &Fx, e: &perry_hir::Expr) -> NodeId {
+        // Rule R-OWNER-CV: an owner read after its store is initialized.
+        if let Some(n) = self.owner_post_store_read(fx, e) {
+            return n;
+        }
         let v = self.expr(fx, e);
         let perry_hir::Expr::LocalGet(id) = e else {
             return v;

@@ -87,11 +87,10 @@ fn note_binding(handle: i64) {
 #[derive(Default)]
 struct Registry {
     last_id: i32,
+    state_count: i64,
     last_binding: u64,
     states: BTreeMap<i64, State>,
     controls: BTreeMap<i32, (Control, Callback)>,
-    // Each lazy list's row renderer, by container.
-    lists: BTreeMap<i64, Callback>,
     callbacks: Vec<Callback>,
     // Filled by the host, which invokes the text event before any other guest call.
     input: Vec<u8>,
@@ -118,6 +117,18 @@ impl Registry {
     fn issue(&mut self) -> Option<i32> {
         self.last_id = self.last_id.checked_add(1)?;
         Some(self.last_id)
+    }
+
+    /// A handle in the states' band; past it a state takes an ordinary id, which works
+    /// wherever the compiler binds the receiver.
+    fn issue_state(&mut self) -> Option<i64> {
+        use value::addr_class::{UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START};
+        let handle = UI_STATE_ID_BAND_START as i64 + self.state_count;
+        if handle >= UI_STATE_ID_BAND_END as i64 {
+            return self.issue().map(i64::from);
+        }
+        self.state_count += 1;
+        Some(handle)
     }
 
     // Distinct subscriptions can share a closure, but its slot is rewritten once.
@@ -158,9 +169,14 @@ fn register() {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
     register();
+    crate::object::ui_state_handle::js_ui_state_handles_install(
+        perry_ui_state_get,
+        perry_ui_state_set,
+    );
     with_registry_mut(|ui| {
-        let Some(id) = ui.issue() else { return 0 };
-        let handle = i64::from(id);
+        let Some(handle) = ui.issue_state() else {
+            return 0;
+        };
         ui.states.insert(
             handle,
             State {
@@ -467,6 +483,7 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_dispose() {
+    crate::web_ffi::dispose();
     with_registry_mut(|ui| {
         *ui = Registry {
             last_id: ui.last_id,
@@ -517,20 +534,6 @@ pub(crate) fn bind_rows(handle: i64, container: i64, render: f64, emit: RenderRo
 }
 
 /// Keeps a list's row renderer alive for a later `lazyvstackUpdate`.
-pub(crate) fn retain_rows(container: i64, render: f64) {
-    if is_callback(render) {
-        register();
-        with_registry_mut(|ui| {
-            let slot = ui.retain(render);
-            ui.lists.insert(container, slot);
-        });
-    }
-}
-
-pub(crate) fn rows(container: i64) -> Option<f64> {
-    with_registry(|ui| Some(ui.lists.get(&container)?.get()))
-}
-
 fn render_rows(handle: i64, id: u64) {
     let Some((rows, render, current)) = with_registry(|ui| {
         let state = ui.states.get(&handle)?;

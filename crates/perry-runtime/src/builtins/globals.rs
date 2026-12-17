@@ -556,14 +556,11 @@ fn queue_microtask_with_type(callback: i64, type_name: &str, args: Vec<f64>) {
     let callback_handle =
         scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
     let arg_handles = scope.root_nanbox_f64_slice(&args);
-    let resource = crate::object::js_object_alloc(0, 0);
-    let resource_handle = scope.root_raw_mut_ptr(resource);
     let mut context = crate::async_context::capture_context();
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
-    let resource_value = resource_handle
-        .with_mut_ptr::<u8, _>(|resource| crate::value::js_nanbox_pointer(resource as i64));
+    let resource = f64::from_bits(crate::value::TAG_HOLE);
     let (ids, callback) = callback_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
-        crate::async_hook_slots::init_scheduled_resource(type_name, resource_value, None)
+        crate::async_hook_slots::init_scheduled_resource(type_name, resource, None)
     });
     // The queue entry owns the job's state; keep it reachable until queued.
     if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
@@ -579,8 +576,7 @@ fn queue_microtask_with_type(callback: i64, type_name: &str, args: Vec<f64>) {
             context,
             async_id: ids.async_id,
             trigger_async_id: ids.trigger_async_id,
-            resource: resource_handle
-                .with_mut_ptr::<u8, _>(|resource| crate::value::js_nanbox_pointer(resource as i64)),
+            resource,
             args: crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles),
         });
     });

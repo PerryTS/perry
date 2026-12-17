@@ -8,6 +8,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod array_type;
+mod async_module;
+pub use async_module::*;
 pub mod function_metadata;
 mod object_type;
 pub use function_metadata::*;
@@ -28,6 +30,8 @@ mod set_cells;
 pub use set_cells::*;
 mod realm_cells;
 pub use realm_cells::*;
+pub mod builtin_records;
+pub mod shape_record;
 pub mod facts;
 pub mod layouts;
 pub use layouts::*;
@@ -293,6 +297,12 @@ pub const AGENT_PTR_SHAPE_DIR: usize = 0;
 /// that form: the front adds the floor back inside its load displacements,
 /// and the site passes the value its test already holds.
 pub const RECEIVER_HANDLE_FLOOR: usize = 0x20_0000;
+/// `perry/ui` window and state ids. They have their own bands so that a member access whose
+/// receiver is not bound at compile time identifies the object from the id alone.
+pub const UI_WINDOW_ID_BAND_START: usize = 0xE_0000;
+pub const UI_WINDOW_ID_BAND_END: usize = 0xF_0000;
+pub const UI_STATE_ID_BAND_START: usize = 0xF_0000;
+pub const UI_STATE_ID_BAND_END: usize = 0x10_0000;
 
 /// Object model step 5 (case 2c): the size of one ordinary-band shape record
 /// (`perry-runtime` `object/shapes_store.rs` `ShapeRecord`). Record `id` of

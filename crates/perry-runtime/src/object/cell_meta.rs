@@ -119,6 +119,12 @@ pub(crate) unsafe fn cell_expando_ensure(user_ptr: usize) -> Option<*mut ObjectH
                 as *mut ObjectHeader,
         );
     }
+    store_expando(meta, bag);
+    Some(bag)
+}
+
+/// Hang `bag` off the metadata record `meta`.
+unsafe fn store_expando(meta: *mut ObjectMeta, bag: *mut ObjectHeader) {
     let boxed = crate::value::js_nanbox_pointer(bag as i64).to_bits();
     crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
     // GC_STORE_AUDIT(BARRIERED): metadata-record slot store + object barrier.
@@ -128,7 +134,27 @@ pub(crate) unsafe fn cell_expando_ensure(user_ptr: usize) -> Option<*mut ObjectH
         &(*meta).expando as *const _ as usize,
         boxed,
     );
-    Some(bag)
+}
+
+/// Give the cell `user_ptr`, if it has no bag yet, one born holding `entries`
+/// as its own enumerable data properties, in order: the bag that setting the
+/// same keys one at a time through [`cell_expando_ensure`] builds, without the
+/// intermediate shapes. False, and nothing is stored, when the cell already
+/// has a bag or cannot own one: the caller then sets the keys one at a time.
+///
+/// # Safety
+/// The caller holds a [`crate::gc::GcSuppressScope`], `user_ptr` is a live
+/// cell, and `entries` is not empty and its keys are distinct.
+#[must_use]
+pub(crate) unsafe fn cell_expando_birth(user_ptr: usize, entries: &[(&str, f64)]) -> bool {
+    let Some(meta) = object_meta_ensure_for_cell(user_ptr, MetaReason::CellExpando) else {
+        return false;
+    };
+    if (*meta).expando != 0 {
+        return false;
+    }
+    store_expando(meta, super::alloc::object_alloc_bag_with_keys(entries));
+    true
 }
 
 /// The existing bag, or `None` when the owner never took one. Never allocates,

@@ -444,6 +444,7 @@ pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
         pending.server_handle,
         req_root.get(),
         res_root.get(),
+        pending.route.take(),
     ));
     // #4903 — Node invokes `'request'` listeners (and the `createServer`
     // handler, which is one) with `this` bound to the server.
