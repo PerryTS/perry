@@ -85,7 +85,7 @@ pub(crate) fn dispatch_inputs(
         FetchDispatch {
             url,
             method,
-            headers: custom_headers.into_iter().collect(),
+            headers: custom_headers,
             body,
             abort_key,
             redirect,
@@ -168,7 +168,23 @@ fn stream_done(ctx: usize, outcome: Outcome) {
 
 /// Hand one fetch to the engine. The promise is settled exactly once either
 /// way: by the engine's completion, or here with the refusal's rejection.
+/// A URL whose scheme is not `http(s)` never reaches the engine: the scheme
+/// fetch answers it (`scheme_fetch`).
 pub(crate) fn dispatch(dispatch: FetchDispatch, promise_ptr: usize) {
+    if super::scheme_fetch::settle(
+        &dispatch.url,
+        &dispatch.method,
+        &dispatch.headers,
+        promise_ptr,
+    ) {
+        return;
+    }
+    // Refused before the request is built, so the answer does not depend on
+    // the transport. See `forbidden_header_failure`.
+    if let Some(failure) = super::forbidden_header_failure(&dispatch.headers) {
+        queue_promise_resolution(promise_ptr, false, failure.into_js_bits());
+        return;
+    }
     let spec = RequestSpec {
         url: dispatch.url,
         method: dispatch.method,

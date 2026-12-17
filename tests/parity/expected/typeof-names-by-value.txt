@@ -1,0 +1,21 @@
+undefined
+object
+boolean
+number
+number
+number
+string
+symbol
+bigint
+object
+object
+object
+function
+function
+function
+function
+object
+function
+function
+other float shader null
+undeclared-undefined

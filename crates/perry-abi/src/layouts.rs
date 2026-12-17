@@ -23,11 +23,13 @@ pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
 /// target with 32-bit (`ilp32`) or 64-bit pointers. It is also the first
 /// dynamic row of the process there: static rows lie below it whatever image
 /// an agent runs. A 32-bit Region holds only `1 << 16` rows, static and
-/// dynamic together. The compiler refuses a larger image for its target; the
-/// runtime asserts the same bound when an agent starts.
+/// dynamic together: `1 << 15` static rows leave the other half to run time
+/// (the Region floor, `2 *` this, is then the whole Region). The compiler
+/// refuses a larger image for its target; the runtime asserts the same bound
+/// when an agent starts.
 pub const fn static_layout_rows_limit(ilp32: bool) -> u32 {
     if ilp32 {
-        1 << 14
+        1 << 15
     } else {
         1 << 20
     }
@@ -332,11 +334,18 @@ pub struct PerryStaticSeedV1 {
     pub key_count: u32,
     pub live: u32,
     pub constfn_count: u32,
+    /// R-CLASS-ROW: 0 for a literal seed (the default prototype); else the
+    /// class whose instances are born on this content: the record names
+    /// `PROTO_ID_CLASS | class_id`. Only a class content may have no key
+    /// (`key_count` 0: the birth before a constructor adds the fields) or no
+    /// request (its key list is linked and its class's own mint publishes).
+    pub class_id: u32,
+    pub reserved: u32,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
+const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 72);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
+const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 56);
 
 /// The exported name of the program's [`PerryAtomImageV5`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
@@ -577,7 +586,7 @@ pub const SEED_KEYS_PLAIN: u32 = 1;
 
 /// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
 /// from the row (its facts key and colour masks), not interned at birth. Set
-/// for a plain literal seed (default prototype, no ConstFn body, no private
+/// for a plain literal seed (default prototype, optional ConstFn bodies, no private
 /// key, brand or attribute) with [`SEED_KEYS_PLAIN`], or with
 /// [`SEED_RECORD_INDEX_KEYS`].
 pub const SEED_RECORD_IMAGED: u32 = 2;
@@ -762,7 +771,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 7;
+pub const STATIC_BAND_ABI: u64 = 10;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes

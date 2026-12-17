@@ -475,7 +475,7 @@ pub fn eval(op: RangeOp, l: Iv, r: Iv) -> Iv {
 /// it may be `-0` (`0 * negative`, `-x` of an interval holding 0, `%` of a
 /// possibly negative dividend) is the integer hull with [`Iv::nz`], and the
 /// bit propagates: `-0 + -0`, `-0 - 0`, `-0 * x`, `++`/`--`, a loop test's
-/// clip, `Math.sign`/`min`/`max`/the roundings keep it; `Math.abs`, the
+/// clip or gate, `Math.sign`/`min`/`max`/the roundings keep it; `Math.abs`, the
 /// bitwise operators and `Math.imul`/`clz32` clear it (their results are
 /// never `-0`). Without `tol` no operand carries the bit and this is
 /// [`eval`].
@@ -525,7 +525,13 @@ pub fn eval_with(op: RangeOp, l: Iv, r: Iv, tol: bool) -> Iv {
             let nz = match op {
                 RangeOp::Add => l.nz && r.nz,
                 RangeOp::Sub => l.nz && r.has_zero(),
-                RangeOp::Step(_) | RangeOp::Clip(_) | RangeOp::Integral | RangeOp::Sign => l.nz,
+                // A gate (R-OFFSET-CLIP) holds the left operand's values,
+                // its `-0` included.
+                RangeOp::Step(_)
+                | RangeOp::Clip(_)
+                | RangeOp::Gate
+                | RangeOp::Integral
+                | RangeOp::Sign => l.nz,
                 RangeOp::Min | RangeOp::Max => l.nz || r.nz,
                 _ => false,
             };

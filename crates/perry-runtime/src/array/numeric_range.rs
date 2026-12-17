@@ -207,6 +207,16 @@ pub unsafe extern "C" fn js_array_fill_range_strided_tagged(
     if crate::array::js_array_is_numeric_f64_layout(arr as *const ArrayHeader) != 0 {
         return -1;
     }
+    // The kernel overwrites existing slots with raw writes and notes nothing,
+    // so an Array whose header claims an element-shape proof (0x0800) or
+    // all-pointer elements (0x2000) must take the ordinary loop, whose stores
+    // note: a boolean over a proven record would leave the proof standing.
+    if super::header::array_object_flags_resolved(arr)
+        & (crate::gc::GC_ARRAY_ELEMENT_SHAPE | crate::gc::GC_LAYOUT_ALL_POINTERS)
+        != 0
+    {
+        return -1;
+    }
     // Overwriting a slot that holds a heap pointer during an active
     // incremental mark requires the deletion barrier the generic per-element
     // store emits. Rare phase; take the ordinary loop there.

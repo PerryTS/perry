@@ -270,6 +270,29 @@ pub(crate) fn finreg_cells_word(registry: f64) -> u64 {
     unsafe { super::object_field_bits(reg, super::FINREG_ENTRIES_FIELD) }
 }
 
+/// The unregister token the `index`th record of `registry`'s array still holds.
+pub(crate) fn finreg_cell_token_bits(registry: f64, index: u32) -> u64 {
+    let reg = super::js_nanbox_get_pointer(registry) as *mut super::ObjectHeader;
+    let entries = super::finreg_entries_array(reg);
+    let record = super::js_array_get_f64(entries, index);
+    let record = (record.to_bits() & super::POINTER_MASK) as *mut super::ObjectHeader;
+    unsafe { super::object_field_bits(record, super::FINREG_RECORD_TOKEN_FIELD) }
+}
+
+/// Entries of `map`'s weak table whose key is still set.
+pub(crate) fn weak_occupied_entries(map: f64) -> u32 {
+    unsafe {
+        let map = super::js_nanbox_get_pointer(map) as *mut super::ObjectHeader;
+        let store = super::storage::owned_storage(map);
+        if store.is_null() {
+            return 0;
+        }
+        (0..(*store).len)
+            .filter(|&i| (*(*store).entries().add(i as usize)).key != super::TAG_UNDEFINED)
+            .count() as u32
+    }
+}
+
 /// The held value the `index`th record of `registry`'s array still holds.
 pub(crate) fn finreg_cell_held_bits(registry: f64, index: u32) -> u64 {
     let reg = super::js_nanbox_get_pointer(registry) as *mut super::ObjectHeader;

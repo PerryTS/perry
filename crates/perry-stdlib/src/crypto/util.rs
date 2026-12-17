@@ -690,6 +690,10 @@ pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<S
     string_from_jsvalue(object_field_bits(obj_bits, name)?)
 }
 
+/// The bytes of a NaN-boxed value: a string of either form (heap or inline),
+/// else the Buffer / typed array / string header its pointer names. A value
+/// is never masked straight into [`bytes_from_ptr`]: an inline (SSO) string's
+/// low bits are its characters, not an address.
 pub(super) unsafe fn bytes_from_value_bits(bits: u64) -> Option<Vec<u8>> {
     if let Some(s) = string_from_jsvalue(bits) {
         return Some(s.into_bytes());
@@ -955,8 +959,7 @@ pub(super) unsafe fn crypto_key_input_to_private_pem(value_bits: u64) -> Option<
     if matches!(format.as_deref(), Some(f) if f.eq_ignore_ascii_case("jwk")) {
         return jwk_rsa_private_to_pem(value_bits).or_else(|| jwk_ec_private_to_pem(value_bits));
     }
-    let ptr = (value_bits & 0x0000_FFFF_FFFF_FFFF) as i64;
-    let pem = String::from_utf8(bytes_from_ptr(ptr)).ok()?;
+    let pem = String::from_utf8(bytes_from_value_bits(value_bits)?).ok()?;
     Some(curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate))
 }
 
@@ -997,8 +1000,7 @@ pub(super) unsafe fn crypto_key_input_to_public_pem(value_bits: u64) -> Option<S
         }
         return jwk_rsa_public_to_pem(value_bits).or_else(|| jwk_ec_public_to_pem(value_bits));
     }
-    let ptr = (value_bits & 0x0000_FFFF_FFFF_FFFF) as i64;
-    let pem = String::from_utf8(bytes_from_ptr(ptr)).ok()?;
+    let pem = String::from_utf8(bytes_from_value_bits(value_bits)?).ok()?;
     let pem = curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate);
     if let Some(v) = parse_ec_public_key_pem(&pem) {
         return v.to_public_key_pem();

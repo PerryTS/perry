@@ -29,12 +29,12 @@ use crate::array::ArrayHeader;
 use std::cell::RefCell;
 #[path = "shapes_layout_registration.rs"]
 mod layout_registration;
+#[cfg(test)]
+pub(crate) use layout_registration::DESC_ROW_SABOTAGE;
 pub(crate) use layout_registration::{
     allocate_declared_layout_for_kind, allocate_declared_layout_id, birth_declared_row,
     born_declared_row_differs, fresh_semantic_generation, install_declared_layout,
 };
-#[cfg(test)]
-pub(crate) use layout_registration::DESC_ROW_SABOTAGE;
 
 #[path = "shapes_spread.rs"]
 mod shapes_spread;
@@ -115,9 +115,9 @@ pub(crate) use shapes_evaluation_brand::{
 mod shapes_seed_records;
 #[path = "shapes_worker_seed.rs"]
 mod shapes_worker_seed;
+pub(crate) use shapes_prototype::adopt_program_proto_pages;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
-pub(crate) use shapes_prototype::adopt_program_proto_pages;
 #[cfg(any(test, debug_assertions))]
 pub(crate) use shapes_prototype::prototype_word_rooted_by_minor;
 pub(crate) use shapes_prototype::{
@@ -125,7 +125,8 @@ pub(crate) use shapes_prototype::{
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
 pub(crate) use shapes_seed_records::{
-    birth_seed_records, birth_unbanded_row, copied_records_verified, BandRows,
+    birth_seed_records, birth_unbanded_row, copied_records_verified, index_keyless_class_row,
+    seed_proto_id, verify_extras_owners, BandRows,
 };
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{
@@ -1513,6 +1514,20 @@ impl ShapeTable {
         );
         inner.facts_append_fresh(keyed_facts, word);
         inner.family_append_fresh(keys.node(), list, word);
+    }
+
+    /// `[shape-rows]` (`PERRY_GC_LOG`, after each collection's line and at
+    /// the process exit sequence): this agent's dynamic rows
+    /// (in use now, most ever in use, publications, its chunks) and the
+    /// process's claimed chunks against the target's chunk space.
+    pub(crate) fn report_dynamic_rows(&self, at: &str) {
+        let (fresh, free, minted, chunks, limit) = self.slab().dynamic_row_usage();
+        let claimed = shapes_store::dynamic_chunks_claimed();
+        eprintln!(
+            "[shape-rows] at={at} in_use={} peak={fresh} minted={minted} agent_chunks={chunks} process_chunks={claimed}/{limit} rows_per_chunk={}",
+            fresh - free,
+            shapes_store::DYNAMIC_CHUNK_ROWS,
+        );
     }
 
     /// Shared view of the slab. Sound under the single-threaded agent
@@ -3173,6 +3188,7 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
     // proof loses it on every stamp but its own proof shape's.
     store_kind::retire_proof_before_stamp(obj, id);
     let previous = (*obj).parent_class_id;
+    super::layout_desc::debug_assert_word_admits(obj, previous, id);
     debug_assert_brands_carried(
         LayoutWord(super::layout_desc::layout_id_of_word(previous)),
         id,
@@ -4094,6 +4110,7 @@ unsafe fn install_cached_object_shape_version_impl(
         // published after the stamp, exactly as the funnel does (DEC 250, the
         // prototype-validity bump and the ChainDesc rebuild).
         let previous = (*obj).parent_class_id;
+        super::layout_desc::debug_assert_word_admits(obj, previous, target_shape_id);
         let marked = crate::object::proto_validity::note_object_shape_stamping(
             obj as usize,
             previous,
@@ -4361,6 +4378,7 @@ pub(crate) unsafe fn try_birth_stamp_preinstalled_shape(
         }
         return false;
     }
+    super::layout_desc::debug_assert_word_admits(obj, (*obj).parent_class_id, runtime_shape_id);
     (*obj).parent_class_id =
         super::layout_desc::carry_shadow((*obj).parent_class_id, runtime_shape_id).0;
     if !crate::arena::pointer_in_nursery(obj as usize) {
@@ -7496,7 +7514,7 @@ pub(crate) fn snap_image_shape_state() -> SnapShapeState {
         // SAFETY: a present record of this agent's slab.
         records.push((id.0, unsafe { &*p }.snap_image_state()));
     });
-    records.sort_by_key(|r| r.0);
+    crate::cold_sort::sort_by_key(&mut records, |r| r.0);
     SnapShapeState {
         records,
         next: std::array::from_fn(|i| SHAPE_ID_NEXT[i].load(Relaxed)),
@@ -7789,10 +7807,10 @@ fn snap_image_mint_order(keys: &[(u32, u32)]) -> Vec<usize> {
             lazy[snap_image_mint_family(id)].push(i);
         }
     }
-    dynamic.sort_by_key(|&i| keys[i].1);
-    statics.sort_by_key(|&i| keys[i].0);
+    crate::cold_sort::sort_by_key(&mut dynamic, |&i| keys[i].1);
+    crate::cold_sort::sort_by_key(&mut statics, |&i| keys[i].0);
     for l in lazy.iter_mut() {
-        l.sort_by_key(|&i| keys[i].0);
+        crate::cold_sort::sort_by_key(l, |&i| keys[i].0);
     }
     let mut cursor = [0usize; 8];
     let mut out = Vec::with_capacity(keys.len());

@@ -33,6 +33,20 @@ pub fn layout_widget(handle: i64, width: i32, height: i32) {
     }
 }
 
+/// Whether a stack child takes a share of the space left on the stack's main
+/// axis, as a Spacer does: `fills_remaining`, or matching its parent along that
+/// axis (widgetMatchParentHeight in a VStack, widgetMatchParentWidth in an
+/// HStack), which overrides a fixed size there, as GTK's expand and macOS's
+/// edge pins do.
+fn fills_main(ci: &widgets::WidgetInfo, vertical: bool) -> bool {
+    ci.fills_remaining
+        || if vertical {
+            ci.match_parent_height
+        } else {
+            ci.match_parent_width
+        }
+}
+
 /// Layout children of a stack (VStack or HStack) within the given size.
 fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
     let info = match widgets::get_widget_info(handle) {
@@ -83,7 +97,7 @@ fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
                 continue;
             }
             visible_children.push(child);
-            if matches!(ci.kind, WidgetKind::Spacer) || ci.fills_remaining {
+            if matches!(ci.kind, WidgetKind::Spacer) || fills_main(&ci, vertical) {
                 spacer_count += 1;
             }
         }
@@ -131,7 +145,9 @@ fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
                 continue;
             }
         };
-        if matches!(ci.kind, WidgetKind::Spacer) || ci.fills_remaining || auto_fill_idx == Some(idx)
+        if matches!(ci.kind, WidgetKind::Spacer)
+            || fills_main(&ci, vertical)
+            || auto_fill_idx == Some(idx)
         {
             child_sizes.push(0); // placeholder, will be computed below
         } else if !vertical && ci.fixed_width.is_some() {
@@ -163,7 +179,7 @@ fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
         if auto_fill_idx == Some(i) {
             child_sizes[i] = spacer_size;
         } else if let Some(ci) = widgets::get_widget_info(child) {
-            if matches!(ci.kind, WidgetKind::Spacer) || ci.fills_remaining {
+            if matches!(ci.kind, WidgetKind::Spacer) || fills_main(&ci, vertical) {
                 child_sizes[i] = spacer_size;
             }
         }
@@ -190,10 +206,19 @@ fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
             if let Some(child_hwnd) = widgets::get_hwnd_safe(child) {
                 let ci_info = widgets::get_widget_info(child);
                 // For the cross-axis, respect fixed dimensions when set
-                // (e.g., Image with setSize(56,56) shouldn't stretch to parent height)
+                // (e.g., Image with setSize(56,56) shouldn't stretch to parent height),
+                // unless the child matches its parent on that axis
+                // (widgetMatchParentWidth in a VStack, widgetMatchParentHeight in an
+                // HStack): then it spans the stack inside its insets, as macOS pins it.
                 let cross = if let Some(ref ci) = ci_info {
                     if vertical {
-                        ci.fixed_width.unwrap_or(available_cross)
+                        if ci.match_parent_width {
+                            available_cross
+                        } else {
+                            ci.fixed_width.unwrap_or(available_cross)
+                        }
+                    } else if ci.match_parent_height {
+                        available_cross
                     } else {
                         ci.fixed_height.unwrap_or(available_cross)
                     }

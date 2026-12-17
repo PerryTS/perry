@@ -138,7 +138,6 @@ type FetchWithOptionsFn = unsafe extern "C" fn(
     *const crate::StringHeader,
     *const crate::StringHeader,
     *const crate::StringHeader,
-    *const crate::StringHeader,
 ) -> *mut crate::promise::Promise;
 
 type FetchBlobNewFn = unsafe extern "C" fn(f64, f64) -> f64;
@@ -171,14 +170,6 @@ static GLOBAL_FETCH_BODY_INIT_PTR: AtomicPtr<()> = AtomicPtr::new(null_mut());
 /// of a direct perry-stdlib symbol dependency (which would link-break a
 /// stdlib-less build — the #5112 regression class).
 static GLOBAL_HEADERS_ENTRIES_JSON: AtomicPtr<()> = AtomicPtr::new(null_mut());
-/// perry-stdlib's `Headers` → flat `{name: value}` object-JSON producer, used by
-/// the `fetch(url, { headers })` request path. A `Headers` instance is a
-/// fetch-band registry *handle*, not a heap pointer, so feeding it straight to
-/// `js_json_stringify` faults on the `gc_obj_type` back-read (the `claude -p`
-/// SIGSEGV). Routing handle-band `headers` values here reads the registry
-/// instead of dereferencing the id. Registered separately from the constructors
-/// so a stdlib-less runtime build stays link-clean (the #5112 regression class).
-static GLOBAL_HEADERS_OBJECT_JSON: AtomicPtr<()> = AtomicPtr::new(null_mut());
 
 type HeadersEntriesJsonFn = extern "C" fn(f64) -> *mut crate::StringHeader;
 
@@ -332,34 +323,21 @@ pub extern "C" fn js_register_global_fetch_constructors(
     GLOBAL_FETCH_RESPONSE_STATIC_ERROR.store(response_static_error as *mut (), Ordering::Release);
 }
 
-/// Codegen entry point for the `fetch(url, { headers })` request path: stringify
-/// the already-evaluated `headers` value into the flat `{name:value}` JSON that
-/// `js_fetch_with_options` parses, treating a `Headers` handle safely (no
-/// dereference of a fetch-band id). Mirrors the runtime thunk's
-/// `headers_init_json_ptr`; returned as an i64 `*const StringHeader` so the
-/// codegen call site can pass it straight into `js_fetch_with_options`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fetch_headers_to_json(headers: f64) -> i64 {
-    headers_init_json_ptr(headers) as i64
-}
-
 #[cfg(feature = "external-fetch-symbols")]
 unsafe fn call_fetch_with_options(
     url_ptr: *const crate::StringHeader,
     method_ptr: *const crate::StringHeader,
     body_ptr: *const crate::StringHeader,
-    headers_json_ptr: *const crate::StringHeader,
 ) -> *mut crate::promise::Promise {
     unsafe extern "C" {
         fn js_fetch_with_options(
             url_ptr: *const crate::StringHeader,
             method_ptr: *const crate::StringHeader,
             body_ptr: *const crate::StringHeader,
-            headers_json_ptr: *const crate::StringHeader,
         ) -> *mut crate::promise::Promise;
     }
 
-    unsafe { js_fetch_with_options(url_ptr, method_ptr, body_ptr, headers_json_ptr) }
+    unsafe { js_fetch_with_options(url_ptr, method_ptr, body_ptr) }
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
@@ -367,12 +345,11 @@ unsafe fn call_fetch_with_options(
     url_ptr: *const crate::StringHeader,
     method_ptr: *const crate::StringHeader,
     body_ptr: *const crate::StringHeader,
-    headers_json_ptr: *const crate::StringHeader,
 ) -> *mut crate::promise::Promise {
     let f = GLOBAL_FETCH_WITH_OPTIONS.load(Ordering::Acquire);
     if !f.is_null() {
         let func: FetchWithOptionsFn = std::mem::transmute(f);
-        return unsafe { func(url_ptr, method_ptr, body_ptr, headers_json_ptr) };
+        return unsafe { func(url_ptr, method_ptr, body_ptr) };
     }
     crate::stub_diag::perry_stub_warn("js_fetch_with_options", FETCH_REASON, None);
     null_mut()
@@ -561,61 +538,6 @@ fn call_global_headers_entries_json(value: f64) -> *mut crate::StringHeader {
     func(value)
 }
 
-/// Register perry-stdlib's `Headers` → flat `{name: value}` object-JSON producer
-/// (used by the `fetch(url, { headers: Headers })` request path).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_register_global_headers_object_json(f: HeadersEntriesJsonFn) {
-    GLOBAL_HEADERS_OBJECT_JSON.store(f as *mut (), Ordering::Release);
-}
-
-fn call_global_headers_object_json(value: f64) -> *mut crate::StringHeader {
-    let f = GLOBAL_HEADERS_OBJECT_JSON.load(Ordering::Acquire);
-    if f.is_null() {
-        return null_mut();
-    }
-    let func: HeadersEntriesJsonFn = unsafe { std::mem::transmute(f) };
-    func(value)
-}
-
-/// JSON-stringify a fetch `init.headers` value into the flat `{name: value}`
-/// object that `js_fetch_with_options` parses, WITHOUT ever dereferencing a
-/// `Headers` registry handle.
-///
-/// A `Headers` instance is a fetch-band POINTER_TAG handle (its first id is
-/// `0x40000`), not a heap object. The generic `js_json_stringify` walker reaches
-/// `gc_obj_type` and back-reads `id - 8` as a `GcHeader`, faulting on unmapped
-/// memory — the consistent `claude -p` SIGSEGV during request setup. Classify by
-/// address band first: a handle-band `Headers` value is delegated to the
-/// registered stdlib producer (which reads its own registry); everything else (a
-/// plain `{ … }` object, a `Map`, …) is a real heap value and stringifies
-/// safely. Same family as #5559/#5560 (handle-band ids mis-dereferenced as heap
-/// pointers).
-fn headers_init_json_ptr(headers: f64) -> *const crate::StringHeader {
-    // Normalize null/undefined to an empty object so BOTH entry points — the
-    // codegen `js_fetch_headers_to_json` and the runtime `fetch_headers_json_ptr`
-    // — serialize `headers: null` as `{}` rather than the literal `"null"` that
-    // `js_fetch_with_options` cannot parse.
-    if matches!(
-        headers.to_bits(),
-        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL
-    ) {
-        return crate::string::js_string_from_bytes(b"{}".as_ptr(), 2);
-    }
-    if is_headers_object(headers) {
-        let p = call_global_headers_object_json(headers);
-        if !p.is_null() {
-            return p;
-        }
-        return crate::string::js_string_from_bytes(b"{}".as_ptr(), 2);
-    }
-    let json = unsafe { crate::json::js_json_stringify(headers, 0) };
-    if json.is_null() {
-        crate::string::js_string_from_bytes(b"{}".as_ptr(), 2)
-    } else {
-        json
-    }
-}
-
 /// Original Map entries for `res.setHeaders`, or normalized Headers entries.
 /// Headers are registry handles whose producer owns strings, so their bridge
 /// uses JSON; Map values pass through untouched, retaining type and identity.
@@ -768,7 +690,6 @@ pub(super) extern "C" fn global_this_fetch_thunk(
         unsafe {
             call_fetch_with_options(
                 js_fetch_input_ptr(request.get_nanbox_f64()) as *const crate::StringHeader,
-                null_mut(),
                 null_mut(),
                 null_mut(),
             )

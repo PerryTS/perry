@@ -5,6 +5,105 @@
 //! image rows of this type. Size and every offset
 //! generated code or the driver names are asserted here.
 use crate::{LayoutWord, ShapeId};
+use alloc::boxed::Box;
+use core::sync::atomic::AtomicU32;
+
+/// Bit zero denotes an inline rollback edge. On pointers bit one denotes
+/// primary-only image storage, including the three slices.
+pub const IMAGE_EXTRAS: u64 = 2;
+pub const LP64_BODY_BYTES: usize = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConstFnSlotInfo {
+    pub slot: u32,
+    pub info: u64,
+}
+
+/// Explicit slice layout for the driver. Rust-created slices own their
+/// allocation. An image row is borrowed forever and never runs Drop.
+#[repr(C)]
+#[derive(Debug)]
+pub struct ShapeSlice<T> {
+    data: *mut T,
+    len: usize,
+}
+
+impl<T> From<Box<[T]>> for ShapeSlice<T> {
+    fn from(slice: Box<[T]>) -> Self {
+        let len = slice.len();
+        Self {
+            data: Box::into_raw(slice).cast(),
+            len,
+        }
+    }
+}
+
+impl<T> core::ops::Deref for ShapeSlice<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        if self.len == 0 {
+            return &[];
+        }
+        // SAFETY: the owner holds the entire slice for this borrow.
+        unsafe { core::slice::from_raw_parts(self.data, self.len) }
+    }
+}
+
+impl<T> Drop for ShapeSlice<T> {
+    fn drop(&mut self) {
+        // SAFETY: only the Rust owner drops, with the original slice layout.
+        unsafe {
+            drop(Box::from_raw(core::ptr::slice_from_raw_parts_mut(
+                self.data, self.len,
+            )))
+        }
+    }
+}
+
+/// A record extension. S is the nullable pointer to runtime-owned weak
+/// transitions. In an LP64 seed the immutable ConstFnStaticEntry array
+/// precedes this header and the writable tail words follow it.
+#[repr(C)]
+#[derive(Debug)]
+pub struct PerryShapeExtrasV1<S> {
+    pub constfn_infos: ShapeSlice<ConstFnSlotInfo>,
+    pub brands: ShapeSlice<u64>,
+    pub tail_to_any: ShapeSlice<AtomicU32>,
+    pub to_nopointer: AtomicU32,
+    pub to_any: AtomicU32,
+    pub rollback_parent: AtomicU32,
+    pub created_birth_shape: AtomicU32,
+    pub field_define_target: u32,
+    pub integrity_targets: [u32; 3],
+    pub integrity_flags: u16,
+    pub steps: S,
+}
+
+pub const fn constfn_tail_words(last_slot: u32) -> usize {
+    (last_slot / 32) as usize
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    type X = PerryShapeExtrasV1<Option<Box<u8>>>;
+    assert!(size_of::<ConstFnSlotInfo>() == LP64_BODY_BYTES);
+    assert!(size_of::<ConstFnSlotInfo>() == size_of::<crate::ConstFnStaticEntry>());
+    assert!(offset_of!(ConstFnSlotInfo, info) == offset_of!(crate::ConstFnStaticEntry, info));
+    assert!(size_of::<X>() == 96);
+    assert!(offset_of!(X, constfn_infos) == 0);
+    assert!(offset_of!(X, brands) == 16);
+    assert!(offset_of!(X, tail_to_any) == 32);
+    assert!(offset_of!(X, to_nopointer) == 48);
+    assert!(offset_of!(X, to_any) == 52);
+    assert!(offset_of!(X, rollback_parent) == 56);
+    assert!(offset_of!(X, created_birth_shape) == 60);
+    assert!(offset_of!(X, field_define_target) == 64);
+    assert!(offset_of!(X, integrity_targets) == 68);
+    assert!(offset_of!(X, integrity_flags) == 80);
+    assert!(offset_of!(X, steps) == 88);
+};
 
 /// The table-owned record of one ShapeId (the runtime's `ShapeRecord` has
 /// this layout: one layout authority for the runtime and the driver, which
@@ -61,8 +160,8 @@ pub struct PerryShapeRecordV1 {
     /// `field_rep::identity`, folded into the
     /// facts key only when nonzero.
     pub rep: u64,
-    /// Zero, a low-bit-tagged scalar rollback parent, or an aligned, owned
-    /// `ShapeExtras` address. Ordinary reverse edges need no allocation.
+    /// Zero, an odd scalar rollback parent, or a ShapeExtras pointer
+    /// with the IMAGE_EXTRAS bit set for image-owned storage.
     /// Fixed width keeps the slab layout identical on ILP32/LP64.
     pub extras: u64,
     /// Borrowed stable identity-word address; zero for DEFAULT/null/per-object.
@@ -233,6 +332,41 @@ pub const fn plain_seed_row(
     row.colour_mask = colour_mask;
     row.colour_store_mask = colour_store_mask;
     row
+}
+
+/// R-CLASS-ROW: `row` (a [`plain_seed_row`] or a [`keyless_class_row`]) on
+/// class `class_id`'s prototype identity. No key-list fact, positional bound
+/// or colour depends on the prototype. `proto_cell` stays 0 here: it is an
+/// address (the class's word in the program's static proto pages), which the
+/// driver writes beside the record's own words.
+pub const fn on_class(mut row: PerryShapeRecordV1, class_id: u32) -> PerryShapeRecordV1 {
+    row.proto_id = crate::facts::PROTO_ID_CLASS | class_id as u64;
+    row
+}
+
+/// R-CLASS-ROW: the record of a class content with no key, as the runtime
+/// writes it for a birth without a keys array: `keys` 0 on the trie root,
+/// `live` inline slots, no rep, no colour. A keyless record proves the
+/// absence of symbols and function-method names and answers no position.
+pub const fn keyless_class_row(
+    class_id: u32,
+    live: u32,
+    id: ShapeId,
+    word: LayoutWord,
+) -> PerryShapeRecordV1 {
+    on_class(
+        PerryShapeRecordV1 {
+            live_inline_slot_count: live,
+            flags_and_kind: PLAIN_SEED_FLAGS_AND_KIND,
+            keys_node_and_element_kind: (crate::facts::ROOT_NODE + 1) << RECORD_KEYS_NODE_SHIFT
+                | 0x80,
+            family_and_enum: 0x0080_0000,
+            shape_id: id,
+            layout_word: word,
+            ..PerryShapeRecordV1::EMPTY
+        },
+        class_id,
+    )
 }
 
 /// R-ROW-IMAGE (desc rows): the inputs of one band descriptor row's record

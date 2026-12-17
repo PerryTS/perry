@@ -54,8 +54,9 @@ pub(crate) struct NmNamespaceOps {
 /// ([`nm_delete_member`]) read.
 #[derive(Clone, Copy)]
 pub(crate) enum NmMember {
-    /// A zlib read-only constant: non-writable, non-configurable data.
-    ZlibReadonly { enumerable: bool },
+    /// A `NODE_DEFINE_CONSTANT` (zlib, fs, os tables): non-writable,
+    /// non-configurable data.
+    ReadonlyConstant { enumerable: bool },
     /// An fs stream class or `fs.promises`: a configurable accessor.
     FsAccessor,
     /// `fs.constants`, `process.permission`: non-writable, non-configurable data.
@@ -71,6 +72,37 @@ impl NmMember {
             self,
             NmMember::FsAccessor | NmMember::Data { configurable: true }
         )
+    }
+}
+
+/// Enumerability of `key` when `obj` is a native namespace whose tables make it
+/// a read-only constant. `[[Set]]` and `[[DefineOwnProperty]]` ask here: such a
+/// member has no stored key or attributes for them to find. Does not allocate.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) -> Option<bool> {
+    if (*obj).class_id != super::native_module::NATIVE_MODULE_CLASS_ID {
+        return None;
+    }
+    let (mut module_buf, mut key_buf) = (
+        [0u8; crate::value::SHORT_STRING_MAX_LEN],
+        [0u8; crate::value::SHORT_STRING_MAX_LEN],
+    );
+    let module = crate::string::js_string_key_bytes(
+        super::js_object_get_field(obj as *mut _, 0),
+        &mut module_buf,
+    )?;
+    let name = crate::string::js_string_key_bytes(
+        crate::value::JSValue::from_bits(key.to_bits()),
+        &mut key_buf,
+    )?;
+    match (nm_namespace_ops()?.member)(
+        std::str::from_utf8(module).ok()?,
+        std::str::from_utf8(name).ok()?,
+    )? {
+        NmMember::ReadonlyConstant { enumerable } => Some(enumerable),
+        _ => None,
     }
 }
 

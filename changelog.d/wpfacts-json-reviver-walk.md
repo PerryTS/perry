@@ -1,0 +1,1 @@
+wpfacts: `JSON.parse(text, reviver)` now walks every object the reviver puts into the tree ahead of the walk, as the spec does: the reviver runs with that object as `this`, and on a Proxy its `ownKeys`, `getOwnPropertyDescriptor`, `get`, `defineProperty` and `deleteProperty` traps are known to run. Before, `PERRY_VERIFY_FACTS=1` stopped when they did.

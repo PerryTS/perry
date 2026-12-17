@@ -854,8 +854,19 @@ pub fn write_manifest(path: &std::path::Path) -> std::io::Result<()> {
     if !enabled() {
         return Ok(());
     }
+    zero_sign::write_report(path)?;
     let path = std::path::PathBuf::from(format!("{}.facts.jsonl", path.display()));
     std::fs::write(path, take_manifest().join("\n") + "\n")
+}
+
+/// The module the check-mode records name (`begin_module`, `bodies`).
+pub(crate) fn module_name() -> String {
+    MODULE.with(|m| {
+        m.borrow()
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_default()
+    })
 }
 
 pub(crate) fn tick(ctx: &mut FnCtx<'_>) {

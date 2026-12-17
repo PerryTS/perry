@@ -39,6 +39,7 @@
 [bindings.bcrypt]
 crate = "perry-ext-bcrypt"
 lib = "perry_ext_bcrypt"
+archive = "perry_stdlib"
 tracking = "#466"
 
 [bindings.bcrypt.upstream]
@@ -74,6 +75,7 @@ date = "2026-07-30"
 [bindings.zlib]
 crate = "perry-ext-zlib"
 lib = "perry_ext_zlib"
+archive = "perry_stdlib"
 tracking = "#466"
 node-builtin = true
 
@@ -133,23 +135,27 @@ date = "2026-07-30"
 [bindings."perry/websocket"]
 crate = "perry-ext-ws"
 lib = "perry_ext_ws"
+archive = "perry_stdlib"
 tracking = "#466"
 
 [bindings.net]
 crate = "perry-ext-net"
 lib = "perry_ext_net"
+archive = "perry_stdlib"
 tracking = "#466"
 node-builtin = true
 
 [bindings.http]
 crate = "perry-ext-http"
 lib = "perry_ext_http"
+archive = "perry_stdlib"
 tracking = "#466"
 node-builtin = true
 
 [bindings.https]
 crate = "perry-ext-http"
 lib = "perry_ext_http"
+archive = "perry_stdlib"
 tracking = "#466"
 node-builtin = true
 
@@ -158,6 +164,7 @@ node-builtin = true
 [bindings.http2]
 crate = "perry-ext-http"
 lib = "perry_ext_http"
+archive = "perry_stdlib"
 tracking = "#577"
 node-builtin = true
 

@@ -212,7 +212,7 @@ fn module_with_hoisted_block_fn(prealloc: bool) -> Module {
 /// fix, so an assertion over the whole module would have been green throughout.
 fn main_body(ir: &str) -> &str {
     let start = ir
-        .find("define i32 @main()")
+        .find("define i32 @main(")
         .expect("entry module must emit main()");
     let rest = &ir[start..];
     let end = rest.find("\n}\n").map(|e| e + start).unwrap_or(ir.len());

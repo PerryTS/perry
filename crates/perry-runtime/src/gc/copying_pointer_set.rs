@@ -42,6 +42,10 @@ pub(crate) struct CopyingPointerSet {
     /// is freed by it (`oldgen::malloc_sweep_frees`), so weak references to
     /// it are cleared with it. Set once the cycle commits to copying.
     pub(super) malloc_swept: Cell<bool>,
+    /// This minor traces its young set. False only for an untraced in-place
+    /// promotion, whose marks mean nothing: no object dies in it
+    /// (`gc::died_in_this_minor`). Set where the cycle decides.
+    pub(super) traced: Cell<bool>,
 }
 
 impl CopyingPointerSet {
@@ -70,7 +74,35 @@ impl CopyingPointerSet {
             malloc_validation_lookups: Cell::new(0),
             malloc_registry_rebuild_count_start,
             malloc_swept: Cell::new(false),
+            traced: Cell::new(true),
         }
+    }
+
+    /// [`super::died_in_this_minor`] for a pointer this set classified: the
+    /// kind names the space, so no second page lookup is made.
+    pub(crate) fn died_in_this_minor(&self, ptr: CopyingPointer) -> bool {
+        let space = match ptr.kind {
+            CopyingPointerKind::Eden | CopyingPointerKind::YoungLarge => {
+                crate::arena::HeapSpace::NurseryEden
+            }
+            CopyingPointerKind::FromSurvivor => crate::arena::active_survivor_space(),
+            CopyingPointerKind::PromotedYoung => crate::arena::HeapSpace::PromotedYoung,
+            CopyingPointerKind::ToSurvivor
+            | CopyingPointerKind::Longlived
+            | CopyingPointerKind::Old
+            | CopyingPointerKind::Malloc => return false,
+        };
+        #[cfg(test)]
+        if super::dead_owner::died_sabotage::is(super::dead_owner::died_sabotage::MARK_IGNORED) {
+            return true;
+        }
+        unsafe { super::died_in_this_minor(&*ptr.header, space, self.traced()) }
+    }
+
+    /// See [`Self::traced`].
+    #[inline]
+    pub(crate) fn traced(&self) -> bool {
+        self.traced.get()
     }
 
     /// See [`Self::malloc_swept`].

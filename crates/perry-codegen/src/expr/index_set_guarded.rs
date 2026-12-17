@@ -738,6 +738,8 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             let shape_bits = blk.and(I16, &reserved, "2048"); // GC_ARRAY_ELEMENT_SHAPE
             let has_element_shape = blk.icmp_ne(I16, &shape_bits, "0");
             let pointer_over_pointer_noted = blk.and(I1, &new_is_pointer, &has_element_shape);
+            // The third reason to note, an ADD into an Array with a claim, is
+            // decided below, behind the hole test.
             let note_needed = blk.or(I1, &classification_changed, &pointer_over_pointer_noted);
             (
                 arr_handle,
@@ -756,8 +758,31 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         let note_done_idx = ctx.new_block(&format!("{}.laynote.done", block_prefix));
         let note_label = ctx.block_label(note_idx);
         let note_done_label = ctx.block_label(note_done_idx);
+        let unchanged_idx = ctx.new_block(&format!("{}.laynote.unchanged", block_prefix));
+        let claim_idx = ctx.new_block(&format!("{}.laynote.add", block_prefix));
+        let unchanged_label = ctx.block_label(unchanged_idx);
+        let claim_label = ctx.block_label(claim_idx);
         ctx.block()
-            .cond_br(&note_needed, &note_label, &note_done_label);
+            .cond_br(&note_needed, &note_label, &unchanged_label);
+        // An ADD (the old word is a hole) creates an element the note must
+        // record, whatever its classification: an Array that claims
+        // all-pointer elements (0x2000) or a proven element shape (0x0800)
+        // must hear about a scalar or foreign object landing in it. Only an
+        // add reads the claim bits; an overwrite pays the one compare.
+        ctx.current_block = unchanged_idx;
+        {
+            let blk = ctx.block();
+            let old_hole = blk.icmp_eq(I64, &old_bits, crate::nanbox::TAG_HOLE_I64);
+            blk.cond_br(&old_hole, &claim_label, &note_done_label);
+        }
+        ctx.current_block = claim_idx;
+        {
+            let blk = ctx.block();
+            let reserved = emit_array_reserved(blk, &arr_handle);
+            let claim_bits = blk.and(I16, &reserved, "10240"); // 0x2800
+            let has_claim = blk.icmp_ne(I16, &claim_bits, "0");
+            blk.cond_br(&has_claim, &note_label, &note_done_label);
+        }
         ctx.current_block = note_idx;
         emit_layout_note_slot_aware_on_block(
             ctx.block(),

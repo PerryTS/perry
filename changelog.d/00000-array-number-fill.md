@@ -1,0 +1,1 @@
+- perf(codegen): storing numbers into an array that may also hold objects, such as `new Array(n)`, is faster. A number is stored without the element-kind test, and over any old element that is not a pointer.

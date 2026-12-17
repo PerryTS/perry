@@ -58,7 +58,7 @@ pub extern "C" fn js_typed_array_to_reversed(ta: *const TypedArrayHeader) -> *mu
 /// sort` without a comparator): ascending, every NaN at the end, and `-0`
 /// before `+0`. `partial_cmp` got neither right (NaN compared `Equal` so NaNs
 /// stayed in place; `-0 == +0` left zeros in input order).
-fn typed_array_default_number_cmp(a: &f64, b: &f64) -> std::cmp::Ordering {
+pub(crate) fn typed_array_default_number_cmp(a: &f64, b: &f64) -> std::cmp::Ordering {
     match (a.is_nan(), b.is_nan()) {
         (true, true) => std::cmp::Ordering::Equal,
         (true, false) => std::cmp::Ordering::Greater,
@@ -161,12 +161,39 @@ unsafe fn sorted_bigint_lanes(
     // #8180: one resolution for the whole sort, not one per comparison.
     let cmp_site = crate::closure::DirectCall2::resolve(comparator);
     let mut lanes: Vec<u64> = std::slice::from_raw_parts(data_ptr(ta) as *const u64, len).to_vec();
-    lanes.sort_by(|&a, &b| {
+    crate::cold_sort::sort_by_dyn(&mut lanes, &mut |&a, &b| {
         cmp_handle.with_const_ptr::<ClosureHeader, _>(|cmp| {
             bigint_lane_compare(cmp_site, cmp, a, b, signed)
         })
     });
     lanes
+}
+
+/// Numeric lanes are GC-inert. The callback can move itself, so resolve
+/// its call site once and fetch the current closure for each comparison.
+#[inline(never)]
+unsafe fn sorted_number_lanes(
+    ta: *const TypedArrayHeader,
+    len: usize,
+    comparator: *const ClosureHeader,
+) -> Vec<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cmp_handle = scope.root_raw_const_ptr(comparator);
+    let cmp_site = crate::closure::DirectCall2::resolve(comparator);
+    let mut buf: Vec<f64> = (0..len).map(|i| load_at(ta, i)).collect();
+    buf.sort_by(|a, b| {
+        let r = cmp_handle.with_const_ptr::<ClosureHeader, _>(|cmp| {
+            cmp_site.call(cmp, crate::closure::plain_call_receiver(), *a, *b)
+        });
+        if r < 0.0 {
+            std::cmp::Ordering::Less
+        } else if r > 0.0 {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    buf
 }
 
 /// `ta.sort(cmp)` — in-place sort with comparator. Issue #654.
@@ -206,36 +233,9 @@ pub extern "C" fn js_typed_array_sort_with_comparator(
                 ta_cur
             });
         }
-        // Non-BigInt kinds: `load_at` yields plain numeric f64s (no heap
-        // pointers), so the owned buffer is GC-inert by construction.
-        // #8179: root the comparator. A comparator that allocates can trigger a
-        // moving minor that relocates its own closure header, and this raw
-        // parameter plus the native stack is its only reference — an
-        // evacuating minor does not scan the native stack. `sorted_bigint_lanes`
-        // above has rooted it since it was written ("the comparator closure
-        // itself is re-derived from a rooted handle per call"); the two
-        // non-BigInt arms were missed.
         let scope = crate::gc::RuntimeHandleScope::new();
         let ta_handle = scope.root_raw_mut_ptr(ta_clean);
-        let cmp_handle = scope.root_raw_const_ptr(comparator);
-        // #8180: one resolution for the whole sort, not one per comparison.
-        let cmp_site = crate::closure::DirectCall2::resolve(comparator);
-        let mut buf: Vec<f64> = (0..len).map(|i| load_at(ta_clean, i)).collect();
-        buf.sort_by(|a, b| {
-            // `with_const_ptr`: an argument-position read, which `across_*`
-            // cannot express. The handle is re-read per comparison, so a
-            // relocation during comparison `i` is reflected in `i + 1`.
-            let r = cmp_handle.with_const_ptr::<ClosureHeader, _>(|cmp| {
-                cmp_site.call(cmp, crate::closure::plain_call_receiver(), *a, *b)
-            });
-            if r < 0.0 {
-                std::cmp::Ordering::Less
-            } else if r > 0.0 {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        });
+        let buf = sorted_number_lanes(ta_clean, len, comparator);
         for (i, v) in buf.into_iter().enumerate() {
             ta_handle.with_mut_ptr(|ta| js_typed_array_set(ta, i as i32, v));
         }
@@ -300,34 +300,7 @@ pub extern "C" fn js_typed_array_to_sorted_with_comparator(
             }
             return out;
         }
-        // Non-BigInt kinds: plain numeric f64s — the owned buffer is GC-inert.
-        // #8179: root the comparator. A comparator that allocates can trigger a
-        // moving minor that relocates its own closure header, and this raw
-        // parameter plus the native stack is its only reference — an
-        // evacuating minor does not scan the native stack. `sorted_bigint_lanes`
-        // above has rooted it since it was written ("the comparator closure
-        // itself is re-derived from a rooted handle per call"); the two
-        // non-BigInt arms were missed.
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let cmp_handle = scope.root_raw_const_ptr(comparator);
-        // #8180: one resolution for the whole sort, not one per comparison.
-        let cmp_site = crate::closure::DirectCall2::resolve(comparator);
-        let mut buf: Vec<f64> = (0..len).map(|i| load_at(ta, i)).collect();
-        buf.sort_by(|a, b| {
-            // `with_const_ptr`: an argument-position read, which `across_*`
-            // cannot express. The handle is re-read per comparison, so a
-            // relocation during comparison `i` is reflected in `i + 1`.
-            let r = cmp_handle.with_const_ptr::<ClosureHeader, _>(|cmp| {
-                cmp_site.call(cmp, crate::closure::plain_call_receiver(), *a, *b)
-            });
-            if r < 0.0 {
-                std::cmp::Ordering::Less
-            } else if r > 0.0 {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        });
+        let buf = sorted_number_lanes(ta, len, comparator);
         let out = typed_array_alloc(kind, len as u32);
         for (i, v) in buf.into_iter().enumerate() {
             store_at(out, i, v);

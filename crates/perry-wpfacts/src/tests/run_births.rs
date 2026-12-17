@@ -41,7 +41,8 @@ fn toks(m: &Model, prefix: &str) -> Vec<u32> {
 
 /// PCFB5's localize/lookup (workbench.js:6904): `localize` has a rest
 /// parameter, so it runs once per call site; `lookupMessage` runs nested in
-/// each of those runs; its `new Error(msg)` keeps only Strings.
+/// each of those runs; its `new Error(msg)` keeps only Strings. Every
+/// caller passes a value that may fail the `typeof` test.
 /// The Error is constructed through a binding of `Error`, as on workbench:
 /// the constructor call's birth (`error_tok`, `Error@call`).
 fn lookup(n: usize) -> String {
@@ -58,8 +59,10 @@ fn lookup(n: usize) -> String {
             .replace("CTOR", "E"),
     );
     for i in 0..n {
+        // A String for some runs, undefined for others (`process.argv[2]`):
+        // each caller's run may throw.
         let v = if i % 2 == 0 {
-            format!("\"m{i}\"")
+            "process.argv[2]".to_string()
         } else {
             format!("{i}")
         };
