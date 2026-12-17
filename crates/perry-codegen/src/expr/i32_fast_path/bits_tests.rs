@@ -59,6 +59,7 @@ impl Tables {
             clamp_u8_fns: &self.empty_fns,
             integer_returning_fns: &self.empty_fns,
             i32_identity_fns: &self.empty_fns,
+            fact_consts: None,
         }
     }
 }
@@ -449,4 +450,40 @@ fn clz32_is_a_six_bit_leaf() {
     let step = bin(BinaryOp::Sub, Expr::Integer(31), clz32(lowest));
     assert_eq!(bits(&step), Some(7));
     assert_eq!(bits(&bin(BinaryOp::UShr, step, Expr::Integer(3))), Some(29));
+}
+
+/// R-CONST-LEAF: the facts' constants, keyed by local.
+struct FactConsts(HashMap<u32, i64>);
+
+impl super::FactConstLeaf for FactConsts {
+    fn fact_const_leaf(&self, id: u32) -> Option<i64> {
+        self.0.get(&id).copied()
+    }
+}
+
+/// R-CONST-LEAF: local 9 (`c1 = 4017`, 12 bits) is a literal leaf, local 10
+/// (`2^32 + 1`) is outside int32 and no leaf, and neither is in
+/// `integer_locals`. The 2^53 rule applies as to a literal: `4017 * x * x`
+/// (12 + 32 + 32 bits) leaves the chain, `4017 * x` stays.
+#[test]
+fn fact_const_is_a_literal_leaf() {
+    let tables = Tables::new();
+    let consts = FactConsts(HashMap::from([(9, 4017), (10, (1i64 << 32) + 1)]));
+    let env = super::I32ChainEnv {
+        fact_consts: Some(&consts),
+        ..tables.env()
+    };
+    let c1 = || Expr::LocalGet(9);
+    assert_eq!(i32_chain_magnitude_bits(&c1(), env), Some(12));
+    assert_eq!(i32_chain_magnitude_bits(&mul(c1(), x()), env), Some(44));
+    assert_eq!(
+        i32_chain_magnitude_bits(&mul(mul(c1(), x()), x()), env),
+        None
+    );
+    assert_eq!(
+        i32_chain_magnitude_bits(&mul(Expr::LocalGet(10), x()), env),
+        None
+    );
+    // Without the facts the binding is no leaf at all.
+    assert_eq!(bits(&mul(c1(), x())), None);
 }

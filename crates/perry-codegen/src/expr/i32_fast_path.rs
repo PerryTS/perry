@@ -389,6 +389,29 @@ struct I32ChainEnv<'a> {
     clamp_u8_fns: &'a std::collections::HashSet<u32>,
     integer_returning_fns: &'a std::collections::HashSet<u32>,
     i32_identity_fns: &'a std::collections::HashSet<u32>,
+    /// R-CONST-LEAF: the bindings the facts prove one integer Number
+    /// ([`FactConstLeaf`]); `None` where no function context is at hand.
+    fact_consts: Option<&'a dyn FactConstLeaf>,
+}
+
+/// R-CONST-LEAF: the integer a read of binding `id` folds to
+/// ([`super::literals_vars::facts_const_number::leaf`]).
+trait FactConstLeaf {
+    fn fact_const_leaf(&self, id: u32) -> Option<i64>;
+}
+
+impl FactConstLeaf for FnCtx<'_> {
+    fn fact_const_leaf(&self, id: u32) -> Option<i64> {
+        super::literals_vars::facts_const_number::leaf(self, id)
+    }
+}
+
+/// R-CONST-LEAF: the int32 a read of `id` folds to, if the facts prove the
+/// binding holds that one integer Number at every read.
+fn fact_const_i32_leaf(env: I32ChainEnv<'_>, id: u32) -> Option<i64> {
+    env.fact_consts?
+        .fact_const_leaf(id)
+        .filter(|v| i32::try_from(*v).is_ok())
 }
 
 /// (Issue #49) `Some(bits)` when `e` can be lowered as an i32-native
@@ -424,6 +447,13 @@ fn i32_chain_magnitude_bits(e: &Expr, env: I32ChainEnv<'_>) -> Option<u32> {
         // exact-low-32 semantics.
         Expr::Integer(n) => i32::try_from(*n).ok().map(|_| integer_magnitude_bits(*n)),
         Expr::LocalGet(id) => {
+            // R-CONST-LEAF: a read the facts fold to one int32 Number
+            // (`dctCos1 = 4017`, a captured `var` written once) is that
+            // literal: the same leaf as `Expr::Integer` above, under the same
+            // 2^53 rule. The facts never give `-0`, NaN or a fraction.
+            if let Some(v) = fact_const_i32_leaf(env, *id) {
+                return Some(integer_magnitude_bits(v));
+            }
             if !(env.i32_slots.contains_key(id) || env.integer_locals.contains(id)) {
                 return None;
             }
@@ -655,6 +685,7 @@ pub(crate) fn can_lower_expr_as_i32(
             clamp_u8_fns,
             integer_returning_fns,
             i32_identity_fns,
+            fact_consts: None,
         },
     )
     .is_some()
@@ -926,6 +957,7 @@ fn ctx_i32_chain_env<'a>(ctx: &'a FnCtx<'_>) -> I32ChainEnv<'a> {
         clamp_u8_fns: ctx.clamp_u8_functions,
         integer_returning_fns: ctx.integer_returning_functions,
         i32_identity_fns: ctx.i32_identity_functions,
+        fact_consts: Some(ctx),
     }
 }
 
@@ -1815,6 +1847,11 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         Expr::LocalGet(id) => {
             if let Some(slot) = ctx.i32_counter_slots.get(id).cloned() {
                 ctx.block().load(I32, &slot)
+            } else if let Some(v) = fact_const_i32_leaf(ctx_i32_chain_env(ctx), *id) {
+                // R-CONST-LEAF: the folded read (its check-mode witness
+                // included) is the literal.
+                let _ = super::literals_vars::facts_const_number::read(ctx, *id);
+                v.to_string()
             } else {
                 let d = lower_expr(ctx, e)?;
                 ctx.block().fptosi(DOUBLE, &d, I32)

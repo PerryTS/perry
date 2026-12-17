@@ -56,6 +56,14 @@ fn of_cell(ctx: &FnCtx<'_>, id: u32) -> Option<i64> {
     ctx.wpfacts.const_numbers.get(&id).copied()
 }
 
+/// R-CONST-LEAF: the integer every read of `id` yields when [`read`] folds
+/// it (a module global or a cell-held local the facts prove one Number), for
+/// the i32 chain, which takes such a read as a literal leaf. The leaf's
+/// lowering still goes through [`read`], so check mode keeps its witness.
+pub(crate) fn leaf(ctx: &FnCtx<'_>, id: u32) -> Option<i64> {
+    of_cell(ctx, id).or_else(|| of(ctx, id))
+}
+
 /// The integer the facts prove module global `id` holds, for a consumer
 /// that still lowers the read itself (`read`, for its dead-zone check).
 pub(crate) fn value(ctx: &FnCtx<'_>, id: u32) -> Option<i64> {
