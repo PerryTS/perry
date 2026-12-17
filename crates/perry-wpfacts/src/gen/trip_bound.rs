@@ -176,11 +176,15 @@ fn const_trip(
     ls: &FxHashSet<u32>,
     x: u32,
 ) -> Option<i64> {
-    // `for (var v = s; ..)`: the HIR hoists the binding and leaves its
-    // initialization as the statement right before the loop.
+    // Where the loop starts: its own init, or, for a loop without one, the
+    // statement right before it (today the HIR leaves `for (var v = s; ..)`
+    // as `var v = s;` there). Only these shapes are read, and only as a
+    // write of an integer literal to `v`, which runs right before the loop
+    // is entered (nothing enters a loop but its head); any other shape,
+    // whatever a later HIR makes of `var`, gives no trip count.
     let init = match (init, prev) {
         (Some(i), _) => i,
-        (None, Some(p @ Stmt::Let { .. })) => p,
+        (None, Some(p @ (Stmt::Let { .. } | Stmt::Expr(Expr::LocalSet(..))))) => p,
         _ => return None,
     };
     let (v, s) = match init {
