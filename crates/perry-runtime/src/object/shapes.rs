@@ -3173,6 +3173,7 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
     // proof loses it on every stamp but its own proof shape's.
     store_kind::retire_proof_before_stamp(obj, id);
     let previous = (*obj).parent_class_id;
+    super::layout_desc::debug_assert_word_admits(obj, previous, id);
     debug_assert_brands_carried(
         LayoutWord(super::layout_desc::layout_id_of_word(previous)),
         id,
@@ -4094,6 +4095,7 @@ unsafe fn install_cached_object_shape_version_impl(
         // published after the stamp, exactly as the funnel does (DEC 250, the
         // prototype-validity bump and the ChainDesc rebuild).
         let previous = (*obj).parent_class_id;
+        super::layout_desc::debug_assert_word_admits(obj, previous, target_shape_id);
         let marked = crate::object::proto_validity::note_object_shape_stamping(
             obj as usize,
             previous,
@@ -4361,6 +4363,7 @@ pub(crate) unsafe fn try_birth_stamp_preinstalled_shape(
         }
         return false;
     }
+    super::layout_desc::debug_assert_word_admits(obj, (*obj).parent_class_id, runtime_shape_id);
     (*obj).parent_class_id =
         super::layout_desc::carry_shadow((*obj).parent_class_id, runtime_shape_id).0;
     if !crate::arena::pointer_in_nursery(obj as usize) {
