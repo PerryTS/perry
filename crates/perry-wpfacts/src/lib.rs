@@ -749,6 +749,7 @@ fn generate<'a>(
     g.m.zs_record = cfg.verify_facts;
     g.leaving_writes = !cfg.no_leaving_writes;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
+    g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.int_ranges = !cfg.no_int_ranges;
     g.m.len_u32 =
         !cfg.no_int_ranges && std::env::var("PERRY_FACTS_LEN_U32").as_deref() != Ok("0");
