@@ -11,6 +11,13 @@ pub(super) fn stmt_preserves_array_length(
     aliases: &named_len::Names,
 ) -> bool {
     use perry_hir::Stmt;
+    // A declaration of the walked Array's local or of the bounded index in
+    // the loop rebinds it, as an assignment would.
+    if perry_hir::walker::stmt_writes_local_itself(s, arr_id)
+        || perry_hir::walker::stmt_writes_local_itself(s, bounded_idx_id)
+    {
+        return false;
+    }
     match s {
         Stmt::Expr(e) | Stmt::Throw(e) => {
             expr_preserves_array_length(ctx, e, arr_id, bounded_idx_id, has_strict_bound, aliases)
@@ -329,11 +336,18 @@ pub(super) fn expr_preserves_array_length(
         // Reassigning the bounded index would invalidate the bound.
         // Reassigning the array variable would also invalidate (we'd
         // be tracking the wrong array).
-        Expr::LocalSet(id, value) => *id != arr_id && *id != bounded_idx_id && walk(value),
+        Expr::LocalSet(_, value) => {
+            !perry_hir::walker::expr_writes_local_itself(e, arr_id)
+                && !perry_hir::walker::expr_writes_local_itself(e, bounded_idx_id)
+                && walk(value)
+        }
         // Mutating either the array binding or the bounded index invalidates
         // the loop-local inbounds proof. The normal `for` update expression is
         // outside the body and is checked separately before facts are emitted.
-        Expr::Update { id, .. } => *id != arr_id && *id != bounded_idx_id,
+        Expr::Update { .. } => {
+            !perry_hir::walker::expr_writes_local_itself(e, arr_id)
+                && !perry_hir::walker::expr_writes_local_itself(e, bounded_idx_id)
+        }
         // Calls are dynamic boundaries until an effect summary proves the
         // callee cannot mutate or expose the guarded array. Accepting
         // `mutate([arr])`, `mutate({ arr })`, or a closure captured from an
