@@ -23,6 +23,13 @@ impl OutUsageAnalyzer {
         if self.unsafe_use {
             return;
         }
+        // A declaration of `out` (a later `var out = [..]`, a `for (var out of
+        // ..)` head) stores a new value into the binding the rewrite replaces
+        // by the accumulator parameter.
+        if perry_hir::walker::stmt_writes_local_itself(stmt, self.out_id) {
+            self.unsafe_use = true;
+            return;
+        }
         match stmt {
             Stmt::Let { init, .. } => {
                 if let Some(e) = init {

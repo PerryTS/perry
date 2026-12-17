@@ -130,6 +130,14 @@ fn stmt_array_length_effect(
     aliases: &named_len::Names,
 ) -> LoopArrayLengthEffect {
     use perry_hir::Stmt;
+    // A declaration of the walked Array's local or of the bounded index in
+    // the loop (`var a = [1, 2];` redeclaring the walked `var a`) rebinds
+    // it, as an assignment would.
+    if perry_hir::walker::stmt_writes_local_itself(s, arr_id)
+        || perry_hir::walker::stmt_writes_local_itself(s, bounded_idx_id)
+    {
+        return LoopArrayLengthEffect::Reassignment;
+    }
     match s {
         Stmt::Expr(e) | Stmt::Throw(e) => {
             expr_array_length_effect(ctx, e, arr_id, bounded_idx_id, has_strict_bound, aliases)
@@ -439,20 +447,14 @@ pub(super) fn expr_array_length_effect(
             }
             first_blocking_loop_effect([walk(target), walk(key), walk(value), walk(receiver)])
         }
-        Expr::LocalSet(id, value) => {
-            if *id == arr_id || *id == bounded_idx_id {
-                LoopArrayLengthEffect::Reassignment
-            } else {
-                walk(value)
-            }
+        Expr::LocalSet(..) | Expr::Update { .. }
+            if perry_hir::walker::expr_writes_local_itself(e, arr_id)
+                || perry_hir::walker::expr_writes_local_itself(e, bounded_idx_id) =>
+        {
+            LoopArrayLengthEffect::Reassignment
         }
-        Expr::Update { id, .. } => {
-            if *id == arr_id || *id == bounded_idx_id {
-                LoopArrayLengthEffect::Reassignment
-            } else {
-                LoopArrayLengthEffect::Preserves
-            }
-        }
+        Expr::LocalSet(_, value) => walk(value),
+        Expr::Update { .. } => LoopArrayLengthEffect::Preserves,
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
             if let Expr::PropertyGet {
                 object, property, ..

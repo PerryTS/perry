@@ -25,16 +25,48 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::MethodCandidate;
 
+/// The resolved path identifies the module for linking and whole-program
+/// facts. A package specifier also selects the native-library manifest for
+/// export validation and FFI routing. A relative path belongs to the old
+/// importer, so only its resolved path travels with the body.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ImportOrigin {
+    pub resolved_path: String,
+    package: Option<String>,
+}
+
+impl ImportOrigin {
+    pub fn new(source: &str, path: &str) -> Self {
+        Self {
+            resolved_path: path.to_owned(),
+            package: Self::package(source).map(str::to_owned),
+        }
+    }
+
+    fn package(source: &str) -> Option<&str> {
+        (!source.starts_with(['.', '/'])).then_some(source)
+    }
+
+    pub(super) fn source(&self) -> &str {
+        self.package.as_deref().unwrap_or(&self.resolved_path)
+    }
+
+    pub(super) fn matches(&self, import: &perry_hir::Import) -> bool {
+        import.resolved_path.as_deref() == Some(&self.resolved_path)
+            && Self::package(&import.source) == self.package.as_deref()
+    }
+}
+
 /// What each import name means in a destination module and in the method bodies
 /// offered to it. An `ExternFuncRef` is resolved by its name alone, so a name
 /// can stand for one binding only: the `K` a body reads from `/a.ts` is not the
 /// `K` its new module imports from `/b.ts`. A name that means something else in
 /// the destination, or in another body offered to it, gets a name of its own.
 pub(crate) struct DestinationNames {
-    /// Name -> the `(path, imported name)` pairs it stands for.
-    bound: HashMap<String, BTreeSet<(String, String)>>,
+    /// Name -> the `(origin, imported name)` pairs it stands for.
+    bound: HashMap<String, BTreeSet<(ImportOrigin, String)>>,
     /// The bindings the destination itself imports under the name required.
-    own: HashSet<(String, String)>,
+    own: HashSet<(String, ImportOrigin)>,
 }
 
 impl DestinationNames {
@@ -48,6 +80,7 @@ impl DestinationNames {
         };
         for import in &module.imports {
             let path = import.resolved_path.as_deref().unwrap_or(&import.source);
+            let origin = ImportOrigin::new(&import.source, path);
             for specifier in &import.specifiers {
                 let (local, imported) = match specifier {
                     perry_hir::ImportSpecifier::Named { imported, local } => {
@@ -56,36 +89,36 @@ impl DestinationNames {
                     perry_hir::ImportSpecifier::Default { local } => (local, "default"),
                     perry_hir::ImportSpecifier::Namespace { local } => (local, "*"),
                 };
-                names.bind(local, path, imported);
-                if local == imported {
-                    names.own.insert((local.clone(), path.to_string()));
+                names.bind(local, &origin, imported);
+                if local == imported && !import.type_only && !import.runtime_erased {
+                    names.own.insert((local.clone(), origin.clone()));
                 }
             }
         }
         for candidate in candidates.values() {
-            for (name, path) in &candidate.required_extern_imports {
-                names.bind(name, path, name);
+            for (name, origin) in &candidate.required_extern_imports {
+                names.bind(name, origin, name);
             }
         }
         names
     }
 
-    fn bind(&mut self, name: &str, path: &str, imported: &str) {
+    fn bind(&mut self, name: &str, origin: &ImportOrigin, imported: &str) {
         self.bound
             .entry(name.to_string())
             .or_default()
-            .insert((path.to_string(), imported.to_string()));
+            .insert((origin.clone(), imported.to_string()));
     }
 
-    /// The name `name` of `path` goes by in the destination, and whether the
+    /// The name `name` of `origin` goes by in the destination, and whether the
     /// destination needs a new import for it.
-    pub(crate) fn local_for(&self, name: &str, path: &str) -> (String, bool) {
-        if self.own.contains(&(name.to_string(), path.to_string())) {
+    pub(crate) fn local_for(&self, name: &str, origin: &ImportOrigin) -> (String, bool) {
+        if self.own.contains(&(name.to_string(), origin.clone())) {
             return (name.to_string(), false);
         }
         let local = match self.bound.get(name) {
             Some(meanings) if meanings.len() > 1 => {
-                let this = (path.to_string(), name.to_string());
+                let this = (origin.clone(), name.to_string());
                 let index = meanings.iter().position(|m| *m == this).unwrap_or(0);
                 format!("__perry_xmod_{name}_{index}")
             }
@@ -96,16 +129,16 @@ impl DestinationNames {
 }
 
 /// `(local, imported)` names requested by admitted method candidates, grouped
-/// per resolved source path.
+/// by import origin.
 #[derive(Default)]
 pub(crate) struct PendingExternImports {
-    by_path: BTreeMap<String, BTreeSet<(String, String)>>,
+    by_origin: BTreeMap<ImportOrigin, BTreeSet<(String, String)>>,
 }
 
 impl PendingExternImports {
-    pub(crate) fn queue(&mut self, local: &str, imported: &str, path: &str) {
-        self.by_path
-            .entry(path.to_string())
+    pub(crate) fn queue(&mut self, local: &str, imported: &str, origin: &ImportOrigin) {
+        self.by_origin
+            .entry(origin.clone())
             .or_default()
             .insert((local.to_string(), imported.to_string()));
     }
@@ -114,11 +147,11 @@ impl PendingExternImports {
     /// references. A queued name nothing references belongs to a candidate
     /// no call site inlined, and adding it would only create an init edge.
     pub(crate) fn apply(self, module: &mut Module) {
-        if self.by_path.is_empty() {
+        if self.by_origin.is_empty() {
             return;
         }
         let referenced = extern_func_ref_names(module);
-        for (path, names) in self.by_path {
+        for (origin, names) in self.by_origin {
             let names: Vec<(String, String)> = names
                 .into_iter()
                 .filter(|(local, _)| referenced.contains(local))
@@ -126,19 +159,18 @@ impl PendingExternImports {
             if names.is_empty() {
                 continue;
             }
-            add_named_imports(module, path, names);
+            add_named_imports(module, origin, names);
         }
     }
 }
 
 /// Append `names`, as `(local, imported)`, to the destination's import
-/// of `path`, creating that import if the module has none.
-fn add_named_imports(module: &mut Module, path: String, names: Vec<(String, String)>) {
-    let existing_idx = module.imports.iter().position(|imp| {
-        imp.resolved_path
-            .as_deref()
-            .is_some_and(|p| p == path.as_str())
-    });
+/// of `origin`, creating that import if the module has none.
+fn add_named_imports(module: &mut Module, origin: ImportOrigin, names: Vec<(String, String)>) {
+    let existing_idx = module
+        .imports
+        .iter()
+        .position(|imp| !imp.type_only && !imp.runtime_erased && origin.matches(imp));
     match existing_idx {
         Some(idx) => {
             for (name, imported) in names {
@@ -156,12 +188,6 @@ fn add_named_imports(module: &mut Module, path: String, names: Vec<(String, Stri
             }
         }
         None => {
-            // Only the resolved path is known on the candidate side, so this
-            // is a minimal reconstruction. `is_native = false` because the
-            // cross-module-safe filter already excluded native-only patterns;
-            // `NativeCompiled` is the only kind codegen consults for
-            // `import_function_prefixes`.
-            //
             // `is_deferred_require`: the import exists only to bind the name
             // for codegen, so it must not be an init edge either. Every
             // consumer of the flag is init ordering (`init_order.rs`, the
@@ -172,14 +198,14 @@ fn add_named_imports(module: &mut Module, path: String, names: Vec<(String, Stri
             // imports this path itself. Source order is Node's order, and a
             // synthesized edge could only add to it.
             module.imports.push(perry_hir::Import {
-                source: path.clone(),
+                source: origin.source().to_owned(),
                 specifiers: names
                     .into_iter()
                     .map(|(local, imported)| perry_hir::ImportSpecifier::Named { imported, local })
                     .collect(),
                 is_native: false,
                 module_kind: perry_hir::ModuleKind::NativeCompiled,
-                resolved_path: Some(path),
+                resolved_path: Some(origin.resolved_path),
                 type_only: false,
                 runtime_erased: false,
                 is_dynamic: false,

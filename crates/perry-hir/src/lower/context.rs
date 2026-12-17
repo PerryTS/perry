@@ -641,6 +641,71 @@ impl LoweringContext {
         id
     }
 
+    /// The binding a `var` declaration of `name` names: ONE binding of the
+    /// enclosing function (or script/module), whatever block, loop head or
+    /// pattern the declarator stands in (ECMA-262 VarDeclaredNames; 10.2.11
+    /// FunctionDeclarationInstantiation, 16.1.7 GlobalDeclarationInstantiation).
+    /// The var pre-pass of the body (`predefine_var_bindings_in_function_body`,
+    /// the module/script var pass) has already made that binding and put it in
+    /// `var_hoisted_ids`; the innermost such binding of `name` is it, because
+    /// between a declarator and its function only a catch parameter can shadow
+    /// a `var` (anything else is an early error), and a catch parameter is not
+    /// a hoisted binding. Only a body lowered without the pre-pass gets the
+    /// binding made here. `ty` is the declarator's type, recorded on the
+    /// binding as every `var` declarator does.
+    pub(crate) fn var_binding(&mut self, name: &str, ty: Type) -> LocalId {
+        let found = self
+            .locals
+            .iter_named(name)
+            .find(|(_, (_, lid, _))| self.var_hoisted_ids.contains(lid))
+            .map(|(pos, (_, lid, _))| (pos, *lid));
+        if let Some((pos, id)) = found {
+            *self.locals.type_mut_at(pos) = ty;
+            return id;
+        }
+        let id = self.define_local(name.to_string(), ty);
+        self.var_hoisted_ids.insert(id);
+        id
+    }
+
+    /// The binding a `var` declarator of `name` WRITES when it runs (its
+    /// initializer, or each iteration of a `for (var x in/of ...)` head):
+    /// PutValue of the name resolved in the running lexical environment
+    /// (14.3.2.1, 14.7.5.7). That is the function's `var` binding
+    /// ([`Self::var_binding`]), except inside `catch (name)`, whose block may
+    /// redeclare its simple parameter with `var` (Annex B.3.4): there the
+    /// write goes to the catch parameter and the `var` binding keeps its value.
+    pub(crate) fn var_declarator_target(&mut self, name: &str, ty: Type) -> LocalId {
+        if self.catch_param_scopes.iter().any(|scope| scope.contains(name)) {
+            if let Some(id) = self.lookup_local(name) {
+                if !self.var_hoisted_ids.contains(&id) {
+                    return id;
+                }
+            }
+        }
+        self.var_binding(name, ty)
+    }
+
+    /// The binding a loop-head declarator (`for (<kind> name in/of ...)`,
+    /// `for (<kind> name = ...; ...)`) binds: for `var` the function's one
+    /// `var` binding the head writes ([`Self::var_declarator_target`]), for
+    /// `let`/`const` a fresh binding of the loop.
+    pub(crate) fn define_head_binding(
+        &mut self,
+        is_var: bool,
+        name: &str,
+        ty: Type,
+        span: swc_common::Span,
+    ) -> LocalId {
+        if is_var {
+            let id = self.var_declarator_target(name, ty);
+            self.record_local_source_span(id, span);
+            id
+        } else {
+            self.define_local_spanned(name.to_string(), ty, span)
+        }
+    }
+
     /// Define a user-visible local and retain its source declaration span for
     /// diagnostics and optimization reports.
     pub(crate) fn define_local_spanned(

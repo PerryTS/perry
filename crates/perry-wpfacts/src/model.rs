@@ -2914,6 +2914,8 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `typeofstr`): rule
     /// R-TYPEOF-STR never gives "function" (`typeof_value`).
     pub typeof_str_sabotage: bool,
+    /// Negative control: omit the conditional process IPC function values.
+    pub process_ipc_sabotage: bool,
     pub(crate) pending: crate::delta::EventQueue,
     // dedup of bindings / chain walks
     pub bind_done: crate::pts::ProbeSet<(CallId, Tok, Tok)>,

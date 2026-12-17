@@ -1,4 +1,4 @@
-use super::super::native_module_dispatch::NmCtx;
+use super::NmCtx;
 use crate::feature_hooks::Hook;
 
 static GET: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
@@ -28,13 +28,13 @@ pub(crate) unsafe fn dispatch(ctx: &NmCtx, module: &str, method: &str) -> f64 {
             f64::from_bits(crate::value::TAG_UNDEFINED)
         }
     };
-    match method {
-        "getEnvironmentData" => {
+    match (module, method) {
+        ("worker_threads", "getEnvironmentData") => {
             if let Some(get) = GET.peek() {
                 return get(arg(0));
             }
         }
-        "setEnvironmentData" => {
+        ("worker_threads", "setEnvironmentData") => {
             if let Some(set) = SET.peek() {
                 return set(arg(0), arg(1));
             }
@@ -43,22 +43,22 @@ pub(crate) unsafe fn dispatch(ctx: &NmCtx, module: &str, method: &str) -> f64 {
         // `worker_threads.markAs*(x)` call the codegen lowers to perry-stdlib
         // (a bundled `const { markAsUncloneable } = require("node:worker_threads")`
         // reaches this namespace path; undici's CacheStorage calls it at init).
-        "markAsUncloneable" => {
+        ("worker_threads", "markAsUncloneable") => {
             crate::clone_markers::mark_uncloneable(arg(0));
             return f64::from_bits(crate::value::TAG_UNDEFINED);
         }
-        "markAsUntransferable" => {
+        ("worker_threads", "markAsUntransferable") => {
             crate::clone_markers::mark_untransferable(arg(0));
             return f64::from_bits(crate::value::TAG_UNDEFINED);
         }
-        "isMarkedAsUntransferable" => {
+        ("worker_threads", "isMarkedAsUntransferable") => {
             return f64::from_bits(if crate::clone_markers::is_untransferable(arg(0)) {
                 crate::value::TAG_TRUE
             } else {
                 crate::value::TAG_FALSE
             });
         }
-        "receiveMessageOnPort" | "postMessageToThread" => {
+        ("worker_threads", "receiveMessageOnPort" | "postMessageToThread") => {
             if let Some(call) = CALL.peek() {
                 let mut value = f64::from_bits(crate::value::TAG_UNDEFINED);
                 if call(

@@ -719,7 +719,7 @@ fn route_raw_event(item: RawEvent, out: &mut Vec<Delivery>) {
             paths,
             error,
         } => {
-            for id in error_targets(source, &paths) {
+            for id in error_targets(source, &paths, &error) {
                 out.push(Delivery::Error {
                     id,
                     error: error.clone(),
@@ -760,16 +760,20 @@ fn native_targets(source: Source, path: &Path) -> Vec<(usize, String, bool)> {
     out
 }
 
-fn error_targets(source: Source, paths: &[PathBuf]) -> Vec<usize> {
-    if let Source::Own(id) = source {
-        return vec![id];
-    }
+fn error_targets(source: Source, paths: &[PathBuf], error: &WatchError) -> Vec<usize> {
     let mut out = Vec::new();
     let mut consider = |id: usize, backend: &Backend| {
-        if let Backend::Shared { root } = backend {
-            if watch_backend::error_concerns_root(root, paths) {
-                out.push(id);
+        let concerned = match (source, backend) {
+            (Source::Own(owner), Backend::Own { root, .. }) if owner == id => {
+                watch_backend::error_concerns_own_root(root, paths, error)
             }
+            (Source::Shared, Backend::Shared { root }) => {
+                watch_backend::error_concerns_root(root, paths)
+            }
+            _ => false,
+        };
+        if concerned {
+            out.push(id);
         }
     };
     FS_WATCHERS.with(|watchers| {

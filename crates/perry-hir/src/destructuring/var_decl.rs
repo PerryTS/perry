@@ -303,35 +303,8 @@ fn lower_declarator(
                     *existing_ty = ty.clone();
                 }
                 fid
-            } else if let Some((reuse_pos, id)) = is_var_decl
-                .then(|| {
-                    // Issue #838 followup (b): when the closure-body hoist
-                    // in `lower_fn_expr` / `lower_arrow` pre-registered this
-                    // `var` (so forward references like `var O = function(){
-                    // … _ … }; var _ = …;` resolve before `_`'s let runs),
-                    // reuse that pre-hoisted id here. Otherwise the let
-                    // defines a fresh id and the pre-hoisted slot stays
-                    // uninitialised — closures created before the let see
-                    // value-zero through the capture box and dispatch
-                    // misses entirely. dayjs's outer IIFE hits this with
-                    // `var O = function(t){ return new _(n); }; var _ = ((
-                    // function(){ function M(){…}; … return M; })());`.
-                    //
-                    // Restrict this path to syntactic `var`. A block-scoped
-                    // `let`/`const` with the same name must create a fresh
-                    // lexical binding, and using `lookup_local(name)` here
-                    // would accidentally grab a shadowing catch parameter.
-                    ctx.locals
-                        .iter_named(&name)
-                        .find(|(_, (_, lid, _))| ctx.var_hoisted_ids.contains(lid))
-                        .map(|(pos, (_, lid, _))| (pos, *lid))
-                })
-                .flatten()
-            {
-                // Patch the reused binding's type in place (O(1) by position)
-                // rather than re-finding it with an O(n) scan (#5267).
-                *ctx.locals.type_mut_at(reuse_pos) = ty.clone();
-                id
+            } else if is_var_decl {
+                ctx.var_binding(&name, ty.clone())
             } else {
                 ctx.define_local(name.clone(), ty.clone())
             };

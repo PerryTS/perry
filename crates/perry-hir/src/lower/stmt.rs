@@ -107,19 +107,7 @@ pub(super) fn emit_class_expression_value_binding(
         }
         id
     } else if is_var {
-        // Bind the lookup result first so the `iter_named` borrow of
-        // `ctx.locals` ends before the mutable reuse below (#5267).
-        let existing_var = ctx
-            .locals
-            .iter_named(bind_name)
-            .find(|(_, (_, id, _))| ctx.var_hoisted_ids.contains(id))
-            .map(|(pos, (_, id, _))| (pos, *id));
-        if let Some((reuse_pos, id)) = existing_var {
-            *ctx.locals.type_mut_at(reuse_pos) = ty.clone();
-            id
-        } else {
-            ctx.define_local(bind_name.to_string(), ty.clone())
-        }
+        ctx.var_declarator_target(bind_name, ty.clone())
     } else {
         ctx.define_local(bind_name.to_string(), ty.clone())
     };
@@ -215,18 +203,30 @@ pub(crate) fn collect_for_of_pattern_leaves(
     pat: &ast::Pat,
     out: &mut Vec<(String, LocalId)>,
 ) {
+    collect_head_pattern_leaves(ctx, pat, false, out);
+}
+
+/// [`collect_for_of_pattern_leaves`] for a declaration pattern of kind
+/// `is_var`: a `var` pattern's leaves are the function's `var` bindings
+/// ([`LoweringContext::define_head_binding`]), not fresh ones.
+pub(crate) fn collect_head_pattern_leaves(
+    ctx: &mut LoweringContext,
+    pat: &ast::Pat,
+    is_var: bool,
+    out: &mut Vec<(String, LocalId)>,
+) {
     match pat {
         ast::Pat::Ident(ident) => {
             let name = ident.id.sym.to_string();
-            let id = ctx.define_local_spanned(name.clone(), Type::Any, ident.id.span);
+            let id = ctx.define_head_binding(is_var, &name, Type::Any, ident.id.span);
             out.push((name, id));
         }
         ast::Pat::Array(arr_pat) => {
             for ep in arr_pat.elems.iter().flatten() {
                 if let ast::Pat::Rest(rest) = ep {
-                    collect_for_of_pattern_leaves(ctx, &rest.arg, out);
+                    collect_head_pattern_leaves(ctx, &rest.arg, is_var, out);
                 } else {
-                    collect_for_of_pattern_leaves(ctx, ep, out);
+                    collect_head_pattern_leaves(ctx, ep, is_var, out);
                 }
             }
         }
@@ -235,23 +235,24 @@ pub(crate) fn collect_for_of_pattern_leaves(
                 match prop {
                     ast::ObjectPatProp::Assign(assign) => {
                         let name = assign.key.sym.to_string();
-                        let id = ctx.define_local_spanned(name.clone(), Type::Any, assign.key.span);
+                        let id =
+                            ctx.define_head_binding(is_var, &name, Type::Any, assign.key.span);
                         out.push((name, id));
                     }
                     ast::ObjectPatProp::KeyValue(kv) => {
-                        collect_for_of_pattern_leaves(ctx, &kv.value, out);
+                        collect_head_pattern_leaves(ctx, &kv.value, is_var, out);
                     }
                     ast::ObjectPatProp::Rest(rest) => {
-                        collect_for_of_pattern_leaves(ctx, &rest.arg, out);
+                        collect_head_pattern_leaves(ctx, &rest.arg, is_var, out);
                     }
                 }
             }
         }
         ast::Pat::Assign(assign_pat) => {
-            collect_for_of_pattern_leaves(ctx, &assign_pat.left, out);
+            collect_head_pattern_leaves(ctx, &assign_pat.left, is_var, out);
         }
         ast::Pat::Rest(rest) => {
-            collect_for_of_pattern_leaves(ctx, &rest.arg, out);
+            collect_head_pattern_leaves(ctx, &rest.arg, is_var, out);
         }
         _ => {}
     }
@@ -385,7 +386,7 @@ fn emit_for_of_pattern_binding_indexed(
                 id,
                 name,
                 ty: Type::Any,
-                mutable: false,
+                mutable: ctx.var_hoisted_ids.contains(&id),
                 init: Some(source),
             });
             Ok(())
@@ -483,7 +484,7 @@ fn emit_for_of_pattern_binding_indexed(
                             id,
                             name,
                             ty: Type::Any,
-                            mutable: false,
+                            mutable: ctx.var_hoisted_ids.contains(&id),
                             init: Some(init),
                         });
                     }
@@ -1543,12 +1544,12 @@ fn lower_stmt_inner(
                                 let name = get_binding_name(&decl.name)?;
                                 let init_expr =
                                     decl.init.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
-                                let id = ctx.define_local_spanned(
-                                    name.clone(),
-                                    Type::Any,
-                                    decl.name.span(),
-                                );
-                                ctx.var_hoisted_ids.insert(id);
+                                let id = if init_expr.is_some() {
+                                    ctx.var_declarator_target(&name, Type::Any)
+                                } else {
+                                    ctx.var_binding(&name, Type::Any)
+                                };
+                                ctx.record_local_source_span(id, decl.name.span());
                                 module.init.push(Stmt::Let {
                                     lexical: false,
                                     byte_offset: stmt.span().lo.0,
@@ -1862,7 +1863,7 @@ fn lower_stmt_inner(
                     id,
                     name: "__switch_discriminant".into(),
                     ty: Type::Any,
-                    mutable: false,
+                    mutable: ctx.var_hoisted_ids.contains(&id),
                     init: Some(discriminant),
                 });
                 module.init.push(Stmt::PreallocateTdzBoxes(tdz_boxes));

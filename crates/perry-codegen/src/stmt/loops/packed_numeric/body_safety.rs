@@ -17,6 +17,11 @@ pub(super) fn stmt_is_packed_f64_loop_safe(
     arr_id: u32,
     counter_id: u32,
 ) -> bool {
+    if perry_hir::walker::stmt_writes_local_itself(stmt, arr_id)
+        || perry_hir::walker::stmt_writes_local_itself(stmt, counter_id)
+    {
+        return false;
+    }
     match stmt {
         Stmt::Expr(expr) => expr_is_packed_f64_loop_safe(ctx, expr, arr_id, counter_id),
         Stmt::Let { init, .. } => init

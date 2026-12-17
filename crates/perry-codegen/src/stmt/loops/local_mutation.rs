@@ -6,6 +6,9 @@ pub(in crate::stmt) fn stmts_mutate_local(stmts: &[perry_hir::Stmt], local_id: u
 
 fn stmt_mutates_local(stmt: &perry_hir::Stmt, local_id: u32) -> bool {
     use perry_hir::Stmt;
+    if perry_hir::walker::stmt_writes_local_itself(stmt, local_id) {
+        return true;
+    }
     match stmt {
         Stmt::Let { init, .. } => init
             .as_ref()
@@ -87,9 +90,12 @@ fn stmt_mutates_local(stmt: &perry_hir::Stmt, local_id: u32) -> bool {
 
 pub(in crate::stmt) fn expr_mutates_local(expr: &perry_hir::Expr, local_id: u32) -> bool {
     use perry_hir::Expr;
+    if perry_hir::walker::expr_writes_local_itself(expr, local_id) {
+        return true;
+    }
     match expr {
-        Expr::LocalSet(id, value) => *id == local_id || expr_mutates_local(value, local_id),
-        Expr::Update { id, .. } => *id == local_id,
+        Expr::LocalSet(_, value) => expr_mutates_local(value, local_id),
+        Expr::Update { .. } => false,
         Expr::Closure { params, body, .. } => {
             params.iter().any(|param| {
                 param
@@ -107,5 +113,35 @@ pub(in crate::stmt) fn expr_mutates_local(expr: &perry_hir::Expr, local_id: u32)
             });
             found
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use perry_hir::{types::Type, Expr, Stmt};
+
+    fn let_of(id: u32, init: Expr) -> Stmt {
+        Stmt::Let {
+            id,
+            name: "a".into(),
+            ty: Type::Any,
+            mutable: true,
+            init: Some(init),
+            byte_offset: 0,
+            lexical: false,
+        }
+    }
+
+    /// `var a = [..8]; for (...) { if (c) { var a = [1, 2]; } }`: the `var`
+    /// declarator in the loop is a `Let` of the walked local and writes it.
+    #[test]
+    fn a_var_declarator_in_the_loop_mutates_the_local() {
+        let body = vec![Stmt::If {
+            condition: Expr::Bool(true),
+            then_branch: vec![let_of(7, Expr::Integer(2))],
+            else_branch: None,
+        }];
+        assert!(super::stmts_mutate_local(&body, 7));
+        assert!(!super::stmts_mutate_local(&body, 8));
     }
 }

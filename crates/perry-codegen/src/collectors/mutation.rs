@@ -11,8 +11,27 @@
 /// the flat-const optimization to the normal arena path. A false positive
 /// (flagging something that never actually mutates) only costs us the
 /// flat-table win.
+///
+/// A declaration of `id` is a write too (`perry_hir::walker`): the callers ask
+/// about parameters, and a `Let` of a parameter is a `var` of its name, which
+/// stores into the parameter's binding (`function f(n) { var n = "s" + n }`).
 pub fn has_any_mutation(stmts: &[perry_hir::Stmt], id: u32) -> bool {
-    any_top_level_expr(stmts, &mut |e| expr_has_mutation(e, id))
+    stmts_declare_local(stmts, id) || any_top_level_expr(stmts, &mut |e| expr_has_mutation(e, id))
+}
+
+/// Whether a statement of `stmts`, or one nested in it (closure bodies
+/// excluded), writes `id` itself: a `Let` of it, or a catch clause binding it.
+fn stmts_declare_local(stmts: &[perry_hir::Stmt], id: u32) -> bool {
+    stmts.iter().any(|stmt| {
+        if perry_hir::walker::stmt_writes_local_itself(stmt, id) {
+            return true;
+        }
+        let mut found = false;
+        perry_hir::walker::stmt_for_each_child(stmt, &mut |child| {
+            found = found || stmts_declare_local(std::slice::from_ref(child), id);
+        });
+        found
+    })
 }
 
 /// Return `true` when every use of a candidate flat constant 2D array stays

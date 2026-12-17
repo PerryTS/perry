@@ -59,8 +59,6 @@ run("symlinkSync", () => fs.symlinkSync(moved, link));
 run("readlinkSync", () => (fs.readlinkSync(link, { encoding: "buffer" }) as Buffer).equals(moved));
 run("readlinkSync latin1", () =>
   path.basename(fs.readlinkSync(link, { encoding: "latin1" }) as string));
-run("realpathSync", () =>
-  (fs.realpathSync(link, { encoding: "buffer" }) as Buffer).subarray(-2).toString("hex"));
 run("mkdtempSync", () => {
   const made = fs.mkdtempSync(dir, { encoding: "buffer" }) as Buffer;
   const exact = made.subarray(0, dir.length).equals(dir) && fs.existsSync(made);
@@ -133,6 +131,12 @@ fs.writeFile(file, "cb", (e1) => {
         await step("promises.chmod", () => fs.promises.chmod(file, 0o640));
         await step("promises.stat", async () => ((await fs.promises.stat(file)).mode & 0o777).toString(8));
         await step("promises.rename", () => fs.promises.rename(file, moved));
+        // Node's `realpathSync` walks the path as text and loses the bytes, so
+        // only the promise form can give the same answer.
+        await step("promises.realpath", async () =>
+          ((await fs.promises.realpath(moved, { encoding: "buffer" })) as any as Buffer)
+            .subarray(-2)
+            .toString("hex"));
         await step("promises.unlink", () => fs.promises.unlink(moved));
         await step("promises.unlink missing", () => fs.promises.unlink(moved));
         console.log("listing", listing());
