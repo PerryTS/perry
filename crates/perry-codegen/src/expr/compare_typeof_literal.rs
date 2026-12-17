@@ -7,20 +7,33 @@ use super::*;
 /// asymmetric `KeyObject`, which is stored as a heap string.
 const STRING_FLAG_KEY_OBJECT_KIND: &str = "96";
 
-/// `typeof v === "number"` (or `!==`) with the definitely-a-Number cases
-/// decided inline and everything else deferred to the shared classifier.
+/// Top 16 bits of a NaN-box tag, as an `i64` literal.
+fn top16(tag: u64) -> String {
+    (tag >> 48).to_string()
+}
+
+/// The raw-word window the classifier checks last: top 16 bits zero and at
+/// least `0x10000`, where an untagged typed-array pointer may sit (#654). Only
+/// a registry lookup tells such a word from a Number.
+fn raw_pointer_window(blk: &mut crate::block::LlBlock, bits: &str, top: &str) -> String {
+    let top_zero = blk.icmp_eq(I64, top, "0");
+    let above_floor = blk.icmp_uge(I64, bits, "65536");
+    blk.and(I1, &top_zero, &above_floor)
+}
+
+/// `typeof v === "number"` (or `!==`), decided inline for every value
+/// except the raw-pointer window.
 ///
-/// The classifier answers `Number` only on its final fallthrough, after every
-/// NaN-box tag has been excluded and one raw-bit exception has been checked:
-/// an untagged typed-array pointer (`top16 == 0 && bits >= 0x10000`, #654). A
-/// value is therefore a Number by construction when its top 16 bits are
-/// outside the tag range `0x7FF9..=0x7FFF` (that covers every negative double
-/// as well) and it is not that raw-pointer shape. INT32-tagged values (which
-/// may be class references) and the raw-pointer window keep the complete
-/// classifier, so the two routes can never disagree. No double VALUE is ever
-/// special: Web Streams handles are `POINTER_TAG` registry ids, so 1048576 is
-/// a Number like any other. The inline arm is the ECS `_validID` entity-id
-/// check.
+/// The classifier (`classify_value_typeof`) answers from the tag alone for
+/// every other word: `undefined` and the hole, `null`, the booleans, both
+/// string tags, the V8 handle tag (object or function), `HANDLE_TAG` (object),
+/// `POINTER_TAG` (object, function or symbol) and the BigInt tag are not
+/// Numbers. Every other word reaches its final fallthrough, which answers
+/// Number unless the word is in the raw-pointer window: plain doubles, the
+/// INT32 tag, the other `0x7FFC` words and the other negative NaN prefixes.
+/// So only that window keeps the call, and the two routes never disagree. No
+/// double VALUE is ever special: Web Streams handles are `HANDLE_TAG` ids, so
+/// 1048576 is a Number like any other.
 fn lower_typeof_number_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) -> String {
     let fast_idx = ctx.new_block("typeof.num.fast");
     let slow_idx = ctx.new_cold_block("typeof.num.slow");
@@ -28,31 +41,58 @@ fn lower_typeof_number_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) ->
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
-    {
+    let (bits, top) = {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(value);
-        // Outside the tag band, sign-closed so HANDLE_TAG (0xFFF9) is
-        // excluded with the positive tags 0x7FF9..=0x7FFF.
-        let magnitude = blk.and(I64, &bits, "9223372036854775807");
-        let untagged = blk.icmp_ult(
-            I64,
-            &magnitude,
-            &crate::nanbox::i64_literal(crate::nanbox::SHORT_STRING_TAG),
-        );
-        // Not an untagged raw typed-array pointer.
-        let top16 = blk.lshr(I64, &bits, "48");
-        let top_nonzero = blk.icmp_ne(I64, &top16, "0");
-        let below_pointer_floor = blk.icmp_ult(I64, &bits, "65536");
-        let not_raw_pointer = blk.or(I1, &top_nonzero, &below_pointer_floor);
-        let definitely_number = blk.and(I1, &untagged, &not_raw_pointer);
-        blk.cond_br(&definitely_number, &fast_label, &slow_label);
-    }
+        let top = blk.lshr(I64, &bits, "48");
+        let raw = raw_pointer_window(blk, &bits, &top);
+        blk.cond_br(&raw, &slow_label, &fast_label);
+        (bits, top)
+    };
     ctx.current_block = fast_idx;
-    let fast_end = {
+    let (fast_bit, fast_end) = {
+        use crate::nanbox::*;
         let blk = ctx.block();
+        // The tags 0x7FF9..=0x7FFF, one bit each from 0x7FF9: set for
+        // short string, BigInt, V8 handle, pointer and string. 0x7FFC is
+        // decided by value below; INT32 (0x7FFE) is a Number.
+        let not_number_mask: u64 = [
+            SHORT_STRING_TAG,
+            BIGINT_TAG,
+            JS_HANDLE_TAG,
+            POINTER_TAG,
+            STRING_TAG,
+        ]
+        .iter()
+        .map(|t| 1u64 << ((t >> 48) - (SHORT_STRING_TAG >> 48)))
+        .sum();
+        let idx = blk.sub(I64, &top, &top16(SHORT_STRING_TAG));
+        let in_band = blk.icmp_ult(I64, &idx, "7");
+        let shift = blk.and(I64, &idx, "7");
+        let shifted = blk.lshr(I64, &not_number_mask.to_string(), &shift);
+        let bit = blk.and(I64, &shifted, "1");
+        let band_bit = blk.icmp_ne(I64, &bit, "0");
+        let band_not = blk.and(I1, &in_band, &band_bit);
+        // undefined, null, false, true: TAG_UNDEFINED..=TAG_TRUE.
+        let from_undefined = blk.sub(I64, &bits, TAG_UNDEFINED_I64);
+        let immediate = blk.icmp_ult(
+            I64,
+            &from_undefined,
+            &(TAG_TRUE - TAG_UNDEFINED + 1).to_string(),
+        );
+        let hole = blk.icmp_eq(I64, &bits, TAG_HOLE_I64);
+        let handle = blk.icmp_eq(I64, &top, &top16(HANDLE_TAG));
+        let a = blk.or(I1, &band_not, &immediate);
+        let b = blk.or(I1, &hole, &handle);
+        let not_number = blk.or(I1, &a, &b);
+        let answer = if negate {
+            not_number
+        } else {
+            blk.xor(I1, &not_number, "true")
+        };
         let label = blk.label.clone();
         blk.br(&merge_label);
-        label
+        (answer, label)
     };
     ctx.current_block = slow_idx;
     let (slow_bit, slow_end) = {
@@ -70,9 +110,47 @@ fn lower_typeof_number_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) ->
         (bit, label)
     };
     ctx.current_block = merge_idx;
-    let fast_bit = if negate { "false" } else { "true" };
     ctx.block()
-        .phi(I1, &[(fast_bit, &fast_end), (&slow_bit, &slow_end)])
+        .phi(I1, &[(&fast_bit, &fast_end), (&slow_bit, &slow_end)])
+}
+
+/// `typeof v === "symbol"` (or `!==`): only a `POINTER_TAG` word can be a
+/// symbol (a `GC_TYPE_SYMBOL` cell, or a legacy string-kind cell that the
+/// symbol registry knows), so every other word answers inline and a pointer
+/// keeps the classifier.
+fn lower_typeof_symbol_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) -> String {
+    let slow_idx = ctx.new_block("typeof.sym.slow");
+    let merge_idx = ctx.new_block("typeof.sym.merge");
+    let slow_label = ctx.block_label(slow_idx);
+    let merge_label = ctx.block_label(merge_idx);
+    let entry_end = {
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(value);
+        let top = blk.lshr(I64, &bits, "48");
+        let pointer = blk.icmp_eq(I64, &top, &top16(crate::nanbox::POINTER_TAG));
+        let label = blk.label.clone();
+        blk.cond_br(&pointer, &slow_label, &merge_label);
+        label
+    };
+    ctx.current_block = slow_idx;
+    let (slow_bit, slow_end) = {
+        let tag = ctx
+            .block()
+            .call(I32, "js_value_typeof_tag", &[(crate::types::DOUBLE, value)]);
+        let bit = if negate {
+            ctx.block().icmp_ne(I32, &tag, "7")
+        } else {
+            ctx.block().icmp_eq(I32, &tag, "7")
+        };
+        let blk = ctx.block();
+        let label = blk.label.clone();
+        blk.br(&merge_label);
+        (bit, label)
+    };
+    ctx.current_block = merge_idx;
+    let other = if negate { "true" } else { "false" };
+    ctx.block()
+        .phi(I1, &[(other, &entry_end), (&slow_bit, &slow_end)])
 }
 
 /// `typeof v === "string"` (or `!==`): either string tag, except a heap string
@@ -118,12 +196,14 @@ fn lower_typeof_string_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) ->
 /// `typeof value === <literal>` as an `i1`.
 ///
 /// The classifier (`classify_value_typeof` in `perry-runtime/src/builtins/
-/// arithmetic.rs`) decides `undefined` (including the hole sentinel) and the
-/// two booleans with exact bit tests, and a string with its tag plus one flags
-/// load, so `"undefined"`, `"boolean"` and `"string"` never need the call, and
-/// `"number"` keeps its inline definitely-a-Number arm. `"object"` and
-/// `"function"` read heap callability inline; `"symbol"` and `"bigint"` use the
-/// shared classifier.
+/// arithmetic.rs`) decides `undefined` (including the hole sentinel), the two
+/// booleans and the BigInt tag with exact bit tests, and a string with its tag
+/// plus one flags load (an asymmetric `KeyObject` is a branded heap string), so
+/// `"undefined"`, `"boolean"`, `"string"` and `"bigint"` never need the call.
+/// `"number"` calls only for the raw-pointer window, `"symbol"` only for a
+/// pointer, and `"object"` and `"function"` read heap callability inline and
+/// call only for a V8 handle, a heap string, a pointer below the handle floor
+/// or the raw-pointer window.
 pub(super) fn lower_typeof_literal_inline(
     ctx: &mut FnCtx<'_>,
     value: &str,
@@ -140,6 +220,12 @@ pub(super) fn lower_typeof_literal_inline(
                 Some(blk.or(I1, &undefined, &hole))
             }
             2 => Some(crate::codegen::emit_typed_i1_guard(blk, value)),
+            // The BigInt tag is disjoint from every other kind.
+            6 => {
+                let bits = blk.bitcast_double_to_i64(value);
+                let top = blk.lshr(I64, &bits, "48");
+                Some(blk.icmp_eq(I64, &top, &top16(crate::nanbox::BIGINT_TAG)))
+            }
             _ => None,
         }
     };
@@ -158,6 +244,9 @@ pub(super) fn lower_typeof_literal_inline(
     }
     if expected_tag == 3 {
         return lower_typeof_number_inline(ctx, value, negate);
+    }
+    if expected_tag == 7 {
+        return lower_typeof_symbol_inline(ctx, value, negate);
     }
     let tag = ctx
         .block()
