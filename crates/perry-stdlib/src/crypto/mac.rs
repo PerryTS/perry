@@ -175,15 +175,7 @@ const MAC_KEY: &str = "an instance of ArrayBuffer, Buffer, TypedArray, DataView,
 /// An asymmetric `KeyObject` is a branded string holding its key material, so
 /// it is named by its class, as node does, and never echoed.
 unsafe fn throw_invalid_mac_key(key: f64) -> ! {
-    let bits = key.to_bits();
-    let is_heap_string = JSValue::from_bits(bits).is_any_string() && (bits >> 48) as u16 == 0x7FFF;
-    let asymmetric = is_heap_string
-        .then(|| {
-            perry_runtime::buffer::asymmetric_key_meta((bits & 0x0000_FFFF_FFFF_FFFF) as usize)
-        })
-        .flatten()
-        .map(|(kind, _)| kind);
-    match asymmetric {
+    match perry_runtime::string::asymmetric_key_meta(key).map(|(kind, _)| kind) {
         Some(kind) => perry_runtime::fs::validate::throw_type_error_with_code(
             &format!(
                 "The \"key\" argument must be {MAC_KEY}. Received an instance of {}",

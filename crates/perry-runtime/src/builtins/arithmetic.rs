@@ -776,9 +776,7 @@ pub(crate) fn classify_value_typeof(value: f64) -> ValueTypeofTag {
         // `typeof` doesn't distinguish between representations — both
         // are observed as "string" from user code. An asymmetric KeyObject is
         // a marked heap string, and node's KeyObject is an object.
-        if jsval.is_string()
-            && crate::buffer::asymmetric_key_meta(jsval.as_string_ptr() as usize).is_some()
-        {
+        if crate::string::asymmetric_key_meta(value).is_some() {
             ValueTypeofTag::Object
         } else {
             ValueTypeofTag::String
@@ -967,8 +965,8 @@ mod rel_numeric_fastpath_tests {
         };
         let plain = make();
         let key = make();
-        let key_addr = JSValue::from_bits(key.get_nanbox_f64().to_bits()).as_string_ptr() as usize;
-        crate::buffer::mark_as_asymmetric_key(key_addr, 1, 1);
+        let key_ptr = JSValue::from_bits(key.get_nanbox_f64().to_bits()).as_string_ptr();
+        unsafe { crate::string::mark_as_asymmetric_key(key_ptr as *mut _, 1, 1) };
         assert_eq!(
             classify_value_typeof(plain.get_nanbox_f64()),
             ValueTypeofTag::String

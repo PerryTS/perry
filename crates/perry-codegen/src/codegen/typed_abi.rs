@@ -232,7 +232,7 @@ pub(crate) fn emit_typed_i1_guard(blk: &mut crate::block::LlBlock, arg: &str) ->
 
 /// `js_typed_string_arg_guard`: a heap `STRING_TAG` or inline
 /// `SHORT_STRING_TAG` value, decided by the top 16 bits alone.
-pub(crate) fn emit_typed_string_guard(blk: &mut crate::block::LlBlock, arg: &str) -> String {
+fn emit_typed_string_guard(blk: &mut crate::block::LlBlock, arg: &str) -> String {
     use crate::types::{I1, I64};
     let bits = blk.bitcast_double_to_i64(arg);
     let top16 = blk.lshr(I64, &bits, "48");

@@ -131,8 +131,10 @@ unsafe fn dispatch_installed(
                     None => 0,
                 }
             };
+            // Read before any option getter below can move the receiver.
+            let key_meta = crate::string::asymmetric_key_meta(string_receiver);
             match method_name {
-                "toCryptoKey" if crate::buffer::asymmetric_key_meta(s_ptr as usize).is_some() => {
+                "toCryptoKey" if key_meta.is_some() => {
                     let ptr = crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH
                         .load(std::sync::atomic::Ordering::SeqCst);
                     if ptr.is_null() {
@@ -156,7 +158,7 @@ unsafe fn dispatch_installed(
                     ));
                 }
                 "export"
-                    if crate::buffer::asymmetric_key_meta(s_ptr as usize).is_some()
+                    if key_meta.is_some()
                         && arg_at(0).is_some_and(|options| {
                             super::super::buffer_dispatch::buffer_secret_export_format(options)
                                 .as_deref()
@@ -184,12 +186,9 @@ unsafe fn dispatch_installed(
                         dispatch_args.len(),
                     ));
                 }
-                "export"
-                    if crate::buffer::asymmetric_key_meta(s_ptr as usize)
-                        .is_some_and(|(_, asym_type)| matches!(asym_type, 3 | 4)) =>
-                {
-                    // An Ed25519 / X25519 KeyObject holds a surrogate string,
-                    // not PEM; the stdlib encoder writes node's PKCS#8 / SPKI.
+                "export" if key_meta.is_some() => {
+                    // The stdlib encoder owns the PEM text: it turns an Ed25519
+                    // / X25519 surrogate into PEM and encrypts a private key.
                     let ptr = crate::value::JS_NATIVE_WEBCRYPTO_DISPATCH
                         .load(std::sync::atomic::Ordering::SeqCst);
                     if ptr.is_null() {
@@ -199,7 +198,8 @@ unsafe fn dispatch_installed(
                         std::mem::transmute(ptr);
                     let key_value =
                         f64::from_bits(JSValue::string_ptr(receiver_string() as *mut _).bits());
-                    let dispatch_args = [key_value];
+                    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+                    let dispatch_args = [key_value, arg_at(0).unwrap_or(undefined)];
                     return Some(dispatch(
                         b"keyObjectExportPem".as_ptr(),
                         "keyObjectExportPem".len(),
@@ -207,23 +207,7 @@ unsafe fn dispatch_installed(
                         dispatch_args.len(),
                     ));
                 }
-                "export" if crate::buffer::asymmetric_key_meta(s_ptr as usize).is_some() => {
-                    // Minimal asymmetric KeyObject-surrogate export surface.
-                    // The native crypto layer stores the other asymmetric
-                    // keys as PEM heap strings. For the high-value Node parity
-                    // shape (`format: "pem"`), the stored string is already
-                    // the exported representation.
-                    // Export ordinary bytes, not the marked key receiver. Own
-                    // the rooted string's payload across the fresh allocation
-                    // so GC cannot invalidate a borrowed heap slice.
-                    let bytes =
-                        crate::string::OwnedStringBytes::copy_from_header(receiver_string());
-                    let bytes = bytes.as_bytes();
-                    let exported =
-                        crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                    return Some(f64::from_bits(JSValue::string_ptr(exported).bits()));
-                }
-                "equals" if crate::buffer::asymmetric_key_meta(s_ptr as usize).is_some() => {
+                "equals" if key_meta.is_some() => {
                     let other = if args_len == 0 || args_ptr.is_null() {
                         f64::from_bits(crate::value::TAG_UNDEFINED)
                     } else {
@@ -235,9 +219,7 @@ unsafe fn dispatch_installed(
                     }
                     let other_ptr = crate::value::js_get_string_pointer_unified(other)
                         as *const crate::StringHeader;
-                    if other_ptr.is_null()
-                        || crate::buffer::asymmetric_key_meta(other_ptr as usize).is_none()
-                    {
+                    if other_ptr.is_null() || crate::string::asymmetric_key_meta(other).is_none() {
                         crate::validators::throw_invalid_arg_type(
                             "otherKeyObject",
                             "an instance of KeyObject",

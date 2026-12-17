@@ -1228,14 +1228,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
                     other_addr as *const crate::buffer::BufferHeader,
                 ));
             }
-            let other_key = if other_addr != 0 {
-                other_addr
-            } else if JSValue::from_bits(other.to_bits()).is_string() {
-                crate::value::js_get_string_pointer_unified(other) as usize
-            } else {
-                0
-            };
-            if other_key == 0 || crate::buffer::asymmetric_key_meta(other_key).is_none() {
+            if crate::string::asymmetric_key_meta(other).is_none() {
                 crate::validators::throw_invalid_arg_type(
                     "otherKeyObject",
                     "an instance of KeyObject",

@@ -214,18 +214,9 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
         if let Some((module, method)) = unsafe { bound_native_callable_module_and_method(type_ref) }
         {
             if module == "crypto" && method == "KeyObject" {
-                let lhs = crate::JSValue::from_bits(value.to_bits());
-                let matched = if lhs.is_string() {
-                    // is_string admits only heap STRING_TAG, never inline text.
-                    // The existing registry owns this brand; do not dereference
-                    // a string as a BufferHeader or relax object_ref_addr.
-                    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-                    crate::buffer::asymmetric_key_meta(addr).is_some()
-                } else {
+                let matched = crate::string::asymmetric_key_meta(value).is_some() || {
                     let addr = value_addr(value);
-                    addr != 0
-                        && (crate::buffer::is_secret_key(addr)
-                            || crate::buffer::asymmetric_key_meta(addr).is_some())
+                    addr != 0 && crate::buffer::is_secret_key(addr)
                 };
                 return f64::from_bits(if matched {
                     crate::value::TAG_TRUE
