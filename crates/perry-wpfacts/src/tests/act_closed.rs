@@ -362,3 +362,34 @@ fn missed_method_matches_full_activation() {
     };
     assert_eq!(facts(&late), facts(&full));
 }
+
+/// The factory's field keeps its literal in every run, even when a
+/// conditional spread prevents lowering to a fixed-shape constructor.
+#[test]
+fn birth_field_keeps_generation_strings() {
+    const SRC: &str = r#"
+function options(input: any) {
+  return { layout: "grouped", ...(input.f ? { extra: 1 } : {}) };
+}
+function render(opts: any) {
+  const layout = opts.layout;
+  if (layout === "ordered") return opts.orderedOnly;
+  return opts.extra;
+}
+function run(input: any) { console.log(render(options(input))); }
+run({f:true});
+"#;
+    let pf = precise(SRC);
+    let at = |pf: &ProgramFacts, key: &str| {
+        pf.sites
+            .iter()
+            .find(|s| s.key == key)
+            .unwrap()
+            .verdict
+            .clone()
+    };
+    assert_eq!(at(&pf, "orderedOnly"), Verdict::Dead);
+    assert_ne!(at(&pf, "extra"), Verdict::Dead);
+    let live = precise(&SRC.replace("\"grouped\"", "\"ordered\""));
+    assert_ne!(at(&live, "orderedOnly"), Verdict::Dead);
+}

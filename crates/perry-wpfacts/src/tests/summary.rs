@@ -301,7 +301,8 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
         let mut b = BodyInput::new(&[param, constant, ret], &[environment]);
         b.params = vec![Operand::Slot(0)];
         b.ret = Operand::Slot(2);
-        b.seeds.push((1, vec![direct], 0, false));
+        b.seeds
+            .push((1, vec![direct], 0, false, crate::model::STRS_NONE));
         b.edges = vec![
             (Operand::Slot(0), Operand::Slot(2)),
             (Operand::Slot(1), Operand::Slot(2)),
@@ -351,7 +352,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
     let before = snapshot(&m);
     let s = encode_body(input(), &Default::default());
     assert!(
-        !s.seeds.iter().any(|(_, ts, _, _)| ts.contains(&foreign)),
+        !s.seeds.iter().any(|(_, ts, ..)| ts.contains(&foreign)),
         "incoming caller points-to values became direct body seeds"
     );
     assert_eq!(before, snapshot(&m), "encoding changed the live model");
@@ -380,7 +381,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
             n
         }
     };
-    for (i, ts, prim, _) in &s.seeds {
+    for (i, ts, prim, ..) in &s.seeds {
         m.add(nodes[*i as usize], ts, *prim);
     }
     for &(a, b) in &s.edges {
