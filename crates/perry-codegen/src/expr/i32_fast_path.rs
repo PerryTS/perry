@@ -1065,6 +1065,28 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
     Ok(lower_expr_native_i32(ctx, e)?.value)
 }
 
+/// An operand of the native form of `op` in [`lower_expr_native_i32`]: a
+/// chain operand, or a value proven to be a Number (never a string, an
+/// object or a BigInt), on which ToNumeric is the identity.
+fn bitwise_operand_is_number(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> bool {
+    region_chain_operand_bits(ctx, op, e).is_some()
+        || super::dispatch::math_operand_is_proven_number(ctx, e)
+}
+
+/// The i32 of an operand [`bitwise_operand_is_number`] admits: a chain
+/// operand through the chain, any other Number through the bitwise operand
+/// path (ToInt32: NaN, fractions and magnitudes past 2^32 wrap exactly).
+fn native_bitwise_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Result<String> {
+    if region_chain_operand_bits(ctx, op, e).is_some() {
+        return lower_chain_operand_i32(ctx, op, e);
+    }
+    if let Some(v) = super::lower_bitwise_operand_i32(ctx, e)? {
+        return Ok(v);
+    }
+    let d = lower_expr(ctx, e)?;
+    Ok(ctx.toint32_wrap(&d))
+}
+
 /// R-I32-NEG-CLZ: `Math.clz32(o)` as an i32, `llvm.ctlz.i32` with a defined
 /// zero input (32 for 0). ToUint32 and ToInt32 share the low 32 bits, so an
 /// operand a ToInt32 operator admits (a chain node, a Number local, a byte
@@ -1819,13 +1841,8 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         // which is what the spec asks for.
         //
         // Scoped to `Add`/`Sub`/`Mul`, the only operators whose exact integer
-        // result can leave the double's exact range. The bitwise arm below is
-        // ToInt32-wrapped by definition and needs no proof — and must NOT get
-        // one: its operands here are untyped-but-ToInt32-consumed values
-        // (bcryptjs's `S[l >>> 24]` reaches exactly this arm), and routing
-        // those through `lower_expr` swaps a native `lshr` for a
-        // `js_dynamic_ushr` call. Measured on
-        // `benchmarks/suite/bench_typed_array_untyped_access.ts`.
+        // result can leave the double's exact range. The bitwise arms below
+        // are ToInt32-wrapped by definition and need no range proof.
         Expr::Binary { op, .. }
             if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
                 && region_i32_chain_magnitude_bits(ctx, e).is_none() =>
@@ -1833,11 +1850,27 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
             let d = lower_expr(ctx, e)?;
             ctx.block().toint32(&d)
         }
+        // A bitwise operator applies ToNumeric to each operand (`valueOf`,
+        // strings, the BigInt mix TypeError) before ToInt32/ToUint32. Its
+        // native `and/or/xor/shl/ashr/lshr i32` is that operator only over
+        // operands proven to be Numbers ([`bitwise_operand_is_number`]). Any
+        // other operand (an untyped parameter holding `"12"` or an object
+        // with `valueOf`) takes the operator's own lowering, whose result is
+        // an int32 Number (a uint32 for `>>>`); ToInt32 of it is its i32.
+        Expr::Binary {
+            op, left, right, ..
+        } if is_i32_chain_op(*op)
+            && !(bitwise_operand_is_number(ctx, *op, left)
+                && bitwise_operand_is_number(ctx, *op, right)) =>
+        {
+            let d = lower_expr(ctx, e)?;
+            ctx.toint32_wrap(&d)
+        }
         Expr::Binary {
             op, left, right, ..
         } if is_i32_chain_op(*op) => {
-            let l = lower_expr_native_i32(ctx, left)?.value;
-            let mut r = lower_expr_native_i32(ctx, right)?.value;
+            let l = native_bitwise_operand_i32(ctx, *op, left)?;
+            let mut r = native_bitwise_operand_i32(ctx, *op, right)?;
             crate::verify_facts::zero_sign::absorb_i32(ctx, e, &l, &r);
             let blk = ctx.block();
             if matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::UShr) {
