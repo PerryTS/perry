@@ -580,6 +580,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
             | RealmEffect::Escapes(s)
             | RealmEffect::AsyncResource(s)
             | RealmEffect::StoresBytes(s)
+            | RealmEffect::Detaches(s)
             | RealmEffect::Identity(s) => slot(s, q),
             RealmEffect::Calls {
                 callee, this, args, ..

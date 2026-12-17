@@ -40,6 +40,141 @@ pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
     }
 }
 
+/// Rule R-GETTER-VALUE: the key a getter of the realm serves, from its realm
+/// identity (`<holder>.<key>.<get>`). A getter whose declaration does not
+/// name `this` ran it before (`declared_proto_getter`: its result is the
+/// same for every receiver); a declaration that names `this`
+/// (`returns(islot(this, ViewedArrayBuffer))`) states the result, not the
+/// read's marks, so it runs as the load does (`native_getter_call`).
+/// `None`: no getter.
+pub(crate) fn value_getter_key(identity: &'static str) -> Option<&'static str> {
+    let (_, key) = identity.strip_suffix(".<get>")?.rsplit_once('.')?;
+    Some(key)
+}
+
+/// Rule R-GETTER-VALUE: the getter of the realm's own accessor `key` (realm
+/// identity `identity`), obtained as a value (a property descriptor's `get`,
+/// `__lookupGetter__`) and called with receiver `r` (`None`: `this` is
+/// `undefined`) through `call`, `apply`, `Reflect.apply` or a bound copy. Its
+/// steps are the ones a [[Get]] of `key` runs when it reaches the accessor:
+/// they read internal slots of `this` (ECMA-262 23.2.3 the TypedArray
+/// `buffer`, `length`, `byteLength`, `byteOffset`; 25.1.6.2 `ArrayBuffer`
+/// byteLength; 24.1.3.10 `Map` size; 22.2.6 the RegExp getters; the host's
+/// platform-object getters), so `%TypedArray%.prototype.buffer`'s getter
+/// hands out the view's [[ViewedArrayBuffer]], which a `transfer` detaches.
+/// A receiver of another brand throws a TypeError, unless the getter answers
+/// from `this` alone (`RegExp.prototype.flags`, `@@toStringTag`, @@species).
+/// So:
+/// - a receiver whose read of `key` reaches this very getter (the realm
+///   holder of its kind declares it: `realm_getter`) gets the realm's read of
+///   `key` on it (`tok_load`) and the [[Get]] of `key` from it (`Cons::Load`,
+///   the read `r.key` does), with that read's effects (a view's `buffer`
+///   exposes the buffer, B1, and yields the [[ViewedArrayBuffer]] its
+///   construction stored). The union is a superset where the receiver
+///   shadows `key` (an own `buffer` needs a definition: E5, HARD);
+/// - any other receiver, or none, runs the getter's declaration when it
+///   names `this` (`declared_receiver_method`: a receiver without the slots
+///   it reads gets nothing, the realm throws), else the steps of a realm
+///   accessor on it (`realm_accessor_call`): `this` read under any key, its
+///   prototype, itself, an unknown result.
+pub(crate) fn native_getter_call(
+    m: &mut Model,
+    identity: &'static str,
+    key: &'static str,
+    r: Option<Tok>,
+    call: CallId,
+) {
+    if let Some(r) = r
+        && getter_reaches(m, r, identity, key)
+    {
+        let a = m.atom(&key.replace("@@", WK_PREFIX));
+        let ret = m.calls[call as usize].ret;
+        tok_load(m, r, Key::Named(a), ret);
+        let this = m.node_l("getter-value-this");
+        m.add_tok(this, r);
+        m.cons(
+            this,
+            Cons::Load {
+                key: Key::Named(a),
+                dst: ret,
+                region: m.thrown,
+            },
+        );
+        return;
+    }
+    // A getter whose declaration names `this` runs it on the receiver: a
+    // receiver without its slots throws there (the realm's TypeError).
+    if let Some(e) = super::effects::declared_receiver_method(identity) {
+        match r {
+            Some(r) => super::effects::run_native(m, e, r, call),
+            None => super::effects::run_function(m, e, call),
+        }
+        return;
+    }
+    realm_accessor_call(m, r, call);
+}
+
+/// Rule R-GETTER-VALUE for a read that finds the realm's accessor `a` from
+/// builtin holder `holder` (its own or inherited realm declaration) with
+/// Receiver `r` (`Reflect.get(holder, a, r)`, `super.a`): the getter runs on
+/// `r`. A receiver whose own read of `a` reaches the same getter gets that
+/// read (`tok_load` and the [[Get]] from it, as `native_getter_call`); any
+/// other receiver an unknown result (a receiver of another brand throws).
+pub(crate) fn realm_getter_on(m: &mut Model, holder: Tok, r: Tok, a: Atom, dst: NodeId) {
+    let name = m.atoms[a as usize].replace(WK_PREFIX, "@@");
+    let Some(identity) = holder_getter(m, holder, &name) else {
+        return;
+    };
+    let Some(key) = value_getter_key(identity) else {
+        return;
+    };
+    if r != TOP && getter_reaches(m, r, identity, key) {
+        tok_load(m, r, Key::Named(a), dst);
+        let this = m.node_l("getter-receiver-this");
+        m.add_tok(this, r);
+        m.cons(
+            this,
+            Cons::Load {
+                key: Key::Named(a),
+                dst,
+                region: m.thrown,
+            },
+        );
+        return;
+    }
+    m.add_prim(dst, prim::ALL);
+    m.add_top(dst, |_| "result of a realm getter on another receiver".into());
+}
+
+/// The getter of accessor `name` the realm declares on builtin holder
+/// `holder` itself: its own shape, else for `X.prototype`
+/// (`TokKind::NativeProto`, which carries no shape) the declaration of
+/// `X.prototype` (`%TypedArray%.prototype`'s `buffer`, the holder
+/// `Reflect.get(proto, k, r)` and `super.k` start at or walk to).
+fn holder_getter(m: &Model, holder: Tok, name: &str) -> Option<&'static str> {
+    if let Some(p) = m.native_property(holder, name) {
+        return p.get;
+    }
+    let TokKind::NativeProto(proto, _) = &m.toks[holder as usize] else {
+        return None;
+    };
+    let h = m.declarations.named(&format!("{proto}.prototype"), m)?;
+    m.declarations.property(h, name, m)?.get
+}
+
+/// Whether a [[Get]] of `key` on builtin object `r` runs the realm getter
+/// `identity`: the realm holder of `r`'s kind declares that getter.
+fn getter_reaches(m: &Model, r: Tok, identity: &str, key: &str) -> bool {
+    let TokKind::Obj(tm, _) = m.toks[r as usize] else {
+        return false;
+    };
+    let TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind else {
+        return false;
+    };
+    super::intrinsic::member_native::realm_getter(m, members::bobj_family(what), Some(what), key)
+        == Some(identity)
+}
+
 /// Receiver `r` of a realm accessor's run at `call` whose `this` node is
 /// `n` (`realm_accessor_run`): `this` is read, its prototype read and
 /// replaced, and @@species returns it.
