@@ -237,6 +237,7 @@ fn fork_coerces_its_module_path_below_every_other_operand() {
 
 /// Every raw `i64` operand of a `child_process` entry is the result of
 /// `js_ffi_arg_ptr` (or, for `fork`'s module path, of its string coercion):
+/// only the command/file string is raw (spawnBackground has none):
 /// never a bare `and i64 …, POINTER_MASK` of the value. A short command such as
 /// `"echo"` lowers to its inline (SSO) value, whose low bits are its bytes, not
 /// an address; `execFileSync("echo")` masked it and the runtime read the bytes
@@ -339,22 +340,109 @@ fn every_child_process_raw_operand_comes_from_the_ffi_strip() {
                 text.trim()
             );
         }
-        assert!(raw > 0, "{callee}: no raw operand was checked: {line}");
+        let expect_raw = callee != "js_child_process_spawn_background";
+        assert_eq!(raw > 0, expect_raw, "{callee}: raw operands: {raw}: {line}");
     }
 }
 
-/// `spawnBackground(cmd, args, logFile)` hands the runtime the command and the
-/// log path as values and `args` as the array pointer, in the runtime's order
-/// `(cmd: f64, args: i64, logFile: f64, envJson: f64)`. It passed the stripped
-/// command where the args array belongs and re-tagged a masked log path as a
-/// heap string, which a short path (`"l.log"`) turned into a wild pointer.
+/// The `args` and `options` operands reach every `child_process` entry as
+/// values (`double`), never as a strip: the runtime boxes and roots the option
+/// bag across its getters, and a stripped inline string (`execSync("echo a",
+/// "utf8")`) is a `js_ffi_arg_ptr` scratch header, which a precise root would
+/// name as a GC pointer.
+#[test]
+fn child_process_args_and_options_reach_the_runtime_as_values() {
+    let s = |t: &str| Box::new(Expr::String(t.to_string()));
+    // (callee, expr, operand indexes that must be values)
+    let cases: Vec<(&str, Expr, &[usize])> = vec![
+        (
+            "js_child_process_exec_sync",
+            Expr::ChildProcessExecSync {
+                command: s("echo a"),
+                options: Some(s("utf8")),
+            },
+            &[1],
+        ),
+        (
+            "js_child_process_spawn_sync",
+            Expr::ChildProcessSpawnSync {
+                command: s("echo"),
+                args: Some(s("ab")),
+                options: Some(s("utf8")),
+            },
+            &[1, 2],
+        ),
+        (
+            "js_child_process_spawn_streams",
+            Expr::ChildProcessSpawn {
+                command: s("echo"),
+                args: Some(s("ab")),
+                options: Some(s("utf8")),
+            },
+            &[1, 2],
+        ),
+        (
+            "js_child_process_fork",
+            Expr::ChildProcessFork {
+                module: s("w.js"),
+                args: Some(s("ab")),
+                options: Some(s("utf8")),
+            },
+            &[1, 2],
+        ),
+        (
+            "js_child_process_spawn_background",
+            Expr::ChildProcessSpawnBackground {
+                command: s("echo"),
+                args: Some(s("ab")),
+                log_file: s("l.log"),
+                env_json: None,
+            },
+            &[0, 1, 2],
+        ),
+    ];
+    for (callee, expr, values) in cases {
+        let ir = compile_body(callee, vec![Stmt::Expr(expr)]);
+        let idx = require_call_line(&ir, callee);
+        let line = ir.lines().nth(idx).expect("line index came from this IR");
+        let operands: Vec<&str> = line
+            .rsplit_once('(')
+            .expect("argument list")
+            .1
+            .trim_end_matches(')')
+            .split(", ")
+            .collect();
+        for &n in values {
+            let ty = operands[n].trim().split(' ').next().expect("type");
+            assert_eq!(ty, "double", "{callee} operand {n} must be a value: {line}");
+            let reg = call_operand(&ir, callee, n);
+            if let Some(def) = definition_line(&ir, &reg) {
+                let text = ir.lines().nth(def).expect("definition line");
+                assert!(
+                    !text.contains("@js_ffi_arg_ptr("),
+                    "{callee} operand {n} is a strip: `{}`\n{ir}",
+                    text.trim()
+                );
+            }
+        }
+    }
+}
+
+/// `spawnBackground(cmd, args, logFile)` hands the runtime every operand as a
+/// value, in the runtime's order `(cmd: f64, args: f64, logFile: f64,
+/// envJson: f64)`. It passed the stripped command where the args array belongs
+/// and re-tagged a masked log path as a heap string, which a short path
+/// (`"l.log"`) turned into a wild pointer.
 #[test]
 fn spawn_background_passes_values_in_the_runtime_order() {
     let ir = compile_body(
         "spawn_background_order",
         vec![Stmt::Expr(Expr::ChildProcessSpawnBackground {
             command: Box::new(Expr::String("echo".to_string())),
-            args: Some(Box::new(Expr::Array(vec![Expr::String("hi".to_string())], None))),
+            args: Some(Box::new(Expr::Array(
+                vec![Expr::String("hi".to_string())],
+                None,
+            ))),
             log_file: Box::new(Expr::String("l.log".to_string())),
             env_json: None,
         })],
@@ -366,15 +454,11 @@ fn spawn_background_passes_values_in_the_runtime_order() {
         .split(", ")
         .map(|o| o.trim().split(' ').next().expect("type"))
         .collect();
-    assert_eq!(types, ["double", "i64", "double", "double"], "{line}");
-    let args_reg = call_operand(&ir, "js_child_process_spawn_background", 1);
-    let def = require_definition_line(&ir, &args_reg);
-    assert!(
-        ir.lines()
-            .nth(def)
-            .expect("definition")
-            .contains("@js_ffi_arg_ptr("),
-        "the args operand must be the array's strip, not the command's: {line}\n{ir}"
+    assert_eq!(types, ["double", "double", "double", "double"], "{line}");
+    assert_ne!(
+        call_operand(&ir, "js_child_process_spawn_background", 0),
+        call_operand(&ir, "js_child_process_spawn_background", 1),
+        "the args operand must be the array, not the command: {line}\n{ir}"
     );
 }
 

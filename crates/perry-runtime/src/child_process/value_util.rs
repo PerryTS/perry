@@ -167,20 +167,6 @@ pub(crate) unsafe fn cp_read_string_header(ptr: i64) -> String {
     String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned()
 }
 
-pub(crate) unsafe fn cp_read_arg_strings(args_ptr: i64) -> Vec<String> {
-    // `args_ptr` is the unboxed lower-48-bit pointer. Codegen strips the NaN-box
-    // tag, so `null`/`undefined`/a non-array object arrive here as a small or
-    // non-array pointer (e.g. masked `null` == 2). #3079: only dereference it as
-    // an array when it is a real heap array — otherwise treat it as an empty
-    // args list (Node accepts `null`/`undefined`/`{}` as no args). Without this
-    // guard `spawnSync("echo", null)` dereferences a bogus pointer and crashes.
-    let raw = args_ptr as usize;
-    if raw < 0x10000 {
-        return Vec::new();
-    }
-    cp_args_from_value(cp_box_ptr(raw as *const u8))
-}
-
 /// Collect a NaN-boxed args value (array of strings) into owned Rust strings.
 pub(crate) fn cp_args_from_value(value: f64) -> Vec<String> {
     // An element can be an accessor, and its getter can collect and move the
@@ -201,31 +187,36 @@ pub(crate) fn cp_args_from_value(value: f64) -> Vec<String> {
     out
 }
 
-/// True when a codegen-supplied raw argument slot holds a dereferenceable heap
-/// pointer, rather than an absent argument or a small registry handle id.
+/// The option bag `value` names, or `undefined` when it names none: an
+/// option is read only off a heap object (a plain object, an array, a
+/// function), never off a primitive. Node's `execSync`/`exec` spread a string
+/// option operand into an object of index keys, which names no option.
 ///
-/// #7259: the previous `> 0x10000` / `<= 0x10000` floors sat an order of
-/// magnitude below `HANDLE_BAND_MAX`, so a fetch (0x40000..0xE0000), zlib
-/// (0xE0000..0xF0000) or proxy (0xF0000..0x100000) id in the slot was boxed as
-/// a pointer and then dereferenced by `cp_array_ptr` / `cp_object_ptr`. The
-/// explicit `raw > 0` keeps the old signed comparison's rejection of negative
-/// slots, which `as usize` alone would turn into a huge "above the band" value.
-#[inline]
-fn cp_raw_slot_is_heap_ptr(raw: i64) -> bool {
-    raw > 0 && crate::value::addr_class::is_above_handle_band(raw as usize)
+/// The operand arrives as the JS value codegen re-read from its rooted slot,
+/// never as a stripped pointer: an inline string has no heap address, and
+/// boxing a stripped one again as a pointer would name non-GC memory.
+pub(crate) fn cp_options_value(value: f64) -> f64 {
+    let js = JSValue::from_bits(value.to_bits());
+    if js.is_pointer()
+        && crate::value::addr_class::is_above_handle_band(
+            (value.to_bits() & crate::value::POINTER_MASK) as usize,
+        )
+    {
+        value
+    } else {
+        cp_undefined()
+    }
 }
 
-/// Normalize `spawn*`/`fork`'s optional `(args, options)` slots after codegen
-/// has unboxed them: when the third argument is absent, a plain object in the
-/// second slot is the options object, not an argv list.
-pub(crate) fn cp_options_from_raw_args(args_ptr: i64, opts_ptr: i64) -> f64 {
-    if cp_raw_slot_is_heap_ptr(opts_ptr) {
-        return cp_box_ptr(opts_ptr as *const u8);
+/// Normalize `spawn*`/`fork`'s optional `(args, options)` operands: when the
+/// third argument is absent, a plain object in the second slot is the options
+/// object, not an argv list.
+pub(crate) fn cp_options_from_args(args: f64, opts: f64) -> f64 {
+    let opts = cp_options_value(opts);
+    if !JSValue::from_bits(opts.to_bits()).is_undefined() {
+        return opts;
     }
-    if !cp_raw_slot_is_heap_ptr(args_ptr) {
-        return cp_undefined();
-    }
-    let args = cp_box_ptr(args_ptr as *const u8);
+    let args = cp_options_value(args);
     if cp_array_ptr(args).is_none() && cp_object_ptr(args).is_some() {
         args
     } else {
