@@ -430,6 +430,7 @@ fn a_proven_owner_binding_selects_the_inline_element_arm_without_owner_tests() {
                 kind,
                 min_len: 0,
                 exact_len: None,
+                fixed_len: None,
                 allocations: vec!["birth:a".into()],
             },
         );

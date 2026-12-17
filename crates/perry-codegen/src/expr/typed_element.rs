@@ -331,6 +331,88 @@ fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(
     }
 }
 
+/// R-TA-INBOUNDS: the site's key lies inside a length every receiver value
+/// keeps for its whole life, so the access needs no bounds test and no exit.
+/// The receiver is a binding whose every value is a proven owner
+/// (`Proof::Owner`) of fixed length `L` (`FactsIndexedOwner::fixed_len`,
+/// rule TA-LEN: never detached, never resized), and the key at every copy
+/// is an integer in `[lo, hi]` (`index_key::key_interval`) with `lo >= 0`
+/// and `hi < L`. A nullish receiver never qualifies (its length 0 must
+/// still be tested). Check mode keeps the test as a witness that aborts.
+fn fixed_in_bounds(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32, proven: Proof) -> bool {
+    let mode = inbounds_mode();
+    if proven != Proof::Owner || mode == LaneMode::Off {
+        return false;
+    }
+    let Expr::LocalGet(id) = object else {
+        return false;
+    };
+    let Some(len) = ctx.wpfacts.indexed_owners.get(id).and_then(|o| o.fixed_len) else {
+        return false;
+    };
+    let Some((lo, hi)) = super::index_key::key_interval(ctx, element_offset) else {
+        return false;
+    };
+    lo >= 0 && (hi < i64::from(len) || mode == LaneMode::Sabotage)
+}
+
+/// OFF by default (gc review 12-17): TA-LEN does not yet see every detach
+/// (a `buffer` getter reached through `.call`, a view handed to a byte
+/// stream's `enqueue` / BYOB `read` / `respondWithNewView`).
+/// `PERRY_TA_INBOUNDS=1` turns it on (A/B). Negative control
+/// `PERRY_TA_INBOUNDS=sabotage`: any non-negative key counts as in bounds,
+/// so the out-of-bounds fixture must go red.
+fn inbounds_mode() -> LaneMode {
+    static MODE: std::sync::OnceLock<LaneMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("PERRY_TA_INBOUNDS").as_deref() {
+        Ok("1") | Ok("on") => LaneMode::On,
+        Ok("sabotage") => LaneMode::Sabotage,
+        _ => LaneMode::Off,
+    })
+}
+
+/// R-TA-INBOUNDS: the key of an in-bounds site as an i64 index. Check mode
+/// first tests it against the live length `len` and aborts on a miss.
+fn emit_inbounds_index(ctx: &mut FnCtx<'_>, key: &str, len: Option<&str>) -> String {
+    if crate::verify_facts::enabled() {
+        if let Some(len) = len {
+            witness_inbounds(ctx, key, len);
+        }
+    }
+    let blk = ctx.block();
+    let index = blk.fptosi(DOUBLE, key, I32);
+    blk.zext(I32, &index, I64)
+}
+
+fn witness_inbounds(ctx: &mut FnCtx<'_>, key: &str, len: &str) {
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::ExactExtent,
+        || serde_json::json!({ "in_bounds": true }),
+    );
+    let (_, ok) = emit_index_below(ctx, len, key, false);
+    crate::verify_facts::tick(ctx);
+    let miss = ctx.new_block("tael.inbounds.verify_miss");
+    let next = ctx.new_block("tael.inbounds.admitted");
+    let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
+    ctx.block().cond_br(&ok, &next_l, &miss_l);
+    ctx.current_block = miss;
+    let site = crate::verify_facts::site_arg(
+        ctx,
+        "an element key outside the fixed length",
+        crate::verify_facts::Fact::ExactExtent,
+        &[],
+    );
+    let _ = crate::verify_facts::check(
+        ctx,
+        I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, key)],
+        &site,
+    );
+    ctx.block().unreachable();
+    ctx.current_block = next;
+}
+
 /// The integer element kinds: every element is an exact int32 or uint32.
 fn is_int_kind(kind: u8) -> bool {
     matches!(kind, 0..=5 | KIND_UINT8_CLAMPED)
@@ -403,6 +485,7 @@ pub(crate) fn try_lower_read_want(
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
     let held = held_for(ctx, object, kind, proven);
+    let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let value = emit_read(
             ctx,
@@ -414,6 +497,7 @@ pub(crate) fn try_lower_read_want(
             proven,
             hoisted.as_ref(),
             in_range,
+            in_bounds,
             held.clone(),
         );
         ctx.record_lowered_value(
@@ -452,6 +536,7 @@ pub(crate) fn try_lower_store(
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let held = held_for(ctx, object, kind, proven);
+    let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
     let lane = value_discarded
         && (integer_index || key_is_number(ctx, index))
         && store_lane_admitted(ctx, value, kind, proven);
@@ -482,6 +567,7 @@ pub(crate) fn try_lower_store(
                 number,
                 kind,
                 integer_index,
+                in_bounds,
                 strict,
                 proven,
                 held.clone(),
@@ -677,6 +763,16 @@ fn sabotaged_brand(brand: u8) -> u8 {
     }
 }
 
+/// The receiver's live length (`BYTES_LEN`).
+fn emit_live_len(ctx: &mut FnCtx<'_>, biased: &str) -> String {
+    let len_ptr = super::receiver_range::emit_field_ptr(
+        ctx.block(),
+        biased,
+        crate::runtime_abi::BYTES_LEN as i64,
+    );
+    ctx.block().load(I32, &len_ptr)
+}
+
 /// Step 3: the key as an exact integer below the live length. Returns the
 /// index as i64 and the condition (to be combined by the caller).
 fn emit_index(
@@ -773,6 +869,7 @@ fn emit_read(
     proven: Proof,
     hoisted: Option<&HoistedOwner>,
     in_range: bool,
+    in_bounds: bool,
     held: Option<(String, String)>,
 ) -> NumberRead {
     let slow = ctx.new_cold_block("tael.get.slow");
@@ -788,6 +885,7 @@ fn emit_read(
             hoisted,
             in_range,
             drop_bounds: false,
+            in_bounds,
             held,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
@@ -856,6 +954,9 @@ struct Admit<'h> {
     in_range: bool,
     /// Negative control only (`sabotaged`): no bounds test.
     drop_bounds: bool,
+    /// R-TA-INBOUNDS (`fixed_in_bounds`): the key lies inside the
+    /// receiver's fixed length; no bounds test, no exit.
+    in_bounds: bool,
     /// R-TA-HOLD: the binding's held length/base slots.
     held: Option<(String, String)>,
 }
@@ -876,6 +977,12 @@ fn emit_admitted_address(
     let load_l = ctx.block_label(load);
     let kind = admit.kind;
     let (index, biased) = match admit.hoisted {
+        Some(h) if admit.in_bounds => {
+            let len = h.len.clone();
+            let index = emit_inbounds_index(ctx, key, Some(&len));
+            ctx.block().br(&load_l);
+            (index, None)
+        }
         Some(_) if admit.in_range || admit.drop_bounds => {
             // R-NOPOLL-RANGE: the key is the copy's counter, an exact integer
             // in `[0, len)` at every read of the copy (entry test).
@@ -890,6 +997,13 @@ fn emit_admitted_address(
             ctx.block().cond_br(&ok, &load_l, miss);
             (index, None)
         }
+        None if admit.held.is_some() && admit.in_bounds => {
+            let (len_slot, _) = admit.held.as_ref().expect("held");
+            let len = crate::verify_facts::enabled().then(|| ctx.block().load(I32, len_slot));
+            let index = emit_inbounds_index(ctx, key, len.as_deref());
+            ctx.block().br(&load_l);
+            (index, None)
+        }
         None if admit.held.is_some() => {
             let (len_slot, _) = admit.held.as_ref().expect("held");
             let len = ctx.block().load(I32, len_slot);
@@ -899,7 +1013,12 @@ fn emit_admitted_address(
         }
         None => {
             let biased = emit_owner_proof(ctx, boxed, kind, miss, admit.proven);
-            if admit.drop_bounds {
+            if admit.in_bounds {
+                let len = crate::verify_facts::enabled().then(|| emit_live_len(ctx, &biased));
+                let index = emit_inbounds_index(ctx, key, len.as_deref());
+                ctx.block().br(&load_l);
+                (index, Some(biased))
+            } else if admit.drop_bounds {
                 let blk = ctx.block();
                 let index = blk.fptosi(DOUBLE, key, I32);
                 let wide = blk.zext(I32, &index, I64);
@@ -959,6 +1078,7 @@ fn emit_store(
     proven_number: bool,
     kind: u8,
     integer_index: bool,
+    in_bounds: bool,
     strict: bool,
     proven: Proof,
     held: Option<(String, String)>,
@@ -971,6 +1091,18 @@ fn emit_store(
         let store = ctx.new_block("tael.set.store");
         let store_l = ctx.block_label(store);
         let (biased, (index, ok)) = match &held {
+            // R-TA-INBOUNDS (`fixed_in_bounds`).
+            Some((len_slot, _)) if in_bounds => {
+                let len = crate::verify_facts::enabled().then(|| ctx.block().load(I32, len_slot));
+                let index = emit_inbounds_index(ctx, key, len.as_deref());
+                (None, (index, "true".to_string()))
+            }
+            None if in_bounds => {
+                let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
+                let len = crate::verify_facts::enabled().then(|| emit_live_len(ctx, &biased));
+                let index = emit_inbounds_index(ctx, key, len.as_deref());
+                (Some(biased), (index, "true".to_string()))
+            }
             Some((len_slot, _)) => {
                 let len = ctx.block().load(I32, len_slot);
                 (None, emit_index_below(ctx, &len, key, integer_index))
@@ -1513,6 +1645,7 @@ pub(crate) fn try_lower_read_i32(
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
     let held = held_for(ctx, object, kind, proven);
+    let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let (boxed, key) = (&values[0], &values[1]);
         let slow = ctx.new_cold_block("tael.i32.slow");
@@ -1526,6 +1659,7 @@ pub(crate) fn try_lower_read_i32(
             hoisted: hoisted.as_ref(),
             in_range,
             drop_bounds: sabotaged("r1"),
+            in_bounds,
             held: held.clone(),
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
@@ -1703,6 +1837,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                     hoisted: hoisted.as_ref(),
                     in_range,
                     drop_bounds: sabotaged("r2"),
+                    in_bounds: false,
                     held,
                 };
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);

@@ -335,6 +335,7 @@ fn static_allocation_range_and_numeric_proofs_remove_all_admission_checks() {
             kind: 7,
             min_len: 4,
             exact_len: Some(4),
+            fixed_len: None,
             allocations: vec!["birth:a".into()],
         },
     );
@@ -759,6 +760,7 @@ fn u8_owner(id: u32, len: u32) -> crate::codegen::ElisionFacts {
             kind: 1,
             min_len: len,
             exact_len: Some(len),
+            fixed_len: None,
             allocations: vec![format!("birth:{id}")],
         },
     );

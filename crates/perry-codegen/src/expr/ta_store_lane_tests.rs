@@ -62,6 +62,7 @@ fn lane_ir_key(kind: u8, value: Box<Expr>, key: Expr) -> String {
             kind,
             min_len: 0,
             exact_len: None,
+            fixed_len: None,
             allocations: vec!["birth:a".into()],
         },
     );

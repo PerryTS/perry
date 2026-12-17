@@ -131,6 +131,9 @@ pub struct FactsIndexedOwner {
     pub kind: u8,
     pub min_len: u32,
     pub exact_len: Option<u32>,
+    /// R-TA-INBOUNDS (wpfacts `IndexedOwner::fixed_len`, rule TA-LEN): every
+    /// value of the binding keeps at least this length for its whole life.
+    pub fixed_len: Option<u32>,
     pub allocations: Vec<String>,
 }
 
