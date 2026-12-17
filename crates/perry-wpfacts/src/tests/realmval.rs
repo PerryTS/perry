@@ -127,9 +127,19 @@ fn realmval_every_host_member_has_a_value() {
             // The same member through the module's export cell: `M.key`, and
             // a named import.
             if key != "default" {
-                prelude += &format!("import {{ {key} as m{i}_{j} }} from {md:?};\n");
                 reads.push(format!("(M{i}.{key} as any)"));
-                reads.push(format!("(m{i}_{j} as any)"));
+                // A member the host platform's namespace omits (#3902: the
+                // Linux-only `node:constants` `O_DIRECT` off Linux) is no
+                // named export there, and importing it fails to lower, as
+                // Node's ESM instantiation does.
+                let named = format!("import {{ {key} as m }} from {md:?};\nconsole.log(m);\n");
+                let module = perry_parser::parse_typescript(&named, "t.ts").expect("parses");
+                let lowers = perry_hir::lower_module(&module, "t", "t.ts").is_ok();
+                assert!(lowers || *md == "node:constants", "{md} exports no {key}");
+                if lowers {
+                    prelude += &format!("import {{ {key} as m{i}_{j} }} from {md:?};\n");
+                    reads.push(format!("(m{i}_{j} as any)"));
+                }
             }
         }
         reads.push(format!("(M{i} as any)[k]"));
