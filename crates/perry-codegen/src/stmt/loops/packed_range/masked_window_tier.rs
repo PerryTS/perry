@@ -107,15 +107,17 @@ pub(super) fn lower_masked_window_ta_tier(
         );
     }
     let copy = clone_body::begin_copy(ctx);
-    lower_for_after_init_with_i32_bound(
-        ctx,
-        init,
-        condition,
-        update,
-        body,
-        loop_label,
-        Some((matched.counter_id, bound_i32.to_string())),
-    )?;
+    clone_body::lower_checked_copy(ctx, |ctx| {
+        lower_for_after_init_with_i32_bound(
+            ctx,
+            init,
+            condition,
+            update,
+            body,
+            loop_label,
+            Some((matched.counter_id, bound_i32.to_string())),
+        )
+    })?;
     clone_body::enter_only_if_leaf(ctx, copy, "range_ta", matched.counter_id, slow_label);
     ctx.receiver_descriptors.dematerialize_scope(scope_id);
     if !ctx.block().is_terminated() {

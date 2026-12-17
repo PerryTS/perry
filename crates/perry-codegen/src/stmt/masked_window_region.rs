@@ -1063,19 +1063,21 @@ pub(super) fn lower_masked_window_region(
     }
     let privatize = ctx.try_depth == 0;
     let copy = super::loops::begin_straight_copy(ctx, "masked_region.ta_i32.body");
-    lower_region_copy(
-        ctx,
-        region_stmts,
-        base_idx,
-        emit_shadow_clears,
-        &region.refinements,
-        ta_scope_id,
-        privatize,
-        // ta_i32 copy: masked reads are native i32, so bind region-scoped i32
-        // shadow slots and keep the whole bit-mixing chain out of the ToInt32
-        // towers (#6794 follow-up (a)).
-        true,
-    )?;
+    super::loops::lower_checked_copy(ctx, |ctx| {
+        lower_region_copy(
+            ctx,
+            region_stmts,
+            base_idx,
+            emit_shadow_clears,
+            &region.refinements,
+            ta_scope_id,
+            privatize,
+            // ta_i32 copy: masked reads are native i32, so bind region-scoped i32
+            // shadow slots and keep the whole bit-mixing chain out of the ToInt32
+            // towers (#6794 follow-up (a)).
+            true,
+        )
+    })?;
     super::loops::enter_only_if_leaf(ctx, copy, "region_ta", base_idx as u32, &slow_pre_label);
     ctx.receiver_descriptors.dematerialize_scope(ta_scope_id);
     if !ctx.block().is_terminated() {
@@ -1100,18 +1102,20 @@ pub(super) fn lower_masked_window_region(
             });
     }
     let copy = super::loops::begin_straight_copy(ctx, "masked_region.plain_f64.body");
-    lower_region_copy(
-        ctx,
-        region_stmts,
-        base_idx,
-        emit_shadow_clears,
-        &region.refinements,
-        plain_scope_id,
-        privatize,
-        // plain_f64 copy: masked reads are f64, so an i32 shadow slot would be
-        // maintained by no write — keep the ordinary Number lowering here.
-        false,
-    )?;
+    super::loops::lower_checked_copy(ctx, |ctx| {
+        lower_region_copy(
+            ctx,
+            region_stmts,
+            base_idx,
+            emit_shadow_clears,
+            &region.refinements,
+            plain_scope_id,
+            privatize,
+            // plain_f64 copy: masked reads are f64, so an i32 shadow slot would be
+            // maintained by no write — keep the ordinary Number lowering here.
+            false,
+        )
+    })?;
     super::loops::enter_only_if_leaf(ctx, copy, "region", base_idx as u32, &slow_pre_label);
     ctx.receiver_descriptors.dematerialize_scope(plain_scope_id);
     if !ctx.block().is_terminated() {

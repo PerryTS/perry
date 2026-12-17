@@ -35,8 +35,8 @@ use bulk_idioms::{
     match_numeric_bulk_fill_loop, match_numeric_range_add_loop, match_strided_tagged_fill_loop,
 };
 pub(super) use clone_body::{
-    begin_straight_copy, enter_only_if_leaf, statements_are_proven, trace_unproven_region,
-    CloneScope,
+    begin_straight_copy, enter_only_if_leaf, lower_checked_copy, statements_are_proven,
+    trace_unproven_region, CloneScope,
 };
 use counter_bound::dynamic_bound_private_counter_is_safe;
 pub(crate) use counter_bound::emit_js_value_is_number;

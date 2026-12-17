@@ -898,6 +898,7 @@ pub(super) fn compile_method(
         poll_stride_counter_slot: None,
         poll_reenter: None,
         nopoll_clone_depth: 0,
+        leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
@@ -1329,6 +1330,10 @@ pub(super) fn compile_method(
                             stmt::lower_stmts(&mut ctx, method_body).with_context(|| {
                                 format!("lowering body of method '{}::{}'", class.name, method.name)
                             })?;
+                            debug_assert_eq!(
+                                ctx.leaf_checked_copy_depth, 0,
+                                "a checked loop copy was left open"
+                            );
                             // Fall through to the default ret at end.
                             if !ctx.block().is_terminated() {
                                 let undef = crate::nanbox::double_literal(f64::from_bits(
@@ -1825,6 +1830,10 @@ pub(super) fn compile_method(
         })?;
         stmt::fn_base::finish(&mut ctx);
     }
+    debug_assert_eq!(
+        ctx.leaf_checked_copy_depth, 0,
+        "a checked loop copy was left open"
+    );
 
     // #8648: pre-#8630 this symbol ended in `ret undefined`, and every caller
     // maps `undefined` onto its own receiver. Returning `this` instead flipped
