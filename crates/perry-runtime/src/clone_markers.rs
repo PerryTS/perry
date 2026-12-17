@@ -64,9 +64,17 @@ fn set_marker_flag(value: f64, flag: u8) {
 pub fn mark_untransferable(value: f64) {
     set_marker_flag(value, UNTRANSFERABLE);
 }
+
+// Node internal/worker/io.js clears a private transfer-mode bit. V8
+// rejects a Proxy before any trap can observe the private key.
+crate::realm_decl! { "node:worker_threads.markAsUncloneable", effects = { throws(fresh(TypeError.prototype)); returns(prim(undefined)) } }
 pub fn mark_uncloneable(value: f64) {
+    if crate::proxy_hooks::proxy_address(value).is_some() {
+        crate::collection_iter::throw_type_error("Cannot pass private property name to proxy trap");
+    }
     set_marker_flag(value, UNCLONEABLE);
 }
+
 pub fn is_untransferable(value: f64) -> bool {
     marker_flags(value) & UNTRANSFERABLE != 0
 }

@@ -80,3 +80,30 @@ fn worker_thread_primitives_keep_their_kind() {
         }
     }
 }
+
+#[test]
+fn mark_uncloneable_keeps_the_argument_private_and_returns_undefined() {
+    for binding in reads("markAsUncloneable").into_iter().chain([
+        r#"const { markAsUncloneable: __p } = require("node:worker_threads");"#.to_string(),
+    ]) {
+        let pf = facts(&format!(
+            r#"{binding}
+            class Packet {{ payload: number = 7; }}
+            const p = new Packet();
+            const result: any = __p(p);
+            console.log(p.payload);
+            function inspect(v: any) {{ return v.probe; }}
+            inspect(result);"#
+        ));
+        let read = site(&pf, "payload");
+        assert!(
+            !matches!(read.verdict, crate::Verdict::No(_) | crate::Verdict::Throws),
+            "{binding}: {read:?}"
+        );
+        let ret = site(&pf, "probe");
+        assert!(
+            !ret.top && ret.receiver_values.is_empty() && ret.receiver_prims == prim::UNDEF,
+            "{binding}: {ret:?}"
+        );
+    }
+}

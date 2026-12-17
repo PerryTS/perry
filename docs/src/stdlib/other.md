@@ -109,6 +109,11 @@ ee.emit("data", "hello");
 
 ## worker_threads
 
+`markAsUncloneable(obj)` returns `undefined`. Marking an ordinary object makes
+`structuredClone` and `postMessage` throw `DataCloneError` when they encounter
+it, even inside another object. Passing a proxy to `markAsUncloneable` throws
+`TypeError` without invoking its traps.
+
 Omitted or falsy Worker `name` options use `WorkerThread` for both the parent
 Worker object and the worker namespace `threadName`. Explicit non-empty string
 names remain unchanged.
