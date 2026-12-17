@@ -1443,6 +1443,10 @@ pub(crate) struct FnCtx<'a> {
     /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
     /// call blocks are cut afterwards.
     pub nopoll_clone_depth: u32,
+    /// Depth of loop copies being lowered whose emitted blocks
+    /// `clone_body::enter_only_if_leaf` checks afterwards: a copy that keeps
+    /// a collecting call is never entered.
+    pub leaf_checked_copy_depth: u32,
     /// Typed receivers a nopoll fast copy loaded once at its entry
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.

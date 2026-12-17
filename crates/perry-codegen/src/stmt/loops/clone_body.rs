@@ -333,6 +333,7 @@ pub(in crate::stmt) fn clone_numbers(
     offset_reads_inlined: bool,
     masked_reads_validated: bool,
     affine_reads: bool,
+    foreign_reads_tested: bool,
 ) -> BTreeSet<u32> {
     let mut numbers = super::stable_packed_accumulator::collect_numeric_element_lets(
         ctx, body, arrays, counter_id,
@@ -346,6 +347,7 @@ pub(in crate::stmt) fn clone_numbers(
             offset_reads_inlined,
             masked_reads_validated,
             affine_reads,
+            foreign_reads_tested,
             &numbers.clone(),
         ),
     );
@@ -418,6 +420,19 @@ pub(in crate::stmt) fn begin_copy(ctx: &FnCtx<'_>) -> EmittedCopy {
         call_free_tier_loops: ctx.call_free_tier_loops,
         straight: false,
     }
+}
+
+/// Lower the body of a copy that [`enter_only_if_leaf`] checks next. While
+/// `lower` runs, the copy counts in `leaf_checked_copy_depth`; the count is
+/// restored on every exit, an error included.
+pub(in crate::stmt) fn lower_checked_copy<T>(
+    ctx: &mut FnCtx<'_>,
+    lower: impl FnOnce(&mut FnCtx<'_>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    ctx.leaf_checked_copy_depth += 1;
+    let lowered = lower(ctx);
+    ctx.leaf_checked_copy_depth -= 1;
+    lowered
 }
 
 /// [`begin_copy`] for a copy of straight-line statements, which starts in its

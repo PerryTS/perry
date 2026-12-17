@@ -467,6 +467,7 @@ pub(in crate::codegen) fn compile_static_method(
         poll_stride_counter_slot: None,
         poll_reenter: None,
         nopoll_clone_depth: 0,
+        leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
@@ -636,6 +637,10 @@ pub(in crate::codegen) fn compile_static_method(
         stmt::lower_stmts(&mut ctx, &f.body)
             .with_context(|| format!("lowering body of static '{}::{}'", class.name, f.name))?;
     }
+    debug_assert_eq!(
+        ctx.leaf_checked_copy_depth, 0,
+        "a checked loop copy was left open"
+    );
 
     if !ctx.block().is_terminated() {
         let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));

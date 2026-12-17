@@ -594,6 +594,7 @@ pub(super) fn compile_module_init(
         poll_stride_counter_slot: None,
         poll_reenter: None,
         nopoll_clone_depth: 0,
+        leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
@@ -849,6 +850,10 @@ pub(super) fn compile_module_init(
     crate::expr::agent_ptr::begin_activation(&mut ctx);
     stmt::lower_top_level_stmts(&mut ctx, &hir.init)
         .with_context(|| format!("lowering init statements of module '{}'", hir.name))?;
+    debug_assert_eq!(
+        ctx.leaf_checked_copy_depth, 0,
+        "a checked loop copy was left open"
+    );
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     if hir.async_init_function.is_none() {
         init_static_fields_late(&mut ctx, hir)?;

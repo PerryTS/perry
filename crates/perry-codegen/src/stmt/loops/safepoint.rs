@@ -378,8 +378,20 @@ pub(crate) fn clear_loop_body_shadow_slots(ctx: &mut FnCtx<'_>, body: &[Stmt]) {
 /// be re-derived per element — which is why striding it 1-in-64 (#9316)
 /// did not recover the loss and removing it does. Measured on
 /// `bench_numeric_array_numeric`: 45 -> 38 ms against node's 38.
+///
+/// A masked-window copy (the range tier's dense and typed-array copies, the
+/// straight-line region copies) joins only while its emitted blocks are still
+/// to be checked (`leaf_checked_copy_depth`): the check, not the fact, decides,
+/// and it runs on the copy without the poll. The copy's side exits and the
+/// ordinary loop are lowered outside it and keep their polls.
 fn in_call_free_clone(ctx: &FnCtx<'_>) -> bool {
     ctx.nopoll_clone_depth > 0
+        || ctx.leaf_checked_copy_depth > 0
+            && ctx
+                .receiver_descriptors
+                .masked_window_array_facts()
+                .next()
+                .is_some()
         || !ctx.element_shape_loop_facts.is_empty()
         || !ctx.stable_packed_loop_facts.is_empty()
         || ctx.receiver_descriptors.has_packed_f64_loop_facts()
