@@ -14,6 +14,12 @@
 //! the arm with no owner test; the bounds test always runs, and reads the
 //! cell's live length at each access (a detached owner has length 0).
 //!
+//! R-TA-SITE-NULLISH: the receiver may also be `null` or `undefined`
+//! (`Proof::OwnerOrNullish`). The arm then runs step 1 below alone: a heap
+//! pointer is the proven owner, and `null` / `undefined` leave through the
+//! runtime exit, whose `[[Get]]` / `[[Set]]` throws the TypeError. Only the
+//! emitters of this module take such a site (`site_kind` stays owner-only).
+//!
 //! Otherwise a receiver whose declared type is a typed array (a class-field
 //! read `o.f` with `f: Int32Array`) selects it. The declaration only selects
 //! it; the value's own header proves it, in O(1), at every access:
@@ -118,10 +124,40 @@ pub(crate) fn declared_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<u8> {
     type_kind(&ty)
 }
 
+/// How a selected kind is admitted at each access (`emit_owner_proof`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Proof {
+    /// A declaration selects the kind: the receiver test and the owner
+    /// brand test run at each access.
+    Brand,
+    /// The facts prove every receiver value an owner of the kind
+    /// (R-TA-SITE, R-TA-KIND): no owner test.
+    Owner,
+    /// R-TA-SITE-NULLISH: every receiver value is an owner of the kind,
+    /// `null` or `undefined`. The receiver test alone: on a heap pointer it
+    /// is the owner; `null` and `undefined` take the site's runtime exit,
+    /// whose `[[Get]]` / `[[Set]]` throws the TypeError (7.1.18 ToObject).
+    OwnerOrNullish,
+}
+
+/// The `ta_elements` bit of a site whose receiver may also be `null` or
+/// `undefined` (wpfacts `ta_elements::NULLISH`).
+const SITE_NULLISH: u8 = 0x80;
+
 /// R-TA-SITE: the owner kind the facts prove for every receiver value of
 /// element site `element_offset` (wpfacts `ta_elements`; never a BigInt
-/// kind). Offset 0 names no site.
+/// kind), never `null` or `undefined`. Offset 0 names no site.
 pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
+    match site_proof(ctx, element_offset)? {
+        (kind, Proof::Owner) => Some(kind),
+        _ => None,
+    }
+}
+
+/// R-TA-SITE and R-TA-SITE-NULLISH: the site's kind and how its receiver is
+/// admitted. Only the emitters of this module take a nullish site: each one
+/// runs `emit_owner_proof`'s receiver test.
+fn site_proof(ctx: &FnCtx<'_>, element_offset: u32) -> Option<(u8, Proof)> {
     if element_offset == 0
         || ctx.disable_buffer_fast_path
         || ctx.wpfacts_off
@@ -129,26 +165,32 @@ pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
     {
         return None;
     }
-    let kind = *ctx.wpfacts.ta_elements.get(&element_offset)?;
-    (!is_bigint(kind)).then_some(kind)
+    let fact = *ctx.wpfacts.ta_elements.get(&element_offset)?;
+    let kind = fact & !SITE_NULLISH;
+    let proof = if fact & SITE_NULLISH != 0 {
+        Proof::OwnerOrNullish
+    } else {
+        Proof::Owner
+    };
+    (!is_bigint(kind)).then_some((kind, proof))
 }
 
 /// The kind selecting this lowering and whether the facts prove it (no owner
 /// tests). A fact selects first; a declaration keeps its owner tests unless
 /// the fact agrees.
-fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<(u8, bool)> {
+fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<(u8, Proof)> {
     if ctx.disable_buffer_fast_path {
         return None;
     }
     match object {
         Expr::PropertyGet { .. } => {
-            if let Some(kind) = site_kind(ctx, element_offset) {
-                return Some((kind, true));
+            if let Some(site) = site_proof(ctx, element_offset) {
+                return Some(site);
             }
             if let Some(kind) = super::wpfacts_access::ta_field_kind(ctx, object) {
-                return Some((kind, true));
+                return Some((kind, Proof::Owner));
             }
-            declared_kind(ctx, object).map(|kind| (kind, false))
+            declared_kind(ctx, object).map(|kind| (kind, Proof::Brand))
         }
         // A binding read: only where no declaration-selected tier owns the
         // receiver (`ta_element_read` with its loop proofs, tracked views).
@@ -162,8 +204,8 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<
             // live length and storage at each access (R-TA-SITE). It also
             // takes a declared binding's site (R-TA-SITE-DECL): the facts'
             // single path replaces the declaration's checked tier.
-            if let Some(kind) = site_kind(ctx, element_offset) {
-                return Some((kind, true));
+            if let Some(site) = site_proof(ctx, element_offset) {
+                return Some(site);
             }
             if super::ta_element_read::receiver_kind(ctx, object).is_some() {
                 return None;
@@ -176,9 +218,9 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<
             }
             let kind = ctx.wpfacts.indexed_owners.get(id)?.kind;
             // The BigInt kinds have only the runtime exit here: no gain.
-            (!is_bigint(kind)).then_some((kind, true))
+            (!is_bigint(kind)).then_some((kind, Proof::Owner))
         }
-        _ => site_kind(ctx, element_offset).map(|kind| (kind, true)),
+        _ => site_proof(ctx, element_offset),
     }
 }
 
@@ -186,14 +228,14 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<
 /// `selected_kind` leaves that binding to `ta_element_read`, which owns its
 /// reads but has no store arm, so the store fell to the generic polymorphic
 /// `[[Set]]`. The site's fact (R-TA-SITE) selects this lowering for it.
-fn binding_store_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<(u8, bool)> {
+fn binding_store_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<(u8, Proof)> {
     if !matches!(object, Expr::LocalGet(_))
         || ctx.wpfacts_off
         || super::ta_element_read::receiver_kind(ctx, object).is_none()
     {
         return None;
     }
-    site_kind(ctx, element_offset).map(|kind| (kind, true))
+    site_proof(ctx, element_offset)
 }
 
 /// The kind a binding read `id[..]` at `element_offset` lowers with here
@@ -227,7 +269,7 @@ pub(crate) fn emit_hoisted_owner(
     kind: u8,
     miss: &str,
 ) -> HoistedOwner {
-    let biased = emit_owner_proof(ctx, boxed, kind, miss, false);
+    let biased = emit_owner_proof(ctx, boxed, kind, miss, Proof::Brand);
     let blk = ctx.block();
     let len_ptr =
         super::receiver_range::emit_field_ptr(blk, &biased, crate::runtime_abi::BYTES_LEN as i64);
@@ -277,8 +319,10 @@ fn hoisted_for(
 }
 
 /// R-TA-HOLD: the held length/base slots of a PROVEN site's binding.
-fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: bool) -> Option<(String, String)> {
-    if !proven {
+fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(String, String)> {
+    // The held slots belong to an owner binding; a nullish site's binding
+    // may hold `null` or `undefined`.
+    if proven != Proof::Owner {
         return None;
     }
     match object {
@@ -444,11 +488,11 @@ pub(crate) fn try_lower_store(
     )
 }
 
-fn proof_note(proven: bool) -> &'static str {
-    if proven {
-        "proof=facts_owner_kind"
-    } else {
-        "proof=owner_brand_header"
+fn proof_note(proven: Proof) -> &'static str {
+    match proven {
+        Proof::Owner => "proof=facts_owner_kind",
+        Proof::OwnerOrNullish => "proof=facts_owner_kind_or_nullish",
+        Proof::Brand => "proof=owner_brand_header",
     }
 }
 
@@ -457,21 +501,32 @@ fn proof_note(proven: bool) -> &'static str {
 /// cell field is addressed from it with the handle floor folded into the
 /// displacement.
 ///
-/// `proven` (wpfacts F6, `wpfacts_access::ta_field_kind`): the value is a
-/// stable owner of exactly this kind, so neither test is emitted; the bounds
-/// test that follows still runs.
+/// `Proof::Owner` (wpfacts F6, `wpfacts_access::ta_field_kind`, R-TA-SITE):
+/// the value is a stable owner of exactly this kind, so neither test is
+/// emitted; the bounds test that follows still runs. `Proof::OwnerOrNullish`
+/// (R-TA-SITE-NULLISH): step 1 alone; a heap pointer is such an owner.
 fn emit_owner_proof(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
     kind: u8,
     miss: &str,
-    proven: bool,
+    proven: Proof,
 ) -> String {
     use super::receiver_range::{emit_field_ptr, emit_fused_receiver_test};
-    if proven {
+    if proven == Proof::Owner {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(boxed);
         return emit_fused_receiver_test(blk, &bits).biased;
+    }
+    if proven == Proof::OwnerOrNullish {
+        let owner = ctx.new_block("tael.owner");
+        let owner_l = ctx.block_label(owner);
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(boxed);
+        let receiver = emit_fused_receiver_test(blk, &bits);
+        blk.cond_br(&receiver.is_object_pointer, &owner_l, miss);
+        ctx.current_block = owner;
+        return receiver.biased;
     }
     let header = ctx.new_block("tael.header");
     let owner = ctx.new_block("tael.owner");
@@ -631,7 +686,7 @@ fn emit_read(
     kind: u8,
     integer_index: bool,
     want: Want,
-    proven: bool,
+    proven: Proof,
     hoisted: Option<&HoistedOwner>,
     in_range: bool,
     held: Option<(String, String)>,
@@ -711,7 +766,7 @@ fn emit_read(
 struct Admit<'h> {
     kind: u8,
     integer_index: bool,
-    proven: bool,
+    proven: Proof,
     hoisted: Option<&'h HoistedOwner>,
     /// The copy's entry test proved the key in range (R-NOPOLL-RANGE).
     in_range: bool,
@@ -819,7 +874,7 @@ fn emit_store(
     kind: u8,
     integer_index: bool,
     strict: bool,
-    proven: bool,
+    proven: Proof,
     held: Option<(String, String)>,
 ) {
     let slow = ctx.new_cold_block("tael.set.slow");
@@ -892,13 +947,15 @@ pub(crate) fn update_kind(
     object: &Expr,
     index: &Expr,
     element_offset: u32,
-) -> Option<(u8, bool)> {
+) -> Option<(u8, Proof)> {
     if !key_is_element_candidate(ctx, index) {
         return None;
     }
     let (kind, proven) = selected_kind(ctx, object, element_offset)
         .or_else(|| binding_store_kind(ctx, object, element_offset))
-        .or_else(|| super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false)))?;
+        .or_else(|| {
+            super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, Proof::Brand))
+        })?;
     (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
 }
 
@@ -954,7 +1011,7 @@ fn is_float_kind(kind: u8) -> bool {
 }
 
 /// R-TA-KIND-RMW, step 1: steps 1 to 3 of the module docs (the owner tests
-/// only when `proven` is false; the bounds test always), then ONE load of
+/// as `proven` says, `emit_owner_proof`; the bounds test always), then ONE load of
 /// the element at the kind's width. Branches to `miss` otherwise and leaves
 /// the current block on the admitted path (block `label`).
 #[allow(clippy::too_many_arguments)]
@@ -964,7 +1021,7 @@ pub(crate) fn emit_rmw_load(
     key: &str,
     kind: u8,
     integer_index: bool,
-    proven: bool,
+    proven: Proof,
     miss: &str,
     label: &str,
 ) -> RmwElem {
@@ -1005,7 +1062,7 @@ pub(crate) fn emit_rmw_address(
     key: &str,
     kind: u8,
     integer_index: bool,
-    proven: bool,
+    proven: Proof,
     miss: &str,
     label: &str,
 ) -> String {
@@ -1265,7 +1322,7 @@ pub(crate) fn emit_update_arm(
     key: &str,
     kind: u8,
     integer_index: bool,
-    proven: bool,
+    proven: Proof,
     decrement: bool,
     miss: &str,
 ) -> (String, String) {
@@ -1389,7 +1446,7 @@ enum IntOperand<'e> {
         object: &'e Expr,
         index: &'e Expr,
         kind: u8,
-        proven: bool,
+        proven: Proof,
     },
     /// An integer Number: a literal, or a module `const` the facts prove one
     /// integer (`facts_const_number`), whose read is still lowered in order

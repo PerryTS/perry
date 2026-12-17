@@ -1,5 +1,6 @@
 //! Typed-array element sites (`ta_elements`, R-TA-SITE): the owner kind of
-//! every receiver value at an element site.
+//! every receiver value at an element site, with the R-TA-SITE-NULLISH bit
+//! when the receiver may also be `null` or `undefined`.
 //!
 //! The negative control: `PERRY_FACTS_SABOTAGE=taelement` (read by `solve`
 //! when set) publishes every refused site, so `refused_*` go red.
@@ -97,13 +98,26 @@ function nullable(): number { return mz![0]; }
 function declRead(dp: Uint8Array): number { dp[1] = 7; return dp[2]; }
 const dvo = new Uint8Array(8);
 function declView(dv: Uint8Array): number { dv[0] = 1; return dv[1]; }
+// R-TA-SITE-NULLISH: an owner read from an array of owners (a hole or an
+// out-of-bounds read adds `undefined`), and an owner beside a Number.
+function makeRows(): Int32Array[][] {
+  const out: Int32Array[][] = [];
+  for (let i = 0; i < 2; i++) out.push([new Int32Array(64), new Int32Array(64)]);
+  return out;
+}
+const rows = makeRows();
+function deq(zz: any, i: number): number { return zz[i] * 2; }
+function deqSet(zs: any, i: number): void { zs[i] = 3; }
+const tn: any = N > 100 ? new Int16Array(2) : 5;
+function numMix(): number { return tn[0]; }
 const tp: any = (globalThis as any)["x" + N];
 tp[0] = 2;
 const bi = new BigInt64Array(2);
 bi[0] = 1n;
 console.log(unionLet(N), rebuild(N), param(new Uint8ClampedArray(2)),
   mixed(new Float64Array(2)), mixed(new Int32Array(2)), nullable(),
-  declRead(new Uint8Array(4)), declView(dvo.subarray(2)));
+  declRead(new Uint8Array(4)), declView(dvo.subarray(2)),
+  deq(rows[1][N], 3), deqSet(rows[0][N + 1], 4), numMix());
 "#;
 
 #[test]
@@ -124,6 +138,24 @@ fn accepted_sites_carry_the_owner_kind() {
     }
 }
 
+/// R-TA-SITE-NULLISH: one owner kind beside `null` / `undefined` keeps the
+/// kind with the nullish bit; the dump says so.
+#[test]
+fn nullish_sites_carry_the_kind_and_the_bit() {
+    let pf = solve(None);
+    for (text, k) in [("zz[i]", 4), ("zs[i] = 3", 4), ("mz![0]", 7)] {
+        assert_eq!(
+            kind(&pf, text),
+            Some(k | crate::ta_elements::NULLISH),
+            "{text}: {}",
+            line(&pf, text)
+        );
+        assert_eq!(line(&pf, text), format!("kind={k} nullish"), "{text}");
+    }
+    // An owner site with no nullish value carries no bit.
+    assert_eq!(kind(&pf, "ca[1]"), Some(7));
+}
+
 #[test]
 fn refused_sites_name_why() {
     let pf = solve(None);
@@ -134,7 +166,7 @@ fn refused_sites_name_why() {
         ("rb![0]", "refused=receiver:not-owner"),
         ("shb![0]", "refused=receiver:not-owner"),
         ("wv![0]", "refused=receiver:not-owner"),
-        ("mz![0]", "refused=receiver:primitive"),
+        ("tn[0]", "refused=receiver:primitive"),
         ("tp[0]", "refused=receiver:"),
         ("bi[0]", "refused=receiver:bigint"),
         ("dv[0] = 1", "refused=receiver:not-"),
