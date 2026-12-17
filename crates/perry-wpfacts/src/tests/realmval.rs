@@ -134,7 +134,9 @@ fn realmval_every_host_member_has_a_value() {
                 // Node's ESM instantiation does.
                 let named = format!("import {{ {key} as m }} from {md:?};\nconsole.log(m);\n");
                 let module = perry_parser::parse_typescript(&named, "t.ts").expect("parses");
-                if perry_hir::lower_module(&module, "t", "t.ts").is_ok() {
+                let lowers = perry_hir::lower_module(&module, "t", "t.ts").is_ok();
+                assert!(lowers || *md == "node:constants", "{md} exports no {key}");
+                if lowers {
                     prelude += &format!("import {{ {key} as m{i}_{j} }} from {md:?};\n");
                     reads.push(format!("(m{i}_{j} as any)"));
                 }
