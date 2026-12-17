@@ -38,10 +38,10 @@ impl<'a> Gen<'a> {
         let modules = self.modules.clone();
         // RPG1b: the once closures and the evaluation order (`derive`'s
         // ordered writers).
-        self.once_ids = modules
+        (self.once_ids, self.exports_keys) = modules
             .iter()
-            .map(|(_, m)| once::once_closures(m))
-            .collect();
+            .map(|(_, m)| once::once_closures(m, !self.exportskey_sabotage))
+            .unzip();
         // Rule ONCE: the declared functions are registered already
         // (`Gen::new`); closures take theirs in `register_fn`.
         for mi in 0..self.once_ids.len() {

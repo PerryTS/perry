@@ -67,24 +67,6 @@ pub extern "C" fn perry_ui_embed_nsview(uiview_ptr: i64) -> i64 {
     }
 }
 
-/// Create a split view container (plain UIView with Auto Layout, not UIStackView).
-/// Left panel gets fixed width; right panel fills remaining space.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create() -> i64 {
-    widgets::splitview::create()
-}
-
-/// Add a child to a split view. First call adds left panel, second adds right panel.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(parent_handle: i64, child_handle: i64) {
-    if let (Some(parent), Some(child)) = (
-        widgets::get_widget(parent_handle),
-        widgets::get_widget(child_handle),
-    ) {
-        widgets::splitview::add_child(&parent, &child);
-    }
-}
-
 /// Create a vertical layout container (plain UIView, not UIStackView).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_vbox_create() -> i64 {
@@ -131,66 +113,6 @@ pub extern "C" fn perry_ui_frame_split_add_child(parent_handle: i64, child_handl
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_detaches_hidden(handle: i64, flag: i64) {
-    widgets::set_detaches_hidden_views(handle, flag != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_distribution(handle: i64, distribution: f64) {
-    // UIStackView distribution: 0=Fill, 1=FillEqually, 2=FillProportionally, 3=EqualSpacing, 4=EqualCentering
-    if let Some(view) = widgets::get_widget(handle) {
-        let is_stack = if let Some(cls) = objc2::runtime::AnyClass::get(c"UIStackView") {
-            use objc2_foundation::NSObjectProtocol;
-            view.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            let dist = if distribution < 0.0 {
-                0_i64
-            } else {
-                distribution as i64
-            };
-            unsafe {
-                let _: () = objc2::msg_send![&*view, setDistribution: dist];
-            }
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_alignment(handle: i64, alignment: f64) {
-    // UIStackView alignment: 0=Fill, 1=Leading, 2=FirstBaseline, 3=Center, 4=Trailing, 5=LastBaseline
-    if let Some(view) = widgets::get_widget(handle) {
-        let is_stack = if let Some(cls) = objc2::runtime::AnyClass::get(c"UIStackView") {
-            use objc2_foundation::NSObjectProtocol;
-            view.isKindOfClass(cls)
-        } else {
-            false
-        };
-        if is_stack {
-            // The public constants are macOS NSLayoutAttribute values (the
-            // docs' 5 Leading / 9 CenterX / 7 Width / 3 Top / 10 CenterY / 4
-            // Bottom). UIStackView only accepts 0..=5 and throws
-            // NSInternalInconsistencyException ("failed to convert
-            // stackAlignment") for anything else, so translate.
-            let align: i64 = match alignment as i64 {
-                0 | 7 | 8 => 0, // fill (width/height = stretch)
-                1 | 3 | 5 => 1, // left / top / leading -> leading (top)
-                2 | 4 | 6 => 4, // right / bottom / trailing -> trailing (bottom)
-                9 | 10 => 3,    // centerX / centerY -> center
-                11 => 5,        // lastBaseline
-                12 => 2,        // firstBaseline
-                _ => return,
-            };
-            unsafe {
-                let _: () = objc2::msg_send![&*view, setAlignment: align];
-            }
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, x: f64, y: f64) {
     widgets::scrollview::set_offset(scroll_handle, x, y);
 }
@@ -222,7 +144,11 @@ pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
     widgets::scrollview::end_refreshing(handle);
 }
 
+perry_ui::export_bottom_nav!(crate::uikit);
 perry_ui::export_containers!(crate::uikit);
 perry_ui::export_scrolling!(crate::uikit);
 perry_ui::export_web_only!();
 perry_ui::export_layout!(crate::uikit);
+
+perry_ui::export_splitview!(crate::uikit::splitview);
+perry_ui::export_stack!(crate::uikit);

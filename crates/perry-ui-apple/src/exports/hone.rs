@@ -68,9 +68,6 @@ pub extern "C" fn __wrapper_hone_ws_close(handle: f64) {
 /// Used by hone-ide's paths.ts for persistent storage on iOS.
 #[unsafe(no_mangle)]
 pub extern "C" fn hone_get_documents_dir() -> f64 {
-    unsafe extern "C" {
-        fn js_nanbox_string(ptr: i64) -> f64;
-    }
     unsafe {
         let file_manager: *const objc2::runtime::AnyObject = objc2::msg_send![
             objc2::runtime::AnyClass::get(c"NSFileManager").unwrap(),
@@ -84,14 +81,9 @@ pub extern "C" fn hone_get_documents_dir() -> f64 {
             let url: *const objc2::runtime::AnyObject =
                 objc2::msg_send![&*urls, objectAtIndex: 0usize];
             let path: objc2::rc::Retained<objc2_foundation::NSString> = objc2::msg_send![url, path];
-            let rust_str = path.to_string();
-            let bytes = rust_str.as_bytes();
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-            js_nanbox_string(str_ptr as i64)
+            perry_ui::js::string(&path.to_string())
         } else {
-            // Return empty string
-            let str_ptr = js_string_from_bytes(std::ptr::null(), 0);
-            js_nanbox_string(str_ptr as i64)
+            perry_ui::js::string("")
         }
     }
 }

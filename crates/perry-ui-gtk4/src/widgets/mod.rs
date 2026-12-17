@@ -3,19 +3,19 @@ pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
 pub mod calendar;
+pub use calendar as date_picker;
 pub mod canvas;
 pub mod chart;
 pub mod combobox;
 pub mod command_palette;
-pub mod date_picker;
 pub mod divider;
 pub mod form;
 pub mod hstack;
 pub mod image;
 pub mod image_gallery;
+pub(crate) mod input;
 pub mod lazyvstack;
 pub mod map_view;
-pub mod navstack;
 pub mod picker;
 pub mod progressview;
 pub mod rich_text;
@@ -35,8 +35,10 @@ pub mod vstack;
 pub mod webview;
 pub mod zstack;
 
+pub use crate::pointer::{set_on_click, set_on_double_click, set_on_hover};
 use gtk4::prelude::*;
 use gtk4::Widget;
+use perry_ui::{color::css, ControlSize};
 use std::cell::RefCell;
 
 thread_local! {
@@ -79,8 +81,10 @@ pub fn clear_children(handle: i64) {
         } else if let Some(scrolled) = parent.downcast_ref::<gtk4::ScrolledWindow>() {
             scrolled.set_child(None::<&Widget>);
         } else if let Some(overlay) = parent.downcast_ref::<gtk4::Overlay>() {
-            // ZStack: Overlay cannot enumerate its overlays, so only the main child is cleared.
             overlay.set_child(None::<&Widget>);
+            while let Some(child) = overlay.first_child() {
+                overlay.remove_overlay(&child);
+            }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: clear the inner box
             if let Some(inner) = frame.child() {
@@ -149,11 +153,12 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
         } else if let Some(scrolled) = parent.downcast_ref::<gtk4::ScrolledWindow>() {
             scrolled.set_child(Some(&child));
         } else if let Some(overlay) = parent.downcast_ref::<gtk4::Overlay>() {
-            // ZStack: first child is the main child, subsequent are overlays
+            // ZStack: the first child is the main child, and the others count for its size too.
             if overlay.child().is_none() {
                 overlay.set_child(Some(&child));
             } else {
                 overlay.add_overlay(&child);
+                overlay.set_measure_overlay(&child, true);
             }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: add to the inner box
@@ -215,13 +220,7 @@ fn apply_border_css(handle: i64) {
     let w = width.unwrap_or(1.0);
     let class_name = format!("perry-bd-{}", handle);
     widget.remove_css_class(&class_name);
-    let rgba = format!(
-        "rgba({},{},{},{})",
-        (r * 255.0) as i32,
-        (g * 255.0) as i32,
-        (b * 255.0) as i32,
-        a
-    );
+    let rgba = css([r, g, b, a]);
     let decl = format!("border: {}px solid {};", w as i32, rgba);
     let is_button = widget.downcast_ref::<gtk4::Button>().is_some();
     if is_button {
@@ -264,10 +263,9 @@ pub fn set_border_width(handle: i64, width: f64) {
 }
 
 /// Set tooltip text on a widget.
-pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { crate::app::str_from_header(text_ptr) };
+pub fn set_tooltip(handle: i64, text: &str) {
     if let Some(widget) = get_widget(handle) {
-        widget.set_tooltip_text(Some(&text));
+        widget.set_tooltip_text(Some(text));
     }
 }
 
@@ -302,20 +300,18 @@ pub fn set_labelled_by(field: i64, label: i64) {
     }
 }
 
-/// Set control size via CSS classes (perry-small, perry-mini, perry-large).
-pub fn set_control_size(handle: i64, size: i64) {
+/// The style sheet of the application has a class for each size.
+pub fn set_control_size(handle: i64, size: ControlSize) {
     if let Some(widget) = get_widget(handle) {
-        widget.remove_css_class("perry-small");
-        widget.remove_css_class("perry-mini");
-        widget.remove_css_class("perry-large");
-        widget.remove_css_class("perry-regular");
-        match size {
-            0 => widget.add_css_class("perry-mini"),
-            1 => widget.add_css_class("perry-small"),
-            2 => widget.add_css_class("perry-regular"),
-            3 => widget.add_css_class("perry-large"),
-            _ => {}
+        for class in ["perry-mini", "perry-small", "perry-regular", "perry-large"] {
+            widget.remove_css_class(class);
         }
+        widget.add_css_class(match size {
+            ControlSize::Mini => "perry-mini",
+            ControlSize::Small => "perry-small",
+            ControlSize::Regular => "perry-regular",
+            ControlSize::Large => "perry-large",
+        });
     }
 }
 
@@ -364,10 +360,7 @@ pub fn set_shadow(
     if let Some(widget) = get_widget(handle) {
         let class_name = format!("perry-sh-{}", handle);
         widget.remove_css_class(&class_name);
-        let r255 = (r * 255.0) as i32;
-        let g255 = (g * 255.0) as i32;
-        let b255 = (b * 255.0) as i32;
-        let rgba = format!("rgba({},{},{},{})", r255, g255, b255, a);
+        let rgba = css([r, g, b, a]);
         let shadow_decl = format!(
             "box-shadow: {}px {}px {}px {};",
             offset_x as i32, offset_y as i32, blur as i32, rgba
@@ -397,13 +390,7 @@ pub fn set_shadow(
 /// Set background color on a widget via CSS.
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(widget) = get_widget(handle) {
-        let rgba = format!(
-            "rgba({},{},{},{})",
-            (r * 255.0) as u8,
-            (g * 255.0) as u8,
-            (b * 255.0) as u8,
-            a
-        );
+        let rgba = css([r, g, b, a]);
         let is_button = widget.downcast_ref::<gtk4::Button>().is_some();
         if is_button {
             // `flat` strips the Adwaita chrome; display-level USER priority overrides the theme.
@@ -435,11 +422,11 @@ pub fn set_background_gradient(
     r1: f64,
     g1: f64,
     b1: f64,
-    _a1: f64,
+    a1: f64,
     r2: f64,
     g2: f64,
     b2: f64,
-    _a2: f64,
+    a2: f64,
     direction: f64,
 ) {
     if let Some(widget) = get_widget(handle) {
@@ -449,193 +436,11 @@ pub fn set_background_gradient(
             "to right"
         };
         let css = format!(
-            "* {{ background: linear-gradient({}, rgb({},{},{}), rgb({},{},{})); }}",
-            angle,
-            (r1 * 255.0) as u8,
-            (g1 * 255.0) as u8,
-            (b1 * 255.0) as u8,
-            (r2 * 255.0) as u8,
-            (g2 * 255.0) as u8,
-            (b2 * 255.0) as u8,
+            "* {{ background: linear-gradient({angle}, {}, {}); }}",
+            css([r1, g1, b1, a1]),
+            css([r2, g2, b2, a2])
         );
         apply_css(&widget, &css);
-    }
-}
-
-/// Set an on-hover callback; it receives `true` on enter and `false` on leave.
-pub fn set_on_hover(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    // Perry's NaN-box payload for `true` / `false`. Mirrors
-    // `perry-runtime/src/value/tags.rs` which keeps them crate-internal.
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-
-    if let Some(widget) = get_widget(handle) {
-        let motion = gtk4::EventControllerMotion::new();
-        let cb = callback;
-        motion.connect_enter(move |_ctrl, _x, _y| {
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, f64::from_bits(TAG_TRUE));
-            }
-        });
-        let cb2 = callback;
-        motion.connect_leave(move |_ctrl| {
-            let ptr = unsafe { js_nanbox_get_pointer(cb2) } as *const u8;
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, f64::from_bits(TAG_FALSE));
-            }
-        });
-        widget.add_controller(motion);
-    }
-}
-
-/// Set a double-click callback on a widget.
-pub fn set_on_double_click(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(1);
-        let cb = callback;
-        gesture.connect_pressed(move |_gesture, n_press, _x, _y| {
-            if n_press == 2 {
-                let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-/// Set a single-click callback on a widget.
-pub fn set_on_click(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(1);
-        let cb = callback;
-        gesture.connect_pressed(move |_gesture, n_press, _x, _y| {
-            if n_press == 1 {
-                let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-                unsafe {
-                    js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                }
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-/// Continuous pointer events. Wires onMouseDown/Up/Move
-/// using `GtkGestureClick` (for press/release with button info) and
-/// `GtkEventControllerMotion` (for motion).
-///
-/// Callback receives a `PointerEvent { x, y, button, pointerType: "mouse" }`
-/// allocated by `js_pointer_event_new`. GDK delivers coordinates in
-/// widget-local points with top-left origin already — no flip needed.
-///
-/// `GdkButton` is `1`=left / `2`=middle / `3`=right; we remap to the JS
-/// convention `0`/`1`/`2` (web `MouseEvent.button`).
-pub fn set_on_mouse_down(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        // 0 = listen for every button (left/middle/right/back/forward).
-        gesture.set_button(0);
-        let cb = callback;
-        gesture.connect_pressed(move |g, _n_press, x, y| {
-            let gdk_button = g.current_button();
-            let js_button = match gdk_button {
-                1 => 0,
-                2 => 1,
-                3 => 2,
-                8 => 3,
-                9 => 4,
-                other => other.saturating_sub(1),
-            };
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            if ptr.is_null() {
-                return;
-            }
-            let pe = unsafe { js_pointer_event_new(x, y, js_button, 0) };
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, pe);
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-pub fn set_on_mouse_up(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let gesture = gtk4::GestureClick::new();
-        gesture.set_button(0);
-        let cb = callback;
-        gesture.connect_released(move |g, _n_press, x, y| {
-            let gdk_button = g.current_button();
-            let js_button = match gdk_button {
-                1 => 0,
-                2 => 1,
-                3 => 2,
-                8 => 3,
-                9 => 4,
-                other => other.saturating_sub(1),
-            };
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            if ptr.is_null() {
-                return;
-            }
-            let pe = unsafe { js_pointer_event_new(x, y, js_button, 0) };
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, pe);
-            }
-        });
-        widget.add_controller(gesture);
-    }
-}
-
-pub fn set_on_mouse_move(handle: i64, callback: f64) {
-    unsafe extern "C" {
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
-    }
-    if let Some(widget) = get_widget(handle) {
-        let motion = gtk4::EventControllerMotion::new();
-        let cb = callback;
-        motion.connect_motion(move |_ctrl, x, y| {
-            let ptr = unsafe { js_nanbox_get_pointer(cb) } as *const u8;
-            if ptr.is_null() {
-                return;
-            }
-            // No active button while just hovering — report 0 (Left) as
-            // per the web `MouseEvent.button` spec for mousemove.
-            let pe = unsafe { js_pointer_event_new(x, y, 0, 0) };
-            unsafe {
-                js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, pe);
-            }
-        });
-        widget.add_controller(motion);
     }
 }
 

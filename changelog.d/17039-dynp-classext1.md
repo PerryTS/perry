@@ -1,0 +1,1 @@
+- Fix class inheritance after a parent binding is reassigned and throw `TypeError` when a Proxy superclass returns an invalid `prototype`.

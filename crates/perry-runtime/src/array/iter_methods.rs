@@ -888,18 +888,8 @@ pub extern "C" fn js_array_find_last_index(
 /// at - element access supporting negative indices (arr.at(-1) = last)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
-    // 23.1.3.1 step 3 / 23.2.3.1: ToIntegerOrInfinity( index ) runs an object
-    // operand's `valueOf` before the receiver is read; the typed-array and
-    // Buffer arms below get the number.
-    let (index, arr) = super::splice_slice::index_operand_across(arr, index);
-    let arr = normalize_array_receiver(arr);
-    if arr.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    // If this pointer is actually a typed-array, dispatch there. Typed arrays
-    // and Uint8Array/Buffer have different layouts than ArrayHeader, and the
-    // codegen happily routes their `.at(i)` through this generic helper.
-    let addr = arr as usize;
+    // A typed receiver validates and captures its length before ToIntegerOrInfinity.
+    let addr = crate::array::array_receiver_addr(arr.cast_mut());
     if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
         return crate::typedarray_hook_slots::js_typed_array_at(
             addr as *const crate::typedarray_hook_slots::TypedArrayHeader,
@@ -907,21 +897,12 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
         );
     }
     if crate::buffer::is_registered_buffer(addr) {
-        return crate::buffer::bytes::no_gc(|scope| {
-            let Ok(data) =
-                crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
-            else {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
-            };
-            let length = data.len() as i64;
-            let idx = if (index as i64) < 0 {
-                index as i64 + length
-            } else {
-                index as i64
-            };
-            data.get(idx as usize)
-                .map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |n| *n as f64)
-        });
+        return unsafe { crate::buffer::buffer_at(addr, index) };
+    }
+    let (index, arr) = super::splice_slice::index_operand_across(arr, index);
+    let arr = normalize_array_receiver(arr);
+    if arr.is_null() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     unsafe {
         let length = (*arr).length as i64;

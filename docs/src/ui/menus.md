@@ -38,8 +38,16 @@ The third argument to `menuAddItemWithShortcut` is the shortcut key:
 | `"n"` | Cmd+N | Ctrl+N |
 | `"S"` | Cmd+Shift+S | Ctrl+Shift+S |
 | `"+"` | Cmd++ | Ctrl++ |
+| `"Cmd+Option+N"` | Cmd+Option+N | Ctrl+Alt+N |
 
-Uppercase letters imply Shift.
+Uppercase letters imply Shift when the key stands alone. `Cmd` is the Control key
+outside Apple systems, and an item whose shortcut names an unknown modifier has no
+shortcut. A shortcut works while its menu is in the attached menu
+bar; in a context menu it is only a label. On Windows a symbol takes the modifiers that
+the keyboard layout needs to type it: with a US layout, `"+"` is Ctrl+Shift+=.
+
+Android has no menu bar, and its context menus omit the items that
+`menuAddItemWithShortcut` adds. Use `menuAddItem` there.
 
 ## Context Menus
 
@@ -52,24 +60,30 @@ Build the menu the same way as a menu-bar entry, then bind it:
 
 ## Toolbar
 
-Add a toolbar to a window. `toolbarAddItem` takes an *identifier* (used by
-AppKit to deduplicate items) and a *label*:
+Add a toolbar to a window. `toolbarAddItem` takes an *identifier* and a *label*,
+the text of the button. A toolbar has one item for each identifier: a later one
+with the same is ignored.
 
 ```typescript
 {{#include ../../examples/ui/menus/snippets.ts:toolbar}}
 ```
+
+A window has one toolbar, and a toolbar is in one window: `toolbarAttach` moves
+it. Call it before or after `App` and `setBody`.
 
 ## Platform Notes
 
 | Platform | Menu Bar | Context Menu | Toolbar |
 |----------|----------|-------------|---------|
 | macOS | NSMenu | NSMenu | NSToolbar |
-| iOS | — (no menu bar) | UIMenu | UIToolbar |
-| Windows | HMENU/SetMenu | — | Horizontal layout |
-| Linux | GMenu/set_menubar | — | HeaderBar |
+| iOS | UIMenuBuilder (iPad) | — | — |
+| Windows | HMENU/SetMenu | TrackPopupMenu | Buttons above the content |
+| Linux | GMenu/set_menubar | GtkPopoverMenu | HeaderBar |
+| Android | — | PopupMenu on a long press | Buttons above the content |
 | Web | DOM | DOM | DOM |
 
-> **iOS**: Menu bars are not applicable. Use toolbar and navigation patterns instead.
+> **iOS**: an iPhone shows no menu bar, but its shortcuts work with a hardware
+> keyboard. It has no toolbar either: use buttons and navigation patterns instead.
 
 ## Next Steps
 

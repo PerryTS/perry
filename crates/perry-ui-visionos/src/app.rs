@@ -7,6 +7,7 @@ use objc2_foundation::NSString;
 use objc2_ui_kit::UIView;
 
 use perry_ui_apple::app;
+pub use perry_ui_apple::app::{app_create, app_set_body, set_timer};
 
 unsafe extern "C" {
     fn js_set_event_loop_host_driven(v: i32);
@@ -38,7 +39,7 @@ pub extern "C" fn perry_visionos_root_view() -> i64 {
 
 /// Prepare the app and return: the Swift host owns the run loop and calls
 /// [`perry_visionos_root_view`] for the widgets.
-pub fn app_run() {
+pub fn app_run(_app_handle: i64) {
     // Otherwise the generated entry waits for live timers and requests, and
     // `perry_main_init` never returns to the host.
     unsafe { js_set_event_loop_host_driven(1) };

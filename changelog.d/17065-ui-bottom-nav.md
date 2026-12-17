@@ -1,0 +1,1 @@
+`BottomNavigation` follows the same rules on every platform: the first tab is selected from the start (iOS, tvOS, visionOS and Windows showed none, and neither did `TabBar` on the first three), and `bottomNavSetSelected` ignores an index that has no tab.

@@ -1,5 +1,5 @@
-//! `PerryViewController`, the root controller: it fills the menu bar and sends
-//! menu commands to their callbacks.
+//! `PerryViewController`, the root controller: it sends menu commands to their
+//! callbacks.
 
 use std::ffi::{c_void, CStr};
 
@@ -10,18 +10,6 @@ use crate::ffi::{
     sel_registerName,
 };
 use crate::input::menu;
-
-/// buildMenuWithBuilder: callback — forwards to menu::build_menubar_for_builder.
-unsafe extern "C" fn vc_build_menu(
-    _this: *mut AnyObject,
-    _sel: *const c_void,
-    builder: *mut AnyObject,
-) {
-    // Call super first so UIKit fills in system menus
-    // (we can't easily call [super buildMenuWithBuilder:] from raw FFI,
-    //  but UIViewController's default impl is a no-op, so skipping is fine.)
-    menu::build_menubar_for_builder(builder);
-}
 
 /// perryMenuAction: callback — dispatches to menu::dispatch_menu_action.
 unsafe extern "C" fn vc_perry_menu_action(
@@ -52,15 +40,6 @@ pub fn register_view_controller() {
             // Already registered
             return;
         }
-
-        // buildMenuWithBuilder: — type encoding: v@:@ (void, self, _cmd, builder)
-        let sel_build = sel_registerName(c"buildMenuWithBuilder:".as_ptr());
-        class_addMethod(
-            cls,
-            sel_build,
-            vc_build_menu as *const c_void,
-            c"v@:@".as_ptr(),
-        );
 
         // perryMenuAction: — type encoding: v@:@ (void, self, _cmd, sender)
         let sel_action = sel_registerName(c"perryMenuAction:".as_ptr());

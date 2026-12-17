@@ -35,6 +35,11 @@ pub fn map_cons(
             dst: n(dst),
             region: n(region),
         },
+        ExportsLoad { key, dst, region } => ExportsLoad {
+            key,
+            dst: n(dst),
+            region: n(region),
+        },
         ProtoKey { key, dst } => ProtoKey { key, dst: n(dst) },
         OwnValues { dst, region } => OwnValues {
             dst: n(dst),
@@ -71,6 +76,12 @@ pub fn map_cons(
             dst: n(dst),
         },
         IntegerEqual { value, dst } => IntegerEqual { value, dst: n(dst) },
+        PrimEqual { lit, ne, dst } => PrimEqual {
+            lit,
+            ne,
+            dst: n(dst),
+        },
+        TypeofValue { dst } => TypeofValue { dst: n(dst) },
         ProxyArmTarget {
             owner,
             index,
@@ -799,6 +810,7 @@ pub fn map_cons(
 
 pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     CallSite {
+        arg_list: c.arg_list,
         ordered_spreads: c
             .ordered_spreads
             .iter()
@@ -867,6 +879,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
         Identity { .. }
             | HasProp { .. }
             | Load { .. }
+            | ExportsLoad { .. }
             | ProtoKey { .. }
             | OwnValues { .. }
             | OwnKeys { .. }
@@ -918,6 +931,8 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | TypeIs { .. }
             | Objects { .. }
             | TypeofObject { .. }
+            | PrimEqual { .. }
+            | TypeofValue { .. }
             | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
@@ -998,6 +1013,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
     use Cons::*;
     match *c {
         Load { dst, .. }
+        | ExportsLoad { dst, .. }
         | ProtoKey { dst, .. }
         | OwnValues { dst, .. }
         | OwnKeys { dst }

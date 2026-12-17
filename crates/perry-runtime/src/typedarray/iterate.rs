@@ -183,7 +183,7 @@ pub(crate) fn typed_array_map_this(
     }
     unsafe {
         let kind = crate::typedarray::element_kind(ta);
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         let scope = crate::gc::RuntimeHandleScope::new();
         let calls = CallbackLoop::with_this(&scope, ta, callback, this_arg);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
@@ -231,7 +231,7 @@ pub(crate) fn typed_array_filter_this(
     }
     unsafe {
         let kind = crate::typedarray::element_kind(ta);
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         let scope = crate::gc::RuntimeHandleScope::new();
         let calls = CallbackLoop::with_this(&scope, ta, callback, this_arg);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
@@ -295,7 +295,7 @@ pub(crate) fn typed_array_every_this(
         return f64::from_bits(crate::value::TAG_TRUE);
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         let scope = crate::gc::RuntimeHandleScope::new();
         let calls = CallbackLoop::with_this(&scope, ta, callback, this_arg);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
@@ -333,7 +333,7 @@ pub(crate) fn typed_array_some_this(
         return f64::from_bits(crate::value::TAG_FALSE);
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         let scope = crate::gc::RuntimeHandleScope::new();
         let calls = CallbackLoop::with_this(&scope, ta, callback, this_arg);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
@@ -369,7 +369,7 @@ pub(crate) fn typed_array_for_each_this(
     let ta = clean_ta_ptr(ta);
     if !ta.is_null() {
         unsafe {
-            let len = crate::typedarray::element_length(ta) as usize;
+            let len = crate::buffer::store::validated_length(ta as usize);
             let scope = crate::gc::RuntimeHandleScope::new();
             let calls = CallbackLoop::with_this(&scope, ta, callback, this_arg);
             // #8180: resolve the callback's dispatch ONCE. It is invariant for a
@@ -405,7 +405,7 @@ pub(crate) fn typed_array_find_this(
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         let scope = crate::gc::RuntimeHandleScope::new();
         let calls = CallbackLoop::with_this(&scope, ta, callback, this_arg);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
@@ -445,7 +445,7 @@ pub(crate) fn typed_array_find_index_this(
         return -1.0;
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         let scope = crate::gc::RuntimeHandleScope::new();
         let calls = CallbackLoop::with_this(&scope, ta, callback, this_arg);
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
@@ -485,7 +485,7 @@ pub extern "C" fn js_typed_array_reduce(
         crate::array::throw_reduce_of_empty();
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         if len == 0 {
             if has_initial != 0 {
                 return initial;
@@ -537,7 +537,7 @@ pub extern "C" fn js_typed_array_reduce_right(
         crate::array::throw_reduce_of_empty();
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         if len == 0 {
             if has_initial != 0 {
                 return initial;

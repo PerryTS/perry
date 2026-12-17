@@ -19,6 +19,8 @@ impl Model {
         if !self.accessor_atoms.insert(a) {
             return;
         }
+        // R-EXPORTS-KEY: an accessor under the key may intercept the store.
+        self.recheck_exports();
         // Rule I: a class whose construction read `a` (or any key: STAR)
         // through the chain no longer knows its inert keys present.
         let star = self.atoms[a as usize] == crate::STAR_KEY;
@@ -437,6 +439,7 @@ impl Model {
                     let region = self.node_l("acc-call-raise");
                     let call = self.calls.len() as CallId;
                     self.calls.push(CallSite {
+                        arg_list: crate::model::ArgList::Complete,
                         ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
@@ -483,6 +486,7 @@ impl Model {
         };
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,

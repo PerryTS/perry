@@ -8,6 +8,7 @@ use objc2::{define_class, ClassType};
 use objc2_foundation::NSObject;
 
 use perry_ui_apple::app;
+pub use perry_ui_apple::app::{app_create, app_set_body, set_timer};
 
 unsafe extern "C" {
     /// Level 2 and above collects everything and lowers the GC trigger.
@@ -57,7 +58,7 @@ unsafe extern "C" fn scene_will_connect(
 }
 
 /// Run the app. `UIApplicationMain` never returns.
-pub fn app_run() {
+pub fn app_run(_app_handle: i64) {
     crate::crash_log::install_crash_hooks();
     app::runtime_hooks::register();
     let _ = PerryAppDelegate::class();

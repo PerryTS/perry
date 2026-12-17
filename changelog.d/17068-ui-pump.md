@@ -1,0 +1,1 @@
+Timers, promises, network answers and `onFrame` advance through one function on every native UI backend. WinUI apps now receive network answers, watchOS apps run `onFrame`, Android apps advance UDP and child processes, and Linux apps serve Geisterhand without an `appSetTimer`.

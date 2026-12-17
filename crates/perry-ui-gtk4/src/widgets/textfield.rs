@@ -1,30 +1,14 @@
+use super::input::{quietly, OnChange};
 use gtk4::prelude::*;
-use gtk4::{Entry, EventControllerFocus};
+use gtk4::{Editable, Entry, EventControllerFocus};
+use perry_ui::callback::Callback;
+use perry_ui::geisterhand::{self, Event, Widget};
+use perry_ui::js;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 thread_local! {
-    /// Map from entry ID to closure pointer (f64 NaN-boxed)
-    static TEXTFIELD_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static NEXT_TEXTFIELD_ID: RefCell<usize> = RefCell::new(1);
     /// Track every Entry handle we've created so blur_all() can iterate.
     static REGISTERED_ENTRIES: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
-}
-
-pub(crate) fn scan_gtk4_textfield_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TEXTFIELD_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
 }
 
 /// Extract a &str from a *const StringHeader pointer.
@@ -37,39 +21,17 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
     let entry = Entry::new();
     entry.set_placeholder_text(Some(&placeholder));
 
-    let callback_id = NEXT_TEXTFIELD_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id;
-        *id += 1;
-        current
-    });
-
-    TEXTFIELD_CALLBACKS.with(|cbs| {
-        cbs.borrow_mut().insert(callback_id, on_change);
-    });
-
-    entry.connect_changed(move |entry| {
-        let closure_f64 = TEXTFIELD_CALLBACKS.with(|cbs| cbs.borrow().get(&callback_id).copied());
-        if let Some(closure_f64) = closure_f64 {
-            let text = entry.text().to_string();
-            let bytes = text.as_bytes();
-
-            // Create a StringHeader-backed string and NaN-box it
-            let str_ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) };
-            let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-
-            let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-            unsafe {
-                js_closure_call1(
-                    closure_ptr as *const u8,
-                    perry_ffi::JsThis::UNDEFINED,
-                    nanboxed,
-                );
-            }
-        }
-    });
+    let on_change_held = OnChange::new(on_change);
+    entry.connect_changed(move |entry| on_change_held.call(|| js::string(&entry.text())));
 
     let handle = super::register_widget(entry.upcast());
+    geisterhand::register(
+        handle,
+        Widget::TextField,
+        Event::Change,
+        on_change,
+        placeholder_ptr,
+    );
     REGISTERED_ENTRIES.with(|v| v.borrow_mut().push(handle));
     handle
 }
@@ -83,18 +45,14 @@ pub fn focus(handle: i64) {
     }
 }
 
-/// Get the current text of an editable text field, returning a NaN-boxed string.
-pub fn get_string_value(handle: i64) -> i64 {
+/// Get the current text of a text field or a secure field, returning a NaN-boxed string.
+pub fn get_string(handle: i64) -> i64 {
     if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<Entry>() {
-            let text = entry.text().to_string();
-            let bytes = text.as_bytes();
-            let str_ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) };
-            return str_ptr as i64;
+        if let Some(entry) = widget.dynamic_cast_ref::<Editable>() {
+            return js::raw_string(&entry.text());
         }
     }
-    // Return empty string
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
+    js::raw_string("")
 }
 
 /// Set whether the text field is borderless (stub).
@@ -117,12 +75,12 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     let _ = (handle, r, g, b, a);
 }
 
-/// Set the text of an editable text field from a StringHeader pointer.
+/// Set the text of a text field or a secure field from a StringHeader pointer.
 pub fn set_string_value(handle: i64, text_ptr: *const u8) {
     let text = unsafe { str_from_header(text_ptr) };
     if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<Entry>() {
-            entry.set_text(&text);
+        if let Some(entry) = widget.dynamic_cast_ref::<Editable>() {
+            quietly(|| entry.set_text(&text));
         }
     }
 }
@@ -133,22 +91,8 @@ pub fn set_string_value(handle: i64, text_ptr: *const u8) {
 pub fn set_on_submit(handle: i64, on_submit: f64) {
     if let Some(widget) = super::get_widget(handle) {
         if let Some(entry) = widget.downcast_ref::<Entry>() {
-            entry.connect_activate(move |entry| {
-                let text = entry.text().to_string();
-                let bytes = text.as_bytes();
-                let str_ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) };
-                let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-                let closure_ptr = unsafe { js_nanbox_get_pointer(on_submit) };
-                if closure_ptr != 0 {
-                    unsafe {
-                        js_closure_call1(
-                            closure_ptr as *const u8,
-                            perry_ffi::JsThis::UNDEFINED,
-                            nanboxed,
-                        );
-                    }
-                }
-            });
+            let on_submit = Callback::new(on_submit);
+            entry.connect_activate(move |entry| on_submit.call(|| js::string(&entry.text())));
         }
     }
 }
@@ -159,14 +103,8 @@ pub fn set_on_focus(handle: i64, on_focus: f64) {
     if let Some(widget) = super::get_widget(handle) {
         if let Some(entry) = widget.downcast_ref::<Entry>() {
             let controller = EventControllerFocus::new();
-            controller.connect_enter(move |_| {
-                let closure_ptr = unsafe { js_nanbox_get_pointer(on_focus) };
-                if closure_ptr != 0 {
-                    unsafe {
-                        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-                    }
-                }
-            });
+            let on_focus = Callback::new(on_focus);
+            controller.connect_enter(move |_| on_focus.run());
             entry.add_controller(controller);
         }
     }

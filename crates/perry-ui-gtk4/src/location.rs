@@ -1,40 +1,20 @@
 // Location service for Linux — IP-based geolocation via ip-api.com.
 //
-// Runs the HTTP request on a background thread and dispatches the callback
-// on the GTK main thread via glib::idle_add_once(), which never runs inline
-// (MainContext::invoke would, on this thread, before the GTK loop starts).
+// Runs the HTTP request on a background thread, and the callback on the main one.
 // City-level accuracy — sufficient for weather, maps, etc.
 
-use gtk4::glib;
-
-unsafe extern "C" {
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-}
+use gtk4::{gio, glib};
+use perry_ui::callback::Callback;
 
 /// Request the user's location. Calls callback(lat, lon) on success,
 /// or callback(NaN, NaN) on failure.
 pub fn request_location(callback: f64) {
-    std::thread::spawn(move || {
-        let result = try_ip_geolocation();
-
-        glib::idle_add_once(move || {
-            unsafe {
-                js_run_stdlib_pump();
-                js_promise_run_microtasks();
-            }
-            let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-            match result {
-                Some((lat, lon)) => unsafe {
-                    js_closure_call2(ptr, perry_ffi::JsThis::UNDEFINED, lat, lon);
-                },
-                None => unsafe {
-                    js_closure_call2(ptr, perry_ffi::JsThis::UNDEFINED, f64::NAN, f64::NAN);
-                },
-            }
-        });
+    let callback = Callback::new(callback);
+    glib::spawn_future_local(async move {
+        let found = gio::spawn_blocking(try_ip_geolocation).await.ok().flatten();
+        perry_ui::js::pump();
+        let (latitude, longitude) = found.unwrap_or((f64::NAN, f64::NAN));
+        callback.call_with(|| [latitude, longitude]);
     });
 }
 

@@ -134,6 +134,21 @@ impl<'a> Gen<'a> {
         dst
     }
 
+    /// `load` of a read R-EXPORTS-KEY ties to one `require_x()`
+    /// (`Cons::ExportsLoad`).
+    pub(crate) fn exports_load(&mut self, recv: NodeId, key: Key) -> NodeId {
+        let dst = self.tmp("load");
+        self.m.cons(
+            recv,
+            Cons::ExportsLoad {
+                key,
+                dst,
+                region: self.region(),
+            },
+        );
+        dst
+    }
+
     /// The values `Object.values` / `Object.entries` read from `recv`:
     /// EnumerableOwnProperties takes the keys of `[[OwnPropertyKeys]]` and
     /// `[[Get]]`s each one, so an inherited member (Object.prototype's

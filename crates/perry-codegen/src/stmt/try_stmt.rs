@@ -515,7 +515,7 @@ mod tests {
         };
         let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
         let main = ir
-            .split("define i32 @main()")
+            .split("define i32 @main(")
             .nth(1)
             .unwrap()
             .split(
@@ -563,7 +563,7 @@ mod tests {
             };
             let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
             let main = ir
-                .split("define i32 @main()")
+                .split("define i32 @main(")
                 .nth(1)
                 .unwrap()
                 .split("\n}\n")
@@ -634,7 +634,7 @@ mod tests {
             };
             let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
             let main = ir
-                .split("define i32 @main()")
+                .split("define i32 @main(")
                 .nth(1)
                 .unwrap()
                 .split("\n}\n")

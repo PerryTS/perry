@@ -228,9 +228,11 @@ impl<'a> Gen<'a> {
 
     /// `key`: the key node deciding the one property (`NO_NODE`: none).
     pub(crate) fn descriptor_of(&mut self, mi: u32, o: NodeId, key: NodeId) -> NodeId {
-        let vals = self.tmp("load");
+        // A summary births a fresh descriptor from the template's incoming
+        // edges. Each component needs a writer in the creating frame.
+        let writers = std::array::from_fn(|_| self.tmp("load"));
         let (t, n) = self.bobj(mi, "descriptor");
-        crate::builtins::object_statics::own_descriptor(&mut self.m, o, key, vals, t);
+        crate::builtins::object_statics::own_descriptor(&mut self.m, o, key, writers, t);
         n
     }
 

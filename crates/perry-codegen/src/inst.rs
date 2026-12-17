@@ -251,6 +251,32 @@ pub enum LlInst {
 }
 
 impl LlInst {
+    /// Whether this instruction defines the register `reg` (`%rN`). A variant
+    /// not listed here answers false: callers only use it to stop a scan
+    /// early, so a miss costs time and changes no result.
+    pub fn defines(&self, reg: &str) -> bool {
+        use LlInst::*;
+        match self {
+            Bin { dst, .. }
+            | FNeg { dst, .. }
+            | Freeze { dst, .. }
+            | FCmp { dst, .. }
+            | ICmp { dst, .. }
+            | Alloca { dst, .. }
+            | Load { dst, .. }
+            | Cast { dst, .. }
+            | Select { dst, .. }
+            | Gep { dst, .. }
+            | Phi { dst, .. } => dst == reg,
+            Call { dst, .. } => dst.as_deref() == Some(reg),
+            Raw(line) => line
+                .trim_start()
+                .strip_prefix(reg)
+                .is_some_and(|rest| rest.starts_with(" =")),
+            _ => false,
+        }
+    }
+
     /// Append the rendered line (no trailing newline) to `out`. Must stay
     /// byte-identical to the `format!` the emitting method used — the unit
     /// suite pins this.

@@ -731,6 +731,7 @@ impl Model {
             this: ThisArg::Tok(origin),
             args,
             spread: vec![],
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             ret,
             site,
@@ -759,6 +760,7 @@ impl Model {
         );
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -788,6 +790,7 @@ impl Model {
         self.edge(ret, gd);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -860,6 +863,7 @@ impl Model {
                 self.global_key_def_ret.insert(d.id(), ret);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Complete,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,

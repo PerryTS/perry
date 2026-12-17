@@ -19,3 +19,7 @@ console.log("tokens json:", JSON.stringify(t.tokens));
 const u: any = parseArgs({ args: [] });
 u.tokens = [1];
 console.log("late tokens:", Object.keys(u).join(","), JSON.stringify(u));
+
+const w: any = parseArgs({ args: ["--a", "--b=1", "--b=2", "x"], options: { a: { type: "boolean" }, b: { type: "string", multiple: true }, d: { type: "string", default: "z" } }, allowPositionals: true });
+console.log("values proto null:", Object.getPrototypeOf(w.values) === null, "toString" in w.values, w.values.hasOwnProperty);
+console.log("values keys:", Object.keys(w.values).join(","), JSON.stringify(w.values));

@@ -15,11 +15,15 @@ mod frame_persistence;
 mod gc;
 pub mod keyboard;
 pub mod keychain;
+pub mod locale;
 pub mod location;
 pub mod media_playback;
 pub mod menu;
+pub mod pointer;
+pub mod preferences;
 pub mod sheet;
 pub mod state;
+mod storage;
 pub mod system;
 pub mod toolbar;
 pub mod unsupported;
@@ -37,9 +41,6 @@ pub mod screenshot;
 // real GTK FFI wired up.
 #[cfg(target_os = "linux")]
 pub mod tray;
-
-#[cfg(feature = "geisterhand")]
-pub mod geisterhand_style;
 
 // FFI exports — split topically into `ffi/*` sub-modules. Each `#[unsafe(no_mangle)]
 // pub extern "C" fn perry_ui_<...>` / `perry_system_<...>` / `perry_media_<...>`

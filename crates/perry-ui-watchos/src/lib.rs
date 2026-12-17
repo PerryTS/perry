@@ -11,10 +11,11 @@ pub mod background;
 mod gc;
 pub mod haptics;
 pub mod state;
-pub mod system;
 pub mod tree;
 pub mod widgets;
 
+use perry_ui::callback::Callback;
+use perry_ui::navigation;
 use std::ffi::CString;
 use tree::{NodeData, NodeKind};
 
@@ -76,7 +77,7 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr:
 pub extern "C" fn perry_ui_button_create(label_ptr: i64, on_press: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Button);
     node.text = cstring_from_header(label_ptr as *const u8);
-    node.action_closure = Some(on_press);
+    node.on_press = Some(Callback::new(on_press));
     tree::register_node(node)
 }
 
@@ -118,7 +119,7 @@ pub extern "C" fn perry_ui_divider_create() -> i64 {
 pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Toggle);
     node.text = cstring_from_header(label_ptr as *const u8);
-    node.on_change_closure = Some(on_change);
+    node.on_change = Some(Callback::new(on_change));
     tree::register_node(node)
 }
 
@@ -128,7 +129,7 @@ pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, on_change: f64) -> 
     node.slider_min = min;
     node.slider_max = max;
     node.slider_value = min;
-    node.on_change_closure = Some(on_change);
+    node.on_change = Some(Callback::new(on_change));
     tree::register_node(node)
 }
 
@@ -173,15 +174,20 @@ pub extern "C" fn perry_ui_picker_create(on_change: f64) -> i64 {
     // signature mis-binds `on_change` on the Windows x64 ABI (issue #5491).
     // No label is wired from TS, so the picker has no leading text.
     let mut node = NodeData::new(NodeKind::Picker);
-    node.on_change_closure = Some(on_change);
+    node.on_change = Some(Callback::new(on_change));
     tree::register_node(node)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_navstack_create() -> i64 {
     // Matches the 0-arg dispatch in perry-dispatch::PERRY_UI_TABLE.
-    let node = NodeData::new(NodeKind::NavigationStack);
-    tree::register_node(node)
+    let node = |kind| tree::register_node(NodeData::new(kind));
+    let ops = navigation::Ops {
+        add_child: tree::add_child,
+        remove_child: tree::remove_child,
+        set_hidden: tree::set_hidden,
+    };
+    navigation::create(node(NodeKind::NavigationStack), node(NodeKind::ZStack), ops)
 }
 
 #[unsafe(no_mangle)]
@@ -223,12 +229,12 @@ pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
-    tree::add_child(parent_handle, child_handle);
+    tree::add_child(navigation::host(parent_handle), child_handle);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
-    tree::with_node_mut(parent_handle, |parent| {
+    tree::with_node_mut(navigation::host(parent_handle), |parent| {
         let idx = (index as usize).min(parent.children.len());
         parent.children.insert(idx, child_handle);
     });
@@ -236,12 +242,14 @@ pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-    tree::remove_child(parent_handle, child_handle);
+    if !navigation::remove(parent_handle, child_handle) {
+        tree::remove_child(navigation::host(parent_handle), child_handle);
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-    tree::clear_children(handle);
+    tree::clear_children(navigation::clear(handle));
 }
 
 #[unsafe(no_mangle)]
@@ -250,7 +258,7 @@ pub extern "C" fn perry_ui_widget_reorder_child(
     from_index: f64,
     to_index: f64,
 ) {
-    tree::with_node_mut(parent_handle, |parent| {
+    tree::with_node_mut(navigation::host(parent_handle), |parent| {
         let from = from_index as usize;
         let to = to_index as usize;
         if from < parent.children.len() && to < parent.children.len() {
@@ -315,17 +323,13 @@ pub extern "C" fn perry_ui_progressview_set_value(handle: i64, value: f64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_navstack_push(handle: i64, _title_ptr: i64, body_handle: i64) {
-    tree::add_child(handle, body_handle);
+pub extern "C" fn perry_ui_navstack_push(handle: i64, body_handle: i64, _title_ptr: i64) {
+    navigation::push(handle, body_handle);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_navstack_pop(handle: i64) {
-    tree::with_node_mut(handle, |node| {
-        if node.children.len() > 1 {
-            node.children.pop();
-        }
-    });
+    navigation::pop(handle);
 }
 
 // =============================================================================
@@ -932,171 +936,12 @@ pub extern "C" fn perry_ui_lazyvstack_update(_handle: i64, _count: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_open_url(_url: i64) {}
-/// #917 — system share sheet stub on watchOS. WatchKit doesn't
-/// expose a public share API; AirDrop / Messages share flows are
-/// system-driven. Stub + first-call warning.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_share_text(_text_ptr: i64, _title_ptr: i64) {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_share_text",
-        "watchOS does not expose a programmatic share sheet (#917)",
-        Some("#917"),
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_share_url(_url_ptr: i64, _title_ptr: i64) {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_share_url",
-        "watchOS does not expose a programmatic share sheet (#917)",
-        Some("#917"),
-    );
-}
-
-// #675 — App Group / cross-process shared storage on watchOS.
-//
-// WatchKit supports `UserDefaults(suiteName:)` against the App Group
-// container the standalone watch app shares with its WidgetKit
-// extension. The suite name is baked into `main()`'s prelude by the CLI
-// from `[watchos] app_group` in perry.toml (see
-// `perry-runtime::app_group::perry_app_group_init`), so widget targets
-// that declare the same `appGroup` can read the streak/due keys the app
-// mirrors here. When no suite is configured we emit a one-shot stub-warn
-// diagnostic naming the missing `[watchos] app_group` key so the widget's
-// empty reads have a clear explanation rather than a silent in-process map.
-//
-// The suite name is reached through the stable C-ABI accessor
-// `perry_app_group_suite_name` (mirroring perry-ui-ios / perry-ui-macos)
-// rather than the Rust-mangled `configured_suite_name()`, so the symbol
-// resolves even under the `geisterhand` feature where this UI lib and the
-// linked runtime can be built with divergent Cargo feature sets (#1311).
-//
-// ILP32 note: `NSUInteger` is 4 bytes on 32-bit-pointer arm64_32 watches
-// and 8 bytes on the 64-bit sim; the message-send arg/return types use
-// `usize` so the ABI stays correct on both.
-unsafe fn app_group_defaults_watchos() -> *mut objc2::runtime::AnyObject {
-    unsafe extern "C" {
-        fn perry_app_group_suite_name(out_len: *mut i32) -> *const u8;
-    }
-    let mut len: i32 = 0;
-    let ptr = perry_app_group_suite_name(&mut len as *mut i32);
-    if ptr.is_null() || len <= 0 {
-        return std::ptr::null_mut();
-    }
-    let slice = std::slice::from_raw_parts(ptr, len as usize);
-    let Ok(suite) = std::str::from_utf8(slice) else {
-        return std::ptr::null_mut();
-    };
-    let ns_suite = objc2_foundation::NSString::from_str(suite);
-    let Some(cls) = objc2::runtime::AnyClass::get(c"NSUserDefaults") else {
-        return std::ptr::null_mut();
-    };
-    let alloc: *mut objc2::runtime::AnyObject = objc2::msg_send![cls, alloc];
-    let defaults: *mut objc2::runtime::AnyObject =
-        objc2::msg_send![alloc, initWithSuiteName: &*ns_suite];
-    defaults
-}
-
-fn warn_app_group_not_configured_watchos(symbol: &'static str) {
-    perry_runtime::stub_diag::perry_stub_warn(
-        symbol,
-        "App Group not configured. Add `[watchos] app_group = \"group.com.example.shared\"` to perry.toml (#675).",
-        Some("#675"),
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_set(key_ptr: i64, value_ptr: i64) {
-    let key = unsafe { str_from_header(key_ptr as *const u8) };
-    let value = unsafe { str_from_header(value_ptr as *const u8) };
-    if key.is_empty() {
-        return;
-    }
-    unsafe {
-        let defaults = app_group_defaults_watchos();
-        if defaults.is_null() {
-            warn_app_group_not_configured_watchos("perry_system_app_group_set");
-            return;
-        }
-        let ns_key = objc2_foundation::NSString::from_str(&key);
-        let ns_value = objc2_foundation::NSString::from_str(&value);
-        let _: () = objc2::msg_send![defaults, setObject: &*ns_value, forKey: &*ns_key];
-        let _: () = objc2::msg_send![defaults, synchronize];
-    }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_get(key_ptr: i64) -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    let empty = || unsafe { js_string_from_bytes(std::ptr::null(), 0) };
-    let key = unsafe { str_from_header(key_ptr as *const u8) };
-    if key.is_empty() {
-        return empty();
-    }
-    unsafe {
-        let defaults = app_group_defaults_watchos();
-        if defaults.is_null() {
-            warn_app_group_not_configured_watchos("perry_system_app_group_get");
-            return empty();
-        }
-        let ns_key = objc2_foundation::NSString::from_str(&key);
-        let value: *mut objc2::runtime::AnyObject =
-            objc2::msg_send![defaults, stringForKey: &*ns_key];
-        if value.is_null() {
-            return empty();
-        }
-        let utf8_ptr: *const u8 = objc2::msg_send![value, UTF8String];
-        if utf8_ptr.is_null() {
-            return empty();
-        }
-        // NSUTF8StringEncoding = 4. `usize` keeps the NSUInteger arg/return
-        // 32-bit on arm64_32 (ILP32) and 64-bit on the sim.
-        let utf8_len: usize = objc2::msg_send![value, lengthOfBytesUsingEncoding: 4usize];
-        if utf8_len == 0 {
-            return empty();
-        }
-        js_string_from_bytes(utf8_ptr, utf8_len as i32)
-    }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
-    let key = unsafe { str_from_header(key_ptr as *const u8) };
-    if key.is_empty() {
-        return;
-    }
-    unsafe {
-        let defaults = app_group_defaults_watchos();
-        if defaults.is_null() {
-            warn_app_group_not_configured_watchos("perry_system_app_group_delete");
-            return;
-        }
-        let ns_key = objc2_foundation::NSString::from_str(&key);
-        let _: () = objc2::msg_send![defaults, removeObjectForKey: &*ns_key];
-        let _: () = objc2::msg_send![defaults, synchronize];
-    }
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_request_location(_cb: f64) {}
-/// Bug-report-flow utility: stable OS-version string. watchOS stub.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_os_version() -> i64 {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_get_os_version",
-        "watchOS getOSVersion not yet implemented",
-        None,
-    );
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
     0
 }
-// perry_system_preferences_* / perry_system_keychain_* /
-// perry_system_get_locale live in `system.rs` (real NSUserDefaults /
-// SecItem / NSLocale implementations, ported from iOS).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_get_screen_width() -> f64 {
     198.0
@@ -1112,15 +957,6 @@ pub extern "C" fn perry_get_scale_factor() -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_get_orientation() -> f64 {
     0.0
-}
-/// perry_get_device_idiom() → "watch" (raw `*mut StringHeader`, NaN-boxed
-/// by the `ReturnKind::Str` dispatch row). Was the bare numeric code 4.0.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_get_device_idiom() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(b"watch".as_ptr(), 5) }
 }
 // WebSocket stubs (hone legacy API)
 #[unsafe(no_mangle)]
@@ -1276,10 +1112,7 @@ pub extern "C" fn perry_ui_attributed_text_clear(h: i64) {
 /// this crate). Returns an empty string so callers can branch on length.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_take_screenshot() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
+    perry_ui::js::raw_string("")
 }
 
 /// Load an image asset for Canvas.drawImage. watchOS currently has no real
@@ -1287,15 +1120,10 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_load_image(_url_ptr: i64) -> i64 {
     unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut std::ffi::c_void;
-        fn js_nanbox_string(ptr: i64) -> f64;
         fn js_promise_rejected(reason: f64) -> *mut std::ffi::c_void;
     }
-    let message = b"Canvas image loading is not available on watchOS";
-    unsafe {
-        let str_ptr = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-        js_promise_rejected(js_nanbox_string(str_ptr as i64)) as i64
-    }
+    let message = perry_ui::js::string("Canvas image loading is not available on watchOS");
+    unsafe { js_promise_rejected(message) as i64 }
 }
 
 #[unsafe(no_mangle)]
@@ -1313,6 +1141,8 @@ pub extern "C" fn perry_ui_canvas_draw_image(
 ) {
 }
 
+perry_ui::export_device_idiom!("watch");
 perry_ui::export_radio_group!();
 perry_ui::export_web_only!();
+perry_ui::export_unsupported_share!(c"watchOS has no share sheet for programs");
 perry_ui::export_background!(crate::background);

@@ -309,94 +309,10 @@ pub(crate) unsafe fn selected_normalized_constant(
         return Some(crate::bun_ffi::types::suffix_value());
     }
 
-    let o_nofollow: f64 = {
-        #[cfg(target_os = "macos")]
-        {
-            0x0100 as f64
-        }
-        #[cfg(target_os = "linux")]
-        {
-            0x20000 as f64
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            0x0100 as f64
-        }
-    };
-    let o_creat = {
-        #[cfg(unix)]
-        {
-            libc::O_CREAT as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x200 as f64
-        }
-    };
-    let o_trunc = {
-        #[cfg(unix)]
-        {
-            libc::O_TRUNC as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x400 as f64
-        }
-    };
-    let o_append = {
-        #[cfg(unix)]
-        {
-            libc::O_APPEND as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x8 as f64
-        }
-    };
-    let o_excl = {
-        #[cfg(unix)]
-        {
-            libc::O_EXCL as f64
-        }
-        #[cfg(not(unix))]
-        {
-            0x800 as f64
-        }
-    };
-
-    // Helper for fs constants — shared between "fs" and "fs.constants" modules.
-    // Using a nested match (module first, then property) instead of OR patterns
-    // on tuples, because rustc's match optimizer can miscompile tuple OR patterns
-    // by absorbing one alternative's entries into the other branch's decision tree.
-    let fs_const = |prop: &str| -> Option<f64> {
-        match prop {
-            "F_OK" => Some(0.0),
-            "R_OK" => Some(4.0),
-            "W_OK" => Some(2.0),
-            "X_OK" => Some(1.0),
-            "O_RDONLY" => Some(0.0),
-            "O_WRONLY" => Some(1.0),
-            "O_RDWR" => Some(2.0),
-            "O_NOFOLLOW" => Some(o_nofollow),
-            "O_CREAT" => Some(o_creat),
-            "O_TRUNC" => Some(o_trunc),
-            "O_APPEND" => Some(o_append),
-            "O_EXCL" => Some(o_excl),
-            "COPYFILE_EXCL" => Some(1.0),
-            "COPYFILE_FICLONE" => Some(2.0),
-            "COPYFILE_FICLONE_FORCE" => Some(4.0),
-            "S_IRUSR" => Some(0o400 as f64),
-            "S_IWUSR" => Some(0o200 as f64),
-            "S_IXUSR" => Some(0o100 as f64),
-            "S_IRGRP" => Some(0o040 as f64),
-            "S_IWGRP" => Some(0o020 as f64),
-            "S_IXGRP" => Some(0o010 as f64),
-            "S_IROTH" => Some(0o004 as f64),
-            "S_IWOTH" => Some(0o002 as f64),
-            "S_IXOTH" => Some(0o001 as f64),
-            _ => None,
-        }
-    };
+    // Nested match (module first, then property) below rather than OR patterns
+    // on tuples: rustc's match optimizer can miscompile tuple OR patterns by
+    // absorbing one alternative's entries into the other branch's decision tree.
+    let fs_const = fs_const_head;
 
     // #3683: POSIX file-mode/open flags, libuv dirent/symlink/copyfile flags.
     // libuv (UV_*) values are platform-independent. S_IF* file-type masks are
@@ -418,37 +334,9 @@ pub(crate) unsafe fn selected_normalized_constant(
 
     let os_errno_const = os_errno_const_lookup;
 
-    let os_priority_const = |prop: &str| -> Option<f64> {
-        match prop {
-            "PRIORITY_LOW" => Some(19.0),
-            "PRIORITY_BELOW_NORMAL" => Some(10.0),
-            "PRIORITY_NORMAL" => Some(0.0),
-            "PRIORITY_ABOVE_NORMAL" => Some(-7.0),
-            "PRIORITY_HIGH" => Some(-14.0),
-            "PRIORITY_HIGHEST" => Some(-20.0),
-            _ => None,
-        }
-    };
+    let os_priority_const = os_priority_const_lookup;
 
-    let os_dlopen_const = |prop: &str| -> Option<f64> {
-        #[cfg(unix)]
-        {
-            match prop {
-                "RTLD_LAZY" => Some(libc::RTLD_LAZY as f64),
-                "RTLD_NOW" => Some(libc::RTLD_NOW as f64),
-                "RTLD_GLOBAL" => Some(libc::RTLD_GLOBAL as f64),
-                "RTLD_LOCAL" => Some(libc::RTLD_LOCAL as f64),
-                #[cfg(all(target_os = "linux", target_env = "gnu"))]
-                "RTLD_DEEPBIND" => Some(libc::RTLD_DEEPBIND as f64),
-                _ => None,
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = prop;
-            None
-        }
-    };
+    let os_dlopen_const = os_dlopen_const_lookup;
 
     // Issue #649: `crypto.constants.RSA_PKCS1_PADDING` etc. OpenSSL-defined
     // stable values; hardcoded to match Node 24.x's published table.
@@ -952,6 +840,130 @@ pub(crate) fn native_module_constant_is_live(module_name: &str, property: &str) 
     )
 }
 
+/// The `fs.constants` values `fs_const_tail_lookup` does not hold.
+fn fs_const_head(prop: &str) -> Option<f64> {
+    let o_nofollow: f64 = {
+        #[cfg(target_os = "macos")]
+        {
+            0x0100 as f64
+        }
+        #[cfg(target_os = "linux")]
+        {
+            0x20000 as f64
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            0x0100 as f64
+        }
+    };
+    let o_creat = {
+        #[cfg(unix)]
+        {
+            libc::O_CREAT as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x200 as f64
+        }
+    };
+    let o_trunc = {
+        #[cfg(unix)]
+        {
+            libc::O_TRUNC as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x400 as f64
+        }
+    };
+    let o_append = {
+        #[cfg(unix)]
+        {
+            libc::O_APPEND as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x8 as f64
+        }
+    };
+    let o_excl = {
+        #[cfg(unix)]
+        {
+            libc::O_EXCL as f64
+        }
+        #[cfg(not(unix))]
+        {
+            0x800 as f64
+        }
+    };
+
+    match prop {
+        "F_OK" => Some(0.0),
+        "R_OK" => Some(4.0),
+        "W_OK" => Some(2.0),
+        "X_OK" => Some(1.0),
+        "O_RDONLY" => Some(0.0),
+        "O_WRONLY" => Some(1.0),
+        "O_RDWR" => Some(2.0),
+        "O_NOFOLLOW" => Some(o_nofollow),
+        "O_CREAT" => Some(o_creat),
+        "O_TRUNC" => Some(o_trunc),
+        "O_APPEND" => Some(o_append),
+        "O_EXCL" => Some(o_excl),
+        "COPYFILE_EXCL" => Some(1.0),
+        "COPYFILE_FICLONE" => Some(2.0),
+        "COPYFILE_FICLONE_FORCE" => Some(4.0),
+        "S_IRUSR" => Some(0o400 as f64),
+        "S_IWUSR" => Some(0o200 as f64),
+        "S_IXUSR" => Some(0o100 as f64),
+        "S_IRGRP" => Some(0o040 as f64),
+        "S_IWGRP" => Some(0o020 as f64),
+        "S_IXGRP" => Some(0o010 as f64),
+        "S_IROTH" => Some(0o004 as f64),
+        "S_IWOTH" => Some(0o002 as f64),
+        "S_IXOTH" => Some(0o001 as f64),
+        _ => None,
+    }
+}
+
+/// Every `fs.constants` value on this target; `Object.keys(fs.constants)`
+/// keeps the keys this answers (`module_keys::present_keys`).
+pub(crate) fn fs_constants_lookup(prop: &str) -> Option<f64> {
+    fs_const_head(prop).or_else(|| fs_const_tail_lookup(prop))
+}
+
+pub(crate) fn os_priority_const_lookup(prop: &str) -> Option<f64> {
+    match prop {
+        "PRIORITY_LOW" => Some(19.0),
+        "PRIORITY_BELOW_NORMAL" => Some(10.0),
+        "PRIORITY_NORMAL" => Some(0.0),
+        "PRIORITY_ABOVE_NORMAL" => Some(-7.0),
+        "PRIORITY_HIGH" => Some(-14.0),
+        "PRIORITY_HIGHEST" => Some(-20.0),
+        _ => None,
+    }
+}
+
+pub(crate) fn os_dlopen_const_lookup(prop: &str) -> Option<f64> {
+    #[cfg(unix)]
+    {
+        match prop {
+            "RTLD_LAZY" => Some(libc::RTLD_LAZY as f64),
+            "RTLD_NOW" => Some(libc::RTLD_NOW as f64),
+            "RTLD_GLOBAL" => Some(libc::RTLD_GLOBAL as f64),
+            "RTLD_LOCAL" => Some(libc::RTLD_LOCAL as f64),
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            "RTLD_DEEPBIND" => Some(libc::RTLD_DEEPBIND as f64),
+            _ => None,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = prop;
+        None
+    }
+}
+
 /// Sorted table for `fs_const_tail`: block-level `#[cfg]` predicates mirrored
 /// verbatim as per-platform tables; per-arm cfg chains composed with
 /// `not(any(..))` so first-match-wins semantics survive; every value kept
@@ -1038,6 +1050,22 @@ static FS_CONST_TAIL_TABLE: &[(&str, f64)] = &[
     ("UV_FS_O_FILEMAP", (0x2000_0000) as f64),
     #[cfg(all(not(windows), not(any(windows))))]
     ("UV_FS_O_FILEMAP", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_RANDOM", (0x0010) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_RANDOM", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_SEQUENTIAL", (0x0020) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_SEQUENTIAL", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_SHORT_LIVED", (0x1000) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_SHORT_LIVED", (0) as f64),
+    #[cfg(windows)]
+    ("UV_FS_O_TEMPORARY", (0x0040) as f64),
+    #[cfg(not(windows))]
+    ("UV_FS_O_TEMPORARY", (0) as f64),
     ("UV_FS_SYMLINK_DIR", (1) as f64),
     ("UV_FS_SYMLINK_JUNCTION", (2) as f64),
 ];
@@ -1075,6 +1103,19 @@ fn fs_const_tail_reference(prop: &str) -> Option<f64> {
         "UV_FS_O_FILEMAP" => Some(0x2000_0000),
         #[cfg(not(windows))]
         "UV_FS_O_FILEMAP" => Some(0),
+        // libuv's other Windows-only open flags (`_O_*` in <fcntl.h>).
+        #[cfg(windows)]
+        "UV_FS_O_TEMPORARY" => Some(0x0040),
+        #[cfg(windows)]
+        "UV_FS_O_SHORT_LIVED" => Some(0x1000),
+        #[cfg(windows)]
+        "UV_FS_O_SEQUENTIAL" => Some(0x0020),
+        #[cfg(windows)]
+        "UV_FS_O_RANDOM" => Some(0x0010),
+        #[cfg(not(windows))]
+        "UV_FS_O_TEMPORARY" | "UV_FS_O_SHORT_LIVED" | "UV_FS_O_SEQUENTIAL" | "UV_FS_O_RANDOM" => {
+            Some(0)
+        }
         // POSIX combined rwx permission masks (stable across platforms).
         "S_IRWXU" => Some(0o700),
         "S_IRWXG" => Some(0o070),

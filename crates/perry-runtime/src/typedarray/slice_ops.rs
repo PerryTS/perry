@@ -14,41 +14,56 @@ pub extern "C" fn js_typed_array_join(
     ta: *const TypedArrayHeader,
     separator: *const crate::string::StringHeader,
 ) -> *mut crate::string::StringHeader {
-    use crate::string::{js_string_from_bytes, StringHeader};
+    use crate::string::js_string_from_bytes;
     let ta = clean_ta_ptr(ta);
     if ta.is_null() {
         return js_string_from_bytes(b"".as_ptr(), 0);
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
-        if len == 0 {
-            return js_string_from_bytes(ptr::null(), 0);
-        }
-        let kind = crate::typedarray::element_kind(ta);
-        // Owned: a BigInt element read allocates, and the separator has no root.
-        let sep_str = if separator.is_null() {
-            ",".to_owned()
-        } else {
-            let sep_len = (*separator).byte_len as usize;
-            let sep_data = (separator as *const u8).add(std::mem::size_of::<StringHeader>());
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(sep_data, sep_len)).to_owned()
-        };
-        let mut result = String::new();
-        for i in 0..len {
-            if i > 0 {
-                result.push_str(&sep_str);
-            }
-            result.push_str(&super::format::format_typed_value(
-                kind,
-                load_at(ta, i),
-                false,
-            ));
-        }
-        let ret = js_string_from_bytes(result.as_ptr(), result.len() as u32);
-        std::hint::black_box(&result);
-        drop(result);
-        ret
+        let len = crate::buffer::store::validated_length(ta as usize);
+        join_elements(ta, separator, len, len)
     }
+}
+
+unsafe fn join_elements(
+    ta: *const TypedArrayHeader,
+    separator: *const crate::string::StringHeader,
+    len: usize,
+    current: usize,
+) -> *mut crate::string::StringHeader {
+    use crate::string::{js_string_from_bytes, StringHeader};
+    if len == 0 {
+        return js_string_from_bytes(ptr::null(), 0);
+    }
+    let kind = crate::typedarray::element_kind(ta);
+    // Owned: a BigInt element read allocates, and the separator has no root.
+    let sep_str = if separator.is_null() {
+        ",".to_owned()
+    } else {
+        let sep_len = (*separator).byte_len as usize;
+        let sep_data = (separator as *const u8).add(std::mem::size_of::<StringHeader>());
+        std::str::from_utf8_unchecked(std::slice::from_raw_parts(sep_data, sep_len)).to_owned()
+    };
+    let mut result = String::new();
+    let present = len.min(current);
+    for i in 0..present {
+        if i > 0 {
+            result.push_str(&sep_str);
+        }
+        result.push_str(&super::format::format_typed_value(
+            kind,
+            load_at(ta, i),
+            false,
+        ));
+    }
+    // Lost elements read as undefined and contribute only separators.
+    for _ in present.max(1)..len {
+        result.push_str(&sep_str);
+    }
+    let ret = js_string_from_bytes(result.as_ptr(), result.len() as u32);
+    std::hint::black_box(&result);
+    drop(result);
+    ret
 }
 
 /// `ta.join(sepValue)` — NaN-boxed-separator entry point mirroring
@@ -58,9 +73,14 @@ pub extern "C" fn js_typed_array_join_value(
     ta: *const TypedArrayHeader,
     separator_value: f64,
 ) -> *mut crate::string::StringHeader {
-    let separator = if separator_value.to_bits() == crate::value::TAG_UNDEFINED {
-        ptr::null()
-    } else {
+    let ta = clean_ta_ptr(ta);
+    if ta.is_null() || separator_value.to_bits() == crate::value::TAG_UNDEFINED {
+        return js_typed_array_join(ta, ptr::null());
+    }
+    let len = unsafe { crate::buffer::store::validated_length(ta as usize) };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_raw_const_ptr(ta);
+    let separator = {
         // `ToString(separator)`: a Symbol separator is a TypeError (§7.1.17),
         // not a "Symbol(…)" rendering.
         if unsafe { crate::symbol::js_is_symbol(separator_value) } != 0 {
@@ -68,7 +88,12 @@ pub extern "C" fn js_typed_array_join_value(
         }
         crate::value::js_jsvalue_to_string(separator_value) as *const crate::string::StringHeader
     };
-    js_typed_array_join(ta, separator)
+    unsafe {
+        receiver.with_const_ptr::<TypedArrayHeader, _>(|ta| {
+            let current = crate::buffer::store::length(ta as usize);
+            join_elements(ta, separator, len, current)
+        })
+    }
 }
 
 /// `ta.slice(start, end?)` — returns a NEW same-kind TypedArray with the
@@ -84,40 +109,59 @@ pub extern "C" fn js_typed_array_slice(
         return typed_array_alloc(KIND_FLOAT64, 0);
     }
     unsafe {
-        let kind = crate::typedarray::element_kind(ta);
-        let len = crate::typedarray::element_length(ta) as i32;
-        let start_idx = if start < 0 {
-            (len + start).max(0) as u32
-        } else {
-            (start as u32).min(len as u32)
-        };
-        let end_idx = if end == i32::MAX {
-            len as u32
-        } else if end < 0 {
-            (len + end).max(0) as u32
-        } else {
-            (end as u32).min(len as u32)
-        };
-        let slice_len = end_idx.saturating_sub(start_idx);
-        // 23.2.3.27 step 10: A = TypedArraySpeciesCreate(O, « count »).
-        let choice = species::species_constructor(ta as usize, kind);
-        let result = species::species_create_length(&choice, kind, slice_len as usize);
-        if slice_len > 0 {
-            if let species::SpeciesChoice::Default = choice {
-                // Fast same-kind path: raw byte-copy preserves exact element
-                // bits — e.g. Float NaN payloads (`slice/bit-precision`), which
-                // a load→f64→store round-trip would canonicalize.
-                let out = species::result_as_ptr(result);
-                let esz = elem_size_for_kind(kind);
-                let src = (data_ptr(ta) as *const u8).add(start_idx as usize * esz);
-                let dst = data_ptr_mut(out);
-                ptr::copy_nonoverlapping(src, dst, slice_len as usize * esz);
-            } else {
-                species::copy_range_into(result, ta, start_idx as usize, slice_len as usize);
-            }
-        }
-        species::result_as_ptr(result)
+        let len = crate::buffer::store::validated_length(ta as usize) as i32;
+        slice_with_length(ta, len, start, end)
     }
+}
+
+/// The length witness precedes both observable index conversions.
+pub(crate) unsafe fn slice_with_length(
+    ta: *const TypedArrayHeader,
+    len: i32,
+    start: i32,
+    end: i32,
+) -> *mut TypedArrayHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_raw_const_ptr(ta);
+    let kind = crate::typedarray::element_kind(ta);
+    let start_idx = if start < 0 {
+        (len + start).max(0) as u32
+    } else {
+        (start as u32).min(len as u32)
+    };
+    let end_idx = if end == i32::MAX {
+        len as u32
+    } else if end < 0 {
+        (len + end).max(0) as u32
+    } else {
+        (end as u32).min(len as u32)
+    };
+    let slice_len = end_idx.saturating_sub(start_idx);
+    // 23.2.3.27 step 10: A = TypedArraySpeciesCreate(O, « count »).
+    let choice = species::species_constructor(ta as usize, kind);
+    let result = species::species_create_length(&choice, kind, slice_len as usize);
+    if slice_len > 0 {
+        // Species access can detach or shrink the source before the copy.
+        let ta = receiver.with_const_ptr::<TypedArrayHeader, _>(|ptr| ptr);
+        let live = crate::buffer::store::validated_length(ta as usize);
+        let count = (slice_len as usize).min(live.saturating_sub(start_idx as usize));
+        if count == 0 {
+            return species::result_as_ptr(result);
+        }
+        if let species::SpeciesChoice::Default = choice {
+            // Fast same-kind path: raw byte-copy preserves exact element
+            // bits — e.g. Float NaN payloads (`slice/bit-precision`), which
+            // a load→f64→store round-trip would canonicalize.
+            let out = species::result_as_ptr(result);
+            let esz = elem_size_for_kind(kind);
+            let src = data_ptr(ta).add(start_idx as usize * esz);
+            let dst = data_ptr_mut(out);
+            ptr::copy_nonoverlapping(src, dst, count * esz);
+        } else {
+            species::copy_range_into(result, ta, start_idx as usize, count);
+        }
+    }
+    species::result_as_ptr(result)
 }
 
 /// `ta.reverse()` — in-place reversal; returns the same typed array.
@@ -128,7 +172,7 @@ pub extern "C" fn js_typed_array_reverse(ta: *mut TypedArrayHeader) -> *mut Type
         return ta;
     }
     unsafe {
-        let len = crate::typedarray::element_length(ta) as usize;
+        let len = crate::buffer::store::validated_length(ta as usize);
         if len <= 1 {
             return ta;
         }
@@ -156,16 +200,6 @@ pub extern "C" fn js_typed_array_reverse(ta: *mut TypedArrayHeader) -> *mut Type
     }
 }
 
-/// `ValidateTypedArray` for `fill`: a detached or out-of-bounds view throws.
-unsafe fn validate_fill_receiver(ta: *const TypedArrayHeader) {
-    let addr = ta as usize;
-    if crate::buffer::is_detached_buffer(crate::buffer::store::owner(addr))
-        || crate::buffer::store::out_of_bounds(addr)
-    {
-        throw_type_error(b"Cannot perform %TypedArray%.prototype.fill on a detached or out-of-bounds ArrayBuffer");
-    }
-}
-
 /// `ta.fill(value, start?, end?)` — in-place fill; returns the same typed
 /// array. Follows %TypedArray%.prototype.fill: `value` is converted once
 /// (ToNumber / ToBigInt) before `start` and `end`, the range is clamped
@@ -186,8 +220,7 @@ pub extern "C" fn js_typed_array_fill(
         return ta;
     }
     unsafe {
-        validate_fill_receiver(ta);
-        let len = crate::typedarray::element_length(ta) as isize;
+        let len = crate::buffer::store::validated_length(ta as usize) as isize;
         let kind = crate::typedarray::element_kind(ta);
         // The conversions run user code that can collect and move objects:
         // everything used after the first one is re-read from a root.
@@ -231,8 +264,7 @@ pub extern "C" fn js_typed_array_fill(
         // The conversions can run user code that detaches or resizes the buffer.
         let ta = ta_root.with_mut_ptr::<TypedArrayHeader, _>(|ta_root_ptr| ta_root_ptr);
         let v = v_root.get_nanbox_f64();
-        validate_fill_receiver(ta);
-        let e = (e as usize).min(crate::typedarray::element_length(ta) as usize);
+        let e = (e as usize).min(crate::buffer::store::validated_length(ta as usize));
         let s = s as usize;
         if s >= e {
             return ta;
@@ -275,10 +307,8 @@ pub extern "C" fn js_typed_array_fill(
     }
 }
 
-/// `ta.subarray(begin?, end?)` — returns a NEW same-kind TypedArray that
-/// COPIES the selected range. (Perry materializes rather than aliasing the
-/// backing store; observationally identical for reads and independent writes
-/// of the common cases #3148 targets.)
+/// Subarray shares the backing buffer. Its constructor checks the original
+/// byte offset even when the public byteOffset getter reports zero.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_array_subarray(
     ta: *const TypedArrayHeader,
@@ -329,7 +359,7 @@ pub extern "C" fn js_typed_array_subarray(
         let elem = elem_size_for_kind(kind) as u32;
         let buffer = crate::typedarray_view::js_typed_array_backing_buffer(ta);
         let byte_offset =
-            crate::typedarray_view::js_typed_array_byte_offset(ta) + (b as u32) * elem;
+            crate::buffer::view::lookup(ta as usize).map_or(0, |v| v.offset) + (b as u32) * elem;
         let buffer_val = crate::value::js_nanbox_pointer(buffer as i64);
         let off_val = byte_offset as f64;
         // #10873 (ES2024): a subarray of a length-tracking view taken WITHOUT an

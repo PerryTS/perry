@@ -61,9 +61,9 @@ function confirmDelete(): void {
     alertWithButtons(
         "Delete Item?",
         "This action cannot be undone.",
-        ["Cancel", "Delete"],
+        ["Delete", "Cancel"],
         (index: number) => {
-            if (index === 1) {
+            if (index === 0) {
                 console.log("user confirmed delete")
             }
         },

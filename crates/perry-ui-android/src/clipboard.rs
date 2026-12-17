@@ -1,11 +1,6 @@
 use crate::jni_bridge;
 use jni::JValue;
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
 /// Read the current text from the system clipboard.
 /// Returns a NaN-boxed string (f64) or TAG_UNDEFINED if empty.
 pub fn read() -> f64 {
@@ -29,17 +24,12 @@ pub fn read() -> f64 {
                         .try_to_string(env)
                         .map(|js| js.into())
                         .unwrap_or_default();
-                    let bytes = s.as_bytes();
-                    unsafe {
-                        let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                        return js_nanbox_string(str_ptr as i64);
-                    }
+                    return perry_ui::js::string(&s);
                 }
             }
         }
 
-        // Return TAG_UNDEFINED
-        f64::from_bits(0x7FFC_0000_0000_0001)
+        perry_ui::js::optional_string(None)
     })
 }
 

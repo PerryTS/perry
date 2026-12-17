@@ -1,6 +1,9 @@
 //! The base64 surface Perry uses: standard/URL alphabets, strict padded or
 //! unpadded decoding, and optional padding for source maps. No JS allocation.
 //! Node Buffer's permissive codecs remain in perry-runtime.
+
+#![forbid(unsafe_code)]
+
 use std::fmt;
 
 pub mod alphabet {

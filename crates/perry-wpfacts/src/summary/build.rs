@@ -1599,7 +1599,7 @@ fn keyed_param(
                     // run's key is still that one value at every use. The
                     // call's result and operands are checked below.
                     Cons::MCall { .. } => {}
-                    Cons::Load { dst, .. } if !k.contains(dst) => {}
+                    Cons::Load { dst, .. } | Cons::ExportsLoad { dst, .. } if !k.contains(dst) => {}
                     // `delete o[key]` (ncc's require drops the cache record
                     // of a factory that throws): it reads the key,
                     // ToPropertyKey, and deletes the one property that names
@@ -1761,7 +1761,9 @@ fn args_index_reads(
     for (ci, (h, c)) in s.cons.iter().enumerate() {
         if set.contains(h) {
             match c {
-                Cons::Load { key, dst, .. } if !set.contains(dst) => {
+                Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. }
+                    if !set.contains(dst) =>
+                {
                     if let crate::model::Key::Named(at) = key {
                         let t = &atoms[*at as usize];
                         if let Ok(j) = t.parse::<u32>() {

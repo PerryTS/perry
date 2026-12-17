@@ -19,6 +19,7 @@ pub mod callback;
 pub mod camera;
 pub mod clipboard;
 pub mod deeplinks;
+pub mod device_check;
 pub mod dialog;
 pub mod drag_drop;
 // Legacy synchronous JNI fetch (HttpURLConnection). Its `js_fetch_*` exports
@@ -29,20 +30,21 @@ pub mod fetch;
 pub mod ffi;
 pub mod file_dialog;
 mod gc;
-#[cfg(feature = "geisterhand")]
-pub mod geisterhand_style;
 pub mod geolocation;
 pub mod image_picker;
 pub mod jni_bridge;
 pub mod keyboard;
 pub mod keychain;
+pub mod locale;
 pub mod location;
 pub mod media_playback;
 pub mod menu;
 pub mod network;
 pub mod pointer;
+pub mod preferences;
 #[cfg(feature = "geisterhand")]
 pub mod screenshot;
+mod shared_preferences;
 pub mod sheet;
 pub mod state;
 pub mod system;

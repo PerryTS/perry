@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use perry_runtime::promise::Promise;
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
+use perry_runtime::string::StringHeader;
 
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, Message, WebSocket};
@@ -322,7 +322,7 @@ pub extern "C" fn js_ws_receive(handle: i64) -> *mut StringHeader {
     let conns = CONNECTIONS.lock().unwrap();
     if let Some(Some(conn)) = conns.get(idx - 1) {
         if let Some(msg) = conn.messages.lock().unwrap().pop_front() {
-            js_string_from_bytes(msg.as_ptr(), msg.len() as u32)
+            perry_ui::js::raw_string(&msg) as *mut StringHeader
         } else {
             std::ptr::null_mut()
         }

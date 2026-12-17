@@ -666,6 +666,7 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
             ty: Type::Number,
             mutable: false,
             init: Some(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(local(1)),
                 index: Box::new(Expr::Binary {
                     byte_offset: 0,
@@ -678,11 +679,13 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
         },
         // A proven numeric index keeps its existing byte-store fast path.
         Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(local(1)),
             index: Box::new(int(1)),
             value: Box::new(int(11)),
         }),
         Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(local(1)),
             index: Box::new(Expr::String("0".to_string())),
             value: Box::new(int(12)),
@@ -855,6 +858,7 @@ fn length(local_id: u32) -> Expr {
 
 fn buffer_set(buffer_id: u32, index: Expr) -> Stmt {
     Stmt::Expr(Expr::BufferIndexSet {
+        element_offset: 0,
         buffer: Box::new(local(buffer_id)),
         index: Box::new(index),
         value: Box::new(int(1)),

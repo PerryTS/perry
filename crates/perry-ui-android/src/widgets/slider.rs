@@ -1,6 +1,7 @@
 use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
+use perry_ui::geisterhand::{self, Event, Widget};
 
 /// Set the value of an existing SeekBar widget.
 pub fn set_value(handle: i64, value: f64) {
@@ -96,6 +97,13 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
         let global =
             jni_bridge::new_global_ref(env, seek_bar).expect("Failed to create global ref");
         let handle = super::register_widget(global);
+        geisterhand::register(
+            handle,
+            Widget::Slider,
+            Event::Change,
+            on_change,
+            std::ptr::null(),
+        );
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }

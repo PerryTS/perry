@@ -1194,7 +1194,6 @@ impl<'a> Gen<'a> {
             // operand and nothing is called on it.
             Expr::ArrayIsArray(..)
             | Expr::BooleanCoerce(..)
-            | Expr::IsUndefinedOrBareNan(..)
             | Expr::NumberIsNaN(..)
             | Expr::NumberIsFinite(..)
             | Expr::NumberIsInteger(..)
@@ -1371,7 +1370,6 @@ impl<'a> Gen<'a> {
             | Expr::ChildProcessExecFile { .. }
             | Expr::ChildProcessExecFileSync { .. }
             | Expr::ChildProcessSpawnBackground { .. }
-            | Expr::FetchWithOptions { .. }
             | Expr::FetchGetWithAuth { .. }
             | Expr::FetchPostWithAuth { .. }
             | Expr::NetCreateServer { .. }

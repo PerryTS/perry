@@ -10,17 +10,14 @@
 //!   Bus         0x20000001 ..= 0x2FFFFFFF  — AVAudioMixerNode group (0 = master)
 
 use crate::ffi::{
-    class_addMethod, js_nanbox_get_pointer, js_promise_run_microtasks, js_run_stdlib_pump,
-    objc_allocateClassPair, objc_getClass, objc_registerClassPair, sel_registerName,
+    class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
+    sel_registerName,
 };
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-}
 
 // =============================================================================
 // Handle classification
@@ -81,7 +78,7 @@ struct SoundEntry {
     default_volume: f32,
     bus_handle: f64,
     is_streaming: bool,
-    on_loaded: Option<f64>,
+    on_loaded: Option<Callback>,
 }
 
 struct VoiceEntry {
@@ -95,7 +92,7 @@ struct VoiceEntry {
     is_paused: bool,
     looping: bool,
     volume: f32,
-    on_ended: Option<f64>,
+    on_ended: Option<Callback>,
     /// True once user/runtime stops the voice explicitly — used by streaming
     /// loop to avoid re-scheduling after stop().
     manually_stopped: bool,
@@ -133,23 +130,6 @@ thread_local! {
     static PENDING_LOADED: RefCell<Vec<usize>> = RefCell::new(Vec::new());
     static WARNED_SET_PAN: RefCell<bool> = RefCell::new(false);
     static WARNED_VARISPEED_FALLBACK: RefCell<bool> = RefCell::new(false);
-}
-
-pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    SOUNDS.with(|sounds| {
-        for sound in sounds.borrow_mut().iter_mut().flatten() {
-            if let Some(callback) = sound.on_loaded.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        }
-    });
-    VOICES.with(|voices| {
-        for voice in voices.borrow_mut().iter_mut().flatten() {
-            if let Some(callback) = voice.on_ended.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        }
-    });
 }
 
 // =============================================================================
@@ -280,7 +260,7 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
                 Some(c) => c,
                 None => return 0,
             };
-            let ns_path = objc2_foundation::NSString::from_str(&filename);
+            let ns_path = objc2_foundation::NSString::from_str(&crate::assets::resolve(&filename));
             url = msg_send![url_cls, fileURLWithPath: &*ns_path];
         }
         if url.is_null() {
@@ -384,7 +364,7 @@ pub extern "C" fn perry_audio_on_loaded(sound: f64, callback: f64) {
     SOUNDS.with(|s| {
         let mut sounds = s.borrow_mut();
         if let Some(Some(entry)) = sounds.get_mut(idx) {
-            entry.on_loaded = Some(callback);
+            entry.on_loaded = Some(Callback::new(callback));
         } else {
             return;
         }
@@ -631,13 +611,9 @@ fn drain_pending_callbacks() {
                 .and_then(|o| o.as_mut())
                 .and_then(|e| e.on_loaded.take())
         });
-        if let Some(closure_f64) = cb {
-            unsafe {
-                js_run_stdlib_pump();
-                let _ = js_promise_run_microtasks();
-                let ptr = js_nanbox_get_pointer(closure_f64);
-                let _ = js_closure_call0(ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-            }
+        if let Some(callback) = cb {
+            perry_ui::js::pump();
+            callback.run();
         }
     }
 
@@ -690,13 +666,9 @@ fn drain_pending_callbacks() {
                 _ => (None, false),
             }
         });
-        if let Some(closure_f64) = cb {
-            unsafe {
-                js_run_stdlib_pump();
-                let _ = js_promise_run_microtasks();
-                let ptr = js_nanbox_get_pointer(closure_f64);
-                let _ = js_closure_call0(ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-            }
+        if let Some(callback) = cb {
+            perry_ui::js::pump();
+            callback.run();
         }
         if should_clean {
             // Detach the player node (and varispeed) from the engine and free the slot.
@@ -1324,7 +1296,7 @@ pub extern "C" fn perry_audio_on_ended(playback: f64, callback: f64) {
     VOICES.with(|v| {
         let mut voices = v.borrow_mut();
         if let Some(Some(entry)) = voices.get_mut(idx) {
-            entry.on_ended = Some(callback);
+            entry.on_ended = Some(Callback::new(callback));
         }
     });
 }

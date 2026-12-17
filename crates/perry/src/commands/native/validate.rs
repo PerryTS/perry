@@ -182,7 +182,9 @@ fn read_crate_name(root: &Path) -> Result<String> {
 
 fn run_cargo_build(root: &Path) -> Result<()> {
     use std::process::Command;
-    let status = Command::new("cargo")
+    let mut cmd = Command::new("cargo");
+    crate::commands::cargo_paths::remap_paths(&mut cmd, None);
+    let status = cmd
         .arg("build")
         .arg("--release")
         .current_dir(root)

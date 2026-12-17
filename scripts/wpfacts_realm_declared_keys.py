@@ -26,7 +26,7 @@ over it may yield before the program writes one (ECMA-262 14.7.5.9; every other 
 non-enumerable, clause 17), ENUM-DEL (`builtins::global_enumerable_key`).
 Symbol keys are left out of key rows: R1 never takes a symbol key.
 `strings <owner> <key> <declaration>` rows name a key whose value the realm declares a host array of
-strings (`value = dynamic, elements = string`): the array the runtime makes, its elements strings.
+strings (dynamic elements or a static string table): the array the runtime makes, its elements strings.
 `record <owner> <key> <declaration>` rows name a key whose value the realm declares a host object whose
 own values are strings (`kind = exotic, values = string`: `process.env`): the one object the runtime makes,
 of prototype %Object.prototype%, its own values strings; a [[Set]] on it stores ToString(v).
@@ -62,6 +62,15 @@ def namespace_holder(name, kind):
                       and "." not in name)
     return intrinsic_ctor or (kind in ("constructor", "namespace")
                               and not any(c in name for c in ".%:"))
+
+
+def string_array(declaration):
+    if declaration.get("elements") == "string":
+        return True
+    storage = declaration.get("storage", {})
+    elements = storage.get("elements", [])
+    return (storage.get("kind") == "array" and bool(elements)
+            and all(element["kind"] == "string" for element in elements))
 
 
 def member_properties(declarations, holder, inherited):
@@ -132,8 +141,11 @@ def rows(realm):
                 if (node_module(name, kind) and prop.get("value", {}).get("kind") == "reference"
                         and host_object(value, declarations.get(value, {}).get("kind"))):
                     out.add(("object", name, prop["key"], value))
-                if (prop.get("value", {}).get("kind") == "dynamic"
-                        and declarations.get(value, {}).get("elements") == "string"):
+                # A host array of strings, held directly (`argv = runtime(process.argv)`)
+                # or as a reference to its own declaration
+                # (`rootCertificates = ref("node:tls.rootCertificates")`).
+                if (prop.get("value", {}).get("kind") in ("dynamic", "reference")
+                        and string_array(declarations.get(value, {}))):
                     out.add(("strings", name, prop["key"], value))
                 if (prop.get("value", {}).get("kind") == "dynamic"
                         and declarations.get(value, {}).get("values") == "string"):

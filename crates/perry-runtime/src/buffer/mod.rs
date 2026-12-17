@@ -164,7 +164,7 @@ pub use u8_codec::{
 };
 
 // ---- Re-exports: indexed access / slice / Uint8Array.set ----
-pub(crate) use access::buffer_slice_copy;
+pub(crate) use access::{buffer_at, buffer_slice_copy, copy_byte_range};
 pub use access::{
     js_buffer_get, js_buffer_index_get_value, js_buffer_set, js_buffer_set_from,
     js_buffer_set_from_value, js_buffer_slice,

@@ -42,15 +42,9 @@ mod extras;
 pub(crate) mod key_add_edge;
 pub(super) use extras::ShapeExtras;
 
-/// Static body identity of a ConstFn slot. This is image metadata, never a
-/// closure pointer or a GC edge. Entries are sorted by slot in a shape.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ConstFnSlotInfo {
-    pub slot: u32,
-    pub info: u64,
-}
-
-const _: () = assert!(std::mem::align_of::<ShapeExtras>() >= 2);
+pub(crate) use perry_abi::shape_record::ConstFnSlotInfo;
+use perry_abi::shape_record::IMAGE_EXTRAS;
+const _: () = assert!(std::mem::align_of::<ShapeExtras>() >= 4);
 // Birth/store facts and weak integrity edges share the same record extension.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ShapeExtras>() == 96);
@@ -107,7 +101,7 @@ pub(crate) fn has_tail_infos(infos: &[ConstFnSlotInfo]) -> bool {
 /// of `ShapeExtras::tail_to_any`.
 pub(crate) fn tail_words(infos: &[ConstFnSlotInfo]) -> usize {
     infos.last().map_or(0, |entry| {
-        (entry.slot / crate::object::field_rep::REP_SLOTS) as usize
+        perry_abi::shape_record::constfn_tail_words(entry.slot)
     })
 }
 
@@ -185,8 +179,8 @@ pub(crate) struct ShapeRecord {
     /// `field_rep::identity`, folded into the
     /// facts key only when nonzero.
     pub(super) rep: u64,
-    /// Zero, a low-bit-tagged scalar rollback parent, or an aligned, owned
-    /// [`ShapeExtras`] address. Ordinary reverse edges need no allocation.
+    /// Zero, an odd scalar rollback parent, or a ShapeExtras pointer
+    /// with the IMAGE_EXTRAS bit set for image-owned storage.
     /// Fixed width keeps the slab layout identical on ILP32/LP64.
     extras: u64,
     /// Borrowed stable identity-word address; zero for DEFAULT/null/per-object.
@@ -339,6 +333,51 @@ const _: () = {
     }
 };
 const _: () = assert!(super::shapes_birth_width::TRACKING_BIRTHS <= RECORD_BIRTHS_MAX);
+
+// R-ROW-IMAGE: the record's layout is the shared
+// `perry_abi::shape_record::PerryShapeRecordV1` (the driver writes image rows
+// of it): every field at the same offset, the same size and alignment, so a
+// record and its image row are the same bytes.
+const _: () = {
+    use perry_abi::shape_record::PerryShapeRecordV1 as Abi;
+    use std::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<ShapeRecord>() == size_of::<Abi>());
+    assert!(align_of::<ShapeRecord>() == align_of::<Abi>());
+    assert!(offset_of!(ShapeRecord, keys) == offset_of!(Abi, keys));
+    assert!(offset_of!(ShapeRecord, semantic_generation) == offset_of!(Abi, semantic_generation));
+    assert!(offset_of!(ShapeRecord, proto_id) == offset_of!(Abi, proto_id));
+    assert!(offset_of!(ShapeRecord, logical_key_count) == offset_of!(Abi, logical_key_count));
+    assert!(
+        offset_of!(ShapeRecord, live_inline_slot_count) == offset_of!(Abi, live_inline_slot_count)
+    );
+    assert!(offset_of!(ShapeRecord, hole_count) == offset_of!(Abi, hole_count));
+    assert!(offset_of!(ShapeRecord, flags_and_kind) == offset_of!(Abi, flags_and_kind));
+    assert!(offset_of!(ShapeRecord, position_bound) == offset_of!(Abi, position_bound));
+    assert!(offset_of!(ShapeRecord, special_constfn_mask) == offset_of!(Abi, special_constfn_mask));
+    assert!(offset_of!(ShapeRecord, rep) == offset_of!(Abi, rep));
+    assert!(offset_of!(ShapeRecord, extras) == offset_of!(Abi, extras));
+    assert!(offset_of!(ShapeRecord, proto_cell) == offset_of!(Abi, proto_cell));
+    assert!(
+        offset_of!(ShapeRecord, keys_node_and_element_kind)
+            == offset_of!(Abi, keys_node_and_element_kind)
+    );
+    assert!(offset_of!(ShapeRecord, family_and_enum) == offset_of!(Abi, family_and_enum));
+    assert!(offset_of!(ShapeRecord, probe) == offset_of!(Abi, probe));
+    assert!(offset_of!(ShapeRecord, colour_mask) == offset_of!(Abi, colour_mask));
+    assert!(offset_of!(ShapeRecord, colour_store_mask) == offset_of!(Abi, colour_store_mask));
+    assert!(offset_of!(ShapeRecord, shape_id) == offset_of!(Abi, shape_id));
+    assert!(offset_of!(ShapeRecord, layout_word) == offset_of!(Abi, layout_word));
+};
+
+impl ShapeRecord {
+    /// The record an image row of the shared layout holds (the same bytes).
+    #[inline(always)]
+    pub(crate) const fn from_abi(row: perry_abi::shape_record::PerryShapeRecordV1) -> ShapeRecord {
+        // SAFETY: the two types have one layout (asserted above), and every
+        // field is a plain integer.
+        unsafe { std::mem::transmute(row) }
+    }
+}
 
 const _: () = assert!(std::mem::size_of::<ShapeRecord>() == crate::codegen_abi::SHAPE_RECORD_SIZE);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, probe) == 80);
@@ -500,27 +539,8 @@ impl ShapeRecord {
             | (u32::from(facts) << ENUM_FACTS_SHIFT);
     }
 
-    const EMPTY: ShapeRecord = ShapeRecord {
-        keys: 0,
-        semantic_generation: 0,
-        proto_id: 0,
-        logical_key_count: 0,
-        live_inline_slot_count: 0,
-        hole_count: 0,
-        flags_and_kind: 0,
-        position_bound: 0,
-        special_constfn_mask: 0,
-        rep: 0,
-        extras: 0,
-        proto_cell: 0,
-        keys_node_and_element_kind: 0,
-        family_and_enum: 0,
-        probe: 0,
-        colour_mask: [0; 2],
-        colour_store_mask: [0; 2],
-        shape_id: ShapeId(0),
-        layout_word: LayoutWord(0),
-    };
+    pub(super) const EMPTY: ShapeRecord =
+        ShapeRecord::from_abi(perry_abi::shape_record::PerryShapeRecordV1::EMPTY);
 
     #[inline]
     pub(super) fn present(&self) -> bool {
@@ -900,7 +920,7 @@ impl ShapeRecord {
         } else {
             // SAFETY: the live slab record owns this allocation; copies of
             // the record borrow it and a rekey transfers its ownership.
-            unsafe { &(*(self.extras as usize as *const ShapeExtras)).constfn_infos }
+            unsafe { &(*self.extras_ptr()).constfn_infos }
         }
     }
 
@@ -911,7 +931,7 @@ impl ShapeRecord {
             &[]
         } else {
             // SAFETY: the live slab record owns this allocation.
-            unsafe { &(*(self.extras as usize as *const ShapeExtras)).brands }
+            unsafe { &(*self.extras_ptr()).brands }
         }
     }
 
@@ -974,7 +994,7 @@ impl ShapeRecord {
             return 0;
         }
         // SAFETY: the extension is owned by this live record.
-        let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+        let extras = unsafe { &*self.extras_ptr() };
         extras
             .tail_to_any
             .get(word)
@@ -993,7 +1013,7 @@ impl ShapeRecord {
             return false;
         }
         // SAFETY: the extension is owned by this live record.
-        let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+        let extras = unsafe { &*self.extras_ptr() };
         extras
             .tail_to_any
             .iter()
@@ -1006,7 +1026,7 @@ impl ShapeRecord {
             (0, 0)
         } else {
             // SAFETY: the extension is owned by this live record.
-            let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+            let extras = unsafe { &*self.extras_ptr() };
             (
                 extras
                     .to_nopointer
@@ -1026,7 +1046,7 @@ impl ShapeRecord {
         assert!(self.has_boxed_extras());
         let bit = 1u32 << (slot % crate::object::field_rep::REP_SLOTS);
         // SAFETY: the record owns the extension for its entire live span.
-        let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+        let extras = unsafe { &*self.extras_ptr() };
         let word = match (slot / crate::object::field_rep::REP_SLOTS) as usize {
             0 => &extras.to_any,
             k => &extras.tail_to_any[k - 1],
@@ -1034,19 +1054,87 @@ impl ShapeRecord {
         word.fetch_or(bit, std::sync::atomic::Ordering::AcqRel) & bit == 0
     }
 
-    /// R-STATIC-BAND S2: `self` and `other` agree in every field but their
-    /// extension pointers, and their extensions hold the same body list.
+    #[inline]
+    fn extras_ptr(&self) -> *mut ShapeExtras {
+        debug_assert!(self.has_boxed_extras());
+        (self.extras & !IMAGE_EXTRAS) as usize as *mut ShapeExtras
+    }
+
+    /// # Safety
+    /// The adopted LP64 seed owns a writable header after the body array.
+    pub(super) unsafe fn with_image_extras(
+        mut self,
+        seed: &crate::codegen_abi::PerryStaticSeedV1,
+        mask: u32,
+    ) -> Self {
+        let header = seed.constfn.add(seed.constfn_count as usize);
+        self.extras = header as usize as u64 | IMAGE_EXTRAS;
+        self.special_constfn_mask = mask;
+        self
+    }
+
     pub(super) fn same_but_extension(&self, other: &ShapeRecord) -> bool {
         let mut this = *self;
         this.extras = other.extras;
-        this == *other && self.constfn_infos() == other.constfn_infos()
+        if this != *other || !self.has_boxed_extras() || !other.has_boxed_extras() {
+            return false;
+        }
+        // SAFETY: both records are live during birth verification.
+        let (a, b) = unsafe { (&*self.extras_ptr(), &*other.extras_ptr()) };
+        use std::sync::atomic::Ordering::Relaxed;
+        a.constfn_infos[..] == b.constfn_infos[..]
+            && a.brands[..] == b.brands[..]
+            && a.tail_to_any.len() == b.tail_to_any.len()
+            && a.tail_to_any
+                .iter()
+                .zip(b.tail_to_any.iter())
+                .all(|(x, y)| x.load(Relaxed) == y.load(Relaxed))
+            && a.to_nopointer.load(Relaxed) == b.to_nopointer.load(Relaxed)
+            && a.to_any.load(Relaxed) == b.to_any.load(Relaxed)
+            && a.rollback_parent.load(Relaxed) == b.rollback_parent.load(Relaxed)
+            && a.created_birth_shape.load(Relaxed) == b.created_birth_shape.load(Relaxed)
+            && a.field_define_target == b.field_define_target
+            && a.integrity_targets == b.integrity_targets
+            && a.integrity_flags == b.integrity_flags
+            && a.steps.is_none()
+            && b.steps.is_none()
     }
 
-    /// Called only when a record is retired, not when it is copied or rekeyed.
-    /// The returned slab record owns the pointer until this call consumes it.
+    /// Retire the only live owner. Image storage survives, including all
+    /// slices. Only the optional steps were allocated by this agent.
+    ///
+    /// Clearing the learned bits of an image header is sound where freeing a
+    /// heap extension is, by the same two proofs:
+    /// - Retirement (`remove_descriptor_indexed_under`): no receiver carries
+    ///   the shape, and no cache or generated global can stamp it again.
+    ///   A lost `to_any` bit has no reader left.
+    /// - Slab destruction (`ShapeSlab::drop`): the agent's state dies with
+    ///   its thread. Receivers may still exist then, but a header is read
+    ///   only through a record, and the records go with the slab.
+    ///
+    /// A cleared header is not adopted again in this process. Only the agent
+    /// `static_shapes::claim_static_band` admits takes image headers, and its
+    /// `BAND_CLAIMED` is never reset, so a later record of the same seed
+    /// (a second primary, a host restart) has a heap extension.
     pub(super) unsafe fn release_extras(self) {
-        if self.has_boxed_extras() {
-            drop(Box::from_raw(self.extras as usize as *mut ShapeExtras));
+        if !self.has_boxed_extras() {
+            return;
+        }
+        if self.extras & IMAGE_EXTRAS == 0 {
+            drop(Box::from_raw(self.extras_ptr()));
+            return;
+        }
+        let x = &mut *self.extras_ptr();
+        x.steps = None;
+        x.field_define_target = 0;
+        x.integrity_targets = [0; 3];
+        x.integrity_flags = 0;
+        *x.to_nopointer.get_mut() = 0;
+        *x.to_any.get_mut() = 0;
+        *x.rollback_parent.get_mut() = 0;
+        *x.created_birth_shape.get_mut() = 0;
+        for word in x.tail_to_any.iter() {
+            word.store(0, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -1199,7 +1287,7 @@ impl ShapeRecord {
             // A descriptor borrows only extension metadata. The scalar
             // reverse edge stays on its record and is never a pointer.
             extras: if self.has_boxed_extras() {
-                self.extras
+                self.extras & !IMAGE_EXTRAS
             } else {
                 0
             },
@@ -1274,11 +1362,12 @@ pub(super) fn facts_key_proto(
 #[optimize(size)]
 fn new_extras(infos: &[ConstFnSlotInfo], brands: &[u64]) -> u64 {
     let extras = Box::new(ShapeExtras {
-        constfn_infos: infos.into(),
+        constfn_infos: Box::<[ConstFnSlotInfo]>::from(infos).into(),
         tail_to_any: (0..tail_words(infos))
             .map(|_| std::sync::atomic::AtomicU32::new(0))
-            .collect(),
-        brands: brands.into(),
+            .collect::<Box<[_]>>()
+            .into(),
+        brands: Box::<[u64]>::from(brands).into(),
         to_nopointer: std::sync::atomic::AtomicU32::new(0),
         to_any: std::sync::atomic::AtomicU32::new(0),
         rollback_parent: std::sync::atomic::AtomicU32::new(0),
@@ -1368,23 +1457,18 @@ pub(super) fn facts_key_proto_with_special(
     perry_abi::facts::facts_finish(h)
 }
 
-/// The ConstFn half of [`facts_key_proto_with_special`], out of line: a body
-/// folds as its metadata identity (the owner's registration index and the
-/// entry ordinal, JST4), not as the address of its info record.
 #[cold]
 #[inline(never)]
-fn fold_constfn_infos(mut h: u64, infos: &[ConstFnSlotInfo]) -> u64 {
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let fold = |acc: u64, word: u64| (acc ^ word).wrapping_mul(FNV_PRIME);
-    h = fold(h, 0x7_4346_4e);
-    for entry in infos {
-        h = fold(h, u64::from(entry.slot));
-        h = fold(
-            h,
-            crate::builtins::fn_metadata_owner::info_identity_word(entry.info),
-        );
-    }
-    h
+fn fold_constfn_infos(h: u64, infos: &[ConstFnSlotInfo]) -> u64 {
+    perry_abi::facts::facts_fold_constfn(
+        h,
+        infos.iter().map(|entry| {
+            (
+                entry.slot,
+                crate::builtins::fn_metadata_owner::info_identity_word(entry.info),
+            )
+        }),
+    )
 }
 
 /// The brand half of [`facts_key_proto_with_special`], out of line: almost
@@ -1746,6 +1830,9 @@ pub(crate) struct ShapeSlab<const GB: u32 = { crate::codegen_abi::LAYOUT_GEN_BIT
     /// generations are spent never enters (so with no generation bits,
     /// nothing does).
     free_rows: Vec<u32>,
+    /// Dynamic publications so far, fresh and reused rows alike (the
+    /// `PERRY_GC_LOG` row line: [`Self::dynamic_row_usage`]).
+    minted: u64,
     /// This is the agent's slab (the runtime state's shape table), so it
     /// publishes its directories into [`AGENT_SHAPE_DIR`]. A slab a test
     /// builds on its own does not.
@@ -2329,14 +2416,11 @@ mod facts_fold_tests;
 /// Dynamic rows per chunk: one 4 KiB page of 128-byte records.
 pub(crate) const DYNAMIC_CHUNK_ROWS: u32 = 4096 / 128;
 /// First dynamic row of the process: one fixed value, independent of any
-/// image's static row count S (an image needs S <= this), so a dynamic
-/// LayoutWord names one shape in the whole process whatever image an agent
-/// runs. ILP32/Wasm Regions hold only 1 << 16 rows.
-pub(crate) const DYNAMIC_BASE_ROWS: u32 = if cfg!(target_pointer_width = "64") {
-    1 << 20
-} else {
-    1 << 14
-};
+/// image's static row count S (an image needs S <= this, which the compiler
+/// checks against the same definition), so a dynamic LayoutWord names one
+/// shape in the whole process whatever image an agent runs.
+pub(crate) const DYNAMIC_BASE_ROWS: u32 =
+    crate::codegen_abi::static_layout_rows_limit(cfg!(not(target_pointer_width = "64")));
 
 /// The process-wide chunk space. Allocator state, not a cache: `next` hands
 /// out never-used chunks (one atomic per 32 rows); `free` records the chunks
@@ -2391,6 +2475,12 @@ impl ChunkAllocator {
     }
 }
 pub(super) static CHUNKS: ChunkAllocator = ChunkAllocator::new();
+
+/// Chunks the process claimed so far (never handed out twice): the
+/// `PERRY_GC_LOG` row line.
+pub(crate) fn dynamic_chunks_claimed() -> u32 {
+    CHUNKS.next.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The chunks one agent owns. The first few live inline, so a typical agent
 /// (one or two chunks) allocates nothing for the list.

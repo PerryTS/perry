@@ -106,6 +106,7 @@ fn k() -> Expr {
 
 fn byte() -> Expr {
     Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(3)),
         index: Box::new(Expr::Integer(0)),
     }
@@ -236,7 +237,14 @@ fn unproven_byte_reads_are_leaves_only_under_toint32() {
     assert_eq!(bits(&byte()), None);
     assert_eq!(bits(&mul(byte(), byte())), None);
     assert_eq!(bits(&add(byte(), Expr::Integer(1))), None);
-    assert_eq!(bits(&bin(BinaryOp::BitOr, add(byte(), Expr::Integer(1)), Expr::Integer(0))), Some(32));
+    assert_eq!(
+        bits(&bin(
+            BinaryOp::BitOr,
+            add(byte(), Expr::Integer(1)),
+            Expr::Integer(0)
+        )),
+        Some(32)
+    );
     assert_eq!(bits(&and(byte(), Expr::Integer(0x0f))), Some(4));
     assert_eq!(bits(&bin(BinaryOp::BitXor, byte(), x())), Some(32));
     assert_eq!(bits(&add(and(byte(), Expr::Integer(0xff)), x())), Some(33));

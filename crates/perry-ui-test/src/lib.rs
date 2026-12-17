@@ -9,6 +9,8 @@
 //! type definitions, the [`full`] / `S` / `U` shorthands sub-modules import,
 //! and the public re-exports.
 
+#![forbid(unsafe_code)]
+
 use std::sync::LazyLock;
 
 mod features;

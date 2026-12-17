@@ -235,6 +235,7 @@ pub(crate) fn try_lower_arith(
     let l = arith_to_number(ctx, left, lk, &l_raw)?;
     let r_raw = lower_expr(ctx, right)?;
     let r = arith_to_number(ctx, right, rk, &r_raw)?;
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &l, &r);
     Ok(Some(ieee(ctx, op, &l, &r)))
 }
 
@@ -342,6 +343,7 @@ fn lower_nan_tree_root(
 ) -> Result<String> {
     let (lv, ln) = lower_nan_tree(ctx, left)?;
     let (rv, rn) = lower_nan_tree(ctx, right)?;
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &lv, &rv);
     let v = ieee(ctx, op, &lv, &rv);
     if !(ln || rn) {
         return Ok(v);
@@ -436,6 +438,7 @@ pub(crate) fn try_lower_add(
     let l = arith_to_number(ctx, left, lk, &l_raw)?;
     let r_raw = lower_expr(ctx, right)?;
     let r = arith_to_number(ctx, right, rk, &r_raw)?;
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &l, &r);
     Ok(Some(ctx.block().fadd(&l, &r)))
 }
 

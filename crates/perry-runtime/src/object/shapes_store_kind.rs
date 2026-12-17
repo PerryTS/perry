@@ -254,6 +254,7 @@ unsafe fn report_disagreement(obj: *const ObjectHeader) -> ! {
 /// # Safety
 /// `obj` is a live shaped `ObjectHeader`; `id` names a live descriptor.
 unsafe fn stamp_twin(obj: *mut ObjectHeader, id: LayoutWord) {
+    crate::object::layout_desc::debug_assert_word_admits(obj, (*obj).parent_class_id, id);
     (*obj).parent_class_id = crate::object::layout_desc::carry_shadow((*obj).parent_class_id, id).0;
     super::log_stamped_shape_keys(id.0);
     if !crate::arena::pointer_in_nursery(obj as usize) {
