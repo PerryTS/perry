@@ -23,29 +23,20 @@ crate::realm_decl! { "node:child_process.execSync", effects = { coerce(arg(0), T
 /// `status`/`signal`/`pid`/`output`/`stdout`/`stderr`/`cmd`, so this diverges
 /// via `js_throw` rather than returning. Returns a NaN-boxed value. #1937/#1938.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_child_process_exec_sync(
-    cmd_ptr: *const StringHeader,
-    options_ptr: *const ObjectHeader,
-) -> f64 {
-    cp_sync_settle(exec_sync(cmd_ptr, options_ptr))
+pub extern "C" fn js_child_process_exec_sync(cmd_ptr: *const StringHeader, options: f64) -> f64 {
+    cp_sync_settle(exec_sync(cmd_ptr, options))
 }
 
 /// The body of [`js_child_process_exec_sync`]; what it throws is returned so
 /// the captured output is released first.
-fn exec_sync(
-    cmd_ptr: *const StringHeader,
-    options_ptr: *const ObjectHeader,
-) -> Result<f64, CpSyncThrow> {
+fn exec_sync(cmd_ptr: *const StringHeader, options: f64) -> Result<f64, CpSyncThrow> {
     cp_require_process_support();
     // The command is copied out before anything else: an inline command
     // arrives in a `js_ffi_arg_ptr` scratch header, which the next strips on
     // this thread reuse, and every option Get below can run a getter.
     let cmd_str = unsafe { cp_read_command(cmd_ptr) };
-    let opts_val = if options_ptr.is_null() {
-        cp_undefined()
-    } else {
-        cp_box_ptr(options_ptr as *const u8)
-    };
+    // `options` is the operand's JS value (an inline string has no address).
+    let opts_val = cp_options_value(options);
     // `encoding` and every later option is a Get that can run a getter and
     // collect: the options are read back from their root.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -107,18 +98,18 @@ crate::realm_decl! { "node:child_process.spawnSync", effects = { coerce(arg(0), 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_sync(
     cmd_ptr: *const StringHeader,
-    args_ptr: *const crate::array::ArrayHeader,
-    options_ptr: *const ObjectHeader,
+    args: f64,
+    options: f64,
 ) -> *mut ObjectHeader {
-    cp_sync_settle(spawn_sync(cmd_ptr, args_ptr, options_ptr))
+    cp_sync_settle(spawn_sync(cmd_ptr, args, options))
 }
 
 /// The body of [`js_child_process_spawn_sync`]; an output too long to decode
 /// is returned so the captured output is released before the throw.
 fn spawn_sync(
     cmd_ptr: *const StringHeader,
-    args_ptr: *const crate::array::ArrayHeader,
-    options_ptr: *const ObjectHeader,
+    args: f64,
+    options: f64,
 ) -> Result<*mut ObjectHeader, CpSyncThrow> {
     cp_require_process_support();
     if cmd_ptr.is_null() {
@@ -136,11 +127,8 @@ fn spawn_sync(
     // are copied out before the first option, as node's
     // `normalizeSpawnArguments` does.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let opts = scope.root_nanbox_f64(cp_options_from_raw_args(
-        args_ptr as i64,
-        options_ptr as i64,
-    ));
-    let arg_strs = unsafe { cp_read_arg_strings(validate::cp_validate_raw_args(args_ptr as i64)) };
+    let opts = scope.root_nanbox_f64(cp_options_from_args(args, options));
+    let arg_strs = cp_args_from_value(validate::cp_validate_args(args));
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
 
     // Build command (run the file directly — spawnSync does not use a shell
@@ -385,6 +373,7 @@ pub extern "C" fn js_child_process_exec_file(
     let file_str = unsafe { cp_read_string_header(file_ptr) };
     validate::cp_validate_no_null_bytes("file", &file_str);
     validate::cp_validate_args(args_val);
+    validate::cp_validate_exec_file_options(opts_val);
     let arg_strs = cp_args_from_value(args_val);
     // execFile defaults to utf8 (callback stdout/stderr are strings).
     let mode = cp_read_output_mode(opts_val, true);
@@ -459,6 +448,7 @@ fn exec_file_sync(file_ptr: i64, args_val: f64, opts_val: f64) -> Result<f64, Cp
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
     let arg_strs = cp_args_from_value(validate::cp_validate_args(args_val));
+    validate::cp_validate_exec_file_options(opts.get_nanbox_f64());
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), false);
     if file_str.is_empty() {
         return Ok(cp_box_output(b"", &mode));

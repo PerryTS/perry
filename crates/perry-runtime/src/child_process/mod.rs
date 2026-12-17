@@ -94,8 +94,8 @@ pub use registry::{
 // value_util.rs — NaN-box value helpers.
 pub(crate) use value_util::{
     cp_args_from_value, cp_array_ptr, cp_box_ptr, cp_box_string, cp_box_string_bytes,
-    cp_coerce_string, cp_get_field, cp_make_buffer, cp_object_ptr, cp_options_from_raw_args,
-    cp_read_arg_strings, cp_read_string_header, cp_set_field, cp_this, cp_undefined,
+    cp_coerce_string, cp_get_field, cp_make_buffer, cp_object_ptr, cp_options_from_args,
+    cp_options_value, cp_read_string_header, cp_set_field, cp_this, cp_undefined,
     cp_value_to_bytes, cp_value_to_string,
 };
 
@@ -169,7 +169,7 @@ mod tests {
     fn test_exec_sync_echo() {
         let cmd = "echo hello";
         let cmd_ptr = js_string_from_bytes(cmd.as_ptr(), cmd.len() as u32);
-        let result = js_child_process_exec_sync(cmd_ptr, std::ptr::null());
+        let result = js_child_process_exec_sync(cmd_ptr, cp_undefined());
 
         // #1937: execSync returns a Buffer by default; verify it carries the
         // echoed bytes.
@@ -190,12 +190,30 @@ mod tests {
     fn exec_sync_runs_an_inline_command_from_its_scratch_header() {
         let value = JSValue::short_string_unchecked(b"echo");
         let cmd = crate::value::js_ffi_arg_ptr(f64::from_bits(value.bits())) as *const StringHeader;
-        let result = js_child_process_exec_sync(cmd, std::ptr::null());
+        let result = js_child_process_exec_sync(cmd, cp_undefined());
         assert!(JSValue::from_bits(result.to_bits()).is_pointer());
         let buf =
             (result.to_bits() & crate::value::POINTER_MASK) as *const crate::buffer::BufferHeader;
         // `echo` with no arguments prints one newline.
         assert_eq!(unsafe { crate::buffer::store::raw_length(buf as usize) }, 1);
+    }
+
+    /// `execSync("echo a", "utf8")`: the options operand is an inline string
+    /// value. Node spreads it into an object of index keys, which sets no
+    /// option, so stdout is a Buffer. The entry reads options only off a heap
+    /// object and never boxes the string as one.
+    #[cfg(not(windows))]
+    #[test]
+    fn exec_sync_reads_no_option_off_an_inline_string() {
+        let cmd = "echo a";
+        let cmd_ptr = js_string_from_bytes(cmd.as_ptr(), cmd.len() as u32);
+        let opts = JSValue::short_string_unchecked(b"utf8");
+        let result = js_child_process_exec_sync(cmd_ptr, f64::from_bits(opts.bits()));
+        assert!(JSValue::from_bits(result.to_bits()).is_pointer());
+        let buf =
+            (result.to_bits() & crate::value::POINTER_MASK) as *const crate::buffer::BufferHeader;
+        assert!(crate::buffer::is_registered_buffer(buf as usize));
+        assert_eq!(unsafe { crate::buffer::store::raw_length(buf as usize) }, 2);
     }
 
     #[test]
@@ -223,7 +241,8 @@ mod tests {
         let hi = js_string_from_bytes(b"hi".as_ptr(), 2);
         crate::array::js_array_push_f64(args, crate::value::js_nanbox_string(hi as i64));
 
-        let result = js_child_process_spawn_sync(cmd_ptr, args, std::ptr::null());
+        let result =
+            js_child_process_spawn_sync(cmd_ptr, cp_box_ptr(args as *const u8), cp_undefined());
         assert!(!result.is_null());
         let get = |name: &[u8]| -> f64 {
             let k = js_string_from_bytes(name.as_ptr(), name.len() as u32);
