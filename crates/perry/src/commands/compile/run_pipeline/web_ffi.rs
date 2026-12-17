@@ -43,13 +43,16 @@ pub(super) fn bind_declares(
     }
     if !quiet && !unbound.is_empty() {
         let cwd = std::env::current_dir().ok();
+        let mut lines = BTreeMap::new();
         let mut declared: Vec<_> = unbound
             .iter()
             .map(|(name, path)| {
-                let line = std::fs::read_to_string(path)
-                    .ok()
-                    .and_then(|text| declare_line(&text, path, name));
-                (*path, line, *name)
+                let lines = lines.entry(*path).or_insert_with(|| {
+                    std::fs::read_to_string(path)
+                        .map(|text| declare_lines(&text, path))
+                        .unwrap_or_default()
+                });
+                (*path, lines.get(*name).copied(), *name)
             })
             .collect();
         declared.sort();
@@ -101,39 +104,45 @@ fn location(path: &Path, line: Option<usize>, cwd: Option<&Path>) -> String {
     }
 }
 
-/// The 1-based line of the first body-less `function <name>` declaration in
-/// `text`, read from its parsed span, so a comment or string spelling the same
-/// declaration does not count.
-fn declare_line(text: &str, path: &Path, name: &str) -> Option<usize> {
+/// The 1-based line of the first body-less `function` declaration of each name
+/// in `text`, read from its parsed span, so a comment or string spelling the
+/// same declaration does not count. Empty when `text` does not parse.
+fn declare_lines(text: &str, path: &Path) -> BTreeMap<String, usize> {
     use swc_ecma_visit::{Visit, VisitWith};
-    struct FirstDeclare<'a> {
-        name: &'a str,
-        lo: Option<u32>,
+    struct Declares<'a> {
+        text: &'a str,
+        lines: BTreeMap<String, usize>,
     }
-    impl Visit for FirstDeclare<'_> {
+    impl Visit for Declares<'_> {
         fn visit_fn_decl(&mut self, decl: &swc_ecma_ast::FnDecl) {
-            if self.lo.is_none() && decl.function.body.is_none() && &*decl.ident.sym == self.name {
-                self.lo = Some(decl.ident.span.lo.0);
+            // SWC numbers a lone source file's bytes from 1.
+            let offset = (decl.ident.span.lo.0 as usize).checked_sub(1);
+            if let (None, Some(before)) = (
+                &decl.function.body,
+                offset.and_then(|offset| self.text.get(..offset)),
+            ) {
+                self.lines
+                    .entry(decl.ident.sym.to_string())
+                    .or_insert_with(|| before.matches('\n').count() + 1);
             }
             decl.visit_children_with(self);
         }
     }
-    let module = perry_parser::parse_typescript_with_warnings(
+    let mut declares = Declares {
         text,
-        &path.to_string_lossy(),
-        &mut Vec::new(),
-    )
-    .ok()?;
-    let mut find = FirstDeclare { name, lo: None };
-    module.visit_with(&mut find);
-    // SWC numbers a lone source file's bytes from 1.
-    let offset = (find.lo? as usize).checked_sub(1)?;
-    Some(text.get(..offset)?.matches('\n').count() + 1)
+        lines: BTreeMap::new(),
+    };
+    if let Ok(module) =
+        perry_parser::parse_typescript_with_warnings(text, &path.to_string_lossy(), &mut Vec::new())
+    {
+        module.visit_with(&mut declares);
+    }
+    declares.lines
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{declare_line, warning};
+    use super::{declare_lines, warning};
 
     #[test]
     fn a_few_names_get_a_line_each() {
@@ -167,9 +176,17 @@ mod tests {
         let text = "// declare function hostInc(n: number): number;\n\
                     const s = 'declare function hostInc';\nfunction hostIncr() {}\n\
                     export declare function  hostInc(n: number): number;\n";
-        assert_eq!(declare_line(text, app, "hostInc"), Some(4));
-        let ambient = "declare global {\n  function onTick$(): void;\n}\n";
-        assert_eq!(declare_line(ambient, app, "onTick$"), Some(2));
-        assert_eq!(declare_line(ambient, app, "onTick"), None);
+        let lines = declare_lines(text, app);
+        assert_eq!(
+            lines.into_iter().collect::<Vec<_>>(),
+            [("hostInc".into(), 4)]
+        );
+        let ambient = "declare global {\n  function onTick$(): void;\n  function b(): void;\n  \
+                       function b(n: number): void;\n}\n";
+        let lines = declare_lines(ambient, app);
+        assert_eq!(
+            lines.into_iter().collect::<Vec<_>>(),
+            [("b".into(), 3), ("onTick$".into(), 2)]
+        );
     }
 }
