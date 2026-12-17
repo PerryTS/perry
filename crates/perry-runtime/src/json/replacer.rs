@@ -159,10 +159,11 @@ unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
                 }
             };
         }
-        // Only plain JS objects carry a `toJSON` field worth probing; arrays /
-        // buffers / errors don't, and probing them would walk an unrelated
-        // layout. `object_get_to_json` itself guards on a null keys_array.
-        if crate::gc_type_is_object!(gc_obj_type(ptr))
+        // Plain JS objects and Error cells carry a `toJSON` worth probing
+        // (an Error's resolves through [[Get]]); buffers and other native
+        // layouts don't, and probing them would walk an unrelated layout.
+        if (crate::gc_type_is_object!(gc_obj_type(ptr))
+            || gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR)
             && !crate::buffer::is_registered_buffer(ptr as usize)
         {
             return match object_get_to_json(ptr) {
@@ -356,8 +357,17 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
             }
         }
         crate::gc::GC_TYPE_ERROR => {
-            // Error objects have a dedicated layout; Node emits "{}" (#928).
-            buf.push_str("{}");
+            // An Error is an ordinary object to JSON (#928: `{}` only when it
+            // has no own enumerable property); its members are read through
+            // internal operations, with the replacer applied to each.
+            super::stringify_proxy::stringify_error(
+                replaced,
+                buf,
+                indent,
+                depth,
+                super::stringify_proxy::Replacer::Function(replacer),
+                true,
+            );
         }
         crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => {
             // Map/Set have a non-ObjectHeader layout; Node serializes both
@@ -1003,6 +1013,20 @@ pub(crate) unsafe fn stringify_value_pretty(
         // generic object walk below read its internal slots as fields and emitted
         // `{"field0":null}`. Detected by the header magic (never a raw deref).
 
+        // An Error's own enumerable properties (an fs error's `errno`/`code`/
+        // `syscall`/`path`) and its `toJSON` are read through internal
+        // operations, as in the compact walk.
+        if gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR {
+            super::stringify_proxy::stringify_error(
+                value,
+                buf,
+                indent,
+                depth,
+                super::stringify_proxy::Replacer::None,
+                false,
+            );
+            return;
+        }
         // #6519: a nested WHATWG `URL` must serialize as its `href` string, not
         // be walked as a plain object (its `searchParams` back-reference trips
         // the circular-structure detector). Mirrors the compact-path branch in
@@ -1016,7 +1040,6 @@ pub(crate) unsafe fn stringify_value_pretty(
             gc_obj_type(ptr),
             crate::gc::GC_TYPE_MAP
                 | crate::gc::GC_TYPE_SET
-                | crate::gc::GC_TYPE_ERROR
                 // A Promise has no enumerable own properties either — Node emits `{}`.
                 // Perry's PromiseHeader is not an ObjectHeader, so the generic walk
                 // below read its slots as fields (it fell all the way through to the
@@ -1313,6 +1336,9 @@ pub(crate) unsafe fn stringify_object_pretty(
         // matching fix (test262 JSON/stringify/value-string-escape-ascii).
         write_escaped_wtf8_bytes(buf, key_name, false);
         buf.push_str(": ");
+        // SerializeJSONProperty(key, holder): a member's `toJSON` receives
+        // its own key, as in the compact walk.
+        set_to_json_key_str(&String::from_utf8_lossy(key_name));
         let field_val = entry_values.get(i);
         stringify_value_pretty(field_val, TYPE_UNKNOWN, buf, indent, inner_indent_count);
         if i + 1 < entries.len() {
@@ -1497,6 +1523,8 @@ pub(crate) unsafe fn stringify_array_pretty(
         {
             buf.push_str("null");
         } else {
+            // An element's `toJSON` receives its stringified index.
+            set_to_json_key_index(i as usize);
             stringify_value_pretty(elem, TYPE_UNKNOWN, buf, indent, inner_indent_count);
         }
         if i + 1 < len {
