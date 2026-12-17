@@ -597,6 +597,8 @@ pub struct Gen<'a> {
     pub(crate) exports_keys: Vec<exports_key::ModuleExports>,
     /// Sabotage `exportskey-guard`: R-EXPORTS-KEY skips its cycle guard (G).
     pub exportskey_sabotage: bool,
+    /// Negative control for SITEW. Omit the literal's accessor installation.
+    pub sitew_sabotage: bool,
     /// RPG1b: the walk is at a statement of a function body (`order_ok`),
     /// inside that many loops of it (`StoreSite::in_loop`).
     pub order_ok: bool,
@@ -605,8 +607,8 @@ pub struct Gen<'a> {
     /// (`FuncInfo::at_most_once`; the module's top level): at loop depth 0 a
     /// class expression of it is evaluated at most once.
     pub at_most_once_pos: bool,
-    /// Object-literal IIFE parameter node → the literal template it births.
-    pub iife_birth: FxHashMap<NodeId, TmplId>,
+    /// Object-literal IIFE (module, function id) → the literal template it births.
+    pub iife_birth: FxHashMap<(u32, u32), TmplId>,
     /// Construction-phase analysis of plain functions used as constructors.
     pub fn_phase: FxHashMap<FnIdx, CtorPhase>,
     /// DECISIONS 149b: the receiver-rooted stores (`rooted.rs`), by
@@ -1088,6 +1090,7 @@ impl<'a> Gen<'a> {
             once_ids: Vec::new(),
             exports_keys: Vec::new(),
             exportskey_sabotage: false,
+            sitew_sabotage: false,
             order_ok: false,
             loop_depth: 0,
             at_most_once_pos: false,

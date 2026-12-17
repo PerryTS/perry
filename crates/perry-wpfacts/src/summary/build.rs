@@ -960,6 +960,19 @@ fn plan(
                     return;
                 }
                 match disposition(m, lex, &dof, &oset, f, h, c) {
+                    // SITEW: eager generation may already have applied
+                    // Accessor to the template closure. Its derived install
+                    // carries that template token. Replay the generating
+                    // constraint instead, with each run's own closure and
+                    // holder. Both endpoints must belong to this slice.
+                    Ok(true)
+                        if matches!(*c, Cons::AccessorInstall { key, setter, from, .. }
+                            if dof.get(&from) == Some(&f)
+                            && dof.get(&h) == Some(&f)
+                            && m.nodes[from as usize].cons.iter().any(|rule| {
+                                matches!(*rule, Cons::Accessor { holder, key: k, setter: s }
+                                    if holder == h && k == key && s == setter)
+                            })) => {}
                     // A hole mark the body's own computed store derived on
                     // its object: each run's copy of that store derives it
                     // on the run's copy of the object from the run's own key

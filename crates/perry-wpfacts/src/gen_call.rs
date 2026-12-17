@@ -34,7 +34,7 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         // The object-literal IIFE: `(o => { js_object_literal_define(o, …);
         // …; return o })(seed)`. Its defines are the literal's birth.
-        if let (Expr::Closure { params, .. }, [seed]) = (callee, args) {
+        if let (Expr::Closure { params, func_id, .. }, [seed]) = (callee, args) {
             if crate::decl_units::obj_literal_iife(params) && literal_seed(seed) {
                 // An exported method literal's seed is its shape class,
                 // its constructor storing `undefined` into every field the
@@ -73,8 +73,11 @@ impl<'a> Gen<'a> {
                         .find_map(|t| self.m.tmpl_of(t))
                 });
                 if let Some(tm) = tm {
-                    let pn = self.local(fx.module, params[0].id);
-                    self.iife_birth.insert(pn, tm);
+                    // SITEW: register_fn must create the parameter in the
+                    // IIFE's own frame. Calling local here creates it in
+                    // the caller, so the IIFE summary installs each run's
+                    // getter on the union of every run's literal births.
+                    self.iife_birth.insert((fx.module, *func_id), tm);
                 }
                 #[cfg(test)]
                 if let Expr::Closure { func_id, .. } = callee {
@@ -1319,6 +1322,9 @@ impl<'a> Gen<'a> {
                         },
                     );
                 }
+                if self.sitew_sabotage && birth_tm.is_some() {
+                    return self.prim_node(prim::UNDEF);
+                }
                 for (i, which) in [(2usize, 0u8), (3, 1)] {
                     if let Some(f) = arg(i) {
                         self.m.cons(
@@ -1684,9 +1690,13 @@ impl<'a> Gen<'a> {
 
     /// The literal template born by an object-literal IIFE when the first
     /// argument is that IIFE's parameter.
-    fn iife_param_template(&self, _fx: &Fx, args: &[NodeId]) -> Option<TmplId> {
-        let first = *args.first()?;
-        self.iife_birth.get(&first).copied()
+    fn iife_param_template(&self, fx: &Fx, args: &[NodeId]) -> Option<TmplId> {
+        let first = args.first()?;
+        let f = self.m.funcs.get(fx.f as usize)?;
+        if f.params.first()? != first {
+            return None;
+        }
+        self.iife_birth.get(&(fx.module, f.func_id)).copied()
     }
 }
 
