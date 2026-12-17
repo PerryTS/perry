@@ -149,6 +149,15 @@ impl LlBlock {
         self.terminated
     }
 
+    /// True if this block's terminator can branch to `label`.
+    pub fn branches_to(&self, label: &str) -> bool {
+        match self.instructions.last() {
+            Some(crate::inst::LlInst::Br { label: l, .. }) => l == label,
+            Some(crate::inst::LlInst::CondBr { t, f, .. }) => t == label || f == label,
+            _ => false,
+        }
+    }
+
     /// Mark the block terminated after emitting a terminator through
     /// `emit_raw` (e.g. `catchswitch`/`catchret` in the SEH dispatch, which
     /// have no dedicated builder methods). Without this the block would
