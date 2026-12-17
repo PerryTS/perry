@@ -171,8 +171,9 @@ pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
 }
 
 /// `asymmetricKeyObject.export({ format: "jwk" })` for RSA and P-256 keys: the
-/// PEM-backed surrogate is re-encoded as a plain JWK object.
-pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64) -> f64 {
+/// PEM-backed surrogate is re-encoded as a plain JWK object. A private key throws
+/// when `options` has a `passphrase`, because a JWK cannot be encrypted.
+pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64, options: f64) -> f64 {
     use crate::crypto::util::{
         ec_p256_private_jwk_object, ec_p256_public_jwk_object, rsa_private_jwk_object,
         rsa_public_jwk_object,
@@ -181,6 +182,9 @@ pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64) -> f64 {
         .unwrap_or_else(|| throw_type_error("KeyObject.export receiver is not a KeyObject"));
     let key_string = string_from_jsvalue(key_bits.to_bits())
         .unwrap_or_else(|| throw_type_error("KeyObject.export receiver is not a KeyObject"));
+    if runtime_kind == 2 {
+        crate::crypto::util::refuse_jwk_export_encryption(options.to_bits());
+    }
     let object = match (asym_type, runtime_kind) {
         (1, 2) => {
             parse_rsa_private_key_pem(&key_string).and_then(|key| rsa_private_jwk_object(&key))
@@ -220,14 +224,15 @@ unsafe fn okp_jwk_object(
 ) -> *mut perry_runtime::ObjectHeader {
     use perry_base64::Engine;
     let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-    let obj = js_object_alloc(0, 4);
-    set_object_string_field(obj, b"kty", "OKP");
-    set_object_string_field(obj, b"crv", crv);
-    set_object_string_field(obj, b"x", &b64u(public));
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 4));
+    set_object_string_field(obj.get_raw_mut_ptr(), b"kty", "OKP");
+    set_object_string_field(obj.get_raw_mut_ptr(), b"crv", crv);
+    set_object_string_field(obj.get_raw_mut_ptr(), b"x", &b64u(public));
     if let Some(secret) = secret {
-        set_object_string_field(obj, b"d", &b64u(secret));
+        set_object_string_field(obj.get_raw_mut_ptr(), b"d", &b64u(secret));
     }
-    obj
+    obj.get_raw_mut_ptr()
 }
 
 /// node's `export({ format: "pem" })` of an asymmetric KeyObject: the PEM it

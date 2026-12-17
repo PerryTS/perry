@@ -451,6 +451,7 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let (modulus_bits, public_exponent) = rsa_keygen_options(options.get_nanbox_f64());
+    refuse_unencryptable_keygen(options.get_nanbox_f64());
     let private_key = generate_rsa_key(modulus_bits, public_exponent)?;
     let public_key = RsaPublicKey::from(&private_key);
     let public_pem = rsa_public_key_to_pem(&public_key).unwrap_or_default();
@@ -508,6 +509,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
     // JWK encodings of `secp384r1` / `secp521r1` are still P-256-only.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let options_handle = scope.root_nanbox_f64(options_bits);
+    refuse_unencryptable_keygen(options_handle.get_nanbox_f64());
     let options = || options_handle.get_nanbox_f64().to_bits();
     let wants_jwk = keygen_encoding_wants_jwk(options(), b"publicKeyEncoding")
         || keygen_encoding_wants_jwk(options(), b"privateKeyEncoding");
@@ -885,3 +887,7 @@ pub unsafe extern "C" fn js_crypto_decapsulate_async(
 #[cfg(test)]
 #[path = "kem_tests.rs"]
 mod kem_tests;
+
+#[cfg(test)]
+#[path = "keygen_encoding_tests.rs"]
+mod keygen_encoding_tests;

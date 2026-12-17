@@ -201,37 +201,102 @@ fn decrypt_private_pem(pem: &str, passphrase: &[u8]) -> Option<String> {
     pem::encode_string(PRIVATE_KEY_LABEL, pem::LineEnding::LF, key.as_bytes()).ok()
 }
 
+/// The passphrase an encoding option bag encrypts a private key with, `None`
+/// when it asks for no encryption. Any other request throws as node's
+/// `parseKeyEncoding` does. `options_name` is node's spelling of the bag.
+unsafe fn encryption_passphrase(encoding_bits: u64, options_name: &str) -> Option<Vec<u8>> {
+    use perry_runtime::validators::throw_invalid_arg_value;
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let encoding = scope.root_nanbox_f64(f64::from_bits(encoding_bits));
+    let field = |name: &[u8]| object_field_value(encoding.get_nanbox_f64().to_bits(), name);
+    let refuse = |name: &str, reason: &str, value: JSValue| -> ! {
+        let received = super::mac::inspected(f64::from_bits(value.bits()));
+        throw_invalid_arg_value(&format!("{options_name}.{name}"), reason, &received)
+    };
+    let cipher_value = field(b"cipher");
+    if cipher_value.is_undefined() || cipher_value.is_null() {
+        if field(b"passphrase").is_undefined() {
+            return None;
+        }
+        refuse(
+            "cipher",
+            "is required when a passphrase is specified",
+            cipher_value,
+        );
+    }
+    if !cipher_value.is_any_string() {
+        refuse("cipher", "is invalid", cipher_value);
+    }
+    let cipher = string_from_jsvalue(cipher_value.bits()).unwrap_or_default();
+    let value = field(b"passphrase");
+    let passphrase = if value.is_any_string() {
+        bytes_from_value_bits(value.bits())
+    } else {
+        super::mac::buffer_source_bytes(f64::from_bits(value.bits()))
+    };
+    let Some(passphrase) = passphrase else {
+        refuse("passphrase", "is invalid", value);
+    };
+    if !cipher.eq_ignore_ascii_case("aes-256-cbc") {
+        perry_runtime::fs::validate::throw_error_with_code(
+            "Unknown cipher",
+            "ERR_CRYPTO_UNKNOWN_CIPHER",
+        );
+    }
+    Some(passphrase)
+}
+
+fn throw_jwk_encryption() -> ! {
+    perry_runtime::fs::validate::throw_error_with_code(
+        "The selected key encoding jwk does not support encryption.",
+        "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS",
+    )
+}
+
+/// node's check of `privateKey.export({ format: "jwk" })`: only `passphrase`
+/// counts as an encryption request.
+pub(crate) unsafe fn refuse_jwk_export_encryption(options_bits: u64) {
+    if !object_field_value(options_bits, b"passphrase").is_undefined() {
+        throw_jwk_encryption();
+    }
+}
+
+/// Throws when `privateKeyEncoding` asks to encrypt a key whose format is not
+/// `pem`, the only one this module encrypts. Node returns such a JWK in the
+/// clear; this refuses it.
+pub(super) unsafe fn refuse_unencryptable_keygen(options: f64) {
+    let Some(encoding) = object_field_bits(options.to_bits(), b"privateKeyEncoding") else {
+        return;
+    };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let encoding = scope.root_nanbox_f64(f64::from_bits(encoding));
+    let bits = || encoding.get_nanbox_f64().to_bits();
+    let format = object_field_string(bits(), b"format").unwrap_or_default();
+    if format.eq_ignore_ascii_case("pem")
+        || encryption_passphrase(bits(), "options.privateKeyEncoding").is_none()
+    {
+        return;
+    }
+    if format.eq_ignore_ascii_case("jwk") {
+        throw_jwk_encryption();
+    }
+    perry_runtime::fs::validate::throw_error_with_code(
+        "Encrypting a generated private key requires format 'pem'",
+        "ERR_CRYPTO_UNSUPPORTED_OPERATION",
+    )
+}
+
 /// A private key's PKCS#8 `pem` as an encoding option bag asks for it:
 /// encrypted when the bag names a `cipher`, never in the clear instead.
-/// `options_name` is node's spelling of the bag in its errors.
 pub(crate) unsafe fn private_pem_for_encoding(
     pem: String,
     encoding_bits: u64,
     options_name: &str,
 ) -> String {
-    use perry_runtime::fs::validate::throw_error_with_code;
     use pkcs8::der::pem;
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let encoding = scope.root_nanbox_f64(f64::from_bits(encoding_bits));
-    let cipher = object_field_string(encoding.get_nanbox_f64().to_bits(), b"cipher");
-    let passphrase = object_field_bytes(encoding.get_nanbox_f64().to_bits(), b"passphrase");
-    let (cipher, passphrase) = match (cipher, passphrase) {
-        (None, None) => return pem,
-        (Some(cipher), Some(passphrase)) => (cipher, passphrase),
-        (cipher, _) => {
-            let (field, reason) = match cipher {
-                Some(_) => ("passphrase", "is invalid"),
-                None => ("cipher", "is required when a passphrase is specified"),
-            };
-            perry_runtime::fs::validate::throw_type_error_with_code(
-                &format!("The property '{options_name}.{field}' {reason}. Received undefined"),
-                "ERR_INVALID_ARG_VALUE",
-            )
-        }
+    let Some(passphrase) = encryption_passphrase(encoding_bits, options_name) else {
+        return pem;
     };
-    if !cipher.eq_ignore_ascii_case("aes-256-cbc") {
-        throw_error_with_code("Unknown cipher", "ERR_CRYPTO_UNKNOWN_CIPHER");
-    }
     pem::decode_vec(pem.as_bytes())
         .ok()
         .filter(|(label, _)| *label == PRIVATE_KEY_LABEL)
@@ -250,7 +315,7 @@ pub(crate) unsafe fn private_pem_for_encoding(
             .ok()
         })
         .unwrap_or_else(|| {
-            throw_error_with_code(
+            perry_runtime::fs::validate::throw_error_with_code(
                 "The private key cannot be encrypted",
                 "ERR_CRYPTO_UNSUPPORTED_OPERATION",
             )
@@ -721,17 +786,22 @@ pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
         .map(str::to_string)
 }
 
-pub(super) unsafe fn object_field_bits(obj_bits: u64, name: &[u8]) -> Option<u64> {
+/// `obj[name]`, `undefined` when `obj_bits` is not an object.
+unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
     if (obj_bits >> 48) as u16 != 0x7FFD {
-        return None;
+        return JSValue::undefined();
     }
     let obj_ptr = (obj_bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader;
     if (obj_ptr as usize) < 0x1000 {
-        return None;
+        return JSValue::undefined();
     }
     let key_ptr = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = js_object_get_field_by_name(obj_ptr, key_ptr);
-    let bits = val.bits();
+    js_object_get_field_by_name(obj_ptr, key_ptr)
+}
+
+/// `obj[name]`, `None` for `undefined`, `null` and booleans.
+pub(super) unsafe fn object_field_bits(obj_bits: u64, name: &[u8]) -> Option<u64> {
+    let bits = object_field_value(obj_bits, name).bits();
     if (bits >> 48) as u16 == 0x7FFC {
         None
     } else {
@@ -1150,6 +1220,7 @@ pub(super) unsafe fn keygen_pair_object(
 ) -> *mut ObjectHeader {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
+    refuse_unencryptable_keygen(options.get_nanbox_f64());
     let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
     for (name, key, kind) in [
         (&b"publicKey"[..], public, KeyKind::Public),

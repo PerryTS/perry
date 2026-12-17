@@ -178,7 +178,8 @@ unsafe fn dispatch_installed(
                     // rooted receiver rather than the pre-call `s_ptr`.
                     let key_value =
                         f64::from_bits(JSValue::string_ptr(receiver_string() as *mut _).bits());
-                    let dispatch_args = [key_value];
+                    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+                    let dispatch_args = [key_value, arg_at(0).unwrap_or(undefined)];
                     return Some(dispatch(
                         b"keyObjectExportJwk".as_ptr(),
                         "keyObjectExportJwk".len(),
