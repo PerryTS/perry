@@ -455,6 +455,7 @@ pub(crate) fn try_lower_store(
     let lane = value_discarded
         && (integer_index || key_is_number(ctx, index))
         && store_lane_admitted(ctx, value, kind, proven);
+    let number = !lane && super::dispatch::math_operand_is_proven_number(ctx, value);
     crate::rooting::with_operands_rooted_across(
         ctx,
         &[object, index],
@@ -478,6 +479,7 @@ pub(crate) fn try_lower_store(
                 &values[1],
                 &stored,
                 int.as_deref(),
+                number,
                 kind,
                 integer_index,
                 strict,
@@ -954,6 +956,7 @@ fn emit_store(
     key: &str,
     value: &str,
     lane: Option<&str>,
+    proven_number: bool,
     kind: u8,
     integer_index: bool,
     strict: bool,
@@ -983,7 +986,10 @@ fn emit_store(
         // An i32 lane (`store_lane_admitted`) is a Number already.
         let (number, clamped) = match lane {
             Some(_) => ("true".to_string(), None),
-            None => emit_number_lane_admit(ctx.block(), value, kind, true),
+            // R-TA-STORE-NUMBER: a proven Number converts inline for every
+            // value (ToInt32 below), so it never needs the exit.
+            None if proven_number && is_modular_kind(kind) => ("true".to_string(), None),
+            None => emit_number_lane_admit(ctx.block(), value, kind, !proven_number),
         };
         let blk = ctx.block();
         let ok = blk.and(I1, &ok, &number);
@@ -1000,6 +1006,10 @@ fn emit_store(
         };
         match lane {
             Some(int) => emit_int_lane_store(ctx.block(), &ptr, int, kind),
+            None if proven_number && is_modular_kind(kind) => {
+                let int = ctx.toint32_wrap(value);
+                emit_int_lane_store(ctx.block(), &ptr, &int, kind);
+            }
             None => emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped),
         }
         ctx.block().br(&done_l);
@@ -1362,6 +1372,18 @@ fn emit_number_lane_admit(
         clamped = Some(blk.fptosi(DOUBLE, &even, I32));
     }
     (ok, clamped)
+}
+
+/// R-TA-STORE-NUMBER: the integer kinds whose element conversion is modular
+/// (ToIntN / ToUintN, N <= 32: ECMA-262 7.1.6-7.1.11), so it is the same
+/// conversion of ToInt32 of the value. A store of a proven Number (a plain
+/// double: `math_operand_is_proven_number`) to such a kind takes the exact
+/// inline ToInt32 (`FnCtx::toint32_wrap`: `fptosi` below 2^63, the
+/// branchless tower for NaN, the infinities and larger magnitudes) instead
+/// of sending what `fptosi` cannot take to the runtime exit. Uint8Clamped
+/// (not modular) keeps its clamp.
+fn is_modular_kind(kind: u8) -> bool {
+    is_int_kind(kind) && kind != KIND_UINT8_CLAMPED
 }
 
 /// Store an i32 lane that is ToInt32 of the value (`store_lane_admitted`) as
