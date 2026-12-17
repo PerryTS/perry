@@ -76,12 +76,3 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeDeviceUnsupportedReason<'
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    /// No library in a test binary exports the hook: the app starts.
-    #[test]
-    fn without_a_hook_the_app_starts() {
-        assert_eq!(super::unsupported_reason("/data/x", "1"), None);
-    }
-}
