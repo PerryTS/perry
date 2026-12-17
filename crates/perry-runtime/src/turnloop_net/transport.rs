@@ -716,10 +716,9 @@ pub unsafe fn tcp_connect(
     let (c, name) = bind(core, link, "connect")?;
     idle_or(c, "connect")?;
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let started = with_driver(|driver| {
-            connect_addr(driver, c, link, SocketAddr::new(ip, port), nodelay)
-        })
-        .unwrap_or_else(|| Err(no_loop()));
+        let started =
+            with_driver(|driver| connect_addr(driver, c, link, SocketAddr::new(ip, port), nodelay))
+                .unwrap_or_else(|| Err(no_loop()));
         if started.is_ok() {
             crate::event_pump::issue_submitted();
         }

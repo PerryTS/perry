@@ -530,7 +530,7 @@ fn route(completion: turnloop::Completion) {
         // the wake, and the timers phase reads the heap. Counted so a
         // `PERRY_LOOP_STATS` line can say the arming was live.
         if matches!(completion.result, turnloop::OpResult::Timer) {
-            note_timer_expiry();
+            note_timer_expiry(completion.handle);
         }
         return;
     }
@@ -653,7 +653,7 @@ pub(crate) fn take_closed_completions<K: Eq + std::hash::Hash>(
     });
     for expiry in expiries {
         if matches!(expiry.result, turnloop::OpResult::Timer) {
-            note_timer_expiry();
+            note_timer_expiry(expiry.handle);
         }
     }
     let net_cell = |c: &turnloop::Completion| {
@@ -1099,8 +1099,10 @@ fn park_turn(deadline: Instant) -> Park {
     })
 }
 
-/// Count one expiry of the armed JS-timer deadline.
-fn note_timer_expiry() {
+/// Count one expiry of the JS-timer deadline `expired`, and retire it if it is
+/// still the armed one: JS that ran since the expiry was staged may have armed
+/// another.
+fn note_timer_expiry(expired: Option<Handle>) {
     AGENT_LOOP.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
             if let Some(agent) = slot.as_mut() {
@@ -1108,7 +1110,7 @@ fn note_timer_expiry() {
                 // A one-shot timer's expiry is terminal: its operation retired,
                 // so the handle can no longer be reset and must be closed
                 // before the next deadline is armed.
-                if let Some((handle, _)) = agent.timer.take() {
+                if let Some((handle, _)) = agent.timer.take_if(|(h, _)| Some(*h) == expired) {
                     let _ = agent.driver.close(handle, TIMER_TOKEN);
                 }
             }
