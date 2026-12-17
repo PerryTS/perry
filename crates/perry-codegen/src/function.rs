@@ -96,6 +96,10 @@ pub struct LlFunction {
     /// It joins the early inliner only when the facts prove a call site closed
     /// over it (`codegen/closed_targets.rs`).
     pub closed_target_preinline: bool,
+    /// R-INLINE-PAYS: only inline-frame chains admit this body to the early
+    /// inliner (`closed_targets::apply`), so it carries `"perry-inline-pays"`
+    /// and `inline_frames::prepare` keeps only the inline sites that pay.
+    pub inline_pays: bool,
     /// The bodies the facts close this function's call sites over
     /// (`codegen/closed_targets.rs`). It travels with the function, so a body
     /// lowered on a callable worker reports its sites like any other.
@@ -402,6 +406,7 @@ impl LlFunction {
             frame_gated_preinline: false,
             frame_gated_inline: false,
             closed_target_preinline: false,
+            inline_pays: false,
             closed_callees: Vec::new(),
             no_inline: false,
             disable_tail_calls: false,
@@ -1346,10 +1351,11 @@ impl LlFunction {
         } else {
             ""
         };
-        let nanbox_operands = if self.nanbox_operands {
-            " \"perry-nanbox-operands\""
-        } else {
-            ""
+        let nanbox_operands = match (self.nanbox_operands, self.inline_pays && self.pre_statepoint_inline) {
+            (true, true) => " \"perry-nanbox-operands\" \"perry-inline-pays\"",
+            (true, false) => " \"perry-nanbox-operands\"",
+            (false, true) => " \"perry-inline-pays\"",
+            (false, false) => "",
         };
         let startup = match (self.startup, self.continuation) {
             (true, true) => " \"perry-startup\" \"perry-continuation\"",

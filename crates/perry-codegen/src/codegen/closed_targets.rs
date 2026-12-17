@@ -87,7 +87,10 @@ pub(crate) fn apply(llmod: &mut LlModule) {
     let gated = llmod
         .diagnostic_functions()
         .any(|f| (f.frame_gated_preinline && f.pre_statepoint_inline) || f.frame_gated_inline);
-    let silent: std::collections::HashSet<String> = if chains || (closed.is_empty() && !gated) {
+    // The frame-silent bodies: without chains the gate itself; with them,
+    // what tells a body only chains admit (R-INLINE-PAYS) from one admitted
+    // anyway.
+    let silent: std::collections::HashSet<String> = if closed.is_empty() && !gated {
         Default::default()
     } else {
         let funcs: Vec<&crate::function::LlFunction> = llmod.diagnostic_functions().collect();
@@ -100,6 +103,7 @@ pub(crate) fn apply(llmod: &mut LlModule) {
         let Some(f) = llmod.function_mut(i) else {
             continue;
         };
+        let silent_without_chains = |name: &String| silent.contains(name);
         let silent = |name: &String| chains || silent.contains(name);
         // A small function (`apply_public_inline_attrs`: at most 8 statements,
         // 8 KiB of IR) is `alwaysinline` without native roots. Under them its
@@ -113,20 +117,31 @@ pub(crate) fn apply(llmod: &mut LlModule) {
             && f.estimated_ir_bytes() <= SMALL_FUNCTION_MAX_IR_BYTES
         {
             f.pre_statepoint_inline = true;
+            f.inline_pays = true;
         }
         if f.frame_gated_preinline && f.pre_statepoint_inline && !silent(&f.name) {
             f.pre_statepoint_inline = false;
             f.guarded_preinline = false;
+        } else if f.frame_gated_preinline
+            && f.pre_statepoint_inline
+            && !silent_without_chains(&f.name)
+        {
+            f.inline_pays = true;
         }
         if f.frame_gated_inline && !silent(&f.name) {
             f.force_inline = false;
             f.inline_hint = false;
             f.no_inline = true;
+        } else if f.frame_gated_inline && !silent_without_chains(&f.name) {
+            f.inline_pays = true;
         }
         if f.closed_target_preinline && !f.no_inline && closed.contains(&f.name) && silent(&f.name)
         {
             f.pre_statepoint_inline = true;
             f.guarded_preinline = true;
+            if !silent_without_chains(&f.name) {
+                f.inline_pays = true;
+            }
         }
     }
     // Admission is per body; bound copying after every direct caller and

@@ -120,6 +120,8 @@ fn has_fn_enum_attr(f: LLVMValueRef, kind: u32) -> bool {
 
 const GC_LEAF: &str = "gc-leaf-function";
 const STACK_OVERFLOW: &str = "js_stack_overflow";
+/// A body only inline-frame chains admit (`LlFunction::inline_pays`).
+const INLINE_PAYS: &str = "perry-inline-pays";
 
 fn has_string_attr(inst: LLVMValueRef, callee: Option<LLVMValueRef>, key: &str) -> bool {
     unsafe {
@@ -219,6 +221,10 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
     // Bodies with a call that can record frames, and `nomerge` on those calls:
     // two such calls inlined into one caller must keep their own records.
     let mut recording: HashSet<usize> = HashSet::new();
+    // R-INLINE-PAYS judges only bodies an inlined copy must name a chain
+    // for: a recording call other than the stack-depth overflow (frame
+    // silence ignores that one, and its callers may inline the body anyway).
+    let mut chained: HashSet<usize> = HashSet::new();
     for &f in &all {
         if !inlinable.contains(&(f as usize)) {
             continue;
@@ -226,6 +232,9 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
         for inst in instructions(f) {
             if may_record(inst) {
                 recording.insert(f as usize);
+                if !called_function(inst).is_some_and(|c| name_of(c) == STACK_OVERFLOW) {
+                    chained.insert(f as usize);
+                }
                 unsafe { LLVMAddCallSiteAttribute(inst, LLVMAttributeFunctionIndex, nomerge) };
             }
         }
@@ -285,10 +294,70 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
     let mut scoped: HashSet<usize> = inlinable.clone();
     // One budget for the module: chain indices are module-wide (`stamp`).
     let mut budget = u64::from(MAX_INLINE_CHAINS);
+    // R-INLINE-PAYS (`inline_pays`): a body only chains admit, with a call
+    // that needs a chain, is inlined only where the copy pays.
+    let limits = super::inline_pays::Limits::from_env();
+    let pays_diag = std::env::var_os("PERRY_INLINE_PAYS_DIAG").is_some();
+    let judged = |caller: LLVMValueRef, call: LLVMValueRef, callee: LLVMValueRef| {
+        !limits.all
+            && chained.contains(&(callee as usize))
+            && has_string_attr(call, Some(callee), INLINE_PAYS)
+            && has_stack_maps(caller)
+    };
+    let (admitted, verdicts) = {
+        let mut judged_sites = Vec::new();
+        for &(caller, ref calls) in &sites {
+            let recursive = instructions(caller)
+                .into_iter()
+                .any(|i| is_call(i) && called_function(i) == Some(caller));
+            for &(call, callee) in calls {
+                if judged(caller, call, callee) {
+                    judged_sites.push(super::inline_pays::Site {
+                        caller,
+                        call,
+                        callee,
+                        recursive,
+                    });
+                }
+            }
+        }
+        let definitions: Vec<LLVMValueRef> =
+            all.iter().copied().filter(|&f| is_definition(f)).collect();
+        super::inline_pays::admit(ctx, &definitions, &judged_sites, &callee_map, &limits, pays_diag)
+    };
+    let mut not_paying = 0usize;
     for (f, calls) in &sites {
         let stack_maps = has_stack_maps(*f);
         for &(call, callee) in calls {
             let records = recording.contains(&(callee as usize));
+            if judged(*f, call, callee) {
+                let pays = admitted.contains(&(call as usize));
+                if pays_diag {
+                    eprintln!(
+                        "[perry] inline site: {} <- {} {} pays={}",
+                        name_of(*f),
+                        name_of(callee),
+                        verdicts
+                            .get(&(call as usize))
+                            .map(String::as_str)
+                            .unwrap_or(""),
+                        pays
+                    );
+                }
+                if !pays {
+                    unsafe { LLVMAddCallSiteAttribute(call, LLVMAttributeFunctionIndex, noinline) };
+                    not_paying += 1;
+                    continue;
+                }
+            } else if pays_diag {
+                eprintln!(
+                    "[perry] inline site: {} <- {} records={} stack_maps={}",
+                    name_of(*f),
+                    name_of(callee),
+                    records,
+                    stack_maps
+                );
+            }
             let cost = 1 + bound(callee as usize, &callee_map, &mut memo, &mut HashSet::new());
             // Refused: a caller without stack maps has no record to carry the
             // chain, a function past the chain limit cannot name more, and a
@@ -308,6 +377,9 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
             budget = budget.saturating_sub(cost);
             scoped.insert(*f as usize);
         }
+    }
+    if not_paying > 0 && std::env::var_os("PERRY_INLINE_FRAMES_STATS").is_some() {
+        eprintln!("[perry] inline frames: {not_paying} inline sites do not pay (R-INLINE-PAYS)");
     }
     if refused > 0 && std::env::var_os("PERRY_INLINE_FRAMES_STATS").is_some() {
         eprintln!(
