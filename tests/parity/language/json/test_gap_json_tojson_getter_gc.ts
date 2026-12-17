@@ -1,7 +1,7 @@
 // JSON.stringify of a value whose `toJSON` is a getter that allocates enough
 // to collect (and, with a moving collector, to move the value) and then
 // returns undefined: the value is serialized as an ordinary object/array, read
-// at its address after the getter. Plain objects and arrays; compact,
+// at its address after the getter. Errors, plain objects and arrays; compact,
 // indent, function replacer and key list; as the root and as a member followed
 // by a sibling.
 let sink: any[] = [];
@@ -36,7 +36,7 @@ function run(mode: string, root: any): string | undefined {
   if (mode === "function") return JSON.stringify(root, (k: string, v: any) => v);
   return JSON.stringify(root, keys);
 }
-for (const kind of ["object", "array"]) {
+for (const kind of ["error", "object", "array"]) {
   for (const mode of ["none", "indent", "function", "keys"]) {
     for (const at of ["root", "nested"]) {
       if (only && only !== `${kind}:${mode}:${at}`) continue;
