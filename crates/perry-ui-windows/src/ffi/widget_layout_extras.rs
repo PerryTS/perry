@@ -17,30 +17,39 @@ pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle:
 // Stubs for symbols referenced by codegen but not yet implemented on Windows
 // =============================================================================
 
-/// Set widget width (DPI-scaled).
+/// Set widget width (DPI-scaled). A change after the first layout lays the
+/// window out again, so the widget's window takes the new size.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
     let scaled = (width * app::get_dpi_scale()) as i32;
-    widgets::set_fixed_width(handle, scaled);
+    if widgets::set_fixed_width(handle, scaled) {
+        app::request_layout();
+    }
 }
 
 /// Set widget height (fixed, DPI-scaled).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
     let scaled = (height * app::get_dpi_scale()) as i32;
-    widgets::set_fixed_height(handle, scaled);
+    if widgets::set_fixed_height(handle, scaled) {
+        app::request_layout();
+    }
 }
 
 /// Match parent height — marks the widget to stretch vertically to fill its parent.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_match_parent_height(handle: i64) {
-    widgets::set_match_parent_height(handle, true);
+    if widgets::set_match_parent_height(handle, true) {
+        app::request_layout();
+    }
 }
 
 /// Match parent width — marks the widget to stretch horizontally to fill its parent.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_match_parent_width(handle: i64) {
-    widgets::set_match_parent_width(handle, true);
+    if widgets::set_match_parent_width(handle, true) {
+        app::request_layout();
+    }
 }
 
 /// Set hidden state (perry_ui_widget_set_hidden — matches macOS naming convention).
