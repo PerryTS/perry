@@ -250,11 +250,23 @@ pub(in crate::builtins) fn bobj_method(
                 let r = cb_call_in(m, call, f, ThisArg::Undef, vec![ej], ArgList::Complete, or);
                 crate::builtins::adopt_r(m, call, r, ov, or);
             }
-            if name == Some("finally") || on_ok.is_none() || !c.spread.is_empty() {
-                m.edge(v, ov);
-            }
-            if name == Some("finally") || on_err.is_none() || !c.spread.is_empty() {
-                m.edge(tr, or);
+            // PerformPromiseThen replaces a non-callable handler with
+            // an empty one. NewPromiseReactionJob then forwards the
+            // original completion, including its fulfillment/throw kind.
+            for (handler, from, dst) in [(on_ok, v, ov), (on_err, tr, or)] {
+                match handler {
+                    Some(f) if name != Some("finally") && c.spread.is_empty() => {
+                        m.cons(
+                            f,
+                            Cons::Guard {
+                                test: crate::model::guard::NOT_CALLABLE,
+                                from,
+                                dst,
+                            },
+                        );
+                    }
+                    _ => m.edge(from, dst),
+                }
             }
             if name == Some("finally") {
                 let ej = m.node_l("rejection");
