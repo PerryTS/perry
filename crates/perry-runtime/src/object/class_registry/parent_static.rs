@@ -175,8 +175,9 @@ pub extern "C" fn js_class_heritage_unborn_global(
     // What `register_class_parent_dynamic` records for a parent value that
     // `identify_global_builtin_constructor` names, without the value.
     let parent_cid = super::super::instanceof::global_builtin_constructor_class_id(name);
-    // %N% and %N.prototype% resolve from this edge by name; without one
-    // (`URLSearchParams`, `TextEncoder`) `super()` would see Function.prototype.
+    // %N% and %N.prototype% resolve from this edge by name: a family without
+    // an id (`URLSearchParams`) has no edge to resolve from, and `Response`
+    // shares its id with `WeakSet`.
     if parent_cid == 0
         || parent_cid == class_id
         || reserved_global_builtin_parent_name(parent_cid) != Some(name)
@@ -186,7 +187,6 @@ pub extern "C" fn js_class_heritage_unborn_global(
     register_class(class_id, parent_cid);
     match name {
         "Request" => super::super::register_fetch_parent_kind(class_id, 1),
-        "Response" => super::super::register_fetch_parent_kind(class_id, 2),
         _ => super::super::data_view_registry::register_builtin_view_parent(class_id, name),
     }
     1
