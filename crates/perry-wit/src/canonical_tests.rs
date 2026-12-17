@@ -25,10 +25,11 @@ fn metadata_preserves_original_canonical_offsets_and_variants() {
     let world = crate::parse(source, None).unwrap();
     let mut original = Resolve::default();
     let package = original.push_str("layout.wit", source).unwrap();
+    let plugin = original.packages[package].worlds["plugin"];
     let interface = original.packages[package].interfaces["data"];
     let payload = original.interfaces[interface].types["payload"];
     let mut sizes = SizeAlign::default();
-    sizes.fill(&original).unwrap();
+    sizes.fill(&original, plugin).unwrap();
     let ty = &world.exports[0].functions[0].params[0].ty;
     let rebuilt = layout(&world, ty).unwrap();
     assert_eq!(
@@ -52,6 +53,31 @@ fn metadata_preserves_original_canonical_offsets_and_variants() {
         "canonical futures are handles, not payload storage"
     );
     assert_eq!(fields[6].1.size, 4);
+}
+
+#[test]
+fn borrows_of_exported_resources_keep_the_wasm32_handle_layout() {
+    let source = r#"package test:loans;
+    interface data {
+        resource item;
+        record loan { small: u8, item: borrow<item>, tail: u8 }
+        run: func(value: loan);
+    }
+    world plugin { export data; }"#;
+    let world = crate::parse(source, None).unwrap();
+    let mut original = Resolve::default();
+    let package = original.push_str("loans.wit", source).unwrap();
+    let plugin = original.packages[package].worlds["plugin"];
+    let interface = original.packages[package].interfaces["data"];
+    let loan = original.interfaces[interface].types["loan"];
+    let mut sizes = SizeAlign::default();
+    sizes.fill(&original, plugin).unwrap();
+    let rebuilt = layout(&world, &world.exports[0].functions[0].params[0].ty).unwrap();
+    assert_eq!(
+        rebuilt,
+        describe(&original, &sizes, Wit::Id(loan), 0).unwrap()
+    );
+    assert_eq!((rebuilt.size, rebuilt.align), (12, 4));
 }
 
 #[test]
