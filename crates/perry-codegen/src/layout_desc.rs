@@ -566,6 +566,7 @@ fn emit_image_descriptor(
     proto: &str,
     variant: u16,
     integrity: u8,
+    coalesced: bool,
 ) {
     let count = keys.len();
     let triple = llmod.target_triple.clone();
@@ -596,17 +597,34 @@ fn emit_image_descriptor(
         .collect();
     let keys_name = format!("perry_layout_keys_{desc_name}");
     let index_name = format!("perry_layout_index_{desc_name}");
-    llmod.add_raw_global(format!(
-        "@{keys_name} = private unnamed_addr constant [{count} x {KEY_TY}] [{}], align 8",
-        key_items.join(", ")
-    ));
+    // A coalesced descriptor is one definition per program: its name
+    // is its content, so every module that emits it emits the same bytes,
+    // and its key and index arrays coalesce with it under their own names.
+    let keys_line = |linkage: &str| {
+        format!(
+            "@{keys_name} = {linkage} [{count} x {KEY_TY}] [{}], align 8",
+            key_items.join(", ")
+        )
+    };
     let index_items: Vec<String> = index.iter().map(|v| format!("i32 {}", *v as i32)).collect();
-    llmod.add_raw_global(format!(
-        "@{index_name} = private unnamed_addr constant [{cap} x i32] [{}], align 4",
-        index_items.join(", ")
-    ));
+    let index_line = |linkage: &str| {
+        format!(
+            "@{index_name} = {linkage} [{cap} x i32] [{}], align 4",
+            index_items.join(", ")
+        )
+    };
+    if coalesced {
+        llmod.add_coalesced_global(&keys_name, keys_line("weak_odr constant"));
+        llmod.add_coalesced_global(&index_name, index_line("weak_odr constant"));
+    } else {
+        llmod.add_raw_global(keys_line("private unnamed_addr constant"));
+        llmod.add_raw_global(index_line("private unnamed_addr constant"));
+    }
     let identity = 0;
-    let word = crate::layout_ordinals::descriptor_word(
+    let word = crate::layout_ordinals::descriptor_word_in(
+        // One program row for a coalesced descriptor, whichever module
+        // reports it (`ProgramLayoutOrdinals::assign` merges equal keys).
+        coalesced.then_some(""),
         desc_name,
         format!("{keys:?}|{family}|{proto}|{variant}|{integrity}"),
         if proto == "1" {
@@ -623,7 +641,12 @@ fn emit_image_descriptor(
     // The descriptor is defined before its key list: on ELF the list is
     // tied to it (`realm_image::ArrayCell::owner`).
     let mark = llmod.global_mark();
-    let image_keys = crate::codegen::realm_image::emit_layout_key_list(
+    let key_list = if coalesced {
+        crate::codegen::realm_image::emit_coalesced_layout_key_list
+    } else {
+        crate::codegen::realm_image::emit_layout_key_list
+    };
+    let image_keys = key_list(
         llmod,
         &format!("{desc_name}_image_keys"),
         &keys
@@ -648,12 +671,18 @@ fn emit_image_descriptor(
             (0, 0, 0),
         );
     }
-    llmod.insert_raw_global(mark, format!(
-        "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 {variant}, i8 0, i8 {integrity}, i32 {}, i32 {}, i64 0, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 0, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
+    let line = format!(
+        "@{desc_name} = {}global {DESC_TY} {{ i32 {family}, i16 {variant}, i8 0, i8 {integrity}, i32 {}, i32 {}, i64 0, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 0, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
+        if coalesced { "weak_odr " } else { "" },
         count.max(1),
         word as i32,
         cap - 1
-    ));
+    );
+    if coalesced {
+        llmod.insert_coalesced_global(mark, desc_name, line);
+    } else {
+        llmod.insert_raw_global(mark, line);
+    }
 }
 
 /// A bounded spelling fingerprint: length and its first six bytes. Full
@@ -1266,6 +1295,7 @@ pub(crate) fn emit_module_layouts(
             &proto,
             crate::runtime_abi::LAYOUT_VARIANT_PROTOTYPE_IMAGE,
             0,
+            false,
         );
         llmod.add_raw_global(format!(
             "@{} = internal alias i32, getelementptr (i8, ptr @{}, i64 {DESC_LAYOUT_ID_OFFSET})",
@@ -1537,7 +1567,7 @@ pub(crate) fn emit_module_layouts(
             &create_families::ImageKey::WellKnown(NAMESPACE_TAG_SYMBOL),
         );
         keys.push((tag, tag_hash, NAMESPACE_TAG_ATTRS));
-        let desc = namespace_desc_symbol(module_prefix);
+        let desc = namespace_desc_symbol(&ns_keys);
         let family = (fnv1a(desc.as_bytes()) as u32) & 0x7FFF_FFFF;
         emit_image_descriptor(
             llmod,
@@ -1548,6 +1578,7 @@ pub(crate) fn emit_module_layouts(
             "1",
             crate::runtime_abi::LAYOUT_VARIANT_NAMESPACE,
             crate::runtime_abi::LAYOUT_INTEGRITY_NON_EXTENSIBLE,
+            true,
         );
         n += 1;
     }
@@ -1573,9 +1604,22 @@ const NAMESPACE_TAG_ATTRS: u8 = crate::runtime_abi::LAYOUT_KEY_NON_WRITABLE
 /// The value of a namespace's `@@toStringTag` (ECMA-262 10.4.6).
 pub(crate) const NAMESPACE_TAG: &str = "Module";
 
-/// The descriptor of module `prefix`'s namespace layout.
-pub(crate) fn namespace_desc_symbol(prefix: &str) -> String {
-    format!("perry_layout_ns_{prefix}")
+/// The descriptor of a namespace layout ([`namespace_layout`]), named by a
+/// digest of its content: its (name, attributes) list. The rest of the
+/// descriptor (`@@toStringTag`, null [[Prototype]], non-extensible) is the
+/// same for every namespace, so modules whose namespaces have equal lists
+/// share one descriptor, one row and one shape; each module still builds its
+/// own namespace object (`js_create_namespace_layout`) with its own values.
+pub(crate) fn namespace_desc_symbol(keys: &[(String, u8)]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for (name, attrs) in keys {
+        h.update((name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update([*attrs]);
+    }
+    let hash: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    format!("perry_layout_ns_{}_{hash}", keys.len())
 }
 
 /// Whether namespace entry `entry` is a live binding: its key is an accessor

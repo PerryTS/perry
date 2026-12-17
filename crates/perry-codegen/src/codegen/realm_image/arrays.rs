@@ -167,6 +167,7 @@ pub(crate) fn emit_array(
         &name,
         &ArrayCell {
             exported: true,
+            coalesced: false,
             shared: false,
             reserved: super::header::array_word(cell, header, &parts.elements)?,
             length: parts.length,
