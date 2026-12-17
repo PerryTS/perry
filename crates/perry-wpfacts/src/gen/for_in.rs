@@ -474,6 +474,16 @@ impl<'a> Gen<'a> {
             forwarded: false,
             ret_param: None,
         });
+        // A per-key body has no separate HIR deferral point. In a
+        // supplied-set solve it would only have been generated when
+        // its enclosing body ran. Give it the same delivery boundary.
+        if self.m.act.as_ref().is_some_and(|a| a.fixed) && self.m.gen_inert(fx.f) {
+            let a = self.m.act.as_mut().unwrap();
+            a.state.resize(g as usize + 1, crate::model::FN_LIVE);
+            a.state[g as usize] = crate::model::FN_INERT;
+            self.m
+                .effect_in(fx.f, crate::model::Effect::Activate(g, "for-in-body"));
+        }
         // The enclosing `this`, read as an arrow reads it.
         if f.body.iter().any(crate::gen_call::stmt_reads_this) {
             self.m.edge(fx.this, this);

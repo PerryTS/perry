@@ -4711,8 +4711,8 @@ pub struct Act {
     pub on: crate::pts::FxHashSet<(u32, u32, String)>,
     /// Activated since generation last walked.
     pub queue: Vec<FnIdx>,
-    /// The set is final (the analysis after the activation pass): nothing
-    /// activates, a body outside it is never walked.
+    /// A supplied classification (or the final set after solving).
+    /// With inert delivery the supplied set can still grow.
     pub fixed: bool,
     /// The bodies the analysis after the activation pass walked (by
     /// `Model::act_key`): what can run, module bodies and static
@@ -4757,9 +4757,6 @@ pub struct Act {
     /// left inactive (`Model::activate`). Must be 0; any makes the body
     /// reach incomplete (every body may run) and the solve claim nothing.
     pub missed: usize,
-    /// R-ACT-CLOSE-ITER: the keys of the missed bodies (each in `seen`, not
-    /// in `on`); the next round solves with them active.
-    pub missed_keys: crate::pts::FxHashSet<(u32, u32, String)>,
 }
 
 /// `Act::state` values.

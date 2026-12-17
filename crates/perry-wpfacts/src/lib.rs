@@ -414,8 +414,8 @@ pub struct ProgramFacts {
     /// activation pass left inactive (`Act::missed`); must be 0. Above 0 the
     /// body reach is incomplete and the solve claims nothing (`stats.aborted`).
     pub activation_missed: Option<usize>,
-    /// R-ACT-CLOSE-ITER: the solves over the fixed set (1 when the first
-    /// closed; 0 per unit and in the facts' own D2 pass).
+    /// Precise solves over a supplied activation set (0 per unit and
+    /// when the facts compute activation themselves).
     pub activation_rounds: usize,
     /// The solve stopped at an explicit limit (`FactsConfig::max_work`,
     /// `max_pts`): the one-line error the compile fails with. No fact is
@@ -1138,14 +1138,25 @@ fn compute_act<'a>(
         Some(Some(given)) => given.over(&sorted),
         Some(None) => new_act(),
     };
-    // R-ACT-CLOSE-ITER: the rounds solved over a fixed set.
-    let mut rounds = 0usize;
+    // R-ACT-CLOSE-ITER: the pass seeds D2. Prepare even the dormant
+    // bodies before summary planning freezes slots and birth contexts.
+    // Reaching one then wakes its deferred transfers in this same solve.
+    let rounds = usize::from(act.as_ref().is_some_and(|a| a.fixed));
+    if let Some(a) = act.as_mut().filter(|a| a.fixed) {
+        let off = cfg
+            .sabotage
+            .as_deref()
+            .and_then(|s| s.strip_prefix("activation:"))
+            .is_some_and(|s| s.split('+').any(|p| p == "close-iter" || p == "act-closed"));
+        if !off {
+            a.inert = true;
+        }
+    }
     // An explicit limit stopped the solve (`ProgramFacts::bound_error`).
     let mut bound_error = None;
-    let (mut g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms) = loop {
+    let (mut g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms) = {
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
-        rounds += act.as_ref().is_some_and(|a| a.fixed) as usize;
         let (mut g, mut gen_ms, mut t1) =
             generate(&sorted, cfg, published, view, act.take(), Hold::Once, t0);
         crate::diagnostics::keysnap_plan(&mut g);
@@ -1159,15 +1170,7 @@ fn compute_act<'a>(
             let why = g.m.hold_why.take();
             drop(g);
             let t2 = std::time::Instant::now();
-            let (g2, _, t3) = generate(
-                &sorted,
-                cfg,
-                published,
-                view,
-                again.clone(),
-                Hold::Seeded(why),
-                t2,
-            );
+            let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), t2);
             g = g2;
             gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
             t1 = t3;
@@ -1188,37 +1191,6 @@ fn compute_act<'a>(
             g.m.solve();
         }
         let checks_ms = t1.elapsed().as_secs_f64() * 1000.0 - first_solve_ms;
-        // R-ACT-CLOSE-ITER: a solve over a fixed set that reached bodies the
-        // set left inactive solves again with them active, until it reaches
-        // none. Only keys in `seen` (the finite set of functions the
-        // activation pass classified) and not in `on` are missed, so each
-        // round adds at least one of finitely many keys: the rounds end. A
-        // solve stopped at an explicit limit is not repeated: the compile
-        // fails. A miss after the last round (`missed`) still withholds
-        // every fact (R-ACT-CLOSED, below).
-        let missed = g.m.act.as_mut().map(|a| std::mem::take(&mut a.missed_keys));
-        if let (false, Some(keys), Some(mut next)) = (g.m.work_exceeded(), missed, again) {
-            // The negative control `activation:close-iter` stops after the
-            // first round (R-ACT-CLOSED alone).
-            let off = cfg
-                .sabotage
-                .as_deref()
-                .and_then(|s| s.strip_prefix("activation:"))
-                .is_some_and(|s| s.split('+').any(|p| p == "close-iter"));
-            if !keys.is_empty() && next.fixed && !off {
-                let n = keys.len();
-                next.on.extend(keys);
-                eprintln!(
-                    "perry: wpfacts: activation set not closed: the solve reached {n} bodies outside it; solving again with them active (round {}, {} active, {:.0} ms)",
-                    rounds + 1,
-                    next.on.len(),
-                    t0.elapsed().as_secs_f64() * 1000.0
-                );
-                drop(g);
-                act = Some(next);
-                continue;
-            }
-        }
         if g.m.work_exceeded() {
             // An explicit limit (default none, owner 2026-12-12): the
             // compile fails; nothing is claimed.
@@ -1229,12 +1201,12 @@ fn compute_act<'a>(
             bound_error = Some(g.m.bound_error("precise solve", t0));
             g.m.aborted = true;
         }
-        break (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms);
+        (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms)
     };
     // D2: the set at the fixpoint is final: the walked bodies outside it
     // were inert.
     let mut activation = activation;
-    if g.m.act.as_ref().is_some_and(|a| a.inert && !a.fixed) {
+    if g.m.act.as_ref().is_some_and(|a| a.inert) {
         let a = g.m.act.as_ref().unwrap();
         let live: Vec<model::FnIdx> = a
             .walked_fns
@@ -1243,9 +1215,13 @@ fn compute_act<'a>(
             .filter(|&f| a.state.get(f as usize) != Some(&model::FN_INERT))
             .collect();
         let walked = live.into_iter().map(|f| g.m.act_key(f)).collect();
-        let seen = (0..g.m.funcs.len() as u32)
-            .map(|f| g.m.act_key(f))
-            .collect();
+        // Keep the supplied classification universe. A later HIR pass
+        // may have introduced functions the activation pass never saw.
+        let seen = (!a.fixed).then(|| {
+            (0..g.m.funcs.len() as u32)
+                .map(|f| g.m.act_key(f))
+                .collect()
+        });
         // An inert body's sites get no verdict (generic code), as an
         // unwalked body's never had one.
         let inert = |m: &model::Model, f: model::FnIdx| m.fn_inert(f);
@@ -1261,11 +1237,13 @@ fn compute_act<'a>(
         );
         let a = g.m.act.as_mut().unwrap();
         a.walked = walked;
-        a.seen = seen;
+        if let Some(seen) = seen {
+            a.seen = seen;
+        }
         a.fixed = true;
         let inert = a.state.iter().filter(|&&s| s == model::FN_INERT).count();
         activation = Some(format!(
-            "active={} functions={} inert={inert}",
+            "active={} functions={} inert={inert} rounds={rounds}",
             a.on.len(),
             g.m.funcs.len()
         ));

@@ -1256,13 +1256,13 @@ impl Model {
             return;
         }
         let k = self.act_key(f);
-        if self.act.as_ref().is_some_and(|a| a.fixed) {
+        if self.act.as_ref().is_some_and(|a| a.fixed && !a.inert) {
             // R-ACT-CLOSED: a transfer of the final solve reached a body the
             // activation pass classified and left inactive: the set is no
             // superset of what runs. The body is not walked here: the reach
             // says so (`BodyReach::complete`), so no body is called inactive,
-            // and the solve claims no fact (`compute_act`). R-ACT-CLOSE-ITER:
-            // `compute_act` solves again with the missed bodies active.
+            // and the solve claims no fact (`compute_act`). Only the
+            // negative controls leave the supplied set frozen.
             // The negative control `activation:act-closed` counts nothing.
             let name = &self.funcs[f as usize].name;
             let a = self.act.as_mut().unwrap();
@@ -1277,7 +1277,6 @@ impl Model {
                     );
                 }
                 a.missed += 1;
-                a.missed_keys.insert(k);
             }
             return;
         }
