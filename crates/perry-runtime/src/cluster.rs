@@ -593,17 +593,21 @@ pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
         return TAG_UNDEFINED_F64;
     }
 
-    let args = get_field(settings, b"args");
+    // `args` is held across the option bag's allocation below: rooted.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_nanbox_f64(get_field(settings, b"args"));
     unsafe {
         crate::child_process::js_child_process_validate_command(module, b"exec".as_ptr(), 4);
     }
-    crate::child_process::js_child_process_validate_args(args);
-    let args_ptr = array_ptr(args).map(|p| p as i64).unwrap_or(0);
+    crate::child_process::js_child_process_validate_args(args.get_nanbox_f64());
     let opts = build_fork_options(settings, env);
     crate::child_process::js_child_process_validate_options(box_ptr(opts as *const u8), 0, 1);
     let module_ptr = crate::string::js_string_materialize_to_heap(module) as i64;
-    let worker =
-        crate::child_process::fork::js_child_process_fork(module_ptr, args_ptr, opts as i64);
+    let worker = crate::child_process::fork::js_child_process_fork(
+        module_ptr,
+        args.get_nanbox_f64(),
+        box_ptr(opts as *const u8),
+    );
     if object_ptr(worker).is_none() {
         return worker;
     }

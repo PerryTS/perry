@@ -1545,10 +1545,9 @@ pub(crate) unsafe fn gc_type_finalize_unmarked_payload(obj_type: u8, user_ptr: *
     match gc_type_info(obj_type).map_or(GcFinalizeHookKind::None, |info| info.finalize_hook_kind) {
         GcFinalizeHookKind::None => {}
         GcFinalizeHookKind::InterpFunction => {
-            // Only the evaluator allocates this kind. Feature-stripped builds
-            // cannot contain one and need no dependency on the evaluator.
-            #[cfg(feature = "dyn-eval")]
-            crate::dyn_eval::function_cell::finalize(user_ptr);
+            // Only the evaluator allocates this kind, and it installs the
+            // finalizer with the birth: no dependency on the evaluator here.
+            crate::dyn_eval_hook_roots::finalize_function(user_ptr);
         }
         GcFinalizeHookKind::OwnedMapStore => crate::map::finalize_owned_store(user_ptr, true),
         GcFinalizeHookKind::OwnedSetStore => {

@@ -431,7 +431,7 @@ fn a_length_only_exact_family_call_keeps_the_scalar_arguments_abi() {
     // inspect the source call site, where the trailing value is a scalar.
     let ir = ir
         .split("\ndefine ")
-        .find(|body| body.starts_with("i32 @main()"))
+        .find(|body| body.starts_with("i32 @main("))
         .expect("the entry function containing t.m(1, 2, 3)");
     assert!(
         ir.contains("call double @perry_method_class_method_arguments_ts__T__m$arguments_length("),

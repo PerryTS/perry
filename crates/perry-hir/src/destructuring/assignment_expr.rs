@@ -46,8 +46,6 @@ pub(crate) fn lower_destructuring_assignment(
                         ast::Pat::Ident(ident) => {
                             let name = ident.id.sym.to_string();
                             let ident_offset = ident.id.span.lo.0;
-                            // #16804/#16805: the one identifier-store path (const, sloppy global,
-                            // strict ReferenceError, `with`).
                             exprs.push(crate::lower::expr_assign::lower_ident_assignment(
                                 ctx,
                                 name,
@@ -206,8 +204,6 @@ pub(crate) fn lower_destructuring_assignment(
                             ast::Pat::Ident(ident) => {
                                 let name = ident.id.sym.to_string();
                                 let ident_offset = ident.id.span.lo.0;
-                                // #16804/#16805: the one identifier-store path (const, sloppy global,
-                                // strict ReferenceError, `with`).
                                 exprs.push(crate::lower::expr_assign::lower_ident_assignment(
                                     ctx,
                                     name,
@@ -250,8 +246,6 @@ pub(crate) fn lower_destructuring_assignment(
                             property: name.clone(),
                         };
 
-                        // #16804/#16805: the one identifier-store path (const, sloppy global,
-                        // strict ReferenceError, `with`).
                         exprs.push(crate::lower::expr_assign::lower_ident_assignment(
                             ctx,
                             name,
@@ -279,8 +273,6 @@ pub(crate) fn lower_destructuring_assignment(
                             ast::Pat::Ident(ident) => {
                                 let name = ident.id.sym.to_string();
                                 let ident_offset = ident.id.span.lo.0;
-                                // #16804/#16805: the one identifier-store path (const, sloppy global,
-                                // strict ReferenceError, `with`).
                                 exprs.push(crate::lower::expr_assign::lower_ident_assignment(
                                     ctx,
                                     name,

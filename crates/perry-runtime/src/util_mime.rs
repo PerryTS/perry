@@ -210,6 +210,111 @@ fn parse_mime(input: &str) -> (String, String, Vec<(String, String)>) {
     (type_name, subtype, params)
 }
 
+fn is_http_whitespace(ch: char) -> bool {
+    matches!(ch, '\t' | '\n' | '\r' | ' ')
+}
+
+fn is_token_code_point(ch: char) -> bool {
+    ch.is_ascii() && is_token_char(ch as u8)
+}
+
+fn is_quoted_string_token_code_point(ch: char) -> bool {
+    matches!(ch, '\t' | ' '..='~' | '\u{80}'..='\u{ff}')
+}
+
+/// MIME Sniffing's "parse a MIME type" followed by "serialize a MIME type"
+/// (the forgiving parser the Fetch standard uses for `data:` URLs and
+/// `Content-Type`): `None` is failure. An invalid parameter is skipped, never
+/// an error, and the first occurrence of a name wins.
+pub fn parse_and_serialize_mime_type(input: &str) -> Option<String> {
+    let input: Vec<char> = input.trim_matches(is_http_whitespace).chars().collect();
+    let mut pos = 0;
+    let collect = |pos: &mut usize, stop: &dyn Fn(char) -> bool| -> String {
+        let start = *pos;
+        while *pos < input.len() && !stop(input[*pos]) {
+            *pos += 1;
+        }
+        input[start..*pos].iter().collect()
+    };
+    let type_name = collect(&mut pos, &|c| c == '/');
+    if type_name.is_empty() || !type_name.chars().all(is_token_code_point) || pos >= input.len() {
+        return None;
+    }
+    pos += 1;
+    let subtype = collect(&mut pos, &|c| c == ';');
+    let subtype = subtype.trim_end_matches(is_http_whitespace);
+    if subtype.is_empty() || !subtype.chars().all(is_token_code_point) {
+        return None;
+    }
+    let mut out = format!(
+        "{}/{}",
+        type_name.to_ascii_lowercase(),
+        subtype.to_ascii_lowercase()
+    );
+    let mut names: Vec<String> = Vec::new();
+    while pos < input.len() {
+        // Past the `;`.
+        pos += 1;
+        collect(&mut pos, &|c| !is_http_whitespace(c));
+        let name = collect(&mut pos, &|c| c == ';' || c == '=').to_ascii_lowercase();
+        if pos < input.len() {
+            if input[pos] == ';' {
+                continue;
+            }
+            // Past the `=`.
+            pos += 1;
+        }
+        if pos >= input.len() {
+            break;
+        }
+        let value = if input[pos] == '"' {
+            // An HTTP quoted string, its value extracted; the rest up to the
+            // next `;` is dropped.
+            pos += 1;
+            let mut value = String::new();
+            loop {
+                value.push_str(&collect(&mut pos, &|c| c == '"' || c == '\\'));
+                if pos >= input.len() {
+                    break;
+                }
+                let quote_or_backslash = input[pos];
+                pos += 1;
+                if quote_or_backslash == '\\' {
+                    if pos >= input.len() {
+                        value.push('\\');
+                        break;
+                    }
+                    value.push(input[pos]);
+                    pos += 1;
+                } else {
+                    break;
+                }
+            }
+            collect(&mut pos, &|c| c == ';');
+            value
+        } else {
+            let value = collect(&mut pos, &|c| c == ';');
+            let value = value.trim_end_matches(is_http_whitespace);
+            if value.is_empty() {
+                continue;
+            }
+            value.to_string()
+        };
+        if !name.is_empty()
+            && name.chars().all(is_token_code_point)
+            && value.chars().all(is_quoted_string_token_code_point)
+            && !names.contains(&name)
+        {
+            out.push(';');
+            out.push_str(&name);
+            out.push('=');
+            out.push_str(&serialize_param_value(&value));
+            names.push(name);
+        }
+    }
+    Some(out)
+}
+
 fn make_entries_array(entries: &[(String, String)]) -> *mut ArrayHeader {
     let mut entries_array = js_array_alloc(entries.len() as u32);
     for (key, value) in entries {

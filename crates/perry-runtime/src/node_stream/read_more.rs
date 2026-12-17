@@ -136,7 +136,11 @@ pub(super) fn schedule_read_zero(stream: f64) {
 
 extern "C" fn read_zero_tick(c: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
     let stream = js_closure_get_capture_f64(c, 0);
-    if !read_in_flight(stream) {
+    let (length, limit) = (buffered(stream), high_water_mark(stream));
+    // node's `read(0)` starts no `_read` on a full buffer: one left in flight
+    // would keep the consumer's next `read()` from restarting the source.
+    let full = length > 0.0 && length >= limit;
+    if !full && !read_in_flight(stream) {
         invoke_read_once(stream);
     }
     f64::from_bits(TAG_UNDEFINED)

@@ -29,3 +29,9 @@ console.log("as an argument:", JSON.stringify(({ b } = make())), calls);
 let x: any = { x: "inner", y: "y" };
 const r4 = ({ x, y: b } = x);
 console.log("source is a target:", x, b, JSON.stringify(r4));
+
+// A user binding named like a compiler temporary is still the one stored.
+let __perry_destruct_source: any = 0;
+const input: any = { a: 1 };
+const r5 = ({ a: __perry_destruct_source } = input);
+console.log("source-like name:", __perry_destruct_source, r5 === input);

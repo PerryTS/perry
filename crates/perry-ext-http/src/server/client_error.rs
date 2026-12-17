@@ -34,6 +34,8 @@ pub(crate) struct ClientError {
     pub(crate) kind: ClientErrorKind,
     /// The HTTP layer consumed the peer's EOF before the socket moved to `net`.
     pub(crate) read_ended: bool,
+    /// A response head was already sent, so no default answer may follow it.
+    pub(crate) head_sent: bool,
 }
 
 /// node's answer when no `'clientError'` listener takes the socket.
@@ -208,7 +210,9 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             }
             true
         };
-        if !delivered
+        if !delivered && error.head_sent {
+            net::destroy(socket.value());
+        } else if !delivered
             && socket
                 .write(default_response(&error.code), 0)
                 .is_some_and(|result| result.is_ok())

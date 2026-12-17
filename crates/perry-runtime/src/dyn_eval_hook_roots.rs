@@ -32,3 +32,20 @@ pub(crate) fn resolve_pin_top_storage(idx: u32) -> Result<*mut u8, crate::tls_ho
         .get()
         .expect("Evaluator installer must precede its function pin storage")(idx)
 }
+
+/// The finalizer of `GC_TYPE_INTERP_FUNCTION` cells. The evaluator is the only
+/// allocator of that kind and fills the slot before each birth, so the
+/// collector reaches a cell only with the slot filled, and a program without
+/// the evaluator links none of the parser's AST drop code.
+static FINALIZE_FUNCTION: Hook<unsafe fn(*mut u8)> = Hook::empty();
+pub(crate) fn set_function_finalizer(finalize: unsafe fn(*mut u8)) {
+    FINALIZE_FUNCTION.set(finalize)
+}
+/// # Safety
+/// `user` is a dead (or torn-down) `GC_TYPE_INTERP_FUNCTION` cell.
+pub(crate) unsafe fn finalize_function(user: *mut u8) {
+    let finalize = FINALIZE_FUNCTION
+        .peek()
+        .expect("the evaluator sets its finalizer before a cell is born");
+    finalize(user)
+}

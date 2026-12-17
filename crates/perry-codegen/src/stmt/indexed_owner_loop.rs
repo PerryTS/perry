@@ -97,8 +97,8 @@ impl Plan {
                 ..
             } => (object.as_ref(), index.as_ref(), *element_offset),
             Expr::RegionOut { object, index, .. } => (object.as_ref(), index.as_ref(), 0),
-            Expr::Uint8ArrayGet { array, index } => (array.as_ref(), index.as_ref(), 0),
-            Expr::BufferIndexGet { buffer, index } => (buffer.as_ref(), index.as_ref(), 0),
+            Expr::Uint8ArrayGet { array, index, .. } => (array.as_ref(), index.as_ref(), 0),
+            Expr::BufferIndexGet { buffer, index, .. } => (buffer.as_ref(), index.as_ref(), 0),
             _ => return None,
         };
         Some((self.receiver(ctx, object, site)?, index))
@@ -300,6 +300,7 @@ impl Plan {
                 array,
                 index,
                 value,
+                ..
             } => self.expression(
                 ctx,
                 &Expr::IndexSet {
@@ -1196,8 +1197,8 @@ fn numeric(
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             Some((object.as_ref(), index.as_ref()))
         }
-        Expr::Uint8ArrayGet { array, index } => Some((array.as_ref(), index.as_ref())),
-        Expr::BufferIndexGet { buffer, index } => Some((buffer.as_ref(), index.as_ref())),
+        Expr::Uint8ArrayGet { array, index, .. } => Some((array.as_ref(), index.as_ref())),
+        Expr::BufferIndexGet { buffer, index, .. } => Some((buffer.as_ref(), index.as_ref())),
         _ => None,
     };
     if let Some((Expr::LocalGet(id), index)) = read {
@@ -1451,6 +1452,7 @@ fn expression(
             array,
             index,
             value,
+            ..
         } => expression(
             ctx,
             p,

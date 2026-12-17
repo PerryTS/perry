@@ -107,7 +107,6 @@ fn is_definite_bool_iter_result_payload(value: &Expr) -> bool {
             | Expr::NumberIsNaN(_)
             | Expr::NumberIsFinite(_)
             | Expr::NumberIsInteger(_)
-            | Expr::IsUndefinedOrBareNan(_)
             | Expr::SetHas { .. }
             | Expr::SetDelete { .. }
             | Expr::MapHas { .. }

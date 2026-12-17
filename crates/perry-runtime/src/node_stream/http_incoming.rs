@@ -153,8 +153,35 @@ extern "C" fn im_dump(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// node's `_read(n)`: the first read marks the message consumed; the body is
-/// already buffered, so there is nothing to start.
+/// perry-ext-http's `readStart(this.socket)`: a server request whose body is
+/// still arriving restarts the read its full buffer stopped.
+pub type HttpIncomingReadFn = unsafe extern "C" fn(socket: f64);
+static HTTP_INCOMING_READ: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// # Safety
+/// `f` stays callable for the life of the process.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_register_http_incoming_read_hook(f: HttpIncomingReadFn) {
+    HTTP_INCOMING_READ.store(f as *mut (), std::sync::atomic::Ordering::Release);
+}
+
+fn read_start(receiver: f64) {
+    let p = HTTP_INCOMING_READ.load(std::sync::atomic::Ordering::Acquire);
+    if p.is_null() {
+        return;
+    }
+    let socket = match pristine(receiver) {
+        // SAFETY: a pristine request.
+        Some(obj) => unsafe { slot(obj, s::SOCKET) },
+        None => get(receiver, b"socket"),
+    };
+    // SAFETY: registered by perry-ext-http as an `HttpIncomingReadFn`.
+    unsafe { std::mem::transmute::<*mut (), HttpIncomingReadFn>(p)(socket) };
+}
+
+/// node's `_read(n)`: the first read marks the message consumed, and every
+/// read restarts the socket a full buffer stopped (`readStart`).
 extern "C" fn im_read(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -169,6 +196,7 @@ extern "C" fn im_read(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this.as_f64());
+    read_start(this.get_nanbox_f64());
     let (consuming, state) = match pristine(this.get_nanbox_f64()) {
         // SAFETY: a pristine request.
         Some(obj) => unsafe { (slot(obj, s::CONSUMING), None) },

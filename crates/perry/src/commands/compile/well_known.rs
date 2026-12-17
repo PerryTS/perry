@@ -63,6 +63,13 @@ pub struct WellKnownBinding {
     /// crate name with `-` replaced by `_`, but stated explicitly
     /// in the toml so the lookup is unambiguous.
     pub lib: String,
+    /// Basename of the archive that holds the wrapper: `lib` (its own
+    /// staticlib), or [`STDLIB_ARCHIVE`] for a wrapper compiled into the
+    /// stdlib archive. A staticlib is its own final LTO with private copies of
+    /// the statics of every crate it shares with the stdlib (perry-ffi's parked
+    /// handle ids, std's environment lock), so a wrapper whose state must be the
+    /// program's is linked into that one graph (`perry-stdlib-static`).
+    pub archive: String,
     /// GitHub issue tracking the migration. Surfaced in error
     /// messages when the bundled `.a` is absent.
     pub tracking: Option<String>,
@@ -94,7 +101,16 @@ pub struct WellKnownBinding {
     pub compat: BindingCompat,
 }
 
+/// The archive every program that needs perry-stdlib links.
+pub const STDLIB_ARCHIVE: &str = "perry_stdlib";
+
 impl WellKnownBinding {
+    /// Whether the wrapper is part of the stdlib archive: nothing to locate
+    /// and nothing to add to the link line.
+    pub fn in_stdlib_archive(&self) -> bool {
+        self.archive == STDLIB_ARCHIVE
+    }
+
     /// Whether this binding is an audited complete drop-in — safe to
     /// auto-prefer over a user's `node_modules` copy without a caveat.
     pub fn is_faithful(&self) -> bool {
@@ -250,6 +266,12 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
             .ok_or_else(|| format!("[bindings.{}] missing required `lib` field", pkg_name))?
             .to_string();
 
+        let archive = entry_table
+            .get("archive")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&lib)
+            .to_string();
+
         let tracking = entry_table
             .get("tracking")
             .and_then(|v| v.as_str())
@@ -314,6 +336,7 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
                 package: pkg_name.clone(),
                 krate,
                 lib,
+                archive,
                 tracking,
                 upstream,
                 node_builtin,
@@ -504,6 +527,34 @@ mod tests {
                 binding.package,
                 binding.krate,
                 crate_cargo.display()
+            );
+        }
+    }
+
+    /// A wrapper is linked from exactly one place. One compiled into the stdlib
+    /// archive is named by `perry-stdlib-static` and emits no staticlib of its
+    /// own, so no build can produce a second copy of its state; any other one
+    /// emits its own staticlib and stays out of the stdlib archive.
+    #[test]
+    fn each_wrapper_is_linked_from_one_archive() {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let anchors = std::fs::read_to_string(crates.join("perry-stdlib-static/src/lib.rs"))
+            .expect("perry-stdlib-static lib.rs");
+        for binding in iter_well_known() {
+            let manifest =
+                std::fs::read_to_string(crates.join(&binding.krate).join("Cargo.toml")).unwrap();
+            let emits_staticlib = manifest
+                .lines()
+                .any(|line| line.starts_with("crate-type") && line.contains("\"staticlib\""));
+            let in_stdlib = anchors
+                .lines()
+                .any(|line| line == format!("extern crate {};", binding.lib));
+            assert_eq!(binding.in_stdlib_archive(), in_stdlib, "{}", binding.krate);
+            assert_eq!(
+                binding.in_stdlib_archive(),
+                !emits_staticlib,
+                "{}",
+                binding.krate
             );
         }
     }

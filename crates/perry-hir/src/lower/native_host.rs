@@ -363,6 +363,7 @@ pub(super) fn lower_new(
             byte_offset: new_byte_offset,
             byte_end: new_expr.span.hi.0,
             callee_text: None,
+            cjs_class_ref: None,
         }));
     }
     Ok(None)

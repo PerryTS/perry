@@ -1302,7 +1302,7 @@ pub fn inline_calls_in_expr(
         }
         // Issue #169: a Call nested inside a Uint8Array index/set/length
         // (e.g. `buf[clamp(i)]`) wouldn't be inlined without these arms.
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             let mut earlier = EarlierOperands::default();
             hoisted.extend(ordered!(array, &mut earlier));
             hoisted.extend(ordered!(index, &mut earlier));
@@ -1311,6 +1311,7 @@ pub fn inline_calls_in_expr(
             array,
             index,
             value,
+            ..
         } => {
             let mut earlier = EarlierOperands::default();
             hoisted.extend(ordered!(array, &mut earlier));

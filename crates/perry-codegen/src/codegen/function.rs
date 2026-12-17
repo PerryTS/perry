@@ -822,6 +822,9 @@ pub(super) fn compile_function(
     let sig_return = spec_entry
         .and_then(|plan| plan.signature.as_ref())
         .map(|sig| sig.ret);
+    let sig_return_zero_tol = spec_entry
+        .and_then(|plan| plan.signature.as_ref())
+        .is_some_and(|sig| sig.ret_zero_tol);
     // VR-3b: a record result is written to the caller's result
     // words (`record_sig::RESULT_PARAM`); the value returned is its presence.
     let sig_record_return = spec_entry
@@ -1639,6 +1642,8 @@ pub(super) fn compile_function(
         poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
+        ta_held: Default::default(),
+        ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
@@ -1668,6 +1673,7 @@ pub(super) fn compile_function(
         spec_i32_params: spec_i32_params.clone(),
         spec_bool_params,
         sig_return: None,
+        sig_return_zero_tol: false,
         sig_record_return: None,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: HashSet::new(),
@@ -1782,6 +1788,7 @@ pub(super) fn compile_function(
 
     if let Some(plan) = spec_entry.filter(|plan| plan.signature.is_some()) {
         ctx.sig_return = sig_return;
+        ctx.sig_return_zero_tol = sig_return_zero_tol;
         ctx.sig_record_return = sig_record_return;
         ctx.nonnegative_integer_locals
             .extend(super::signature_entry::nonnegative_params(f, plan));
@@ -1994,6 +2001,12 @@ pub(super) fn compile_function(
     if let Some(module) = finish_module {
         super::static_fields::init_static_fields_late(&mut ctx, module)?;
     }
+    // R-TA-HOLD: never in a body that is suspended and resumed mid-loop.
+    let resumable = f.is_async
+        || f.is_generator
+        || ctx.local_generator_funcs.contains(&f.id)
+        || ctx.async_step_closures.contains(&f.id);
+    crate::expr::ta_hold::install(&mut ctx, &f.params, &f.body, resumable);
     if f.is_async {
         stmt::lower_async_rejecting_top_level_stmts(&mut ctx, &f.body)
             .with_context(|| format!("lowering async body of '{}'", f.name))?;
@@ -2035,6 +2048,7 @@ pub(super) fn compile_function(
     let site_hash = spec_site_hash(ctx.strings.module_prefix());
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
+    crate::expr::ta_hold::prove_regions(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
     let ic_end = ctx.ic_site_counter;

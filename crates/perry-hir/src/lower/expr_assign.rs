@@ -1102,6 +1102,7 @@ fn lower_assignment_target(
                                         array: object,
                                         index,
                                         value,
+                                        element_offset: member.span.lo.0,
                                     },
                                 ));
                             }
@@ -1219,7 +1220,8 @@ fn lower_assignment_target(
     }
 }
 
-const DESTRUCT_SOURCE: &str = "__perry_destruct_source";
+/// Not spellable in source, so no target of the pattern can resolve to it.
+const DESTRUCT_SOURCE: &str = "#destruct_source";
 
 /// A destructuring assignment whose value is used reads its source once per
 /// target, array destructuring needs the iterator protocol, and an object rest

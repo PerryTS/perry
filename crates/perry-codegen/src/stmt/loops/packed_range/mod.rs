@@ -28,9 +28,8 @@ use guards::{emit_packed_f64_range_guards, push_packed_f64_range_facts};
 pub(super) use lower::lower_packed_f64_range_versioned_for;
 pub(in crate::stmt) use masked_window::masked_window_expression_is_non_collecting;
 pub(crate) use masked_window::this_field_fast_off;
-use masked_window::{
-    body_this_reads_are_raw_f64, masked_window_expression_proof, this_raw_f64_field,
-};
+pub(super) use masked_window::this_raw_f64_field;
+use masked_window::{body_this_reads_are_raw_f64, masked_window_expression_proof};
 use masked_window_tier::{emit_masked_window_ta_probes, lower_masked_window_ta_tier};
 pub(in crate::stmt) use matcher::PackedF64RangeArrayAccess;
 use matcher::{

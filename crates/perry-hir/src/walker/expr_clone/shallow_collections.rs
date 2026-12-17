@@ -7,23 +7,6 @@ use super::*;
 #[allow(clippy::clone_on_copy)]
 pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
     match e {
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => Expr::FetchWithOptions {
-            url: Shallow::shallow(url, n),
-            method: Shallow::shallow(method, n),
-            body: Shallow::shallow(body, n),
-            headers: Shallow::shallow(headers, n),
-            headers_dynamic: Shallow::shallow(headers_dynamic, n),
-            signal: Shallow::shallow(signal, n),
-            redirect: Shallow::shallow(redirect, n),
-        },
         Expr::FetchGetWithAuth { url, auth_header } => Expr::FetchGetWithAuth {
             url: Shallow::shallow(url, n),
             auth_header: Shallow::shallow(auth_header, n),

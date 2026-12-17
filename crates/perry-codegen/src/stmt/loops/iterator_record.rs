@@ -622,7 +622,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let start = ir.find("define i32 @main()").unwrap();
+        let start = ir.find("define i32 @main(").unwrap();
         let rest = &ir[start..];
         rest[..rest.find("\n}\n").unwrap()].to_owned()
     }
@@ -827,7 +827,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let start = ir.find("define i32 @main()").unwrap();
+        let start = ir.find("define i32 @main(").unwrap();
         let ir = &ir[start..];
         let ir = &ir[..ir.find("\n}\n").unwrap()];
         assert!(ir.contains("\nrecord.indexed."), "{ir}");
@@ -931,7 +931,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let start = ir.find("define i32 @main()").unwrap();
+        let start = ir.find("define i32 @main(").unwrap();
         let rest = &ir[start..];
         let ir = &rest[..rest.find("\n}\n").unwrap()];
         assert_eq!(

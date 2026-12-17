@@ -1,0 +1,1 @@
+Whole-program facts know the members of `v8.promiseHooks` (`createHook`, `onInit`, `onBefore`, `onAfter`, `onSettled`). The realm declared the namespace with no members, so a callback registered there was claimed never to run and the returned stop function was claimed dead; `PERRY_VERIFY_FACTS=1` stopped at either.
