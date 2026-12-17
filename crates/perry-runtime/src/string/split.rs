@@ -504,30 +504,6 @@ const INLINE_PARTS: usize = 16;
 /// typical split produces, spilling to a `Vec` past that. Collecting straight
 /// into a `Vec` cost a malloc/free pair per call, ~10% of a three-part split
 /// (#10519).
-/// The ranges `str::split(delimiter).take(max_parts)` would return, found by
-/// comparing bytes, for a source that is not UTF-8.
-fn push_byte_split_ranges(
-    source: &[u8],
-    delimiter: &[u8],
-    max_parts: usize,
-    ranges: &mut PartRanges,
-) {
-    let (mut part_start, mut scan, mut taken) = (0usize, 0usize, 0usize);
-    while taken < max_parts && scan + delimiter.len() <= source.len() {
-        if source[scan..].starts_with(delimiter) {
-            ranges.push((part_start as u32, (scan - part_start) as u32));
-            taken += 1;
-            scan += delimiter.len();
-            part_start = scan;
-        } else {
-            scan += 1;
-        }
-    }
-    if taken < max_parts {
-        ranges.push((part_start as u32, (source.len() - part_start) as u32));
-    }
-}
-
 struct PartRanges {
     inline: [(u32, u32); INLINE_PARTS],
     len: usize,
@@ -614,11 +590,17 @@ fn split_by_delimiter(s: *const StringHeader, delimiter: &[u8], limit: i32) -> *
         // `str::split` (memchr for one byte) needs both sides as `&str`; a
         // payload with a lone surrogate or malformed bytes is not UTF-8 and
         // takes the byte scan, which finds the same occurrences.
-        let text = wtf8::Wtf8Str::from_header(s)
-            .as_str()
-            .zip(str::from_utf8(delimiter).ok());
+        let payload = wtf8::Wtf8Str::from_header(s);
+        let text = payload.as_str().zip(str::from_utf8(delimiter).ok());
         match (text, delimiter) {
-            (None, _) => push_byte_split_ranges(source, delimiter, max_parts, &mut ranges),
+            (None, _) => {
+                let mut start = 0;
+                let ends = wtf8::match_positions(payload, delimiter).chain([source.len()]);
+                for end in ends.take(max_parts) {
+                    ranges.push((start as u32, (end - start) as u32));
+                    start = end + delimiter.len();
+                }
+            }
             // A one-byte delimiter is ASCII (WTF-8 spells every non-ASCII
             // unit, lone surrogates included, in two or more bytes), so a
             // `char` pattern names exactly the same occurrences as the `&str`

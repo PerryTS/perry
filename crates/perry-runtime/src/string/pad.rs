@@ -327,8 +327,7 @@ pub extern "C" fn js_string_pad_start(
     let pad_needed = target_len - current_len;
     let pad_units = decode_wtf8_units(pad_bytes);
     if pad_units_surrogate_free(&pad_units) {
-        let bytes =
-            build_pad_result_surrogate_free(str_data, &pad_units, pad_needed, true);
+        let bytes = build_pad_result_surrogate_free(str_data, &pad_units, pad_needed, true);
         return wrap_pad_result(s, &bytes, false);
     }
     let (pad_chunk, pad_has_lone_surrogate) = build_pad_chunk(&pad_units, pad_needed);
@@ -375,8 +374,7 @@ pub extern "C" fn js_string_pad_end(
     let pad_needed = target_len - current_len;
     let pad_units = decode_wtf8_units(pad_bytes);
     if pad_units_surrogate_free(&pad_units) {
-        let bytes =
-            build_pad_result_surrogate_free(str_data, &pad_units, pad_needed, false);
+        let bytes = build_pad_result_surrogate_free(str_data, &pad_units, pad_needed, false);
         return wrap_pad_result(s, &bytes, false);
     }
     let (pad_chunk, pad_has_lone_surrogate) = build_pad_chunk(&pad_units, pad_needed);
