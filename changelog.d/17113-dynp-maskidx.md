@@ -1,0 +1,1 @@
+- fix(codegen): a bitwise expression used as an element key (`p[(x & 63) >> 1]`, `p[x >>> 0]`, `r[x & 7] = v`) converts operands that are not proven Numbers as the operator does (strings, `valueOf`, once each and left first; BigInt mixes and Symbols throw TypeError) instead of reading their raw bits.

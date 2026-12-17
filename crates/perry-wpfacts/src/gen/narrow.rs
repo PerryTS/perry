@@ -198,6 +198,30 @@ fn writes(e: &Expr, id: u32) -> bool {
     matches!(e, Expr::LocalSet(l, _) | Expr::Update { id: l, .. } if *l == id)
 }
 
+/// Whether running `s` may write local `id` (closure bodies not entered):
+/// an assignment or update in one of its expressions (`writes`), or a
+/// declaration of `id` in it or in a statement nested in it. A function's
+/// `var` is one binding for the whole body (ECMA-262 10.2.11
+/// FunctionDeclarationInstantiation: `undefined` at entry); the HIR
+/// declares it once more where each declarator stands, as a `Stmt::Let`
+/// of the same local, and that declarator stores its initializer into the
+/// existing binding (14.3.2.1 `VariableDeclaration : BindingIdentifier
+/// Initializer`: PutValue), a write like `x = e`. A `Let` without an
+/// initializer and a `catch` parameter bind the local afresh: counted too.
+fn stmt_writes(s: &Stmt, id: u32) -> bool {
+    fn declares(s: &Stmt, id: u32) -> bool {
+        let own = match s {
+            Stmt::Let { id: l, .. } => *l == id,
+            Stmt::Try { catch: Some(c), .. } => c.param.as_ref().is_some_and(|(l, _)| *l == id),
+            _ => false,
+        };
+        let mut hit = own;
+        perry_hir::walker::stmt_for_each_child(s, &mut |c| hit = hit || declares(c, id));
+        hit
+    }
+    declares(s, id) || stmt_has(s, &mut |e| writes(e, id))
+}
+
 /// Rule FOR-ASSIGN on (`PERRY_FACTS_FOR_ASSIGN=0`: a counter its `for` init
 /// assigns is narrowed from the local's node, the join of all its writes).
 fn for_assign_on() -> bool {
@@ -541,16 +565,24 @@ impl<'a> Gen<'a> {
         !self.leaving_write_sabotage && !(always_exits(branch) && jumps_leave(branch))
     }
 
-    /// Before walking a nested loop: a narrowed counter it writes is read
-    /// through the end node inside it (a read there may follow the write).
+    /// Before walking a loop: a narrowed local it writes is read through the
+    /// end node inside it (a read there may follow the write: in the next
+    /// iteration, through the back edge). Every write counts, a `var`
+    /// declarator included (`stmt_writes`).
     pub(crate) fn narrow_enter_loop(&mut self, s: &Stmt) {
         if self.narrow.is_empty() {
             return;
         }
         let fs = self.loop_fns(self.m.cur_fn);
+        let sabotage = self.var_decl_write_sabotage;
         for i in 0..self.narrow.len() {
             let n = self.narrow[i];
-            if fs.contains(&n.f) && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
+            let w = if sabotage {
+                stmt_has(s, &mut |e| writes(e, n.id))
+            } else {
+                stmt_writes(s, n.id)
+            };
+            if fs.contains(&n.f) && !n.written && w {
                 self.narrow[i].written = true;
             }
         }

@@ -1,0 +1,1 @@
+- wasm32: a program with top-level `await` no longer stops at startup with `ReferenceError: Cannot access '…' before initialization` when a module imports a literal `const`. The check that the exporting module has finished read its status at the 64-bit offset. An ES module entry with top-level `await` and a CommonJS dependency was enough to meet it, as Fastify does.

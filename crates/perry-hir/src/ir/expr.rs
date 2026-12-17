@@ -1860,28 +1860,6 @@ pub enum Expr {
     ChildProcessKillProcess(Box<Expr>),      // child_process.killProcess(handleId) -> void
 
     // Fetch operations
-    FetchWithOptions {
-        // fetch(url, {method, body, headers}) -> Promise<Response>
-        url: Box<Expr>,
-        method: Box<Expr>,
-        body: Box<Expr>,
-        // Statically-extracted headers from an object *literal* whose keys are
-        // all plain (non-computed) string/ident keys: `{ "k": v, ... }`.
-        headers: Vec<(String, Expr)>,
-        // A dynamically-built headers value (a variable, a spread literal, a
-        // call like `Object.assign`/`new Headers`, etc.) that can only be
-        // serialized at runtime. When `Some`, it takes precedence over the
-        // static `headers` pairs above. See #4932.
-        headers_dynamic: Option<Box<Expr>>,
-        // The `init.signal` AbortSignal, when present, so the request can be
-        // aborted (`controller.abort()` / `AbortSignal.timeout`). Lowered to a
-        // `js_fetch_set_pending_signal` call emitted just before the fetch.
-        signal: Option<Box<Expr>>,
-        // The `init.redirect` mode, when present. Lowered to the pending-mode
-        // bridge immediately before `js_fetch_with_options`, whose ABI predates
-        // RequestInit redirect support.
-        redirect: Option<Box<Expr>>,
-    },
     FetchGetWithAuth {
         // fetchWithAuth(url, authHeader) -> Promise<Response>
         url: Box<Expr>,
@@ -2770,10 +2748,6 @@ pub enum Expr {
     /// isNaN(value) -> boolean
     /// Check if value is NaN
     IsNaN(Box<Expr>),
-    /// Internal: check if a value is TAG_UNDEFINED or a bare IEEE NaN
-    /// (emitted by the lowerer for destructuring defaults). Returns a
-    /// NaN-boxed boolean.
-    IsUndefinedOrBareNan(Box<Expr>),
     /// isFinite(value) -> boolean
     /// Check if value is finite
     IsFinite(Box<Expr>),

@@ -2006,7 +2006,9 @@ const _: () = assert!(
 const _: () = assert!(std::mem::size_of::<crate::array::ArrayHeader>() == 24);
 
 pub(crate) mod cell_meta;
-pub(crate) use cell_meta::{cell_expando_ensure, cell_expando_get, cell_meta_slot};
+pub(crate) use cell_meta::{
+    cell_expando_birth, cell_expando_ensure, cell_expando_get, cell_meta_slot,
+};
 // `cell_has_meta_edge` is `#[cfg(test)]` in `cell_meta`, so its re-export
 // must be too or the import is unresolved in a non-test build.
 #[cfg(test)]

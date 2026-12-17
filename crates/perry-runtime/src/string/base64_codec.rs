@@ -25,14 +25,17 @@ fn is_base64_alphabet(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/')
 }
 
-/// atob(base64) — decode a base64-encoded string to a binary string.
-/// Output is a raw *const StringHeader (codegen NaN-boxes).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_atob(value: f64) -> *const StringHeader {
+/// The Infra standard's forgiving-base64 decode: ASCII whitespace is
+/// dropped, one or two trailing `=` are accepted only when they complete a
+/// four-character group, and anything else outside the alphabet is failure
+/// (`None`). `atob` and the `data:` URL processor both decode with it.
+/// Inline: `atob` stays one function in every program, which links it.
+#[inline]
+pub fn forgiving_base64_decode(input: &[u8]) -> Option<Vec<u8>> {
     use perry_base64::Engine as _;
 
-    let mut cleaned = Vec::new();
-    for &byte in value_to_string_bytes(value) {
+    let mut cleaned = Vec::with_capacity(input.len());
+    for &byte in input {
         if !matches!(byte, b'\t' | b'\n' | 0x0c | b'\r' | b' ') {
             cleaned.push(byte);
         }
@@ -45,10 +48,19 @@ pub extern "C" fn js_atob(value: f64) -> *const StringHeader {
         }
     }
     if cleaned.len() % 4 == 1 || cleaned.iter().any(|&byte| !is_base64_alphabet(byte)) {
-        throw_invalid_character();
+        return None;
     }
-    match perry_base64::engine::general_purpose::STANDARD_NO_PAD.decode(&cleaned) {
-        Ok(decoded) => {
+    perry_base64::engine::general_purpose::STANDARD_NO_PAD
+        .decode(&cleaned)
+        .ok()
+}
+
+/// atob(base64) — decode a base64-encoded string to a binary string.
+/// Output is a raw *const StringHeader (codegen NaN-boxes).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_atob(value: f64) -> *const StringHeader {
+    match forgiving_base64_decode(value_to_string_bytes(value)) {
+        Some(decoded) => {
             // Spec (`atob`): the result is a "binary string" — each UTF-16
             // code unit equals one decoded byte (0-255), so `charCodeAt(i)`
             // returns byte `i`. Perry strings are UTF-8 backed, so the raw
@@ -64,7 +76,7 @@ pub extern "C" fn js_atob(value: f64) -> *const StringHeader {
             let s: String = decoded.iter().map(|&b| b as char).collect();
             js_string_from_bytes(s.as_ptr(), s.len() as u32)
         }
-        Err(_) => throw_invalid_character(),
+        None => throw_invalid_character(),
     }
 }
 

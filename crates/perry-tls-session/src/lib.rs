@@ -35,6 +35,8 @@
 //! root. Plaintext is copied into a JS value by the caller, on the owning
 //! thread (P1's rule, unchanged).
 
+#![forbid(unsafe_code)]
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod session;

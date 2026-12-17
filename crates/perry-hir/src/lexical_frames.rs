@@ -558,16 +558,6 @@ pub fn class(c: &mut Class, ctx: &mut FrameIds) -> Remap {
     map
 }
 
-/// Literal-layout constructors use positional scratch ids at lowering. They
-/// are not source lexical declarations, so give their frame its own ids too;
-/// their scratch ids must never acquire another body's source metadata.
-pub fn literal_constructor(f: &mut Function, ctx: &mut FrameIds) {
-    let mut ids = Owned::default();
-    ids.function(f);
-    ids.funcs.insert(f.id);
-    Remap::new(ids, ctx).function(f);
-}
-
 #[cfg(test)]
 #[path = "monomorph/freshen_tests.rs"]
 mod tests;
@@ -581,4 +571,13 @@ pub fn relocated_function(f: &mut Function, ids: &mut FrameIds) -> Remap {
     let map = Remap::new(owned, ids);
     map.function(f);
     map
+}
+
+/// A class copied in from another module: every function it holds (closures
+/// too) and every binding of those functions gets an id of this module. The
+/// source module's ids name unrelated functions and bindings here.
+pub fn relocated_class(c: &mut Class, ids: &mut FrameIds) {
+    let mut owned = Owned::default();
+    owned.class(c);
+    Remap::new(owned, ids).class(c);
 }

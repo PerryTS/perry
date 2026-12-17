@@ -237,7 +237,9 @@ The names the compiler implements itself are not imports: `gc()` collects and th
 timer functions work, as in a native build.
 
 Calling a function the object does not provide throws a `TypeError`, as a native build
-needs every symbol to link; `--target web-legacy` stubs it instead. The program can `catch` it,
+needs every symbol to link; `--target web-legacy` stubs it instead. The compiler prints one warning per
+name the page must provide, with the file and line of its declaration, so a misspelled
+name shows at build time; `perry --quiet compile …` and `perry --quiet run web …` silence it. The program can `catch` it,
 and whatever a function of the page throws. A call passes the arguments the program
 writes, whatever the declaration lists. There is no `bootPerryWasm`: the host starts itself.
 

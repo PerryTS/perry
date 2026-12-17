@@ -109,22 +109,25 @@ pub(crate) fn cp_pipe_socket(readable: bool, pipe: std::os::fd::OwnedFd) -> f64 
     }
 }
 
-// ELF: the lazy hook reference below is a hidden undefined weak symbol, so it
-// resolves at link time (to the hook or to null) and adds no dynamic
-// relocation to every startup.
-#[cfg(all(
-    unix,
-    not(target_vendor = "apple"),
-    not(any(test, feature = "test-layout-descriptors"))
-))]
-core::arch::global_asm!(".weak js_ext_net_nm_install\n.hidden js_ext_net_nm_install");
+/// perry-ext-net's install hook, for a program that links it. perry-stdlib's
+/// `external-net-pump` install fills it, so the wrapper is referenced only by
+/// programs routed to it.
+#[cfg(unix)]
+static NET_PROVIDER_INSTALL: crate::feature_hooks::Hook<unsafe extern "C" fn()> =
+    crate::feature_hooks::Hook::empty();
+
+/// Name the hook [`cp_install_net_provider`] runs at the first pipe socket.
+pub fn set_net_provider_install(_hook: unsafe extern "C" fn()) {
+    #[cfg(unix)]
+    NET_PROVIDER_INSTALL.set(_hook);
+}
 
 /// Register node:net's provider at the first pipe socket. A `child_process`
 /// program links perry-ext-net without running its install hook at startup
 /// (the driver leaves it out of the entry prologue), so the hook runs here,
-/// once: the dispatcher it registers is the "installed" state. The reference
-/// is weak: a program without perry-ext-net resolves it to null and
-/// [`cp_pipe_socket`] reports the missing provider.
+/// once: the dispatcher it registers is the "installed" state. A program
+/// without perry-ext-net names no hook and [`cp_pipe_socket`] reports the
+/// missing provider.
 #[cfg(unix)]
 fn cp_install_net_provider() {
     if !crate::value::JS_NATIVE_NET_DISPATCH
@@ -133,23 +136,8 @@ fn cp_install_net_provider() {
     {
         return;
     }
-    // Test harnesses link no program driver (Darwin's `-U` admission comes
-    // from it, `link/wrapper_hooks.rs`); a crate test registers the provider
-    // itself, as with the runtime layouts.
-    #[cfg(not(any(test, feature = "test-layout-descriptors")))]
-    let hook = {
-        unsafe extern "C" {
-            #[linkage = "extern_weak"]
-            static js_ext_net_nm_install: *const u8;
-        }
-        // SAFETY: an extern_weak static reads as the symbol's address, or null.
-        unsafe { js_ext_net_nm_install }
-    };
-    #[cfg(any(test, feature = "test-layout-descriptors"))]
-    let hook: *const u8 = std::ptr::null();
-    if !hook.is_null() {
-        // SAFETY: the symbol is perry-ext-net's `extern "C" fn()` install hook.
-        let hook: unsafe extern "C" fn() = unsafe { std::mem::transmute(hook) };
+    if let Some(hook) = NET_PROVIDER_INSTALL.get() {
+        // SAFETY: the registered symbol is perry-ext-net's install hook.
         unsafe { hook() };
     }
 }

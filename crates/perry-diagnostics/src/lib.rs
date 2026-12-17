@@ -31,6 +31,8 @@
 //! emitter.emit(&diag, &cache).unwrap();
 //! ```
 
+#![forbid(unsafe_code)]
+
 pub mod compat_report;
 pub mod diagnostic;
 pub mod emitter;
