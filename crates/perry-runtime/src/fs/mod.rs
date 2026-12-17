@@ -1848,58 +1848,33 @@ pub extern "C" fn js_fs_mkdtemp_sync(prefix_value: f64) -> i64 {
 }
 
 pub(crate) fn mkdtemp_bytes_result(prefix_value: f64) -> Result<Vec<u8>, crate::error::CoreError> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use rand::distr::{Alphanumeric, SampleString};
 
-    unsafe {
-        let prefix_str = match decode_path_value_named(prefix_value, "prefix") {
-            Some(s) => s,
-            None => validate::throw_invalid_path_arg("prefix", prefix_value),
-        };
-        // Try a handful of candidate suffixes until one succeeds. Only real
-        // EEXIST collisions are retried; permission/missing-parent errors are
-        // reported against the attempted candidate path.
-        let pid = crate::os::current_process_id() as u64;
-        let mut last_collision_path = None;
-        for _ in 0..64 {
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
-            let seed = ts ^ pid.rotate_left(32) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            let candidate = format!("{}{}", prefix_str, mkdtemp_suffix(seed));
-            match fs::create_dir(&candidate) {
-                Ok(_) => return Ok(candidate.into_bytes()),
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    last_collision_path = Some(candidate);
-                    continue;
-                }
-                Err(err) => return Err(fs_error(&err, "mkdtemp", &candidate)),
+    let Some(prefix) = (unsafe { decode_path_value_named(prefix_value, "prefix") }) else {
+        validate::throw_invalid_path_arg("prefix", prefix_value)
+    };
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    // mkdtemp(3) creates the directory for its owner only.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let mut attempts = 0;
+    loop {
+        // Six characters, as mkdtemp(3) appends: a longer suffix takes a Unix
+        // socket path under the directory past `sun_path` (104 bytes on macOS).
+        let suffix = Alphanumeric.sample_string(&mut rand::rng(), 6);
+        let candidate = format!("{prefix}{suffix}");
+        attempts += 1;
+        match builder.create(crate::agent_state::os_path_str(&candidate)) {
+            Ok(()) => return Ok(candidate.into_bytes()),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempts < 64 => {}
+            // Node's error names the template, not the candidate.
+            Err(err) => {
+                let template = format!("{prefix}XXXXXX");
+                return Err(unsafe { fs_error(&err, "mkdtemp", &template) });
             }
         }
-        let candidate = last_collision_path.unwrap_or_else(|| format!("{}XXXXXX", prefix_str));
-        let err = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "file already exists");
-        Err(fs_error(&err, "mkdtemp", &candidate))
     }
-}
-
-/// Six characters from `[A-Za-z0-9]`, as libuv's `mkdtemp` appends: a longer
-/// suffix lengthens every path built under the directory, and a Unix socket
-/// path past `sun_path` (104 bytes on macOS) cannot listen.
-fn mkdtemp_suffix(seed: u64) -> String {
-    const CHARS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (0..6)
-        .map(|_| {
-            let c = CHARS[(z % 62) as usize] as char;
-            z /= 62;
-            c
-        })
-        .collect()
 }
 
 mod mkdtemp_disposable;
