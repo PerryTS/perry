@@ -86,3 +86,66 @@ try {
 } catch (error) {
   console.log((error as Error).name);
 }
+
+// The source is exhausted before the first callback.
+const mutated = [1, 2];
+console.log(
+  show(
+    Float64Array.from(mutated, (x, i) => {
+      if (i === 0) mutated[1] = 9;
+      return x;
+    }),
+  ),
+);
+
+// Each result is converted before the next callback runs.
+try {
+  BigInt64Array.from([1, 2] as any, (x: any) => {
+    console.log("map", x);
+    return x;
+  });
+} catch (error) {
+  console.log((error as Error).name);
+}
+
+// Arguments after thisArg are evaluated; a computed name calls the same function.
+console.log(show((Int16Array as any).from([1], (x: number) => x, undefined, console.log("extra"))));
+console.log(show(Float32Array["from"]([1, 2], (x) => x * 2)));
+const spread: any = [[1, 2], (x: number) => x * 5];
+console.log(show((Int8Array as any).from(...spread)));
+
+// The pending values, the callback and the result survive collections.
+const junk: unknown[] = [];
+function churn(i: number) {
+  for (let j = 0; j < 2000; j++) junk[j % 64] = { i, j, s: "x" + i + j };
+}
+const objects: { v: number; s: string }[] = [];
+for (let i = 0; i < 200; i++) objects.push({ v: i, s: "str" + i });
+const sum = (ta: any) => {
+  let total: any = ta[0];
+  for (let i = 1; i < ta.length; i++) total += ta[i];
+  return total;
+};
+console.log(
+  sum(
+    Float64Array.from(objects as any, (x: any, i) => {
+      churn(i);
+      return x.v + x.s.length;
+    }),
+  ),
+);
+const bigs = new Set(objects.map((x) => BigInt(x.v) * 10000000000n));
+console.log(
+  sum(
+    BigInt64Array.from(bigs, (x, i) => {
+      churn(i);
+      return x + 1n;
+    }),
+  ),
+);
+class Sub extends Float64Array {}
+const sub = Sub.from(objects as any, (x: any, i: number) => {
+  churn(i);
+  return x.s.length;
+});
+console.log(sub instanceof Sub, sum(sub));

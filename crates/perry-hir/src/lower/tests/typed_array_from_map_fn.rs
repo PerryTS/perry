@@ -1,5 +1,5 @@
-//! `<TypedArray>.from(src, mapFn[, thisArg])` never reaches dynamic dispatch,
-//! whose callee has lost the constructor receiver (#16879).
+//! `<TypedArray>.from(src, mapFn[, thisArg])` is a call of the constructor's own
+//! `from`: its callee keeps the constructor as the receiver (#16879).
 use super::*;
 
 fn lowered_value(source: &str) -> Expr {
@@ -20,7 +20,7 @@ fn lowered_value(source: &str) -> Expr {
 
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
-fn typed_array_from_with_map_fn_copies_the_mapped_array() {
+fn typed_array_from_with_map_fn_keeps_the_constructor_receiver() {
     for name in [
         "Int8Array",
         "Uint8ClampedArray",
@@ -34,23 +34,33 @@ fn typed_array_from_with_map_fn_copies_the_mapped_array() {
         "BigInt64Array",
         "BigUint64Array",
     ] {
-        let expected = crate::ir::typed_array_kind_for_name(name).unwrap();
-        for (call, has_this) in [("(src, f)", false), ("(src, f, t)", true)] {
+        for (call, arg_count) in [
+            (".from(src, f)", 2),
+            (".from(src, f, t)", 3),
+            ("[\"from\"](src, f)", 2),
+        ] {
             let source = format!(
-                "const src = [1]; const f = (x: any) => x; const t = {{}}; const value = {name}.from{call};"
+                "const src = [1]; const f = (x: any) => x; const t = {{}}; const value = {name}{call};"
             );
-            match lowered_value(&source) {
-                Expr::TypedArrayNew {
-                    kind,
-                    arg: Some(arg),
-                } if kind == expected => match *arg {
-                    Expr::ArrayFromMapped { this_arg, .. } => {
-                        assert_eq!(this_arg.is_some(), has_this, "{name}.from{call}")
-                    }
-                    other => panic!("{name}.from{call} copies {other:?}"),
-                },
-                other => panic!("{name}.from{call} lowered to {other:?}"),
-            }
+            let Expr::Call { callee, args, .. } = lowered_value(&source) else {
+                panic!("{name}{call} is not a call");
+            };
+            assert_eq!(args.len(), arg_count, "{name}{call}");
+            let receiver = match *callee {
+                Expr::PropertyGet {
+                    object, property, ..
+                } if property == "from" => *object,
+                Expr::IndexGet { object, .. } => *object,
+                other => panic!("{name}{call} calls {other:?}"),
+            };
+            assert!(
+                matches!(
+                    &receiver,
+                    Expr::PropertyGet { object, property, .. }
+                        if property == name && matches!(**object, Expr::GlobalGet(0))
+                ),
+                "{name}{call} calls `from` on {receiver:?}"
+            );
         }
     }
 }
