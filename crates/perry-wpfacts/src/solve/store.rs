@@ -572,6 +572,36 @@ impl Model {
         }
     }
 
+    /// Rule R-TA-KIND-READ: the interval of an element of typed array
+    /// (Buffer) `t` when its kind is an integer kind the allocation proves
+    /// (`Model::ta_elem`; a Buffer is a Uint8Array): the kind's whole range
+    /// (23.2 element types), never one a store narrows, since other views,
+    /// DataView and Atomics write the same bytes. Float, BigInt and unknown
+    /// kinds have none.
+    pub(crate) fn typed_array_elem_range(&self, t: Tok) -> Option<crate::model::Iv> {
+        use perry_hir::{
+            TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8,
+            TYPED_ARRAY_KIND_UINT16, TYPED_ARRAY_KIND_UINT32, TYPED_ARRAY_KIND_UINT8,
+            TYPED_ARRAY_KIND_UINT8_CLAMPED,
+        };
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return None;
+        };
+        if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what: "Buffer", .. }) {
+            return Some(crate::model::Iv::int(0, 255));
+        }
+        let (lo, hi) = match self.ta_elem.get(&tm).copied()? {
+            TYPED_ARRAY_KIND_INT8 => (-128, 127),
+            TYPED_ARRAY_KIND_UINT8 | TYPED_ARRAY_KIND_UINT8_CLAMPED => (0, 255),
+            TYPED_ARRAY_KIND_INT16 => (-32768, 32767),
+            TYPED_ARRAY_KIND_UINT16 => (0, 65535),
+            TYPED_ARRAY_KIND_INT32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+            TYPED_ARRAY_KIND_UINT32 => (0, i64::from(u32::MAX)),
+            _ => return None,
+        };
+        Some(crate::model::Iv::int(lo, hi))
+    }
+
     /// `t` is the host object of a `values = string` declaration
     /// (`Model::host_string_record`).
     pub(crate) fn string_record(&self, t: Tok) -> bool {

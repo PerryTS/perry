@@ -1421,9 +1421,14 @@ fn lower_facts_number_compare(
     r: &str,
 ) -> Result<Option<String>> {
     use super::facts_canonical::{self, Num};
-    if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
-        return Ok(None);
-    }
+    // Between Numbers and `undefined` loose equality is strict equality
+    // (7.2.14 IsLooselyEqual: the same type compares strictly; `undefined`
+    // equals only `null` and `undefined`, never a Number).
+    let op = match op {
+        CompareOp::LooseEq => CompareOp::Eq,
+        CompareOp::LooseNe => CompareOp::Ne,
+        op => op,
+    };
     let fl = facts_canonical::of(ctx, left);
     let fr = facts_canonical::of(ctx, right);
     if fl.is_none() && fr.is_none() {
@@ -2182,6 +2187,13 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 // which handles cross-type coercion (null==undefined,
                 // "1"==1, false==0, etc.). Strict === already handled
                 // above by the typed fast paths.
+                // Between Numbers and `undefined` the facts' compare is exact
+                // for `==` too (`lower_facts_number_compare`).
+                if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
+                    if let Some(v) = lower_facts_number_compare(ctx, *op, left, right, &l, &r)? {
+                        return Ok(v);
+                    }
+                }
                 if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
                     let result_bits = lower_loose_eq_inline_any(ctx, &l, &r);
                     let blk = ctx.block();

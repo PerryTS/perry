@@ -1014,9 +1014,10 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
             (((ctx.clamp3_functions.contains(fid) && args.len() == 3)
                 || (ctx.clamp_u8_functions.contains(fid) && args.len() == 1)
                 || ctx.i32_identity_functions.contains(fid))
-                && args
-                    .iter()
-                    .all(|arg| can_lower_expr_as_i32_in_current_region(ctx, arg)))
+                && args.iter().all(|arg| {
+                    !ta_read_maybe_undefined(ctx, arg)
+                        && can_lower_expr_as_i32_in_current_region(ctx, arg)
+                }))
             .then_some(I32_CHAIN_LEAF_BITS)
         }
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
@@ -1046,10 +1047,36 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
     }
 }
 
+/// R-TA-KIND-READ: an element read the IndexGet arm of
+/// [`region_i32_chain_magnitude_bits`] admits through its R-TA-I32-LEAF or
+/// checked-kind lowering, that the facts do not prove in bounds at every
+/// copy (`facts_canonical::Num::Number`: never `undefined`). Both lowerings
+/// read `undefined` as 0, ToInt32(`undefined`): the read's value only for a
+/// ToInt32 operator. Under `+ - *`, as a call argument it is NaN.
+fn ta_read_maybe_undefined(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    let (Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }) = e else {
+        return false;
+    };
+    let offset = match e {
+        Expr::IndexGet { element_offset, .. } => *element_offset,
+        _ => 0,
+    };
+    let toint32_lowering = super::typed_element::read_i32_is_lowerable(ctx, object, index, offset)
+        || (checked_typed_array_i32_kind(ctx, object).is_some()
+            && super::index_get::numeric_index_has_integer_array_index_proof(ctx, index));
+    toint32_lowering
+        && !ta_int_elem_load_is_i32_provable(ctx, object, index)
+        && !super::masked_window::masked_window_i32_load_is_provable(ctx, object, index)
+        && super::facts_canonical::of(ctx, e) != Some(super::facts_canonical::Num::Number)
+}
+
 /// An operand of a chain operator: a chain node, (CHAIN-LEAF) a Number
 /// local read by a bitwise operator, or a byte read by one
 /// ([`byte_read_operand_bits`]).
 fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<u32> {
+    if !is_toint32_operand_op(op) && ta_read_maybe_undefined(ctx, e) {
+        return None;
+    }
     region_i32_chain_magnitude_bits(ctx, e)
         .or_else(|| number_local_bitwise_leaf(ctx, op, e).then_some(I32_CHAIN_LEAF_BITS))
         .or_else(|| byte_read_operand_bits(op, e))
