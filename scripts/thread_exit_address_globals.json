@@ -4150,6 +4150,15 @@
    ],
    "verdict": "no_heap_address",
    "why": "An immutable table of three native functions. The scan follows a function's return type to PerryLayoutDesc, whose atomic shape_id is a u32 identity, not an address."
+  },
+  {
+   "file": "crates/perry-runtime/src/process.rs",
+   "names": [
+    "MAIN_ARGC",
+    "MAIN_ARGV"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The C runtime's argc and argv as the generated main received them (js_set_process_args). argv points into the process's initial argument block, set up before main and alive until exit; it is never a GC heap or arena address, and no thread owns it."
   }
  ]
 }

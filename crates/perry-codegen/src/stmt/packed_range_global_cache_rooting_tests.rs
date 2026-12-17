@@ -120,7 +120,7 @@ fn main_ir(m: &Module) -> String {
     let ir = String::from_utf8(crate::compile_module(m, opts).expect("module compiles"))
         .expect("LLVM IR is UTF-8");
     let start = ir
-        .find("define i32 @main()")
+        .find("define i32 @main(")
         .expect("entry module emits main()");
     let rest = &ir[start..];
     let end = rest.find("\n}\n").unwrap_or(rest.len());
