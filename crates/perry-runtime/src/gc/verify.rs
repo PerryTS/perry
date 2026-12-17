@@ -425,7 +425,8 @@ pub(super) struct StrayRememberedBits {
 
 /// The converse of [`verify_old_to_young_edges_collect`]: every set bit lies
 /// inside a live old arena object, on a slot the collector enumerates for it
-/// (`visit_gc_rewrite_slots`) that may carry a bit (`slot_takes_remembered_bit`),
+/// (`visit_gc_rewrite_slots`, or a growth stub's forwarding word) that may
+/// carry a bit (`slot_takes_remembered_bit`),
 /// or on one of its words that names no heap object. The last case is the
 /// designed lag: an overwritten or vacated slot (a number, `TAG_HOLE`) keeps
 /// its bit until the next minor drops it, and such a word decodes to nothing.
@@ -439,6 +440,15 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
         let header = hp as *mut GcHeader;
         objects.push((hp as usize, (*header).size as usize));
         if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
+            // A growth stub's one slot is its forwarding word: a promotion
+            // that leaves it old while its target is young remembers that word
+            // (`leaf_service`: `repair_promoted_leaf_edges`,
+            // `remember_promoted_large_container_into`), and the minor's bit
+            // walk rewrites it as it rewrites any recorded slot.
+            let word = hp as usize + GC_HEADER_SIZE;
+            if super::barrier::slot_takes_remembered_bit(header, word) {
+                slots.insert(word, hp as usize);
+            }
             return;
         }
         visit_gc_rewrite_slots::<false>(header, |slot| {

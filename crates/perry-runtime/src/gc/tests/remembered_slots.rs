@@ -730,3 +730,55 @@ fn sabotaged_in_walk_drain_is_seen() {
          the fixture sees the rule"
     );
 }
+
+/// An old growth stub whose forwarding word names a young object: an
+/// in-place promotion leaves exactly this when the stub's block goes old and
+/// its target stays young (an untraced promotion leaves young-large cells
+/// young). The promotion rebuild remembers the forwarding word
+/// (`remember_promoted_large_container`, as `repair_promoted_leaf_edges`
+/// does), the post-collection verifier accepts that bit (VERIFY503: it
+/// skipped forwarded headers and called the bit stray), and the next minor
+/// rewrites the word to the moved target. Returns (recorded, rewritten).
+fn old_stub_forwarding_word_after_minor(remember: bool) -> (bool, bool) {
+    isolated_minor_fixture(move || unsafe {
+        // Without the bit the stale word is the subject: nothing to verify.
+        let _verify_off = (!remember).then(crate::gc::verify::PostCollectionVerifyOff::new);
+        let (stub, _) = alloc_old_test_array(4);
+        let header = (stub as usize - GC_HEADER_SIZE) as *mut GcHeader;
+        let child = young_leaf();
+        let expected = string_bytes(child);
+        crate::gc::set_forwarding_address(header, child as *mut u8);
+        if remember {
+            crate::gc::remember_promoted_large_container(header);
+        }
+        let recorded = crate::arena::remembered_slot_is_set(stub as usize);
+        crate::gc::verify::verify_remembered_set_after_collection(false);
+        let _ = gc_collect_minor();
+        let word = *(stub as *const u64);
+        (
+            recorded,
+            word != child as u64 && string_bytes(word as usize) == expected,
+        )
+    })
+    .expect("old stub fixture must not panic")
+}
+
+#[test]
+fn an_old_stubs_forwarding_word_is_a_remembered_slot() {
+    let (recorded, rewritten) = old_stub_forwarding_word_after_minor(true);
+    assert!(recorded, "the promotion rebuild records the stub's forwarding word");
+    assert!(
+        rewritten,
+        "the minor rewrites the recorded forwarding word to the moved target"
+    );
+}
+
+#[test]
+fn an_unremembered_stub_keeps_a_from_space_forwarding_word() {
+    let (recorded, rewritten) = old_stub_forwarding_word_after_minor(false);
+    assert!(!recorded, "fixture: nothing recorded the forwarding word");
+    assert!(
+        !rewritten,
+        "LIVE SUBJECT: without the bit no minor rewrites the stub's forwarding word"
+    );
+}
