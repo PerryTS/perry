@@ -29,6 +29,7 @@ pub use cross_module::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
     gather_cross_module_methods_with_extern_imports, is_cross_module_safe,
 };
+pub use extern_imports::ImportOrigin;
 // Internal-to-crate re-exports for cross-sibling access via `use super::*;`.
 pub(crate) use analysis::{
     find_max_local_id_in_module, is_inlinable, is_inlinable_method, method_lookup_is_unshadowed,
@@ -75,18 +76,11 @@ pub struct MethodCandidate {
     /// property lookup for this method name. Instance fields, computed fields,
     /// and accessors can all shadow `obj.method` before the prototype method.
     pub method_lookup_safe: bool,
-    /// `Expr::ExternFuncRef` names referenced inside the body, paired with
-    /// the `resolved_path` of the source module that originally exported
-    /// each name. Empty for methods harvested via `gather_cross_module_methods`
-    /// (those reject any extern-ref). Non-empty for methods harvested via
-    /// `gather_cross_module_methods_with_extern_imports`, where the inliner
-    /// uses the `resolved_path` to add any missing import to the destination
-    /// module's `hir.imports` so the codegen's `import_function_prefixes`
-    /// table can dispatch the cross-module call (`perry_fn_<source_prefix>__<name>`).
-    /// That import is added only if a call site in the destination inlined
-    /// this body (#11244; see `extern_imports`).
-    pub required_extern_imports: Vec<(String, String)>,
+    /// Imports referenced by this method, installed only when a call site
+    /// actually inlines it (#11244).
+    pub required_extern_imports: Vec<(String, ImportOrigin)>,
 }
+
 /// One named import used by a cross-module function candidate.
 ///
 /// Keeping both names matters for aliased imports: the candidate body refers
@@ -96,7 +90,7 @@ pub struct MethodCandidate {
 pub struct RequiredExternImport {
     pub local: String,
     pub imported: String,
-    pub resolved_path: String,
+    pub origin: ImportOrigin,
 }
 /// A small exported function plus the bounded same-module helper graph it
 /// needs. The graph is localized into an importing module under fresh IDs,
@@ -619,10 +613,10 @@ fn inline_functions_inner(
         // `required_extern_imports` from such a path.
         let mut candidate = v.clone();
         let mut renames = HashMap::new();
-        for (name, path) in &v.required_extern_imports {
-            let (local, missing) = names.local_for(name, path);
+        for (name, origin) in &v.required_extern_imports {
+            let (local, missing) = names.local_for(name, origin);
             if missing {
-                pending_extern_imports.queue(&local, name, path);
+                pending_extern_imports.queue(&local, name, origin);
             }
             if local != *name {
                 renames.insert(name.clone(), local);
@@ -848,7 +842,10 @@ mod tests {
             func: function(id, body),
             this_param_id: None,
             method_lookup_safe: true,
-            required_extern_imports,
+            required_extern_imports: required_extern_imports
+                .into_iter()
+                .map(|(name, path)| (name, ImportOrigin::new(&path, &path)))
+                .collect(),
         }
     }
 
@@ -1047,14 +1044,21 @@ mod tests {
             (("D".to_string(), "m".to_string()), needs("FREE", "/d.ts")),
         ]);
         let names = extern_imports::DestinationNames::new(&dest, &candidates);
+        let origin = |path: &str| ImportOrigin::new(path, path);
         assert_eq!(
-            names.local_for("SAME", "/c.ts"),
+            names.local_for("SAME", &origin("/c.ts")),
             ("SAME".to_string(), false)
         );
-        assert_eq!(names.local_for("FREE", "/d.ts"), ("FREE".to_string(), true));
-        let (renamed, missing) = names.local_for("KEY", "/a.ts");
+        assert_eq!(
+            names.local_for("FREE", &origin("/d.ts")),
+            ("FREE".to_string(), true)
+        );
+        let (renamed, missing) = names.local_for("KEY", &origin("/a.ts"));
         assert!(missing && renamed != "KEY", "{renamed}");
-        assert_eq!(names.local_for("KEY", "/b.ts"), ("KEY".to_string(), false));
+        assert_eq!(
+            names.local_for("KEY", &origin("/b.ts")),
+            ("KEY".to_string(), false)
+        );
     }
 
     #[test]
@@ -1425,7 +1429,7 @@ mod tests {
             vec![RequiredExternImport {
                 local: "sourcePredicate".to_string(),
                 imported: "predicate".to_string(),
-                resolved_path: "/src/predicate.ts".to_string(),
+                origin: ImportOrigin::new("./predicate", "/src/predicate.ts"),
             }]
         );
 
@@ -1464,6 +1468,31 @@ mod tests {
             is_deferred_require: false,
             is_adopted_require: false,
         });
+        // A path import of the same file cannot supply a package's manifest.
+        let mut package_source = source.clone();
+        package_source.imports[0].source = "predicate-lib".into();
+        let package_candidates = gather_cross_module_functions(&package_source)
+            .into_iter()
+            .map(|(name, candidate)| (("/src/ops.ts".to_string(), name), candidate))
+            .collect();
+        let mut package_destination = destination.clone();
+        cross_module::localize_cross_module_functions(
+            &mut package_destination,
+            &package_candidates,
+        );
+        let dependency = package_destination
+            .imports
+            .iter()
+            .find(|i| i.source == "predicate-lib")
+            .expect("generated import must retain the package specifier");
+        assert_eq!(
+            dependency.resolved_path.as_deref(),
+            Some("/src/predicate.ts")
+        );
+        assert!(matches!(dependency.specifiers.as_slice(),
+            [ImportSpecifier::Named { imported, local }]
+                if imported == "predicate" && local != "destinationPredicate"));
+
         let call = Stmt::Let {
             lexical: false,
             byte_offset: 0,
@@ -1879,7 +1908,7 @@ mod tests {
             required_extern_imports: vec![RequiredExternImport {
                 local: "sourcePredicate".to_string(),
                 imported: "predicate".to_string(),
-                resolved_path: "/src/predicate.ts".to_string(),
+                origin: ImportOrigin::new("./predicate", "/src/predicate.ts"),
             }],
         };
 
@@ -1976,7 +2005,7 @@ mod tests {
             required_extern_imports: vec![RequiredExternImport {
                 local: "sourcePredicate".to_string(),
                 imported: "predicate".to_string(),
-                resolved_path: "/src/predicate.ts".to_string(),
+                origin: ImportOrigin::new("./predicate", "/src/predicate.ts"),
             }],
         };
 
