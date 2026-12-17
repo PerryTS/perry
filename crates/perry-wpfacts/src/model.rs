@@ -2579,6 +2579,14 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,
+    /// Negative control of rule R-NUM-KEY (`PERRY_FACTS_SABOTAGE=numkey`): a
+    /// Number key of `defineProperty`, `in` and `delete` is an unknown key and
+    /// a digit-string store is an element store, as before the rule.
+    pub numkey_sabotage: bool,
+    /// Wrong-fact control of rule R-NUM-KEY (`PERRY_FACTS_SABOTAGE=numkey-wrong`,
+    /// verify-facts must stop): `defineProperty` under a Number names a
+    /// non-numeric key.
+    pub numkey_wrong: bool,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
@@ -3889,6 +3897,10 @@ pub struct Model {
     /// node; a captured key is one node for every run, whose receivers
     /// differ (13.15.2: each evaluation performs its own PutValue).
     pub index_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, u8)>,
+    /// (key node, receiver node, value node, store site, index) a
+    /// `StoreIndexed` store has named one constant index for (rule
+    /// R-NUM-KEY: each index string of the key and its one Number).
+    pub const_index_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, u32)>,
     /// (value, store site) a typed array element store has run its value's
     /// ToNumber / ToBigInt for (`typed_array_element_store`).
     pub ta_store_done: crate::pts::ProbeSet<(NodeId, SiteId)>,

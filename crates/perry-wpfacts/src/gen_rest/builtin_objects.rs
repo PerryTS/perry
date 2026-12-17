@@ -182,7 +182,23 @@ impl<'a> Gen<'a> {
                         region: ext,
                     },
                 );
-                let key = self.const_key(mi, k);
+                // Rule R-NUM-KEY: DefinePropertyOrThrow's key is
+                // ToPropertyKey(k) (ECMA-262 20.1.2.4 step 2, 7.1.19): a
+                // constant Number is the name its ToString spells
+                // (6.1.6.1.20: 3 -> "3", -0 -> "0", 1.5 -> "1.5"), the
+                // receiver deciding as for that String key.
+                let key = match self.m.numkey_sabotage {
+                    false => self.const_property_key(mi, k),
+                    true => self.const_key(mi, k),
+                };
+                // The wrong-fact control: a Number names a non-numeric key.
+                let key = match self.m.numkey_wrong {
+                    true => key.map(|s| match s.parse::<f64>() {
+                        Ok(_) => format!("n{s}"),
+                        Err(_) => s,
+                    }),
+                    false => key,
+                };
                 let accessor = self.accessor_descriptor(mi, d);
                 // An accessor literal's own `get` / `set` is its constructor
                 // argument: each define installs its own, whatever its key.

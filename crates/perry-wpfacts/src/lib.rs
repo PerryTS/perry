@@ -656,6 +656,8 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
+    g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
     g.m.spread_key_sabotage = cfg.sabotage.as_deref() == Some("spreadkey");
     g.m.rfam_off = cfg.sabotage.as_deref() == Some("fam")

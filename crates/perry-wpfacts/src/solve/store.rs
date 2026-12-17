@@ -236,6 +236,17 @@ impl Model {
         Some(self.key_nodes.get(&n).copied())
     }
 
+    /// Rule R-NUM-KEY: the name a key node holding one Number literal
+    /// (`num_literal_index`) spells: ToPropertyKey of a Number is its
+    /// ToString (ECMA-262 7.1.19, 6.1.6.1.20), the canonical integer form.
+    pub(in crate::solve) fn num_literal_name(&mut self, n: NodeId) -> Option<Atom> {
+        if self.numkey_sabotage {
+            return None;
+        }
+        let i = self.num_literal_index(n)?;
+        Some(self.atom(&i.to_string()))
+    }
+
     /// DEF-KEY (`Cons::DefineKeyed`, `Cons::AccessorKeyed` on key node `n`,
     /// operand `x`): `Object.defineProperty(o, k, d)` with `k` the key of the
     /// for-in body being walked defines the one own property
@@ -257,6 +268,12 @@ impl Model {
     ) -> Vec<Option<Atom>> {
         if let Some(&a) = self.key_nodes.get(&n) {
             return match self.keyed_done.insert((n, x, kind)) {
+                true => vec![Some(a)],
+                false => vec![],
+            };
+        }
+        if let Some(a) = self.num_literal_name(n) {
+            return match self.define_keyed.insert((n, x, a, kind)) {
                 true => vec![Some(a)],
                 false => vec![],
             };
@@ -296,7 +313,7 @@ impl Model {
     /// one the for-in yields for the object deleted from: `Cons::DeleteEnum`
     /// on `o` decides per object.
     pub(super) fn delete_keyed(&mut self, n: NodeId, o: NodeId, reason: u32, enum_subject: bool) {
-        if let Some(&a) = self.key_nodes.get(&n) {
+        if let Some(a) = self.key_nodes.get(&n).copied().or_else(|| self.num_literal_name(n)) {
             if self.delete_keyed.insert((n, o, a)) {
                 self.cons(o, Cons::DeleteKey { key: a, reason });
             }
