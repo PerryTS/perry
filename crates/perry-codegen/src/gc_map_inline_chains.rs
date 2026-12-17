@@ -18,7 +18,7 @@ use super::*;
 pub(crate) const INLINE_CHAIN_LINE: &str = "#perry_inline_chain\t";
 
 /// Version of the cold inline-chain entry (its third word's top byte).
-const INLINE_CHAIN_VERSION: u32 = 1;
+const INLINE_CHAIN_VERSION: u32 = 2;
 const MACHO_INLINE_SECTION: &str = "__PERRY_GCMAP,__perry_gcinl,regular,live_support";
 const ELF_INLINE_SECTION: &str = ".perry_gcinl,\"ao\",@progbits";
 
@@ -131,7 +131,8 @@ pub(super) struct ColdChains {
 /// the function). Never read by the collector: only `.stack` rendering looks
 /// a return address up here. Words, all 32-bit:
 ///   fn - entry, records blob - entry, version << 24 | pairs, chains,
-///   pairs x (record ordinal, chain index),
+///   pairs as LEB128 bytes (record ordinal delta, chain index), zero
+///   padding to 4,
 ///   chains x (length, length x (function - entry), 0 = unnamed).
 pub(super) fn emit_cold_chains(
     out: &mut String,
@@ -168,9 +169,12 @@ pub(super) fn emit_cold_chains(
         cold.pairs.len() as u32 | INLINE_CHAIN_VERSION << 24
     ));
     out.push_str(&format!("\t.long\t{}\n", cold.chains.len()));
-    for &(ordinal, chain) in &cold.pairs {
-        out.push_str(&format!("\t.long\t{ordinal}\n\t.long\t{chain}\n"));
+    let pairs = pair_bytes(&cold.pairs);
+    for chunk in pairs.chunks(16) {
+        let bytes: Vec<String> = chunk.iter().map(u8::to_string).collect();
+        out.push_str(&format!("\t.byte\t{}\n", bytes.join(",")));
     }
+    out.push_str("\t.p2align\t2, 0\n");
     for chain in &cold.chains {
         out.push_str(&format!("\t.long\t{}\n", chain.len()));
         for symbol in chain {
@@ -182,11 +186,39 @@ pub(super) fn emit_cold_chains(
     }
 }
 
+fn uleb(mut value: u32, out: &mut Vec<u8>) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// The pairs as LEB128 (ordinal delta, chain): records come in ordinal order
+/// and a function has few chains, so a pair is two bytes, not eight.
+pub(super) fn pair_bytes(pairs: &[(u32, u32)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pairs.len() * 2);
+    let mut last = 0u32;
+    for &(ordinal, chain) in pairs {
+        uleb(ordinal - last, &mut out);
+        uleb(chain, &mut out);
+        last = ordinal;
+    }
+    out
+}
+
 /// Bytes of the cold chain entries (the size report).
 pub(super) fn cold_len(cold: &[Option<ColdChains>]) -> usize {
     cold.iter()
         .flatten()
-        .map(|c| 16 + c.pairs.len() * 8 + c.chains.iter().map(|k| 4 + k.len() * 4).sum::<usize>())
+        .map(|c| {
+            16 + pair_bytes(&c.pairs).len().div_ceil(4) * 4
+                + c.chains.iter().map(|k| 4 + k.len() * 4).sum::<usize>()
+        })
         .sum()
 }
 

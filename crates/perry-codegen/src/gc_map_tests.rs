@@ -1216,6 +1216,12 @@ fn statepoint_id_home_range_and_chain_combinations() {
 }
 
 #[test]
+fn inline_chain_pairs_are_leb128_ordinal_deltas() {
+    assert_eq!(inline_chains::pair_bytes(&[(0, 0), (3, 1), (203, 0)]), vec![0, 0, 3, 1, 0xc8, 0x01, 0]);
+    assert_eq!(inline_chains::pair_bytes(&[(70_000, 2)]), vec![0xf0, 0xa2, 0x04, 2]);
+}
+
+#[test]
 fn inline_chains_go_to_a_cold_table_and_leave_the_stream_alone() {
     let plain = sample_with_id(0, false);
     let chained = sample_with_id(inline_chain_statepoint_id(1), false).replacen(
@@ -1255,8 +1261,11 @@ fn inline_chains_go_to_a_cold_table_and_leave_the_stream_alone() {
     assert!(with.contains("\t.reloc\t., R_X86_64_NONE, callee_b\n"));
     assert_eq!(
         with_stats.compact_bytes,
-        stats.compact_bytes + 16 + 8 + 4 + 8
+        stats.compact_bytes + 16 + 4 + 4 + 8
     );
+    // Version 2: the pair (ordinal 0, chain 0) is two LEB128 bytes, padded.
+    assert!(with.contains("\t.long\t33554433\n"), "version 2, one pair");
+    assert!(with.contains("\t.byte\t0,0\n\t.p2align\t2, 0\n"));
     // A record naming a chain the module lacks is refused.
     let none: InlineChains = Vec::new();
     assert!(compact_stack_map_asm_with_chains(&rest, target, &none).is_err());

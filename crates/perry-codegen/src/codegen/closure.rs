@@ -1956,13 +1956,12 @@ pub(super) fn compile_closure(
         // throw arms (blocks ending in `unreachable`) are not hot bytes.
         let chains = super::closed_targets::inline_frames_supported(&llmod.target_triple);
         if let Some(lowered) = llmod.function_mut(closure_function_index) {
-            let bytes = if chains {
-                lowered.estimated_hot_ir_bytes()
-            } else {
-                lowered.estimated_ir_bytes()
-            };
-            lowered.closed_target_preinline =
-                super::helpers::guarded_specialization_fits_preinline_budget(bytes);
+            let fits = super::helpers::guarded_specialization_fits_preinline_budget;
+            let full = fits(lowered.estimated_ir_bytes());
+            let hot = chains && fits(lowered.estimated_hot_ir_bytes());
+            lowered.closed_target_preinline = full || hot;
+            // Admitted by its hot bytes alone: an R-INLINE-PAYS body.
+            lowered.inline_pays = hot && !full;
         }
     }
     // Step 5C: a compact public body that a completed shape's ConstFn lane

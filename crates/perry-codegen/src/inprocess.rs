@@ -26,6 +26,7 @@ mod dead_statepoint_tests;
 mod equivalent_shape_bodies;
 mod function_layout;
 mod inline_frames;
+mod inline_pays;
 mod loop_alignment;
 mod loop_interrupt;
 mod nanbox_operands;
