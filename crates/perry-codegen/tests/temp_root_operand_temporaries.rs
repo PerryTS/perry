@@ -652,6 +652,22 @@ fn registered_root_operands_are_reloaded_rather_than_rooted() {
 
     let handle_load = "load double, ptr @ctor_args_reload_ts_.str.";
     let loads: Vec<usize> = ir.match_indices(handle_load).map(|(i, _)| i).collect();
+    // A string literal is an image constant (`@perry_image_literal_*`, a
+    // link-time address that never moves), not a load of a registered handle
+    // global: no register holding it can go stale across the allocation, so
+    // there is nothing to re-load. The root count below still pins that the
+    // literal takes no slot and the allocating operand keeps its one.
+    if loads.is_empty() {
+        let slots = temp_root_slots(init_ir(&ir));
+        assert_eq!(
+            slots.len(),
+            1,
+            "expected exactly the allocating operand's root; the constant \
+             literal must not get a slot. Slots: {slots:?}\n{}",
+            init_ir(&ir)
+        );
+        return;
+    }
     assert!(
         loads.len() >= 2,
         "the literal operand must be loaded a SECOND time after the instance \
@@ -909,6 +925,25 @@ fn string_literal_concat_operand_is_not_re_derived_when_nothing_collects() {
     );
 
     let f = init_ir(&ir);
+    // As in the re-derive test above: an ASCII literal prefix reaches the
+    // fused concat as a constant image address, so there is no load at all,
+    // let alone a second one.
+    if f.contains("call double @js_string_concat_lit_value_box(") {
+        assert!(
+            f.contains(
+                "@js_string_concat_lit_value_box(i64 ptrtoint (ptr getelementptr (i8, ptr getelementptr (i8, ptr @perry_image_literal_"
+            ),
+            "the literal travels as a constant image address:\n{f}"
+        );
+        assert_eq!(
+            f.matches("load double, ptr @concat_noreload_ts_.str.")
+                .count(),
+            0,
+            "a constant literal is never loaded from a handle global:\n{f}"
+        );
+        assert_no_temp_rooting(f, "#7114 gate: nothing collects, so no rooting at all");
+        return;
+    }
     assert_eq!(
         f.matches("load double, ptr @concat_noreload_ts_.str.")
             .count(),
