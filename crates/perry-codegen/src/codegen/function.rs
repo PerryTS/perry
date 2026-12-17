@@ -1005,7 +1005,13 @@ pub(super) fn compile_function(
                 }
                 _ => {}
             }
-            let slot = super::arguments::store_param_slot(blk, p, &boxed_vars, &arg_name);
+            let slot = super::arguments::store_param_slot(
+                blk,
+                p,
+                &boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             param_roots.push((p.id, slot.clone()));
             map.insert(p.id, slot);
         }
@@ -1037,8 +1043,13 @@ pub(super) fn compile_function(
     };
     // A parameter cell allocation can collect. Root the receiver before the
     // first such allocation so a moving collection rewrites its entry slot.
-    let entry_param_cells =
-        super::arguments::box_rooted_parameter_slots(lf, &f.params, &boxed_vars, &locals);
+    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
+        lf,
+        &f.params,
+        &boxed_vars,
+        &cross_module.scope_map,
+        &locals,
+    );
 
     // Param types feed local_types so type-aware dispatch (e.g. string
     // concat detection on a `: string` parameter) works inside the body.
