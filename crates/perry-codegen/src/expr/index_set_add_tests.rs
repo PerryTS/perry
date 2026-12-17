@@ -108,6 +108,13 @@ fn block(f: &str, label: &str) -> String {
     out
 }
 
+/// The branch that ends the block text `b` (its first copy).
+fn branch(b: &str) -> &str {
+    b.lines()
+        .find(|l| l.trim_start().starts_with("br "))
+        .unwrap_or_else(|| panic!("ends in a branch\n{b}"))
+}
+
 #[test]
 fn the_guarded_store_appends_at_the_length_inline() {
     let f = body(&ir(None, None), "storeAny");
@@ -123,8 +130,40 @@ fn the_guarded_store_appends_at_the_length_inline() {
     assert!(!append.contains(" call "), "no runtime call\n{append}");
     // An add over a hole notes the layout when the header claims all-pointer
     // elements or an element shape (0x2800), whatever the value's class.
-    assert!(f.contains(", 10240"), "{f}");
-    assert!(f.contains("idxset.runtime_key.laynote"), "{f}");
+    // Only the hole block reads the claim: an overwrite pays one compare.
+    let unchanged = block(&f, "idxset.runtime_key.laynote.unchanged");
+    assert!(
+        unchanged.contains("icmp eq i64") && unchanged.contains(crate::nanbox::TAG_HOLE_I64),
+        "{unchanged}"
+    );
+    assert!(!unchanged.contains("load"), "{unchanged}");
+    let to_claim = branch(&unchanged);
+    assert!(
+        to_claim.contains("label %idxset.runtime_key.laynote.add"),
+        "{to_claim}"
+    );
+    let claim = block(&f, "idxset.runtime_key.laynote.add");
+    assert!(
+        claim.contains("load i16") && claim.contains(", 10240"),
+        "{claim}"
+    );
+    assert_eq!(
+        f.matches(", 10240").count(),
+        claim.matches(", 10240").count(),
+        "{f}"
+    );
+    // The claim branches to the block that makes the note call.
+    let noted = branch(&claim);
+    let target = noted
+        .split("label %")
+        .nth(1)
+        .and_then(|t| t.split(',').next())
+        .expect("the claim's taken edge");
+    let note = block(&f, target);
+    assert!(
+        note.contains("@js_gc_note_slot_layout_aware("),
+        "{target}: {note}"
+    );
     // Anything else still reaches the exact store.
     assert!(
         f.contains("@js_typed_feedback_array_set_index_or_string("),
@@ -160,7 +199,10 @@ fn a_rep_store_fills_a_hole_and_appends_inline() {
         "{add}"
     );
     let first = add.lines().position(|l| l.contains(", 10240")).unwrap();
-    let store = add.lines().position(|l| l.contains("store double")).unwrap();
+    let store = add
+        .lines()
+        .position(|l| l.contains("store double"))
+        .unwrap();
     assert!(first < store, "the note test precedes the store\n{add}");
     // A rep's Arrays never carry a custom prototype: no
     // `GC_ARRAY_CUSTOM_PROTO` test on the add arm.
