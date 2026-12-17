@@ -1226,6 +1226,8 @@ fn elision_for(
     // with `PERRY_FACTS_TA_ELEMENTS=0`.
     if perry_wpfacts::ta_elements_enabled() {
         out.ta_elements.extend(mb.ta_elements.iter().copied());
+        out.ta_view_elements
+            .extend(mb.ta_view_elements.iter().copied());
     }
     // R-SITE-ARR-NULLISH (wpfacts `site_reps`): empty with
     // `PERRY_FACTS_SITE_ARR_REPS=0`.

@@ -482,6 +482,7 @@ mod sym_key_chain;
 mod sync_require;
 mod ta_elements;
 mod ta_kind_read;
+mod ta_views;
 mod tdz_seed;
 mod text_site_runs;
 mod top_element_key;

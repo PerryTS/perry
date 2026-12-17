@@ -20,6 +20,15 @@
 //! runtime exit, whose `[[Get]]` / `[[Set]]` throws the TypeError. Only the
 //! emitters of this module take such a site (`site_kind` stays owner-only).
 //!
+//! R-TA-VIEW (`Proof::OwnerOrView`): a site the facts list in
+//! `ta_view_elements` may also receive a
+//! `subarray` view of an owner of the site's kind (wpfacts: no member of the
+//! view's family has its buffer observed or reached unknown code, so its
+//! owner is never detached, transferred or resized). Its proven arm reads
+//! the cell's own length and selects the element base by representation:
+//! an owner's storage, or a view's owner's storage plus the view's fixed
+//! byte offset (`emit_cell_data_base`). No test sends a view elsewhere.
+//!
 //! Otherwise a receiver whose declared type is a typed array (a class-field
 //! read `o.f` with `f: Int32Array`) selects it. The declaration only selects
 //! it; the value's own header proves it, in O(1), at every access:
@@ -138,6 +147,24 @@ pub(crate) enum Proof {
     /// is the owner; `null` and `undefined` take the site's runtime exit,
     /// whose `[[Get]]` / `[[Set]]` throws the TypeError (7.1.18 ToObject).
     OwnerOrNullish,
+    /// R-TA-VIEW: every receiver value is an owner of the kind or a
+    /// `subarray` view of one whose owner the facts keep attached and
+    /// fixed (wpfacts `ta_view_elements`), never `null` or `undefined`
+    /// (the facts refuse that pair, `receiver:view-nullish`). No receiver
+    /// test; the element base is selected by representation
+    /// (`emit_cell_data_base`).
+    OwnerOrView,
+}
+
+impl Proof {
+    /// The facts prove every receiver value that is an object a typed array
+    /// of the kind (an owner, or a view of one): its `[[Get]]` / `[[Set]]`
+    /// of an integer index is TypedArrayGetElement / TypedArraySetElement,
+    /// which run no user code and walk no prototype. A declaration
+    /// (`Proof::Brand`) proves nothing.
+    fn facts(self) -> bool {
+        !matches!(self, Proof::Brand)
+    }
 }
 
 /// The `ta_elements` bit of a site whose receiver may also be `null` or
@@ -149,7 +176,7 @@ const SITE_NULLISH: u8 = 0x80;
 /// kind), never `null` or `undefined`. Offset 0 names no site.
 pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
     match site_proof(ctx, element_offset)? {
-        (kind, Proof::Owner) => Some(kind),
+        (kind, Proof::Owner | Proof::OwnerOrView) => Some(kind),
         _ => None,
     }
 }
@@ -175,10 +202,14 @@ fn site_proof(ctx: &FnCtx<'_>, element_offset: u32) -> Option<(u8, Proof)> {
     }
     let fact = *ctx.wpfacts.ta_elements.get(&element_offset)?;
     let kind = fact & !SITE_NULLISH;
-    let proof = if fact & SITE_NULLISH != 0 {
-        Proof::OwnerOrNullish
-    } else {
-        Proof::Owner
+    let nullish = fact & SITE_NULLISH != 0;
+    let view = ctx.wpfacts.ta_view_elements.contains(&element_offset);
+    let proof = match (nullish, view) {
+        (false, false) => Proof::Owner,
+        (true, false) => Proof::OwnerOrNullish,
+        (false, true) => Proof::OwnerOrView,
+        // The facts never list this pair (`receiver:view-nullish`).
+        (true, true) => return None,
     };
     (!is_bigint(kind)).then_some((kind, proof))
 }
@@ -268,39 +299,30 @@ pub(crate) struct HoistedOwner {
     pub ranged: Option<u32>,
 }
 
-/// Admit `boxed` as an owner of exactly `kind` (steps 1 and 2, emitted even
-/// for a proven kind: at entry the binding may not be read on this path) or
-/// branch to `miss`; then load its length and element base once.
+/// Admit `boxed` as a cell of exactly `kind` (emitted even for a proven
+/// kind: at entry the binding may not be read on this path) or branch to
+/// `miss`; then load its length and element base once. R-TA-VIEW: the
+/// header decides (`byte_cell::resolve`): an owner of the kind, or a
+/// non-tracking view of the kind whose owner is a plain, attached,
+/// non-resizable, non-shared owner (its owner's storage plus its offset);
+/// anything else runs the whole loop generic.
 pub(crate) fn emit_hoisted_owner(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
     kind: u8,
     miss: &str,
 ) -> HoistedOwner {
-    let biased = emit_owner_proof(ctx, boxed, kind, miss, Proof::Brand);
-    let blk = ctx.block();
-    let len_ptr =
-        super::receiver_range::emit_field_ptr(blk, &biased, crate::runtime_abi::BYTES_LEN as i64);
-    let len = blk.load(I32, &len_ptr);
-    // The store word lies inside the allocation only when length >= 1; an
-    // empty owner fails every bounds test and never uses the base.
-    let some = ctx.new_block("tael.hoist.data");
-    let join = ctx.new_block("tael.hoist.join");
-    let some_l = ctx.block_label(some);
-    let join_l = ctx.block_label(join);
-    let from = ctx.block().label.clone();
-    let nonempty = ctx.block().icmp_ne(I32, &len, "0");
-    ctx.block().cond_br(&nonempty, &some_l, &join_l);
-    ctx.current_block = some;
-    let base = emit_data_base(ctx.block(), &biased);
-    let some_end = ctx.block().label.clone();
-    ctx.block().br(&join_l);
-    ctx.current_block = join;
-    let data = ctx.block().phi(I64, &[(&base, &some_end), ("0", &from)]);
+    let brand = [super::byte_cell::brand_for_kind(kind)];
+    let brands: &[u8] = if kind == KIND_UINT8 {
+        &super::u8_buffer_read::U8_BRANDS
+    } else {
+        &brand
+    };
+    let access = super::byte_cell::resolve(ctx, boxed, brands, miss);
     HoistedOwner {
         kind,
-        len,
-        data,
+        len: access.len,
+        data: access.data,
         ranged: None,
     }
 }
@@ -330,7 +352,7 @@ fn hoisted_for(
 fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: Proof) -> Option<(String, String)> {
     // The held slots belong to the binding (R-TA-HOLD-NULLISH: a `null` or
     // `undefined` value holds length 0, so every access takes the exit).
-    if !matches!(proven, Proof::Owner | Proof::OwnerOrNullish) {
+    if !proven.facts() {
         return None;
     }
     match object {
@@ -757,9 +779,11 @@ pub(crate) fn try_lower_store(
     // R-TA-INT-LANE: an exact int32 value into kinds 0-5. Else
     // R-TA-STORE-LANE: a discarded value whose ToInt32 the element takes.
     let value_int = int_value(ctx, kind, value);
-    // R-U8-ARITH: integer element arithmetic in the `i32` lane.
+    // R-U8-ARITH: integer element arithmetic in the `i32` lane (a proven
+    // owner, or R-TA-VIEW an owner or a view: both store by
+    // TypedArraySetElement).
     let u8_lane = !value_int
-        && proven == Proof::Owner
+        && matches!(proven, Proof::Owner | Proof::OwnerOrView)
         && super::u8_arith::store_applies(ctx, kind, value);
     let lane = !value_int
         && !u8_lane
@@ -856,8 +880,9 @@ pub(crate) fn try_lower_store(
 /// the exact value below 2^31, where ToInt32 is the value itself or the value
 /// is NaN (0 both ways). The float and BigInt kinds keep the Number store.
 ///
-/// Only a facts-proven owner (`Proof::Owner`, or `OwnerOrNullish`, whose
-/// nullish receiver throws in the runtime exit) and a key proven a Number
+/// Only a facts-proven owner (`Proof::Owner`, `OwnerOrView` whose view is a
+/// typed array of the kind too, or `OwnerOrNullish`, whose nullish receiver
+/// throws in the runtime exit) and a key proven a Number
 /// (the caller: an integer-index proof or `is_numeric_expr`). A Number key
 /// is a canonical numeric index (7.1.21: ToString of a Number round-trips),
 /// so the exit is reached only with an index that is out of range,
@@ -875,7 +900,7 @@ fn store_lane_admitted(ctx: &FnCtx<'_>, value: &Expr, kind: u8, proven: Proof) -
         return false;
     }
     let mode = store_lane_mode();
-    if !matches!(proven, Proof::Owner | Proof::OwnerOrNullish) || mode == LaneMode::Off {
+    if !proven.facts() || mode == LaneMode::Off {
         return false;
     }
     match super::i32_fast_path::region_i32_chain_bits(ctx, value) {
@@ -916,6 +941,7 @@ fn proof_note(proven: Proof) -> &'static str {
     match proven {
         Proof::Owner => "proof=facts_owner_kind",
         Proof::OwnerOrNullish => "proof=facts_owner_kind_or_nullish",
+        Proof::OwnerOrView => "proof=facts_owner_or_view_kind",
         Proof::Brand => "proof=owner_brand_header",
     }
 }
@@ -929,6 +955,8 @@ fn proof_note(proven: Proof) -> &'static str {
 /// the value is a stable owner of exactly this kind, so neither test is
 /// emitted; the bounds test that follows still runs. `Proof::OwnerOrNullish`
 /// (R-TA-SITE-NULLISH): step 1 alone; a heap pointer is such an owner.
+/// `Proof::OwnerOrView` (R-TA-VIEW): neither test, as `Proof::Owner`; the
+/// caller selects the element base by representation.
 fn emit_owner_proof(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
@@ -937,7 +965,7 @@ fn emit_owner_proof(
     proven: Proof,
 ) -> String {
     use super::receiver_range::{emit_field_ptr, emit_fused_receiver_test};
-    if proven == Proof::Owner {
+    if matches!(proven, Proof::Owner | Proof::OwnerOrView) {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(boxed);
         return emit_fused_receiver_test(blk, &bits).biased;
@@ -1123,6 +1151,66 @@ pub(crate) fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> S
     let flag = blk.and(I8, &flags, &OUT_OF_LINE_FLAG.to_string());
     let out_of_line = blk.icmp_ne(I8, &flag, "0");
     blk.select(I1, &out_of_line, I64, &external, &base)
+}
+
+/// R-TA-VIEW: the element base of a proven cell that is an owner or a view
+/// (`Proof::OwnerOrView`), by its header: an owner's storage (`emit_data_base`), or
+/// for a view (`BYTES_TYPE_VIEW`) its owner's storage plus its fixed byte
+/// offset (`BYTES_AUX`; perry-runtime buffer/store.rs `data`). A view links
+/// its owner or its property bag, whose fixed first slot holds the owner
+/// boxed (`BYTES_VIEW_BAG_OWNER`); the hop is straight-line (as
+/// `byte_cell::resolve`). Needs length >= 1. No call, no safepoint: the
+/// address is used before anything can move the owner.
+fn emit_cell_data_base(ctx: &mut FnCtx<'_>, biased: &str) -> String {
+    use super::receiver_range::emit_field_ptr;
+    let owner = ctx.new_block("tael.cell.owner");
+    let view = ctx.new_block("tael.cell.view");
+    let join = ctx.new_block("tael.cell.data");
+    let owner_l = ctx.block_label(owner);
+    let view_l = ctx.block_label(view);
+    let join_l = ctx.block_label(join);
+    let blk = ctx.block();
+    let type_ptr = emit_field_ptr(blk, biased, -(crate::runtime_abi::GC_HEADER_SIZE as i64));
+    let type_byte = blk.load(I8, &type_ptr);
+    let bit = blk.and(
+        I8,
+        &type_byte,
+        &(crate::runtime_abi::BYTES_TYPE_VIEW as i8).to_string(),
+    );
+    let is_view = blk.icmp_ne(I8, &bit, "0");
+    blk.cond_br(&is_view, &view_l, &owner_l);
+    ctx.current_block = owner;
+    let own = emit_data_base(ctx.block(), biased);
+    let owner_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
+    ctx.current_block = view;
+    let blk = ctx.block();
+    let link_ptr = emit_field_ptr(blk, biased, crate::runtime_abi::BYTES_LINK as i64);
+    let link = blk.load(I64, &link_ptr);
+    let linked_word = super::byte_cell::header_word(blk, &link);
+    let linked_type = blk.and(I64, &linked_word, "255");
+    let bagged = crate::target_layout::emit_object_has_meta_word(blk, I64, &linked_type);
+    let bag_slot = blk.add(
+        I64,
+        &link,
+        &crate::runtime_abi::BYTES_VIEW_BAG_OWNER.to_string(),
+    );
+    let link_addr = blk.ptrtoint(&link_ptr, I64);
+    let owner_addr = blk.select(I1, &bagged, I64, &bag_slot, &link_addr);
+    let owner_ptr = blk.inttoptr(I64, &owner_addr);
+    let owner_bits = blk.load(I64, &owner_ptr);
+    let owner_raw = blk.and(I64, &owner_bits, crate::nanbox::POINTER_MASK_I64);
+    let owner_biased = blk.sub(I64, &owner_raw, super::receiver_range::HANDLE_FLOOR_LITERAL);
+    let base = emit_data_base(blk, &owner_biased);
+    let offset_ptr = emit_field_ptr(blk, biased, crate::runtime_abi::BYTES_AUX as i64);
+    let offset = blk.load(I32, &offset_ptr);
+    let offset = blk.zext(I32, &offset, I64);
+    let at = blk.add(I64, &base, &offset);
+    let view_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
+    ctx.current_block = join;
+    ctx.block()
+        .phi(I64, &[(&own, &owner_end), (&at, &view_end)])
 }
 
 fn emit_address_from(blk: &mut crate::block::LlBlock, data: &str, index: &str, kind: u8) -> String {
@@ -1311,6 +1399,10 @@ fn emit_admitted_address(
     ctx.current_block = load;
     emit_contract_witness(ctx, boxed, kind, &index);
     match (&biased, admit.hoisted) {
+        (Some(biased), _) if admit.proven == Proof::OwnerOrView => {
+            let data = emit_cell_data_base(ctx, biased);
+            emit_address_from(ctx.block(), &data, &index, kind)
+        }
         (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
         (None, Some(h)) => emit_address_from(ctx.block(), &h.data, &index, kind),
         (None, None) => {
@@ -1423,6 +1515,10 @@ fn emit_store(
         ctx.current_block = store;
         emit_contract_witness(ctx, boxed, kind, &index);
         let ptr = match (&biased, &held) {
+            (Some(biased), _) if proven == Proof::OwnerOrView => {
+                let data = emit_cell_data_base(ctx, biased);
+                emit_address_from(ctx.block(), &data, &index, kind)
+            }
             (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
             (None, Some((_, data_slot))) => {
                 let data = ctx.block().load(I64, data_slot);
@@ -1497,6 +1593,12 @@ pub(crate) fn update_kind(
         .or_else(|| {
             super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, Proof::Brand))
         })?;
+    // R-TA-VIEW: the update arm has no view address; a site a view may
+    // reach keeps the owner tests (a view takes the runtime exit).
+    let proven = match proven {
+        Proof::OwnerOrView => Proof::Brand,
+        p => p,
+    };
     (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
 }
 
@@ -2292,8 +2394,10 @@ pub(crate) fn try_lower_relational(
 }
 
 /// R-U8-ARITH (`u8_arith`): the integer kind of a read whose value is the
-/// element or `undefined` and nothing else: a PROVEN owner site of a kind
-/// whose elements fit int32 (Uint32 does not), read with a Number key.
+/// element or `undefined` and nothing else: a PROVEN owner site (R-TA-VIEW:
+/// or owner-or-view site; a view's integer-index `[[Get]]` is the same
+/// TypedArrayGetElement) of a kind whose elements fit int32 (Uint32 does
+/// not), read with a Number key.
 pub(crate) fn proven_int_read_kind(
     ctx: &FnCtx<'_>,
     object: &Expr,
@@ -2301,7 +2405,7 @@ pub(crate) fn proven_int_read_kind(
     element_offset: u32,
 ) -> Option<u8> {
     let (kind, proven) = selected_kind(ctx, object, element_offset)?;
-    (proven == Proof::Owner
+    (matches!(proven, Proof::Owner | Proof::OwnerOrView)
         && matches!(kind, 0..=4 | KIND_UINT8_CLAMPED)
         && key_is_element_candidate(ctx, index)
         && super::ta_element_read::key_is_number(ctx, index))
