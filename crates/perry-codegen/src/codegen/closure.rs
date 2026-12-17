@@ -1952,11 +1952,17 @@ pub(super) fn compile_closure(
         && !params.iter().any(|p| p.arguments_object.is_some())
         && (llvm_name == public_llvm_name || sig_body.is_some())
     {
+        // R-INLINE-FRAMES: where the inlined body keeps its frames, its
+        // throw arms (blocks ending in `unreachable`) are not hot bytes.
+        let chains = super::closed_targets::inline_frames_supported(&llmod.target_triple);
         if let Some(lowered) = llmod.function_mut(closure_function_index) {
+            let bytes = if chains {
+                lowered.estimated_hot_ir_bytes()
+            } else {
+                lowered.estimated_ir_bytes()
+            };
             lowered.closed_target_preinline =
-                super::helpers::guarded_specialization_fits_preinline_budget(
-                    lowered.estimated_ir_bytes(),
-                );
+                super::helpers::guarded_specialization_fits_preinline_budget(bytes);
         }
     }
     // Step 5C: a compact public body that a completed shape's ConstFn lane

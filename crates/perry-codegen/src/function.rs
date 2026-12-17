@@ -1176,6 +1176,29 @@ impl LlFunction {
         body + allocas + self.name.len() + 64 + usize::from(self.staging_values.is_some()) * 48
     }
 
+    /// [`Self::estimated_ir_bytes`] without the blocks that end in
+    /// `unreachable` (a throw's arm, which inlining copies but never runs on
+    /// the hot path). The R-INLINE-FRAMES admission of a body that may throw
+    /// counts these bytes against the guarded-specialization budget.
+    pub fn estimated_hot_ir_bytes(&self) -> usize {
+        if self.spooled_body.is_some() {
+            return self.estimated_ir_bytes();
+        }
+        let cold: usize = self
+            .blocks
+            .iter()
+            .filter(|b| {
+                b.insts().last().is_some_and(|i| {
+                    let mut text = String::new();
+                    i.render_into(&mut text);
+                    text.trim_start().starts_with("unreachable")
+                })
+            })
+            .map(|b| b.insts().iter().map(|i| i.text_len() + 1).sum::<usize>() + b.label.len() + 4)
+            .sum();
+        self.estimated_ir_bytes().saturating_sub(cold)
+    }
+
     /// The `define ... {` line, and the ONLY place it is rendered.
     ///
     /// **#7982.** The in-process native path shares this renderer; a second copy drifts and
