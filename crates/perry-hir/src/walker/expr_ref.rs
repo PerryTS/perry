@@ -257,7 +257,6 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
         | Expr::ObjectCoerce(v)
         | Expr::BooleanCoerce(v)
         | Expr::IsNaN(v)
-        | Expr::IsUndefinedOrBareNan(v)
         | Expr::IsFinite(v)
         | Expr::NumberIsNaN(v)
         | Expr::NumberIsFinite(v)

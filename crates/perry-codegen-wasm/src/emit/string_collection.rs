@@ -1198,7 +1198,6 @@ impl WasmModuleEmitter {
             }
             Expr::NumberCoerce(e)
             | Expr::IsNaN(e)
-            | Expr::IsUndefinedOrBareNan(e)
             | Expr::IsFinite(e)
             | Expr::NumberIsNaN(e)
             | Expr::NumberIsFinite(e)

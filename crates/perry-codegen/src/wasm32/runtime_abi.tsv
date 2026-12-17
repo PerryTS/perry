@@ -2030,7 +2030,6 @@ js_is_registered_ffi_handle	i32s	i64
 js_is_registered_net_socket_handle	i32s	i64
 js_is_symbol	i32s	f64
 js_is_truthy	i32s	f64
-js_is_undefined_or_bare_nan	i32s	f64
 js_iter_result_get_done	f64	
 js_iter_result_get_value	f64	
 js_iter_result_get_value_f64	f64	

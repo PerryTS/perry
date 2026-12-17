@@ -149,7 +149,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ArrayFromMapped { .. } | Expr::ParseInt { .. } | Expr::ParseFloat { .. }
         | Expr::NumberCoerce { .. } | Expr::StringCoerce { .. }
         | Expr::TemplateStringCoerce { .. } | Expr::ObjectCoerce { .. }
-        | Expr::BooleanCoerce { .. } | Expr::IsNaN { .. } | Expr::IsUndefinedOrBareNan { .. }
+        | Expr::BooleanCoerce { .. } | Expr::IsNaN { .. }
         | Expr::IsFinite { .. } | Expr::NumberIsNaN { .. } | Expr::NumberIsFinite { .. }
         | Expr::NumberIsInteger { .. } | Expr::NumberIsSafeInteger { .. }
         | Expr::StaticPluginResolve { .. } | Expr::ImportMetaUrl { .. }

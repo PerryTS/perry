@@ -619,7 +619,6 @@ impl SH for Expr {
             Expr::ObjectCoerce(e) => { tag(h, 906); e.as_ref().hash(h); }
             Expr::BooleanCoerce(e) => { tag(h, 405); e.as_ref().hash(h); }
             Expr::IsNaN(e) => { tag(h, 406); e.as_ref().hash(h); }
-            Expr::IsUndefinedOrBareNan(e) => { tag(h, 407); e.as_ref().hash(h); }
             Expr::IsFinite(e) => { tag(h, 408); e.as_ref().hash(h); }
             Expr::NumberIsNaN(e) => { tag(h, 409); e.as_ref().hash(h); }
             Expr::NumberIsFinite(e) => { tag(h, 410); e.as_ref().hash(h); }
