@@ -182,8 +182,7 @@ pub(crate) unsafe fn nm_field_set_override(
     {
         crate::error::throw_immutable_write(0, "rootCertificates");
     }
-    if super::native_module::zlib_readonly_property_enumerability(&module_name, property_name)
-        .is_some()
+    if super::native_module::readonly_constant_enumerability(&module_name, property_name).is_some()
     {
         crate::error::throw_immutable_write(0, property_name);
     }

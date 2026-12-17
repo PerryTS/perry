@@ -413,14 +413,24 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                     }
                     let public_name = &method_names[&(class.name.clone(), renamed.name.clone())];
                     let clone_name = crate::collectors::pshape_method_name(public_name);
-                    if !cross_module
-                        .class_keys_globals
-                        .get(&class.name)
-                        .is_some_and(|keys| {
-                            !super::accessor_numeric::fields(class, &renamed, class_table, keys)
-                                .is_empty()
-                        })
-                    {
+                    let numeric_keys =
+                        cross_module
+                            .class_keys_globals
+                            .get(&class.name)
+                            .filter(|keys| {
+                                !super::accessor_numeric::fields(class, &renamed, class_table, keys)
+                                    .is_empty()
+                            });
+                    if let Some(keys) = numeric_keys {
+                        super::accessor_numeric::compile_leaf(
+                            llmod,
+                            &clone_name,
+                            class,
+                            &renamed,
+                            class_table,
+                            keys,
+                        )?;
+                    } else {
                         compile_method(
                             llmod,
                             class,
@@ -454,15 +464,6 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                         .with_context(|| {
                             format!("lowering proven-this getter '{}::{}'", class.name, prop)
                         })?;
-                    } else {
-                        super::accessor_numeric::compile_leaf(
-                            llmod,
-                            &clone_name,
-                            class,
-                            &renamed,
-                            class_table,
-                            &cross_module.class_keys_globals[&class.name],
-                        )?;
                     }
                     let public = method_names
                         .get(&(class.name.clone(), renamed.name.clone()))
@@ -641,14 +642,24 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                         super::accessor_numeric::fields(class, &renamed, class_table, keys);
                 }
                 let clone_name = crate::collectors::pshape_method_name(&body);
-                if !cross_module
-                    .class_keys_globals
-                    .get(&class.name)
-                    .is_some_and(|keys| {
-                        !super::accessor_numeric::fields(class, &renamed, class_table, keys)
-                            .is_empty()
-                    })
-                {
+                let numeric_keys =
+                    cross_module
+                        .class_keys_globals
+                        .get(&class.name)
+                        .filter(|keys| {
+                            !super::accessor_numeric::fields(class, &renamed, class_table, keys)
+                                .is_empty()
+                        });
+                if let Some(keys) = numeric_keys {
+                    super::accessor_numeric::compile_leaf(
+                        llmod,
+                        &clone_name,
+                        class,
+                        &renamed,
+                        class_table,
+                        keys,
+                    )?;
+                } else {
                     compile_method(
                         llmod,
                         owner,
@@ -685,15 +696,6 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                             owner.name, property, class.name
                         )
                     })?;
-                } else {
-                    super::accessor_numeric::compile_leaf(
-                        llmod,
-                        &clone_name,
-                        class,
-                        &renamed,
-                        class_table,
-                        &cross_module.class_keys_globals[&class.name],
-                    )?;
                 }
                 let clone_name = crate::collectors::pshape_method_name(&body);
                 if let Some(body) = llmod.functions_mut().find(|f| f.name == clone_name) {

@@ -73,7 +73,12 @@ impl Model {
                             .then(|| crate::model::range::eval_exact(op, l, r))
                             .flatten()
                             .unwrap_or_else(|| {
-                                crate::model::range::eval_with(op, l, r, self.zero_sign)
+                                let iv = crate::model::range::eval_with(op, l, r, self.zero_sign);
+                                if self.zero_sign_nz_sabotage && op == RangeOp::Mul {
+                                    iv.strip()
+                                } else {
+                                    iv
+                                }
                             })
                     }
                 };

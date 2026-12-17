@@ -225,7 +225,7 @@ pub(crate) unsafe fn object_alloc_null_proto_with_key_attrs_room<const ROOM: u32
     entries: &[(&str, f64)],
     attrs: &[u8],
 ) -> *mut ObjectHeader {
-    object_alloc_with_key_attrs_sized::<ROOM>(entries, attrs, entries.len() as u32, true)
+    object_alloc_with_key_attrs_sized::<ROOM>(entries, attrs, entries.len() as u32, true, true)
 }
 
 /// The same canonical birth with a bounded inline prefix. Remaining fixed
@@ -239,22 +239,25 @@ pub(crate) unsafe fn object_alloc_null_proto_with_key_attrs_and_inline(
     attrs: &[u8],
     inline: u32,
 ) -> *mut ObjectHeader {
-    object_alloc_with_key_attrs_sized::<0>(entries, attrs, inline, true)
+    object_alloc_with_key_attrs_sized::<0>(entries, attrs, inline, true, true)
 }
 
 /// The canonical birth with `inline` live inline keys in storage of
 /// `inline + ROOM` inline slots. `born_null` names a null [[Prototype]];
-/// otherwise the object is an ordinary `%Object.prototype%` record.
+/// otherwise the object is an ordinary `%Object.prototype%` record. `marked`
+/// is `OBJ_FLAG_PLAIN_ORDINARY`: false only for a record no program value names.
 #[inline(always)]
 unsafe fn object_alloc_with_key_attrs_sized<const ROOM: u32>(
     entries: &[(&str, f64)],
     attrs: &[u8],
     inline: u32,
     born_null: bool,
+    marked: bool,
 ) -> *mut ObjectHeader {
     debug_assert!(inline <= entries.len() as u32);
     debug_assert!(attrs.is_empty() || attrs.len() == entries.len());
     debug_assert!(crate::gc::gc_is_suppressed());
+    debug_assert!(marked || !entries.is_empty());
     let count = entries.len() as u32;
     if count == 0 {
         // The same ordinary birth the keyed path below marks.
@@ -274,7 +277,9 @@ unsafe fn object_alloc_with_key_attrs_sized<const ROOM: u32>(
         // no descriptor is installed in an external table or process gate.
         (*gc)._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
     }
-    super::shapes::store_kind::premark_plain_ordinary(obj);
+    if marked {
+        super::shapes::store_kind::premark_plain_ordinary(obj);
+    }
     let proof = canonical_keys::SharedLayout::of_receiver(obj)
         .expect("a newborn function bag is a shared layout");
     let canonical = if let Some(hit) = canonical_keys::probe_born_layout(&proof, entries, attrs) {
@@ -335,6 +340,18 @@ unsafe fn object_alloc_with_key_attrs_sized<const ROOM: u32>(
     obj
 }
 
+/// A cell's property bag born holding `entries` (at least one) as its
+/// enumerable data properties, in order: the object `js_object_alloc(0, 0)` and
+/// one store per key build. Unmarked like that one, so no reader takes a miss
+/// on the bag for a miss on its owner's prototype chain.
+///
+/// # Safety
+/// Same suppression and distinct-key requirements as
+/// [`object_alloc_null_proto_with_key_attrs`].
+pub(crate) unsafe fn object_alloc_bag_with_keys(entries: &[(&str, f64)]) -> *mut ObjectHeader {
+    object_alloc_with_key_attrs_sized::<0>(entries, &[], entries.len() as u32, false, false)
+}
+
 /// R-LIT-ACCESSOR: a fresh object literal whose keys are all static and
 /// some of which are accessors (`{ a, get x() {}, b }`), born with its final
 /// key list in source order, accessor attributes included, instead of one
@@ -378,7 +395,7 @@ pub unsafe extern "C" fn js_object_alloc_literal_key_attrs(
             }
         })
         .collect();
-    object_alloc_with_key_attrs_sized::<0>(&entries, &attrs, count, false)
+    object_alloc_with_key_attrs_sized::<0>(&entries, &attrs, count, false, true)
 }
 
 /// Install one half (or both) of a literal accessor in the slot of its key

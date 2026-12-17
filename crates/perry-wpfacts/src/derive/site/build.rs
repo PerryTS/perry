@@ -166,11 +166,44 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
     };
     let mut ledger_refused: Vec<crate::hold_ledger::Refused> = Vec::new();
     let mut ledger_totals = [[0usize; 3]; 2];
+    // `unknown_seeds` list mode: refused sites by the earliest seed among
+    // their causes (the ledger's refused set).
+    let seeds_on = m.seeds_on();
+    let mut seed_reach: Vec<u64> = vec![0; m.seed_cands()];
+    let (mut seed_refused, mut seed_untraced) = (0u64, 0u64);
+    // Refused sites with no unknown behind them: verdict text -> (count, example).
+    let mut seed_plain: Vec<(String, u64, String)> = Vec::new();
     for (i, recvs, funcs) in &groups {
         let s = all[*i];
         let key = m.atoms[s.key as usize].clone();
         let (receivers, top, verdict, fixed_shape, targets, receiver_values, receiver_prims) =
             verdict_of(s, recvs);
+        if seeds_on
+            && (matches!(verdict, Verdict::No(_))
+                || (s.access.is_store() && matches!(verdict, Verdict::AddsKey)))
+        {
+            let set = receiver_set(m, &element::with_copies(&copies, recvs));
+            seed_refused += 1;
+            match m.seed_of_site(&set.toks, set.top_recv) {
+                Some(c) => seed_reach[c as usize] += 1,
+                None => {
+                    seed_untraced += 1;
+                    let text = match &verdict {
+                        Verdict::No(r) => r.as_str(),
+                        _ => "store adds a key",
+                    };
+                    match seed_plain.iter_mut().find(|e| e.0 == text) {
+                        Some(e) => e.1 += 1,
+                        None => {
+                            let path = g.modules.get(s.module as usize).map_or("", |(p, _)| *p);
+                            let path = path.rsplit("node_modules/").next().unwrap_or(path);
+                            let ex = format!("{path}@{} {key}", s.byte_offset);
+                            seed_plain.push((text.to_owned(), 1, ex));
+                        }
+                    }
+                }
+            }
+        }
         if m.ledger.is_some() {
             let store = s.access.is_store();
             let path = g.modules.get(s.module as usize).map_or("", |(p, _)| *p);
@@ -353,6 +386,9 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
     }
     if m.ledger.is_some() {
         crate::hold_ledger::write(m, &ledger_refused, ledger_totals);
+    }
+    if seeds_on {
+        m.seeds_report(&seed_reach, seed_refused, seed_untraced, seed_plain);
     }
     out
 }

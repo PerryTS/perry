@@ -813,6 +813,10 @@ pub struct ModuleBindings {
     /// PR-C1), with the least length lower bound of their receivers; sorted
     /// (`element_floors`).
     pub element_floors: Vec<(u32, u32)>,
+    /// Check mode (VFZERO1): the `+`/`-`/`*` sites whose result the
+    /// zero-sign solve claimed never `-0` over a tolerated operand,
+    /// `(byte offset, operator, nest, side mask)` (`zero_absorbs`).
+    pub zero_absorbs: Vec<(u32, u8, u8, u8)>,
     /// Module-scope bindings (by local id) whose every value is this one
     /// integer Number, sorted (`const_numbers`, N6).
     pub const_numbers: Vec<(u32, i64)>,

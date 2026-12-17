@@ -726,6 +726,10 @@ pub struct CompileArgs {
     /// codegen executes and produces records.
     #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "text")]
     pub statepoint_report: Option<StatepointReportFormat>,
+
+    /// The global `--quiet`: silences the compile warnings that honour it.
+    #[arg(skip)]
+    pub quiet: bool,
 }
 
 /// Output format for `--opt-report`.

@@ -357,10 +357,13 @@ pub(crate) fn try_lower_arith(
         right,
         sides,
         DOUBLE,
-        move |ctx, l, r| match op {
-            BinaryOp::Sub => ctx.block().fsub(l, r),
-            BinaryOp::Mul => ctx.block().fmul(l, r),
-            _ => ctx.block().fdiv(l, r),
+        move |ctx, l, r| {
+            crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, l, r);
+            match op {
+                BinaryOp::Sub => ctx.block().fsub(l, r),
+                BinaryOp::Mul => ctx.block().fmul(l, r),
+                _ => ctx.block().fdiv(l, r),
+            }
         },
         move |ctx, l, r| {
             ctx.block()

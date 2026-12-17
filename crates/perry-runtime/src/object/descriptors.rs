@@ -1966,7 +1966,7 @@ pub(crate) unsafe fn nm_get_own_descriptor(
         _ => {
             let value = f64::from_bits(js_object_get_field_by_name(obj, key_str).bits());
             match member {
-                NmMember::ZlibReadonly { enumerable } => {
+                NmMember::ReadonlyConstant { enumerable } => {
                     build_data_descriptor(value, false, enumerable, false)
                 }
                 NmMember::Data { configurable } => {
@@ -1984,10 +1984,8 @@ pub(crate) unsafe fn nm_get_own_descriptor(
 #[inline(never)]
 pub(crate) fn nm_member(module: &str, key: &str) -> Option<super::NmMember> {
     use super::NmMember;
-    if let Some(enumerable) =
-        super::native_module::zlib_readonly_property_enumerability(module, key)
-    {
-        return Some(NmMember::ZlibReadonly { enumerable });
+    if let Some(enumerable) = super::native_module::readonly_constant_enumerability(module, key) {
+        return Some(NmMember::ReadonlyConstant { enumerable });
     }
     if !native_module_has_enumerable_key(module, key) {
         return None;

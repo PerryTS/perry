@@ -1,0 +1,1 @@
+- Native calls no longer crash on a string of at most 5 ASCII bytes: execFileSync("git", …) and execFile (Freehand-tui crashed on typing /), short-string crypto keys and checkPrimeSync; child_process args and options reach the runtime as values (#17128).

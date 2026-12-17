@@ -523,17 +523,15 @@ pub extern "C" fn js_string_to_upper_case_index_of(
     if !is_valid_string_ptr(s) || !is_valid_string_ptr(needle) {
         return -1;
     }
-    let source = string_as_str(s);
-    let needle = string_as_str(needle);
+    let needle = string_as_bytes(needle);
     if is_ascii_string(s) {
         if !needle.is_ascii() {
             return -1;
         }
-        let needle = needle.as_bytes();
         if needle.is_empty() {
             return 0;
         }
-        let bytes = source.as_bytes();
+        let bytes = string_as_bytes(s);
         if needle.len() > bytes.len() {
             return -1;
         }
@@ -554,10 +552,17 @@ pub extern "C" fn js_string_to_upper_case_index_of(
         return -1;
     }
 
-    let upper = source.to_uppercase();
-    upper.find(needle).map_or(-1, |byte_offset| {
-        byte_offset_to_utf16_index(&upper, byte_offset) as i32
-    })
+    let source = unsafe { wtf8::Wtf8Str::from_header(s) };
+    let upper = wtf8::map_text(source, &mut str::to_uppercase);
+    let text = match str::from_utf8(&upper) {
+        Ok(text) => wtf8::Wtf8Str::from_str(text),
+        Err(_) => wtf8::Wtf8Str::from_wtf8_bytes(&upper),
+    };
+    wtf8::match_positions(text, needle)
+        .next()
+        .map_or(-1, |byte_offset| {
+            compute_utf16_len_wtf8(&upper[..byte_offset]) as i32
+        })
 }
 
 /// Find index of substring (-1 if not found)

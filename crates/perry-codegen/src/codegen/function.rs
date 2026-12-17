@@ -822,6 +822,9 @@ pub(super) fn compile_function(
     let sig_return = spec_entry
         .and_then(|plan| plan.signature.as_ref())
         .map(|sig| sig.ret);
+    let sig_return_zero_tol = spec_entry
+        .and_then(|plan| plan.signature.as_ref())
+        .is_some_and(|sig| sig.ret_zero_tol);
     // VR-3b: a record result is written to the caller's result
     // words (`record_sig::RESULT_PARAM`); the value returned is its presence.
     let sig_record_return = spec_entry
@@ -1670,6 +1673,7 @@ pub(super) fn compile_function(
         spec_i32_params: spec_i32_params.clone(),
         spec_bool_params,
         sig_return: None,
+        sig_return_zero_tol: false,
         sig_record_return: None,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: HashSet::new(),
@@ -1784,6 +1788,7 @@ pub(super) fn compile_function(
 
     if let Some(plan) = spec_entry.filter(|plan| plan.signature.is_some()) {
         ctx.sig_return = sig_return;
+        ctx.sig_return_zero_tol = sig_return_zero_tol;
         ctx.sig_record_return = sig_record_return;
         ctx.nonnegative_integer_locals
             .extend(super::signature_entry::nonnegative_params(f, plan));

@@ -209,13 +209,24 @@ fn a_number_context_keeps_its_number_test_without_the_number_fact() {
     let at = body(&ir, "__at").join("\n");
     assert!(!at.contains("arep.cold"), "{at}");
     // The arithmetic that consumes the load keeps its own number test
-    // (P3 B1 removes it with the number fact), so the read adds none.
+    // (P3 B1 removes it with the number fact), so the read adds none. The
+    // key `i & 255` keeps its operator's number test in both (`i` is boxed in
+    // a clone, not a proven Number): only the multiply's test is counted.
+    let guarded_mul = |f: &str| {
+        let mut in_numeric_arm = false;
+        f.lines().any(|l| {
+            if l.ends_with(':') {
+                in_numeric_arm = l.starts_with("guarded_arith.numeric");
+            }
+            in_numeric_arm && l.contains("fmul")
+        })
+    };
     let twice = body(&ir, "__twice").join("\n");
     assert!(!twice.contains("arep.cold"), "{twice}");
-    assert!(twice.contains("guarded_arith.dynamic"), "{twice}");
+    assert!(guarded_mul(&twice), "{twice}");
     let proven = rep_ir(BOARD, Some((0, 127)), true);
     let twice = body(&proven, "__twice").join("\n");
-    assert!(!twice.contains("guarded_arith.dynamic"), "{twice}");
+    assert!(!guarded_mul(&twice), "{twice}");
 }
 
 #[test]

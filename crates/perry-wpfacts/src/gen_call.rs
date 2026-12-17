@@ -550,9 +550,51 @@ impl<'a> Gen<'a> {
     /// The result kind of a call of `name` when it is a native-library
     /// extern under the native-extern assumption (`FactsConfig::native_externs`):
     /// a declared extern, not an import or module binding of that name.
+    ///
+    /// An import binding names the extern when it binds a body-less
+    /// `declare function` of the imported module by the manifest symbol
+    /// itself (`import { js_lib_f } from "lib"`, the exact-match route of
+    /// perry's `import_routes/native.rs`). An ergonomic camelCase binding
+    /// (`f` over `js_lib_f`) is not resolved here: it stays foreign code
+    /// (`Gen::declared_native_export`).
     fn native_extern(&self, mi: u32, name: &str) -> Option<crate::NativeResult> {
-        let r = *self.m.native_externs.get(name)?;
-        (!self.is_import(mi, name) && !self.mods[mi as usize].scope.contains_key(name)).then_some(r)
+        if self.mods[mi as usize].scope.contains_key(name) {
+            return None;
+        }
+        if !self.is_import(mi, name) {
+            return self.m.native_externs.get(name).copied();
+        }
+        let symbol = self.imported_extern(mi, name)?;
+        self.m.native_externs.get(symbol).copied()
+    }
+
+    /// The name module `t` declares for the import binding `local` of module
+    /// `mi`, when that is a body-less `declare function` of `t`
+    /// (`Gen::declares_extern`).
+    fn imported_extern(&self, mi: u32, local: &str) -> Option<&'a str> {
+        for imp in self.imports_of(mi as usize) {
+            if imp.type_only {
+                continue;
+            }
+            let Some(t) = imp
+                .resolved_path
+                .as_ref()
+                .and_then(|p| self.path_index.get(p).copied())
+            else {
+                continue;
+            };
+            for spec in &imp.specifiers {
+                let perry_hir::ImportSpecifier::Named { imported, local: l } = spec else {
+                    continue;
+                };
+                if l == local {
+                    return self
+                        .declares_extern(t, imported)
+                        .then_some(imported.as_str());
+                }
+            }
+        }
+        None
     }
 
     /// S8: `object.property` is a bare name on the global sentinel (the

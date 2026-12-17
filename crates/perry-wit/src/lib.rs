@@ -1,5 +1,8 @@
 //! The WIT contract shared by component binding generation and validation.
 //! TypeScript declarations never substitute `any` for an unsupported WIT type.
+
+#![forbid(unsafe_code)]
+
 pub mod canonical;
 mod guest_c;
 mod resolve;

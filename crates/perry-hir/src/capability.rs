@@ -17,7 +17,7 @@
 //! | `proc:env`    | `process.env` read/write (`Expr::ProcessEnv`, `Expr::EnvGet`). |
 //! | `proc:argv`   | `Expr::ProcessArgv`. |
 //! | `proc:exec`   | Every `ChildProcess*` HIR variant + `NativeMethodCall { module: "child_process", … }`. |
-//! | `net:fetch`   | global fetch calls (including spread), `FetchWithOptions`, `FetchGetWithAuth`, `FetchPostWithAuth`. |
+//! | `net:fetch`   | global fetch calls (including spread), `FetchGetWithAuth`, `FetchPostWithAuth`. |
 //! | `net:listen`  | `NetCreateServer`. |
 //! | `net:connect` | `NetCreateConnection`, `NetConnect`. |
 //!
@@ -164,7 +164,6 @@ fn required_capability(expr: &Expr) -> Option<(&'static str, &'static str)> {
         {
             ("net:fetch", "fetch")
         }
-        Expr::FetchWithOptions { .. } => ("net:fetch", "fetch"),
         Expr::FetchGetWithAuth { .. } => ("net:fetch", "fetch (with auth)"),
         Expr::FetchPostWithAuth { .. } => ("net:fetch", "fetch POST (with auth)"),
 

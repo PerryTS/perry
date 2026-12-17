@@ -43,7 +43,9 @@ use super::loop_bounded_i32::IntInterval;
 const I32_MIN: i64 = i32::MIN as i64;
 const I32_MAX: i64 = i32::MAX as i64;
 
-/// A closed interval of exact integer values.
+/// A closed interval of exact integer values. A value it describes is never
+/// `-0`: every rule that could produce one (`0 * negative`, `-0`, a `-0`
+/// literal) yields no range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Range {
     pub(crate) lo: i64,
@@ -58,6 +60,10 @@ impl Range {
 
     pub(crate) fn fits_i32(self) -> bool {
         self.lo >= I32_MIN && self.hi <= I32_MAX
+    }
+
+    fn contains_zero(self) -> bool {
+        self.lo <= 0 && 0 <= self.hi
     }
 
     fn point(n: i64) -> Range {
@@ -284,10 +290,17 @@ fn collect_counter_ceilings(
     }
 }
 
+/// An integer literal. `-0` is integral but not an integer an int32 slot can
+/// hold (its sign is lost), so `Expr::Number(-0.0)` is not one.
 fn integer_constant(e: &Expr) -> Option<i64> {
     match e {
         Expr::Integer(n) => Some(*n),
-        Expr::Number(n) if n.is_finite() && n.fract() == 0.0 && n.abs() <= 2f64.powi(53) => {
+        Expr::Number(n)
+            if n.is_finite()
+                && n.fract() == 0.0
+                && n.abs() <= 2f64.powi(53)
+                && !(*n == 0.0 && n.is_sign_negative()) =>
+        {
             Some(*n as i64)
         }
         _ => None,
@@ -299,6 +312,11 @@ fn combine(op: BinaryOp, l: Range, r: Range) -> Option<Range> {
     let (lo, hi) = match op {
         BinaryOp::Add => (l_lo + r_lo, l_hi + r_hi),
         BinaryOp::Sub => (l_lo - r_hi, l_hi - r_lo),
+        // Number::multiply: a zero times a negative number is `-0`, which no
+        // integer range describes. Only a product that cannot be `-0` has one.
+        BinaryOp::Mul if (l.contains_zero() && r_lo < 0) || (r.contains_zero() && l_lo < 0) => {
+            return None;
+        }
         BinaryOp::Mul => {
             let corners = [l_lo * r_lo, l_lo * r_hi, l_hi * r_lo, l_hi * r_hi];
             (
@@ -343,6 +361,10 @@ pub(crate) fn exact_range(
             operand,
         } => {
             let r = exact_range(operand, local, leaf)?;
+            // Number::unaryMinus of `+0` is `-0`.
+            if r.contains_zero() {
+                return None;
+            }
             Some(Range {
                 lo: r.hi.checked_neg()?,
                 hi: r.lo.checked_neg()?,
@@ -778,11 +800,49 @@ mod tests {
     #[test]
     fn product_of_two_int32_values_is_not_int32() {
         let sq = bin(BinaryOp::Mul, lg(1), lg(1));
-        assert!(!range(&sq).unwrap().fits_i32());
+        assert!(!range(&sq).is_some_and(Range::fits_i32));
         let sum = bin(BinaryOp::Add, lg(1), lg(2));
         assert!(!range(&sum).unwrap().fits_i32());
         let diff = bin(BinaryOp::Sub, lg(1), lg(2));
         assert!(!range(&diff).unwrap().fits_i32());
+    }
+
+    fn ranged(e: &Expr, lo: i64, hi: i64) -> Option<Range> {
+        exact_range(e, &mut |_| Some(Range { lo, hi }), &mut |_| None)
+    }
+
+    #[test]
+    fn a_result_that_can_be_negative_zero_has_no_range() {
+        let int = |n: i64| Box::new(Expr::Integer(n));
+        // Number::multiply: `0 * -1` and `-1 * 0` are -0.
+        assert_eq!(ranged(&bin(BinaryOp::Mul, lg(1), int(-1)), 0, 1), None);
+        assert_eq!(ranged(&bin(BinaryOp::Mul, int(-3), lg(1)), 0, 1), None);
+        assert_eq!(ranged(&bin(BinaryOp::Mul, lg(1), int(0)), -2, 0), None);
+        assert_eq!(ranged(&bin(BinaryOp::Mul, lg(1), lg(2)), -2, 2), None);
+        // Number::unaryMinus: `-(+0)` is -0.
+        let neg = Expr::Unary {
+            op: UnaryOp::Neg,
+            operand: lg(1),
+        };
+        assert_eq!(ranged(&neg, 0, 1), None);
+        assert_eq!(ranged(&neg, 1, 5), Some(Range { lo: -5, hi: -1 }));
+        // A `-0` literal is integral but not an int32.
+        assert_eq!(range(&Expr::Number(-0.0)), None);
+        assert_eq!(range(&Expr::Number(0.0)), Some(Range { lo: 0, hi: 0 }));
+        // No zero-times-negative pair: the product keeps its range.
+        assert_eq!(
+            ranged(&bin(BinaryOp::Mul, lg(1), int(4)), 0, 99),
+            Some(Range { lo: 0, hi: 396 })
+        );
+        assert_eq!(
+            ranged(&bin(BinaryOp::Mul, lg(1), int(-2)), 1, 3),
+            Some(Range { lo: -6, hi: -2 })
+        );
+        // Sums and differences of values that are never -0 are never -0.
+        assert_eq!(
+            ranged(&bin(BinaryOp::Sub, int(0), lg(1)), 0, 1),
+            Some(Range { lo: -1, hi: 0 })
+        );
     }
 
     #[test]
