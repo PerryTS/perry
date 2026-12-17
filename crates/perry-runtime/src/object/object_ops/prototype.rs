@@ -1009,7 +1009,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // memory growth, no `✓ Ready`). Return Object.prototype so the
                 // walk reaches a LEAF_PROTOTYPE and stops.
                 if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
-                    return namespace_default_prototype();
+                    return super::super::native_module::native_module_namespace_initial_prototype(
+                        obj,
+                    );
                 }
                 if let Some(proto) = super::host_prototype::native_host_prototype((*obj).class_id) {
                     return proto;
@@ -1167,7 +1169,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // memory growth, no `✓ Ready`). Return Object.prototype so the
                 // walk reaches a LEAF_PROTOTYPE and stops.
                 if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
-                    return namespace_default_prototype();
+                    return super::super::native_module::native_module_namespace_initial_prototype(
+                        obj,
+                    );
                 }
                 if let Some(proto) = super::host_prototype::native_host_prototype((*obj).class_id) {
                     return proto;

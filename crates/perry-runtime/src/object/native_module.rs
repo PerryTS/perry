@@ -87,7 +87,7 @@ pub(crate) use constructor_exports::{
 };
 pub(crate) use module_keys::{
     native_module_enumerable_keys, native_module_has_enumerable_key,
-    zlib_readonly_property_enumerability,
+    readonly_constant_enumerability,
 };
 use name_tables::should_cache_native_module_namespace;
 pub(crate) use name_tables::{assert_instance_base_module, canonical_native_callable_property};
@@ -99,7 +99,8 @@ pub(crate) use namespace_builders::{
     native_namespace_or_create,
 };
 pub(crate) use namespace_prototype::{
-    native_module_namespace_default_prototype, native_module_namespace_prototype_bits,
+    native_module_namespace_default_prototype, native_module_namespace_initial_prototype,
+    native_module_namespace_prototype_bits,
 };
 use vtable_impls::vt_get_own_field;
 pub(crate) use vtable_impls::vt_own_keys_array;

@@ -403,9 +403,9 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
     }
     STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
-    // An elements-backed object keeps its indices outside its keys: the
-    // keys and [[Get]] walk, as the plain walk does.
-    if crate::array::subclass_elements::own_elements(ptr as usize).is_some() {
+    // Own properties outside the slots (elements, a namespace's exports):
+    // the keys and [[Get]] walk, as the plain walk does.
+    if super::stringify_object::keys_not_in_slots(ptr) {
         stringify_elements_backed_pretty(ptr, Some(replacer), buf, indent, depth);
         return;
     }
@@ -1069,9 +1069,9 @@ pub(crate) unsafe fn stringify_object_pretty(
         SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
         return;
     }
-    // An elements-backed object keeps its indices outside its keys: the
-    // keys and [[Get]] walk, as the plain walk does.
-    if crate::array::subclass_elements::own_elements(ptr as usize).is_some() {
+    // Own properties outside the slots (elements, a namespace's exports):
+    // the keys and [[Get]] walk, as the plain walk does.
+    if super::stringify_object::keys_not_in_slots(ptr) {
         stringify_elements_backed_pretty(ptr, None, buf, indent, depth);
         return;
     }
