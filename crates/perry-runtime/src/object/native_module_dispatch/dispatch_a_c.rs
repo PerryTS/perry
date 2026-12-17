@@ -523,21 +523,16 @@ pub(crate) unsafe fn nm_dispatch_child_process(
     match (module_name, method_name) {
         ("child_process", "spawn") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
-            let args_p = optional_ptr_addr(arg(1)) as i64;
-            let opts_p = optional_ptr_addr(arg(2)) as i64;
-            crate::child_process::reactor::js_child_process_spawn_streams(cmd, args_p, opts_p)
+            crate::child_process::reactor::js_child_process_spawn_streams(cmd, arg(1), arg(2))
         }
         ("child_process", "spawnSync") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
-            let args_p = optional_ptr_addr(arg(1)) as *const crate::array::ArrayHeader;
-            let opts_p = optional_ptr_addr(arg(2)) as *const ObjectHeader;
-            let result = crate::child_process::js_child_process_spawn_sync(cmd, args_p, opts_p);
+            let result = crate::child_process::js_child_process_spawn_sync(cmd, arg(1), arg(2));
             ptr_to_f64(result as *const u8)
         }
         ("child_process", "execSync") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
-            let opts_p = optional_ptr_addr(arg(1)) as *const ObjectHeader;
-            crate::child_process::js_child_process_exec_sync(cmd, opts_p)
+            crate::child_process::js_child_process_exec_sync(cmd, arg(1))
         }
         ("child_process", "exec") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
@@ -554,9 +549,7 @@ pub(crate) unsafe fn nm_dispatch_child_process(
         ("child_process", "_forkChild") => crate::child_process::js_fork_child(args_len),
         ("child_process", "fork") => {
             let module = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
-            let args_p = optional_ptr_addr(arg(1)) as i64;
-            let opts_p = optional_ptr_addr(arg(2)) as i64;
-            crate::child_process::fork::js_child_process_fork(module, args_p, opts_p)
+            crate::child_process::fork::js_child_process_fork(module, arg(1), arg(2))
         }
         _ => f64::from_bits(JSValue::undefined().bits()),
     }

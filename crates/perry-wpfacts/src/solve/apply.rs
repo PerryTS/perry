@@ -76,6 +76,8 @@ impl Model {
             }
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
+            | Cons::PrimEqual { .. }
+            | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }

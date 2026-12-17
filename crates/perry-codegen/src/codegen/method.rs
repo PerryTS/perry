@@ -337,6 +337,9 @@ pub(super) fn compile_method(
         llvm_name
     };
     let sig_return = sig.and_then(|tm| tm.plan.signature.as_ref()).map(|s| s.ret);
+    let sig_return_zero_tol = sig
+        .and_then(|tm| tm.plan.signature.as_ref())
+        .is_some_and(|s| s.ret_zero_tol);
     // VR-3b: a record result is written to the caller's result
     // words (`record_sig::RESULT_PARAM`); the value returned is its presence.
     let sig_record_return = sig
@@ -928,6 +931,7 @@ pub(super) fn compile_method(
         spec_i32_params: index_param_ids.clone(),
         spec_bool_params: std::collections::HashSet::new(),
         sig_return,
+        sig_return_zero_tol,
         sig_record_return,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),

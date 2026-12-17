@@ -6,6 +6,8 @@
 //! All JSValues use NaN-boxing (f64) consistent with perry-runtime.
 //! Runtime operations (strings, console, objects) are imported from JavaScript.
 
+#![forbid(unsafe_code)]
+
 pub mod emit;
 
 use anyhow::Result;

@@ -1662,6 +1662,9 @@ pub(crate) struct FnCtx<'a> {
     /// an I32 `return` hands back the raw i32, and check
     /// mode witnesses every returned value against it (§5).
     pub sig_return: Option<crate::codegen::FactsRep>,
+    /// Check mode: the typed entry's I32 result is tolerated
+    /// (`FactsSignature::ret_zero_tol`): its witness admits `-0`.
+    pub sig_return_zero_tol: bool,
     /// VR-3b: the value record this typed entry returns as its
     /// lanes (`codegen::record_sig::lower_return`).
     pub sig_record_return: Option<crate::codegen::FactsRecRep>,
@@ -3492,6 +3495,8 @@ pub(crate) mod suffix_cursor;
 
 #[cfg(test)]
 mod bigint_bitwise_tests;
+#[cfg(test)]
+mod bitwise_i32_merge_tests;
 pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
@@ -4198,6 +4203,7 @@ fn finish_numeric_binary(
         }
     };
 
+    crate::verify_facts::zero_sign::absorb_ops(ctx, left_expr, right, &left_value, &right_value);
     let value = match op {
         BinaryOp::Add => ctx.block().fadd(&left_value, &right_value),
         BinaryOp::Sub => ctx.block().fsub(&left_value, &right_value),

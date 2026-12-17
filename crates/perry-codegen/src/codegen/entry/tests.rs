@@ -523,6 +523,115 @@ fn executable_seeds_process_argv_script_path_but_dylib_does_not() {
     );
 }
 
+/// The C `main`'s argc/argv reach the runtime before anything reads argv.
+/// Without them a `--target linux --libc musl` executable reads
+/// `process.argv` as `[]`: Rust's `std::env::args` is empty on musl without
+/// `lang_start`. wasm keeps `main()` (renamed to `__main_void`), and a
+/// library has no argv to hand over.
+#[test]
+fn executable_main_hands_argc_argv_to_the_runtime_first() {
+    for target in [
+        None,
+        Some("x86_64-unknown-linux-musl"),
+        Some("aarch64-unknown-linux-musl"),
+        Some("x86_64-unknown-linux-gnu"),
+        Some("arm64-apple-macosx15.0.0"),
+    ] {
+        let mut opts = entry_opts("executable");
+        opts.target = target.map(str::to_string);
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        let main = crate::testing::root_slots::function_slice(&ir, "main");
+        assert!(
+            main.starts_with("define i32 @main(i32 %argc, ptr %argv)"),
+            "{target:?}: main must take argc/argv\n{main}"
+        );
+        let handed = main
+            .find("call void @js_set_process_args(i32 %argc, ptr %argv)")
+            .unwrap_or_else(|| panic!("{target:?}: main must hand argc/argv over\n{main}"));
+        let gc_init = main.find("call void @js_gc_init_with_layouts(").unwrap();
+        assert!(
+            handed < gc_init,
+            "{target:?}: argv must be set before js_gc_init_with_layouts reads it\n{main}"
+        );
+    }
+
+    for wasm in [
+        "wasm32-wasip1",
+        "wasm32-unknown-wasip2",
+        "wasm32-unknown-unknown",
+    ] {
+        assert!(!super::main_takes_argv("main", wasm), "{wasm}");
+    }
+    assert!(!super::main_takes_argv(
+        "_perry_user_main",
+        "arm64-apple-ios17.0"
+    ));
+
+    // Apple mobile entries may be renamed at link time (`__perry_user_main`,
+    // `_perry_main_init`, arm64_32 `ld -r -alias`) and called with no
+    // arguments, so they keep the zero-argument ABI and forward nothing.
+    for apple in [
+        "arm64-apple-ios17.0",
+        "arm64-apple-ios17.0-simulator",
+        "arm64-apple-tvos17.0",
+        "arm64-apple-xros1.0",
+        "arm64-apple-watchos10.0",
+        "arm64-apple-watchos10.0-simulator",
+    ] {
+        assert!(!super::main_takes_argv("main", apple), "{apple}");
+        let mut opts = entry_opts("executable");
+        opts.target = Some(apple.to_string());
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        let main = crate::testing::root_slots::function_slice(&ir, "main");
+        assert!(
+            main.starts_with("define i32 @main()"),
+            "{apple}: renamed entry must keep main()\n{main}"
+        );
+        assert!(
+            !main.contains("call void @js_set_process_args("),
+            "{apple}: must not forward argc/argv\n{main}"
+        );
+    }
+    // arm64_32 (the `ld -r -alias` path) is refused by the backend (#11378),
+    // so only its signature choice can be checked.
+    assert!(!super::main_takes_argv(
+        "main",
+        "arm64_32-apple-watchos10.0"
+    ));
+
+    let dylib = emitted_ir("dylib");
+    assert!(
+        !dylib.contains("call void @js_set_process_args("),
+        "{dylib}"
+    );
+}
+
+/// Android's JNI bridge and HarmonyOS's NAPI shim declare `main() -> i32` and
+/// call it with no arguments, so an `(argc, argv)` entry would read whatever
+/// the argument registers hold.
+#[test]
+fn library_hosted_main_keeps_the_zero_argument_entry() {
+    for target in [
+        "aarch64-unknown-linux-android24",
+        "x86_64-unknown-linux-android24",
+        "aarch64-unknown-linux-ohos",
+    ] {
+        assert!(!super::main_takes_argv("main", target), "{target}");
+        let mut opts = entry_opts("executable");
+        opts.target = Some(target.to_string());
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        let main = crate::testing::root_slots::function_slice(&ir, "main");
+        assert!(
+            main.starts_with("define i32 @main()"),
+            "{target}: main must take no arguments\n{main}"
+        );
+        assert!(
+            !main.contains("call void @js_set_process_args("),
+            "{target}: must not forward argc/argv\n{main}"
+        );
+    }
+}
+
 /// #10428/#10429: every linked provider's install wrapper runs from the entry
 /// prologue (executable and dylib alike), BEFORE module initializers — a
 /// CommonJS `require('net')` creates its module object at runtime, where no
@@ -565,7 +674,7 @@ fn executable_and_app_dylib_both_register_lazy_path_initializers() {
         let entry_symbol = if output_type == "dylib" {
             "define void @perry_module_init()"
         } else {
-            "define i32 @main()"
+            "define i32 @main("
         };
         assert!(ir.contains(entry_symbol), "missing {entry_symbol}\n{ir}");
         assert!(
@@ -931,21 +1040,23 @@ fn module_stack_identity_is_static_without_startup_registration() {
     );
 }
 
-/// wasm-ld ties no record to its body and collects an unreferenced segment,
-/// so on wasm every record is `@llvm.used`; ELF keeps it with the body.
+/// The link drops a function record with its body on every target: no record
+/// is `@llvm.used`, which would make each one a root of the link (wasm:
+/// `inprocess::function_layout` has the body name its record instead).
 #[test]
-fn wasm_function_records_survive_the_link() {
+fn no_function_record_is_a_link_root() {
     let used = |target: &str| {
         let mut opts = entry_opts("executable");
         opts.target = Some(target.into());
         opts.app_metadata.module_source_path = Some("/app/main.mts".into());
         let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        assert!(ir.contains("@main$fnrec = "), "{ir}");
         ir.lines()
             .find(|line| line.starts_with("@llvm.used = "))
-            .is_some_and(|line| line.contains("ptr @main$fnrec"))
+            .is_some_and(|line| line.contains("$fnrec"))
     };
     #[cfg(feature = "target-wasi")]
-    assert!(used("wasm32-unknown-wasip1"));
+    assert!(!used("wasm32-unknown-wasip1"));
     assert!(!used("x86_64-unknown-linux-gnu"));
 }
 
@@ -1077,5 +1188,10 @@ fn the_start_of_a_module_with_folded_imports_checks_their_modules() {
         check.contains("call i64 @keys_ts__async_record()"),
         "{check}"
     );
+    // The status is read where the runtime declares it, on every target.
+    let offset = perry_abi::ASYNC_MODULE_STATUS_OFFSET;
+    assert!(check.contains(&format!(", {offset}\n")), "{check}");
+    let evaluated = perry_abi::ASYNC_MODULE_EVALUATED;
+    assert!(check.contains(&format!(", {evaluated}\n")), "{check}");
     assert!(body_of(&ir, "__init_body()").contains("__import_const_owners()"));
 }

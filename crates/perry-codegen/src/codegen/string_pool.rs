@@ -61,9 +61,8 @@ pub(crate) fn imaged_class_keys_cell(
         return None;
     }
     let shape = super::static_shape_ids::static_birth_content(global_name)?;
-    // R-CLASS-KEY-CELL: a class content's key list is imaged too, as a
-    // list-only row of the seed unit (its record needs the class prototype,
-    // so module init still mints it, on the cell).
+    // R-CLASS-KEY-CELL: a class content's key list is imaged too, as a row
+    // of the seed unit.
     let class_content = matches!(shape.proto, super::static_shape_ids::BirthProto::Class(_));
     if !(shape.is_seedable() || class_content && field_count != 0)
         || !shape.constfn.is_empty()
@@ -85,7 +84,7 @@ pub(crate) fn imaged_class_keys_cell(
     let id = super::static_shape_ids::requested_shape_id_for_keys_global(global_name)?;
     let cell = crate::stubs::seed_list_symbol(&shape)?;
     if class_content {
-        super::static_shape_ids::note_key_list_seed(id, &shape);
+        super::static_shape_ids::note_class_seed(id, &shape);
     }
     Some(cell)
 }
@@ -728,9 +727,46 @@ pub(super) fn emit_string_pool(
             if birth.literal && *field_count != 0 {
                 // The shape global is the content's static word, and the seed
                 // published that record before main: no mint, no header image.
-                // (No seed has no keys: an empty content mints on the cell.)
                 continue;
             }
+            if birth.shape.as_ref().is_some_and(|s| s.is_empty_ordinary())
+                && super::static_shape_ids::requested_shape_id_for_keys_global(global_name)
+                    .is_some()
+            {
+                // The declared empty ordinary layout: its record is the native
+                // row every agent is created with.
+                continue;
+            }
+        }
+        // R-CLASS-ROW: the record of an imaged keyed class content with a
+        // static identity is a row of the seed, published before main: no
+        // mint. Only the class's keyless birth content may be left to publish.
+        let deferred_keys = !birth.literal
+            && *field_count != 0
+            && !classes.values().any(|class| {
+                class_ids.get(&class.name) == Some(&birth.class_id)
+                    && crate::lower_call::new_alloc::keys_defined_at_birth(class)
+            });
+        if imaged.is_some()
+            && !birth.literal
+            && *field_count != 0
+            && super::static_shape_ids::requested_shape_id_for_keys_global(global_name).is_some()
+            && birth
+                .shape
+                .as_ref()
+                .is_some_and(crate::layout_ordinals::class_row_published)
+        {
+            if let Some(&(image_class_id, _, _)) = class_header_image_inits.get(global_name) {
+                class_birth_image::emit(
+                    blk,
+                    global_name,
+                    image_class_id,
+                    birth.wide_live.max(*field_count),
+                    deferred_keys,
+                    seed_image,
+                );
+            }
+            continue;
         }
         // The birth's class id, typed-ness and live bound come from the ONE
         // derivation the driver's pre-pass also uses to name this birth's
@@ -901,20 +937,14 @@ pub(super) fn emit_string_pool(
         // allocator). The packed word came from
         // `target_layout::inline_alloc_gc_packed`, the same derivation the
         // site performs and cross-checks before it trusts this global.
-        if let Some(&(image_class_id, gc_packed, _)) = class_header_image_inits.get(global_name) {
+        if let Some(&(image_class_id, _, _)) = class_header_image_inits.get(global_name) {
             class_birth_image::emit(
                 blk,
                 global_name,
                 image_class_id,
-                gc_packed,
-                &shape_id,
                 birth.wide_live.max(*field_count),
-                !birth.literal
-                    && *field_count != 0
-                    && !classes.values().any(|class| {
-                        class_ids.get(&class.name) == Some(&class_id)
-                            && crate::lower_call::new_alloc::keys_defined_at_birth(class)
-                    }),
+                deferred_keys,
+                seed_image,
             );
         }
     }

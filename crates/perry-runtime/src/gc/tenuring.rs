@@ -941,8 +941,8 @@ pub(super) fn maybe_seed_object_census_from_allocation(from_space_in_use_bytes: 
     let previous = MEAN_SURVIVING_OBJECT_BYTES.with(|c| c.replace(mean));
     if crate::gc::diagnostic_hooks::enabled() {
         // Through `raw_stderr`, not `eprintln!`: this runs inside the
-        // nursery-cap probe of a no-collect birth, under GC-leaf helpers
-        // (`js_array_grow_for_push`).
+        // nursery-cap probe of a no-collect birth, under helpers that must
+        // not collect (`js_array_grow_for_push`).
         crate::raw_stderr::Line::new()
             .str("[gc-tenuring] nursery cap object denomination: allocation census seeded mean_object_bytes ")
             .dec(previous as u64)

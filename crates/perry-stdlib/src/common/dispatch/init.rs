@@ -257,7 +257,6 @@ pub(super) unsafe fn install_fetch_registrations() {
                 *const perry_runtime::StringHeader,
                 *const perry_runtime::StringHeader,
                 *const perry_runtime::StringHeader,
-                *const perry_runtime::StringHeader,
             ) -> *mut perry_runtime::Promise,
         );
         fn js_register_global_fetch_notify_abort(f: extern "C" fn(i64));
@@ -295,13 +294,7 @@ pub(super) unsafe fn install_fetch_registrations() {
         fn js_register_global_headers_entries_json(
             f: extern "C" fn(f64) -> *mut perry_runtime::StringHeader,
         );
-        // Headers → flat `{name:value}` object-JSON producer for the
-        // `fetch(url, { headers: Headers })` request path (avoids the
-        // `js_json_stringify`-on-handle SIGSEGV).
         fn js_register_global_headers_prototype(f: extern "C" fn(*mut perry_runtime::ObjectHeader));
-        fn js_register_global_headers_object_json(
-            f: extern "C" fn(f64) -> *mut perry_runtime::StringHeader,
-        );
     }
     js_sea_install_blob_factory(crate::fetch_blob::js_blob_from_raw_bytes_v1 as *const () as usize);
     js_register_global_fetch_with_options(crate::fetch::js_fetch_with_options);
@@ -329,7 +322,6 @@ pub(super) unsafe fn install_fetch_registrations() {
     );
     js_register_global_headers_entries_json(crate::fetch::js_headers_setheaders_entries_json);
     js_register_global_headers_prototype(crate::fetch::install_headers_prototype);
-    js_register_global_headers_object_json(crate::fetch::js_headers_fetch_object_json);
     // `instanceof` for WHATWG fetch handles
     // (Response/Request/Headers/Blob/File).
     // They are pointer-tagged small-integer ids, not heap objects, so the

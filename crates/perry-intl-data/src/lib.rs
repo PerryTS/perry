@@ -1,4 +1,5 @@
 //! Static locale tables selected by the embedding runtime.
+#![forbid(unsafe_code)]
 #![no_std]
 
 #[cfg(feature = "display-names")]

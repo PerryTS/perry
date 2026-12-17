@@ -138,7 +138,13 @@ pub fn parse_platform(s: &str) -> Option<Platform> {
     }
 }
 
-pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) -> Result<()> {
+pub fn run(
+    args: RunArgs,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+    quiet: bool,
+) -> Result<()> {
     // 0. Parse positional args into platform + input
     let (platform, input_path) = args.parse_positional();
 
@@ -229,6 +235,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         source_root: None,
         source_root_target: None,
         macro_import_stack: Vec::new(),
+        quiet,
         input: input.clone(),
         output: Some(match &page_dir {
             Some(dir) => dir.path().to_path_buf(),

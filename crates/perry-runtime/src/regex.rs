@@ -251,7 +251,7 @@ crate::perry_thread_local! {
 #[inline]
 pub fn regexp_data_of(value: f64) -> Option<*const RegExpData> {
     #[cfg(test)]
-    REGEX_PTR_VALIDATION_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    REGEX_PTR_VALIDATION_CALLS.with(|calls| calls.set(calls.get() + 1));
     let slot = MATCHER_READ.read(value)?;
     let slot = crate::value::JSValue::from_bits(slot.to_bits());
     slot.is_pointer().then(|| slot.as_pointer::<RegExpData>())
@@ -725,10 +725,12 @@ mod tests;
 #[cfg(all(test, feature = "regex-engine"))]
 mod tests_part2;
 
+// Per thread, so a test counts only the lookups its own thread makes.
 #[cfg(test)]
-static REGEX_PTR_VALIDATION_CALLS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static REGEX_PTR_VALIDATION_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 #[cfg(test)]
 pub(crate) fn test_regex_ptr_validation_calls() -> u64 {
-    REGEX_PTR_VALIDATION_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+    REGEX_PTR_VALIDATION_CALLS.with(|calls| calls.get())
 }

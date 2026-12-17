@@ -127,6 +127,16 @@ pub struct SameCopy {
     pub origin: Option<Tok>,
 }
 
+/// The literals of `Cons::PrimEqual`: `undefined`, `null`, `true`,
+/// `false`, and a String literal as `STR0` + its atom.
+pub mod prim_lit {
+    pub const UNDEF: u32 = 0;
+    pub const NULL: u32 = 1;
+    pub const TRUE: u32 = 2;
+    pub const FALSE: u32 = 3;
+    pub const STR0: u32 = 4;
+}
+
 /// Complex constraints, attached to the node whose new tokens trigger them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cons {
@@ -146,6 +156,15 @@ pub enum Cons {
     },
     /// Strict equality to a declared integer literal.
     IntegerEqual { value: i32, dst: NodeId },
+    /// Rule R-PRIM-EQ: `x === lit` (`x !== lit` when `ne`) with `lit` a
+    /// String, Boolean, `null` or `undefined` literal (`prim_lit`):
+    /// IsStrictlyEqual (ECMA-262 7.2.15) decided per value of `x`. `dst`
+    /// holds only the Booleans the values give, so an arm the compare
+    /// guards opens when a value that may equal `lit` arrives, not before.
+    PrimEqual { lit: u32, ne: bool, dst: NodeId },
+    /// Rule R-TYPEOF-STR: `typeof x` (ECMA-262 13.5.3) is the String set of
+    /// the type names of `x`'s values, not any String.
+    TypeofValue { dst: NodeId },
     /// Relational result; operand coercions are installed separately.
     GreaterThan {
         left: NodeId,
@@ -1486,6 +1505,7 @@ impl Cons {
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
+                | Cons::PrimEqual { .. }
         )
     }
 
@@ -1503,6 +1523,8 @@ impl Cons {
                 | Cons::DeclaredArm { .. }
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
+                | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
         )
     }
@@ -1530,6 +1552,8 @@ impl Cons {
                 | Cons::Plus { .. }
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
+                | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
                 | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
@@ -1608,6 +1632,8 @@ impl Cons {
             Cons::TopIfTop { .. } => "topiftop",
             Cons::SameObject { .. } => "sameobject",
             Cons::IntegerEqual { .. } => "integerequal",
+            Cons::PrimEqual { .. } => "primequal",
+            Cons::TypeofValue { .. } => "typeofvalue",
             Cons::GreaterThan { .. } => "greaterthan",
             Cons::ProxyArmTarget { .. } => "proxyarmtarget",
             Cons::DeclaredArm { .. } => "declaredarm",
@@ -1762,6 +1788,8 @@ impl Cons {
             // value arms: tests of the value, value relays, String folds).
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
+            | Cons::PrimEqual { .. }
+            | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }

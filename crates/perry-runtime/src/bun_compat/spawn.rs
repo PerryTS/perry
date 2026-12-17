@@ -1166,15 +1166,10 @@ pub extern "C" fn js_bun_spawn(command_or_options: f64, options: f64) -> f64 {
     }
     let command_value = scope.root_nanbox_f64(cp_box_string(&command));
     let command_ptr = crate::value::js_nanbox_get_pointer(command_value.get_nanbox_f64());
-    let options_ptr = cp_object_ptr(normalized.get_nanbox_f64())
-        .map(|ptr| ptr as i64)
-        .unwrap_or(0);
     let subprocess = crate::child_process::reactor::js_child_process_spawn_streams(
         command_ptr,
-        cp_array_ptr(args_array.get_nanbox_f64())
-            .map(|ptr| ptr as i64)
-            .unwrap_or(0),
-        options_ptr,
+        args_array.get_nanbox_f64(),
+        normalized.get_nanbox_f64(),
     );
     // Keep BunFile-backed descriptors open through `Command::spawn`; the
     // child-process layer duplicates them before this vector is dropped.

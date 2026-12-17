@@ -1068,23 +1068,43 @@ impl LlBlock {
     /// — needs no instructions at all.
     pub fn widened_i32_source(&self, val: &str) -> Option<String> {
         use crate::types::{DOUBLE, I32};
-        self.instructions.iter().rev().find_map(|inst| match inst {
+        // Only `sitofp`/`uitofp` make such a double, and both name it with
+        // `reg()`: `%r<digits>`. A constant or a parameter cannot be one, so
+        // it needs no scan.
+        let is_reg = val
+            .strip_prefix("%r")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if !is_reg {
+            return None;
+        }
+        // SSA: the first instruction (from the end) that defines `val` is its
+        // only definition, so the scan ends there.
+        let def = self
+            .instructions
+            .iter()
+            .rev()
+            .find(|inst| inst.defines(val))?;
+        match def {
             crate::inst::LlInst::Cast {
-                dst,
                 op: "sitofp" | "uitofp",
                 from,
                 v,
                 to,
-            } if dst == val && *from == I32 && *to == DOUBLE => Some(v.clone()),
+                ..
+            } if *from == I32 && *to == DOUBLE => Some(v.clone()),
             _ => None,
-        })
+        }
     }
 
     /// Fast ToInt32 — skip NaN/Infinity guards. Use ONLY when the input
     /// is known to be a finite number (e.g., result of integer arithmetic,
     /// `sitofp(i32)`, or a value that went through `toint32` already).
+    /// A double this block widened from an i32 gives that i32 back.
     pub fn toint32_fast(&mut self, val: &str) -> String {
         use crate::types::{I32, I64};
+        if let Some(int) = self.widened_i32_source(val) {
+            return int;
+        }
         let as_i64 = self.fptosi(crate::types::DOUBLE, val, I64);
         self.trunc(I64, &as_i64, I32)
     }

@@ -20,11 +20,11 @@ use super::*;
 use std::process::Command;
 use std::time::Duration;
 
-/// `child_process.fork(modulePath[, args][, options])`. `module_val` stays
-/// raw string/array pointers; `opts_ptr` is a raw heap pointer (or 0). The
-/// codegen boundary string-coerces a URL module path before calling this.
+/// `child_process.fork(modulePath[, args][, options])`. `module_ptr` is a raw
+/// string pointer (the codegen boundary string-coerces a URL module path);
+/// `args` and `options` are the operands' JS values (`undefined` when absent).
 #[unsafe(no_mangle)]
-pub extern "C" fn js_child_process_fork(module_ptr: i64, args_ptr: i64, opts_ptr: i64) -> f64 {
+pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64) -> f64 {
     cp_require_process_support();
     let module_raw = unsafe { cp_read_string_header(module_ptr) };
     if module_raw.contains('\0') {
@@ -39,8 +39,8 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args_ptr: i64, opts_ptr
     } else {
         module_raw
     };
-    let arg_strs = unsafe { cp_read_arg_strings(args_ptr) };
-    let opts_val = cp_options_from_raw_args(args_ptr, opts_ptr);
+    let arg_strs = cp_args_from_value(args);
+    let opts_val = cp_options_from_args(args, options);
     let abort_signal = cp_read_abort_signal(opts_val);
 
     // Launch interpreter: options.execPath → $PERRY_FORK_EXECPATH → the

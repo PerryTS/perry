@@ -218,6 +218,14 @@ impl NativeIo<'_> {
     pub fn park_deadline(&mut self) {
         let _ = tl::link_deadline_park(&mut self.payload.core, self.link);
     }
+    /// Stop (`false`) or restart (`true`) the transport's multishot read.
+    pub fn set_reading(&mut self, reading: bool) -> bool {
+        if reading {
+            tl::link_read_start(&mut self.payload.core, self.link).is_ok()
+        } else {
+            tl::link_read_stop(&mut self.payload.core, self.link).is_ok()
+        }
+    }
     /// The binding initializes refed as an ordinary data edge at birth.
     /// Refuse an incomplete record instead of allocating in this window.
     pub fn set_ref(&mut self, referenced: bool) -> bool {

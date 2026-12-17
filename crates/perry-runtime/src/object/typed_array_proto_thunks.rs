@@ -1272,7 +1272,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 values.sort_unstable();
             } else {
                 let cmp = RootedCallback2::new(&scope, cmp);
-                values.sort_by(|a, b| {
+                crate::cold_sort::sort_by_dyn(&mut values, &mut |a, b| {
                     let r = cmp.call(*a as f64, *b as f64);
                     if r < 0.0 {
                         std::cmp::Ordering::Less

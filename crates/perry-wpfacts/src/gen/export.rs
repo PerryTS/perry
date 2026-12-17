@@ -217,11 +217,51 @@ impl<'a> Gen<'a> {
             {
                 continue;
             }
-            let ns = self.mods[mi as usize].ns_tok;
             let en = self.exports[&(mi, a)];
+            // A body-less `declare function` of the module, asked for by an
+            // importer: a native-library package's entry exports its
+            // functions so (`export declare function f(..)`). perry-hir
+            // lists it in `Module::extern_funcs` and in no export
+            // (lower_module_fn.rs, module_decl.rs), and perry routes the
+            // import's call to the manifest symbol (`import_routes/native.rs`,
+            // `ffi_aliases`). It is foreign code, as the extern is in its own
+            // module (`extern_value`): a call of it is a call of ⊤, whose
+            // result and throw are unknown values, which runs any callback it
+            // is handed, now or later, and writes what it is handed. An
+            // all-primitive manifest entry imported by its symbol keeps its
+            // kind at the call (`Gen::native_extern`).
+            if self.declared_native_export(mi, a) && !self.native_export_sabotage {
+                let v = self.m.top_val(&format!(
+                    "native-library export {}",
+                    self.m.atoms[a as usize]
+                ));
+                self.m.foreign_fn_value = true;
+                self.m.edge(v, en);
+                continue;
+            }
+            let ns = self.mods[mi as usize].ns_tok;
             let fl = self.m.field(ns, a);
             self.m.edge(fl, en);
         }
+    }
+
+    /// `a` names a body-less `declare function` of module `mi`
+    /// (`Module::extern_funcs`, an FFI symbol) that no binding of the module
+    /// shadows: what an import of `a` from `mi` binds.
+    pub(crate) fn declared_native_export(&self, mi: u32, a: Atom) -> bool {
+        let name = &self.m.atoms[a as usize];
+        self.declares_extern(mi, name)
+    }
+
+    /// Module `mi` declares `name` as a body-less `declare function`
+    /// (`Module::extern_funcs`) and binds it to nothing else.
+    pub(crate) fn declares_extern(&self, mi: u32, name: &str) -> bool {
+        !self.mods[mi as usize].scope.contains_key(name)
+            && self.modules[mi as usize]
+                .1
+                .extern_funcs
+                .iter()
+                .any(|(n, _, _)| n == name)
     }
 
     /// Per-unit mode: these modules are one unit of a larger program, and
