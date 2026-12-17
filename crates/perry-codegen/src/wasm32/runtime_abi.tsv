@@ -628,7 +628,6 @@ js_box_release	void	ptr
 js_box_scope_release	void	ptr
 js_box_set	void	ptr,f64
 js_box_set_bits	void	ptr,i64
-js_box_set_bits_trusted_no_barrier	void	ptr,i64
 js_boxed_bigint_new	f64	f64
 js_boxed_boolean_new	f64	f64
 js_boxed_number_new	f64	f64

@@ -19,9 +19,8 @@ use crate::types::{DOUBLE, I32, I64};
 use super::{
     can_lower_expr_as_i32_in_current_region, emit_gated_root_nanbox_store,
     emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block, emit_shadow_slot_clear,
-    emit_shadow_slot_update_for_expr, emit_write_barrier, lower_expr, lower_expr_as_i32,
-    lower_pod_local_reassignment, materialize_pod_value_copy, nanbox_string_inline, FnCtx,
-    TrustedBoxCapturePtr,
+    emit_shadow_slot_update_for_expr, lower_expr, lower_expr_as_i32, lower_pod_local_reassignment,
+    materialize_pod_value_copy, nanbox_string_inline, FnCtx, TrustedBoxCapturePtr,
 };
 
 pub(super) mod facts_const_number;
@@ -165,6 +164,31 @@ fn load_trusted_box_capture_bits(
     ctx.current_block = merge_idx;
     ctx.block()
         .phi(I64, &[(&bits, &fast_label), (&slow_bits, &slow_end)])
+}
+
+/// Store `bits` into a compiler-proven raw box capture's cell. The cell holds
+/// a live value, so the slot barrier runs BEFORE the store: its SATB half logs
+/// the word the store drops (a marking cycle reaches nothing else that does),
+/// and its generational half remembers the cell for a young child. The parent
+/// is the box, or the scope object that holds the binding's slot; the same
+/// shape as `scope_env::access::write_bits`.
+fn store_captured_cell(ctx: &mut FnCtx<'_>, capture: &TrustedBoxCapturePtr, bits: &str) {
+    // Abrupt RHS completion performed no store (see `emit_write_barrier`).
+    if ctx.block().is_terminated() {
+        return;
+    }
+    super::emit_write_barrier_slot_value_and_generation_tested(
+        ctx,
+        &capture.bits,
+        &capture.bits,
+        &capture.cell_bits,
+        bits,
+        "capture_set",
+        super::SlotStore::Overwrite,
+    );
+    let ptr = ctx.block().inttoptr(I64, &capture.cell_bits);
+    // GC_STORE_AUDIT(BARRIERED): the `capture_set` slot barrier above ran first.
+    ctx.block().store(I64, bits, &ptr);
 }
 
 /// A box, closure cell, or module root is the storage for the source binding,
@@ -1089,9 +1113,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                             let slow_old = coerce_old(ctx.block(), &old);
                             let (slow_old, slow_new) = step_update(ctx, &slow_old);
                             let slow_new_bits = ctx.block().bitcast_double_to_i64(&slow_new);
-                            ctx.block().store(I64, &slow_new_bits, &capture.ptr);
-                            // Only the cold arm can produce a BigInt pointer.
-                            emit_write_barrier(ctx, &capture.bits, &slow_new_bits);
+                            // The cold arm's old word was no Number: it may be a pointer.
+                            store_captured_cell(ctx, &capture, &slow_new_bits);
                             let slow_end = ctx.block().label.clone();
                             ctx.block().br(&merge_label);
 
@@ -1113,10 +1136,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                             return Ok(if *prefix { new } else { old });
                         }
                         let new_bits = ctx.block().bitcast_double_to_i64(&new);
-                        ctx.block().store(I64, &new_bits, &capture.ptr);
-                        // Gen-GC Phase C2: `++`/`--` on a BigInt yields a heap
-                        // pointer via js_numeric_step — barrier the box parent.
-                        emit_write_barrier(ctx, &capture.bits, &new_bits);
+                        // `++`/`--` on a BigInt yields a heap pointer via
+                        // js_numeric_step, and the old word may be one.
+                        store_captured_cell(ctx, &capture, &new_bits);
                         return Ok(if *prefix { new } else { old });
                     }
                     if let Some((slot, base)) = crate::scope_env::access::load_base(ctx, *id)? {
@@ -1134,11 +1156,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     }
                     let closure_ptr =
                         super::current_closure_ptr_value(ctx, "captured boxed local update")?;
-                    let setter = if ctx.trusted_box_captures {
-                        "js_box_set_bits_trusted_no_barrier"
-                    } else {
-                        "js_box_set_bits"
-                    };
                     let blk = ctx.block();
                     let box_ptr = blk.call(
                         I64,
@@ -1165,12 +1182,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     let box_ptr = ctx
                         .block()
                         .and(I64, &box_ptr, crate::nanbox::POINTER_MASK_I64);
+                    // The checked setter logs the dropped word before its
+                    // store (SATB) and barriers the box. A trusted body never
+                    // reaches here: its every boxed capture is cached at entry.
                     ctx.block()
-                        .call_void(setter, &[(I64, &box_ptr), (I64, &new_bits)]);
-                    // Only the trusted setter omits its own precise barrier.
-                    if ctx.trusted_box_captures {
-                        emit_write_barrier(ctx, &box_ptr, &new_bits);
-                    }
+                        .call_void("js_box_set_bits", &[(I64, &box_ptr), (I64, &new_bits)]);
                     return Ok(if *prefix { new } else { old });
                 }
                 anyhow::ensure!(
@@ -1636,13 +1652,11 @@ pub(crate) fn bind_lowered_value_to_local(
         if ctx.boxed_vars.contains(&id) {
             if let Some(capture) = ctx.trusted_box_capture_ptrs.get(&id).cloned() {
                 if ctx.facts_number_cells.contains(&id) {
-                    // R-NUM-CELL: a Number replaces a Number; no barrier.
+                    // R-NUM-CELL: a Number replaces a Number; no barrier, nothing dropped to log.
                     ctx.block().store(DOUBLE, v, &capture.ptr);
                 } else {
                     let v_bits = ctx.block().bitcast_double_to_i64(v);
-                    ctx.block().store(I64, &v_bits, &capture.ptr);
-                    // Gen-GC Phase C2: barrier — box is the parent.
-                    emit_write_barrier(ctx, &capture.bits, &v_bits);
+                    store_captured_cell(ctx, &capture, &v_bits);
                 }
             } else if crate::scope_env::access::slot(ctx, id).is_some() {
                 let v_bits = ctx.block().bitcast_double_to_i64(v);
@@ -1650,11 +1664,6 @@ pub(crate) fn bind_lowered_value_to_local(
             } else {
                 let closure_ptr =
                     super::current_closure_ptr_value(ctx, "captured boxed local set")?;
-                let setter = if ctx.trusted_box_captures {
-                    "js_box_set_bits_trusted_no_barrier"
-                } else {
-                    "js_box_set_bits"
-                };
                 let blk = ctx.block();
                 let box_ptr = blk.call(
                     I64,
@@ -1663,11 +1672,10 @@ pub(crate) fn bind_lowered_value_to_local(
                 );
                 let box_ptr = blk.and(I64, &box_ptr, crate::nanbox::POINTER_MASK_I64);
                 let v_bits = blk.bitcast_double_to_i64(v);
-                blk.call_void(setter, &[(I64, &box_ptr), (I64, &v_bits)]);
-                // Only the trusted setter omits its own precise barrier.
-                if ctx.trusted_box_captures {
-                    emit_write_barrier(ctx, &box_ptr, &v_bits);
-                }
+                // The checked setter logs the dropped word before its store
+                // (SATB) and barriers the box. A trusted body never reaches
+                // here: its every boxed capture is cached at entry.
+                blk.call_void("js_box_set_bits", &[(I64, &box_ptr), (I64, &v_bits)]);
             }
         } else {
             if super::resume_locals::write_value(ctx, id, v) {

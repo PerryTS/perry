@@ -211,7 +211,7 @@ pub(crate) mod numeric_remainder;
 #[cfg(test)]
 mod testing_feature_gate_tests;
 #[cfg(test)]
-mod trusted_box_callback_tests;
+pub(crate) mod trusted_box_callback_tests;
 mod typed_abi;
 mod typed_abi_opt_report;
 mod typed_entry;
