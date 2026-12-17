@@ -805,6 +805,9 @@ fn symbol_for_ip(
     Some((start, name))
 }
 
+#[path = "error_inline_frames.rs"]
+mod inline_frames;
+
 fn name_for_ip(
     names: &crate::builtins::BundleFunctionNames<'_>,
     ip: usize,
@@ -845,6 +848,43 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
         let mut out = String::new();
         let mut rendered = 0usize;
         for pc in &pcs {
+            if rendered >= limit {
+                break;
+            }
+            // R-INLINE-FRAMES: the frames of the functions inlined at this
+            // call come first, each named as its own physical frame would be
+            // (an address at its entry; a function the registry does not name
+            // is dropped, as its frame would have been).
+            inline_frames::inlined_at(*pc, |entry| {
+                if rendered >= limit {
+                    return;
+                }
+                // An exact function entry: the registry names it exactly when
+                // it has a record at that address (no containment question,
+                // so no unwind-table check: a body without calls of its own
+                // may have no unwind entry at all).
+                let Some((start, name)) = names.predecessor(entry) else {
+                    return;
+                };
+                let Ok(name) = std::str::from_utf8(name) else {
+                    return;
+                };
+                if start != entry || name.is_empty() {
+                    return;
+                }
+                if rendered > 0 {
+                    out.push('\n');
+                }
+                out.push_str("    at ");
+                out.push_str(&crate::install_root::resolve_frame_label(
+                    name,
+                    entry as *const u8,
+                ));
+                if !name.starts_with("Object.<anonymous> (") && !name.starts_with("file://") {
+                    out.push_str(" (<anonymous>)");
+                }
+                rendered += 1;
+            });
             if rendered >= limit {
                 break;
             }
