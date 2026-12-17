@@ -123,9 +123,10 @@ pub extern "C" fn js_register_class_parent_dynamic(class_id: u32, parent_value: 
 /// ClassDefinitionEvaluation of `class C extends N` (N a global name the
 /// realm declares as a data property holding the builtin constructor %N%),
 /// at a definition codegen evaluates once, before the program reads `N`:
-/// 1 when this thread's realm global does not exist yet, so the definition
-/// is done without reading it; 0 otherwise, and the caller evaluates `N`
-/// and calls [`js_register_class_parent_dynamic`].
+/// 1 when this thread's realm global does not exist yet and `N`'s reserved
+/// class id names `N` back, so the definition is done without reading it;
+/// 0 otherwise, and the caller evaluates `N` and calls
+/// [`js_register_class_parent_dynamic`].
 ///
 /// Exact (R-HERITAGE-UNBORN): every write to the global object (`N = v`,
 /// `globalThis.N = v`, a define, a delete) takes the realm global from its
@@ -174,12 +175,18 @@ pub extern "C" fn js_class_heritage_unborn_global(
     // What `register_class_parent_dynamic` records for a parent value that
     // `identify_global_builtin_constructor` names, without the value.
     let parent_cid = super::super::instanceof::global_builtin_constructor_class_id(name);
-    if parent_cid != 0 && parent_cid != class_id {
-        register_class(class_id, parent_cid);
+    // %N% and %N.prototype% resolve from this edge by name: a family without
+    // an id (`URLSearchParams`) has no edge to resolve from, and `Response`
+    // shares its id with `WeakSet`.
+    if parent_cid == 0
+        || parent_cid == class_id
+        || reserved_global_builtin_parent_name(parent_cid) != Some(name)
+    {
+        return 0;
     }
+    register_class(class_id, parent_cid);
     match name {
         "Request" => super::super::register_fetch_parent_kind(class_id, 1),
-        "Response" => super::super::register_fetch_parent_kind(class_id, 2),
         _ => super::super::data_view_registry::register_builtin_view_parent(class_id, name),
     }
     1

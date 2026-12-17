@@ -13,7 +13,7 @@
 //!   sign of a zero and at every use nothing classifies, and it crosses every
 //!   edge that delivers a value unchanged (copies, filters, guards, argument
 //!   bindings, a run's result) and every integer rule whose result may itself
-//!   be `-0`.
+//!   be `-0`: an interval with the bit, or ⊤.
 //! - **Seeds**: a use the generator did not classify (`Node::zs_use`, see
 //!   `gen/zero_sign.rs`: a division, `**`, `+x`, a template literal, `throw`,
 //!   a native's operand); an argument of a call whose callee is a native, an
@@ -39,6 +39,49 @@
 //! `PERRY_FACTS_ZERO_SIGN=0`: the strict rules; nothing here runs.
 
 use crate::model::{prim, Cons, Model, NodeId, Protocol, RangeOp, TokKind, NO_NODE, TOP};
+
+/// Check mode (`Model::zs_record`), after the demand solve and before the
+/// settle: the absorb claims (`Model::zs_absorbs`). A node with the `-0` bit
+/// and no demand becomes tolerated; each of its pass-through integer rules
+/// that `classify` let absorb its zero sign claims that the rule's result is
+/// never `-0`, for every value of the operands, this node's `-0` included.
+/// That claim is the one the tolerance rests on beyond JS semantics (the
+/// other absorbing uses, compares, bitwise operators, `Math.abs`, observe
+/// nothing by definition), and the one `zerosign-top` breaks; the check
+/// build tests it where the operation runs (`zero_absorbs`, codegen
+/// `verify_facts::zero_sign::absorb`).
+fn record_absorbs(m: &mut Model) {
+    let mut absorbs = std::collections::HashSet::new();
+    let mut kinds = [0u32; 3];
+    for (src, node) in m.nodes.iter().enumerate() {
+        if !node.range.nz || node.zsign() {
+            continue;
+        }
+        for c in node.cons.iter() {
+            let Cons::Range { op, dst, right, .. } = *c else {
+                continue;
+            };
+            let kind = match op {
+                RangeOp::Clip(_) | RangeOp::Gate if right => continue,
+                RangeOp::Add | RangeOp::Sub | RangeOp::Mul => 0,
+                RangeOp::Step(_) => 1,
+                RangeOp::Neg
+                | RangeOp::Clip(_)
+                | RangeOp::Gate
+                | RangeOp::Integral
+                | RangeOp::ToNumber => 2,
+                _ => continue,
+            };
+            if matches!(classify(m, src as NodeId, c), Use::Absorb)
+                && absorbs.insert((src as NodeId, dst))
+            {
+                kinds[kind] += 1;
+            }
+        }
+    }
+    m.zs_absorbs = absorbs;
+    m.zs_absorb_kinds = kinds;
+}
 
 /// `Model::bind_done`'s tag of a completed argument binding (`bind_args`).
 const BOUND: u32 = u32::MAX - 1;
@@ -68,19 +111,25 @@ enum Use {
 fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
     match *c {
         Cons::Range { op, dst, right, .. } => match op {
-            // The result carries the operand's value; it differs for `-0`
-            // only where the result may be `-0` itself.
             // A loop test's bound: the clip passes the left operand's values.
-            RangeOp::Clip(_) if right => Use::Absorb,
+            RangeOp::Clip(_) | RangeOp::Gate if right => Use::Absorb,
+            // The result carries the operand's value; it differs for `-0`
+            // only where the result may be `-0` itself. Only an integer
+            // interval without the bit proves that it is not: the tolerant
+            // rules (`range::eval_with`) set the bit from the operands'.
+            // A ⊤ result is any Number, `-0` included (`x * 0.5`,
+            // `x + 0.5`, a widened sum): its own uses decide.
             RangeOp::Add
             | RangeOp::Sub
             | RangeOp::Mul
             | RangeOp::Neg
             | RangeOp::Step(_)
             | RangeOp::Clip(_)
+            | RangeOp::Gate
             | RangeOp::Integral
             | RangeOp::ToNumber => {
-                if m.nodes[dst as usize].range.nz {
+                let r = m.nodes[dst as usize].range;
+                if r.nz || (r.is_top() && !m.zero_sign_top_sabotage) {
                     Use::To(dst)
                 } else {
                     Use::Absorb
@@ -100,6 +149,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
             | RangeOp::BitNot
             | RangeOp::Clz32
             | RangeOp::Imul
+            | RangeOp::ULen
             | RangeOp::SClip(_) => Use::Absorb,
         },
         // A ToNumeric operand: its integer rule decides (above); without
@@ -119,7 +169,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // numeric part is a copy into the sum's Number half.
         Cons::Plus { num, .. } => Use::To(num),
         Cons::Guard { from, dst, .. } => Use::Between(from, dst),
-        Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. } => Use::Absorb,
+        Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. } => Use::Absorb,
         Cons::DeclaredArm { dst, .. }
         | Cons::Defined { dst }
         | Cons::NotNullish { dst }
@@ -277,7 +327,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // code with the Number as `this` (`(-0).toLocaleString()` is "-0");
         // escapes, runtime stores, other units' contracts and a ⊤ result's
         // trigger hand the value to code the solve does not see.
-        Cons::Load { .. }
+        Cons::Load { .. } | Cons::ExportsLoad { .. }
         | Cons::ProtoKey { .. }
         | Cons::OwnValues { .. }
         | Cons::MapEntryAt { .. }
@@ -589,6 +639,9 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
     }
     if let Some(w) = trace {
         why_probe(m, &w, &seed, &from, &copies);
+    }
+    if m.zs_record {
+        record_absorbs(m);
     }
     // Settle: no interval leaves the solve with the bit.
     let mut tolerated = 0;

@@ -37,29 +37,111 @@ function sleep(ms, early) {
     });
 }
 
-// Never re-enter a guest while its startup or a previous turn is suspended.
+// Never start a turn while startup or a previous turn is suspended.
 // Even a zero deadline yields to the browser between immediate callbacks.
-async function drainHostTurns(guest, answers) {
-    if (!guest.js_event_loop_host_driven?.()) return;
+async function drainHostTurns(guest, answers, state, idle) {
+    if (!guest.js_event_loop_host_driven) return;
     const turn = WebAssembly.promising(guest.perry_web_loop_turn);
-    do {
+    while (!state.ended && guest.js_event_loop_host_driven()) {
+        // Before the turn: a call from the page while it ends asks for another.
+        const arrival = answers.arrival();
         const delay = await turn();
-        if (!guest.js_event_loop_host_driven()) return;
-        if (answers.queued()) continue;
-        if (delay < 0 && !answers.pending()) return;
-        await sleep(delay < 0 ? 2147483647 : Math.min(Math.ceil(delay), 2147483647), answers.pending() && answers.arrival());
-    } while (guest.js_event_loop_host_driven());
+        if (!guest.js_event_loop_host_driven()) return arrival.cancel();
+        if (answers.queued()) arrival.cancel();
+        else if (delay >= 0 || answers.pending()) {
+            await sleep(delay < 0 ? 2147483647 : Math.min(Math.ceil(delay), 2147483647), arrival);
+        } else {
+            // Only a call from the page can bring more work, and no timer may keep
+            // Node alive for it.
+            idle();
+            await arrival.promise;
+        }
+    }
 }
 
 // `declare function` imports. Each word is a NaN-boxed value; strings, arrays and
-// objects cross as copies, and a host object stays here behind a handle.
-function createFfiImports(names, spreadNames, getGuest, answers) {
+// objects cross as copies, and a host object stays here behind a handle. A function
+// of the program crosses as a JavaScript function that calls it (`web_ffi.rs`).
+function createFfiImports(names, spreadNames, getGuest, answers, state) {
     const view = new DataView(new ArrayBuffer(8));
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true }), encoder = new TextEncoder();
-    const handles = [null], ids = new Map();
+    // The page objects the program holds, by id, and the id of each.
+    const held = new Map(), ids = new Map();
     const constants = [undefined, undefined, null, false, true];
     // In the order of the runtime's `ERROR_KIND_*`.
     const errors = [Error, TypeError, RangeError, ReferenceError, SyntaxError];
+    // By id, the page's function for a closure of the program and how many of them
+    // are uncollected: a closure handed out again after its function was collected,
+    // but before the registry said so, gets a second one.
+    const functions = new Map(), counts = new Map(), functionIds = new WeakMap();
+    const collected = new FinalizationRegistry(id => {
+        const count = counts.get(id) - 1;
+        if (count) return counts.set(id, count);
+        counts.delete(id);
+        functions.delete(id);
+        if (!state.ended) getGuest().perry_web_ffi_release(id);
+    });
+    const MARK = "\uFDD0";
+
+    function guestFunction(id, length) {
+        const known = functions.get(id)?.deref();
+        if (known) return known;
+        const fn = function (...args) {
+            return callGuest(id, this, args);
+        };
+        Object.defineProperty(fn, "length", { value: length });
+        functions.set(id, new WeakRef(fn));
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        functionIds.set(fn, id);
+        collected.register(fn, id);
+        return fn;
+    }
+
+    // The guest may be running below an import, parked between turns, or suspended in
+    // a host call. The call nests on its stack each time, because it returns before
+    // that stack goes on, and for the same reason it cannot suspend itself.
+    function callGuest(id, self, args) {
+        if (state.ended) throw new Error("web-runtime: the program has ended");
+        const guest = getGuest();
+        // Each word is rooted in the frame before the next string is made.
+        guest.perry_web_ffi_arguments();
+        let word = 0n, ready = false;
+        try {
+            for (const value of [self, ...args]) guest.perry_web_ffi_argument(encode(value));
+            ready = true;
+            word = guest.perry_web_ffi_call(id);
+        } catch (error) {
+            // Id 0 calls nothing; it only closes the frame.
+            if (!ready) guest.perry_web_ffi_call(0);
+            // The program's own exceptions come as a status: this is its exit or a trap.
+            else state.fail(WebAssembly.SuspendError && error instanceof WebAssembly.SuspendError
+                ? new Error("web-runtime: a function called by the page cannot wait, as clipboardRead and loadImage do") : error);
+            throw error;
+        }
+        answers.notify();
+        switch (guest.perry_web_ffi_status()) {
+            case 0: return decode(word);
+            case 1: throw decode(word);
+            case 2: throw rebuild(JSON.parse(at(word)));
+            case 4: return parse(at(word));
+            case 5: throw parse(at(word));
+            default: throw new TypeError("web-runtime: the program released this function");
+        }
+    }
+
+    function rebuild({ name, message }) {
+        const type = [...errors, EvalError, URIError].find(type => type.name === name) ?? Error;
+        const error = new type(message);
+        if (error.name !== name) error.name = name;
+        return error;
+    }
+
+    function revive(key, value) {
+        if (typeof value !== "string" || !value.startsWith(MARK)) return value;
+        if (value.startsWith(MARK, 1)) return value.slice(1);
+        const [id, length] = value.slice(1).split(",");
+        return guestFunction(Number(id), Number(length));
+    }
 
     // The runtime's `ERROR_KIND_*` of an error and its message; -1 and the value otherwise.
     function thrown(error) {
@@ -75,14 +157,15 @@ function createFfiImports(names, spreadNames, getGuest, answers) {
         getGuest().perry_web_ffi_throw(...thrown(error));
     }
 
-    function text(word) {
-        let packed;
-        try {
-            packed = getGuest().perry_web_ffi_text(word);
-        } catch (error) {
-            getGuest().perry_web_ffi_text_failed();
-            throw error;
-        }
+    const text = word => at(getGuest().perry_web_ffi_text(word));
+
+    function parse(json) {
+        if (!json) return undefined;
+        return json.includes(MARK) ? JSON.parse(json, revive) : JSON.parse(json);
+    }
+
+    // The text at a guest `address << 32 | length`.
+    function at(packed) {
         const bytes = new Uint8Array(getGuest().memory.buffer, Number(BigInt.asUintN(32, packed >> 32n)), Number(BigInt.asUintN(32, packed)));
         return decoder.decode(bytes);
     }
@@ -94,8 +177,10 @@ function createFfiImports(names, spreadNames, getGuest, answers) {
             case 0x7FFC: return constants[low];
             case 0x7FFE: return low | 0;
             case 0x7FF9: case 0x7FFF: return text(word);
-            case 0x7FFD: { const json = text(word); return json ? JSON.parse(json) : undefined; }
-            case 0x7FFB: return handles[low];
+            case 0x7FFD: {
+                const id = getGuest().perry_web_ffi_page_id(word) >>> 0;
+                return id ? held.get(id) : parse(text(word));
+            }
             case 0x7FFA: throw new TypeError("web-runtime: a declare function cannot take a bigint");
             default: view.setBigUint64(0, word); return view.getFloat64(0);
         }
@@ -123,16 +208,29 @@ function createFfiImports(names, spreadNames, getGuest, answers) {
             case "bigint": throw new TypeError("web-runtime: a declare function cannot return a bigint");
         }
         if (value === null) return 0x7FFC000000000002n;
-        if (!ids.has(value)) ids.set(value, handles.push(value) - 1);
-        return 0x7FFB000000000000n | BigInt(ids.get(value));
+        // The program's own function comes back as itself.
+        if (functionIds.has(value)) return getGuest().perry_web_ffi_closure(functionIds.get(value));
+        const guest = getGuest();
+        if (ids.has(value)) {
+            const word = guest.perry_web_ffi_page_object(ids.get(value));
+            if (BigInt.asUintN(64, word) !== 0x7FFC000000000001n) return word;
+        }
+        const word = guest.perry_web_ffi_page_new(), id = guest.perry_web_ffi_page_id(word) >>> 0;
+        held.set(id, value);
+        ids.set(value, id);
+        return word;
     }
 
     const raising = call => (...args) => {
+        let result;
         try {
-            return call(...args);
+            result = call(...args);
         } catch (error) {
-            raise(error);
+            if (!state.ended) raise(error);
         }
+        // The program exited in a function the page called, whatever the page caught.
+        if (state.ended) throw state.error;
+        return result;
     };
 
     // As a native link needs the symbol, a call needs the function: there is no stub.
@@ -142,21 +240,22 @@ function createFfiImports(names, spreadNames, getGuest, answers) {
         return encode(call(...words.map(decode)));
     });
 
-    // What the runtime asks about a handle (`web_ffi.rs`).
+    // What the runtime asks about a page object (`web_ffi.rs`).
     const ffi_page = {
-        perry_page_string: raising(word => encode(String(decode(word)))),
+        perry_page_string: raising(page => encode(String(held.get(page >>> 0)))),
         // The length of the JSON lent to the guest, or -1 when the value has none.
-        perry_page_json: raising((word, indent, length) => {
-            const space = decoder.decode(new Uint8Array(getGuest().memory.buffer, indent >>> 0, length));
-            const json = JSON.stringify(decode(word), null, space);
+        perry_page_json: raising(page => {
+            const json = JSON.stringify(held.get(page >>> 0));
             return json === undefined ? -1 : lend(json);
         }),
-        perry_page_await: raising((word, id) => {
-            const value = decode(word);
-            if (typeof value.then !== "function") return 0;
-            answers.adopt(Promise.resolve(value), id);
-            return 1;
-        }),
+        perry_page_thenable: raising(page => Number(typeof held.get(page >>> 0).then === "function")),
+        perry_page_await: raising((page, id) => answers.adopt(Promise.resolve(held.get(page >>> 0)), id)),
+        perry_page_release(page) {
+            const value = held.get(page >>> 0);
+            held.delete(page >>> 0);
+            // The page passed it again after the collection, so it has a newer id.
+            if (ids.get(value) === page >>> 0) ids.delete(value);
+        },
         // Writes `{ id: u32, kind: i32, value: u64 }`, kind -2 for a fulfilled promise.
         perry_page_settled(out) {
             const next = answers.settled();
@@ -200,6 +299,16 @@ async function run() {
     // What answers the program's requests: the page, or Node where it can.
     const answers = page ?? createNodeHost();
     const environment = answers.environment().map(entry => new TextEncoder().encode(entry + "\0"));
+    // `fail` ends a program that exited or trapped in a function the page called, where
+    // none of its own stacks may be left to report it.
+    const state = { ended: false, error: null, fail: null };
+    const failed = new Promise((_, reject) => {
+        state.fail = error => {
+            Object.assign(state, { ended: true, error });
+            reject(error);
+            answers.notify();
+        };
+    });
     const lines = [null, "", ""];
     // devtools takes whole messages: hold an unfinished line back.
     function log(fd, text, end) {
@@ -209,6 +318,9 @@ async function run() {
         const done = lines[fd].slice(0, at);
         lines[fd] = lines[fd].slice(at + 1);
         console[fd === 1 ? "log" : "error"](end ? done.replace(/\n$/, "") : done);
+    }
+    function flush() {
+        if (browser) for (const fd of [1, 2]) log(fd, decoders[fd].decode(), true);
     }
     function strings(list, ptrs, buf) {
         for (const item of list) {
@@ -252,11 +364,13 @@ async function run() {
         }
         while (wait > 0) {
             const delay = Math.min(wait, 2147483647);
-            // A response cuts the event loop's park short; the guest parks with a
-            // nonzero clock precision. A sleep (zero precision) lasts its full time.
-            if (await sleep(delay, slack !== 0n && answers.pending() && answers.arrival())) break;
+            // A response or a call from the page cuts the event loop's park short; the guest
+            // parks with a nonzero clock precision. A sleep (zero precision) lasts its full time.
+            if (await sleep(delay, slack !== 0n && answers.arrival())) break;
             wait -= delay;
         }
+        // A program that exited meanwhile never resumes.
+        if (state.ended) await new Promise(() => {});
         const result = memory();
         bytes(events, 32).fill(0);
         result.setBigUint64(events, token, true);
@@ -331,7 +445,7 @@ async function run() {
         return 0;
     };
     const dom = browser && typeof createPerryDomSession === "function"
-        ? createPerryDomSession(() => instance.exports, page) : null;
+        ? createPerryDomSession(() => instance.exports, page, state) : null;
     const declared = [], spread = [];
     for (const imp of WebAssembly.Module.imports(module)) {
         if (imp.module === "env" && dom && Object.hasOwn(dom.env, imp.name)) continue;
@@ -346,9 +460,8 @@ async function run() {
         if (!Object.hasOwn(wasi, imp.name)) wasi[imp.name] = () => NOSYS;
     }
     try {
-        const ffi = createFfiImports(declared, spread, () => instance.exports, answers);
+        const ffi = createFfiImports(declared, spread, () => instance.exports, answers, state);
         instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env, ...ffi });
-        instance.exports.perry_web_ffi_install?.();
         // Preview 1 has no working directory and libc starts at "/".
         // crt1 calls the constructors itself, so wasm-ld wraps no export in
         // them: chdir and malloc run bare, and libc finds preopens on demand.
@@ -361,29 +474,34 @@ async function run() {
                 throw setupError("web-runtime: cannot enter the working directory " + cwd);
             }
         }
-        await WebAssembly.promising(instance.exports._start)();
-        if (dom) await dom.start();
-        else await drainHostTurns(instance.exports, answers);
+        const main = async () => {
+            await WebAssembly.promising(instance.exports._start)();
+            if (dom) await dom.start();
+            else await drainHostTurns(instance.exports, answers, state, () => {
+                flush();
+                exited(instance.exports.js_process_pending_exit_code?.() ?? 0);
+            });
+        };
+        await Promise.race([main(), failed]);
         return 0;
     } catch (error) {
+        state.ended = true;
         if (error instanceof Exit) return error.code;
         throw error;
     } finally {
         dom?.stop();
         answers.dispose();
-        if (browser) for (const fd of [1, 2]) log(fd, decoders[fd].decode(), true);
+        flush();
     }
 }
 
-run().then(code => {
+function exited(code) {
     if (browser) document.documentElement.dataset.exitCode = String(code);
     else process.exitCode = code;
-}).catch(error => {
-    if (browser) {
-        output.append(String(error));
-        document.documentElement.dataset.exitCode = "1";
-    } else {
-        process.exitCode = 1;
-    }
+}
+
+run().then(exited).catch(error => {
+    if (browser) output.append(String(error));
+    exited(1);
     console.error(error.setup ? error.message : error);
 });

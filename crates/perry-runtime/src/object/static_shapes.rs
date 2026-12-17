@@ -620,6 +620,8 @@ pub extern "C" fn js_shape_run_static_seed() {
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
     let walk_skipped;
+    // R-KEYED-BUILTINS: the band this agent adopted, if any.
+    let adopted_band;
     {
         // SEEDLINK S3 order (GC review): trace and evacuation decode an
         // object's slots from its record, so no collection runs in this agent
@@ -641,6 +643,7 @@ pub extern "C" fn js_shape_run_static_seed() {
         // (birth copies them from the image), so they go in before any other
         // list.
         let adopted = install_image_seeds(program, band);
+        adopted_band = band.filter(|_| adopted);
         #[cfg(debug_assertions)]
         STATIC_RECORDS_BORN.with(|born| born.set(true));
         // R-STATIC-BAND S3 (R-DESC-ROW): the adopted band's descriptor rows
@@ -657,7 +660,9 @@ pub extern "C" fn js_shape_run_static_seed() {
     }
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
-    crate::state::state().shapes.key_function_families();
+    crate::state::state()
+        .shapes
+        .key_function_families(adopted_band);
     run_startup_walk(program, walk_skipped);
     crate::object::layout_probe::report_row_colours_verified();
 }
@@ -756,6 +761,9 @@ fn install_image_seeds(
             let verify = image.verify != 0;
             if verify {
                 super::canonical_keys::set_seed_image_verifies();
+                // R-STATIC-BAND S4.6: the built-in records table creation
+                // adopted, before the family records take their keys.
+                crate::state::state().shapes.verify_builtin_records();
             }
             // SAFETY: the program's seed image: its entries and nodes.
             let (entries, nodes) = unsafe { (image.seeds(), image.nodes()) };
@@ -805,7 +813,14 @@ fn install_image_seeds(
                     band_adopted = adopted;
                     let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
                     let records = if born {
-                        shapes::birth_seed_records(seeds, entries, &mut born_rows, adopted)
+                        shapes::birth_seed_records(
+                            seeds,
+                            entries,
+                            &mut born_rows,
+                            adopted,
+                            band.filter(|_| adopted)
+                                .and_then(|band| shapes::BandRows::of(band, seeds.len())),
+                        )
                     } else {
                         0
                     };
@@ -814,6 +829,11 @@ fn install_image_seeds(
             };
             for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
                 if born_rows[i / 64] >> (i % 64) & 1 != 0 {
+                    if seed.key_count == 0 {
+                        // R-CLASS-ROW: the copied keyless record's indexes.
+                        // SAFETY: as `birth_unbanded_row`; the record is in.
+                        unsafe { shapes::index_keyless_class_row(seed, entry) };
+                    }
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
                         (*seed.request).layout_word
@@ -828,7 +848,7 @@ fn install_image_seeds(
                 // whole seed install runs with collection suppressed.
                 if born
                     && entry.flags & unbanded == unbanded
-                    && unsafe { shapes::birth_unbanded_row(seed, entry) }
+                    && unsafe { shapes::birth_unbanded_row(seed, entry, band_adopted) }
                 {
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
@@ -847,7 +867,17 @@ fn install_image_seeds(
                     "perry-static-band: records verified (edges {edges}/{edge_slots} probe {edge_dist}, facts {facts}/{facts_slots} probe {facts_dist} image={facts_image})"
                 );
             }
+            #[cfg(debug_assertions)]
+            shapes::verify_extras_owners();
             if verify {
+                let (extended, image) = shapes::verify_extras_owners();
+                crate::raw_stderr::Line::new()
+                    .str("perry-seed-image: extension owners verified (")
+                    .dec(u64::from(extended))
+                    .str(" records, ")
+                    .dec(u64::from(image))
+                    .str(" in the image)")
+                    .emit();
                 eprintln!(
                     "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
@@ -943,7 +973,24 @@ static PROGRAM_STATIC_BAND: crate::codegen_abi::PerryStaticBandV1 =
 static PROGRAM_PROTO_PAGES: crate::codegen_abi::PerryProtoPagesV1 =
     crate::codegen_abi::PerryProtoPagesV1::EMPTY;
 
-/// The band has been claimed (by the primary agent, once).
+/// Debug only: is `rows` the link-time program band's exact-facts array?
+/// (A test-built band array never is: the weak symbol is EMPTY there.)
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+pub(super) fn is_program_band_facts(rows: *const u8) -> bool {
+    let band = std::hint::black_box(std::ptr::addr_of!(PROGRAM_STATIC_BAND));
+    // SAFETY: the linker's definition of the symbol: an immutable header.
+    let facts = unsafe { (*band).facts };
+    !rows.is_null() && rows == facts.cast_const().cast::<u8>()
+}
+
+/// The band has been claimed (by the primary agent, once). Never reset, not
+/// by `perry_image_restart_v1` either: the band's tables and the ConstFn
+/// headers of its rows (`ShapeRecord::with_image_extras`) are the claiming
+/// agent's writable state and keep what it learned. The seeds of the next
+/// run find the first run's records present ([`install_seed`] returns on
+/// `published_static_request`); one that is gone is published with a heap
+/// extension. So no header ever gets a second record, and the order of
+/// retirement and re-seeding does not matter.
 static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// R-STATIC-BAND S1: the program's static band for THIS agent to adopt, or
@@ -1010,8 +1057,13 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
         let pages = std::hint::black_box(std::ptr::addr_of!(PROGRAM_PROTO_PAGES));
         // SAFETY: the linker's definition of the symbol: an immutable header
         // naming zero-filled writable pages, adopted by this agent only.
-        unsafe {
-            shapes::adopt_program_proto_pages(&*pages);
+        let pages = unsafe { &*pages };
+        // R-CLASS-ROW: the image rows of class contents hold the address of
+        // their class's word in these pages, so an agent that does not keep
+        // its words there cannot copy them: it births from the seed image.
+        // SAFETY: as above; no class word of these pages is written yet.
+        if pages.page_count != 0 && !unsafe { shapes::adopt_program_proto_pages(pages) } {
+            return None;
         }
         Some(band)
     }
@@ -1096,10 +1148,27 @@ fn install_seed(
     image: Option<crate::codegen_abi::PerrySeedImageEntryV2>,
 ) {
     let count = seed.key_count;
+    let proto = shapes::seed_proto_id(seed);
+    if count == 0 && seed.class_id != 0 {
+        // R-CLASS-ROW: a class content without keys: no list to link.
+        publish_layout_facts(
+            "class",
+            std::ptr::null::<ArrayHeader>().into(),
+            0,
+            seed.live,
+            proto,
+            seed.rep,
+            &[],
+            seed.request,
+        );
+        return;
+    }
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {
         return;
     }
-    let path = if seed.constfn_count == 0 {
+    let path = if seed.class_id != 0 {
+        "class"
+    } else if seed.constfn_count == 0 {
         "seed"
     } else {
         "seed-constfn"
@@ -1185,7 +1254,8 @@ fn install_seed(
     }
     // R-CLASS-KEY-CELL: a list-only row (a class content's key list; no
     // request) publishes no record: the class's own mint does, on the
-    // prototype its class implies.
+    // prototype its class implies. R-CLASS-ROW: a class content with a
+    // request is published here, on its class's identity.
     if seed.request.is_null() {
         return;
     }
@@ -1195,7 +1265,7 @@ fn install_seed(
             keys.into(),
             count,
             seed.live,
-            shapes::PROTO_ID_DEFAULT,
+            proto,
             seed.rep,
             &[],
             seed.request,

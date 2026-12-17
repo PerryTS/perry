@@ -5,6 +5,7 @@
 //! (`turnloop_route`).
 
 use super::response_payload::{self as heap, Key as ResponseKey};
+use perry_ext_net::native_transport as net;
 use std::collections::HashMap;
 
 use perry_ffi::{
@@ -789,6 +790,9 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     arg2: i64,
     arg3: i64,
 ) -> i64 {
+    if let Some(response) = super::response_lean::write_head(handle, status, arg2, arg3) {
+        return response;
+    }
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     let arg2 = response_scope.root_nanbox(f64::from_bits(arg2 as u64));
@@ -877,9 +881,10 @@ fn heap_implicit_head(handle: i64) {
 }
 
 /// `this._header = head` for a heap response whose implicit head is encoded
-/// now: the one place an implicit head becomes the object's `_header`.
+/// now: the one place an implicit head becomes the object's `_header`. A head
+/// `writeHead` committed is already there ([`finish_heap_head`]).
 fn store_encoded_head(handle: i64) {
-    if !heap::is_response(handle) {
+    if !heap::is_response(handle) || response_state(handle).is_some_and(|sr| sr.header_committed) {
         return;
     }
     let scope = perry_ffi::TransientRootScope::enter();
@@ -1214,7 +1219,11 @@ pub(crate) fn finalize_buffered_end(
     });
     let socket = response_socket(response_root.get());
     let socket_destroyed = JsValue::from_bits(socket.to_bits()).is_pointer()
-        && heap::truthy(unsafe { perry_ffi::runtime_get(socket, b"destroyed") });
+        && heap::truthy(if net::socket_link(socket).is_ok() {
+            net::record_get(net::state(socket), "destroyed")
+        } else {
+            unsafe { perry_ffi::runtime_get(socket, b"destroyed") }
+        });
     let sr = response_state_mut(response_root.get())?;
     if sr.writable_ended {
         return None;
@@ -1415,6 +1424,10 @@ pub(crate) fn take_drain_listeners_if_ready(handle: i64) -> Vec<i64> {
 /// response then emits it through its own `emit`; a legacy one fires its
 /// listener table.
 pub(crate) fn drain_ready(handle: i64) -> bool {
+    if super::response_lean::is_lean(handle) {
+        // It has streamed nothing.
+        return false;
+    }
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     let socket = response_socket(response_root.get());
@@ -1871,7 +1884,7 @@ pub(crate) fn _force_link_helpers(v: f64) -> bool {
 mod turnloop_shape;
 pub(crate) use turnloop_shape::{
     alloc_http1_server_response_for_turnloop, alloc_server_response_for_turnloop,
-    exchange_response, req_handle_of, stream_receiver_gone,
+    exchange_response, req_handle_of, response_route, stream_receiver_gone, ResponseRoute,
 };
 
 #[cfg(test)]

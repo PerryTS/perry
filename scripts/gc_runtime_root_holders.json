@@ -1189,18 +1189,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/menu.rs",
-      "name": "CONTEXT_MENUS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Context-menu bindings map native widget handles to numeric menu handles only; callbacks are rooted separately."
-    },
-    {
-      "file": "crates/perry-ui-android/src/menu.rs",
-      "name": "MENUS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Android menu entries retain Rust titles and numeric keys into the scanned global CALLBACKS registry; they do not retain callback bits."
-    },
-    {
       "file": "crates/perry-ui-android/src/pointer.rs",
       "name": "KEYS",
       "verdict": "not_a_gc_pointer",
@@ -1211,54 +1199,6 @@
       "name": "SHEETS",
       "verdict": "not_a_gc_pointer",
       "why": "A field-by-field audit of sheet.rs:SHEETS (RefCell<HashMap<i64, SheetState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-android/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-android/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-android/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-android/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-android/src/system.rs",
-      "name": "NOTIFICATION_REMOTE_TOKEN_KEY",
-      "verdict": "not_a_gc_pointer",
-      "why": "NOTIFICATION_REMOTE_TOKEN_KEY is a monotonic numeric id/counter used to address native or callback-registry state; it is never a NaN-boxed JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/system.rs",
-      "name": "NOTIFICATION_TAP_KEY",
-      "verdict": "not_a_gc_pointer",
-      "why": "NOTIFICATION_TAP_KEY is a monotonic numeric id/counter used to address native or callback-registry state; it is never a NaN-boxed JavaScript value."
     },
     {
       "file": "crates/perry-ui-android/src/toolbar.rs",
@@ -1273,64 +1213,16 @@
       "why": "A field-by-field audit of widgets/bloomview.rs:BLOOM_WINDOWS (Mutex<Vec<(i64, i64)>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/bottom_nav.rs",
-      "name": "STATES",
-      "verdict": "not_a_gc_pointer",
-      "why": "A field-by-field audit of widgets/bottom_nav.rs:STATES (RefCell<HashMap<i64, BottomNavState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/widgets/canvas.rs",
-      "name": "CANVAS_IMAGE_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-android/src/widgets/canvas.rs",
-      "name": "CANVAS_STATES",
-      "verdict": "not_a_gc_pointer",
-      "why": "A field-by-field audit of widgets/canvas.rs:CANVAS_STATES (LazyLock<Mutex<HashMap<i64, CanvasState>>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/widgets/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-android/src/widgets/image_gallery.rs",
       "name": "STATES",
       "verdict": "not_a_gc_pointer",
       "why": "A field-by-field audit of widgets/image_gallery.rs:STATES (RefCell<HashMap<i64, GalleryState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/navstack.rs",
-      "name": "NAV_STATES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
-    },
-    {
       "file": "crates/perry-ui-android/src/widgets/scrollview.rs",
       "name": "REFRESH_LAYOUTS",
       "verdict": "not_a_gc_pointer",
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-android/src/widgets/tree_view.rs",
-      "name": "TREE_NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-android/src/widgets/tree_view.rs",
-      "name": "TREE_VIEWS",
-      "verdict": "not_a_gc_pointer",
-      "why": "A field-by-field audit of widgets/tree_view.rs:TREE_VIEWS (RefCell<HashMap<i64, TreeViewState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
     },
     {
       "file": "crates/perry-ui-geisterhand/src/chaos.rs",
@@ -1351,12 +1243,6 @@
       "why": "Fade entries contain playback/bus handles and numeric envelope progress; they never store JavaScript values or GC heap pointers."
     },
     {
-      "file": "crates/perry-ui-apple/src/media/recorder.rs",
-      "name": "WAVEFORM_WRITE_INDEX",
-      "verdict": "not_a_gc_pointer",
-      "why": "Next write position in the recorder waveform ring buffer, an integer below WAVEFORM_SIZE. It never stores a JavaScript value or an address."
-    },
-    {
       "file": "crates/perry-ui-gtk4/src/app.rs",
       "name": "APPS",
       "verdict": "not_a_gc_pointer",
@@ -1375,88 +1261,10 @@
       "why": "MPRIS channel endpoint transports the private native Command enum (playback operations and scalar handles); no JavaScript value crosses it."
     },
     {
-      "file": "crates/perry-ui-gtk4/src/menu.rs",
-      "name": "MENUBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/canvas.rs",
-      "name": "CANVAS_COMMANDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/canvas.rs",
-      "name": "CANVAS_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
-    },
-    {
       "file": "crates/perry-ui-gtk4/src/widgets/mod.rs",
       "name": "BORDER_STATE",
       "verdict": "not_a_gc_pointer",
       "why": "Native styling cache contains widget handles and geometry, opacity, shadow, border, or RGBA f64 scalars only; it accepts no arbitrary JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/rich_tooltip.rs",
-      "name": "BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
     },
     {
       "file": "crates/perry-ui-gtk4/src/widgets/textfield.rs",
@@ -1465,22 +1273,10 @@
       "why": "List of numeric native text-field widget handles used by blur_all; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-gtk4/src/widgets/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
-    },
-    {
       "file": "crates/perry-ui-ios/src/adaptive_layout.rs",
       "name": "LAST_SNAPSHOT",
       "verdict": "not_a_gc_pointer",
       "why": "Adaptive-layout snapshot copies native viewport dimensions, size class, orientation, and platform flags; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/app.rs",
-      "name": "PENDING_CONFIG",
-      "verdict": "not_a_gc_pointer",
-      "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-apple/src/system/background.rs",
@@ -1489,280 +1285,28 @@
       "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
     },
     {
-      "file": "crates/perry-ui-apple/src/input/menu.rs",
-      "name": "MENUBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
-    },
-    {
       "file": "crates/perry-ui-apple/src/system/network.rs",
       "name": "MONITOR_BLOCK",
       "verdict": "not_a_gc_pointer",
       "why": "Retained Network.framework monitor block captures only native monitor state; JavaScript listeners are held in and rewritten through LISTENERS."
     },
     {
-      "file": "crates/perry-ui-ios/src/notifications.rs",
+      "file": "crates/perry-ui-ios/src/notifications/background_push.rs",
       "name": "NEXT_COMPLETION_HANDLE",
       "verdict": "not_a_gc_pointer",
       "why": "NEXT_COMPLETION_HANDLE is a monotonic numeric id/counter used to address native or callback-registry state; it is never a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-ios/src/notifications.rs",
+      "file": "crates/perry-ui-ios/src/notifications/background_push.rs",
       "name": "PENDING_COMPLETIONS",
       "verdict": "not_a_gc_pointer",
       "why": "The table owns OS-provided notification completion blocks with integer arguments, not JavaScript closures."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/input/pointer.rs",
-      "name": "INSTALLED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Set of numeric widget handles whose native hook or behavior is installed; no JavaScript value is stored."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/input/pointer.rs",
-      "name": "RECOG_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/bottom_nav.rs",
-      "name": "DELEGATE_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_COMMANDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_IMAGES",
-      "verdict": "not_a_gc_pointer",
-      "why": "CanvasImage owns native image objects and decoded raster dimensions only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/image_gallery.rs",
-      "name": "DELEGATE_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/navstack.rs",
-      "name": "NAV_STACKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/picker.rs",
-      "name": "PICKER_SELECTED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Picker selection cache stores only numeric widget handles and selected row indices."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/rich_tooltip.rs",
-      "name": "BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
     },
     {
       "file": "crates/perry-ui-apple/src/uikit/scrollview.rs",
       "name": "SCROLL_MUTATION_GATE",
       "verdict": "not_a_gc_pointer",
       "why": "Scroll mutation gate is native reentrancy/bookkeeping state made of widget handles and boolean/counter fields."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/tabbar.rs",
-      "name": "DELEGATE_MAP",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/wheel_picker.rs",
-      "name": "SELECTED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Picker selection cache stores only numeric widget handles and selected row indices."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/app.rs",
-      "name": "APPS",
-      "verdict": "not_a_gc_pointer",
-      "why": "App entries retain native window/application objects and scalar window configuration. Callback roots are kept in dedicated scanned tables."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/background.rs",
-      "name": "REGISTERED_BLOCKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/pointer.rs",
-      "name": "MOVE_DEDUP",
-      "verdict": "not_a_gc_pointer",
-      "why": "Pointer-motion deduplication cache stores native x/y coordinates; its f64 values are geometry scalars."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/state.rs",
-      "name": "TEXTFIELD_TO_BINDING",
-      "verdict": "not_a_gc_pointer",
-      "why": "Reverse index of native text-field handles to Rust TextFieldBinding records; neither side contains a JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/bottom_nav.rs",
-      "name": "TARGET_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_COMMANDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_IMAGES",
-      "verdict": "not_a_gc_pointer",
-      "why": "CanvasImage owns native image objects and decoded raster dimensions only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/image_gallery.rs",
-      "name": "OBSERVER_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/lazyvstack.rs",
-      "name": "SCROLL_END_OBSERVER_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/mod.rs",
@@ -1777,40 +1321,10 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-macos/src/widgets/navstack.rs",
-      "name": "NAV_STACKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/rich_tooltip.rs",
-      "name": "BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/scrollview.rs",
-      "name": "SCROLL_END_OBSERVER_TO_HANDLE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/text.rs",
-      "name": "TEXT_SPACING",
+      "name": "TEXT_STYLES",
       "verdict": "not_a_gc_pointer",
-      "why": "TextSpacing maps native widget handle indices to optional finite f64 kern and line-height scalars. Both setters reject non-finite input before storage, and no field contains a JavaScript value or GC heap pointer."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
+      "why": "TextStyle maps native widget handle indices to optional finite f64 kern and line-height scalars and an integer decoration. The spacing setters reject non-finite input before storage, and no field contains a JavaScript value or GC heap pointer."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/zstack.rs",
@@ -1819,130 +1333,10 @@
       "why": "Set of numeric widget handles whose native hook or behavior is installed; no JavaScript value is stored."
     },
     {
-      "file": "crates/perry-ui-tvos/src/app.rs",
-      "name": "PENDING_CONFIG",
-      "verdict": "not_a_gc_pointer",
-      "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/app.rs",
-      "name": "PENDING_CONFIG",
-      "verdict": "not_a_gc_pointer",
-      "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/visionos/picker.rs",
       "name": "PICKER_SELECTED",
       "verdict": "not_a_gc_pointer",
       "why": "Picker selection cache stores only numeric widget handles and selected row indices."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-windows-winui/src/app.rs",
@@ -1963,54 +1357,6 @@
       "why": "The queued f64 is a numeric media-player handle paired with a WinRT transport-button enum, not a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-windows/src/menu.rs",
-      "name": "CONTEXT_MENU_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Context-menu bindings map native widget handles to numeric menu handles only; callbacks are rooted separately."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/bottom_nav.rs",
-      "name": "ITEM_LOOKUP",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-windows/src/widgets/button.rs",
       "name": "BTN_HWND_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
@@ -2021,36 +1367,6 @@
       "name": "BUTTON_CONTENT",
       "verdict": "not_a_gc_pointer",
       "why": "Button presentation cache stores Rust text/icon paths and a numeric position enum; callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/canvas.rs",
-      "name": "CANVAS_CMDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/canvas.rs",
-      "name": "CANVAS_IMAGE_CACHE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/canvas.rs",
-      "name": "CANVAS_IMAGE_SIZES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas size cache stores width/height drawing scalars keyed by numeric handles, not NaN-boxed JavaScript data."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/canvas.rs",
-      "name": "CANVAS_LAST_FRAME",
-      "verdict": "not_a_gc_pointer",
-      "why": "Draw-command buffers contain Rust strings/native image handles and numeric geometry, color, and stroke scalars, not JavaScript values."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/map_view.rs",
@@ -2113,12 +1429,6 @@
       "why": "Widget registry contains native HWND objects, layout/style scalars, and numeric child handles. JavaScript callbacks are kept in scanned tables."
     },
     {
-      "file": "crates/perry-ui-windows/src/widgets/navstack.rs",
-      "name": "NAV_STACKS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Navigation state contains Rust page titles and numeric widget handles/indices only; no JavaScript value is retained."
-    },
-    {
       "file": "crates/perry-ui-windows/src/widgets/pdf_view.rs",
       "name": "COMPLETED",
       "verdict": "not_a_gc_pointer",
@@ -2129,12 +1439,6 @@
       "name": "PDFS",
       "verdict": "not_a_gc_pointer",
       "why": "PDF state contains a Rust path, numeric page indices/counts, and a zoom scalar; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/rich_tooltip.rs",
-      "name": "TOOLTIPS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Rich-tooltip binding retains native UI objects, widget handles, and a numeric delay/token; it contains no JavaScript callback or heap value."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/scrollview.rs",
@@ -2155,34 +1459,16 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-windows/src/widgets/text_registry.rs",
+      "file": "crates/perry-ui/src/reactive/text_ids.rs",
       "name": "TEXT_IDS",
       "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
+      "why": "Maps Rust string ids to numeric widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/webview.rs",
       "name": "HWND_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/window.rs",
-      "name": "HWND_TO_WINDOW",
-      "verdict": "not_a_gc_pointer",
-      "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/window.rs",
-      "name": "WINDOW_ROOTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Window-root registry maps numeric window handles to numeric root-widget handles; neither value is a JavaScript heap pointer."
     },
     {
       "file": "crates/perry-runtime/src/map.rs",
@@ -2732,10 +2018,10 @@
       "why": "A #[cfg(test)] thread_local count of forced mimalloc purges (777244c494). A count in the test build only."
     },
     {
-      "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",
-      "name": "LAST_REGION_GROWTH_PURGE",
+      "file": "crates/perry-runtime/src/startup_knobs.rs",
+      "name": "WALK_ALLOWED",
       "verdict": "not_a_gc_pointer",
-      "why": "Option<Instant> of the last allocator purge on heap-region growth, used to rate-limit purge_allocator_on_region_growth. A timestamp, never an address."
+      "why": "Per-thread bool: set on the first js_gc_init thread so only it walks the environment once for the startup knobs (S4.7). A flag, never an address."
     },
     {
       "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",
@@ -2832,36 +2118,6 @@
       "why": "A per-thread `bool` request for the poll phase's per-callback microtask checkpoint; never a GC address."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/canvas.rs",
-      "name": "DIRTY",
-      "verdict": "not_a_gc_pointer",
-      "why": "Android canvas widget handles (i64 ids) waiting for a repaint; ids index the widget registry, never a GC address."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/canvas.rs",
-      "name": "CANVAS_STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "Canvas draw-command lists: coordinates, colours, line widths, Strings, font descriptors and an image key. The key is only looked up in the backend's canvas image table and never dereferenced; an image object without __perryImageHandle keeps its address as a key that matches no entry, so a moved object leaves a no-op draw."
-    },
-    {
       "file": "crates/perry-runtime/src/object/layout_probe/chain_glue.rs",
       "name": "WAIT",
       "verdict": "not_a_gc_pointer",
@@ -2878,12 +2134,6 @@
       "name": "BACK_KEY",
       "verdict": "not_a_gc_pointer",
       "why": "Integer key of the Back handler in the GC-rooted callback store (callback::register/replace/get); 0 means none. The closure itself lives in that rooted store, never in this atomic."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/image_picker.rs",
-      "name": "PICK_SEQ",
-      "verdict": "not_a_gc_pointer",
-      "why": "Monotonic sequence number that discards stale image-picker deliveries; a counter, never a GC address."
     },
     {
       "file": "crates/perry-runtime/src/turnloop_net/transport.rs",
@@ -3259,10 +2509,6 @@
     {
       "file": "crates/perry-runtime/src/box.rs",
       "name": "TDZ_SUPPRESS_DEPTH"
-    },
-    {
-      "file": "crates/perry-runtime/src/buffer/store/layout.rs",
-      "name": "ASYMMETRIC_KEY_REGISTRY"
     },
     {
       "file": "crates/perry-runtime/src/builtins/console.rs",

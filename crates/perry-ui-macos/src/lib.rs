@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
-pub use perry_ui_apple::crash_log::{self, catch_callback_panic};
-pub use perry_ui_apple::system::{geolocation, location, network};
+pub use perry_ui_apple::crash_log;
+pub use perry_ui_apple::system::{location, network};
 
 pub mod app;
 pub mod background;
@@ -11,22 +11,18 @@ mod display_link;
 pub mod drag_drop;
 pub mod ffi;
 pub mod file_dialog;
-mod gc;
 pub mod image_picker;
-pub mod keychain;
 pub mod memory_pressure;
 pub mod menu;
-pub mod notifications;
 pub mod pointer;
 pub mod srgb;
 pub mod state;
 pub mod tray;
+pub mod unsupported;
 pub mod widgets;
+pub mod window;
 
 pub mod screenshot;
-
-#[cfg(feature = "geisterhand")]
-pub mod geisterhand_style;
 
 // =============================================================================
 // FFI exports — these are the functions called from codegen-generated code.
@@ -39,9 +35,10 @@ pub mod geisterhand_style;
 mod lib_ffi {
     pub mod advanced_widgets;
     pub mod core_widgets;
-    pub mod dialogs_lifecycle;
     pub mod interactivity;
-    pub mod style_and_canvas;
+    pub mod notifications;
+    pub mod shared;
+    pub mod style;
     pub mod system;
     pub mod system_aux;
     pub mod window_misc;
@@ -55,9 +52,10 @@ mod lib_ffi {
 // purely about Rust path resolution inside the crate.
 pub use lib_ffi::advanced_widgets::*;
 pub use lib_ffi::core_widgets::*;
-pub use lib_ffi::dialogs_lifecycle::*;
 pub use lib_ffi::interactivity::*;
-pub use lib_ffi::style_and_canvas::*;
+pub use lib_ffi::notifications::*;
+pub use lib_ffi::shared::*;
+pub use lib_ffi::style::*;
 pub use lib_ffi::system::*;
 pub use lib_ffi::system_aux::*;
 pub use lib_ffi::window_misc::*;

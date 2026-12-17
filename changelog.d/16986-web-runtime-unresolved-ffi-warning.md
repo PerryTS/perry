@@ -1,0 +1,1 @@
+`--target web` warns at compile time about each `declare function` the page must provide, with the file and line of its declaration, so a misspelled or missing page binding shows at build time instead of as a `TypeError` when the page runs. Names the compiler, the runtime or a `perry.nativeLibrary` implements are not reported; `--quiet` silences the warning.

@@ -150,7 +150,7 @@ fn const_index(index: &Expr) -> Option<u64> {
 fn born_guard(ctx: &mut FnCtx<'_>, obj_box: &str, extra: Option<&str>) -> (String, usize) {
     let header_idx = ctx.new_block("argsrep.header");
     let hit_idx = ctx.new_block("argsrep.hit");
-    let miss_idx = ctx.new_block("argsrep.miss");
+    let miss_idx = ctx.new_cold_block("argsrep.miss");
     let header_l = ctx.block_label(header_idx);
     let hit_l = ctx.block_label(hit_idx);
     let miss_l = ctx.block_label(miss_idx);

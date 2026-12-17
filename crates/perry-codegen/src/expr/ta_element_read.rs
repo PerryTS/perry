@@ -79,8 +79,8 @@ pub(crate) fn byte_receiver_is_proven(ctx: &FnCtx<'_>, object: &Expr) -> bool {
 
 pub(crate) fn byte_read_is_numeric(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
     let (object, index) = match expr {
-        Expr::Uint8ArrayGet { array, index } => (array, index),
-        Expr::BufferIndexGet { buffer, index } => (buffer, index),
+        Expr::Uint8ArrayGet { array, index, .. } => (array, index),
+        Expr::BufferIndexGet { buffer, index, .. } => (buffer, index),
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
             if receiver_kind(ctx, object) == Some(1) =>
         {
@@ -105,10 +105,12 @@ pub(crate) fn byte_read_is_in_bounds(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
     let (Expr::Uint8ArrayGet {
         array: object,
         index,
+        ..
     }
     | Expr::BufferIndexGet {
         buffer: object,
         index,
+        ..
     }) = expr
     else {
         return false;
@@ -180,8 +182,10 @@ fn byte_read_number_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
 /// property "undefined", which the receiver may hold as an expando.
 fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     byte_read_number_key(ctx, index)
-        || (matches!(index, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. })
-            && byte_read_is_numeric(ctx, index)
+        || (matches!(
+            index,
+            Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. }
+        ) && byte_read_is_numeric(ctx, index)
             && byte_read_is_in_bounds(ctx, index))
 }
 
@@ -254,6 +258,7 @@ pub(crate) fn try_lower(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
+    element_offset: u32,
     number_context: bool,
 ) -> Result<Option<String>> {
     let want = if number_context {
@@ -261,7 +266,7 @@ pub(crate) fn try_lower(
     } else {
         Want::Value
     };
-    Ok(try_lower_want(ctx, object, index, want)?.map(|read| read.num))
+    Ok(try_lower_want(ctx, object, index, element_offset, want)?.map(|read| read.num))
 }
 
 /// How the consumer of an element read takes its value.
@@ -296,11 +301,32 @@ pub(crate) struct NumberRead {
 
 /// Can [`try_lower_want`] lower this read? Pure: the R-OOB-NAN consumers must
 /// know before they lower either operand.
-pub(crate) fn applies(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
+pub(crate) fn applies(ctx: &FnCtx<'_>, object: &Expr, index: &Expr, element_offset: u32) -> bool {
     if !matches!(object, Expr::LocalGet(_)) {
-        return super::typed_element::read_applies(ctx, object, index, 0);
+        return super::typed_element::read_applies(ctx, object, index, element_offset);
+    }
+    // R-TA-SITE-DECL: a proven site takes the facts' single path, not this
+    // declaration-selected tier.
+    if super::typed_element::site_kind(ctx, element_offset).is_some()
+        && super::typed_element::read_applies(ctx, object, index, element_offset)
+    {
+        return true;
     }
     receiver_kind(ctx, object).is_some() && !super::compare::is_proven_symbol_expr(ctx, index)
+}
+
+/// The element-fact site of an element read or store (`IndexGet` and the
+/// HIR's declared-byte spellings); 0 = no site.
+pub(crate) fn element_offset_of(e: &Expr) -> u32 {
+    match e {
+        Expr::IndexGet { element_offset, .. }
+        | Expr::IndexSet { element_offset, .. }
+        | Expr::Uint8ArrayGet { element_offset, .. }
+        | Expr::BufferIndexGet { element_offset, .. }
+        | Expr::Uint8ArraySet { element_offset, .. }
+        | Expr::BufferIndexSet { element_offset, .. } => *element_offset,
+        _ => 0,
+    }
 }
 
 /// A cold arm's complete `[[Get]]` result `raw` in [`NumberRead`] form: a
@@ -323,10 +349,21 @@ pub(crate) fn try_lower_want(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
+    element_offset: u32,
     want: Want,
 ) -> Result<Option<NumberRead>> {
     if !matches!(object, Expr::LocalGet(_)) {
-        return super::typed_element::try_lower_read_want(ctx, object, index, 0, want);
+        return super::typed_element::try_lower_read_want(ctx, object, index, element_offset, want);
+    }
+    // R-TA-SITE-DECL: the facts prove every receiver value of this site an
+    // owner of one kind: the single proven path (no hoisted twin, no owner
+    // test) replaces this declaration-selected tier.
+    if super::typed_element::site_kind(ctx, element_offset).is_some() {
+        if let Some(read) =
+            super::typed_element::try_lower_read_want(ctx, object, index, element_offset, want)?
+        {
+            return Ok(Some(read));
+        }
     }
     let Some(kind) = receiver_kind(ctx, object) else {
         return Ok(None);
@@ -389,7 +426,7 @@ fn emit_get(
     let load = ctx.new_block("ta.read.load");
     let oob = ctx.new_block("ta.read.oob");
     let other_kind = ctx.new_block("ta.read.other_kind");
-    let slow = ctx.new_block("ta.read.slow");
+    let slow = ctx.new_cold_block("ta.read.slow");
     let done = ctx.new_block("ta.read.done");
     let guard_l = ctx.block_label(guard);
     let index_l = ctx.block_label(index);

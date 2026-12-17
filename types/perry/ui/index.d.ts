@@ -440,13 +440,10 @@ export interface State<T> {
 export function state<T>(initial: T): State<T>;
 
 /**
- * Show a transient banner/toast on supported platforms.
+ * Show a message for about 2.5 seconds, over the window. It does not take the pointer.
  *
- * On `--target harmonyos`, calls `promptAction.showToast({message})` via
- * a queue drained after each Button onClick — the message pops at the
- * bottom of the screen for ~3 seconds. On other platforms this is
- * currently a no-op (Phase 2 v3 only wires HarmonyOS); follow-ups will
- * route to NSAlert/UIAlertController/system notifications.
+ * The messages show one after another. Before the first window opens they wait for it, or show
+ * over the screen on macOS and Windows. Android and HarmonyOS show the toast of the system, with its own duration.
  */
 export function showToast(message: string): void;
 
@@ -705,8 +702,8 @@ export function ImageSymbol(name: string): Widget;
  * queue and applied on the main thread once the response arrives.
  * Failed requests leave the widget empty (no crash).
  *
- * Real on macOS (NSImageView) + iOS (UIImageView). Other UI platforms
- * register an empty image placeholder so layout still works.
+ * Real on macOS (NSImageView) and on iOS, tvOS and visionOS (UIImageView).
+ * Other UI platforms register an empty image placeholder so layout still works.
  *
  * `alt`, when provided, is used as the accessibility label.
  *
@@ -901,6 +898,7 @@ export function textSetNumberOfLines(widget: Widget, lines: number): void;
  *
  * Modes: `0` = word-wrap (no ellipsis), `1` = head ("…foo"),
  * `2` = middle ("fo…ar"), `3` = tail ("foo…"). Tail is the most common.
+ * On macOS, head and middle show one line, whatever the cap is.
  */
 export function textSetTruncationMode(widget: Widget, mode: number): void;
 /**
@@ -992,23 +990,23 @@ export function widgetSetAccessibilityLabel(widget: Widget, text: string): void;
 /**
  * The role a screen reader reports for `widget`: `"button"`, `"link"`, `"image"`, `"text"`,
  * `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`. Any other
- * string is ignored, as is `"text"` on web. iOS has no trait for `"textfield"` or `"slider"`,
+ * string is ignored, as is `"text"` on web. UIKit has no trait for `"textfield"` or `"slider"`,
  * which do nothing there, and reports `"radio"` as a button; Android reports `"link"` as a
- * button. macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere.
+ * button. macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere.
  */
 export function widgetSetAccessibilityRole(widget: Widget, role: string): void;
-/** The value a screen reader reads for `widget`, such as "3 of 5". macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+/** The value a screen reader reads for `widget`, such as "3 of 5". macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function widgetSetAccessibilityValue(widget: Widget, text: string): void;
-/** The hint a screen reader reads after the name, such as "Opens the page". macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+/** The hint a screen reader reads after the name, such as "Opens the page". macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function widgetSetAccessibilityHint(widget: Widget, text: string): void;
 /**
  * `1` hides `widget` from screen readers while it stays on screen; `0` shows it again.
- * macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere.
+ * macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere.
  */
 export function widgetSetAccessibilityHidden(widget: Widget, hidden: number): void;
-/** The identifier UI automation finds `widget` by (web `data-testid`). macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+/** The identifier UI automation finds `widget` by (web `data-testid`). macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function widgetSetAccessibilityIdentifier(widget: Widget, id: string): void;
-/** Have the screen reader speak `text` without moving focus. Android drops one made before the app is on screen. macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+/** Have the screen reader speak `text` without moving focus. Android drops one made before the app is on screen. macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function accessibilityAnnounce(text: string): void;
 /**
  * A caption for a form field. Web: a `<label for>` bound to `field` (or to the first
@@ -1021,11 +1019,11 @@ export function accessibilityAnnounce(text: string): void;
 export function Label(text: string, field: Widget): Widget;
 /**
  * Attach a rich (widget-tree) tooltip to `widget`. The `content` widget
- * is presented in a borderless floating panel after `hoverDelayMs` of
- * mouse hover (default 500ms when ≤0). Currently wired on macOS via
- * `NSPanel` + `NSTrackingArea`; iOS/tvOS/visionOS/watchOS/Android/
- * Windows/GTK4 stub the FFI so calls compile but produce no overlay
- * yet — track in issue #479. For plain-text tooltips, prefer
+ * shows under `widget` after `hoverDelayMs` of mouse hover on macOS,
+ * Windows and GTK4 (default 500ms when ≤0). On iOS and visionOS it shows
+ * over a press of that duration, until the finger lifts; on Android over a
+ * long press, whose duration belongs to the system. A no-op on tvOS and
+ * watchOS. A second call replaces the first. For plain-text tooltips, prefer
  * `widgetSetTooltip` so the OS handles VoiceOver / a11y correctly.
  */
 export function widgetSetRichTooltip(widget: Widget, content: Widget, hoverDelayMs: number): void;
@@ -1047,9 +1045,8 @@ export function comboboxGetValue(widget: Widget): string;
 // ---------------------------------------------------------------------------
 // TreeView / outline view (issue #480) — hierarchical disclosure list. Build
 // the topology bottom-up via TreeNode + treeNodeAddChild, then mount it via
-// TreeView(rootNode, onSelect). macOS uses NSOutlineView; iOS/tvOS/visionOS/
-// watchOS/Android/Windows/GTK4 stub the FFI today (selection always returns
-// undefined). Out of scope this iteration: drag-and-drop, lazy children
+// TreeView(rootNode, onSelect). The root starts open; macOS does not show it.
+// tvOS and watchOS stub the FFI (selection always returns undefined). Out of scope this iteration: drag-and-drop, lazy children
 // loader, multi-select, inline rename, icons.
 // ---------------------------------------------------------------------------
 
@@ -1103,16 +1100,9 @@ export function datePickerSetDate(widget: Widget, year: number, month: number, d
 export function datePickerGetSelectedDate(widget: Widget): string;
 
 // ---------------------------------------------------------------------------
-// Chart widget (issue #474, v1) — line / bar / pie via CoreGraphics on macOS.
-// `kind` is 0=line, 1=bar, 2=pie. iOS / tvOS / visionOS / watchOS / Android /
-// Windows / GTK4 stub the FFI today (returns 0 on create, no-op on data
-// updates). Apple Charts framework / SwiftUI Charts integration on iOS 16+ is
-// a follow-up.
-//
-// Out of scope v1 (per #474 scope): multi-series line, grouped/stacked bars,
-// donut, area, axis labels, legend, hover/tap tooltips, animated transitions,
-// color theming. The base widget plumbing lands first; richer modes follow
-// once the surface is used in TS apps.
+// Chart widget (issue #474): line, bar or pie.
+// `kind` is 0=line, 1=bar, 2=pie. It draws one series and an optional title. Only Android draws
+// the labels of the points. watchOS has no charts.
 // ---------------------------------------------------------------------------
 
 export function Chart(kind: number, width: number, height: number): Widget;
@@ -1123,8 +1113,8 @@ export function chartReload(widget: Widget): void;
 
 // ---------------------------------------------------------------------------
 // Command palette (issue #477, v1) — ⌘K-style fuzzy command launcher.
-// macOS: floating NSPanel with NSSearchField + NSTableView. iOS / tvOS /
-// visionOS / watchOS / Android / Windows / GTK4 stub the FFI today.
+// macOS: floating NSPanel with NSSearchField + NSTableView. Windows and GTK4:
+// a window with a search field and a list. The other systems stub the FFI.
 //
 // Out of scope v1: fuzzy ranking (substring match for now), recent /
 // frequently-used boost, async command sources, command groups / section
@@ -1187,14 +1177,10 @@ export function pdfViewGetCurrentPage(widget: Widget): number;
 export function pdfViewSetScale(widget: Widget, scale: number): void;
 
 // ---------------------------------------------------------------------------
-// Rich text editor (issue #478, v1) — NSTextView with NSAttributedString
-// storage. Plain-text + HTML round-trip cover persistence; bold/italic/
-// underline cover inline formatting via NSResponder actions. Markdown
-// round-trip, block formatting (headings/lists/blockquotes/code blocks),
-// configurable toolbar, paste handling are #478 follow-ups.
-// macOS: native NSTextView. iOS / tvOS / visionOS / watchOS / Android /
-// Windows / GTK4 stub the FFI today.
-// `setHtml` returns 1 on success, 0 on failure (e.g. malformed HTML).
+// Rich text editor (issue #478). Plain text and HTML cover persistence; bold, italic and
+// underline act on the selection. On Windows and GTK4 the HTML carries only the text and its
+// lines, not the styles.
+// `setHtml` returns 1 on success and 0 on failure.
 // ---------------------------------------------------------------------------
 
 export function RichTextEditor(
@@ -1209,6 +1195,7 @@ export function richTextGetHtml(widget: Widget): string;
 export function richTextToggleBold(widget: Widget): void;
 export function richTextToggleItalic(widget: Widget): void;
 export function richTextToggleUnderline(widget: Widget): void;
+/** `size`: `0` mini, `1` small, `2` regular, `3` large. */
 export function widgetSetControlSize(widget: Widget, size: number): void;
 /**
  * @deprecated Use `setPadding(widget, value)` or
@@ -1322,7 +1309,9 @@ export function textfieldGetSelectionStart(widget: Widget): number;
 export function textfieldGetSelectionEnd(widget: Widget): number;
 export function textfieldBlurAll(): void;
 export function textfieldSetNextKeyView(widget: Widget, next: Widget): void;
+/** Runs when the user presses Return, and not when the field loses the focus. No-op on Windows and watchOS. */
 export function textfieldSetOnSubmit(widget: Widget, callback: () => void): void;
+/** Runs each time the field gets the focus. No-op on Windows, Android and watchOS. */
 export function textfieldSetOnFocus(widget: Widget, callback: () => void): void;
 export function textfieldSetBackgroundColor(widget: Widget, r: number, g: number, b: number, a: number): void;
 export function textfieldSetBorderless(widget: Widget, borderless: number): void;
@@ -1384,9 +1373,7 @@ export function scrollViewEndRefreshing(scrollView: Widget): void;
  * after the user scrolls back up past the threshold so the callback
  * can fire repeatedly across pagination loads.
  *
- * Real on macOS (NSScrollView clip-view bounds observer) + iOS
- * (UIScrollViewDelegate.scrollViewDidScroll). No-op on platforms where
- * `setRefreshControl` is also no-op.
+ * A second call replaces the callback. No-op on watchOS.
  */
 export function scrollviewSetScrollEndCallback(scrollView: Widget, onScrollEnd: () => void, thresholdPx: number): void;
 export function scrollViewSetScrollEndCallback(scrollView: Widget, onScrollEnd: () => void, thresholdPx: number): void;
@@ -1422,10 +1409,8 @@ export function lazyvstackSetScrollEndCallback(view: Widget, onScrollEnd: () => 
  * `bottomNavSetSelected(bar, i)` for programmatic selection (does NOT
  * fire `onSelect`).
  *
- * Real on macOS (custom NSStackView + NSButton strip with SF Symbol
- * icons) + iOS (UITabBar). Stubs on Android / GTK4 / Windows / tvOS /
- * watchOS / visionOS — those platforms reach the bar through the
- * BottomNavigationView / GtkBox / Pivot equivalents in a follow-up.
+ * The first tab is selected until then. tvOS draws a bar of its own style, and
+ * watchOS has none.
  */
 export function BottomNavigation(onSelect: (index: number) => void): Widget;
 
@@ -1435,14 +1420,12 @@ export function bottomNavAddItem(bar: Widget, icon: string, label: string): void
 /** Set or clear the badge string on a tab. Empty string clears the badge. */
 export function bottomNavSetBadge(bar: Widget, index: number, badge: string): void;
 
-/** Programmatically select a tab. Does NOT fire `onSelect`. */
+/** Programmatically select a tab. Does NOT fire `onSelect`. An index without a tab changes nothing. */
 export function bottomNavSetSelected(bar: Widget, index: number): void;
 
 /**
- * Issue #706 — set the active tab's icon/label tint (RGBA 0.0-1.0).
- * On iOS this maps to `UITabBar.tintColor`. On macOS this overrides the
- * iOS-default-blue used in the custom NSStackView styling. Stubbed on
- * GTK4 / Windows / Android / tvOS / watchOS / visionOS.
+ * Set the color of the selected tab (RGBA 0.0-1.0). GTK4 applies it to the
+ * label only, and Windows draws its buttons in the colors of the system.
  */
 export function bottomNavSetTintColor(
   bar: Widget,
@@ -1453,8 +1436,7 @@ export function bottomNavSetTintColor(
 ): void;
 
 /**
- * Issue #706 — set the inactive tabs' icon/label tint (RGBA 0.0-1.0).
- * On iOS this maps to `UITabBar.unselectedItemTintColor`.
+ * Set the color of the other tabs (RGBA 0.0-1.0), as `bottomNavSetTintColor` does.
  */
 export function bottomNavSetUnselectedTintColor(
   bar: Widget,
@@ -1478,8 +1460,8 @@ export function bottomNavSetUnselectedTintColor(
  * fetched on a background queue and applied on the main thread. Local
  * paths load synchronously.
  *
- * Real on macOS (horizontal-paging NSScrollView) + iOS (paging
- * UIScrollView). Stubs on other platforms.
+ * Real on macOS, iOS, visionOS, Android and Linux. The last two load local files
+ * only, and Android does not report a swipe. Stubs on other platforms.
  */
 export function ImageGallery(onIndexChange: (index: number) => void): Widget;
 
@@ -1825,8 +1807,13 @@ export function frameSplitAddChild(frameSplit: Widget, child: Widget): void;
 // ---------------------------------------------------------------------------
 
 export function toolbarCreate(): Widget;
+/**
+ * Add a button at the end of a toolbar. A toolbar has one item for each `identifier`: a later
+ * one with the same is ignored.
+ */
 export function toolbarAddItem(toolbar: Widget, identifier: string, label: string, callback: () => void): void;
-export function toolbarAttach(toolbar: Widget, window: Widget): void;
+/** Show a toolbar in a window, in place of the one it had. `0` is the window of the `App`. */
+export function toolbarAttach(toolbar: Widget, window: Window | 0): void;
 
 // ---------------------------------------------------------------------------
 // Clipboard
@@ -1890,8 +1877,9 @@ export function alert(title: string, message: string): void;
  *
  * On macOS the first button becomes the default (Return key); on Windows the
  * native MessageBox API is used with OK/OKCancel/YesNoCancel layouts
- * depending on button count. Pass a `"destructive"` style via convention by
- * placing the destructive label last and checking the index in the callback.
+ * depending on button count. Windows and
+ * Linux report the last button when the alert is closed another way, so put the
+ * label that changes nothing last.
  */
 export function alertWithButtons(
   title: string,
@@ -2115,11 +2103,11 @@ export function appSetTimer(app: Widget, intervalMs: number, callback: () => voi
  * - `"regular"` (default): normal app — dock icon, app-switcher entry,
  *   main window auto-presented at launch.
  * - `"accessory"`: menu-bar / status-item app — **no dock icon**, no
- *   app-switcher entry, and on macOS the launch window is **not**
- *   auto-presented (open windows on demand from the tray instead). The
- *   macOS equivalent of `LSUIElement`.
+ *   app-switcher entry, and the main window is **not** shown at launch
+ *   (open windows on demand from the tray instead). The macOS
+ *   equivalent of `LSUIElement`.
  * - `"background"`: fully background (`NSApplicationActivationPolicy.Prohibited`);
- *   also suppresses the launch window on macOS.
+ *   the main window is not shown at launch either.
  *
  * Windows: `accessory`/`background` hide the taskbar button. Linux/GTK4:
  * maps to the equivalent hint. No-op on mobile/TV backends.

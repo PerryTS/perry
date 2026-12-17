@@ -551,6 +551,21 @@ pub(crate) fn layout_note_slot_aware(
     let value_is_pointer = layout_pointer_bearing_bits(value_bits);
     let old_is_pointer = layout_pointer_bearing_bits(old_bits);
     if !value_is_pointer && !old_is_pointer {
+        // A hole is no element: a store over it ADDS one, and an Array that
+        // claims all-pointer elements or a proven element shape must hear
+        // about it (the claim covers `[0, length)`, which the add extends).
+        if old_bits == crate::value::TAG_HOLE {
+            unsafe {
+                let Some(header) = layout_header_for_user(parent_user) else {
+                    return;
+                };
+                if crate::gc_type_is_array!((*header).obj_type)
+                    && (*header)._reserved & (GC_LAYOUT_ALL_POINTERS | GC_ARRAY_ELEMENT_SHAPE) != 0
+                {
+                    layout_note_slot(parent_user, slot_index, value_bits);
+                }
+            }
+        }
         return;
     }
     if value_is_pointer && old_is_pointer {

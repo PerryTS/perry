@@ -95,3 +95,30 @@ fn split_with_the_default_constructor_is_proven() {
     let v = verdict("const o = new Svc(); 'a-b'.split(re); console.log(g(o));");
     assert!(proven(&v), "{v:?}");
 }
+
+/// `use_it` runs on a regexp whose `exec` returns an object with an `index`
+/// getter that hands the `Svc` it closes over to unknown code.
+fn match_getter(use_it: &str) -> Verdict {
+    verdict(&unseen(&format!(
+        "const o = new Svc();
+         (re as any).exec = function (_x: string) {{
+             return {{ get index() {{ external(o); return 0; }} }};
+         }};
+         {use_it}; console.log(g(o));"
+    )))
+}
+
+/// 22.2.6.16: `test` compares the match with null and reads no key of it,
+/// so the match's getter does not run and the object stays proven.
+#[test]
+fn test_reads_no_key_of_the_match() {
+    let v = match_getter("re.test(b)");
+    assert!(proven(&v), "{v:?}");
+}
+
+/// 22.2.6.12 step 9: `@@search` reads the match's `index`: the getter runs.
+#[test]
+fn search_reads_the_match_index() {
+    let v = match_getter("b.search(re)");
+    assert!(!proven(&v), "{v:?}");
+}

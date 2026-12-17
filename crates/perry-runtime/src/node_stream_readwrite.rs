@@ -426,7 +426,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
     };
     let chunk = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
     while readable_is_flowing(s.get_nanbox_f64()) && !stream_destroyed(s.get_nanbox_f64()) {
-        if crate::array::js_array_length(pending()) == 0 {
+        if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
             // node's `read()` never calls `_read` after EOF: an ended stream
             // does not even look its hook up.
             if super::read_in_flight(s.get_nanbox_f64())
@@ -436,7 +436,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
                 break;
             }
             super::read_ahead(s.get_nanbox_f64(), 0.0);
-            if crate::array::js_array_length(pending()) == 0 {
+            if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
                 break;
             }
             continue;

@@ -558,6 +558,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             if let Some(inline) = super::short_string::inline_literal(expr, s) {
                 return Ok(inline);
             }
+            // Every other literal of at most five ASCII bytes is its inline
+            // string too: one representation per short ASCII text, so `===`
+            // against a runtime short string is a bit compare.
+            if let Some(inline) = super::short_string::canonical_literal(s) {
+                return Ok(inline);
+            }
             let idx = ctx.strings.intern(s);
             let entry = ctx.strings.entry(idx);
             // Clone the global name out so we don't keep `entry` borrowed
@@ -1283,7 +1289,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 // double, so its root store needs no barrier.
                 let plain = crate::codegen::emit_plain_number_test(ctx.block(), &raw_old);
                 let fast_idx = ctx.new_block("update.num.fast");
-                let slow_idx = ctx.new_block("update.num.slow");
+                let slow_idx = ctx.new_cold_block("update.num.slow");
                 let merge_idx = ctx.new_block("update.num.merge");
                 let fast_label = ctx.block_label(fast_idx);
                 let slow_label = ctx.block_label(slow_idx);

@@ -476,3 +476,6 @@ mod ta_kind_update;
 
 #[path = "ta_kind_rmw_tests.rs"]
 mod ta_kind_rmw;
+
+#[path = "ta_hold_tests.rs"]
+mod ta_hold;

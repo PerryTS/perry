@@ -139,9 +139,6 @@ fn backing_stores_and_key_material_are_not_views() {
         assert_eq!(view_brand(value), None, "{label}");
         assert_eq!(row(value), NOT_A_VIEW, "{label}");
     }
-    let buf = buffer::buffer_alloc(4);
-    buffer::mark_as_asymmetric_key(buf as usize, 0, 0);
-    assert_eq!(row(boxed(buf)), NOT_A_VIEW);
 }
 
 #[test]

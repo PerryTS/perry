@@ -7,11 +7,6 @@
 //! and EOS arrive on the bus, which a glib::idle_add_local poller
 //! drains every 100 ms (the same cadence as the macOS NSTimer poll).
 //!
-//! Belt-and-braces `ended` detection per acroyear's #351 comment:
-//! both the GStreamer EOS message AND a `position ≥ duration - 0.25s`
-//! fallback set the same `ended` flag, so the JS state-change callback
-//! fires once per track even if EOS is dropped (rare, but cheap insurance).
-//!
 //! Lock-screen / system media-key integration (#366) goes through MPRIS
 //! — the canonical Linux desktop spec exposed over D-Bus as
 //! `org.mpris.MediaPlayer2.Player`. The MPRIS server runs on a dedicated
@@ -24,77 +19,35 @@
 //! enqueuing onto that update queue.
 
 use gstreamer::prelude::*;
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use perry_ui::media::{Activity, Engine, MediaState, Players};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-unsafe extern "C" {
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64) -> f64;
-    fn js_string_from_bytes(data: *const u8, len: i32) -> i64;
-    fn js_string_new_sso(data: *const u8, len: u32) -> f64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum MediaState {
-    Idle,
-    Loading,
-    Ready,
-    Playing,
-    Paused,
-    Ended,
-    Error,
-}
-
-impl MediaState {
-    fn as_str(self) -> &'static str {
-        match self {
-            MediaState::Idle => "idle",
-            MediaState::Loading => "loading",
-            MediaState::Ready => "ready",
-            MediaState::Playing => "playing",
-            MediaState::Paused => "paused",
-            MediaState::Ended => "ended",
-            MediaState::Error => "error",
-        }
-    }
-}
-
-struct PlayerEntry {
+struct NativePlayer {
     pipeline: gstreamer::Element,
-    state: MediaState,
-    has_started: bool,
-    /// Set by the bus listener on EOS message OR by the
-    /// position-vs-duration fallback in the polling tick.
-    ended: Arc<AtomicBool>,
-    /// Set by the bus listener on Error message.
-    error: Arc<AtomicBool>,
-    duration_seconds: f64,
-    on_state_change: Option<f64>,
-    on_time_update: Option<f64>,
+    /// A seek sets the speed too, so each one needs it. The last one the pipeline took.
+    rate: Cell<f64>,
+    /// One the pipeline has not been asked for, because it seeks only once it has data.
+    next_rate: Cell<Option<f64>>,
+    signals: Rc<Signals>,
+    /// The signals stop when it drops.
+    _watch: Option<gstreamer::bus::BusWatchGuard>,
+}
+
+/// What the bus of the pipeline said.
+#[derive(Default)]
+struct Signals {
+    ended: Cell<bool>,
+    failed: Cell<bool>,
 }
 
 thread_local! {
-    static PLAYERS: RefCell<Vec<Option<PlayerEntry>>> = const { RefCell::new(Vec::new()) };
+    static PLAYERS: Players<NativePlayer> = const { Players::new() };
     static GST_INITIALIZED: RefCell<bool> = const { RefCell::new(false) };
     static POLL_TIMEOUT_INSTALLED: RefCell<bool> = const { RefCell::new(false) };
 }
 
-pub(crate) fn scan_gtk4_media_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PLAYERS.with(|players| {
-        for player in players.borrow_mut().iter_mut().flatten() {
-            if let Some(callback) = player.on_state_change.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-            if let Some(callback) = player.on_time_update.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        }
-    });
-}
+perry_ui::media_player!(PLAYERS);
 
 // ---------------------------------------------------------------------------
 // String helpers
@@ -156,133 +109,114 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
         return 0;
     }
 
-    let ended = Arc::new(AtomicBool::new(false));
-    let error = Arc::new(AtomicBool::new(false));
-    install_bus_listener(&pipeline, Arc::clone(&ended), Arc::clone(&error));
+    let signals = Rc::default();
+    let watch = install_bus_listener(&pipeline, Rc::clone(&signals));
 
-    let entry = PlayerEntry {
+    let native = NativePlayer {
         pipeline,
-        state: MediaState::Loading,
-        has_started: false,
-        ended,
-        error,
-        duration_seconds: 0.0,
-        on_state_change: None,
-        on_time_update: None,
+        rate: Cell::new(1.0),
+        next_rate: Cell::new(None),
+        signals,
+        _watch: watch,
     };
 
-    let handle = PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        for (i, slot) in players.iter_mut().enumerate() {
-            if slot.is_none() {
-                *slot = Some(entry);
-                return (i + 1) as i64;
-            }
-        }
-        players.push(Some(entry));
-        players.len() as i64
-    });
+    let handle = PLAYERS.with(|p| p.insert(native));
 
     ensure_poll_timeout();
     handle
 }
 
-pub fn play(handle: f64) {
-    with_entry_mut(handle, |entry| {
-        let _ = entry.pipeline.set_state(gstreamer::State::Playing);
-        entry.has_started = true;
-    });
-}
-
-pub fn pause(handle: f64) {
-    with_entry_mut(handle, |entry| {
-        let _ = entry.pipeline.set_state(gstreamer::State::Paused);
-    });
-}
-
-pub fn stop(handle: f64) {
-    with_entry_mut(handle, |entry| {
-        let _ = entry.pipeline.set_state(gstreamer::State::Ready);
-        entry.has_started = false;
-    });
-}
-
-pub fn seek(handle: f64, seconds: f64) {
-    with_entry(handle, |entry| {
-        let pos = gstreamer::ClockTime::from_nseconds((seconds * 1_000_000_000.0).max(0.0) as u64);
-        let _ = entry.pipeline.seek_simple(
-            gstreamer::SeekFlags::FLUSH | gstreamer::SeekFlags::KEY_UNIT,
-            pos,
-        );
-    });
-}
-
-pub fn set_volume(handle: f64, volume: f64) {
-    with_entry(handle, |entry| {
-        // playbin exposes a "volume" property as f64 in [0, 10].
-        entry
-            .pipeline
-            .set_property("volume", volume.clamp(0.0, 1.0));
-    });
-}
-
-pub fn set_rate(handle: f64, rate: f64) {
-    with_entry(handle, |entry| {
-        // GStreamer rate change goes through a seek with rate parameter.
-        // Use the current position as the seek target so audio doesn't jump.
-        let cur = entry
-            .pipeline
-            .query_position::<gstreamer::ClockTime>()
-            .unwrap_or(gstreamer::ClockTime::ZERO);
-        let _ = entry.pipeline.seek(
+impl NativePlayer {
+    /// Whether the pipeline took it.
+    fn seek_at_rate(&self, position: gstreamer::ClockTime, rate: f64) -> bool {
+        let sought = self.pipeline.seek(
             rate,
             gstreamer::SeekFlags::FLUSH | gstreamer::SeekFlags::KEY_UNIT,
             gstreamer::SeekType::Set,
-            cur,
+            position,
             gstreamer::SeekType::None,
             gstreamer::ClockTime::NONE,
         );
-    });
-}
+        sought.is_ok()
+    }
 
-pub fn get_current_time(handle: f64) -> f64 {
-    with_entry(handle, |entry| {
-        entry
-            .pipeline
-            .query_position::<gstreamer::ClockTime>()
-            .map(|t| t.nseconds() as f64 / 1_000_000_000.0)
-            .unwrap_or(0.0)
-    })
-    .unwrap_or(0.0)
-}
-
-pub fn get_duration(handle: f64) -> f64 {
-    with_entry(handle, |entry| entry.duration_seconds.max(0.0)).unwrap_or(0.0)
-}
-
-pub fn get_state(handle: f64) -> i64 {
-    let state = with_entry(handle, |entry| entry.state).unwrap_or(MediaState::Idle);
-    let s = state.as_str();
-    unsafe { js_string_from_bytes(s.as_ptr(), s.len() as i32) }
-}
-
-pub fn is_playing(handle: f64) -> f64 {
-    if matches!(
-        with_entry(handle, |entry| entry.state).unwrap_or(MediaState::Idle),
-        MediaState::Playing
-    ) {
-        1.0
-    } else {
-        0.0
+    /// From where it is, so the sound does not jump.
+    fn apply_next_rate(&self) {
+        let Some(position) = self.pipeline.query_position::<gstreamer::ClockTime>() else {
+            return;
+        };
+        if let Some(rate) = self.next_rate.take() {
+            if self.seek_at_rate(position, rate) {
+                self.rate.set(rate);
+            }
+        }
     }
 }
 
-pub fn on_state_change(handle: f64, closure: f64) {
-    with_entry_mut(handle, |entry| entry.on_state_change = Some(closure));
+fn seconds(time: Option<gstreamer::ClockTime>) -> f64 {
+    time.map_or(0.0, |time| time.nseconds() as f64 / 1e9)
 }
 
-pub fn on_time_update(handle: f64, closure: f64) {
-    with_entry_mut(handle, |entry| entry.on_time_update = Some(closure));
+impl Engine for NativePlayer {
+    fn play(&self) {
+        let _ = self.pipeline.set_state(gstreamer::State::Playing);
+    }
+
+    fn pause(&self) {
+        let _ = self.pipeline.set_state(gstreamer::State::Paused);
+    }
+
+    fn seek(&self, seconds: f64) {
+        let position = gstreamer::ClockTime::from_nseconds((seconds * 1e9) as u64);
+        let sought = self.seek_at_rate(position, self.rate.get());
+        // A live stream does not seek: it starts again when the pipeline does.
+        if !sought && seconds == 0.0 && self.position() > 0.0 {
+            let (_, current, pending) = self.pipeline.state(gstreamer::ClockTime::ZERO);
+            let target = match pending {
+                gstreamer::State::VoidPending => current,
+                pending => pending,
+            };
+            let _ = self.pipeline.set_state(gstreamer::State::Ready);
+            let _ = self.pipeline.set_state(target);
+        }
+    }
+
+    /// `volume` of playbin goes from 0 to 10.
+    fn set_volume(&self, volume: f64) {
+        self.pipeline.set_property("volume", volume);
+    }
+
+    fn set_rate(&self, rate: f64) {
+        self.next_rate.set(Some(rate));
+        self.apply_next_rate();
+    }
+
+    fn position(&self) -> f64 {
+        seconds(self.pipeline.query_position())
+    }
+
+    /// Known once the demuxer has read the headers.
+    fn duration(&self) -> f64 {
+        seconds(self.pipeline.query_duration())
+    }
+
+    fn activity(&self) -> Activity {
+        if self.signals.failed.get() {
+            return Activity::Failed;
+        }
+        self.apply_next_rate();
+        // Any longer wait would stop the window while the player loads.
+        let (_, current, _) = self.pipeline.state(gstreamer::ClockTime::ZERO);
+        match current {
+            gstreamer::State::Playing => Activity::Playing,
+            gstreamer::State::Paused => Activity::Still,
+            _ => Activity::Loading,
+        }
+    }
+
+    fn take_ended(&self) -> bool {
+        self.signals.ended.take()
+    }
 }
 
 pub fn set_now_playing(
@@ -305,51 +239,9 @@ pub fn set_now_playing(
 }
 
 pub fn destroy(handle: f64) {
-    let idx = match handle_to_index(handle) {
-        Some(i) => i,
-        None => return,
-    };
-    let entry = PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        players.get_mut(idx).and_then(|s| s.take())
-    });
-    if let Some(entry) = entry {
+    if let Some(entry) = PLAYERS.with(|p| p.remove(handle)) {
         let _ = entry.pipeline.set_state(gstreamer::State::Null);
     }
-}
-
-// ---------------------------------------------------------------------------
-// Internals
-// ---------------------------------------------------------------------------
-
-fn handle_to_index(handle: f64) -> Option<usize> {
-    let h = handle as i64;
-    if h <= 0 {
-        None
-    } else {
-        Some((h - 1) as usize)
-    }
-}
-
-fn with_entry<R, F: FnOnce(&PlayerEntry) -> R>(handle: f64, f: F) -> Option<R> {
-    let idx = handle_to_index(handle)?;
-    PLAYERS.with(|p| {
-        let players = p.borrow();
-        players.get(idx).and_then(|s| s.as_ref()).map(f)
-    })
-}
-
-fn with_entry_mut<F: FnOnce(&mut PlayerEntry)>(handle: f64, f: F) {
-    let idx = match handle_to_index(handle) {
-        Some(i) => i,
-        None => return,
-    };
-    PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        if let Some(Some(entry)) = players.get_mut(idx) {
-            f(entry);
-        }
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -358,25 +250,20 @@ fn with_entry_mut<F: FnOnce(&mut PlayerEntry)>(handle: f64, f: F) {
 
 fn install_bus_listener(
     pipeline: &gstreamer::Element,
-    ended: Arc<AtomicBool>,
-    error: Arc<AtomicBool>,
-) {
-    let bus = match pipeline.bus() {
-        Some(b) => b,
-        None => return,
-    };
-    // `add_watch_local` calls the closure on the GLib main thread. We
-    // forward EOS / error to the per-player atomic flags; the polling
-    // tick reads those flags and produces the state callback.
-    let _ = bus.add_watch_local(move |_bus, msg| {
+    signals: Rc<Signals>,
+) -> Option<gstreamer::bus::BusWatchGuard> {
+    let bus = pipeline.bus()?;
+    // `add_watch_local` calls the closure on the GLib main thread. The poll reads the signals.
+    let watch = bus.add_watch_local(move |_bus, msg| {
         use gstreamer::MessageView;
         match msg.view() {
-            MessageView::Eos(_) => ended.store(true, Ordering::Relaxed),
-            MessageView::Error(_) => error.store(true, Ordering::Relaxed),
+            MessageView::Eos(_) => signals.ended.set(true),
+            MessageView::Error(_) => signals.failed.set(true),
             _ => {}
         }
         gstreamer::glib::ControlFlow::Continue
     });
+    watch.ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -400,152 +287,17 @@ fn ensure_poll_timeout() {
 
 fn poll_tick() {
     PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        for slot in players.iter_mut() {
-            let entry = match slot {
-                Some(e) => e,
-                None => continue,
-            };
-
-            // Refresh duration once GStreamer has it. query_duration
-            // returns Some only after the demuxer has parsed enough
-            // headers to know the total length; live streams stay None
-            // forever (which leaves duration_seconds at 0.0 and disables
-            // the time/duration `ended` fallback — correct).
-            if entry.duration_seconds == 0.0 {
-                if let Some(dur) = entry.pipeline.query_duration::<gstreamer::ClockTime>() {
-                    entry.duration_seconds = dur.nseconds() as f64 / 1_000_000_000.0;
-                }
-            }
-
-            let new_state = derive_state(entry);
-            let state_changed = new_state != entry.state;
-            entry.state = new_state;
-
-            let on_state = if state_changed {
-                entry.on_state_change
-            } else {
-                None
-            };
-            let on_time = if matches!(new_state, MediaState::Playing | MediaState::Loading) {
-                entry.on_time_update
-            } else {
-                None
-            };
-            let cur = entry
-                .pipeline
-                .query_position::<gstreamer::ClockTime>()
-                .map(|t| t.nseconds() as f64 / 1_000_000_000.0)
-                .unwrap_or(0.0);
-            let dur = entry.duration_seconds;
-
-            // Always offer the current state to MPRIS (the impl dedupes
-            // internally via LAST_STATUS). This makes sure the first
-            // `set_now_playing` call after `play()` boots the D-Bus
-            // server and immediately publishes the actual PlaybackStatus,
-            // not just an old transition that fired before MPRIS was up.
+        p.poll(|_, _, sample| {
+            // Every tick, not only on a change: the server starts with the
+            // first `set_now_playing`, which can follow the last transition.
             #[cfg(target_os = "linux")]
-            mpris::push_playback_status(new_state);
-            if let Some(cb) = on_state {
-                fire_state_callback(cb, new_state);
-            }
-            if let Some(cb) = on_time {
-                fire_time_callback(cb, cur, dur);
-            }
-        }
+            mpris::push_playback_status(sample.state);
+            #[cfg(not(target_os = "linux"))]
+            let _ = sample;
+        });
     });
     #[cfg(target_os = "linux")]
     mpris::drain_commands();
-}
-
-fn derive_state(entry: &PlayerEntry) -> MediaState {
-    if entry.error.load(Ordering::Relaxed) {
-        return MediaState::Error;
-    }
-    if entry.ended.load(Ordering::Relaxed) {
-        return MediaState::Ended;
-    }
-    // Belt-and-braces ended detection (issue #351 acroyear comment).
-    if entry.has_started && entry.duration_seconds > 0.25 {
-        let cur = entry
-            .pipeline
-            .query_position::<gstreamer::ClockTime>()
-            .map(|t| t.nseconds() as f64 / 1_000_000_000.0)
-            .unwrap_or(0.0);
-        if cur >= entry.duration_seconds - 0.25 {
-            entry.ended.store(true, Ordering::Relaxed);
-            return MediaState::Ended;
-        }
-    }
-
-    let (_ret, current, _pending) = entry
-        .pipeline
-        .state(gstreamer::ClockTime::from_mseconds(50));
-    match current {
-        gstreamer::State::Playing => MediaState::Playing,
-        gstreamer::State::Paused => {
-            if entry.has_started {
-                MediaState::Paused
-            } else {
-                MediaState::Ready
-            }
-        }
-        gstreamer::State::Null | gstreamer::State::Ready => MediaState::Loading,
-        _ => MediaState::Loading,
-    }
-}
-
-fn fire_state_callback(closure_f64: f64, state: MediaState) {
-    unsafe {
-        js_run_stdlib_pump();
-        let _ = js_promise_run_microtasks();
-        let s = state.as_str();
-        let str_f64 = js_string_new_sso(s.as_ptr(), s.len() as u32);
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        let _ = js_closure_call1(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            str_f64,
-        );
-    }
-}
-
-fn fire_time_callback(closure_f64: f64, current: f64, duration: f64) {
-    unsafe {
-        js_run_stdlib_pump();
-        let _ = js_promise_run_microtasks();
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        let _ = js_closure_call2(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            current,
-            duration,
-        );
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn first_active_handle() -> Option<f64> {
-    PLAYERS.with(|p| {
-        let players = p.borrow();
-        players
-            .iter()
-            .enumerate()
-            .find(|(_, s)| s.is_some())
-            .map(|(i, _)| (i + 1) as f64)
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn current_position_seconds(handle: f64) -> f64 {
-    with_entry(handle, |entry| {
-        entry
-            .pipeline
-            .query_position::<gstreamer::ClockTime>()
-            .map(|t| t.nseconds() as f64 / 1_000_000_000.0)
-            .unwrap_or(0.0)
-    })
-    .unwrap_or(0.0)
 }
 
 #[cfg(target_os = "linux")]
@@ -570,7 +322,7 @@ mod mpris {
     //! `block_on` — drains it and calls `Server::properties_changed`
     //! from within an async context.
 
-    use super::{first_active_handle, MediaState};
+    use super::{MediaState, PLAYERS};
     use mpris_server::{
         zbus::{fdo, Result as ZResult},
         LoopStatus, Metadata, PlaybackRate, PlaybackStatus, PlayerInterface, Property,
@@ -727,23 +479,17 @@ mod mpris {
         };
         let rx = rx.lock().unwrap();
         while let Ok(cmd) = rx.try_recv() {
-            let handle = match first_active_handle() {
+            let handle = match PLAYERS.with(|p| p.first_handle()) {
                 Some(h) => h,
                 None => continue,
             };
             match cmd {
                 Command::Play => super::play(handle),
                 Command::Pause => super::pause(handle),
-                Command::PlayPause => {
-                    if super::is_playing(handle) >= 0.5 {
-                        super::pause(handle);
-                    } else {
-                        super::play(handle);
-                    }
-                }
+                Command::PlayPause => PLAYERS.with(|p| p.toggle(handle)),
                 Command::Stop => super::stop(handle),
                 Command::SeekRelative(offset) => {
-                    let cur = super::current_position_seconds(handle);
+                    let cur = super::get_current_time(handle);
                     super::seek(handle, (cur + offset).max(0.0));
                 }
                 Command::SeekAbsolute(pos) => super::seek(handle, pos.max(0.0)),

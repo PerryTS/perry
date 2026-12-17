@@ -151,8 +151,7 @@ pub(crate) fn test_clear_shape_table() {
     // SAFETY: test-only reset with no slab reference held.
     unsafe { table.slab_mut().clear() };
     drop(inner);
-    table.seed_function_shapes();
-    table.seed_native_birth_layouts();
+    table.adopt_builtin_records();
 }
 
 #[cfg(test)]

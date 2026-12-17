@@ -48,8 +48,9 @@
 //!
 //! Deadness rules (the audit's central caveat): a MINOR trace never marks
 //! old-gen/malloc'd objects, so an unmarked header only proves death for an
-//! object physically resident in the nursery; everything else is only
-//! provably dead after a FULL trace. Both predicates additionally require the
+//! object in the young set that minor traced (the nursery, and on a copying
+//! minor the blocks it promotes in place: [`died_in_this_minor`]); everything
+//! else is only provably dead after a FULL trace. Both predicates additionally require the
 //! owner address to be attributable to THIS thread's heap (arena page classification or the
 //! thread's malloc-tracked header list) before reading any header byte —
 //! several of the pruned tables are process-global and can hold other
@@ -77,7 +78,7 @@ struct PostTraceProbe {
     /// This cycle sweeps the malloc-tracked objects, so a malloc owner it
     /// leaves unmarked is freed by it (`oldgen::malloc_sweep_frees`).
     malloc_swept: bool,
-    malloc_headers: RefCell<Option<std::collections::HashSet<usize>>>,
+    malloc_headers: RefCell<Option<crate::fast_hash::PtrHashSet<usize>>>,
 }
 
 impl PostTraceProbe {
@@ -180,26 +181,36 @@ impl PostTraceProbe {
     }
 }
 
-/// Copied-minor from-space deadness: the owner sits in this thread's active
-/// from-space (eden or the active survivor half) and was neither marked nor
-/// forwarded — every live from-space object was evacuated (FORWARDED) or is
-/// pinned-and-marked by this point. Mirrors `is_dead_copied_minor_from_space_map`.
-/// Crate-visible form for the per-type registry walkers that finalize their
-/// own dead from-space instances after a copied minor (`json_tape_store`): is
-/// `addr` a from-space `obj_type` cell that was neither evacuated nor pinned?
-pub(crate) fn owner_is_dead_copied_minor_from_space_of_type(addr: usize, obj_type: u8) -> bool {
-    owner_is_dead_copied_minor_from_space(addr, Some(obj_type))
+/// Is `addr` a `obj_type` cell in this thread's from-space (Eden or the
+/// active survivor half) that died in the copying minor running now? The
+/// per-type registry walkers that finalize their own dead from-space
+/// instances ask it (`json_tape_store`). A block the minor promotes in place
+/// is not their subject: whoever reclaims its dead runs their finalize hooks.
+pub(crate) fn owner_is_dead_copied_minor_from_space_of_type(
+    addr: usize,
+    obj_type: u8,
+    traced: bool,
+) -> bool {
+    let space = crate::arena::classify_heap_space(addr);
+    is_minor_from_space(space) && owner_died_in_this_minor(addr, space, Some(obj_type), traced)
 }
 
-fn owner_is_dead_copied_minor_from_space(addr: usize, expected_obj_type: Option<u8>) -> bool {
-    let space = crate::arena::classify_heap_space(addr);
-    if !is_minor_from_space(space) || addr < GC_HEADER_SIZE {
+/// [`died_in_this_minor`] for an owner known by address. `space` is
+/// `addr`'s class; no header byte is read unless it is in the young set the
+/// minor traces, so a foreign, freed or handle address is never read.
+fn owner_died_in_this_minor(
+    addr: usize,
+    space: crate::arena::HeapSpace,
+    expected_obj_type: Option<u8>,
+    traced: bool,
+) -> bool {
+    if !in_traced_young_set(space, traced) || addr < GC_HEADER_SIZE {
         return false;
     }
     // The space classification is backed by this thread's live arena page
     // ranges, so the header read is on mapped arena memory.
     let header = unsafe { &*((addr - GC_HEADER_SIZE) as *const GcHeader) };
-    owner_type_matches(header, expected_obj_type) && minor_side_owner_is_dead(header, space)
+    owner_type_matches(header, expected_obj_type) && died_in_this_minor(header, space, traced)
 }
 
 /// Eden or the active survivor half: the spaces a copying minor evacuates.
@@ -208,23 +219,86 @@ fn is_minor_from_space(space: crate::arena::HeapSpace) -> bool {
     space == crate::arena::HeapSpace::NurseryEden || space == crate::arena::active_survivor_space()
 }
 
-/// #12141: the one rule for "this side-allocation owner died in the copying
-/// minor that is running now". Every from-space finalizer and prune asks it.
-/// `space` is the class of the block that holds `header`.
+/// The young set a copying minor traces: from-space (Eden with its young
+/// large extents, and the active survivor half) and the blocks it promotes in
+/// place (`PromotedYoung` until the minor ends). An untraced promotion
+/// (`traced` false) marks nothing, so its set is empty.
+#[inline]
+fn in_traced_young_set(space: crate::arena::HeapSpace, traced: bool) -> bool {
+    #[cfg(test)]
+    let traced = traced || died_sabotage::is(died_sabotage::UNTRACED_COUNTS);
+    #[cfg(test)]
+    if space == crate::arena::HeapSpace::PromotedYoung
+        && died_sabotage::is(died_sabotage::PROMOTED_LEFT_OUT)
+    {
+        return false;
+    }
+    traced && (is_minor_from_space(space) || space == crate::arena::HeapSpace::PromotedYoung)
+}
+
+/// The one rule for "this object died in the copying minor that is running
+/// now". Every weak consumer of that minor (weak targets and holders,
+/// ephemeron keys, the address-keyed side tables, Node-API weak references)
+/// and every from-space finalizer asks it, and the minor's reclaim of a
+/// promoted block frees exactly the non-stub objects it answers true for.
+/// `space` is the class of the block that holds `header`; `traced` is false
+/// for an untraced in-place promotion (`CopyingPointerSet::traced`).
 ///
-/// Only a from-space object can die in a minor, and only an unmarked,
-/// unforwarded, unpinned one. An in-place promotion retags the young blocks
-/// as `PromotedYoung` before this runs, so their objects are never dead here:
-/// an untraced promotion marks nothing, and treating its unmarked live
-/// objects as dead freed the store of a live Map. A traced promotion's dead
-/// objects are left to the old generation. This copied-minor predicate keeps
-/// treating TENURED as non-garbage; only the post-trace fallback classifier
-/// consults physical Nursery versus Old residency for TENURED objects.
-pub(crate) fn minor_side_owner_is_dead(header: &GcHeader, space: crate::arena::HeapSpace) -> bool {
+/// Dead: in the young set the minor traced ([`in_traced_young_set`]), and
+/// neither marked, nor pinned, nor a forwarding stub. A stub is an old address
+/// of another object, which is judged at its own address. TENURED is not part
+/// of the answer: the from-space reset and the promotion's reclaim free an
+/// unmarked object whatever that bit says, so it cannot keep a weak edge or a
+/// side-table entry alive.
+pub(crate) fn died_in_this_minor(
+    header: &GcHeader,
+    space: crate::arena::HeapSpace,
+    traced: bool,
+) -> bool {
+    if !in_traced_young_set(space, traced) {
+        return false;
+    }
     let flags = unsafe { crate::gc::mark_state::flags(header) };
-    is_minor_from_space(space)
-        && flags & GC_FLAG_ARENA != 0
-        && flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED | GC_FLAG_PINNED | GC_FLAG_TENURED) == 0
+    #[cfg(test)]
+    if died_sabotage::is(died_sabotage::TENURED_KEEPS) && flags & GC_FLAG_TENURED != 0 {
+        return false;
+    }
+    flags & GC_FLAG_ARENA != 0 && flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED | GC_FLAG_PINNED) == 0
+}
+
+/// Test twins for [`died_in_this_minor`]: each restores one wrong answer the
+/// weak-death tests (`gc::tests::weak_dead`) must catch.
+#[cfg(test)]
+pub(crate) mod died_sabotage {
+    use std::cell::Cell;
+    /// A promoted block is never in the set (the rule before the traced
+    /// promotion joined it).
+    pub(crate) const PROMOTED_LEFT_OUT: u8 = 1;
+    /// An untraced promotion counts as traced.
+    pub(crate) const UNTRACED_COUNTS: u8 = 2;
+    /// An unmarked TENURED object is kept.
+    pub(crate) const TENURED_KEEPS: u8 = 4;
+    /// A weak consumer ignores the mark bit: every object of the set is
+    /// dead to it (`CopyingPointerSet::died_in_this_minor`).
+    pub(crate) const MARK_IGNORED: u8 = 8;
+    thread_local! {
+        static MODE: Cell<u8> = const { Cell::new(0) };
+    }
+    pub(crate) fn is(mode: u8) -> bool {
+        MODE.with(Cell::get) & mode != 0
+    }
+    /// Arms `mode` for the life of the guard.
+    pub(crate) struct Guard(u8);
+    impl Guard {
+        pub(crate) fn arm(mode: u8) -> Self {
+            Self(MODE.with(|m| m.replace(mode)))
+        }
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            MODE.with(|m| m.set(self.0));
+        }
+    }
 }
 
 #[inline]
@@ -291,12 +365,17 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
     });
 }
 
-/// Copied-minor fan-out: prune entries owned by dead from-space objects
-/// before the flip destroys their headers, and, when this minor sweeps
+/// Copied-minor fan-out: prune entries owned by objects that died in this
+/// minor ([`died_in_this_minor`]: from-space, and the blocks a traced minor
+/// promotes in place) before the flip or the promotion's reclaim changes
+/// their headers, and, when this minor sweeps
 /// malloc (`malloc_swept`), entries owned by the malloc objects that sweep is
 /// about to free. Marks are final here: nothing between this pass and the
 /// malloc sweep marks an object.
-pub(super) fn prune_dead_owner_side_tables_copied_minor(malloc_swept: bool) -> String {
+pub(super) fn prune_dead_owner_side_tables_copied_minor(
+    malloc_swept: bool,
+    traced: bool,
+) -> String {
     // No atom-table pass: the table names no young string (atoms are minted
     // old), so nothing in it can die in from-space.
     let mut detail = String::new();
@@ -307,7 +386,8 @@ pub(super) fn prune_dead_owner_side_tables_copied_minor(malloc_swept: bool) -> S
     let malloc = PostTraceProbe::new(false, malloc_swept);
     fan_out(
         &|addr| {
-            owner_is_dead_copied_minor_from_space(addr, None) || malloc.malloc_owner_is_dead(addr)
+            owner_died_in_this_minor(addr, crate::arena::classify_heap_space(addr), None, traced)
+                || malloc.malloc_owner_is_dead(addr)
         },
         /* young_only = */ true,
         diag.then_some(&mut detail),

@@ -109,6 +109,7 @@ pub fn run_with_parse_cache(
     args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
     // The flag is folded into `target`; the build-cache key hashes the whole args.
     args.wasi_preview = None;
+    super::wasi_flavour::require_support(args.target.as_deref())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
@@ -809,6 +810,7 @@ fn compile_target(
         static_shape_started,
         args.native_dynamic_layouts,
         &layout_bands,
+        target.as_deref(),
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
@@ -829,7 +831,7 @@ fn compile_target(
         cache_target_dir,
         cache_enabled && cteval.is_none(),
     );
-    let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
+    let mut source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
@@ -904,7 +906,8 @@ fn compile_target(
     }
     #[cfg(feature = "target-wasi")]
     if web_runtime {
-        ctx.web_ffi = web_ffi::bind_declares(&ctx, &codegen_modules, &mut prepared_options);
+        ctx.web_ffi =
+            web_ffi::bind_declares(&ctx, &codegen_modules, &mut prepared_options, args.quiet);
     }
     let mut owned_modules = std::mem::take(&mut ctx.native_modules);
     for (path, module) in &owned_modules {
@@ -964,6 +967,9 @@ fn compile_target(
         &slice_shape_ids,
         &compile_module_job,
     );
+    if let Some(report) = &mut source_need {
+        report.capture(&ctx, &codegen_modules, &compile_results);
+    }
     let artifacts::Artifacts {
         failed_modules,
         object_cache_paths_reused,
@@ -992,7 +998,7 @@ fn compile_target(
         #[cfg(feature = "target-wasi")]
         web_runtime,
         #[cfg(feature = "target-wasi")]
-        web_loop: web_runtime && (ctx.needs_ui || !program_is_synchronous),
+        web_loop: web_runtime && (ctx.needs_ui || ctx.web_ffi || !program_is_synchronous),
         native_class_receipt,
         build_cache_probe,
         build_cache_stats,

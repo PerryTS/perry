@@ -90,7 +90,7 @@ fn held(ctx: &FnCtx<'_>, arr: u32) -> Option<HeldLen> {
 /// Check mode: `ok` (an `i1`) must hold, else `value` is reported as a
 /// false "held length" proof.
 fn witness(ctx: &mut FnCtx<'_>, ok: &str, value: &str, what: &str) {
-    let miss = ctx.new_block("heldlen.verify_miss");
+    let miss = ctx.new_cold_block("heldlen.verify_miss");
     let next = ctx.new_block("heldlen.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);

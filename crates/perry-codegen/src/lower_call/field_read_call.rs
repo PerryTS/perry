@@ -222,7 +222,7 @@ fn witness(
     let b = blk.bitcast_double_to_i64(&called);
     let same = blk.icmp_eq(I64, &a, &b);
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("field_read_call.verify_miss");
+    let miss = ctx.new_cold_block("field_read_call.verify_miss");
     let next = ctx.new_block("field_read_call.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&same, &next_l, &miss_l);

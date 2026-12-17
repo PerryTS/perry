@@ -422,6 +422,7 @@ fn specialized_byte_stores_inside_transparent_hir_blocks_use_the_same_region() {
         vec![Stmt::If {
             condition: Expr::Bool(true),
             then_branch: vec![Stmt::Expr(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(get(1)),
                 index: Box::new(get(3)),
                 value: Box::new(bin(BinaryOp::BitAnd, get(2), Expr::Integer(255))),

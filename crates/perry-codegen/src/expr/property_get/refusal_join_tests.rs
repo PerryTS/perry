@@ -102,10 +102,10 @@ fn shared_refusal_joins_the_receiver_failure_and_probe_decline() {
         assert!(probe_body.iter().any(
             |line| line.contains("icmp ne i64") && line.ends_with(crate::nanbox::TAG_HOLE_I64)
         ));
-        assert!(probe_body
-            .last()
-            .unwrap()
-            .ends_with(&format!("label %{slow_label}")));
+        // The slow arm is the false side, weighted unlikely.
+        assert!(probe_body.last().unwrap().ends_with(&format!(
+            "label %{slow_label}, !prof !{{!\"branch_weights\", i32 2000, i32 1}}"
+        )));
         let preds: Vec<_> = blocks
             .iter()
             .filter(|(_, body)| {

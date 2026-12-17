@@ -37,7 +37,7 @@ fn skip_string_control(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
-fn strip_vt_control_sequences(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn strip_vt_control_sequences(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {

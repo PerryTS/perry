@@ -207,7 +207,6 @@ fn expr_not_bigint(
         | Expr::NumberIsNaN(_)
         | Expr::NumberIsFinite(_)
         | Expr::NumberIsInteger(_)
-        | Expr::IsUndefinedOrBareNan(_)
         | Expr::DateNow => true,
 
         // Typed-array / numeric-array element reads yield Number | undefined,

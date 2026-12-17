@@ -53,6 +53,20 @@
 //! nothing else is evaluated; and when the body can write, the update is the
 //! counter's increment and the counter provably holds a Number (so every cut
 //! in the update's lowering needs a non-Number counter and is dead).
+//!
+//! A `PERRY_VERIFY_FACTS=1` build adds calls the HIR does not show: the
+//! counter's int32 check carries `call void @perry_verify_facts_tick()`, and
+//! every other witness is a `perry_verify_facts_*` call. If these counted as
+//! calls, the update block would be cut AFTER the body wrote its outer local,
+//! and the iteration would run twice (`maybe 527` for `maybe 427`). The
+//! verifier's own entry points are therefore not calls here ([`verifier_leaf`]):
+//! the ones codegen emits run no JavaScript, allocate nothing in the GC heap
+//! and cannot arm a collection (the passing path is atomics, header reads and a
+//! flag store; a failing one ends the process with `_exit(86)`). The three
+//! life hooks (`perry_verify_facts_life_*`, instrumented runtime only) do
+//! allocate and can collect, so they stay calls, and a copy that would be cut
+//! at one is discarded whole (`cut` returns Err): a cut there could sit after
+//! the body's write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -100,7 +114,7 @@ pub(super) fn lower(
         return rest(ctx, init, condition, update, body);
     }
     let entry = ctx.current_block;
-    let generic = ctx.new_block("nopoll.generic");
+    let generic = ctx.new_cold_block("nopoll.generic");
     let fast = ctx.new_block("nopoll.fast");
     let join = ctx.new_block("nopoll.join");
     let generic_l = ctx.block_label(generic);
@@ -407,6 +421,16 @@ fn typed_reads(ctx: &FnCtx<'_>, e: &Expr, kinds: &mut std::collections::BTreeMap
         object,
         element_offset,
         ..
+    }
+    | Expr::Uint8ArrayGet {
+        array: object,
+        element_offset,
+        ..
+    }
+    | Expr::BufferIndexGet {
+        buffer: object,
+        element_offset,
+        ..
     } = e
     {
         if let Expr::LocalGet(id) = object.as_ref() {
@@ -461,10 +485,13 @@ fn block_polls(block: &crate::block::LlBlock) -> bool {
 fn inst_is_call(inst: &LlInst) -> bool {
     const NOT_CALLS: [&str; 2] = ["js_shadow_slot_bind", "perry_array_index_normalize_i32"];
     let exempt = match inst {
-        LlInst::Call { callee, .. } => NOT_CALLS.contains(&callee.as_str()),
+        LlInst::Call { callee, .. } => {
+            NOT_CALLS.contains(&callee.as_str()) || verifier_leaf(callee)
+        }
         LlInst::Raw(s) => {
             s.matches("call ").count() == 1
-                && NOT_CALLS.iter().any(|c| s.contains(&format!("@{c}(")))
+                && (NOT_CALLS.iter().any(|c| s.contains(&format!("@{c}(")))
+                    || raw_callee(s).is_some_and(verifier_leaf))
         }
         _ => false,
     };
@@ -486,6 +513,33 @@ fn inst_is_call(inst: &LlInst) -> bool {
     }
 }
 
+/// The callee of a one-call raw line.
+fn raw_callee(s: &str) -> Option<&str> {
+    let at = s.find("call ")?;
+    let rest = &s[at..];
+    let name = &rest[rest.find('@')? + 1..];
+    Some(&name[..name.find('(')?])
+}
+
+/// A `perry_verify_facts_*` entry point that runs no JavaScript, allocates
+/// nothing in the GC heap and cannot arm a collection: tick, init, field,
+/// call, call_miss, miss, entry, record_claim, record_identity, record_array,
+/// families, family_observed (`perry-runtime/src/wpfacts_check*`). The life
+/// hooks are not leaves: they keep Rust-side tables and `life_dead` forces a
+/// minor collection.
+fn verifier_leaf(callee: &str) -> bool {
+    callee.starts_with("perry_verify_facts_") && !callee.starts_with("perry_verify_facts_life_")
+}
+
+/// A call to one of the life hooks (instrumented verify builds).
+fn is_life_hook(inst: &LlInst) -> bool {
+    match inst {
+        LlInst::Call { callee, .. } => callee.starts_with("perry_verify_facts_life_"),
+        LlInst::Raw(s) => s.contains("@perry_verify_facts_life_"),
+        _ => false,
+    }
+}
+
 fn is_label_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '.' || c == '$' || c == '-'
 }
@@ -497,7 +551,7 @@ fn raw_labels(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn successors(block: &crate::block::LlBlock) -> Vec<String> {
+pub(super) fn successors(block: &crate::block::LlBlock) -> Vec<String> {
     match block.insts().last() {
         Some(LlInst::Br { label, .. }) => vec![label.clone()],
         Some(LlInst::CondBr { t, f, .. }) => vec![t.clone(), f.clone()],
@@ -553,6 +607,14 @@ fn cut(
     }
     if calls.contains(&fast) {
         return Err("call in the entry block".into());
+    }
+    // A cut at a life hook could sit after the body's write: replay (module
+    // docs). Only the instrumented verify variant emits these.
+    if calls
+        .iter()
+        .any(|&b| blocks[b].insts().iter().any(is_life_hook))
+    {
+        return Err("a verifier life hook".into());
     }
     // The copy is a region: nothing outside it (the entry is still open)
     // jumps into it, so its only way in is `fast`.
@@ -652,7 +714,7 @@ fn admit(
         written: false,
         ok: true,
     };
-    collect_lets(body, &mut walk.body_locals);
+    walk.body_locals = per_iteration_bindings(Some(condition), body);
     walk.expr(condition);
     if walk.written || !walk.ok {
         return false;
@@ -920,11 +982,16 @@ impl Walk {
 
     fn stmt(&mut self, s: &Stmt) {
         match s {
-            Stmt::Let { init, .. } => {
+            Stmt::Let { id, init, .. } => {
                 if let Some(e) = init {
                     self.expr(e);
                 } else if self.written {
                     self.ok = false;
+                }
+                // A binding not given afresh by every iteration (a `var`)
+                // is an outer local: its declaration writes it.
+                if self.ok && !self.body_locals.contains(id) {
+                    self.local_write(*id);
                 }
             }
             Stmt::Expr(e) => self.expr(e),
@@ -957,5 +1024,168 @@ impl Walk {
             }
             _ => self.ok = false,
         }
+    }
+}
+
+/// The bindings a replayed iteration gives the same value again, so writing
+/// them before a cut or side exit is unobservable: every `let`/`const` the
+/// body declares, and a binding not known lexical (a `var`, for-of's element,
+/// a compiler temporary) whose `Let` stands at the top level of the body, has
+/// an initializer, and is not mentioned by anything the iteration evaluates
+/// before it (the condition, an earlier statement, its own initializer). Any
+/// other binding keeps its value between iterations.
+pub(super) fn per_iteration_bindings(condition: Option<&Expr>, body: &[Stmt]) -> HashSet<u32> {
+    fn lexical(stmts: &[Stmt], out: &mut HashSet<u32>) {
+        for s in stmts {
+            match s {
+                Stmt::Let {
+                    id, lexical: true, ..
+                } => {
+                    out.insert(*id);
+                }
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    lexical(then_branch, out);
+                    if let Some(b) = else_branch {
+                        lexical(b, out);
+                    }
+                }
+                Stmt::Labeled { body, .. } => lexical(std::slice::from_ref(body.as_ref()), out),
+                _ => {}
+            }
+        }
+    }
+    fn mentions(e: &Expr, out: &mut HashSet<u32>) {
+        match e {
+            Expr::LocalGet(id) | Expr::Update { id, .. } => {
+                out.insert(*id);
+            }
+            Expr::LocalSet(id, _) => {
+                out.insert(*id);
+            }
+            _ => {}
+        }
+        perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| mentions(c, out));
+    }
+    /// False for a statement whose mentions this does not enumerate.
+    fn stmt_mentions(s: &Stmt, out: &mut HashSet<u32>) -> bool {
+        match s {
+            Stmt::Let { id, init, .. } => {
+                out.insert(*id);
+                if let Some(e) = init {
+                    mentions(e, out);
+                }
+                true
+            }
+            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => {
+                mentions(e, out);
+                true
+            }
+            Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => true,
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                mentions(condition, out);
+                then_branch.iter().all(|s| stmt_mentions(s, out))
+                    && else_branch
+                        .as_ref()
+                        .is_none_or(|b| b.iter().all(|s| stmt_mentions(s, out)))
+            }
+            Stmt::Labeled { body, .. } => stmt_mentions(body, out),
+            _ => false,
+        }
+    }
+    let mut fresh = HashSet::new();
+    lexical(body, &mut fresh);
+    let mut mentioned = HashSet::new();
+    if let Some(c) = condition {
+        mentions(c, &mut mentioned);
+    }
+    for s in body {
+        if let Stmt::Let {
+            id,
+            init: Some(init),
+            lexical: false,
+            ..
+        } = s
+        {
+            mentions(init, &mut mentioned);
+            if !mentioned.contains(id) {
+                fresh.insert(*id);
+            }
+            mentioned.insert(*id);
+        } else if !stmt_mentions(s, &mut mentioned) {
+            break;
+        }
+    }
+    fresh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(callee: &str) -> LlInst {
+        LlInst::Call {
+            dst: None,
+            ret: crate::types::VOID,
+            callee: callee.to_string(),
+            args: Vec::new(),
+            cconv: None,
+            gc_leaf: false,
+            no_inline: false,
+        }
+    }
+
+    /// A verify build's fast copy is not cut at the counter's check (the
+    /// update block, after the body's write): the verifier's own leaf entry
+    /// points are not calls, in both instruction forms.
+    #[test]
+    fn the_verifiers_leaf_entry_points_are_not_calls() {
+        for name in [
+            "perry_verify_facts_tick",
+            "perry_verify_facts_field",
+            "perry_verify_facts_call",
+            "perry_verify_facts_call_miss",
+            "perry_verify_facts_miss",
+            "perry_verify_facts_entry",
+            "perry_verify_facts_record_claim",
+            "perry_verify_facts_record_identity",
+            "perry_verify_facts_record_array",
+            "perry_verify_facts_families",
+            "perry_verify_facts_family_observed",
+        ] {
+            assert!(!inst_is_call(&call(name)), "{name}");
+            let raw = LlInst::Raw(format!("  call void @{name}()"));
+            assert!(!inst_is_call(&raw), "{name} raw");
+        }
+    }
+
+    /// The life hooks allocate and can collect; everything else stays a call.
+    #[test]
+    fn the_life_hooks_and_the_runtime_stay_calls() {
+        for name in [
+            "perry_verify_facts_life_dead",
+            "perry_verify_facts_life_arg",
+            "perry_verify_facts_life_arg_dead",
+            "js_array_push_f64",
+            "perry_wpfacts_check_miss",
+        ] {
+            assert!(inst_is_call(&call(name)), "{name}");
+            let raw = LlInst::Raw(format!("  %r = call i64 @{name}(i64 1)"));
+            assert!(inst_is_call(&raw), "{name} raw");
+        }
+        assert!(is_life_hook(&call("perry_verify_facts_life_dead")));
+        assert!(!is_life_hook(&call("perry_verify_facts_tick")));
+        // A raw line with a second call is still a call.
+        let two = LlInst::Raw(
+            "  call void @perry_verify_facts_tick() ; call void @js_gc_collect()".to_string(),
+        );
+        assert!(inst_is_call(&two));
     }
 }

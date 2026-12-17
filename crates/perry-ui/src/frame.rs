@@ -11,6 +11,17 @@ pub enum WindowState {
     Fullscreen,
 }
 
+impl WindowState {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "normal" => Some(Self::Normal),
+            "maximized" => Some(Self::Maximized),
+            "fullscreen" => Some(Self::Fullscreen),
+            _ => None,
+        }
+    }
+}
+
 /// The normal (unmaximized, non-fullscreen) frame, in backend coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowFrame {
@@ -39,12 +50,7 @@ impl WindowFrame {
             y: fields[2].parse().ok()?,
             width: fields[3].parse().ok()?,
             height: fields[4].parse().ok()?,
-            state: match fields[5] {
-                "normal" => WindowState::Normal,
-                "maximized" => WindowState::Maximized,
-                "fullscreen" => WindowState::Fullscreen,
-                _ => return None,
-            },
+            state: WindowState::from_name(fields[5])?,
         };
         // A terminator detects truncated writes, including a partial state name.
         (fields[6] == "end" && frame.valid()).then_some(frame)

@@ -56,6 +56,11 @@ pub struct ProgramLayoutOrdinals {
     /// layout's facts: they name the native row and get no static row, so no
     /// image record with those facts is published in front of the seed.
     pub empty_ordinary: Vec<u32>,
+    /// R-CLASS-ROW: the classes (ids, sorted) whose birth records the seed
+    /// unit may publish: one module defines the class, and its instances'
+    /// prototype identity is the class's own (a specialization shares its
+    /// generic's, which only module init registers).
+    pub class_rows: Vec<u32>,
     /// `--native-dynamic-layouts`: a catalog-only image (a native host's
     /// classic Script or worker image, run on an agent whose program image is
     /// the application's) whose class layouts are published dynamically; not
@@ -183,6 +188,7 @@ impl ProgramLayoutOrdinals {
             family_count,
             prototype_serial_end: perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
             empty_ordinary,
+            class_rows: Vec::new(),
             dynamic_layouts: false,
             reserved: WorkerReservation::default(),
         })
@@ -291,6 +297,58 @@ impl ProgramLayoutOrdinals {
 
     pub fn static_rows(&self) -> u32 {
         self.entries.len() as u32 + self.reserved.rows
+    }
+
+    /// The static rows by kind, one line (`PERRY_LAYOUT_REPORT`): what each
+    /// row of the image is for, so a new kind of row shows as a new count.
+    pub fn row_report(&self) -> String {
+        use crate::BirthProto;
+        let (mut native, mut family, mut desc, mut literal) = (0, 0, 0, 0);
+        let (mut class, mut empty, mut completed, mut prototype) = (0, 0, 0, 0);
+        for e in &self.entries {
+            match (&e.key, e.role) {
+                (LayoutKey::Native(_), _) => native += 1,
+                (_, LayoutRole::ClassFamily) => family += 1,
+                (LayoutKey::Descriptor { .. }, _) => desc += 1,
+                (LayoutKey::Identity(_, shape), _) => match shape.proto {
+                    BirthProto::Prototype(..) => prototype += 1,
+                    _ if shape.is_completed() => completed += 1,
+                    BirthProto::Literal => literal += 1,
+                    BirthProto::Class(_) if shape.key_count == 0 => empty += 1,
+                    BirthProto::Class(_) => class += 1,
+                },
+            }
+        }
+        format!(
+            "static rows {}: native {native}, family {family}, descriptor {desc}, \
+             literal birth {literal}, class birth {class}, empty-key birth {empty}, \
+             completed {completed}, prototype {prototype}, reserved {}",
+            self.static_rows(),
+            self.reserved.rows
+        )
+    }
+
+    /// Refuse an image whose static rows the runtime of `target_triple`
+    /// (`None` is the host) does not accept: it would panic when its first
+    /// agent starts. A worker image's rows lie in the application's row
+    /// space, so the last row it names counts too.
+    pub fn check_static_rows(&self, target_triple: Option<&str>) -> Result<(), String> {
+        let triple = target_triple.map_or_else(
+            crate::codegen::helpers::default_target_triple,
+            str::to_string,
+        );
+        let limit =
+            perry_abi::static_layout_rows_limit(crate::target_layout::target_is_ilp32(&triple));
+        let named = self.entries.iter().map(|e| e.ordinal + 1).max();
+        let rows = self.static_rows().max(named.unwrap_or(0));
+        if rows <= limit {
+            return Ok(());
+        }
+        Err(format!(
+            "this program needs {rows} static shape rows, but target `{triple}` accepts at most \
+             {limit}. Each distinct object shape in the program takes a row, so it has too many \
+             of them to run on this target."
+        ))
     }
 
     pub fn entry(&self, key: &LayoutKey) -> Option<&OrdinalEntry> {
@@ -564,6 +622,57 @@ mod tests {
         assert!(unsafe { header.valid() });
     }
 
+    /// An application plan of exactly `rows` static rows: the reservation
+    /// counts like any other row.
+    fn plan_of(rows: u32) -> ProgramLayoutOrdinals {
+        let plain = ProgramLayoutOrdinals::assign(native_inputs(), app_inputs()).unwrap();
+        let reserved = WorkerReservation {
+            rows: rows - plain.static_rows(),
+            families: 0,
+        };
+        let plan = ProgramLayoutOrdinals::assign_reserved(native_inputs(), app_inputs(), reserved)
+            .unwrap();
+        assert_eq!(plan.static_rows(), rows);
+        plan
+    }
+
+    #[test]
+    fn an_image_over_the_targets_static_rows_fails_at_compile_time() {
+        for (target, ilp32) in [
+            ("wasm32-unknown-wasip1", true),
+            ("arm64_32-apple-watchos10.0", true),
+            ("x86_64-unknown-linux-gnu", false),
+            ("arm64-apple-watchos26.0", false),
+        ] {
+            let limit = perry_abi::static_layout_rows_limit(ilp32);
+            assert_eq!(plan_of(limit).check_static_rows(Some(target)), Ok(()));
+            let err = plan_of(limit + 1)
+                .check_static_rows(Some(target))
+                .unwrap_err();
+            for part in [&(limit + 1).to_string(), &limit.to_string(), target] {
+                assert!(err.contains(part), "{err}");
+            }
+        }
+    }
+
+    /// A worker image owns few rows, but names them in the application's space.
+    #[test]
+    fn a_worker_image_naming_rows_over_the_limit_fails_at_compile_time() {
+        let limit = perry_abi::static_layout_rows_limit(true);
+        let worker = |app_rows| {
+            let inputs = [input("w", LayoutRole::OtherStatic, 0)];
+            let bands = LayoutBands {
+                worker_other_first: app_rows - 1,
+                worker_other_count: 1,
+                ..plan_of(app_rows).bands()
+            };
+            ProgramLayoutOrdinals::assign_in_bands(native_inputs(), inputs, bands).unwrap()
+        };
+        let target = Some("wasm32-unknown-wasip1");
+        assert_eq!(worker(limit).check_static_rows(target), Ok(()));
+        assert!(worker(limit + 1).check_static_rows(target).is_err());
+    }
+
     #[test]
     fn a_worker_image_over_its_band_fails_at_compile_time() {
         let app = ProgramLayoutOrdinals::assign_reserved(
@@ -819,11 +928,27 @@ pub(crate) fn descriptor_word(
     carried: bool,
     identity: u32,
 ) -> u32 {
+    descriptor_word_in(None, symbol, content, kind, family, carried, identity)
+}
+
+/// [`descriptor_word`] keyed under `module` instead of the module being
+/// compiled: `Some("")` for a descriptor that is one definition per program
+/// (a namespace layout named by its content), so every module that emits
+/// it reports one key and the plan gives it one row.
+pub(crate) fn descriptor_word_in(
+    module: Option<&str>,
+    symbol: &str,
+    content: String,
+    kind: u8,
+    family: bool,
+    carried: bool,
+    identity: u32,
+) -> u32 {
     MODULE.with(|m| {
         let mut m = m.borrow_mut();
         let input = OrdinalInput {
             key: LayoutKey::Descriptor {
-                module: m.module.clone(),
+                module: module.map_or_else(|| m.module.clone(), str::to_owned),
                 symbol: symbol.into(),
                 content: content.into_bytes(),
             },
@@ -836,11 +961,14 @@ pub(crate) fn descriptor_word(
                 LayoutRole::OtherStatic
             },
         };
-        if m.collecting {
-            m.inputs.push(input);
+        // A descriptor that carries no word (`carried` false: its layout id
+        // is 0, which the runtime walk skips) is no row of the image: it is
+        // not an input of the plan, so it takes no static row.
+        if !carried {
             return 0;
         }
-        if !carried {
+        if m.collecting {
+            m.inputs.push(input);
             return 0;
         }
         if identity != 0 {
@@ -917,13 +1045,27 @@ pub(crate) fn emit_requests(
     }
 }
 
-pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) {
+/// R-CLASS-ROW: does the seed unit publish the records of `shape`, a class
+/// content, so that module init mints nothing for it?
+pub(crate) fn class_row_published(shape: &crate::BirthShape) -> bool {
+    matches!(shape.proto, crate::BirthProto::Class(cid)
+        if current_plan().class_rows.binary_search(&cid).is_ok())
+}
+
+/// The content a class of birth content `birth` is born on before its
+/// constructor adds the fields: no key, `live` inline slots.
+pub(crate) fn deferred_content(birth: &crate::BirthShape, live: u32) -> crate::BirthShape {
     let mut content = birth.clone();
     content.keys.clear();
     content.key_count = 0;
     content.live = live;
     content.rep = 0;
     content.typed = None;
+    content
+}
+
+pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) {
+    let content = deferred_content(birth, live);
     let plan = current_plan();
     if content.is_empty_ordinary() {
         if let (Some(&id), Some(word)) = (
@@ -1001,6 +1143,53 @@ mod empty_ordinary_tests {
             ProgramLayoutOrdinals::assign([], [identity_input(&empty(0), 0x8000_0360)]).unwrap();
         assert_eq!(bare.static_rows(), 1);
         assert!(bare.empty_ordinary.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod descriptor_input_tests {
+    use super::*;
+
+    fn collect(module: &str, f: impl FnOnce()) -> Vec<OrdinalInput> {
+        begin_module(module, Default::default(), true);
+        f();
+        take_module_layout_inputs()
+    }
+
+    /// A descriptor whose word is not carried (layout id 0, which the
+    /// startup walk skips) is no input of the plan, so it takes no row.
+    #[test]
+    fn a_descriptor_without_a_carried_word_takes_no_row() {
+        let inputs = collect("m", || {
+            assert_eq!(descriptor_word("dead", "k".into(), 0, false, false, 0), 0);
+            assert_eq!(descriptor_word("live", "k".into(), 0, false, true, 0), 0);
+        });
+        assert_eq!(inputs.len(), 1);
+        assert!(matches!(&inputs[0].key, LayoutKey::Descriptor { symbol, .. } if symbol == "live"));
+    }
+
+    /// A descriptor keyed program-wide (`descriptor_word_in(Some(""))`)
+    /// reported by two modules is one row; a module-keyed one is two.
+    #[test]
+    fn a_program_wide_descriptor_reported_by_two_modules_is_one_row() {
+        let mut inputs = Vec::new();
+        for module in ["a", "b"] {
+            inputs.extend(collect(module, || {
+                descriptor_word_in(Some(""), "shared", "k".into(), 2, false, true, 0);
+                descriptor_word("own", "k".into(), 2, false, true, 0);
+            }));
+        }
+        let plan = ProgramLayoutOrdinals::assign([], inputs).unwrap();
+        let symbols: Vec<_> = plan
+            .entries
+            .iter()
+            .map(|e| match &e.key {
+                LayoutKey::Descriptor { module, symbol, .. } => format!("{module}:{symbol}"),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(symbols.len(), 3, "{symbols:?}");
+        assert_eq!(symbols.iter().filter(|s| *s == ":shared").count(), 1);
     }
 }
 

@@ -390,10 +390,10 @@ fn typed_feedback_trace_dump_runs_before_entry_return() {
 /// attribute-free header (which failed the whole test on unrelated attribute
 /// changes, #7490).
 fn entry_fn_body(ir: &str) -> &str {
-    let sig = "define i32 @main()";
+    let sig = "define i32 @main(";
     let sig_start = ir
         .find(sig)
-        .expect("entry module should define `i32 @main()`");
+        .expect("entry module should define `i32 @main`");
     let line_end = sig_start
         + ir[sig_start..]
             .find('\n')

@@ -1597,12 +1597,10 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // * **No remembered-set entry can be created** — that is `skip_remembering`'s
     //   existing proof, which this reuses verbatim (it is a precondition here).
     //   With no young generation left, `remembered_set_clear()` is exact.
-    // * **The address-keyed death-pruning passes prune nothing anyway.**
-    //   `dead_owner::owner_is_dead` and the map/set/error/lazy-tape finalizers
-    //   all ask `dead_owner::minor_side_owner_is_dead` (#12141), which requires
-    //   the owner's block to be from-space; after the retag none is.
-    //   They still run below, and still find nothing, at their usual O(registered
-    //   holders) cost.
+    // * **No object dies in it.** The weak passes, the address-keyed death
+    //   prunes and the from-space finalizers all ask `gc::died_in_this_minor`,
+    //   which is false for every object of an untraced cycle
+    //   (`CopyingPointerSet::traced`); the finalizers and prunes do not run.
     // * **Weak semantics need marks**, so a cycle with any weak-target holder
     //   registered is excluded outright.
     // * **The malloc sweep and `Longlived` marking need marks**, so this reuses
@@ -1635,6 +1633,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         && !crate::weakref::weak_target_holders_allocated()
         && instrument_veto.is_none()
         && super::should_promote_young_untraced();
+    collector.heap.ptrs.traced.set(!untraced);
     if !untraced {
         collector.in_place_blocks = promotion.block_ranges().collect();
     }
@@ -1707,7 +1706,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let scanners: Vec<MutableRootScannerEntry> = if untraced {
         Vec::new()
     } else {
-        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone())
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec())
     };
     {
         let mut root_sources = trace
@@ -1893,7 +1892,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         let scanners: Vec<MutableRootScannerEntry> = if untraced {
             Vec::new()
         } else {
-            MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone())
+            MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec())
         };
         let mut root_sources = trace
             .as_mut()
@@ -2173,7 +2172,10 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let finalization = if untraced {
         super::copying_phase::CopiedMinorFinalizationDiag::default()
     } else {
-        finalize_dead_copied_minor_from_space_side_allocations::<DIAGNOSTICS>(malloc_sweep_due)
+        finalize_dead_copied_minor_from_space_side_allocations::<DIAGNOSTICS>(
+            malloc_sweep_due,
+            collector.heap.ptrs.traced(),
+        )
     };
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
         diag.add_nanos(Phase::DeadOwnerSideTablePruning, finalization.dead_owner_ns);

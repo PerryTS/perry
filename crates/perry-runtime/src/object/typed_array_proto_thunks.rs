@@ -438,14 +438,13 @@ unsafe fn uint8_species_slice(
     if method == "slice" {
         let made = species::species_create_length(&species::SpeciesChoice::Custom(c), kind, count);
         let made = scope.root_nanbox_f64(made);
-        for n in 0..count {
-            // The constructor ran program code: re-read both cells each step.
+        if count == 0 {
+            return made.get_nanbox_f64();
+        }
+        let live = crate::buffer::store::validated_length(recv.live().0);
+        for n in 0..count.min(live.saturating_sub(start)) {
             let (addr, _) = recv.live();
-            let value = if start + n < uint8_len(addr) {
-                uint8_get(addr, start + n) as f64
-            } else {
-                undefined()
-            };
+            let value = uint8_get(addr, start + n) as f64;
             let out = crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
                 .unwrap_or(0);
             crate::typedarray_props::species_result_store(out, n, value);
@@ -454,7 +453,7 @@ unsafe fn uint8_species_slice(
     }
     let (addr, _) = recv.live();
     let buffer = crate::buffer::ensure_buffer_ab_alias(addr);
-    let offset = crate::buffer::buffer_byte_offset(addr) as usize + start;
+    let offset = crate::buffer::view::lookup(addr).map_or(0, |v| v.offset) as usize + start;
     let length = if end_absent && crate::buffer::view::is_length_tracking(addr) {
         undefined()
     } else {
@@ -645,23 +644,30 @@ unsafe fn uint8_includes(addr: usize, args: &[f64]) -> f64 {
 /// # Safety
 /// `addr` is a live registered byte-indexed buffer.
 pub(crate) unsafe fn uint8_array_to_string(addr: usize) -> f64 {
-    uint8_join(addr, undefined())
+    uint8_join(
+        addr,
+        undefined(),
+        crate::buffer::store::validated_length(addr),
+    )
 }
 
-unsafe fn uint8_join(addr: usize, separator_value: f64) -> f64 {
+unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     let separator = if is_undefined_arg(separator_value) {
-        ",".to_string()
+        b",".to_vec()
     } else {
         let separator = crate::value::js_jsvalue_to_string(separator_value);
-        crate::string::string_as_str(separator as *const crate::string::StringHeader).to_string()
+        crate::string::string_as_bytes(separator as *const crate::string::StringHeader).to_vec()
     };
-    let len = uint8_len(addr);
-    let mut result = String::new();
-    for i in 0..len {
+    let present = len.min(uint8_len(addr));
+    let mut result = Vec::new();
+    for i in 0..present {
         if i > 0 {
-            result.push_str(&separator);
+            result.extend_from_slice(&separator);
         }
-        result.push_str(&uint8_get(addr, i).to_string());
+        result.extend_from_slice(uint8_get(addr, i).to_string().as_bytes());
+    }
+    for _ in present.max(1)..len {
+        result.extend_from_slice(&separator);
     }
     let out = crate::string::js_string_from_bytes(result.as_ptr(), result.len() as u32);
     std::hint::black_box(&result);
@@ -910,7 +916,12 @@ unsafe fn uint8_slice_body(
     uint8_brand: bool,
     cell_plain: Option<bool>,
 ) -> f64 {
-    let len = uint8_len(addr);
+    // subarray defers the detached check to the species constructor.
+    let len = if method == "slice" {
+        crate::buffer::store::validated_length(addr)
+    } else {
+        uint8_len(addr)
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = RootedUint8Buffer::new(&scope, addr);
     let start = uint8_relative_index_arg(args, 0, len, 0);
@@ -929,8 +940,10 @@ unsafe fn uint8_slice_body(
     }
     let (addr, _) = recv.live();
     let source = addr as *const crate::buffer::BufferHeader;
-    let result = if method == "slice" {
-        crate::buffer::buffer_slice_copy(source, start as i32, end as i32)
+    let result = if method == "slice" && end <= start {
+        uint8_alloc_same_type(0)
+    } else if method == "slice" {
+        crate::buffer::copy_byte_range(source, start as u32, (end - start) as u32)
     } else {
         crate::buffer::js_buffer_slice(source, start as i32, end as i32)
     };
@@ -956,7 +969,24 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
     method: &str,
     args: &[f64],
 ) -> Option<f64> {
-    let len = uint8_len(addr);
+    // These methods validate at their own spec steps.
+    match method {
+        "slice" | "subarray" => {
+            let uint8_brand = crate::buffer::is_uint8array_buffer(addr);
+            return Some(uint8_slice_body(addr, method, args, uint8_brand, None));
+        }
+        "set" => {
+            return Some(super::dispatch_buffer_method(
+                addr,
+                method,
+                args.as_ptr(),
+                args.len(),
+            ))
+        }
+        "entries" | "keys" | "values" => return Some(uint8_iterator(addr, method)),
+        _ => {}
+    }
+    let len = crate::buffer::store::validated_length(addr);
     // Root the receiver for the whole dispatch. Its ADDRESS is then taken from
     // the root once per arm — after the callback validation, before the loop —
     // rather than being carried in from the parameter; see `RootedUint8Buffer`
@@ -969,24 +999,12 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
     let addr = ();
 
     let result = match method {
-        "set" => {
-            let mut args_ptr = std::ptr::null();
-            if !args.is_empty() {
-                args_ptr = args.as_ptr();
-            }
-            let (addr, _) = recv.live();
-            super::dispatch_buffer_method(addr, method, args_ptr, args.len())
-        }
         "at" => match uint8_at_index(args, len) {
-            Some(index) => uint8_get(recv.live().0, index) as f64,
+            Some(index) => {
+                crate::buffer::js_buffer_index_get_value(recv.live().0 as *const _, index as i32)
+            }
             None => undefined(),
         },
-        "entries" | "keys" | "values" => uint8_iterator(recv.live().0, method),
-        "slice" | "subarray" => {
-            let (addr, _) = recv.live();
-            let uint8_brand = crate::buffer::is_uint8array_buffer(addr);
-            return Some(uint8_slice_body(addr, method, args, uint8_brand, None));
-        }
         "copyWithin" => {
             let to = uint8_relative_index_arg(args, 0, len, 0);
             let from = uint8_relative_index_arg(args, 1, len, 0);
@@ -994,6 +1012,8 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let count = final_.saturating_sub(from).min(len.saturating_sub(to));
             let (addr, receiver) = recv.live();
             if count > 0 {
+                let live = crate::buffer::store::validated_length(addr);
+                let count = count.min(live.saturating_sub(from.max(to)));
                 let block: Vec<u8> = (0..count).map(|i| uint8_get(addr, from + i)).collect();
                 for (i, value) in block.into_iter().enumerate() {
                     uint8_set(addr, to + i, value);
@@ -1009,7 +1029,8 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let start = uint8_relative_index_arg(args, 1, len, 0);
             let end = uint8_relative_index_arg(args, 2, len, len);
             let (addr, receiver) = recv.live();
-            for i in start..end {
+            let live = crate::buffer::store::validated_length(addr);
+            for i in start..end.min(live) {
                 uint8_set(addr, i, value);
             }
             receiver
@@ -1184,8 +1205,8 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
         "includes" => uint8_includes(recv.live().0, args),
         "indexOf" => uint8_index_of(recv.live().0, args),
         "lastIndexOf" => uint8_last_index_of(recv.live().0, args),
-        "join" => uint8_join(recv.live().0, arg_or_undefined(args, 0)),
-        "toLocaleString" => uint8_join(recv.live().0, undefined()),
+        "join" => uint8_join(recv.live().0, arg_or_undefined(args, 0), len),
+        "toLocaleString" => uint8_join(recv.live().0, undefined(), len),
         "reduce" | "reduceRight" => {
             let cb = RootedCallback4::new(&scope, validate_callback(args));
             if len == 0 && args.len() < 2 {
@@ -1251,7 +1272,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 values.sort_unstable();
             } else {
                 let cmp = RootedCallback2::new(&scope, cmp);
-                values.sort_by(|a, b| {
+                crate::cold_sort::sort_by_dyn(&mut values, &mut |a, b| {
                     let r = cmp.call(*a as f64, *b as f64);
                     if r < 0.0 {
                         std::cmp::Ordering::Less

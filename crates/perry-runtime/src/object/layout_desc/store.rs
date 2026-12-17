@@ -76,6 +76,10 @@ unsafe fn later_late_key_present(
                     && orders_with(keys, pos, p)
             });
     }
+    // A private field has no place in that order either way.
+    if super::super::key_attrs::entry_is_private(super::super::key_attrs::keys_entry(keys, pos)) {
+        return false;
+    }
     let (words, len) = super::super::key_attrs::storage_slot_words(keys);
     let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
     let category = |p: u32| {

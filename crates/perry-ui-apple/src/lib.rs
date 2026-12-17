@@ -7,18 +7,32 @@
 //! the function that needs them, behind `cfg(target_os)`.
 #![cfg(target_vendor = "apple")]
 
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod app;
+pub mod assets;
+pub mod callbacks;
 pub mod crash_log;
+#[cfg(not(target_os = "macos"))]
+mod desktop_only;
 pub mod device;
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod exports;
 mod ffi;
 mod gc;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod input;
 pub mod log;
 pub mod media;
+pub mod queue;
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod state;
 pub mod system;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod uikit;
 #[cfg(any(target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
 mod unsupported;
+
+#[cfg(not(target_os = "watchos"))]
+pub mod widgets;
 
 pub use gc::ensure_gc_scanner_registered;

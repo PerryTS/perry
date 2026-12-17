@@ -70,9 +70,9 @@ toolbarAddItem(toolbar, "new",  "New",  () => status.set("tb/new"))
 toolbarAddItem(toolbar, "save", "Save", () => status.set("tb/save"))
 toolbarAddItem(toolbar, "run",  "Run",  () => status.set("tb/run"))
 
-// `toolbarAttach(toolbar, window)` mounts onto a specific window.
+// Or `toolbarAttach(toolbar, 0)` for the window of the `App`.
 const win = Window("Toolbar Demo", 800, 600)
-toolbarAttach(toolbar, win as unknown as number)
+toolbarAttach(toolbar, win)
 // ANCHOR_END: toolbar
 
 App({

@@ -43,6 +43,8 @@
 //! # Ok::<(), perry_http_client::Error>(())
 //! ```
 
+#![forbid(unsafe_code)]
+
 pub mod http;
 pub mod multipart;
 pub mod tls;

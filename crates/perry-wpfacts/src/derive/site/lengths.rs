@@ -37,6 +37,8 @@ pub(in crate::derive) fn own_length(m: &Model, toks: &[Tok], prim: u16) -> Optio
 /// unless a builtin prototype is written ([`builtin_protos_unwritten`]).
 /// Each receiver's read is its builtin's: a NativeMember over two
 /// families, as OwnLength is over Arrays and Strings.
+/// R-NULLISH-FAMILY: `null`/`undefined` beside typed arrays only (no Array,
+/// no String) are TypeError arms (7.3.2 GetV, 7.1.18 ToObject).
 pub(in crate::derive) fn indexed_length(
     m: &Model,
     s: &crate::r#gen::ReadSite,
@@ -45,6 +47,16 @@ pub(in crate::derive) fn indexed_length(
 ) -> Option<Vec<String>> {
     use crate::builtins::NativeFamily;
     let (prim, mut receivers) = nullish_arms(m, toks, prim).unwrap_or((prim, Vec::new()));
+    // R-NULLISH-FAMILY: nullish beside typed arrays only (no Array, no
+    // String): the TypeError arm of each nullish value.
+    let nn_obj = prim & (crate::model::prim::NULL | crate::model::prim::UNDEF);
+    if nn_obj != 0 {
+        if prim & !nn_obj != 0 || toks.iter().any(|&t| !m.closed_marker(t) && exact_array(m, t)) {
+            return None;
+        }
+        receivers.extend(typeerror_arms(nn_obj));
+    }
+    let prim = prim & !nn_obj;
     if prim != 0 && prim != crate::model::prim::STR {
         if why_indexed() {
             eprintln!(

@@ -339,7 +339,9 @@ impl Model {
             let n = n as NodeId;
             for c in nd.cons.iter() {
                 match c {
-                    Cons::Load { dst, .. } if want.contains(dst) => {
+                    Cons::Load { dst, .. } | Cons::ExportsLoad { dst, .. }
+                        if want.contains(dst) =>
+                    {
                         recv_of.entry(*dst).or_default().push(n)
                     }
                     Cons::Store {
@@ -481,7 +483,7 @@ impl Model {
             let mut k = 0;
             for (n, nd) in self.nodes.iter().enumerate() {
                 for c in nd.cons.iter() {
-                    if let Cons::Load { key, dst, .. } = c {
+                    if let Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } = c {
                         if cn.contains(dst) && k < 8 {
                             k += 1;
                             let kk = match key {

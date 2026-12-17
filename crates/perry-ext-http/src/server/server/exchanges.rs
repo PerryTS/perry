@@ -48,18 +48,28 @@ pub(in crate::server) fn finish(owner: f64) {
         return;
     }
     if with_base_server(object_handle(owner), |s| {
-        s.pending.is_empty() && s.in_flight.is_empty() && s.pending_client_errors.is_empty()
+        s.pending.is_empty()
+            && s.in_flight.is_empty()
+            && s.pending_client_errors.is_empty()
+            && !s.body_ready
     }) == Some(true)
     {
         READY.with_borrow_mut(|ready| ready.retain(|entry| entry.to_bits() != owner.to_bits()));
     }
 }
 
+/// The private child's array of queued exchanges: `[request, response]` of
+/// slot `n` at `2n` and `2n + 1`.
+const EXCHANGES: &str = "exchanges";
+
+fn array_of(value: f64) -> *mut perry_ffi::ArrayHeader {
+    object_handle(value) as *mut perry_ffi::ArrayHeader
+}
+
 pub(in crate::server) fn save(owner: TransientRootedNanbox, request: f64, response: f64) -> usize {
     let scope = TransientRootScope::enter();
     let request = scope.root_nanbox(request);
     let response = scope.root_nanbox(response);
-    let child = scope.root_nanbox(object::child(owner.get()));
     let slot = with_base_server_mut(object_handle(owner.get()), |state| {
         state.free_exchange_slots.pop().unwrap_or_else(|| {
             let slot = state.next_exchange_slot;
@@ -68,27 +78,56 @@ pub(in crate::server) fn save(owner: TransientRootedNanbox, request: f64, respon
         })
     })
     .expect("HTTP exchange owner has its private state");
-    net::own_set(child.get(), &format!("request{slot}"), request.get());
-    net::own_set(child.get(), &format!("response{slot}"), response.get());
+    let child = scope.root_nanbox(object::child(owner.get()));
+    let exchanges = net::record_get(child.get(), EXCHANGES);
+    let word = |value: &TransientRootedNanbox| JsValue::from_bits(value.get().to_bits());
+    let exists = JsValue::from_bits(exchanges.to_bits()).is_pointer();
+    // SAFETY: the child's own array; a stored slot allocates nothing, and the
+    // growing path reloads each word from its root after every allocation.
+    unsafe {
+        if exists && 2 * slot < perry_ffi::js_array_length(array_of(exchanges)) as usize {
+            let exchanges = array_of(exchanges);
+            perry_ffi::js_array_set(exchanges, 2 * slot as u32, word(&request));
+            perry_ffi::js_array_set(exchanges, 2 * slot as u32 + 1, word(&response));
+        } else {
+            let exchanges = if exists {
+                array_of(exchanges)
+            } else {
+                perry_ffi::js_array_alloc(2)
+            };
+            let exchanges = perry_ffi::js_array_push(exchanges, word(&request));
+            let exchanges = perry_ffi::js_array_push(exchanges, word(&response));
+            let exchanges = f64::from_bits(JsValue::from_object_ptr(exchanges.cast::<u8>()).bits());
+            net::own_set(child.get(), EXCHANGES, exchanges);
+        }
+    }
     schedule(owner.get());
     slot
 }
 
 pub(in crate::server) fn values(owner: f64, slot: usize) -> (f64, f64) {
-    let child = object::child(owner);
-    (
-        net::record_get(child, &format!("request{slot}")),
-        net::record_get(child, &format!("response{slot}")),
-    )
+    let exchanges = array_of(net::record_get(object::child(owner), EXCHANGES));
+    // SAFETY: `save` stored both words of `slot`.
+    let word = |index: usize| unsafe {
+        f64::from_bits(perry_ffi::js_array_get(exchanges, index as u32).bits())
+    };
+    (word(2 * slot), word(2 * slot + 1))
 }
 
 pub(in crate::server) fn release(owner: f64, slot: usize) {
-    let child = JsValue::from_bits(object::child(owner).to_bits());
-    // Both keys were created by save. Clearing an own data slot performs
-    // the generational barrier and cannot allocate or run user code.
-    unsafe {
-        perry_ffi::object_record_set(child, &format!("request{slot}"), JsValue::UNDEFINED);
-        perry_ffi::object_record_set(child, &format!("response{slot}"), JsValue::UNDEFINED);
-    }
+    take(owner, slot);
+}
+
+/// The words of `slot`, which is free again.
+pub(in crate::server) fn take(owner: f64, slot: usize) -> (f64, f64) {
+    let exchanges = array_of(net::record_get(object::child(owner), EXCHANGES));
+    // SAFETY: `save` created both elements: each clear is one element store.
+    let word = |index: usize| unsafe {
+        let word = f64::from_bits(perry_ffi::js_array_get(exchanges, index as u32).bits());
+        perry_ffi::js_array_set(exchanges, index as u32, JsValue::UNDEFINED);
+        word
+    };
+    let words = (word(2 * slot), word(2 * slot + 1));
     with_base_server_mut(object_handle(owner), |s| s.free_exchange_slots.push(slot));
+    words
 }

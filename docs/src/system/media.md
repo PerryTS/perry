@@ -37,12 +37,12 @@ if (player === 0) {
 | Function | Returns | Notes |
 | --- | --- | --- |
 | `createPlayer(url)` | handle (1+) or `0` on failure | HTTP/HTTPS or `file://` |
-| `play(handle)` | void | Resumes if paused |
+| `play(handle)` | void | Resumes if paused; after the end, starts again. While loading, playback begins once buffered |
 | `pause(handle)` | void | Position preserved |
 | `stop(handle)` | void | Resets position to 0 |
 | `seek(handle, seconds)` | void | |
 | `setVolume(handle, volume)` | void | 0.0–1.0, clamped |
-| `setRate(handle, rate)` | void | 1.0 = normal; Apple supports 0.5–2.0 |
+| `setRate(handle, rate)` | void | 1.0 = normal; Apple supports 0.5–2.0. It does not start a paused player, and a rate of 0 or less does nothing |
 | `getCurrentTime(handle)` | seconds | |
 | `getDuration(handle)` | seconds | `0` if live / loading |
 | `getState(handle)` | `MediaState` | See states below |
@@ -73,11 +73,12 @@ event has been historically flaky on the web / Chromecast — the same
 belt-and-braces is cheap to apply on every backend so a `perry/media`
 consumer can rely on `ended` firing once per track.
 
-The fallback engages only after `play()` has been called and `duration`
-is known (live streams report `+inf`, which sanitises to `0` and disables
-the fallback). Window: 0.25s before duration. The native signal sets the
-flag first when it works; the fallback sets the same flag on the polling
-tick if the signal hasn't arrived.
+The fallback engages only when a player stops by itself after `play()`
+and `duration` is known (live streams report `+inf`, which sanitises to `0` and disables
+the fallback). Window: 0.25s before duration. Each polling tick compares the
+position again, and `seek`, `stop` and a new `play` clear the native signal,
+so a player that moves away from its end leaves `ended`. Android has no
+native signal here and relies on the position alone.
 
 ## Platform implementations
 
@@ -152,9 +153,8 @@ calling code. Implementation detail varies:
   The `prepare()` call runs on a background worker thread to avoid
   blocking the UI on network buffering.
 - **GTK4** — driven by a `glib::timeout_add_local` timer on the GLib
-  main loop. EOS / error messages arrive on the GStreamer bus and get
-  forwarded to per-player atomic flags via a `bus.add_watch_local`
-  closure.
+  main loop. EOS / error messages arrive on the GStreamer bus, and the
+  next tick reads them.
 - **Windows** — driven from the `GetMessageW` / `PeekMessageW` message
   loop after each dispatch, throttled to 100 ms by wall-clock comparison.
 - **HarmonyOS** — Perry's `.so` cannot reach `@ohos.multimedia.media`

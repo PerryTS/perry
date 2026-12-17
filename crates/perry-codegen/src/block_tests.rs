@@ -324,3 +324,80 @@ fn regs_are_function_unique_not_block_unique() {
     assert_eq!(r1, "%r1");
     assert_eq!(r2, "%r2");
 }
+
+#[test]
+fn widened_i32_source_stops_at_the_definition_of_the_value() {
+    use crate::types::{DOUBLE, I32};
+    let counter = std::rc::Rc::new(super::RegCounter::new());
+    let mut other = super::LlBlock::new("other", counter.clone());
+    let foreign = other.sitofp(I32, "%x", DOUBLE);
+    let mut block = super::LlBlock::new("entry", counter);
+    let signed = block.sitofp(I32, "%a", DOUBLE);
+    let unsigned = block.uitofp(I32, "%b", DOUBLE);
+    let sum = block.fadd(&signed, &unsigned);
+    for _ in 0..4 {
+        block.fadd("1.0", "2.0");
+    }
+    // Defined here by a widening: its source, from either cast.
+    assert_eq!(block.widened_i32_source(&signed).as_deref(), Some("%a"));
+    assert_eq!(block.widened_i32_source(&unsigned).as_deref(), Some("%b"));
+    // Defined here by something else: the scan ends at that definition.
+    assert_eq!(block.widened_i32_source(&sum), None);
+    // Not defined here: another block's register, a constant, a parameter.
+    assert_eq!(block.widened_i32_source(&foreign), None);
+    assert_eq!(block.widened_i32_source("1.0"), None);
+    assert_eq!(block.widened_i32_source("%arg3"), None);
+    assert_eq!(block.widened_i32_source("%this_closure"), None);
+    // The fast ToInt32 of a widened double is the i32 itself, no conversion.
+    let before = block.insts().len();
+    assert_eq!(block.toint32_fast(&signed), "%a");
+    assert_eq!(block.insts().len(), before);
+    // A double that was not widened is converted.
+    block.toint32_fast(&sum);
+    assert!(block.insts().len() > before);
+}
+
+#[test]
+fn a_branch_into_an_emitter_cold_arm_is_weighted_unlikely() {
+    use crate::types::{I1, VOID};
+    let mut f = crate::function::LlFunction::new("f", VOID, vec![(I1, "%c".to_string())]);
+    let entry = f.create_block("entry").label.clone();
+    let fast = f.create_block("x.fast").label.clone();
+    let slow = f.create_cold_block("x.slow").label.clone();
+    let other = f.create_block("x.other").label.clone();
+    let rendered = |b: &super::LlBlock| {
+        b.insts()
+            .iter()
+            .map(|i| {
+                let mut line = String::new();
+                i.render_into(&mut line);
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let block = f.block_mut(0).unwrap();
+    assert_eq!(block.label, entry);
+    block.cond_br("%c", &fast, &slow);
+    let text = rendered(block);
+    assert!(
+        text.ends_with(&format!(
+            "br i1 %c, label %{fast}, label %{slow}, !prof !{{!\"branch_weights\", i32 2000, i32 1}}"
+        )),
+        "{text}"
+    );
+    let block = f.block_mut(1).unwrap();
+    block.cond_br("%c", &slow, &other);
+    assert!(
+        rendered(block).ends_with("i32 1, i32 2000}"),
+        "{}",
+        rendered(block)
+    );
+    // Neither side, or both sides, cold: no weights.
+    let block = f.block_mut(3).unwrap();
+    block.cond_br("%c", &fast, &other);
+    assert!(!rendered(block).contains("!prof"));
+    let block = f.block_mut(2).unwrap();
+    block.cond_br("%c", &slow, &slow);
+    assert!(!rendered(block).contains("!prof"));
+}

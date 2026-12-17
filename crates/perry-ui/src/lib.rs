@@ -1,17 +1,48 @@
+pub mod ad_banner;
+pub mod assets;
 pub mod binding;
-pub mod canvas_font;
+pub mod bottom_nav;
+pub mod callback;
+pub mod canvas;
+pub mod capture;
+pub mod color;
+pub mod command_palette;
+pub mod dialog;
+pub mod drag_drop;
+mod exports;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod frame;
+pub mod gallery;
+pub mod geisterhand;
+pub mod js;
 pub mod key_dispatch;
 pub mod keys;
+pub mod lazy_list;
 pub mod link;
+pub mod locale;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod main_window;
+pub mod media;
+pub mod menu;
+pub mod navigation;
+pub mod pointer;
+pub mod pump;
 pub mod reactive;
+pub mod rich_text;
+pub mod screenshot;
+pub mod scroll_view;
 pub mod slots;
 pub mod sound_level;
 pub mod state;
+pub mod storage;
 pub mod styling_matrix;
 pub mod test_mode;
-pub mod webview_navigation;
+pub mod toast;
+pub mod toolbar;
+pub mod tooltip;
+pub mod tree;
+pub mod unsupported;
+pub mod webview;
 pub mod widget;
 pub mod window;
 
@@ -22,9 +53,14 @@ use perry_ffi::{
 };
 
 pub use keys::{KeyCode, KEY_TABLE};
-pub use perry_ui_model::scroll_end;
+pub use perry_ui_model::{control_size::ControlSize, scroll_end};
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};
+
+/// An empty runtime string in the form the `perry_*` functions return.
+pub fn empty_string() -> i64 {
+    perry_ffi::alloc_string("").as_raw() as i64
+}
 
 static GC_REGISTERED: Once = Once::new();
 
@@ -46,6 +82,7 @@ impl StandaloneRootScanner for UiRoots {
     const SOURCE: &'static str = "perry-ui";
 
     fn scan(visitor: &mut GcRootVisitor<'_>) {
+        callback::scan_gc_roots(visitor);
         key_dispatch::scan_key_dispatch_gc_roots(visitor);
         reactive::scan_gc_roots(visitor);
     }

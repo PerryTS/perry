@@ -963,7 +963,7 @@ pub(crate) fn try_lower_index_get(
         // for this one indexed read and merge back at the exact source point.
         let continue_label = ctx.block_label(continue_idx);
         let fallback = (!fact.u32_index_elements).then(|| {
-            let fallback_idx = ctx.new_block("packed_index.generic_fallback");
+            let fallback_idx = ctx.new_cold_block("packed_index.generic_fallback");
             let read_merge_idx = ctx.new_block("packed_index.revalidated_merge");
             let fallback_label = ctx.block_label(fallback_idx);
             (fallback_idx, read_merge_idx, fallback_label)
@@ -1246,7 +1246,7 @@ fn begin_repeated_read_cache(
     let valid_and_same = ctx.block().and(I1, &valid, &same_counter);
     let hit = ctx.block().and(I1, &valid_and_same, &clean);
     let hit_idx = ctx.new_block("stable_packed.indexed_read.cache_hit");
-    let miss_idx = ctx.new_block("stable_packed.indexed_read.cache_miss");
+    let miss_idx = ctx.new_cold_block("stable_packed.indexed_read.cache_miss");
     let merge_idx = ctx.new_block("stable_packed.indexed_read.cache_merge");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
@@ -1656,7 +1656,7 @@ pub(super) fn lower(
     let admission_idx = ctx.current_block;
 
     let fast_pre_idx = ctx.new_block("stable_packed.loop.fast.preheader");
-    let slow_pre_idx = ctx.new_block("stable_packed.loop.slow.preheader");
+    let slow_pre_idx = ctx.new_cold_block("stable_packed.loop.slow.preheader");
     let merge_idx = ctx.new_block("stable_packed.loop.merge");
     let fast_pre_label = ctx.block_label(fast_pre_idx);
     let slow_pre_label = ctx.block_label(slow_pre_idx);
@@ -1698,6 +1698,7 @@ pub(super) fn lower(
             body,
             &std::collections::BTreeSet::from([candidate.array_id]),
             candidate.counter_id,
+            false,
             false,
             false,
             false,

@@ -565,6 +565,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/check_file_size.sh
       - name: Buffer layout zero-debt gate
+        if: ${{ !cancelled() }}
         run: ./scripts/check_buffer_layout.sh --self-test && ./scripts/check_buffer_layout.sh
 
       # #7846: erased TypeScript annotations and initializer-refined local
@@ -1001,6 +1002,7 @@ jobs:
       # a PR that changes a runtime signature regenerates the table itself
       # (`python3 scripts/runtime_abi_check.py --emit-wasm-abi`).
       - name: Native runtime ABI consistency
+        if: ${{ !cancelled() }}
         run: |
           python3 scripts/runtime_abi_check.py --self-test
           python3 scripts/runtime_abi_check.py --check-native
@@ -2131,11 +2133,6 @@ jobs:
               export PERRY_TEST_RUNTIME_PREBUILT=1
             else
               runtime_packages=(-p perry-runtime -p perry-stdlib -p perry-runtime-static -p perry-stdlib-static)
-              if printf '%s\n' "$SUITES" | grep -qE '^perry issue_10079_script_block_function_hoisting '; then
-                # The pinned script/ESM matrix uses --platform bun, whose
-                # startup installs the net provider even without imports.
-                runtime_packages+=(-p perry-ext-net)
-              fi
               cargo build --release "${runtime_packages[@]}"
               scripts/gc_call_effects/sidecars.sh target/release
             fi
@@ -3417,9 +3414,7 @@ jobs:
       - name: Install the npm packages the gap tests' oracle imports
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # Every case links the archives gap-suite-build compiled once, except
-      # ext-routed ones (http/net/ws/zlib/events): no single prebuilt stdlib
-      # serves them, so they take the per-case auto-optimize path.
+      # Every case links the archives gap-suite-build compiled once.
       - name: Download the shared fast-mode build
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
@@ -5237,7 +5232,7 @@ jobs:
         key: wasi-native
         save: "true"
     - name: WASI native EH toolchain and codegen regression
-      run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi -- --test-threads=1 wasm_eh wasm_function_records
+      run: cargo test --locked --profile perry-dev -p perry-codegen --lib --features target-wasi -- --test-threads=1 wasm_eh wasm_body_names_its_record no_function_record
     - name: Link-argument and flavour unit tests (feature-enabled)
       shell: bash
       run: |

@@ -115,9 +115,6 @@ unsafe fn apply_to_json(value: f64) -> f64 {
     // is silently skipped for a top-level/replacer-walked BigInt (test262
     // JSON/stringify/value-bigint-order). Mirror the no-replacer path's
     // `serialize_bigint`, which already applies this.
-    if page_handle::is_page(bits) {
-        return page_handle::copy(value);
-    }
     if (bits & 0xFFFF_0000_0000_0000) == BIGINT_TAG {
         if let Some(converted) = super::stringify::bigint_apply_to_json(value) {
             return converted;
@@ -406,9 +403,9 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
     }
     STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
-    // An elements-backed object keeps its indices outside its keys: the
-    // keys and [[Get]] walk, as the plain walk does.
-    if crate::array::subclass_elements::own_elements(ptr as usize).is_some() {
+    // Own properties outside the slots (elements, a namespace's exports):
+    // the keys and [[Get]] walk, as the plain walk does.
+    if super::stringify_object::keys_not_in_slots(ptr) {
         stringify_elements_backed_pretty(ptr, Some(replacer), buf, indent, depth);
         return;
     }
@@ -1028,10 +1025,6 @@ pub(crate) unsafe fn stringify_value_pretty(
         return;
     }
 
-    if page_handle::is_page(bits) {
-        page_handle::write(buf, value, indent, depth);
-        return;
-    }
     write_number(buf, value);
 }
 
@@ -1076,9 +1069,9 @@ pub(crate) unsafe fn stringify_object_pretty(
         SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
         return;
     }
-    // An elements-backed object keeps its indices outside its keys: the
-    // keys and [[Get]] walk, as the plain walk does.
-    if crate::array::subclass_elements::own_elements(ptr as usize).is_some() {
+    // Own properties outside the slots (elements, a namespace's exports):
+    // the keys and [[Get]] walk, as the plain walk does.
+    if super::stringify_object::keys_not_in_slots(ptr) {
         stringify_elements_backed_pretty(ptr, None, buf, indent, depth);
         return;
     }
@@ -1163,10 +1156,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             }
         }
         let field_bits = field_val.to_bits();
-        if field_bits == TAG_UNDEFINED
-            || is_closure_value(field_bits)
-            || page_handle::is_omitted(field_bits)
-        {
+        if field_bits == TAG_UNDEFINED || is_closure_value(field_bits) {
             continue;
         }
         let key_name = if f < keys_len {
@@ -1271,7 +1261,6 @@ unsafe fn stringify_elements_backed_pretty(
         if bits == TAG_UNDEFINED
             || is_closure_value(bits)
             || super::stringify::is_symbol_value(bits)
-            || page_handle::is_omitted(bits)
         {
             continue;
         }

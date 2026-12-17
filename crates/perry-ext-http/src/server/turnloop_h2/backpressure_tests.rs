@@ -160,6 +160,7 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
         server_handle,
         request: crate::server::request::handle_to_pointer_f64(request),
         response: crate::server::request::handle_to_pointer_f64(f.response),
+        route: None,
         skip_default_response: false,
         h2_stream_handle: 0,
         h2_stream_headers: Vec::new(),

@@ -144,7 +144,7 @@ pub(super) fn emit_body_guard_direct(
     let open = ctx.new_block("rloop.guard.open");
     let chk = ctx.new_block("rloop.guard.chk");
     let flip = ctx.new_block("rloop.guard.flip");
-    let miss = ctx.new_block("rloop.guard.miss");
+    let miss = ctx.new_cold_block("rloop.guard.miss");
     let prime = ctx.new_block("rloop.guard.prime");
     let open_l = ctx.block_label(open);
     let chk_l = ctx.block_label(chk);
@@ -730,7 +730,7 @@ pub(super) fn emit_guard(
     let flip = ctx.new_block("rloop.guard.flip");
     let ok_i = ctx.new_block("rloop.guard.inline");
     let ok_s = ctx.new_block("rloop.guard.spill");
-    let miss = ctx.new_block("rloop.guard.miss");
+    let miss = ctx.new_cold_block("rloop.guard.miss");
     let prime = ctx.new_block("rloop.guard.prime");
     let join = ctx.new_block("rloop.guard.join");
     let open_l = ctx.block_label(open);

@@ -4,7 +4,7 @@
 //! (`callgraph.py`) and keeps its ownership scan and conservative
 //! relocation/alias semantics.
 //!
-//! Without the default `analyzer` feature the crate is only the sidecar
+//! Without the default `analyzer` feature the crate provides call-site CFI, the sidecar
 //! format ([`sidecar`]) and the table rows ([`Table`], [`parse_table`]): what
 //! perry reads at compile time. The format has one definition, here, for the
 //! producer and the consumer.
@@ -14,16 +14,19 @@ mod archive;
 mod archive_digest;
 #[cfg(feature = "analyzer")]
 pub mod births;
+pub mod callsite_cfi;
 #[cfg(feature = "analyzer")]
 pub mod census;
 #[cfg(feature = "analyzer")]
 pub mod effects;
 #[cfg(feature = "analyzer")]
-pub mod held;
-#[cfg(feature = "analyzer")]
 mod graph;
 #[cfg(feature = "analyzer")]
+pub mod held;
+#[cfg(feature = "analyzer")]
 mod instructions;
+#[cfg(feature = "analyzer")]
+mod local_key;
 #[cfg(feature = "analyzer")]
 mod record_census;
 #[cfg(feature = "analyzer")]

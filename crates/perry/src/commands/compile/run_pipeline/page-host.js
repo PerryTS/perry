@@ -68,6 +68,7 @@ function createNodeHost() {
         arrival: fetching.arrival,
         adopt: fetching.adopt,
         settled: fetching.settled,
+        notify: fetching.notify,
         dispose: fetching.dispose,
     };
 }
@@ -183,6 +184,7 @@ function createFetch(resolves, onEvent) {
             waiting.push(wake);
             return { promise, cancel: () => waiting.includes(wake) && waiting.splice(waiting.indexOf(wake), 1) };
         },
+        notify,
         // The program is over: end what it started.
         dispose() {
             for (const controller of requests.values()) controller.abort();
@@ -267,6 +269,7 @@ function createPageHost() {
         arrival: fetching.arrival,
         adopt: fetching.adopt,
         settled: fetching.settled,
+        notify: fetching.notify,
         dispose: fetching.dispose,
     };
     return host;

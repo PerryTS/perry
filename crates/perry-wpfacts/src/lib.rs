@@ -32,6 +32,7 @@ pub mod derive;
 mod diagnostics;
 mod dump;
 mod element_floors;
+pub mod zero_absorbs;
 mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
@@ -77,6 +78,7 @@ mod tests;
 pub mod topstop;
 mod trunc_locals;
 mod units;
+pub mod unknown_seeds;
 mod unksrc;
 mod zero_sign;
 
@@ -506,6 +508,10 @@ pub struct ProgramFacts {
     /// tolerated value computed as a double is `-0`, and that is no false
     /// proof); the sign witness is codegen's.
     pub zero_sign_tolerated: u32,
+    /// The tolerated nodes among the Array element nodes
+    /// (`Model::all_fields`): check mode's I32 element witness admits `-0`
+    /// only when one exists (VFZERO1; the element rep carries no bit).
+    pub zero_sign_tolerated_elems: u32,
     pub tok_names: Vec<String>,
     /// Receiver facts per binding, per module (slice 2: codegen elision).
     pub bindings: Vec<ModuleBindings>,
@@ -627,6 +633,8 @@ fn generate<'a>(
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
+    g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
+    g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
     if let Some(s) = g.m.stop_top.as_mut() {
         for (i, p) in s.paths.iter().enumerate() {
             if let Some(w) = cfg.wrap_sources.get(p) {
@@ -636,6 +644,8 @@ fn generate<'a>(
     }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
+    g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
+    g.m.typeof_str_sabotage = cfg.sabotage.as_deref() == Some("typeofstr");
     g.m.wl_order = cfg.wl_order.unwrap_or_else(crate::model::WlOrder::from_env);
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
@@ -735,9 +745,15 @@ fn generate<'a>(
     g.m.zero_sign =
         !cfg.no_zero_sign && !cfg.no_int_ranges && !cfg.unit && demand::at_rest_demand();
     g.m.zero_sign_sabotage = cfg.sabotage.as_deref() == Some("zerosign");
+    g.m.zero_sign_top_sabotage = cfg.sabotage.as_deref() == Some("zerosign-top");
+    g.m.zero_sign_nz_sabotage = cfg.sabotage.as_deref() == Some("zerosign-nz");
+    g.m.zs_record = cfg.verify_facts;
     g.leaving_writes = !cfg.no_leaving_writes;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
+    g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.int_ranges = !cfg.no_int_ranges;
+    g.m.len_u32 =
+        !cfg.no_int_ranges && std::env::var("PERRY_FACTS_LEN_U32").as_deref() != Ok("0");
     g.arr_lengths = g.int_ranges && !cfg.no_array_lengths;
     g.guard_ranges = g.int_ranges && !cfg.no_guard_ranges;
     g.guard_presence = !cfg.no_guard_presence;
@@ -1414,6 +1430,12 @@ fn compute_act<'a>(
     } else {
         zero_sign::solve(&mut g.m)
     };
+    let zero_sign_tolerated_elems = g
+        .m
+        .all_fields
+        .values()
+        .filter(|&&e| g.m.nodes[e as usize].zs_tol())
+        .count() as u32;
     let demand_first = demand::at_rest_demand();
     if demand_first && !g.m.aborted && g.int_ranges && demand::enabled() {
         demand::solve(&mut g.m);
@@ -1522,6 +1544,14 @@ fn compute_act<'a>(
     list_caps::collect(&g, &mut bindings, cfg.diagnostics.then_some(&mut rep_probe));
     if cfg.verify_facts {
         element_floors::collect(&g, &mut bindings);
+        let (on_sites, flagged) = zero_absorbs::collect(&g, &mut bindings);
+        if cfg.diagnostics && g.m.zero_sign {
+            let [binary, step, other] = g.m.zs_absorb_kinds;
+            rep_probe.push(format!(
+                "# zero-sign absorbs claims={} binary={binary} on_sites={on_sites} flagged={flagged} step={step} other={other}",
+                g.m.zs_absorbs.len()
+            ));
+        }
     }
     if g.m.const_numbers {
         const_numbers::collect(&g, &mut bindings);
@@ -1864,6 +1894,7 @@ fn compute_act<'a>(
         },
         rep_probe,
         zero_sign_tolerated,
+        zero_sign_tolerated_elems,
         tok_names,
         bindings,
         indexed_metadata_unwritten: !g.m.aborted && g.m.native_writes.is_empty(),

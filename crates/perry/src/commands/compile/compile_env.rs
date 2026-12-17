@@ -161,6 +161,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_LAZYDST",
     "PERRY_FACTS_LEAVING_WRITES",
     "PERRY_FACTS_LEDGER_DROP",
+    "PERRY_FACTS_LEN_U32",
     "PERRY_FACTS_LITACCKEY",
     "PERRY_FACTS_LITERAL_STRINGS",
     "PERRY_FACTS_LITPOS",
@@ -408,6 +409,8 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_STORE_CENSUS",
     "PERRY_STRING_INIT_CHUNK_SIZE",
     "PERRY_TARGET_CPU",
+    "PERRY_TA_HOLD",
+    "PERRY_TA_HOLD_SABOTAGE",
     "PERRY_TA_PARAM_F64_READ",
     "PERRY_TRANSITION_IC_PROBE",
     "PERRY_TREE_SHAKE",
@@ -482,6 +485,8 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ("PERRY_FACTS_STOP_ON_TOP", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
     ("PERRY_FACTS_STOP_ON_TOP_CLASS", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
     ("PERRY_FACTS_STOP_ON_TOP_SKIP", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
+    ("PERRY_FACTS_STOP_AT_UNKNOWN", "Facts-solver diagnostic: prints the n-th unknown seed to stderr and exits the process; no lowering decision or emitted byte depends on it."),
+    ("PERRY_FACTS_UNKNOWN_SEEDS", "Facts-solver diagnostic: lists the unknown seeds on stderr; no lowering decision or emitted byte depends on it."),
     ("PERRY_HIRPOS_SAMPLE", "Facts-solver diagnostic print only, read under PERRY_FACTS_STOP_ON_TOP; stderr output, no emitted byte depends on it."),
     ("PERRY_FACTS_ARR_WHY", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
     ("PERRY_FACTS_FORIN_PATH_COUNT", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
@@ -1046,6 +1051,18 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_FACTS_ZERO_SIGN_WHY",
         "Prints why one node's zero sign is unknown; the trace reads the solved facts and changes none.",
+    ),
+    (
+        "PERRY_FACTS_ZERO_ABSORB_WHY",
+        "Prints each zero-sign absorb claim's pairs; the trace reads the solved facts and changes none.",
+    ),
+    (
+        "PERRY_VERIFY_ZERO_SIGN_REPORT",
+        "Prints the zero-sign claim totals of a verify build to stderr; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_TA_HOLD_DIAG",
+        "Prints the held typed-array verdicts to stderr; no emitted instructions depend on the report.",
     ),
     (
         "PERRY_METHOD_SITE_DIAG",

@@ -52,7 +52,7 @@ pub(crate) mod typed_array_methods;
 mod undeclared;
 #[cfg(test)]
 pub(crate) mod effects_for_tests {
-    pub(crate) use super::effects::interpretable;
+    pub(crate) use super::effects::{interpretable, run_native};
 }
 
 pub(crate) use accessor_lookup::{
@@ -78,7 +78,7 @@ pub(crate) use call_effects::site_births::{
     trap_descriptor, viewed_buffer,
 };
 pub(crate) use call_effects::site_births::{clone_kinds, clone_site};
-pub(crate) use call_effects::site_births::{clone_tree, json_value};
+pub(crate) use call_effects::site_births::{clone_tree, json_reviver_walk, json_value};
 use call_effects::site_births::{
     object_ctor_result, site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
 };

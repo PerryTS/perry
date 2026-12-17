@@ -660,11 +660,9 @@ accessor	node:cluster.settings	__proto__	Object.prototype.__proto__.<get>	Object
 accessor	node:cluster.workers	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:console.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:constants.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:crypto.Certificate	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.X509Certificate.prototype	issuerCertificate	node:crypto.X509Certificate.prototype.issuerCertificate.<get>
 accessor	node:crypto.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:crypto.default.Certificate	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.default.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.subtle	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.webcrypto	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -3704,6 +3702,7 @@ native	URLSearchParams	toLocaleString	Object.prototype.toLocaleString
 native	URLSearchParams	toString	Function.prototype.toString
 native	URLSearchParams	valueOf	Object.prototype.valueOf
 native	URLSearchParams.prototype	@@iterator	URLSearchParams.prototype.entries
+native	URLSearchParams.prototype	@for:nodejs.util.inspect.custom	URLSearchParams.prototype["@runtime:nodejs.util.inspect.custom"]
 native	URLSearchParams.prototype	append	URLSearchParams.prototype.append
 native	URLSearchParams.prototype	constructor	URLSearchParams
 native	URLSearchParams.prototype	delete	URLSearchParams.prototype.delete
@@ -4392,6 +4391,7 @@ native	node:constants.default	propertyIsEnumerable	Object.prototype.propertyIsEn
 native	node:constants.default	toLocaleString	Object.prototype.toLocaleString
 native	node:constants.default	toString	Object.prototype.toString
 native	node:constants.default	valueOf	Object.prototype.valueOf
+native	node:crypto	Certificate	node:crypto.Certificate
 native	node:crypto	Cipheriv	node:crypto.Cipheriv
 native	node:crypto	Decipheriv	node:crypto.Decipheriv
 native	node:crypto	DiffieHellman	node:crypto.DiffieHellman
@@ -4459,17 +4459,6 @@ native	node:crypto	setFips	node:crypto.setFips
 native	node:crypto	sign	node:crypto.sign
 native	node:crypto	timingSafeEqual	node:crypto.timingSafeEqual
 native	node:crypto	verify	node:crypto.verify
-native	node:crypto.Certificate	__defineGetter__	Object.prototype.__defineGetter__
-native	node:crypto.Certificate	__defineSetter__	Object.prototype.__defineSetter__
-native	node:crypto.Certificate	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:crypto.Certificate	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:crypto.Certificate	constructor	Object
-native	node:crypto.Certificate	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:crypto.Certificate	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:crypto.Certificate	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:crypto.Certificate	toLocaleString	Object.prototype.toLocaleString
-native	node:crypto.Certificate	toString	Object.prototype.toString
-native	node:crypto.Certificate	valueOf	Object.prototype.valueOf
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
@@ -4494,6 +4483,7 @@ native	node:crypto.constants	propertyIsEnumerable	Object.prototype.propertyIsEnu
 native	node:crypto.constants	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.constants	toString	Object.prototype.toString
 native	node:crypto.constants	valueOf	Object.prototype.valueOf
+native	node:crypto.default	Certificate	node:crypto.Certificate
 native	node:crypto.default	Cipheriv	node:crypto.Cipheriv
 native	node:crypto.default	Decipheriv	node:crypto.Decipheriv
 native	node:crypto.default	DiffieHellman	node:crypto.DiffieHellman
@@ -4573,17 +4563,6 @@ native	node:crypto.default	toLocaleString	Object.prototype.toLocaleString
 native	node:crypto.default	toString	Object.prototype.toString
 native	node:crypto.default	valueOf	Object.prototype.valueOf
 native	node:crypto.default	verify	node:crypto.verify
-native	node:crypto.default.Certificate	__defineGetter__	Object.prototype.__defineGetter__
-native	node:crypto.default.Certificate	__defineSetter__	Object.prototype.__defineSetter__
-native	node:crypto.default.Certificate	__lookupGetter__	Object.prototype.__lookupGetter__
-native	node:crypto.default.Certificate	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:crypto.default.Certificate	constructor	Object
-native	node:crypto.default.Certificate	hasOwnProperty	Object.prototype.hasOwnProperty
-native	node:crypto.default.Certificate	isPrototypeOf	Object.prototype.isPrototypeOf
-native	node:crypto.default.Certificate	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
-native	node:crypto.default.Certificate	toLocaleString	Object.prototype.toLocaleString
-native	node:crypto.default.Certificate	toString	Object.prototype.toString
-native	node:crypto.default.Certificate	valueOf	Object.prototype.valueOf
 native	node:crypto.default.constants	__defineGetter__	Object.prototype.__defineGetter__
 native	node:crypto.default.constants	__defineSetter__	Object.prototype.__defineSetter__
 native	node:crypto.default.constants	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -4701,6 +4680,7 @@ native	node:dns	resolveTxt	node:dns.resolveTxt
 native	node:dns	reverse	node:dns.reverse
 native	node:dns	setDefaultResultOrder	node:dns.setDefaultResultOrder
 native	node:dns	setServers	node:dns.setServers
+native	node:dns.Resolver.prototype	constructor	node:dns.Resolver
 native	node:dns.default	Resolver	node:dns.Resolver
 native	node:dns.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:dns.default	__defineSetter__	Object.prototype.__defineSetter__
@@ -4789,6 +4769,7 @@ native	node:dns/promises	resolveTxt	node:dns/promises.resolveTxt
 native	node:dns/promises	reverse	node:dns/promises.reverse
 native	node:dns/promises	setDefaultResultOrder	node:dns/promises.setDefaultResultOrder
 native	node:dns/promises	setServers	node:dns/promises.setServers
+native	node:dns/promises.Resolver.prototype	constructor	node:dns/promises.Resolver
 native	node:domain	Domain	node:domain.Domain
 native	node:domain	create	node:domain.create
 native	node:domain	createDomain	node:domain.create
@@ -9544,8 +9525,28 @@ native	node:v8	startCpuProfile	node:v8.startCpuProfile
 native	node:v8	stopCoverage	node:v8.stopCoverage
 native	node:v8	takeCoverage	node:v8.takeCoverage
 native	node:v8	writeHeapSnapshot	node:v8.writeHeapSnapshot
+native	node:v8.DefaultDeserializer.prototype	constructor	node:v8.DefaultDeserializer
+native	node:v8.DefaultSerializer.prototype	constructor	node:v8.DefaultSerializer
+native	node:v8.Deserializer.prototype	constructor	node:v8.Deserializer
+native	node:v8.Deserializer.prototype	getWireFormatVersion	node:v8.Deserializer.prototype.getWireFormatVersion
+native	node:v8.Deserializer.prototype	readDouble	node:v8.Deserializer.prototype.readDouble
+native	node:v8.Deserializer.prototype	readHeader	node:v8.Deserializer.prototype.readHeader
+native	node:v8.Deserializer.prototype	readRawBytes	node:v8.Deserializer.prototype.readRawBytes
+native	node:v8.Deserializer.prototype	readUint32	node:v8.Deserializer.prototype.readUint32
+native	node:v8.Deserializer.prototype	readUint64	node:v8.Deserializer.prototype.readUint64
+native	node:v8.Deserializer.prototype	readValue	node:v8.Deserializer.prototype.readValue
+native	node:v8.Deserializer.prototype	transferArrayBuffer	node:v8.Deserializer.prototype.transferArrayBuffer
 native	node:v8.GCProfiler.prototype	@@dispose	node:v8.GCProfiler.prototype["@@dispose"]
 native	node:v8.GCProfiler.prototype	constructor	node:v8.GCProfiler
+native	node:v8.Serializer.prototype	constructor	node:v8.Serializer
+native	node:v8.Serializer.prototype	releaseBuffer	node:v8.Serializer.prototype.releaseBuffer
+native	node:v8.Serializer.prototype	transferArrayBuffer	node:v8.Serializer.prototype.transferArrayBuffer
+native	node:v8.Serializer.prototype	writeDouble	node:v8.Serializer.prototype.writeDouble
+native	node:v8.Serializer.prototype	writeHeader	node:v8.Serializer.prototype.writeHeader
+native	node:v8.Serializer.prototype	writeRawBytes	node:v8.Serializer.prototype.writeRawBytes
+native	node:v8.Serializer.prototype	writeUint32	node:v8.Serializer.prototype.writeUint32
+native	node:v8.Serializer.prototype	writeUint64	node:v8.Serializer.prototype.writeUint64
+native	node:v8.Serializer.prototype	writeValue	node:v8.Serializer.prototype.writeValue
 native	node:v8.default	DefaultDeserializer	node:v8.DefaultDeserializer
 native	node:v8.default	DefaultSerializer	node:v8.DefaultSerializer
 native	node:v8.default	Deserializer	node:v8.Deserializer
@@ -9579,8 +9580,13 @@ native	node:v8.default.promiseHooks	__defineSetter__	Object.prototype.__defineSe
 native	node:v8.default.promiseHooks	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:v8.default.promiseHooks	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.default.promiseHooks	constructor	Object
+native	node:v8.default.promiseHooks	createHook	node:v8.promiseHooks.createHook
 native	node:v8.default.promiseHooks	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.default.promiseHooks	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.default.promiseHooks	onAfter	node:v8.promiseHooks.onAfter
+native	node:v8.default.promiseHooks	onBefore	node:v8.promiseHooks.onBefore
+native	node:v8.default.promiseHooks	onInit	node:v8.promiseHooks.onInit
+native	node:v8.default.promiseHooks	onSettled	node:v8.promiseHooks.onSettled
 native	node:v8.default.promiseHooks	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:v8.default.promiseHooks	toLocaleString	Object.prototype.toLocaleString
 native	node:v8.default.promiseHooks	toString	Object.prototype.toString
@@ -9601,8 +9607,13 @@ native	node:v8.promiseHooks	__defineSetter__	Object.prototype.__defineSetter__
 native	node:v8.promiseHooks	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:v8.promiseHooks	__lookupSetter__	Object.prototype.__lookupSetter__
 native	node:v8.promiseHooks	constructor	Object
+native	node:v8.promiseHooks	createHook	node:v8.promiseHooks.createHook
 native	node:v8.promiseHooks	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:v8.promiseHooks	isPrototypeOf	Object.prototype.isPrototypeOf
+native	node:v8.promiseHooks	onAfter	node:v8.promiseHooks.onAfter
+native	node:v8.promiseHooks	onBefore	node:v8.promiseHooks.onBefore
+native	node:v8.promiseHooks	onInit	node:v8.promiseHooks.onInit
+native	node:v8.promiseHooks	onSettled	node:v8.promiseHooks.onSettled
 native	node:v8.promiseHooks	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:v8.promiseHooks	toLocaleString	Object.prototype.toLocaleString
 native	node:v8.promiseHooks	toString	Object.prototype.toString
@@ -11420,6 +11431,11 @@ ns	node:cluster.fork	length
 ns	node:cluster.fork	name
 ns	node:cluster.setupMaster	length
 ns	node:cluster.setupMaster	name
+ns	node:crypto.Certificate	exportChallenge
+ns	node:crypto.Certificate	exportPublicKey
+ns	node:crypto.Certificate	length
+ns	node:crypto.Certificate	name
+ns	node:crypto.Certificate	verifySpkac
 ns	node:crypto.Cipheriv	length
 ns	node:crypto.Cipheriv	name
 ns	node:crypto.Cipheriv	prototype
@@ -11589,6 +11605,7 @@ ns	node:diagnostics_channel.unsubscribe	length
 ns	node:diagnostics_channel.unsubscribe	name
 ns	node:dns.Resolver	length
 ns	node:dns.Resolver	name
+ns	node:dns.Resolver	prototype
 ns	node:dns.getDefaultResultOrder	length
 ns	node:dns.getDefaultResultOrder	name
 ns	node:dns.getServers	length
@@ -11633,6 +11650,7 @@ ns	node:dns.setServers	length
 ns	node:dns.setServers	name
 ns	node:dns/promises.Resolver	length
 ns	node:dns/promises.Resolver	name
+ns	node:dns/promises.Resolver	prototype
 ns	node:dns/promises.getDefaultResultOrder	length
 ns	node:dns/promises.getDefaultResultOrder	name
 ns	node:dns/promises.getServers	length
@@ -12890,15 +12908,19 @@ ns	node:util/types.isWeakSet	length
 ns	node:util/types.isWeakSet	name
 ns	node:v8.DefaultDeserializer	length
 ns	node:v8.DefaultDeserializer	name
+ns	node:v8.DefaultDeserializer	prototype
 ns	node:v8.DefaultSerializer	length
 ns	node:v8.DefaultSerializer	name
+ns	node:v8.DefaultSerializer	prototype
 ns	node:v8.Deserializer	length
 ns	node:v8.Deserializer	name
+ns	node:v8.Deserializer	prototype
 ns	node:v8.GCProfiler	length
 ns	node:v8.GCProfiler	name
 ns	node:v8.GCProfiler	prototype
 ns	node:v8.Serializer	length
 ns	node:v8.Serializer	name
+ns	node:v8.Serializer	prototype
 ns	node:v8.cachedDataVersionTag	length
 ns	node:v8.cachedDataVersionTag	name
 ns	node:v8.deserialize	length
@@ -12915,6 +12937,16 @@ ns	node:v8.getHeapStatistics	length
 ns	node:v8.getHeapStatistics	name
 ns	node:v8.isStringOneByteRepresentation	length
 ns	node:v8.isStringOneByteRepresentation	name
+ns	node:v8.promiseHooks.createHook	length
+ns	node:v8.promiseHooks.createHook	name
+ns	node:v8.promiseHooks.onAfter	length
+ns	node:v8.promiseHooks.onAfter	name
+ns	node:v8.promiseHooks.onBefore	length
+ns	node:v8.promiseHooks.onBefore	name
+ns	node:v8.promiseHooks.onInit	length
+ns	node:v8.promiseHooks.onInit	name
+ns	node:v8.promiseHooks.onSettled	length
+ns	node:v8.promiseHooks.onSettled	name
 ns	node:v8.queryObjects	length
 ns	node:v8.queryObjects	name
 ns	node:v8.serialize	length
@@ -13266,12 +13298,10 @@ object	node:cluster.default	settings	node:cluster.settings
 object	node:cluster.default	workers	node:cluster.workers
 object	node:console	default	node:console.default
 object	node:constants	default	node:constants.default
-object	node:crypto	Certificate	node:crypto.Certificate
 object	node:crypto	constants	node:crypto.constants
 object	node:crypto	default	node:crypto.default
 object	node:crypto	subtle	node:crypto.subtle
 object	node:crypto	webcrypto	node:crypto.webcrypto
-object	node:crypto.default	Certificate	node:crypto.default.Certificate
 object	node:crypto.default	constants	node:crypto.default.constants
 object	node:crypto.default	subtle	node:crypto.subtle
 object	node:crypto.default	webcrypto	node:crypto.webcrypto
@@ -13504,7 +13534,15 @@ proto	Object.prototype	toString
 proto	Object.prototype	valueOf
 record	node:process	env	process.env
 record	process	env	process.env
+strings	node:http	METHODS	node:http.METHODS
+strings	node:http.default	METHODS	node:http.METHODS
+strings	node:module	builtinModules	node:module.builtinModules
+strings	node:module	globalPaths	node:module.globalPaths
 strings	node:process	argv	process.argv
 strings	node:process	execArgv	process.execArgv
+strings	node:repl	builtinModules	node:module.builtinModules
+strings	node:repl.default	builtinModules	node:module.builtinModules
+strings	node:tls	rootCertificates	node:tls.rootCertificates
+strings	node:tls.default	rootCertificates	node:tls.rootCertificates
 strings	process	argv	process.argv
 strings	process	execArgv	process.execArgv

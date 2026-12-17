@@ -40,6 +40,33 @@ fn new_callee_is_primitive_literal(callee: &Expr) -> bool {
     )
 }
 
+/// R-NEW-CLASS: the class a `new` callee names by the facts alone: the
+/// callee value at every copy of the site is one class object of this module
+/// and nothing else (`ElisionFacts::new_classes`, wpfacts
+/// `ModuleBindings::new_classes`). That class object is unique (its
+/// definition runs at most once), so the static birth of the class is the
+/// construct of the callee's value.
+/// Refused: facts off, an imported class (its own construct protocol).
+fn proven_class_callee(ctx: &FnCtx<'_>, byte_offset: u32) -> Option<String> {
+    if ctx.wpfacts_off || byte_offset == 0 {
+        return None;
+    }
+    let &cid = ctx.wpfacts.new_classes.get(&byte_offset)?;
+    let name = crate::expr::wpfacts_access::class_name_of(ctx, cid)?;
+    if ctx.imported_class_ctors.contains_key(&name)
+        || ctx.imported_class_sources.contains_key(&name)
+        || ctx.class_ids.get(&name) != Some(&cid)
+    {
+        return None;
+    }
+    crate::verify_facts::consumed(
+        crate::verify_facts::Fact::ClassAlias,
+        || serde_json::json!({"new": byte_offset, "class": cid}),
+    );
+    crate::facts_consumed::used();
+    Some(name)
+}
+
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // A dynamic `new` names its callee in the not-a-constructor TypeError; the
     // text is pending only for this construct's own runtime call.
@@ -257,6 +284,18 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // classes (no cap params to fill).
             if let Some(name) = try_static_class_name(callee.as_ref(), ctx) {
                 return crate::lower_call::lower_new_member_captured(ctx, name.as_ref(), args);
+            }
+
+            // R-NEW-CLASS: the callee holds exactly one class object of this
+            // module and nothing else (wpfacts `new_classes`: no primitive,
+            // no other value, a class evaluated at most once), so
+            // `new` constructs that class with new.target = it: the static
+            // birth (direct allocation and constructor). The callee is still
+            // evaluated first (13.3.5.1 step 2): a read in the binding's dead
+            // zone throws before any argument runs.
+            if let Some(name) = proven_class_callee(ctx, new_byte_offset) {
+                let _ = lower_expr(ctx, callee)?;
+                return crate::lower_call::lower_new_member_captured(ctx, &name, args);
             }
 
             // #10359: a global-object callee gets here only when the fold above
@@ -890,7 +929,7 @@ fn lower_cjs_class_ref_new(
         let shared_bits = ctx.block().bitcast_double_to_i64(&shared);
         let same = ctx.block().icmp_eq(I64, &callee_bits, &shared_bits);
         let hit_idx = ctx.new_block("cjsclass.hit");
-        let miss_idx = ctx.new_block("cjsclass.miss");
+        let miss_idx = ctx.new_cold_block("cjsclass.miss");
         let join_idx = ctx.new_block("cjsclass.join");
         let hit_l = ctx.block_label(hit_idx);
         let miss_l = ctx.block_label(miss_idx);

@@ -111,6 +111,8 @@ pub use malloc::*;
 mod hot_tls;
 pub(crate) use hot_tls::*;
 mod roots;
+mod runtime_root_table;
+use runtime_root_table::install_runtime_root_scanners_through;
 pub use roots::*;
 mod full_trace;
 pub(crate) use full_trace::*;
@@ -234,9 +236,7 @@ pub(crate) use oldgen::malloc_sweep_frees;
 #[cfg(test)]
 pub(crate) use copying::MAX_YOUNG_MOVE_BYTES;
 mod dead_owner;
-pub(crate) use dead_owner::{
-    minor_side_owner_is_dead, owner_is_dead_copied_minor_from_space_of_type,
-};
+pub(crate) use dead_owner::{died_in_this_minor, owner_is_dead_copied_minor_from_space_of_type};
 mod old_free;
 use old_free::*;
 pub(crate) use old_free::{
@@ -1136,34 +1136,26 @@ pub(crate) fn ensure_gc_initialized() {
 }
 
 /// Register a mutable root scanner, tagging it with its own path as the
-/// attribution name (`gc/scanner_profile.rs`, #7915). Root-scan cost on
+/// attribution name (`gc/scanner_profile.rs`, #7915), as the runtime table's
+/// `entry!` does (`gc/runtime_root_table.rs`). Root-scan cost on
 /// promise-heavy workloads is per registered root, so "which registry" is the
 /// first question any investigation asks; deriving the name from the
 /// registration site keeps the answer from drifting away from the list.
+#[cfg(test)]
 macro_rules! reg_scanner {
     ($scanner:expr_2021 $(,)?) => {
         gc_register_named_mutable_root_scanner(stringify!($scanner), $scanner)
     };
 }
 
-macro_rules! reg_budgeted_scanner {
-    ($scanner:expr_2021, $step:expr_2021, $state:expr_2021, $source:expr_2021 $(,)?) => {
-        gc_register_budgeted_named_mutable_root_scanner_with_source(
-            stringify!($scanner),
-            $scanner,
-            $step,
-            $state,
-            $source,
-        )
-    };
-}
-
 /// The memoized intrinsic prototype addresses (`array::prototype_addr`) are
 /// runtime state, filled by the lazy realm build whenever it first runs. Every
-/// heap that can move them must rewrite them: `gc_init` registers this for a
-/// program, and a GC test window that starts from an empty scanner registry
-/// registers it too (`ScopedRootScannerRegistryGuard`), because the realm
-/// build can run inside that window.
+/// heap that can move them must rewrite them: a program has them in the
+/// runtime scanner table (`gc/runtime_root_table.rs`), and a GC test window
+/// that starts from an empty scanner registry registers them with this
+/// (`ScopedRootScannerRegistryGuard`), because the realm build can run inside
+/// that window.
+#[cfg(test)]
 pub(crate) fn register_prototype_addr_cache_scanner() {
     reg_scanner!(crate::array::scan_prototype_addr_cache_roots_mut);
     reg_scanner!(crate::agent_ptrs::scan_intrinsic_proto_roots_mut);
@@ -1172,9 +1164,11 @@ pub(crate) fn register_prototype_addr_cache_scanner() {
 /// The agent's property atom table (`string::intern`, §3.5) is weak runtime
 /// state keyed by atom address: every heap that can move an atom must rewrite
 /// its entry, or a data key stops meeting its atom after the move (an
-/// object's overflow keys then answer no lookup). `gc_init` registers this
-/// for a program, and a GC test window that starts from an empty scanner
-/// registry registers it too (`ScopedRootScannerRegistryGuard`).
+/// object's overflow keys then answer no lookup). A program has it in the
+/// runtime scanner table (`gc/runtime_root_table.rs`); a GC test window that
+/// starts from an empty scanner registry registers it with this
+/// (`ScopedRootScannerRegistryGuard`).
+#[cfg(test)]
 pub(crate) fn register_property_atom_scanner() {
     reg_scanner!(crate::string::scan_property_atoms);
 }
@@ -1182,7 +1176,7 @@ pub(crate) fn register_property_atom_scanner() {
 /// The realm's prototypes are born old (I1, `gc::never_move`), and a minor
 /// never traces an old object: the young parts of a realm prototype a test
 /// window builds (its identity words and key lists) are rooted only by the
-/// shape table's scanner. `gc_init` registers it for a program; a test window
+/// shape table's scanner. A program has it in the runtime scanner table; a test window
 /// that starts from an empty scanner registry, builds the realm and runs a
 /// minor registers it with this.
 #[cfg(test)]
@@ -1206,94 +1200,29 @@ pub fn gc_init() {
     // Publish this agent's intrinsic function layouts before any JS birth.
     let _ = crate::state::state();
     crate::perf_clock::init_time_origin();
+    // One environment pass answers both knob checks on the process's first
+    // entry thread; other threads read the knobs one by one.
+    #[cfg(any(not(perry_gc_instruments), not(perry_hot_diag)))]
+    let walked_knobs = crate::startup_knobs::take_startup_knob_walk();
     #[cfg(not(perry_gc_instruments))]
-    instruments::refuse_instrument_knobs_without_instruments();
+    instruments::refuse_instrument_knobs_without_instruments(walked_knobs);
     crate::entry_contracts::require_check_build_if_requested();
     #[cfg(not(perry_hot_diag))]
-    crate::hot_diag::refuse_knobs_without_hot_diag();
+    crate::hot_diag::refuse_knobs_without_hot_diag(walked_knobs);
     // `PERRY_GC_CENSUS`: remember the main thread and install the SIGUSR2
     // trigger. No-op (one OnceLock read) when the env var is unset.
     census::census_on_gc_init();
     #[cfg(feature = "alloc-census")]
     crate::alloc_census::alloc_census_init();
     crate::arena::alloc_sample::init_from_env();
-    reg_budgeted_scanner!(
-        scan_runtime_handle_roots_mut,
-        scan_runtime_handle_roots_mut_step,
-        new_runtime_handle_root_scan_state,
-        MutableRootScannerSource::RuntimeHandles,
-    );
-    // #6951: expression temporaries generated code is holding in SSA registers
-    // across a collection point. Same standing as the shadow stack — a precise
-    // mutable root that is marked AND rewritten — and, like the shadow stack,
-    // load-bearing the moment the conservative native-stack scan is off.
-    reg_budgeted_scanner!(
-        scan_temp_roots_mut,
-        scan_temp_roots_mut_step,
-        new_temp_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-    reg_scanner!(crate::promise::scan_native_async_completion_roots_mut);
-    // Runtime path-module exports and cached initialization errors live in a
-    // per-heap Rust registry, so moving GC must mark and rewrite them.
-    reg_scanner!(crate::module_require::scan_module_path_roots_mut);
-    // #10735: the shared CJS "main module" (`require.main` / Node's
-    // `process.mainModule`) is a raw heap pointer cached in a thread-local
-    // outside any shadow frame — a moving collection must mark and rewrite
-    // it like any other mutable root.
-    reg_scanner!(crate::module_require::scan_cjs_main_module_root_mut);
-    reg_budgeted_scanner!(
-        promise_mutable_root_scanner,
-        crate::promise::scan_promise_roots_mut_step,
-        crate::promise::new_promise_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-    reg_budgeted_scanner!(
-        timer_mutable_root_scanner,
-        crate::timer::scan_timer_roots_mut_step,
-        crate::timer::new_timer_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-    // #8067: the descriptor table is weak. Live-object layout scans trace its
-    // ordered-keys slot; this scanner only follows existing forwarding records
-    // for descriptors and the pointer-keyed slot accelerator after evacuation.
-    // The same scanner visits the records' [[Prototype]] identity words
-    // (object::shapes_prototype): one registration for every heap word a
-    // shape record holds (#12313).
-    reg_scanner!(crate::object::shapes::scan_shape_table_rekey_mut);
-    // Object/string-valued `err.<prop> = v` user props live as raw bits in
-    reg_scanner!(exception_mutable_root_scanner);
-    reg_scanner!(async_context_mutable_root_scanner);
+    // The runtime's own mutable root scanners are one link-time table
+    // (`gc/runtime_root_table.rs`, in this function's former registration
+    // order). Each install makes the table present up to the next conditional
+    // registration, so a hook's scanner keeps its place between the same
+    // neighbours and everything registered later follows the whole table.
+    install_runtime_root_scanners_through(runtime_root_table::H1);
     crate::async_hook_slots::register_installed_roots();
-    reg_scanner!(shape_cache_mutable_root_scanner);
-    reg_scanner!(crate::regex::scan_last_exec_groups_root_mut);
-    // #7211: the eight interned `typeof` result strings, and JSON.rawJSON's
-    // interned `"rawJSON"` key. Both are thread-local caches of a RAW
-    // `StringHeader*` allocated in the nursery and referenced by nothing else,
-    // so before this registration the FIRST minor collection sweeps or
-    // evacuates them and the cached pointer names abandoned memory forever
-    // after. Not a timing-dependent stale register: a permanently wrong cache,
-    // which is why `sfw-registry --help` under a
-    // `PERRY_GC_MOVING_LOOP_POLLS=1` build failed 10/10 rather than
-    // intermittently, and why the from-space reporter blamed
-    // `retired_by_minor=#0`.
-    reg_scanner!(crate::builtins::arithmetic::scan_typeof_string_roots_mut);
-    // #6981: the memoized `Array.prototype` / `Object.prototype` addresses in
-    // `array::indexing`. Raw addresses of movable objects — a relocating cycle
-    // that does not rewrite them leaves the hole/OOB read fallback comparing a
-    // stale address against a forwarding-resolved receiver, which defeats its
-    // own self-recursion guard and drives the mutator into unbounded recursion.
-    register_prototype_addr_cache_scanner();
-    // #6763: inherited-property resolution retains an owner while an accessor
-    // or Proxy trap can re-enter after moving GC. Rewrite that temporary
-    // identity so malformed prototype cycles remain bounded.
-    reg_scanner!(crate::object::prototype_chain::scan_prototype_resolution_stack_roots_mut,);
-
-    reg_scanner!(crate::v8::scan_v8_promise_hook_roots_mut);
-    reg_scanner!(transition_cache_mutable_root_scanner);
-    reg_scanner!(crate::object::scan_object_cache_roots_mut);
-    // bun:ffi (#6562): the cached FFIType enum object.
-    reg_scanner!(crate::bun_ffi::scan_bun_ffi_roots_mut);
+    install_runtime_root_scanners_through(runtime_root_table::H2);
     // Optional features' scanners, on every thread after the feature's
     // install filled the slot (`feature_hooks`).
     if let Some(scanner) = crate::feature_hooks::NODE_API_ROOT_SCANNER.peek() {
@@ -1324,48 +1253,7 @@ pub fn gc_init() {
     // `node-api-host` feature did for every thread.
     #[cfg(test)]
     crate::feature_hooks::js_runtime_install_node_api_host();
-    reg_budgeted_scanner!(
-        crate::object::scan_class_side_table_roots_mut,
-        crate::object::scan_class_side_table_roots_mut_step,
-        crate::object::new_class_side_table_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-    // Issue #1813: the dispatch-binding cells (`new.target`, the one-shot
-    // static-`this` override, the static private-owner stack) hold a live heap
-    // value across a call body. A moving GC triggered from inside that body
-    // (e.g. @perryts/mysql Pool.acquire → handshake → nativeScramble under
-    // concurrent load, when the implicit-`this` cell still existed) must
-    // rewrite them, or the body's next read derefs a relocated value.
-    reg_scanner!(crate::object::scan_dispatch_binding_roots_mut);
-    // Fresh class evaluations are lexical environments, not merely template
-    // class ids. Method dispatch keeps the active evaluation here so private
-    // accesses remain exact across `.call`/`.apply`; root and rewrite those
-    // class objects while a moving collection runs inside the method body.
-    reg_scanner!(crate::object::scan_private_lexical_brand_roots_mut);
-    // Connected inspector sessions are retained only by the inspector's
-    // thread-local registry while they receive protocol notifications.
-    reg_scanner!(crate::node_inspector::scan_inspector_roots_mut);
-    // Issue #1790 (epic #1785 class-object dispatch / design #1772): the class
-    // static-inheritance side-tables CLASS_PROTOTYPE_OBJECTS and
-    // CLASS_PARENT_CLOSURES hold the heap parent (`class Sub extends make(...)`
-    // / `extends Context.Tag(..)()`) as a raw `usize` pointer. Root + rewrite
-    // them so a parent reachable only through the table survives collection and
-    // its address is fixed up after a copying-nursery / evacuation move,
-    // keeping `Sub.ast` and inherited static methods resolvable.
-    reg_scanner!(crate::object::scan_class_inheritance_roots_mut);
-    // #1934: live `child_process.spawn` ChildProcess objects are reachable only
-    // from the reactor's registry (the event loop holds no JSValue root for a
-    // fire-and-forget spawn). Scan + rewrite them so a GC between ticks doesn't
-    // reclaim the object whose `data`/`exit` handlers are still pending.
-    reg_scanner!(crate::child_process::reactor::cp_reactor_scan_roots_mut);
-    // #6563: live node-pty IPty objects are likewise reachable only from the
-    // pty reactor's registry while their onData/onExit handlers are pending.
-    #[cfg(any(unix, windows))]
-    reg_scanner!(crate::pty::reactor::pty_reactor_scan_roots_mut);
-    // #4911: a bound node:dgram socket is reachable only from the dgram
-    // reactor's registry while its recv thread runs; scan + rewrite it so a GC
-    // between ticks doesn't reclaim the object whose `message` handlers fire.
-    reg_scanner!(crate::string::scan_utf16_index_roots_mut);
+    install_runtime_root_scanners_through(runtime_root_table::H3);
     // #7564: the per-thread `{ value, done }` / `{ done, value }` keys arrays
     // shared by every iterator result the runtime builds. Nothing else in the
     // heap references them — the result objects that use them are short-lived
@@ -1376,57 +1264,13 @@ pub fn gc_init() {
     // Same shape as the line above: the shared keys arrays behind
     // `Intl.Segmenter`'s segment records are referenced only by this cache.
     crate::segmenter_hook_roots::register_installed_roots();
-    reg_scanner!(small_int_cache_mutable_root_scanner);
-    reg_scanner!(concat_memo_mutable_root_scanner);
-    // A pinned object is a root: its holder is an external reference the
-    // collector cannot see. Found through the block / malloc-registry pin
-    // summaries the pin setters maintain (gc/pin.rs, arena/pinned.rs).
-    reg_scanner!(pin::scan_pinned_object_roots_mut);
-    reg_scanner!(crate::buffer::pool::scan_pool_roots_mut);
-    reg_scanner!(crate::string::trim_cache::scan_trim_cache_roots_mut);
-    reg_scanner!(crate::builtins::scan_console_log_singleton_roots_mut);
+    install_runtime_root_scanners_through(runtime_root_table::H4);
     // #8282/#8294: process EventEmitter listener closures live as raw
     // `*const ClosureHeader` in a TLS map. The scanner existed but was never
     // called, so the table stayed invisible to the collector.
     crate::os_hook_slots::register_installed_roots();
     crate::event_target_hook_slots::register_installed_roots();
-    reg_scanner!(crate::weakref::scan_pending_finalization_jobs_roots_mut);
-    // #6182: keep the weak-holder registry's stored holder ADDRESSES current
-    // across evacuation. Metadata-only (non-rooting) — it rewrites forwarded
-    // addresses in rewrite phases and emits nothing during mark, so it never
-    // keeps a dead holder alive. Copied-minor liveness/prune is driven by
-    // `process_weak_targets_from_registry`; this covers full-cycle currency.
-    reg_scanner!(crate::weakref::scan_weak_holders_roots_mut);
-    register_property_atom_scanner();
-    reg_scanner!(ephemeron::scan_ephemeron_seeds_roots_mut);
-    // Issue #841: GC roots for the per-(submodule, export) function
-    // singletons + per-submodule namespace stub objects allocated by
-    // `node_submodules.rs`. Without this scanner the next GC cycle
-    // after first import-binding use would reclaim the singletons
-    // (nothing else holds them — they live for the program's lifetime
-    // via codegen `getter` calls, not via a user-visible JSValue root).
-    reg_scanner!(crate::node_submodules::scan_node_submodule_singleton_roots_mut,);
-    // Iter-result scratch slot — the async-step fast path stows the
-    // generator's most recent yield value here; it stays live until
-    // the step driver reads it back.
-    reg_scanner!(crate::promise::scan_iter_result_root_mut);
-    // Async-step thunk single-slot cache (build_async_step_thunks).
-    reg_scanner!(crate::promise::scan_async_step_thunk_cache_mut);
-    // Closure singleton caches. Captured-closure cache keys mirror closure
-    // capture heap words, so copied-minor must rewrite them after moving
-    // captured young values or future cache hits miss on stale addresses.
-    reg_scanner!(crate::closure::scan_singleton_closure_roots_mut);
-    // #8393: built-in prototype methods carry per-closure identity metadata
-    // keyed by their raw heap address. Copying minor GC moves those closures;
-    // keep the weak metadata keys aligned with the forwarded addresses so
-    // value-called methods still reach the prototype dispatch tower.
-    // Native-module callable export singletons and process stdio stream
-    // singletons store heap pointers in TLS caches; keep them live and rewrite
-    // them if a copying collection moves their backing allocations.
-    reg_scanner!(crate::object::scan_native_callable_export_roots_mut);
-    reg_scanner!(crate::object::scan_class_capture_value_roots_mut);
-    reg_scanner!(crate::object::scan_class_env_roots_mut);
-    reg_scanner!(crate::node_vm::scan_vm_roots_mut);
+    install_runtime_root_scanners_through(runtime_root_table::H5);
     // #6559: the dyn-eval interpreter's rooted value stack (environments,
     // temporaries, arguments of in-flight interpreted frames). Mark +
     // REWRITE — interpreter state must survive moving collections triggered
@@ -1434,86 +1278,20 @@ pub fn gc_init() {
     // Registered unconditionally; it scans once the `dyn-eval` install has
     // connected the interpreter (see `crate::dyn_eval_hooks`).
     crate::dyn_eval_hook_roots::register_installed_roots();
-    reg_scanner!(crate::tls::scan_tls_roots_mut);
-    reg_scanner!(crate::process::scan_process_finalization_roots_mut);
-    reg_scanner!(crate::process::scan_process_module_loader_roots_mut);
-    // #7231: the materialize-once `process.*` caches. Each is a thread-local
-    // cell holding a NURSERY-allocated object that nothing else refers to —
-    // `process.env` / `.permission` / `.report` are getter CALLS, not fields
-    // of the `process` object, so the cache is the whole reference graph.
-    // `scan_process_finalization_roots_mut` above is the identical idiom and
-    // was already registered; these three were an omission, not a design.
-    // `CACHED_ENV` is the load-bearing one: `process.env` is touched by nearly
-    // every real Node program, and every `process.env.X = v` after the first
-    // collection wrote through a dangling pointer.
-    reg_scanner!(crate::process::scan_process_env_cache_roots_mut);
-    reg_scanner!(crate::process::argv_once::scan_process_argv_roots_mut);
-    reg_scanner!(crate::process::scan_permission_cache_roots_mut);
+    install_runtime_root_scanners_through(runtime_root_table::H6);
     crate::diagnostic_report_roots::register_installed_roots();
     // #8220: process EventEmitter listener closures are held as raw
     // `*const ClosureHeader` in a TLS `HashMap` — invisible to the precise
     // root map. Without this scanner a copying minor that evacuates a
     // listener closure leaves the raw pointer stale.
-
-    // #7231: the raw `Error` constructor address behind
-    // `Error.prepareStackTrace`. The closure is reachable through `globalThis`
-    // so it is not swept, but this duplicate lives outside the object graph
-    // and goes stale on a move.
-    reg_scanner!(crate::object::scan_error_constructor_root_mut);
-    // #7231: native callback slots that bypass their rooted sibling
-    // structures. `RESIZE_CALLBACK` bypasses the EventEmitter listener array;
-    // `FRAME_CALLBACKS` is rooted only transiently by a `RuntimeHandleScope`
-    // during registration; `INPUT_HANDLER` holds the `useInput` arrow, which
-    // in idiomatic inline form has no other reference at all.
-    reg_scanner!(crate::tty::scan_tty_resize_callback_root_mut);
-    reg_scanner!(crate::frame::scan_frame_callback_roots_mut);
-    reg_scanner!(crate::tui::input::scan_tui_input_handler_root_mut);
-    // #7231: three in-flight cells that hold a NaN-boxed heap value across a
-    // window in which user code can run. Each is a second copy of a value
-    // whose original is rooted elsewhere, or the only copy for the length of
-    // the window; both shapes are the #7226 `prev_this` family. Rooting the
-    // CELL is the half a scanner can close — the displaced value each
-    // save/restore idiom parks in a bare Rust local is noted at each
-    // declaration and needs `RuntimeHandleScope` plumbing, not a scanner.
-    reg_scanner!(crate::object::scan_current_new_target_root_mut);
-    reg_scanner!(crate::object::scan_accessor_receiver_override_root_mut);
-    reg_scanner!(crate::object::scan_pending_fetch_signal_root_mut);
-
-    // #6077: keep promises tracked for an unhandled rejection alive + address-
-    // stable until reported, so the program-end report is not a stale/UAF read.
-    reg_scanner!(crate::promise::scan_unhandled_rejection_roots_mut);
-
+    install_runtime_root_scanners_through(runtime_root_table::H7);
     crate::perf_hook_slots::register_installed_roots();
     if let Some(register) = crate::feature_hooks::FS_REGISTER_ROOTS.peek() {
         register();
     }
-
-    #[cfg(feature = "full")]
-    reg_scanner!(crate::plugin::scan_plugin_roots_mut);
-    reg_scanner!(crate::geisterhand_registry::scan_geisterhand_roots_mut);
-    reg_scanner!(crate::ui_text_registry::scan_ui_text_registry_roots_mut);
-    // perry/tui hook + state slot pools — they store raw NaN-boxed
-    // value bits but the GC has no other way to know which slots hold
-    // heap pointers (arrays/objects/strings stashed via setState /
-    // useState / useRef). #679 follow-up: pre-fix, an Enter-press in
-    // the perry-code demo stored a freshly-concat'd messages array,
-    // the next allocation triggered minor GC, and the array was
-    // reclaimed because nothing else held it — `messages.map(…)` on
-    // the stale pointer produced an empty render.
-    reg_budgeted_scanner!(
-        crate::tui::hooks::scan_hook_slot_roots_mut,
-        crate::tui::hooks::scan_hook_slot_roots_mut_step,
-        crate::tui::hooks::new_hook_slot_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-    reg_budgeted_scanner!(
-        crate::tui::state::scan_state_slot_roots_mut,
-        crate::tui::state::scan_state_slot_roots_mut_step,
-        crate::tui::state::new_state_slot_root_scan_state,
-        MutableRootScannerSource::RuntimeMutableScanner,
-    );
-    #[cfg(feature = "ohos-napi")]
-    reg_scanner!(crate::arkts_callbacks::arkts_callbacks_root_scanner_mut);
+    // The rest of the runtime scanner table (plugin, geisterhand, ui text,
+    // perry/tui hook + state slot pools).
+    install_runtime_root_scanners_through(runtime_root_table::RUNTIME_ROOT_SCANNER_COUNT);
     // All scanner registration above is shared with host heaps. Their typed
     // allocation callbacks do not use the standalone inline allocator cursor.
     #[cfg(feature = "external-gc")]
@@ -1613,7 +1391,9 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     crate::mimalloc_os_tag::ensure_mimalloc_os_tag_applied();
     crate::startup_memory_profile::retain_constructor();
     crate::node_submodules::diagnostics_channel_init_main_thread();
-    crate::node_submodules::init_trace_events_runtime();
+    // trace_events reads its command-line flags on first use
+    // (`node_submodules::trace_events::init_trace_events_runtime`).
+    crate::startup_knobs::note_program_entry();
     gc_init();
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
     crate::value::addr_class::wasm_image_selftest();

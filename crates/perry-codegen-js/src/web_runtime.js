@@ -489,8 +489,8 @@ function perry_ui_set_tooltip(h, text) {
 function perry_ui_set_control_size(h, size) {
     const el = getHandle(h);
     if (!el) return;
-    const scale = size === 0 ? 0.85 : size === 2 ? 1.2 : 1.0;
-    el.style.fontSize = (scale * 100) + "%";
+    // 0=mini 1=small 2=regular 3=large
+    el.style.fontSize = ["0.75em", "0.85em", "", "1.2em"][size] || "";
 }
 
 // --- Animations ---
@@ -1991,11 +1991,12 @@ function perry_ui_toolbar_create() {
     return id;
 }
 
-function perry_ui_toolbar_add_item(toolbar_h, label, icon, callback) {
+function perry_ui_toolbar_add_item(toolbar_h, identifier, label, callback) {
     const bar = _toolbars.get(toolbar_h);
-    if (!bar) return;
+    if (!bar || [...bar.children].some((item) => item.dataset.identifier === identifier)) return;
     const btn = document.createElement("button");
-    btn.textContent = label || icon || "";
+    btn.dataset.identifier = identifier;
+    btn.textContent = label;
     btn.style.cssText = "padding:4px 12px;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer;font:inherit;";
     if (typeof callback === "function") btn.addEventListener("click", callback);
     bar.appendChild(btn);

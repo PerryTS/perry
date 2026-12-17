@@ -337,6 +337,9 @@ pub(super) fn compile_method(
         llvm_name
     };
     let sig_return = sig.and_then(|tm| tm.plan.signature.as_ref()).map(|s| s.ret);
+    let sig_return_zero_tol = sig
+        .and_then(|tm| tm.plan.signature.as_ref())
+        .is_some_and(|s| s.ret_zero_tol);
     // VR-3b: a record result is written to the caller's result
     // words (`record_sig::RESULT_PARAM`); the value returned is its presence.
     let sig_record_return = sig
@@ -895,7 +898,10 @@ pub(super) fn compile_method(
         poll_stride_counter_slot: None,
         poll_reenter: None,
         nopoll_clone_depth: 0,
+        leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
+        ta_held: Default::default(),
+        ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
@@ -926,6 +932,7 @@ pub(super) fn compile_method(
         spec_i32_params: index_param_ids.clone(),
         spec_bool_params: std::collections::HashSet::new(),
         sig_return,
+        sig_return_zero_tol,
         sig_record_return,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
@@ -1323,6 +1330,10 @@ pub(super) fn compile_method(
                             stmt::lower_stmts(&mut ctx, method_body).with_context(|| {
                                 format!("lowering body of method '{}::{}'", class.name, method.name)
                             })?;
+                            debug_assert_eq!(
+                                ctx.leaf_checked_copy_depth, 0,
+                                "a checked loop copy was left open"
+                            );
                             // Fall through to the default ret at end.
                             if !ctx.block().is_terminated() {
                                 let undef = crate::nanbox::double_literal(f64::from_bits(
@@ -1795,6 +1806,9 @@ pub(super) fn compile_method(
     if !method.is_async && !method.is_generator {
         ctx.method_home_local = crate::expr::super_method::elided_method_home(&ctx, method_body);
     }
+    // R-TA-HOLD: never in an async/generator method or its generator owner.
+    let resumable = method.is_async || method.is_generator || generator_owner;
+    crate::expr::ta_hold::install(&mut ctx, &method.params, method_body, resumable);
     if ctor_no_super_throw {
         ctx.block()
             .call(DOUBLE, "js_throw_reference_error_this_before_super", &[]);
@@ -1816,6 +1830,10 @@ pub(super) fn compile_method(
         })?;
         stmt::fn_base::finish(&mut ctx);
     }
+    debug_assert_eq!(
+        ctx.leaf_checked_copy_depth, 0,
+        "a checked loop copy was left open"
+    );
 
     // #8648: pre-#8630 this symbol ended in `ret undefined`, and every caller
     // maps `undefined` onto its own receiver. Returning `this` instead flipped
@@ -1886,6 +1904,7 @@ pub(super) fn compile_method(
     }
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
+    crate::expr::ta_hold::prove_regions(&mut ctx)?;
     let artifacts = take_lowered_fn_artifacts(&mut ctx);
     drop(ctx);
 

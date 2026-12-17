@@ -26,7 +26,7 @@ pub(crate) unsafe fn js_fs_truncate_result(
     };
     match fs::OpenOptions::new()
         .write(true)
-        .open(crate::agent_state::os_path_str(&path_str))
+        .open(crate::agent_state::os_path(path_str.as_path()))
     {
         Ok(file) => match file.set_len(len) {
             Ok(()) => Ok(()),

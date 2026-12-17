@@ -46,6 +46,17 @@
 //! texts are its own). No call or safepoint lies between the cell loads and
 //! the access, so a moving collection cannot invalidate the data pointer; the
 //! loads are plain loads that LLVM may hoist where nothing can write them.
+//!
+//! Order at a nullish receiver (NULLDV): the member read of `null` or
+//! `undefined` throws the TypeError (7.3.2 GetV, 7.1.18 ToObject) before the
+//! arguments are evaluated (13.3.6.1 EvaluateCall). When an argument may run
+//! code or throw ([`inert_operand`] fails), the receiver is tested right after
+//! it is evaluated: `null`/`undefined` takes a cold block that calls the
+//! runtime entry with `undefined` operands, whose fallback performs that
+//! member read and throws node's message, then `unreachable`. When every
+//! argument is inert, evaluating them first is not observable and the entry
+//! (or the cell test) throws the same TypeError after them. Each selection
+//! (declared, facts-proven, or the plain entry) has the same order.
 
 use anyhow::Result;
 use perry_hir::Expr;
@@ -187,8 +198,18 @@ pub(super) fn try_emit_data_view_accessor(
     };
     let inline = admission.and_then(|a| inline_width(kind_code).map(|w| (w, a)));
     // #11789 sweep: the receiver is held across every argument and each
-    // argument across the ones after it.
-    let (recv, lowered, group) = super::lower_operands_rooted(ctx, object, args)?;
+    // argument across the ones after it. A nullish receiver throws before an
+    // argument that can run code (module docs, "Order").
+    let receiver_first = !args.iter().all(|a| inert_operand(ctx, a));
+    let mut nullish_test = |ctx: &mut FnCtx<'_>, recv: &str| {
+        emit_nullish_receiver_throw(ctx, recv, is_set, kind_code, args.len(), call_byte_offset);
+    };
+    let check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)> = if receiver_first {
+        Some(&mut nullish_test)
+    } else {
+        None
+    };
+    let (recv, lowered, group) = super::lower_operands_rooted_checked(ctx, object, args, check)?;
     let little_index = if is_set { 2 } else { 1 };
     let result = match inline {
         Some((width, admission)) => {
@@ -225,6 +246,94 @@ pub(super) fn try_emit_data_view_accessor(
     };
     group.release(ctx);
     Ok(Some(result))
+}
+
+/// An operand whose evaluation runs no code and cannot throw, so evaluating
+/// it before a nullish receiver's TypeError is not observable: a literal, a
+/// read of a local that is never in its temporal dead zone (no box, capture,
+/// module binding or TDZ-seeded scope slot), and arithmetic, bitwise and
+/// logical-not operators over such operands when both are proven Numbers (no
+/// ToPrimitive, no BigInt mix). Converting the value (ToIndex, ToBoolean,
+/// ToNumber) is GetViewValue's / SetViewValue's work after the receiver test.
+fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    use perry_hir::{BinaryOp, UnaryOp};
+    let numeric =
+        |e: &Expr| inert_operand(ctx, e) && crate::type_analysis::is_numeric_expr(ctx, e);
+    match e {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_) => true,
+        Expr::LocalGet(id) => {
+            !ctx.boxed_vars.contains(id)
+                && !ctx.closure_captures.contains_key(id)
+                && !ctx.module_globals.contains_key(id)
+                && !ctx.tdz_boxes.contains(id)
+                && !ctx.strings.tdz_binding_names.contains_key(id)
+                && crate::scope_env::access::slot(ctx, *id).is_none_or(|s| !s.tdz)
+        }
+        Expr::Binary {
+            op:
+                BinaryOp::Add
+                | BinaryOp::Sub
+                | BinaryOp::Mul
+                | BinaryOp::Div
+                | BinaryOp::Mod
+                | BinaryOp::BitAnd
+                | BinaryOp::BitOr
+                | BinaryOp::BitXor
+                | BinaryOp::Shl
+                | BinaryOp::Shr
+                | BinaryOp::UShr,
+            left,
+            right,
+            ..
+        } => numeric(left) && numeric(right),
+        Expr::Unary {
+            op: UnaryOp::Neg | UnaryOp::Pos | UnaryOp::BitNot,
+            operand,
+            ..
+        } => numeric(operand),
+        Expr::Unary {
+            op: UnaryOp::Not,
+            operand,
+            ..
+        } => inert_operand(ctx, operand),
+        _ => false,
+    }
+}
+
+/// The receiver test of the module docs' "Order": `null`/`undefined` calls
+/// the runtime entry with `undefined` operands, whose fallback's member read
+/// throws the TypeError; the block never continues.
+fn emit_nullish_receiver_throw(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    is_set: bool,
+    kind_code: i32,
+    argc: usize,
+    call_byte_offset: u32,
+) {
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(recv);
+    let is_null = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_NULL_I64);
+    let is_undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    let nullish = blk.or(I1, &is_null, &is_undef);
+    let throw_b = ctx.new_block("dv.nullish");
+    let cont = ctx.new_block("dv.recv");
+    let throw_l = ctx.block_label(throw_b);
+    let cont_l = ctx.block_label(cont);
+    ctx.block().cond_br(&nullish, &throw_l, &cont_l);
+    ctx.current_block = throw_b;
+    let undef = ctx
+        .block()
+        .bitcast_i64_to_double(crate::nanbox::TAG_UNDEFINED_I64);
+    let operands = vec![undef; argc];
+    emit_direct_call(ctx, recv, &operands, is_set, kind_code, argc, call_byte_offset);
+    ctx.block().unreachable();
+    ctx.current_block = cont;
 }
 
 /// The runtime entry `js_data_view_{get,set}_direct` on the evaluated
@@ -299,7 +408,7 @@ fn emit_inline(
     // An integer read at a facts-proven site merges its lane as an i32 and
     // converts once after the merge (`int_merge` below).
     let int_merge = !is_set && kind_code <= 5 && admission == Admission::Proven;
-    let slow = ctx.new_block("dv.slow");
+    let slow = ctx.new_cold_block("dv.slow");
     let access_b = ctx.new_block("dv.access");
     let done = ctx.new_block("dv.done");
     let slow_l = ctx.block_label(slow);

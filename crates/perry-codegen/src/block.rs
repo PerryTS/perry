@@ -20,6 +20,7 @@ use crate::types::LlvmType;
 mod eh_scope;
 mod fp_flags;
 mod reg_counter;
+pub(crate) use reg_counter::TaHold;
 
 pub use eh_scope::EhScope;
 pub use fp_flags::FpFlags;
@@ -50,9 +51,43 @@ pub struct LlBlock {
     double_from_i64: HashMap<String, String>,
 }
 
+/// R-TA-HOLD: a direct call to `callee` needs no refresh of the held
+/// typed-array pairs after it: an LLVM intrinsic, a shadow-stack slot store,
+/// a write barrier, or a helper that neither writes memory nor can collect.
+/// The one filter of the refresh emitter and of the region proof.
+pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
+    callee.starts_with("llvm.")
+        || callee.starts_with("js_shadow_")
+        || callee.starts_with("js_write_barrier")
+        || (matches!(
+            crate::module::helper_memory_effect(callee),
+            crate::module::HelperMemoryEffect::None | crate::module::HelperMemoryEffect::ReadOnly
+        ) && counter.gc_effects().classify_direct_callee(callee)
+            == crate::gc_call_effects::GcCallEffect::CannotCollect)
+}
+
 impl LlBlock {
     pub(crate) fn retain_byte_owner_root_slot(&mut self, slot: &str) {
         self.counter.retain_byte_owner_root_slot(slot);
+    }
+
+    /// R-TA-HOLD (`expr::ta_hold`): re-derive every held typed-array length
+    /// and base on the returning edge of a call that may collect or write
+    /// (same callee filter as `dirty_revalidations_before_call`). The direct-
+    /// call, void-call and indirect-call emitters of `LlBlock` end here. That
+    /// is not what makes a held pair sound: `expr::ta_hold::prove_region`
+    /// walks the region's EMITTED IR when it closes and refuses to compile a
+    /// region where any call (raw lines included) misses its refresh.
+    fn refresh_ta_holds_after_call(&mut self, direct_callee: Option<&str>) {
+        if direct_callee.is_some_and(|callee| ta_hold_call_skips(&self.counter, callee)) {
+            return;
+        }
+        if self.counter.ta_hold_depth() == 0 || crate::expr::ta_hold::sabotaged_norefresh() {
+            return;
+        }
+        for hold in self.counter.ta_holds() {
+            crate::expr::ta_hold::emit_refresh(self, &hold);
+        }
     }
 
     fn keep_byte_owners_after_call(&mut self, callee: Option<&str>) {
@@ -1033,23 +1068,43 @@ impl LlBlock {
     /// — needs no instructions at all.
     pub fn widened_i32_source(&self, val: &str) -> Option<String> {
         use crate::types::{DOUBLE, I32};
-        self.instructions.iter().rev().find_map(|inst| match inst {
+        // Only `sitofp`/`uitofp` make such a double, and both name it with
+        // `reg()`: `%r<digits>`. A constant or a parameter cannot be one, so
+        // it needs no scan.
+        let is_reg = val
+            .strip_prefix("%r")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if !is_reg {
+            return None;
+        }
+        // SSA: the first instruction (from the end) that defines `val` is its
+        // only definition, so the scan ends there.
+        let def = self
+            .instructions
+            .iter()
+            .rev()
+            .find(|inst| inst.defines(val))?;
+        match def {
             crate::inst::LlInst::Cast {
-                dst,
                 op: "sitofp" | "uitofp",
                 from,
                 v,
                 to,
-            } if dst == val && *from == I32 && *to == DOUBLE => Some(v.clone()),
+                ..
+            } if *from == I32 && *to == DOUBLE => Some(v.clone()),
             _ => None,
-        })
+        }
     }
 
     /// Fast ToInt32 — skip NaN/Infinity guards. Use ONLY when the input
     /// is known to be a finite number (e.g., result of integer arithmetic,
     /// `sitofp(i32)`, or a value that went through `toint32` already).
+    /// A double this block widened from an i32 gives that i32 back.
     pub fn toint32_fast(&mut self, val: &str) -> String {
         use crate::types::{I32, I64};
+        if let Some(int) = self.widened_i32_source(val) {
+            return int;
+        }
         let as_i64 = self.fptosi(crate::types::DOUBLE, val, I64);
         self.trunc(I64, &as_i64, I32)
     }
@@ -1485,6 +1540,7 @@ impl LlBlock {
             self.emit_raw("; perryfb_end".to_string());
         }
         self.keep_byte_owners_after_call(Some(func_name));
+        self.refresh_ta_holds_after_call(Some(func_name));
         r
     }
 
@@ -1528,6 +1584,7 @@ impl LlBlock {
             self.emit_raw("; perryfb_end".to_string());
         }
         self.keep_byte_owners_after_call(Some(func_name));
+        self.refresh_ta_holds_after_call(Some(func_name));
     }
 
     /// Empty inline-asm barrier (`call void asm sideeffect "", ""()`).
@@ -1592,6 +1649,7 @@ impl LlBlock {
             });
         }
         self.keep_byte_owners_after_call(None);
+        self.refresh_ta_holds_after_call(None);
         r
     }
 
@@ -1641,19 +1699,36 @@ impl LlBlock {
             t: fast.to_string(),
             f: original.to_string(),
             meta: Some(Box::new(crate::inst::BranchMeta {
-                loop_tag: None,
                 byte_view_version: true,
+                ..Default::default()
             })),
         });
         self.terminated = true;
     }
 
+    /// A branch with exactly one successor that the emitter created as its
+    /// own slow arm (`FnCtx::new_cold_block`) marks that side unlikely, so
+    /// LLVM's block frequencies (placement, spill and split decisions, the
+    /// frame-home price) do not weigh a guard miss or a generic fallback as
+    /// if it ran half the time.
+    /// This block is a slow arm the emitter created itself.
+    pub(crate) fn mark_cold_arm(&self) {
+        self.counter.mark_cold_arm(&self.label);
+    }
+
     pub fn cond_br(&mut self, cond: &str, true_label: &str, false_label: &str) {
+        let cold_true = self.counter.is_cold_arm(true_label);
+        let meta = (cold_true != self.counter.is_cold_arm(false_label)).then(|| {
+            Box::new(crate::inst::BranchMeta {
+                cold_arm: Some(cold_true),
+                ..Default::default()
+            })
+        });
         self.push_inst(crate::inst::LlInst::CondBr {
             cond: cond.to_string(),
             t: true_label.to_string(),
             f: false_label.to_string(),
-            meta: None,
+            meta,
         });
         self.terminated = true;
     }
@@ -1776,7 +1851,7 @@ fn latch_meta(tag: Option<crate::inst::LoopTag>) -> Option<Box<crate::inst::Bran
     tag.map(|tag| {
         Box::new(crate::inst::BranchMeta {
             loop_tag: Some(tag),
-            byte_view_version: false,
+            ..Default::default()
         })
     })
 }

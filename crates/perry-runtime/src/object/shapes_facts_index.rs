@@ -13,6 +13,7 @@
 //! heap. GC view: a row holds a key and layout words (integers) or a spilled
 //! list's Rust-heap box; no GC heap object, no root or barrier role.
 use super::shapes_store::IdList;
+use crate::codegen_abi::LayoutWord;
 use perry_abi::PerryBandFactsV1;
 
 #[repr(C)]
@@ -95,14 +96,34 @@ impl FactsIndex {
     /// # Safety
     /// `rows` names `cap` initialized band rows this table owns from now on
     /// (the program's band, claimed once); every list in them is inline.
+    ///
+    /// R-STATIC-BAND S4.6: `builtins`, the driver wrote the built-in records'
+    /// buckets into the band the same way. When every word this table holds
+    /// is already in the band's bucket of its key, the band already is the
+    /// re-entered table: nothing is re-entered. The words decide, not their
+    /// count: any word the band lacks re-enters them all.
     pub(super) unsafe fn adopt(
         &mut self,
         rows: *mut PerryBandFactsV1,
         cap: usize,
         len: usize,
+        builtins: bool,
+        keyed_family: bool,
     ) -> bool {
         if rows.is_null() || !cap.is_power_of_two() || over_load(len, cap) {
             return false;
+        }
+        // In-place adoption of the program band happens at most once per
+        // process (the primary agent; workers index on the heap). Keyed on the
+        // link-time band's rows so test-built band arrays are not counted.
+        #[cfg(all(debug_assertions, not(target_family = "wasm")))]
+        {
+            static ADOPTED_IN_PLACE: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if crate::object::static_shapes::is_program_band_facts(rows.cast::<u8>()) {
+                let was = ADOPTED_IN_PLACE.swap(true, std::sync::atomic::Ordering::SeqCst);
+                debug_assert!(!was, "the program band's facts adopted in place twice");
+            }
         }
         let rows = rows.cast::<FactsRow>();
         // A band list is inline: the driver never writes the spilled form.
@@ -121,13 +142,42 @@ impl FactsIndex {
                 len,
             },
         );
+        // R-KEYED-BUILTINS: a band that buckets the function family records
+        // under their KEYED facts holds them there, never in the keyless
+        // buckets table creation entered them in: those entries are not
+        // re-entered.
+        let entered = |id: &LayoutWord| !(keyed_family && is_function_family_word(*id));
+        if builtins && self.holds_every_word_of(&before, entered) {
+            if crate::object::canonical_keys::seed_image_verifies() {
+                report_band_builtins(&before);
+            }
+            return true;
+        }
         for (key, ids) in before.iter() {
             let bucket = self.entry_or_default(key);
-            for &id in ids.as_slice() {
+            for &id in ids.as_slice().iter().filter(|id| entered(id)) {
                 bucket.push_back(id);
             }
         }
         true
+    }
+
+    /// Is every word of `before` (the buckets indexed at table creation, the
+    /// built-in records') in this adopted table's bucket of its key? Then
+    /// re-entering them would change nothing. About a dozen lookups.
+    fn holds_every_word_of(
+        &self,
+        before: &FactsIndex,
+        entered: impl Fn(&LayoutWord) -> bool,
+    ) -> bool {
+        before.iter().all(|(key, ids)| {
+            let mut ids = ids.as_slice().iter().filter(|id| entered(id)).peekable();
+            ids.peek().is_none()
+                || self.get(&key).is_some_and(|band| {
+                    let band = band.as_slice();
+                    ids.all(|id| band.contains(id))
+                })
+        })
     }
 
     #[inline(always)]
@@ -217,6 +267,14 @@ impl FactsIndex {
     /// so a second lookup after the drop would stop at it and find nothing: the
     /// row would stay counted in `len` and sit vacant in the middle of a probe
     /// chain, hiding every bucket displaced past it (RELOADLEAK2).
+    ///
+    /// On an adopted band: its rows live in writable .data (stubs.rs:885
+    /// `internal global`, not constant) and the adopted table uses them in
+    /// place (`heap: false`), so removal and backward shift are sound there;
+    /// built-in words are already removed there by `key_function_families`
+    /// (shapes.rs:1431). In-place adoption happens at most once per process,
+    /// by the primary agent (workers build their index on the heap), so no
+    /// second writer touches the band.
     pub(super) fn remove_id(&mut self, key: u64, id: crate::codegen_abi::LayoutWord) -> bool {
         let Some(row) = self.find(key) else {
             return false;
@@ -387,6 +445,18 @@ impl FactsIndex {
     }
 }
 
+/// `PERRY_SEED_IMAGE_VERIFY`: the band held every built-in word, so the
+/// adoption re-entered nothing.
+#[cold]
+#[inline(never)]
+fn report_band_builtins(before: &FactsIndex) {
+    let words: usize = before.values().map(|ids| ids.as_slice().len()).sum();
+    eprintln!(
+        "perry-builtin-records: band facts verified ({} buckets, {words} words)",
+        before.len
+    );
+}
+
 impl Drop for FactsIndex {
     fn drop(&mut self) {
         if self.heap {
@@ -409,6 +479,13 @@ impl Drop for FactsIndex {
             }
         }
     }
+}
+
+/// R-KEYED-BUILTINS: `id` is a function family record's word.
+fn is_function_family_word(id: LayoutWord) -> bool {
+    perry_abi::builtin_records::BUILTIN_RECORDS[..crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize]
+        .iter()
+        .any(|row| row.word == id.0)
 }
 
 #[cfg(test)]
@@ -453,7 +530,7 @@ mod tests {
         // Three keys share home slot 1 of 16: a probe chain.
         let entries: &[(u64, &[u32])] = &[(0x11, &[7]), (0x21, &[9, 8]), (0x31, &[5]), (0x4, &[3])];
         let mut index = FactsIndex::new();
-        assert!(unsafe { index.adopt(band(16, entries), 16, entries.len()) });
+        assert!(unsafe { index.adopt(band(16, entries), 16, entries.len(), false, false) });
         assert!(index.is_image());
         for &(key, ids) in entries {
             assert_eq!(words(index.get(&key)), ids, "band bucket {key:#x}");
@@ -495,7 +572,7 @@ mod tests {
     fn removing_a_bucket_keeps_its_probe_chain_reachable() {
         let entries: &[(u64, &[u32])] = &[(0x11, &[1]), (0x21, &[2]), (0x31, &[3]), (0x2, &[4])];
         let mut index = FactsIndex::new();
-        assert!(unsafe { index.adopt(band(16, entries), 16, entries.len()) });
+        assert!(unsafe { index.adopt(band(16, entries), 16, entries.len(), false, false) });
         assert!(index.remove(&0x11));
         assert!(!index.remove(&0x11));
         assert_eq!(words(index.get(&0x21)), vec![2]);
@@ -570,9 +647,9 @@ mod tests {
     #[test]
     fn a_facts_band_outside_the_rule_is_refused() {
         let mut index = FactsIndex::new();
-        assert!(!unsafe { index.adopt(band(16, &[]), 12, 0) });
+        assert!(!unsafe { index.adopt(band(16, &[]), 12, 0, false, false) });
         let over = 16 * perry_abi::BAND_LOAD_NUM / perry_abi::BAND_LOAD_DEN + 1;
-        assert!(!unsafe { index.adopt(band(16, &[]), 16, over) });
+        assert!(!unsafe { index.adopt(band(16, &[]), 16, over, false, false) });
     }
 
     /// Buckets held before the adoption (native records) are re-entered
@@ -586,11 +663,85 @@ mod tests {
             .push_front_fresh(LayoutWord(90));
         index.entry_or_default(0x7).push_front_fresh(LayoutWord(70));
         let entries: &[(u64, &[u32])] = &[(0x21, &[2, 1]), (0x3, &[3])];
-        assert!(unsafe { index.adopt(band(16, entries), 16, entries.len()) });
+        assert!(unsafe { index.adopt(band(16, entries), 16, entries.len(), false, false) });
         assert!(index.is_image());
         assert_eq!(words(index.get(&0x21)), vec![2, 1, 90]);
         assert_eq!(words(index.get(&0x7)), vec![70]);
         assert_eq!(words(index.get(&0x3)), vec![3]);
         assert_eq!(index.len(), 3);
+    }
+
+    /// R-STATIC-BAND S4.6: a band that carries the built-in buckets is the
+    /// re-entered table when this index holds exactly the built-in buckets;
+    /// any other earlier bucket is still re-entered behind the band's words.
+    #[test]
+    fn a_band_with_the_builtin_buckets_is_not_re_entered() {
+        let builtins = perry_abi::builtin_records::BUILTIN_FACTS_BUCKETS;
+        let before = |extra: bool| {
+            let mut index = FactsIndex::new();
+            for k in 0..builtins as u64 {
+                index
+                    .entry_or_default(0x100 + k)
+                    .push_front_fresh(LayoutWord(500 + k as u32));
+            }
+            if extra {
+                index.entry_or_default(0x7).push_front_fresh(LayoutWord(70));
+            }
+            index
+        };
+        // The band holds every built-in bucket (as the driver writes them).
+        let rows: Vec<(u64, Vec<u32>)> = (0..builtins as u64)
+            .map(|k| (0x100 + k, vec![500 + k as u32]))
+            .collect();
+        let entries: Vec<(u64, &[u32])> = rows.iter().map(|(k, w)| (*k, &w[..])).collect();
+        let mut index = before(false);
+        assert!(unsafe { index.adopt(band(64, &entries), 64, entries.len(), true, false) });
+        assert_eq!(index.len(), builtins);
+        assert_eq!(words(index.get(&0x100)), vec![500]);
+        // A bucket indexed before the seeds that is not a built-in's: the
+        // band does not hold it, so the earlier buckets are re-entered.
+        let mut index = before(true);
+        assert!(unsafe { index.adopt(band(64, &entries), 64, entries.len(), true, false) });
+        assert_eq!(index.len(), builtins + 1);
+        assert_eq!(words(index.get(&0x7)), vec![70]);
+        assert_eq!(words(index.get(&0x100)), vec![500]);
+        // The same bucket count, but one word the band lacks: the words
+        // decide, not the count, so that word is re-entered behind the band's.
+        let mut index = FactsIndex::new();
+        for k in 0..builtins as u64 {
+            let word = if k == 0 { 999 } else { 500 + k as u32 };
+            index
+                .entry_or_default(0x100 + k)
+                .push_front_fresh(LayoutWord(word));
+        }
+        assert!(unsafe { index.adopt(band(64, &entries), 64, entries.len(), true, false) });
+        assert_eq!(index.len(), builtins);
+        assert_eq!(words(index.get(&0x100)), vec![500, 999]);
+    }
+
+    /// R-KEYED-BUILTINS: a band that keys the function family records holds
+    /// a family word under its keyed facts only; the keyless bucket table
+    /// creation entered it in is not re-entered (the band is the table).
+    /// Twin: a band that does not key them re-enters the keyless bucket.
+    #[test]
+    fn a_band_keying_the_family_records_drops_their_keyless_buckets() {
+        let family = perry_abi::builtin_records::BUILTIN_RECORDS[0].word;
+        let before = || {
+            let mut index = FactsIndex::new();
+            index
+                .entry_or_default(0x100)
+                .push_front_fresh(LayoutWord(family));
+            index
+        };
+        let keyed: Vec<(u64, Vec<u32>)> = vec![(0x200, vec![family])];
+        let entries: Vec<(u64, &[u32])> = keyed.iter().map(|(k, w)| (*k, &w[..])).collect();
+        let mut index = before();
+        assert!(unsafe { index.adopt(band(64, &entries), 64, entries.len(), true, true) });
+        assert_eq!(index.len(), 1);
+        assert!(index.get(&0x100).is_none(), "no keyless family bucket");
+        assert_eq!(words(index.get(&0x200)), vec![family]);
+        let mut index = before();
+        assert!(unsafe { index.adopt(band(64, &entries), 64, entries.len(), true, false) });
+        assert_eq!(words(index.get(&0x100)), vec![family], "the twin keeps it");
     }
 }

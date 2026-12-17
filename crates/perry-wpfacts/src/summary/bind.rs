@@ -40,6 +40,11 @@ impl Model {
                     let n = self.node_named("inst", || format!("inst{inst}.{i}"));
                     // A fresh slot holds one run's values.
                     self.nodes[n as usize].frame = inst + 1;
+                    // R-GATE-RANGE: an instance of a gate relay is one.
+                    let o = s.orig[i as usize];
+                    if o != NO_NODE && self.nodes[o as usize].relay() {
+                        self.nodes[n as usize].set_relay(true);
+                    }
                     if let Some(d) = &mut self.diagnostic {
                         d.inst_orig.insert(n, s.orig[i as usize]);
                     }

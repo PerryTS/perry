@@ -38,6 +38,7 @@ impl Model {
             | Cons::DeleteIdx { .. }
             | Cons::Meta { .. }
             | Cons::Load { .. }
+            | Cons::ExportsLoad { .. }
             | Cons::ProtoKey { .. }
             | Cons::CjsPublish { .. }
             | Cons::LenIndex { .. }
@@ -75,6 +76,8 @@ impl Model {
             }
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
+            | Cons::PrimEqual { .. }
+            | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }

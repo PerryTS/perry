@@ -86,6 +86,7 @@ fn a_proven_index_typed_array_read_is_not_temp_rooted() {
         let ir = element_read_fixture(
             "typed_element_operand.ts",
             Expr::Uint8ArrayGet {
+                element_offset: 0,
                 array: Box::new(Expr::LocalGet(0)),
                 index: Box::new(Expr::Integer(0)),
             },
@@ -107,6 +108,7 @@ fn a_buffer_index_read_is_not_temp_rooted() {
         let ir = element_read_fixture(
             "buffer_index_operand.ts",
             Expr::BufferIndexGet {
+                element_offset: 0,
                 buffer: Box::new(Expr::LocalGet(0)),
                 index: Box::new(Expr::Integer(0)),
             },
@@ -129,6 +131,7 @@ fn a_symbol_keyed_typed_array_read_is_still_temp_rooted() {
         let ir = element_read_fixture(
             "typed_symbol_key_operand.ts",
             Expr::Uint8ArrayGet {
+                element_offset: 0,
                 array: Box::new(Expr::LocalGet(0)),
                 index: Box::new(Expr::SymbolFor(Box::new(Expr::String(
                     "Symbol.iterator".to_string(),
@@ -153,6 +156,7 @@ fn an_unproven_key_typed_array_read_is_still_temp_rooted() {
         let ir = element_read_fixture(
             "typed_unproven_key_operand.ts",
             Expr::Uint8ArrayGet {
+                element_offset: 0,
                 array: Box::new(Expr::LocalGet(0)),
                 index: Box::new(Expr::LocalGet(2)),
             },

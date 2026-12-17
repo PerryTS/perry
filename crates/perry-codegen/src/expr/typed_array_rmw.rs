@@ -546,11 +546,11 @@ pub(super) fn try_lower_guarded_uint32_add(
     let convert_idx = ctx.new_block("ta.rmw.index.convert");
     let load_idx = ctx.new_block("ta.rmw.load");
     let load_data_idx = ctx.new_block("ta.rmw.read.data");
-    let full_fallback_idx = ctx.new_block("ta.rmw.full_fallback");
+    let full_fallback_idx = ctx.new_cold_block("ta.rmw.full_fallback");
     let post_guard_idx = ctx.new_block("ta.rmw.post_rhs_guard");
     let store_idx = ctx.new_block("ta.rmw.store");
     let store_data_idx = ctx.new_block("ta.rmw.write.data");
-    let set_fallback_idx = ctx.new_block("ta.rmw.set_fallback");
+    let set_fallback_idx = ctx.new_cold_block("ta.rmw.set_fallback");
     let merge_idx = ctx.new_block("ta.rmw.merge");
     let convert_label = ctx.block_label(convert_idx);
     let load_label = ctx.block_label(load_idx);

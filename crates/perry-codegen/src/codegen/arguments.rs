@@ -782,7 +782,7 @@ pub(crate) fn try_lower_elided_arguments_index_get(
         let not_own = ctx
             .block()
             .icmp_eq(I64, &own_bits, crate::nanbox::TAG_HOLE_I64);
-        let slow_idx = ctx.new_block("arguments_bundle.slow");
+        let slow_idx = ctx.new_cold_block("arguments_bundle.slow");
         let merge_idx = ctx.new_block("arguments_bundle.merge");
         let slow_label = ctx.block_label(slow_idx);
         let merge_label = ctx.block_label(merge_idx);
@@ -967,7 +967,7 @@ pub(crate) fn local_length_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
             .is_some_and(|binding| binding.deferred.is_none())
 }
 
-fn mapped_arguments_params(params: &[Param]) -> Vec<(u32, u32)> {
+pub(crate) fn mapped_arguments_params(params: &[Param]) -> Vec<(u32, u32)> {
     params
         .iter()
         .filter_map(|p| p.arguments_object.as_ref())

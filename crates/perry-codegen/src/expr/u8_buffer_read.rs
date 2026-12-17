@@ -138,7 +138,7 @@ pub(crate) fn emit_u8_cached_get_i32(
 ) -> String {
     let chk_idx = ctx.new_block("u8c.get.chk");
     let load_idx = ctx.new_block("u8c.get.load");
-    let slow_idx = ctx.new_block("u8c.get.slow");
+    let slow_idx = ctx.new_cold_block("u8c.get.slow");
     let merge_idx = ctx.new_block("u8c.get.merge");
     let chk_label = ctx.block_label(chk_idx);
     let load_label = ctx.block_label(load_idx);
@@ -203,7 +203,7 @@ pub(crate) fn emit_u8_cached_get_value(
 ) -> String {
     let chk_idx = ctx.new_block("u8c.getv.chk");
     let load_idx = ctx.new_block("u8c.getv.load");
-    let slow_idx = ctx.new_block("u8c.getv.slow");
+    let slow_idx = ctx.new_cold_block("u8c.getv.slow");
     let merge_idx = ctx.new_block("u8c.getv.merge");
     let chk_label = ctx.block_label(chk_idx);
     let load_label = ctx.block_label(load_idx);
@@ -230,7 +230,7 @@ pub(crate) fn emit_u8_cached_get_value(
     };
 
     ctx.current_block = slow_idx;
-    let fallback_idx = ctx.new_block("u8c.getv.fallback");
+    let fallback_idx = ctx.new_cold_block("u8c.getv.fallback");
     let fallback_label = ctx.block_label(fallback_idx);
     let (view_val, view_end) = emit_u8_view_get_value(
         ctx,
@@ -272,7 +272,7 @@ pub(crate) fn emit_u8_cached_dyn_set(
 ) {
     let chk_idx = ctx.new_block("u8d.set.chk");
     let store_idx = ctx.new_block("u8d.set.store");
-    let slow_idx = ctx.new_block("u8d.set.slow");
+    let slow_idx = ctx.new_cold_block("u8d.set.slow");
     let merge_idx = ctx.new_block("u8d.set.merge");
     let chk_label = ctx.block_label(chk_idx);
     let store_label = ctx.block_label(store_idx);
@@ -350,7 +350,7 @@ pub(crate) fn emit_u8_cached_set_i32(
 ) {
     let chk_idx = ctx.new_block("u8c.set.chk");
     let store_idx = ctx.new_block("u8c.set.store");
-    let slow_idx = ctx.new_block("u8c.set.slow");
+    let slow_idx = ctx.new_cold_block("u8c.set.slow");
     let merge_idx = ctx.new_block("u8c.set.merge");
     let chk_label = ctx.block_label(chk_idx);
     let store_label = ctx.block_label(store_idx);
@@ -625,6 +625,7 @@ mod byte_loop_proof_tests {
         assert!(!byte_view_param_is_used(&[init_only], 1));
         // The HIR specializes `bytes[i]` to Uint8ArrayGet before codegen.
         let native_read = Stmt::Expr(Expr::Uint8ArrayGet {
+            element_offset: 0,
             array: Box::new(Expr::LocalGet(1)),
             index: Box::new(Expr::Integer(0)),
         });

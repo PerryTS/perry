@@ -1,9 +1,50 @@
-//! Which tool merges one module's codegen units with a relocatable link
-//! (`ld -r`) on Unix hosts. Split out of `linker.rs` for the 2,000-line cap.
-#[cfg(not(target_os = "windows"))]
+//! Which tool merges one module's codegen units: a relocatable link (`ld -r`)
+//! for Mach-O and ELF, an archiver for COFF. The objects' format decides, not
+//! the host. Split out of `linker.rs` for the 2,000-line cap.
 use std::env;
 #[cfg(not(target_os = "windows"))]
 use std::path::PathBuf;
+
+/// A COFF object: its first field is the machine (x64, arm64, arm64ec, x86),
+/// or the `bigobj` signature (machine 0, then 0xFFFF).
+fn is_coff_object(obj: &[u8]) -> bool {
+    matches!(
+        obj,
+        [0x64, 0x86, ..]
+            | [0x64, 0xaa, ..]
+            | [0x41, 0xa6, ..]
+            | [0x4c, 0x01, ..]
+            | [0, 0, 0xff, 0xff, ..]
+    )
+}
+
+/// The archiver for one module's COFF codegen units, or `None` when the units
+/// merge with a relocatable link. COFF has no relocatable link, so a macOS or
+/// Linux host that cross-compiles for Windows archives them like a Windows
+/// host does. `PERRY_LLVM_LIB` names the tool; otherwise it is the `llvm-lib`
+/// beside the `clang` perry uses, then Homebrew's (Apple's clang ships none),
+/// then the one on PATH.
+pub(super) fn coff_unit_archiver(objs: &[Vec<u8>]) -> Option<String> {
+    let first = objs.first().map(Vec::as_slice).unwrap_or_default();
+    if !cfg!(target_os = "windows") && !is_coff_object(first) {
+        return None;
+    }
+    if let Some(tool) = env::var("PERRY_LLVM_LIB").ok().filter(|t| !t.is_empty()) {
+        return Some(tool);
+    }
+    let name = "llvm-lib";
+    if cfg!(target_os = "windows") {
+        return Some(name.to_string());
+    }
+    let beside_clang = super::find_clang().and_then(|clang| Some(clang.parent()?.to_path_buf()));
+    let homebrew = ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"];
+    let tool = beside_clang
+        .into_iter()
+        .chain(homebrew.into_iter().map(Into::into))
+        .map(|dir| dir.join(name))
+        .find(|tool| tool.is_file());
+    Some(tool.map_or_else(|| name.to_string(), |t| t.to_string_lossy().into_owned()))
+}
 
 #[cfg(not(target_os = "windows"))]
 fn is_elf_object(obj: &[u8]) -> bool {
@@ -136,5 +177,37 @@ mod tests {
             ("/x/ld".to_string(), true)
         );
         assert_eq!(pick(MACHO, true, Some(""), None), ("ld".to_string(), true));
+    }
+}
+
+#[cfg(test)]
+mod coff_tests {
+    use super::*;
+
+    const X64: &[u8] = &[0x64, 0x86, 0x05, 0x00];
+    const BIGOBJ: &[u8] = &[0x00, 0x00, 0xff, 0xff, 0x02, 0x00];
+
+    #[test]
+    fn coff_units_are_recognized_by_their_machine() {
+        for obj in [X64, BIGOBJ, &[0x64, 0xaa, 1, 0], &[0x4c, 0x01, 1, 0]] {
+            assert!(is_coff_object(obj), "{obj:x?}");
+        }
+        for obj in [&b"\x7fELF\x02\x01"[..], &[0xcf, 0xfa, 0xed, 0xfe], &[]] {
+            assert!(!is_coff_object(obj), "{obj:x?}");
+        }
+    }
+
+    #[test]
+    fn coff_units_go_to_the_archiver_on_every_host() {
+        // A Windows cross build from a Mac used ld64: `ld: Missing -arch option`.
+        let tool = coff_unit_archiver(&[X64.to_vec(), X64.to_vec()]).expect("an archiver");
+        assert!(!tool.is_empty());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn other_units_keep_the_relocatable_link() {
+        assert_eq!(coff_unit_archiver(&[b"\x7fELF\x02\x01".to_vec()]), None);
+        assert_eq!(coff_unit_archiver(&[vec![0xcf, 0xfa, 0xed, 0xfe]]), None);
     }
 }

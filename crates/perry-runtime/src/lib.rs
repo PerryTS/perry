@@ -293,6 +293,7 @@ pub mod net_validate;
 pub mod node_api_host;
 mod param_type_guard;
 pub(crate) mod runtime_state_key;
+mod startup_knobs;
 mod startup_memory_profile;
 /// wpfacts slice 2: run-time witness of each elided field access.
 pub mod wpfacts_check;
@@ -415,7 +416,7 @@ mod wasm_instance_state;
 mod web_audio;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 mod web_button;
-#[cfg(all(target_os = "wasi", target_env = "p1"))]
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
 mod web_ffi;
 #[cfg(target_os = "wasi")]
 pub mod web_host;
@@ -577,35 +578,6 @@ pub use value::{
     js_set_native_subclass_init, js_set_native_tls_dispatch, js_set_native_webcrypto_dispatch,
     js_set_native_zlib_dispatch, js_set_new_from_handle_v8,
 };
-
-// Extension pump registration — allows extensions to register pump functions
-// that run on each timer tick without hard-link dependencies.
-mod ext_pump {
-    use std::ptr::null_mut;
-    use std::sync::atomic::{AtomicPtr, Ordering};
-
-    static EXT_PUMP_FN: AtomicPtr<()> = AtomicPtr::new(null_mut());
-
-    /// Register an extension's process_pending function pointer.
-    /// Called by extensions during initialization.
-    #[unsafe(no_mangle)]
-    pub extern "C" fn js_register_ext_pump(f: extern "C" fn() -> i32) {
-        EXT_PUMP_FN.store(f as *mut (), Ordering::Release);
-    }
-
-    /// Run the registered extension pump if available. Safe to call even if no
-    /// extension is linked (no-op in that case).
-    #[unsafe(no_mangle)]
-    pub extern "C" fn js_run_ext_pump() {
-        let f = EXT_PUMP_FN.load(Ordering::Acquire);
-        if !f.is_null() {
-            unsafe {
-                let func: extern "C" fn() -> i32 = std::mem::transmute(f);
-                func();
-            }
-        }
-    }
-}
 
 // Stdlib pump registration — allows perry-ui-macos pump timer to call
 // js_stdlib_process_pending without a hard link dependency on perry-stdlib.
@@ -839,6 +811,12 @@ pub(crate) mod stdlib_pump {
                 pumps.push(f);
             }
         }
+    }
+
+    /// The same registration under the name that extensions outside of this repository call.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_register_ext_pump(f: extern "C" fn() -> i32) {
+        js_register_aux_pump(f);
     }
 
     /// Register an auxiliary pump that drains only the calling agent's events
@@ -1577,15 +1555,22 @@ mod interp_proto_guard;
 mod family_never;
 pub(crate) mod proto_key_guard;
 
-/// The Rust stack for a diagnostic report. wasm32 has no unwinder, and naming
-/// `Backtrace` there still links the symbol demangler into every module; the
-/// wasm arm is the text std prints for a backtrace it cannot capture.
-#[cfg(not(target_family = "wasm"))]
+/// The native stack for a diagnostic report. std's `Backtrace` has no
+/// symbolizer in this workspace's std on unix (`.cargo/config.toml`), so it
+/// prints `<unknown>` for every frame there, and its capture and formatting
+/// code is linked into every program.
+#[cfg(unix)]
+pub(crate) use error::native_stack as diagnostic_backtrace;
+
+/// Windows: std symbolizes through dbghelp.
+#[cfg(not(any(unix, target_family = "wasm")))]
 #[inline(always)]
 pub(crate) fn diagnostic_backtrace() -> std::backtrace::Backtrace {
     std::backtrace::Backtrace::force_capture()
 }
 
+/// wasm32 has no unwinder; this is the text std prints for a backtrace it
+/// cannot capture.
 #[cfg(target_family = "wasm")]
 pub(crate) fn diagnostic_backtrace() -> &'static str {
     "unsupported backtrace"

@@ -139,6 +139,22 @@ pub(super) fn resource(id: u64) -> f64 {
             return TAG_UNDEFINED_F64;
         };
         if !(*state).promise_owner {
+            if (*state).resource.to_bits() == crate::value::TAG_HOLE {
+                // A provider's resource nothing has asked for yet.
+                let _publication = crate::gc::GcSuppressScope::new();
+                let made = crate::object::js_object_alloc_null_proto(0, 0);
+                let made = crate::value::js_nanbox_pointer(made as i64);
+                crate::gc::runtime_store_gc_jsvalue_slot(
+                    state as usize,
+                    std::ptr::addr_of_mut!((*state).resource) as usize,
+                    made.to_bits(),
+                );
+                crate::object::owned_state_bag::store(
+                    crate::value::js_nanbox_get_pointer(made) as usize,
+                    crate::object::owned_state_bag::ASYNC_RESOURCE,
+                    crate::value::js_nanbox_pointer(state as i64),
+                );
+            }
             return (*state).resource;
         }
         let weak = JSValue::from_bits((*state).resource.to_bits());

@@ -266,7 +266,6 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::ObjectCoerce(a0) => Expr::ObjectCoerce(Shallow::shallow(a0, n)),
         Expr::BooleanCoerce(a0) => Expr::BooleanCoerce(Shallow::shallow(a0, n)),
         Expr::IsNaN(a0) => Expr::IsNaN(Shallow::shallow(a0, n)),
-        Expr::IsUndefinedOrBareNan(a0) => Expr::IsUndefinedOrBareNan(Shallow::shallow(a0, n)),
         Expr::IsFinite(a0) => Expr::IsFinite(Shallow::shallow(a0, n)),
         Expr::NumberIsNaN(a0) => Expr::NumberIsNaN(Shallow::shallow(a0, n)),
         Expr::NumberIsFinite(a0) => Expr::NumberIsFinite(Shallow::shallow(a0, n)),

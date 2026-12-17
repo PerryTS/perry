@@ -193,7 +193,7 @@ fn empty_array_with(ctx: &mut FnCtx<'_>, helper: &str, slots: u64) -> String {
     let (_, limit) = super::arena_load(blk, &arena, &state, arena.limit);
     let fits = blk.icmp_ule(I64, &next, &limit);
     let fast = ctx.new_block("arrlit.fast");
-    let slow = ctx.new_block("arrlit.slow");
+    let slow = ctx.new_cold_block("arrlit.slow");
     let merge = ctx.new_block("arrlit.merge");
     let fast_label = ctx.block_label(fast);
     let merge_label = ctx.block_label(merge);

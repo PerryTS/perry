@@ -650,7 +650,8 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     if !idle_reclaim_enabled() {
         return ParkVerdict::Park(budget_ms);
     }
-    let deadline = now_ms().saturating_add(budget_ms);
+    let mut now = now_ms();
+    let deadline = now.saturating_add(budget_ms);
     if !policy::gc_budgeted_cycle_active() && super::cycle_malloc_trim::park_purge_owed() {
         // R-COMPLETION-OWES-PURGE: a full completed outside a park (assists, a
         // safepoint step, a limit drain) left its pages to the allocator's
@@ -661,8 +662,8 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
         if crate::event_pump::main_thread_wake_pending() {
             return ParkVerdict::Resume;
         }
+        now = now_ms();
     }
-    let now = now_ms();
     if policy::gc_budgeted_cycle_active() {
         // A cycle is already open — the pacer's or ours. Idle time is the
         // cheapest time to finish it.

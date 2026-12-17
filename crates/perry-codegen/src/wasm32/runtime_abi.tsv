@@ -389,8 +389,10 @@ js_async_hooks_execution_async_resource	f64
 js_async_hooks_owned_provider_destroy	void	f64
 js_async_hooks_owned_provider_emit_init	void	f64
 js_async_hooks_owned_provider_new	f64	ptr,usize,i64
+js_async_hooks_provider_begin	i64	ptr,usize
 js_async_hooks_provider_defer_destroy	void	i64,i32u
 js_async_hooks_provider_destroy	void	i64
+js_async_hooks_provider_end	void	i64
 js_async_hooks_provider_enter	void	i64
 js_async_hooks_provider_init	i64	ptr,usize
 js_async_hooks_provider_init_with_trigger	i64	ptr,usize,i64
@@ -823,16 +825,16 @@ js_checkpoint	void	i32s
 js_child_process_exec	f64	ptr,f64,f64
 js_child_process_exec_file	f64	i64,f64,f64,f64
 js_child_process_exec_file_sync	f64	i64,f64,f64
-js_child_process_exec_sync	f64	ptr,ptr
-js_child_process_fork	f64	i64,i64,i64
+js_child_process_exec_sync	f64	ptr,f64
+js_child_process_fork	f64	i64,f64,f64
 js_child_process_get_process_status	ptr	f64
 js_child_process_kill_process	i32s	f64
 js_child_process_new	f64	
 js_child_process_spawn	ptr	ptr,ptr,ptr
-js_child_process_spawn_background	ptr	f64,i64,f64,f64
+js_child_process_spawn_background	ptr	f64,f64,f64,f64
 js_child_process_spawn_detached	f64	f64,i64,f64
-js_child_process_spawn_streams	f64	i64,i64,i64
-js_child_process_spawn_sync	ptr	ptr,ptr,ptr
+js_child_process_spawn_streams	f64	i64,f64,f64
+js_child_process_spawn_sync	ptr	ptr,f64,f64
 js_child_process_validate_args	f64	f64
 js_child_process_validate_command	f64	f64,ptr,i32u
 js_child_process_validate_fork_module	f64	f64
@@ -1551,7 +1553,6 @@ js_fetch_get	ptr	ptr
 js_fetch_get_with_auth	ptr	ptr,ptr
 js_fetch_handle_kind	i8u	usize
 js_fetch_headers_prototype	ptr	
-js_fetch_headers_to_json	i64	f64
 js_fetch_input_ptr	i64	f64
 js_fetch_is_userland_object	i32s	f64
 js_fetch_notify_signal_aborted	void	i64
@@ -1577,7 +1578,7 @@ js_fetch_stream_status	f64	f64
 js_fetch_take_pending_redirect	i32s	
 js_fetch_take_pending_signal	f64	
 js_fetch_unwrap_handle	f64	f64
-js_fetch_with_options	ptr	ptr,ptr,ptr,ptr
+js_fetch_with_options	ptr	ptr,ptr,ptr
 js_ffi_arg_ptr	i64	f64
 js_ffi_root_get_heap_addr	i64	usize
 js_ffi_root_get_nanbox	i64	usize
@@ -1852,7 +1853,6 @@ js_has_path_module	f64	f64
 js_headers_append	f64	f64,f64,f64
 js_headers_delete	f64	f64,f64
 js_headers_entries	f64	f64
-js_headers_fetch_object_json	ptr	f64
 js_headers_for_each	f64	f64,f64
 js_headers_from_value	f64	f64
 js_headers_get	f64	f64,f64
@@ -1934,6 +1934,7 @@ js_http_incoming_message_req	f64	i64
 js_http_incoming_message_set_encoding	i64	i64,ptr
 js_http_incoming_message_socket	f64	i64
 js_http_invalid_arg_type	void	f64,ptr,usize,ptr,usize
+js_http_is_default_message_class	bool	f64,bool
 js_http_is_incoming_message	i32s	i64
 js_http_on	i64	i64,ptr,i64
 js_http_once	i64	i64,ptr,i64
@@ -1980,6 +1981,7 @@ js_http_server_construct_with_this	f64	f64,f64,f64
 js_http_server_create	i64	f64
 js_http_server_handle_constructor	f64	i8u
 js_http_server_incoming_key	f64	
+js_http_server_message_class	f64	f64,bool
 js_http_server_optimize_key	f64	
 js_http_server_response_key	f64	
 js_http_server_unique_key	f64	
@@ -2026,7 +2028,6 @@ js_is_registered_ffi_handle	i32s	i64
 js_is_registered_net_socket_handle	i32s	i64
 js_is_symbol	i32s	f64
 js_is_truthy	i32s	f64
-js_is_undefined_or_bare_nan	i32s	f64
 js_iter_result_get_done	f64	
 js_iter_result_get_value	f64	
 js_iter_result_get_value_f64	f64	
@@ -2557,6 +2558,9 @@ js_node_http_is_server_instance	f64	f64
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64
 js_node_http_outgoing_message_init	void	f64
 js_node_http_outgoing_message_new	i64	
+js_node_http_plain_fields	i32s	f64,ptr,i32u
+js_node_http_request_lean_flags	f64	f64
+js_node_http_request_set_lean_flags	void	f64,f64
 js_node_http_res_add_trailers	void	i64,f64
 js_node_http_res_append_header	i64	i64,ptr,f64
 js_node_http_res_assign_socket	void	i64,f64
@@ -2602,7 +2606,10 @@ js_node_http_res_write_with_cb	i32s	i64,f64,i64
 js_node_http_response_clear_send_date	void	f64
 js_node_http_response_copy_request_limit	void	f64,f64
 js_node_http_response_enter_shape_mode	void	f64
+js_node_http_response_first_finish_listener	bool	f64,f64
+js_node_http_response_head_fields	bool	f64,ptr
 js_node_http_response_layout_receiver	i32s	f64
+js_node_http_response_lean_state	f64	f64
 js_node_http_response_mark_destroyed	void	f64,bool
 js_node_http_response_mark_ended	void	f64
 js_node_http_response_mark_header_sent	void	f64
@@ -2635,7 +2642,7 @@ js_node_http_server_ref	i64	i64
 js_node_http_server_remove_all_listeners	f64	i64,ptr
 js_node_http_server_remove_listener	f64	i64,ptr,i64
 js_node_http_server_request_timeout	f64	i64
-js_node_http_server_response_birth	f64	f64,f64
+js_node_http_server_response_create	f64	f64
 js_node_http_server_response_init	void	f64,f64
 js_node_http_server_response_standalone_new	i64	f64
 js_node_http_server_set_headers_timeout	f64	i64,f64
@@ -3149,6 +3156,7 @@ js_perry_net_core_init	i32s	ptr,i32s
 js_perry_net_errno_for_code	i32s	ptr,usize
 js_perry_net_error_from_os	i32s	i32s,ptr,usize,ptr
 js_perry_net_is_live	i32s	i64
+js_perry_net_issue_submitted	void	
 js_perry_net_link_accept_start	i32s	ptr,usize,ptr
 js_perry_net_link_adopt_descriptor	i32s	ptr,usize,i32s,ptr
 js_perry_net_link_adopt_stream	i32s	ptr,usize,i64,ptr
@@ -3672,6 +3680,7 @@ js_register_ext_pump	void	ptr
 js_register_fetch_handle_kind_probe	void	ptr
 js_register_ffi_handle_exists_probe	void	ptr
 js_register_filehandle_readable_web_stream_factory	void	ptr
+js_register_foreach_handlers	void	ptr,ptr
 js_register_foreach_keyed_handler	void	ptr
 js_register_foreach_render_handler	void	ptr
 js_register_foreign_promise_adapter	void	ptr
@@ -3682,7 +3691,6 @@ js_register_global_fetch_constructors	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr
 js_register_global_fetch_notify_abort	void	ptr
 js_register_global_fetch_with_options	void	ptr
 js_register_global_headers_entries_json	void	ptr
-js_register_global_headers_object_json	void	ptr
 js_register_global_headers_prototype	void	ptr
 js_register_handle_method_dispatch	void	ptr
 js_register_handle_method_dispatch_extension	void	ptr
@@ -3694,6 +3702,7 @@ js_register_handle_property_set_dispatch_extension	void	ptr
 js_register_handle_prototype_dispatch	void	ptr
 js_register_http_agent_handle_probe	void	ptr
 js_register_http_incoming_body_reader	void	ptr
+js_register_http_incoming_read_hook	void	ptr
 js_register_http_server_handle_kind_probe	void	ptr
 js_register_jsx_render_stream	void	ptr
 js_register_native_export_birth_dispatch	void	ptr
@@ -3787,7 +3796,6 @@ js_response_static_redirect	f64	ptr,f64
 js_response_subclass_init	f64	f64,f64,f64
 js_response_text_stream	f64	f64
 js_run_agent_pumps	i32s	
-js_run_ext_pump	void	
 js_run_module_init_catching	void	i64
 js_run_module_init_guarded	void	i64,i64
 js_run_stdlib_pump	void	
@@ -3938,6 +3946,7 @@ js_set_native_tls_dispatch	void	ptr
 js_set_native_webcrypto_dispatch	void	ptr
 js_set_native_zlib_dispatch	void	ptr
 js_set_new_from_handle_v8	void	ptr
+js_set_process_args	void	i32s,ptr
 js_set_process_entry_path	void	ptr,i32u
 js_set_property	void	f64,i64,i64,f64
 js_set_prototype_property	f64	f64,f64,i32s
@@ -4337,6 +4346,7 @@ js_string_trim	ptr	ptr
 js_string_trim_end	ptr	ptr
 js_string_trim_start	ptr	ptr
 js_string_utf16_unit_at_cursor	i32s	ptr,i32s,ptr
+js_string_value_of	f64	i64
 js_string_warn	void	ptr
 js_structured_clone	f64	f64
 js_structured_clone_with_options	f64	f64,f64
@@ -5930,13 +5940,20 @@ perry_web_callback_invoke	i32s	i32s
 perry_web_callback_retain	i32s	f64
 perry_web_control_invoke	i32s	i32s,f64
 perry_web_dispose	void	
+perry_web_ffi_argument	void	i64
+perry_web_ffi_arguments	void	
+perry_web_ffi_call	i64	i32s
+perry_web_ffi_closure	i64	i32s
 perry_web_ffi_count	i32u	i64
 perry_web_ffi_element	i64	i64,i32u
-perry_web_ffi_install	void	
+perry_web_ffi_page_id	i32u	i64
+perry_web_ffi_page_new	i64	
+perry_web_ffi_page_object	i64	i32u
+perry_web_ffi_release	i32s	i32s
 perry_web_ffi_reserve	ptr	usize
+perry_web_ffi_status	i32s	
 perry_web_ffi_string	i64	
 perry_web_ffi_text	i64	i64
-perry_web_ffi_text_failed	void	
 perry_web_ffi_throw	void	i32s,i64
 perry_web_foreach_keyed_register	void	f64,i64,f64,f64
 perry_web_foreach_register	void	f64,i64,f64

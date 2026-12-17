@@ -754,7 +754,7 @@ mod report_tests {
 // * arena objects: their block. `ArenaBlock::pinned_summary` says the block
 //   may hold one (`arena/pinned.rs`);
 // * `gc_malloc` objects: the malloc registry the sweep already walks.
-//   `MALLOC_PIN_SUMMARY` says it may hold one.
+//   `MALLOC_PIN_SUMMARY` bounds how many it holds.
 //
 // Both summaries are set here, next to the header bit, and nowhere else.
 // Leaf objects are not noted: a leaf has no child slot, so its pin keeps it
@@ -769,8 +769,10 @@ mod report_tests {
 // ---------------------------------------------------------------------------
 
 crate::perry_thread_local! {
-    /// This thread's malloc registry may hold a pinned, non-leaf header.
-    static MALLOC_PIN_SUMMARY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// An upper bound of the pinned, non-leaf headers in this thread's malloc
+    /// registry: each pin adds one, and a walk sets it to what it found. The
+    /// walk stops once it has found that many.
+    static MALLOC_PIN_SUMMARY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// A non-leaf `Longlived`/`Old` arena object of this thread was pinned
     /// through `pin_object_non_young`, and its block summary is not set yet.
     static TENURED_PIN_UNPLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -812,7 +814,7 @@ unsafe fn note_pin_root(header: *mut GcHeader) {
     if (*header).gc_flags & GC_FLAG_ARENA == 0
         || !crate::arena::note_pinned_arena_header(header as usize)
     {
-        MALLOC_PIN_SUMMARY.with(|s| s.set(true));
+        MALLOC_PIN_SUMMARY.with(|s| s.set(s.get() + 1));
     }
 }
 
@@ -829,7 +831,7 @@ unsafe fn note_non_young_pin_root(header: *mut GcHeader) {
         return;
     }
     if (*header).gc_flags & GC_FLAG_ARENA == 0 {
-        MALLOC_PIN_SUMMARY.with(|s| s.set(true));
+        MALLOC_PIN_SUMMARY.with(|s| s.set(s.get() + 1));
     } else {
         TENURED_PIN_UNPLACED.with(|s| s.set(true));
     }
@@ -837,21 +839,29 @@ unsafe fn note_non_young_pin_root(header: *mut GcHeader) {
 
 /// The pinned non-leaf headers of this thread, found through the summaries.
 /// Clears a summary whose walk found nothing.
-fn collect_pinned_root_headers(include_tenured: bool) -> Vec<*mut GcHeader> {
+pub(super) fn collect_pinned_root_headers(include_tenured: bool) -> Vec<*mut GcHeader> {
     let mut out = Vec::new();
     // A minor does not act on tenured objects, so an unplaced tenured pin
     // waits for the next pass that does.
     let place_tenured = include_tenured && TENURED_PIN_UNPLACED.with(|s| s.replace(false));
     crate::arena::collect_pinned_arena_headers(include_tenured, place_tenured, &mut out);
-    if MALLOC_PIN_SUMMARY.with(|s| s.get()) {
-        let mut found = false;
+    let bound = MALLOC_PIN_SUMMARY.with(|s| s.get());
+    if bound != 0 {
+        let mut found = 0;
         super::malloc::MALLOC_STATE.with(|state| {
             for &header in state.borrow().objects.iter() {
                 // SAFETY: every non-null registry entry is a live gc_malloc
                 // header until the sweep frees and removes it.
-                if !header.is_null() && unsafe { (*header).gc_flags } & GC_FLAG_PINNED != 0 {
-                    found = true;
+                if !header.is_null()
+                    && unsafe {
+                        (*header).gc_flags & GC_FLAG_PINNED != 0 && pin_needs_root_note(header)
+                    }
+                {
                     out.push(header);
+                    found += 1;
+                    if found == bound {
+                        break;
+                    }
                 }
             }
         });

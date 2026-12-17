@@ -723,8 +723,8 @@ fn local_typeof_strict_ne_literal_uses_the_integer_classifier() {
     );
 }
 
-/// `"string"` is decided by the value's tag bits alone (the classifier's own
-/// first arms), so the reversed literal form needs no classifier call at all.
+/// `"string"` is decided by the value's tag and, for a heap string, the
+/// KeyObject brand in its flags word, so no form needs a classifier call.
 #[test]
 fn reversed_local_typeof_strict_eq_is_decided_inline() {
     let ir = cmp_ir(
@@ -736,6 +736,11 @@ fn reversed_local_typeof_strict_eq_is_decided_inline() {
     assert!(!ir.contains("call i32 @js_value_typeof_tag("), "{ir}");
     assert!(!ir.contains("call i64 @js_value_typeof("), "{ir}");
     assert!(!ir.contains("call i32 @js_string_equals("), "{ir}");
+    let heap = ir
+        .split_once("\ntypeof.str.heap")
+        .unwrap_or_else(|| panic!("no heap-string arm:\n{ir}"))
+        .1;
+    assert!(heap.contains(", 96"), "KeyObject brand not tested:\n{ir}");
 }
 
 #[test]

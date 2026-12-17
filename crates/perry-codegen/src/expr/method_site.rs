@@ -97,7 +97,7 @@ pub(crate) fn emit_keyed_method_site(
     lowered_args: &[String],
     slow: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> String {
-    let slow_idx = ctx.new_block("ksite.slow");
+    let slow_idx = ctx.new_cold_block("ksite.slow");
     let merge_idx = ctx.new_block("ksite.merge");
     let slow_l = ctx.block_label(slow_idx);
     let merge_l = ctx.block_label(merge_idx);
@@ -930,7 +930,7 @@ pub(crate) fn emit_method_site(
         emit_field_ptr, emit_fused_receiver_test, emit_handle, RECEIVER_BIAS,
     };
     let probe_idx = ctx.new_block("msite.probe");
-    let slow_idx = ctx.new_block("msite.slow");
+    let slow_idx = ctx.new_cold_block("msite.slow");
     let merge_idx = ctx.new_block("msite.merge");
     let probe_l = ctx.block_label(probe_idx);
     let slow_l = ctx.block_label(slow_idx);

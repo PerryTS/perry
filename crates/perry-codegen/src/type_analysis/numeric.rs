@@ -1089,7 +1089,6 @@ pub(crate) fn is_provably_not_bigint(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         | Expr::NumberIsNaN(_)
         | Expr::NumberIsFinite(_)
         | Expr::NumberIsInteger(_)
-        | Expr::IsUndefinedOrBareNan(_)
         | Expr::DateNow => true,
 
         // Typed-array element reads yield Number | undefined (OOB), never a
@@ -1285,8 +1284,7 @@ pub(crate) fn is_bool_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         | Expr::IsNaN(_)
         | Expr::NumberIsNaN(_)
         | Expr::NumberIsFinite(_)
-        | Expr::NumberIsInteger(_)
-        | Expr::IsUndefinedOrBareNan(_) => true,
+        | Expr::NumberIsInteger(_) => true,
         Expr::SetHas { .. }
         | Expr::SetDelete { .. }
         | Expr::MapHas { .. }

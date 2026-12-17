@@ -40,10 +40,9 @@ pub(super) fn stmt_is_packed_f64_loop_safe(
         Stmt::Labeled { body, .. } => {
             stmt_is_packed_f64_loop_safe(ctx, body.as_ref(), arr_id, counter_id)
         }
-        Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) => true,
-        // Conservative: a box release clears cells; keep it out of packed
-        // f64 loop bodies (it never appears in one today).
-        Stmt::ReleaseBoxes(_) => false,
+        // Boxes are heap cells: allocating one may collect, releasing one
+        // clears it. Neither appears in a packed body today.
+        Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::ReleaseBoxes(_) => false,
         // Leaving *this* loop early neither calls out nor touches the array, so
         // the relaxation the caller documents still holds: the entry guard has
         // already revalidated the receiver, and an iteration that exits simply
@@ -218,7 +217,7 @@ fn expr_is_packed_f64_loop_safe(
     arr_id: u32,
     counter_id: u32,
 ) -> bool {
-    use perry_hir::{ArrayElement, Expr};
+    use perry_hir::Expr;
     match expr {
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             is_packed_f64_loop_foreign_read_index(ctx, object, index, arr_id, counter_id)
@@ -280,13 +279,6 @@ fn expr_is_packed_f64_loop_safe(
         | Expr::MathTrunc(value)
         | Expr::MathSign(value)
         | Expr::MathF16round(value) => expr_is_packed_f64_loop_safe(ctx, value, arr_id, counter_id),
-        Expr::Array(elements, _) => elements
-            .iter()
-            .all(|expr| expr_is_packed_f64_loop_safe(ctx, expr, arr_id, counter_id)),
-        Expr::ArraySpread(elements) => elements.iter().all(|element| match element {
-            ArrayElement::Expr(expr) => expr_is_packed_f64_loop_safe(ctx, expr, arr_id, counter_id),
-            ArrayElement::Spread(_) | ArrayElement::Hole => false,
-        }),
         Expr::LocalGet(_)
         | Expr::Number(_)
         | Expr::Integer(_)
@@ -326,7 +318,7 @@ fn expr_is_packed_f64_loop_safe(
 /// reads and would double-apply a store. `sum = sum + arr[i] + arr[j]` in
 /// `benchmarks/suite/10_nested_loops.ts` is exactly this shape, and paid two
 /// typed-feedback guard calls plus two boxed fallbacks per iteration for it.
-fn is_packed_f64_loop_foreign_read_index(
+pub(in crate::stmt) fn is_packed_f64_loop_foreign_read_index(
     ctx: &FnCtx<'_>,
     object: &perry_hir::Expr,
     index: &perry_hir::Expr,
@@ -379,4 +371,101 @@ pub(super) fn is_packed_f64_loop_index(
         (perry_hir::Expr::LocalGet(object_id), perry_hir::Expr::LocalGet(index_id))
             if *object_id == arr_id && *index_id == counter_id
     )
+}
+
+/// Whether every read of `arr_id` that can leave the copy mid-iteration runs
+/// before any write to a local that outlives the iteration.
+///
+/// A read other than `arr[counter]` (`a[k - 1]`, `a[outer]`) tests its index
+/// and, out of range, takes the fact's side exit, which re-runs the WHOLE
+/// iteration in the ordinary loop. A write to a carried local that already ran
+/// in that iteration (`c = c + 1; s = s + a[k - 1]`) would then run twice. A
+/// binding the re-run gives the same value again is not carried
+/// (`nopoll_clone::per_iteration_bindings`); the `Let` of any other binding
+/// (a `var` that reads itself or sits in a branch) is a write after its
+/// initializer.
+/// Evaluation order is followed through expressions and statements; a write
+/// in either branch of an `if` or `?:` counts as having run after it.
+pub(super) fn exit_reads_precede_carried_writes(
+    condition: Option<&perry_hir::Expr>,
+    body: &[Stmt],
+    arr_id: u32,
+    counter_id: u32,
+) -> bool {
+    use perry_hir::Expr;
+    struct Walk {
+        arr_id: u32,
+        counter_id: u32,
+        declared: std::collections::HashSet<u32>,
+        written: bool,
+        ok: bool,
+    }
+    fn expr(w: &mut Walk, e: &Expr) {
+        match e {
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+                expr(w, object);
+                expr(w, index);
+                let exits = matches!(object.as_ref(), Expr::LocalGet(id) if *id == w.arr_id)
+                    && !matches!(index.as_ref(), Expr::LocalGet(id) if *id == w.counter_id);
+                if exits && w.written {
+                    w.ok = false;
+                }
+            }
+            Expr::LocalSet(id, value) => {
+                expr(w, value);
+                if !w.declared.contains(id) {
+                    w.written = true;
+                }
+            }
+            Expr::Update { id, .. } => {
+                if !w.declared.contains(id) {
+                    w.written = true;
+                }
+            }
+            other => perry_hir::walker::walk_expr_children(other, &mut |child| expr(w, child)),
+        }
+    }
+    fn stmts(w: &mut Walk, body: &[Stmt]) {
+        for stmt in body {
+            match stmt {
+                Stmt::Expr(e) | Stmt::Throw(e) => expr(w, e),
+                Stmt::Let { id, init, .. } => {
+                    if let Some(e) = init {
+                        expr(w, e);
+                    }
+                    if !w.declared.contains(id) {
+                        w.written = true;
+                    }
+                }
+                Stmt::Return(value, _) => {
+                    if let Some(e) = value {
+                        expr(w, e);
+                    }
+                }
+                Stmt::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    expr(w, condition);
+                    stmts(w, then_branch);
+                    if let Some(branch) = else_branch {
+                        stmts(w, branch);
+                    }
+                }
+                Stmt::Labeled { body, .. } => stmts(w, std::slice::from_ref(body.as_ref())),
+                // Any other statement is outside the tier's body walk.
+                _ => {}
+            }
+        }
+    }
+    let mut w = Walk {
+        arr_id,
+        counter_id,
+        declared: super::super::nopoll_clone::per_iteration_bindings(condition, body),
+        written: false,
+        ok: true,
+    };
+    stmts(&mut w, body);
+    w.ok
 }

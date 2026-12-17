@@ -29,7 +29,7 @@ pub(crate) fn begin(
     let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
     let hash = (crate::layout_desc::atom_hash(property) as i64).to_string();
     let hit_idx = ctx.new_block("hostg.hit");
-    let miss_idx = ctx.new_block("hostg.miss");
+    let miss_idx = ctx.new_cold_block("hostg.miss");
     let merge_idx = ctx.new_block("hostg.merge");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);

@@ -32,9 +32,11 @@ pub(crate) fn set_prototype_of(m: &mut Model, on: NodeId, pn: NodeId, reason: u3
     m.cons(on, Cons::ProtoFrom { src: pn });
 }
 
-/// The [[Get]]s ToPropertyDescriptor makes on `desc` (`DESCRIPTOR_KEYS`);
-/// returns the nodes of `value`, `get` and `set`. `node` makes a load's
-/// destination.
+/// What ToPropertyDescriptor (ECMA-262 6.2.6.5) does to `desc` for each
+/// field (`DESCRIPTOR_KEYS`): HasProperty(Obj, field) (on a Proxy its `has`
+/// trap, 10.5.7; on an ordinary object the chain, `Cons::HasProp`), then,
+/// when present, a [[Get]] of it (a getter or a `get` trap runs). Returns
+/// the nodes of `value`, `get` and `set`. `node` makes a load's destination.
 pub(crate) fn descriptor_reads(
     m: &mut Model,
     desc: NodeId,
@@ -44,6 +46,14 @@ pub(crate) fn descriptor_reads(
     for name in DESCRIPTOR_KEYS {
         let a = m.atom(name);
         let v = node(m);
+        m.cons(
+            desc,
+            Cons::HasProp {
+                key: Key::Named(a),
+                idx: NO_NODE,
+                dst: NO_NODE,
+            },
+        );
         m.cons(
             desc,
             Cons::Load {
@@ -143,15 +153,13 @@ pub(crate) fn define_all(
 
 /// FromPropertyDescriptor returns the own data value or the accessor
 /// functions. A singular query observes its evaluated key as it grows.
-pub(crate) fn own_descriptor(m: &mut Model, o: NodeId, key: NodeId, vals: NodeId, t: Tok) {
-    let fields = ["value", "get", "set"].map(|name| {
+pub(crate) fn own_descriptor(m: &mut Model, o: NodeId, key: NodeId, fields: [NodeId; 3], t: Tok) {
+    for (name, writer) in ["value", "get", "set"].into_iter().zip(fields) {
         let a = m.atom(name);
         let f = m.field(t, a);
         m.add_prim(f, prim::UNDEF);
-        f
-    });
-    m.edge(vals, fields[0]);
-    let fields = [vals, fields[1], fields[2]];
+        m.edge(writer, f);
+    }
     if key == NO_NODE {
         m.cons(o, Cons::OwnDescriptor { key: None, fields });
     } else {
@@ -473,8 +481,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 },
             );
             let t = site_tmpl(m, call, "descriptor");
-            let vals = node(m, call, "b-load");
-            own_descriptor(m, o, k, vals, t);
+            let writers = std::array::from_fn(|_| node(m, call, "b-load"));
+            own_descriptor(m, o, k, writers, t);
             ret_tok(m, call, t);
             // 20.1.2.8 step 4: an absent property gives `undefined`.
             ret_prim(m, call, prim::UNDEF);
@@ -484,8 +492,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                 return true;
             };
             let td = site_tmpl(m, call, "descriptor");
-            let vals = node(m, call, "b-load");
-            own_descriptor(m, o, NO_NODE, vals, td);
+            let writers = std::array::from_fn(|_| node(m, call, "b-load"));
+            own_descriptor(m, o, NO_NODE, writers, td);
             let t = site_tmpl(m, call, "descriptors");
             let fa = m.field_any(t);
             m.add_tok(fa, td);
@@ -509,7 +517,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let it = iterate(m, call, x);
             let num = node(m, call, "b-index");
             m.add_prim(num, prim::NUM);
-            let k = cb_call(m, call, f, ThisArg::Undef, vec![it, num]);
+            let k = cb_call(m, call, f, ThisArg::Undef, vec![it, num], ArgList::Complete);
             let arr = site_tmpl(m, call, "Array");
             let afa = m.field_any(arr);
             m.edge(it, afa);

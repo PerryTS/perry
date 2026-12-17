@@ -3,22 +3,23 @@
 //! Every `slice::sort_by` / `sort_unstable_by_key` call site instantiates the
 //! standard library's whole sort (driftsort or ipnsort plus its small-sort
 //! networks, 3-8 KB each) for its own element type AND its own closure type.
-//! The runtime had ~290 of them in every binary — ~270 KB, most of it on
-//! paths that run a handful of times per process (GC diagnostics, stack-map
-//! parsing, side-table rebuilds, reflection helpers).
 //!
-//! These helpers erase both: the comparison is a `&mut dyn FnMut`, and the
-//! work is a single `sort_by` over `u32` positions, so all callers share one
-//! instantiation. Applying the resulting permutation is generic but tiny.
-//!
-//! Cost: one indirect call per comparison plus an index buffer. Keep hot
-//! sorts (`Array.prototype.sort`, typed-array sorts, property-enumeration
-//! order) on the direct std methods.
+//! Cold callers share a stable sort of u32 positions and apply the resulting
+//! permutation. Callers with an owned buffer and a JS comparator can instead
+//! share the sort for their element type without allocating an index buffer.
+//! Keep built-in numeric comparisons direct.
 
 use std::cmp::Ordering;
 
-/// Stable order of `0..len` under `cmp(i, j)`. The single `sort_by`
-/// instantiation every helper below shares.
+/// Erase the comparator at the sort boundary so each element type needs
+/// only one copy of driftsort, even when callers use different JS adapters.
+#[inline(never)]
+pub(crate) fn sort_by_dyn<T>(values: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
+    values.sort_by(cmp);
+}
+
+/// Stable order of `0..len` under `cmp(i, j)`. Cold permutation
+/// sorts and default Array ordering share this instantiation.
 #[inline(never)]
 pub(crate) fn stable_order(len: usize, cmp: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<u32> {
     debug_assert!(len <= u32::MAX as usize);

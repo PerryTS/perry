@@ -492,7 +492,9 @@ pub(crate) fn lower_member_tail(
                     let receiver_is_plain_builtin_object =
                         (crate::analysis::builtin_constructor_length(property).is_some()
                             || property == "SubtleCrypto")
-                            && !crate::analysis::has_intrinsic_static_surface(property)
+                            && (!crate::analysis::has_intrinsic_static_surface(property)
+                                // `from` / `of` intrinsics match the AST receiver.
+                                || crate::ir::typed_array_kind_for_name(property).is_some())
                             && !matches!(outer_static_member, Some("name" | "length"));
                     if member_is_call_callee
                         && !receiver_is_plain_builtin_object
@@ -914,6 +916,7 @@ pub(crate) fn lower_member_tail(
                         return Ok(Expr::Uint8ArrayGet {
                             array: object,
                             index,
+                            element_offset: member.span.lo.0,
                         });
                     }
                 }

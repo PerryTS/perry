@@ -367,7 +367,7 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
 
     // Check if it's a buffer (copy it)
     if is_registered_buffer(ptr) {
-        let source = super::bytes::ReadLease::new(value_f64).unwrap();
+        let source = super::bytes::ReadLease::buffer_or_empty(value_f64);
         let buf = super::pool::copy(source.len() as u32);
         unsafe {
             super::store::set_length(buf as usize, source.len() as u32);
@@ -462,7 +462,7 @@ pub extern "C" fn js_buffer_from_arraybuffer_slice(
     }
     unsafe {
         let src = raw as *const BufferHeader;
-        let src_len = (super::store::length(src as usize) as u32) as i32;
+        let src_len = super::store::validated_length(src as usize) as i32;
         let start = byte_offset.max(0).min(src_len);
         let available = src_len - start;
         let take = if length < 0 {
@@ -617,8 +617,8 @@ pub extern "C" fn js_uint8array_new(val: f64) -> *mut BufferHeader {
             }
             // Source is itself a Uint8Array → ECMAScript spec copies the
             // bytes into a fresh storage region.
-            let source =
-                super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(raw as i64)).unwrap();
+            let source = super::bytes::ReadLease::new(crate::value::js_nanbox_pointer(raw as i64))
+                .unwrap_or_else(|_| super::store::invalid_view());
             let dst = super::store::store_alloc(
                 crate::gc::GC_TYPE_BUFFER_UINT8ARRAY,
                 source.len() as u32,
@@ -643,7 +643,7 @@ pub extern "C" fn js_uint8array_new(val: f64) -> *mut BufferHeader {
             unsafe {
                 let roots = crate::gc::RuntimeHandleScope::new();
                 let source = roots.root_raw_const_ptr(src);
-                let len = crate::typedarray_hook_slots::js_typed_array_length(src).max(0) as u32;
+                let len = super::store::validated_length(raw) as u32;
                 let result = roots.root_raw_mut_ptr(super::store::store_alloc(
                     crate::gc::GC_TYPE_BUFFER_UINT8ARRAY,
                     len,
@@ -1040,7 +1040,7 @@ pub extern "C" fn js_buffer_fill_range(
         }
     };
     unsafe {
-        let len = (super::store::length(buf as usize) as u32) as usize;
+        let len = super::store::validated_length(buf as usize);
         let start = if start < 0 {
             ((len as i32) + start).max(0) as usize
         } else {
@@ -1055,12 +1055,10 @@ pub extern "C" fn js_buffer_fill_range(
             return buf;
         }
         super::bytes::no_gc(|scope| {
-            if let Ok(bytes) =
-                super::bytes::bytes_mut(crate::value::js_nanbox_pointer(buf as i64), scope)
-            {
-                bytes[start..end].fill(value as u8);
-            }
-        });
+            super::bytes::bytes_mut(crate::value::js_nanbox_pointer(buf as i64), scope)
+                .map(|bytes| bytes[start..end].fill(value as u8))
+        })
+        .unwrap_or_else(|_| super::store::invalid_view());
     }
     buf
 }
@@ -1112,9 +1110,7 @@ pub extern "C" fn js_buffer_fill_value_range(
         let current = target.with_mut_ptr::<BufferHeader, _>(|current| {
             crate::value::js_nanbox_pointer(current as i64)
         });
-        let Ok(dst) = super::bytes::bytes_mut(current, scope) else {
-            return;
-        };
+        let dst = super::bytes::bytes_mut(current, scope)?;
         let clamp = |x: i32| {
             if x < 0 {
                 (dst.len() as i64 + x as i64).max(0) as usize
@@ -1124,23 +1120,22 @@ pub extern "C" fn js_buffer_fill_value_range(
         };
         let start = clamp(start);
         let end = clamp(end);
-        if start >= end {
-            return;
+        if start < end {
+            let dst = &mut dst[start..end];
+            let src = source.as_deref().unwrap_or(&[]);
+            if let Some(byte) = byte {
+                dst.fill(byte);
+            } else if src.is_empty() {
+                dst.fill(0);
+            } else {
+                for (i, byte) in dst.iter_mut().enumerate() {
+                    *byte = src[i % src.len()];
+                }
+            }
         }
-        let dst = &mut dst[start..end];
-        if let Some(byte) = byte {
-            dst.fill(byte);
-            return;
-        }
-        let src = source.as_deref().unwrap_or(&[]);
-        if src.is_empty() {
-            dst.fill(0);
-            return;
-        }
-        for (i, byte) in dst.iter_mut().enumerate() {
-            *byte = src[i % src.len()];
-        }
-    });
+        Ok::<_, super::bytes::NotBytes>(())
+    })
+    .unwrap_or_else(|_| super::store::invalid_view());
     target.with_mut_ptr(|target| target)
 }
 

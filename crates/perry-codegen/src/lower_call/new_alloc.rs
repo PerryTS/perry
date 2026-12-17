@@ -763,7 +763,7 @@ fn emit_instance_alloc_inner(
                 .and_then(|_| crate::expr::inline_birth::compact_slots(total_size));
             // The canonical bound also excludes births requiring color/seed work.
             let fast_idx = ctx.new_block("alloc.fast");
-            let slow_idx = ctx.new_block("alloc.slow");
+            let slow_idx = ctx.new_cold_block("alloc.slow");
             let merge_idx = ctx.new_block("alloc.merge");
             let fast_label = ctx.block_label(fast_idx);
             let slow_label = ctx.block_label(slow_idx);

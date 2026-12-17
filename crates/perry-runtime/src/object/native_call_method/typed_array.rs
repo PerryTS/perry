@@ -314,7 +314,7 @@ pub(crate) unsafe fn typed_array_method_tower(
                 }
                 Some(patched) => {
                     let patched_handle = scope.root_nanbox_u64(patched.bits());
-                    let len = crate::typedarray_hook_slots::js_typed_array_length(ta);
+                    let len = crate::buffer::store::validated_length(ta as usize) as i32;
                     let mut out = String::new();
                     let mut ta_now = ta;
                     for k in 0..len {
@@ -361,9 +361,10 @@ pub(crate) unsafe fn typed_array_method_tower(
             }
         }
         "slice" => {
-            // `ToIntegerOrInfinity` each index (runs `valueOf`/`Symbol.toPrimitive`,
-            // which may throw) — `js_typed_array_slice` then does the relative-index
-            // clamp. `end` absent / `undefined` → slice to the end (`i32::MAX`).
+            let len = crate::buffer::store::validated_length(ta as usize) as i32;
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let receiver = scope.root_raw_mut_ptr(ta);
+            let end = scope.root_nanbox_f64(this_arg());
             let to_idx = |v: f64| -> i32 {
                 let n = crate::builtins::js_number_coerce(v);
                 if n.is_nan() {
@@ -381,15 +382,15 @@ pub(crate) unsafe fn typed_array_method_tower(
             } else {
                 0
             };
-            let end = if args_len >= 2
-                && !args_ptr.is_null()
-                && !JSValue::from_bits((*args_ptr.add(1)).to_bits()).is_undefined()
-            {
-                to_idx(*args_ptr.add(1))
-            } else {
+            let end = end.get_nanbox_f64();
+            let end = if JSValue::from_bits(end.to_bits()).is_undefined() {
                 i32::MAX
+            } else {
+                to_idx(end)
             };
-            let result = crate::typedarray_hook_slots::js_typed_array_slice(ta, start, end);
+            let result = receiver.with_mut_ptr::<crate::typedarray::TypedArrayHeader, _>(|ta| {
+                crate::typedarray::slice_with_length(ta, len, start, end)
+            });
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "subarray" => {

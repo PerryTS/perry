@@ -44,6 +44,16 @@ fn unbounded(r: &HashMap<String, Option<(i64, i64)>>, name: &str) -> bool {
     }
 }
 
+/// The birth length 4 no longer bounds counter `name` (below the length):
+/// no interval, or one past 3. Rule R-LEN still bounds it below 2^32.
+fn moved(r: &HashMap<String, Option<(i64, i64)>>, name: &str) -> bool {
+    match r.get(name) {
+        Some(Some((_, hi))) => *hi > 3,
+        Some(None) => true,
+        None => panic!("no binding {name} in {r:?}"),
+    }
+}
+
 /// The proven interval of `name` covers `[lo, hi]` (or there is none).
 fn covers(r: &HashMap<String, Option<(i64, i64)>>, name: &str, lo: i64, hi: i64) -> bool {
     match r.get(name) {
@@ -209,8 +219,8 @@ fn a_length_store_or_an_escape_moves_it() {
          Object.defineProperty(L, \"length\", { value: 1 });\n\
          console.log(g());",
     );
-    assert!(unbounded(&r, "j"), "j: {:?}", r["j"]);
-    assert!(unbounded(&r, "q"), "q: {:?}", r["q"]);
+    assert!(moved(&r, "j"), "j: {:?}", r["j"]);
+    assert!(moved(&r, "q"), "q: {:?}", r["q"]);
 }
 
 #[test]
@@ -222,7 +232,7 @@ fn an_array_unknown_code_holds_has_no_length() {
          external(M);\n\
          setTimeout(() => console.log(g()), 0);",
     ));
-    assert!(unbounded(&r, "w"), "w: {:?}", r["w"]);
+    assert!(moved(&r, "w"), "w: {:?}", r["w"]);
 }
 
 #[test]
@@ -251,12 +261,12 @@ fn reflection_and_aliases_move_the_length() {
          (D as any)[k + \"0\"] = 1;\n\
          console.log(lens());",
     );
-    assert!(unbounded(&r, "a"), "Reflect.set length: {:?}", r["a"]);
-    assert!(unbounded(&r, "b"), "Object.assign: {:?}", r["b"]);
-    assert!(unbounded(&r, "c"), "splice through an alias: {:?}", r["c"]);
-    assert!(unbounded(&r, "d"), "computed-key store: {:?}", r["d"]);
+    assert!(moved(&r, "a"), "Reflect.set length: {:?}", r["a"]);
+    assert!(moved(&r, "b"), "Object.assign: {:?}", r["b"]);
+    assert!(moved(&r, "c"), "splice through an alias: {:?}", r["c"]);
+    assert!(moved(&r, "d"), "computed-key store: {:?}", r["d"]);
     assert!(
-        unbounded(&r, "e"),
+        moved(&r, "e"),
         "a holder of two arrays, one moved: {:?}",
         r["e"]
     );
@@ -491,4 +501,99 @@ fn a_binding_assigned_a_product_past_2_60_is_unbounded() {
     // the interval has no bound (the statement running once is not a fact
     // of a binding).
     assert!(unbounded(&r, "j"), "j: {:?}", r["j"]);
+}
+
+/// `name`'s interval lies inside `[lo, hi]` (bounded on both sides).
+fn within(r: &HashMap<String, Option<(i64, i64)>>, name: &str, lo: i64, hi: i64) -> bool {
+    matches!(r.get(name), Some(Some((a, b))) if lo <= *a && *b <= hi)
+}
+
+const U32_MAX: i64 = 4_294_967_295;
+
+#[test]
+fn a_length_read_lies_below_2_32() {
+    // Rule R-LEN: an Array's, a String's and a typed array's `length`.
+    let r = ranges(
+        "function f(a: number[], s: string, u: Uint8Array): number {\n\
+           const n = a.length;\n\
+           const m = s.length;\n\
+           const k = u.length;\n\
+           a.push(1);\n\
+           const n2 = a.length;\n\
+           a.length = 0;\n\
+           const n3 = a.length;\n\
+           let t = 0;\n\
+           for (let i = 0; i < a.length; i++) { t += i; a.pop(); }\n\
+           return n + m + k + n2 + n3 + t;\n\
+         }\n\
+         const arr: number[] = [];\n\
+         for (let i = 0; i < Date.now() % 7; i++) arr.push(i);\n\
+         console.log(f(arr, String(Date.now()), new Uint8Array(Date.now() % 9)));",
+    );
+    for x in ["n", "m", "k", "n2", "n3"] {
+        assert!(within(&r, x, 0, U32_MAX), "{x}: {:?}", r[x]);
+    }
+}
+
+#[test]
+fn a_length_that_is_no_builtin_length_has_no_bound() {
+    // An object's own `length` holds what was stored; a typed array with a
+    // defined own `length` (E5) reads it.
+    let r = ranges(
+        "function f(o: { length: number }, u: Uint8Array): number {\n\
+           const p = o.length;\n\
+           const q = u.length;\n\
+           return p + q;\n\
+         }\n\
+         const big = new Uint8Array(4);\n\
+         Object.defineProperty(big, \"length\", { value: 2 ** 40 });\n\
+         console.log(f({ length: 2 ** 40 }, big), f([1, 2], new Uint8Array(3)));",
+    );
+    assert!(covers(&r, "p", 2, 1 << 40), "p: {:?}", r["p"]);
+    assert!(covers(&r, "q", 3, 1 << 40), "q: {:?}", r["q"]);
+}
+
+#[test]
+fn an_offset_comparison_clips_the_local() {
+    // Rule R-OFFSET-CLIP: `x + e OP y` is `x OP y - e` while `x + e` is
+    // exact.
+    let r = ranges(
+        "function f(x: number, y: number): number {\n\
+           let s = 0;\n\
+           const L = x >>> 0;\n\
+           const M = y & 255;\n\
+           const K = y & 15;\n\
+           if (L + 4 <= M) { const a = L; s += a; }\n\
+           if (L - 3 < M) { const b = L; s += b; }\n\
+           if (M >= L + 10) { const c = L; s += c; }\n\
+           if (L + K <= M) { const d = L; s += d; }\n\
+           if (L + 4 > M) { s += 1; } else { const e = L; s += e; }\n\
+           if (4 + L !== 300) { s += 1; }\n\
+           return s;\n\
+         }\n\
+         console.log(f(3, 200), f(250, 255), f(4294967295, 7));",
+    );
+    assert!(within(&r, "a", 0, 251), "a: {:?}", r["a"]);
+    assert!(within(&r, "b", 0, 257), "b: {:?}", r["b"]);
+    assert!(within(&r, "c", 0, 245), "c: {:?}", r["c"]);
+    assert!(within(&r, "d", 0, 255), "d: {:?}", r["d"]);
+    assert!(within(&r, "e", 0, 251), "e: {:?}", r["e"]);
+    assert!(covers(&r, "a", 3, 3) && covers(&r, "b", 3, 250), "{r:?}");
+}
+
+#[test]
+fn an_offset_comparison_past_2_53_does_not_clip() {
+    // `G + e` rounds past 2^53: `G + 2097153 <= 2^53` holds for
+    // G = 2^53 - 2^21, which `G <= 2^53 - 2097153` would exclude.
+    let r = ranges(
+        "function f(x: number): number {\n\
+           const G = (x >>> 0) * 2097152;\n\
+           const Y = 9007199254740992;\n\
+           let s = 0;\n\
+           if (G + 2097153 <= Y) { const d = G; s += d; }\n\
+           return s;\n\
+         }\n\
+         console.log(f(4294967295), f(1));",
+    );
+    assert!(covers(&r, "d", 0, 9_007_199_252_643_840), "d: {:?}", r["d"]);
 }

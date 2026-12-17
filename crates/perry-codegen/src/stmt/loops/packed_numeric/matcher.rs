@@ -8,6 +8,9 @@ pub(in crate::stmt::loops) struct PackedF64VersionedLoop {
     pub(in crate::stmt::loops) counter_id: u32,
     pub(in crate::stmt::loops) array_id: u32,
     pub(in crate::stmt::loops) array_kind: PackedNumericLoopKind,
+    /// The locals the body was judged with as Numbers
+    /// ([`clone_body::CloneScope::numbers`]): what the preheader must test.
+    pub(in crate::stmt::loops) numbers: std::collections::BTreeSet<u32>,
 }
 
 /// Diagnostic for `match_packed_f64_versioned_loop`'s rejection points.
@@ -42,10 +45,9 @@ pub(super) fn match_packed_f64_versioned_loop(
     // Check mode: a loop kept by a named length is witnessed in the
     // ordinary loop's condition block only (`named_len`).
     let unwitnessed = |hoist: &LengthHoist| hoist.named && crate::verify_facts::enabled();
-    // The clone this match builds is entered only when no call survived in
-    // its emitted blocks (`fast_clone_not_call_free`): that scan, not the
-    // walker, is its proof that no program code runs, so the walker does
-    // not ask (`crate::quiet`).
+    // The length walker does not ask whether the body runs program code
+    // (`crate::quiet`): `clone_body_is_proven` below does, for every body this
+    // match admits.
     let ordinary_hoist = condition
         .and_then(|cond| classify_for_length_hoist_impl(ctx, cond, update, body, false, false))
         .filter(|hoist| !unwitnessed(hoist));
@@ -74,6 +76,34 @@ pub(super) fn match_packed_f64_versioned_loop(
     {
         return packed_loop_reject("counter_not_integer");
     }
+    // The walkers below name the accesses; whether the body can invalidate the
+    // entry guard (an operand's `valueOf`, an allocation) is one question for
+    // all of them.
+    let (clone_body_is_proven, numbers) = {
+        let arrays = std::collections::BTreeSet::from([hoist.arr_id]);
+        // `assert_tested_as_judged` holds the lowering to this set.
+        let numbers = clone_body::clone_numbers(
+            ctx,
+            body,
+            &arrays,
+            hoist.counter_id,
+            false,
+            false,
+            false,
+            true,
+        );
+        let proven = clone_body::statements_are_proven(
+            ctx,
+            body,
+            &clone_body::CloneScope {
+                arrays: &arrays,
+                counter: Some(hoist.counter_id),
+                length_of: &[hoist.arr_id],
+                numbers: &numbers,
+            },
+        );
+        (proven, numbers)
+    };
     let store_array_kind =
         supported_packed_numeric_loop_store_kind(ctx, body, hoist.arr_id, hoist.counter_id);
     // A call-free READ body earns the same relaxation the store arm below
@@ -86,7 +116,14 @@ pub(super) fn match_packed_f64_versioned_loop(
     let read_body_is_safe = store_array_kind.is_none()
         && body
             .iter()
-            .all(|stmt| stmt_is_packed_f64_loop_safe(ctx, stmt, hoist.arr_id, hoist.counter_id));
+            .all(|stmt| stmt_is_packed_f64_loop_safe(ctx, stmt, hoist.arr_id, hoist.counter_id))
+        && exit_reads_precede_carried_writes(condition, body, hoist.arr_id, hoist.counter_id);
+    if !clone_body_is_proven {
+        if store_array_kind.is_some() || read_body_is_safe {
+            clone_body::trace_unproven(ctx, "numeric", hoist.counter_id);
+        }
+        return packed_loop_reject("operand_not_proven");
+    }
     // The relaxed classifier above once served only the exact guarded store
     // loop; call-free read bodies now qualify by the argument above. Every
     // other body keeps the ordinary materialization-hazard gate.
@@ -141,11 +178,12 @@ pub(super) fn match_packed_f64_versioned_loop(
     }
     let body_is_supported = store_array_kind.is_some() || read_body_is_safe;
     if !body_is_supported {
-        return packed_loop_reject("clone_not_call_free");
+        return packed_loop_reject("body_not_supported");
     }
     Some(PackedF64VersionedLoop {
         counter_id: hoist.counter_id,
         array_id: hoist.arr_id,
         array_kind,
+        numbers,
     })
 }

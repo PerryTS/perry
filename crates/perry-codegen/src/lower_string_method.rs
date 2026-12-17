@@ -428,7 +428,7 @@ fn lower_string_method_pristine(
 ) -> Result<String> {
     use crate::builtin_proto::{emit_patched_test, BuiltinProto};
     let direct_idx = ctx.new_block("strpristine.direct");
-    let generic_idx = ctx.new_block("strpristine.generic");
+    let generic_idx = ctx.new_cold_block("strpristine.generic");
     let merge_idx = ctx.new_block("strpristine.merge");
     let direct_label = ctx.block_label(direct_idx);
     let generic_label = ctx.block_label(generic_idx);
@@ -554,7 +554,7 @@ pub(crate) fn emit_string_entry_call(
             Ok(call(ctx))
         }
         None => {
-            let generic_idx = ctx.new_block("strentry.generic");
+            let generic_idx = ctx.new_cold_block("strentry.generic");
             let merge_idx = ctx.new_block("strentry.merge");
             let generic_label = ctx.block_label(generic_idx);
             let merge_label = ctx.block_label(merge_idx);
@@ -615,7 +615,7 @@ fn coerce_concat_arg_to_box(ctx: &mut FnCtx<'_>, arg: &Expr, raw_box: &str) -> S
     let handle = ctx
         .block()
         .call(I64, "js_string_coerce", &[(DOUBLE, raw_box)]);
-    nanbox_string_inline(ctx.block(), &handle)
+    crate::expr::nanbox_string_result(ctx.block(), &handle)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -691,7 +691,7 @@ fn lower_string_method_dispatch(
                 runtime_fn,
                 &[(I64, &recv_handle), (I32, &start_i32), (I32, &end_i32)],
             );
-            let result = nanbox_string_inline(blk, &result_handle);
+            let result = crate::expr::nanbox_string_result(blk, &result_handle);
             arg_group.release(ctx);
             Ok(result)
         }
@@ -759,7 +759,7 @@ fn lower_string_method_dispatch(
                 runtime_fn,
                 &[(I64, &recv_handle), (DOUBLE, &locales_box)],
             );
-            let result = nanbox_string_inline(blk, &result);
+            let result = crate::expr::nanbox_string_result(blk, &result);
             arg_group.release(ctx);
             Ok(result)
         }
@@ -783,7 +783,7 @@ fn lower_string_method_dispatch(
                 _ => unreachable!(),
             };
             let result = blk.call(I64, runtime_fn, &[(I64, &recv_handle)]);
-            Ok(nanbox_string_inline(blk, &result))
+            Ok(crate::expr::nanbox_string_result(blk, &result))
         }
         // Annex B §B.2.2 HTML wrappers — no-arg tag wrappers. Extra args are
         // evaluated for side effects (JS ignores them) then discarded.
@@ -832,7 +832,7 @@ fn lower_string_method_dispatch(
                 runtime_fn,
                 &[(I64, &recv_handle), (I64, &value_handle)],
             );
-            let result = nanbox_string_inline(blk, &result);
+            let result = crate::expr::nanbox_string_result(blk, &result);
             arg_group.release(ctx);
             Ok(result)
         }
@@ -855,7 +855,7 @@ fn lower_string_method_dispatch(
                 "js_string_char_at",
                 &[(I64, &recv_handle), (I32, &idx_i32)],
             );
-            let result = nanbox_string_inline(blk, &result);
+            let result = crate::expr::nanbox_string_result(blk, &result);
             arg_group.release(ctx);
             Ok(result)
         }
@@ -879,7 +879,7 @@ fn lower_string_method_dispatch(
                 "js_string_repeat",
                 &[(I64, &recv_handle), (DOUBLE, &count_d)],
             );
-            let result = nanbox_string_inline(blk, &result);
+            let result = crate::expr::nanbox_string_result(blk, &result);
             arg_group.release(ctx);
             Ok(result)
         }
@@ -1108,7 +1108,7 @@ fn lower_string_method_dispatch(
                 runtime_fn,
                 &[(I64, &recv_handle), (DOUBLE, &len_d), (I64, &pad_handle)],
             );
-            let result = nanbox_string_inline(blk, &result);
+            let result = crate::expr::nanbox_string_result(blk, &result);
             arg_group.release(ctx);
             Ok(result)
         }
@@ -1135,7 +1135,7 @@ fn lower_string_method_dispatch(
                 "js_string_normalize",
                 &[(I64, &recv_handle), (DOUBLE, &form_box)],
             );
-            Ok(nanbox_string_inline(blk, &result))
+            Ok(crate::expr::nanbox_string_result(blk, &result))
         }
         "localeCompare" => {
             // A missing/undefined `that` argument coerces to the string
@@ -1249,7 +1249,7 @@ fn lower_string_method_dispatch(
             let blk = ctx.block();
             let recv_handle = unbox_str_handle(blk, &recv_box);
             let result = blk.call(I64, "js_string_to_well_formed", &[(I64, &recv_handle)]);
-            Ok(nanbox_string_inline(blk, &result))
+            Ok(crate::expr::nanbox_string_result(blk, &result))
         }
         "concat" => {
             // str.concat(s1, s2, …) = str + ToString(s1) + ToString(s2) + … .
@@ -1335,7 +1335,7 @@ fn lower_string_method_dispatch(
                         }
                         Ok(())
                     },
-                    |ctx, handle| Ok(nanbox_string_inline(ctx.block(), handle)),
+                    |ctx, handle| Ok(crate::expr::nanbox_string_result(ctx.block(), handle)),
                 )
             })
         }

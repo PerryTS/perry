@@ -201,6 +201,50 @@ class PerryActivity : Activity() {
         }
     }
 
+    /** The app's version code, handed to the device check (a new version may check again). */
+    private fun versionCode(): String = try {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            info.longVersionCode.toString()
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toString()
+        }
+    } catch (e: Exception) {
+        "unknown"
+    }
+
+    /** The screen shown instead of the app on a device a native library refused: its reason. */
+    private fun showDeviceUnsupported(reason: String) {
+        val app = applicationInfo.loadLabel(packageManager).toString()
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val column = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setPadding(pad, pad, pad, pad)
+        }
+        fun line(text: String, size: Float, color: Int) = android.widget.TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, pad / 2, 0, pad / 2)
+        }
+        column.addView(line("$app can't run on this device", 22f, android.graphics.Color.WHITE))
+        column.addView(line(reason, 16f, android.graphics.Color.LTGRAY))
+        column.addView(android.widget.Button(this).apply {
+            text = "Close"
+            setOnClickListener { finishAndRemoveTask() }
+        })
+        // Inside rootLayout, which keeps it clear of the system bars; scrollable, so Close stays
+        // reachable with a long reason or large text.
+        rootLayout.addView(android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(column)
+        })
+    }
+
     /**
      * Load the native library and run the compiled TypeScript main() on the UI thread.
      * Called after permissions are resolved (granted or denied).
@@ -215,6 +259,14 @@ class PerryActivity : Activity() {
 
         // Load the native library (the compiled Perry app)
         System.loadLibrary("perry_app")
+
+        // A linked native library (a GPU engine, say) may refuse this device before any app
+        // code runs; the app is then not started and a screen gives the library's reason.
+        val unsupported = PerryBridge.nativeDeviceUnsupportedReason(filesDir.absolutePath, versionCode())
+        if (unsupported != null) {
+            showDeviceUnsupported(unsupported)
+            return
+        }
 
         // Initialize JNI cache on the UI thread first
         PerryBridge.nativeInit()

@@ -119,6 +119,48 @@ fn key_unwrap_rejects_at_update_and_final_needs_a_good_update() {
     assert!(step(handle, "final", &[]).is_ok());
 }
 
+#[test]
+fn key_wrap_uses_the_callers_iv() {
+    // Ciphertexts from node 26.12.1: key bytes 7, IV bytes 3, data bytes 0x41.
+    for (kind, expected) in [
+        (
+            CipherKind::Aes128Wrap,
+            "a619b1ac915f09138e456b5f01b21905b365b7d8556267b1",
+        ),
+        (
+            CipherKind::Aes192Wrap,
+            "80e72a309f91c5d4baf43dffa8ca5457fdf33e9567f310e8",
+        ),
+        (
+            CipherKind::Aes256Wrap,
+            "c209b20dd5fdbe679a7a70a9e24e6c550e9f5b54b25616f2",
+        ),
+    ] {
+        let key = vec![7; kind.key_len()];
+        let wrapped = hex(expected);
+        let wrap = |data: &[u8]| key_wrap(kind, true, &key, &[3; 8], data);
+        let unwrap = |iv: &[u8], data: &[u8]| key_wrap(kind, false, &key, iv, data);
+        assert_eq!(wrap(&[0x41; 16]).as_deref(), Some(&wrapped[..]));
+        assert_eq!(unwrap(&[3; 8], &wrapped), Some(vec![0x41; 16]));
+        assert_eq!(unwrap(&[0xa6; 8], &wrapped), None);
+        for len in [8, 20] {
+            assert_eq!(wrap(&vec![0x41; len]), None);
+        }
+        for len in [4, 8, 16, 20] {
+            assert_eq!(unwrap(&[3; 8], &wrapped[..len]), None);
+        }
+    }
+}
+
+#[test]
+fn every_listed_cipher_name_is_accepted() {
+    assert!(CIPHER_NAMES.is_sorted());
+    for name in CIPHER_NAMES {
+        assert!(CipherKind::parse(name).is_some(), "{name} is rejected");
+        assert!(cipher_info_for_name(name).is_some(), "{name} has no info");
+    }
+}
+
 fn feed_err(alg: &str, key: &[u8], iv: &[u8], input: &[u8]) -> (f64, f64) {
     let handle = decipher(alg, key, iv).expect("a valid decipher");
     let data = perry_runtime::value::js_nanbox_pointer(buffer(input));

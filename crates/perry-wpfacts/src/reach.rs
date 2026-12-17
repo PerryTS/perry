@@ -281,6 +281,7 @@ impl Model {
             self.solver_call(
                 call,
                 CallSite {
+                    arg_list: crate::model::ArgList::Complete,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,

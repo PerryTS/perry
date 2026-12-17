@@ -55,6 +55,8 @@ use crate::types::{DOUBLE, I1, I32, I64, I8};
 const TYPE_MASK_I32: &str = "255";
 /// `perry_abi::GC_FLAG_FORWARDED` in the header word's second byte.
 const FORWARDED_I32: &str = "32768";
+/// The top 16 bits of the singleton specials (`TAG_UNDEFINED` .. `TAG_HOLE`).
+const SPECIAL_TAG16_I64: &str = "32764"; // 0x7FFC
 
 /// Emit the witness for `expr` (an `IndexGet`) when check mode is on and the
 /// facts give its local receiver `Arr`.
@@ -136,7 +138,7 @@ fn emit(
     claimed: bool,
     what: &str,
 ) {
-    let miss = ctx.new_block("arr_rep.verify_miss");
+    let miss = ctx.new_cold_block("arr_rep.verify_miss");
     let next = ctx.new_block("arr_rep.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -237,7 +239,7 @@ pub(in crate::expr) fn witness_read(
         crate::verify_facts::Fact::ArrayRep,
         || serde_json::json!({ "receiver": read.receiver.label(), "floor": r.floor, "read": true }),
     );
-    let miss = ctx.new_block("arep.verify_miss");
+    let miss = ctx.new_cold_block("arep.verify_miss");
     let next = ctx.new_block("arep.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -343,8 +345,10 @@ pub(in crate::expr) fn witness_read(
 }
 
 /// The element kind test of a present slot `raw`: an I32 word for an
-/// at-rest Array (`r.at_rest`, `expr::rest_elems`), else none for Boxed, a
-/// plain Number for F64, an int32 Number (never `-0`) for I32.
+/// at-rest Array (`r.at_rest`, `expr::rest_elems`), else none for Boxed
+/// (with `r.noptr`, R-NOPTR-ELEM: no pointer word, so a plain Number, an
+/// INT32 box or a singleton special), a plain Number for F64, an int32
+/// Number (never `-0`) for I32.
 fn elem_test(
     ctx: &mut FnCtx<'_>,
     raw: &str,
@@ -358,6 +362,17 @@ fn elem_test(
         return;
     }
     match elem {
+        FactsElemRep::Boxed if r.noptr => {
+            use crate::nanbox::INT32_TAG;
+            let blk = ctx.block();
+            let plain = crate::codegen::emit_plain_number_bits_test(blk, raw);
+            let top16 = blk.lshr(I64, raw, "48");
+            let special = blk.icmp_eq(I64, &top16, SPECIAL_TAG16_I64);
+            let int32 = blk.icmp_eq(I64, &top16, &(INT32_TAG >> 48).to_string());
+            let ok = blk.or(I1, &plain, &special);
+            let ok = blk.or(I1, &ok, &int32);
+            blk.cond_br(&ok, next_l, miss_l);
+        }
         FactsElemRep::Boxed => ctx.block().br(next_l),
         FactsElemRep::F64 => {
             let plain = crate::codegen::emit_plain_number_bits_test(ctx.block(), raw);
@@ -377,7 +392,7 @@ fn elem_test(
             let not_negative_zero = ctx.block().icmp_ne(I64, raw, "-9223372036854775808");
             let mut ok = ctx.block().and(I1, &exact, &not_negative_zero);
             // −0 tolerance (wpfacts PR D): a tolerated element may be `-0`.
-            if ctx.wpfacts.zero_sign_tolerated {
+            if ctx.wpfacts.zero_tolerant_elems {
                 ok = ctx.block().or(I1, &ok, &exact);
             }
             ctx.block().cond_br(&ok, next_l, miss_l);
@@ -421,7 +436,7 @@ pub(in crate::expr) fn witness_in_bounds_store(
     );
     let recv = crate::expr::lower_expr(ctx, target)?;
     let key = crate::expr::lower_expr(ctx, key)?;
-    let miss = ctx.new_block("inbounds.verify_miss");
+    let miss = ctx.new_cold_block("inbounds.verify_miss");
     let next = ctx.new_block("inbounds.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -479,8 +494,8 @@ fn finish(ctx: &mut FnCtx<'_>, miss: usize, next: usize, recv: &str, r: FactsArr
     let site = crate::verify_facts::site_arg(
         ctx,
         &format!(
-            "array rep of {what}: elem {:?}, floor {}, dense {}, fixed {}",
-            r.elem, r.floor, r.dense, r.fixed
+            "array rep of {what}: elem {:?}, floor {}, dense {}, fixed {}, noptr {}",
+            r.elem, r.floor, r.dense, r.fixed, r.noptr
         ),
         crate::verify_facts::Fact::ArrayRep,
         &[],

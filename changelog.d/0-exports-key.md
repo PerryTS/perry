@@ -1,0 +1,1 @@
+- Perry can resolve more constructor calls in bundled CommonJS code when the wrapper always stores the exported class before the caller reads it. Cycles, caught initialization errors and changes to the exports object can still prevent that optimization.

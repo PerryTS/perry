@@ -213,18 +213,37 @@ pub(crate) fn collect(
     let mut elements: Sites<()> = BTreeMap::new();
     // Element sites whose every receiver copy holds Strings alone.
     let mut string_elements: BTreeMap<(u32, u32), bool> = BTreeMap::new();
+    // (module, offset) -> the receiver copies of the site that may run
+    // (`Model::dead_copies_dropped`: one copy holding nothing never runs;
+    // every copy holding nothing = a dead site, refused `receiver:empty`).
+    let mut live_recvs: BTreeMap<(u32, u32), Vec<NodeId>> = BTreeMap::new();
+    for e in g.element_sites.iter().filter(|e| e.byte_offset != 0) {
+        live_recvs
+            .entry((e.module, e.byte_offset))
+            .or_default()
+            .extend(with_copies(e.recv));
+    }
+    let live_recvs: BTreeMap<(u32, u32), Vec<NodeId>> = live_recvs
+        .into_iter()
+        .map(|(k, v)| (k, m.dead_copies_dropped(v)))
+        .collect();
     for e in g.element_sites.iter().filter(|e| e.byte_offset != 0) {
         let mut why = chain;
-        for n in with_copies(e.recv) {
+        let live = &live_recvs[&(e.module, e.byte_offset)];
+        for &n in live {
             join(&mut why, not_plain_arrays(m, n));
         }
+        // This HIR copy never runs while another copy of the site does: its
+        // key constrains nothing either.
+        let dead_copy = with_copies(e.recv).all(|n| m.holds_nothing(n))
+            && live.iter().any(|&n| !m.holds_nothing(n));
         if strings {
             let all = string_sabotage || with_copies(e.recv).all(|n| strings_only(m, n));
             *string_elements
                 .entry((e.module, e.byte_offset))
                 .or_insert(true) &= all;
         }
-        for n in with_copies(e.idx) {
+        for n in with_copies(e.idx).filter(|_| !dead_copy) {
             join(&mut why, (!number(m, n)).then_some("key:not-number"));
         }
         join(

@@ -323,6 +323,7 @@ pub(super) fn emit_packed_numeric_accumulator_admission(
     offset_reads_inlined: bool,
     masked_reads_validated: bool,
     affine_reads: bool,
+    foreign_reads_tested: bool,
 ) -> PackedAccumulatorScope {
     let element_lets = super::stable_packed_accumulator::collect_numeric_element_lets(
         ctx, body, array_ids, counter_id,
@@ -335,6 +336,7 @@ pub(super) fn emit_packed_numeric_accumulator_admission(
         offset_reads_inlined,
         masked_reads_validated,
         affine_reads,
+        foreign_reads_tested,
         &element_lets,
     );
     // Integer (`c++`) accumulators admit independently of the float set —

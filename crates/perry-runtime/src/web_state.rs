@@ -483,6 +483,7 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_dispose() {
+    crate::web_ffi::dispose();
     with_registry_mut(|ui| {
         *ui = Registry {
             last_id: ui.last_id,

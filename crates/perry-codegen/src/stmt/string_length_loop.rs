@@ -209,7 +209,7 @@ pub(super) fn lower(
     let fast_ok = ctx.block().and(I1, &array_ok, &accumulator_ok);
 
     let fast_idx = ctx.new_block("string_length.loop.fast.preheader");
-    let slow_idx = ctx.new_block("string_length.loop.slow.preheader");
+    let slow_idx = ctx.new_cold_block("string_length.loop.slow.preheader");
     let merge_idx = ctx.new_block("string_length.loop.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

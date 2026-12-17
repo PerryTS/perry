@@ -376,6 +376,11 @@ pub extern "C" fn js_async_hooks_trigger_async_id() -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_async_hooks_execution_async_resource() -> f64 {
     let scheduled = CURRENT_EXECUTION_RESOURCE.with(Cell::get);
+    if scheduled == crate::value::TAG_HOLE {
+        let made = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+        CURRENT_EXECUTION_RESOURCE.with(|c| c.set(made.to_bits()));
+        return made;
+    }
     if scheduled != crate::value::TAG_UNDEFINED {
         return f64::from_bits(scheduled);
     }
@@ -1053,6 +1058,9 @@ pub fn init_resource_with_trigger(
 /// dispatching scope: the resource does not point back at it, so the cell dies
 /// with its last entry or its destroy notification. The caller must keep the
 /// returned token reachable (a handle, or its queue entry) until it is queued.
+///
+/// A job whose resource is a plain object passes `TAG_HOLE`: the object is
+/// made here for the hooks, or by the job's first `executionAsyncResource()`.
 pub fn init_scheduled_resource(
     type_name: &str,
     resource: f64,
@@ -1062,6 +1070,11 @@ pub fn init_scheduled_resource(
     if !hooks_active() {
         return reserve_resource_ids(trigger_async_id);
     }
+    let resource = if resource.to_bits() == crate::value::TAG_HOLE {
+        crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64)
+    } else {
+        resource
+    };
     let ids = init_resource_metadata(
         type_name,
         resource,

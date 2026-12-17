@@ -194,6 +194,11 @@ pub extern "C" fn js_stdlib_install_external_net_pump() {
     install_once!({
         #[cfg(not(target_arch = "wasm32"))]
         perry_runtime::turnloop_net::install();
+        // A child's stdio pipes are net sockets; the hook runs at the first one.
+        #[cfg(not(target_arch = "wasm32"))]
+        perry_runtime::child_process::set_net_provider_install(
+            super::wrapper_imports::js_ext_net_nm_install,
+        );
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         super::dispatch::install_external_net();
         #[cfg(all(

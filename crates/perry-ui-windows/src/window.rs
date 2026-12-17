@@ -1,28 +1,16 @@
 //! Multi-window support (Win32)
 
+use crate::wide::to_wide;
+use perry_ui::callback::Callback;
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-fn debug_log(msg: &str) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("perry_window_debug.log")
-    {
-        let _ = writeln!(f, "{}", msg);
-    }
-}
+use windows::Win32::Foundation::HWND;
 
 thread_local! {
-    #[cfg(target_os = "windows")]
     static WINDOWS: RefCell<HashMap<i64, windows::Win32::Foundation::HWND>> = RefCell::new(HashMap::new());
-    #[cfg(not(target_os = "windows"))]
-    static WINDOWS: RefCell<HashMap<i64, isize>> = RefCell::new(HashMap::new());
     /// Maps window id → root widget handle so we can re-layout on resize.
     static WINDOW_ROOTS: RefCell<HashMap<i64, i64>> = RefCell::new(HashMap::new());
     /// Reverse map: HWND (as isize) → window id, for the wndproc.
-    #[cfg(target_os = "windows")]
     static HWND_TO_WINDOW: RefCell<HashMap<isize, i64>> = RefCell::new(HashMap::new());
 }
 
@@ -30,19 +18,12 @@ thread_local! {
 /// the message pump's dialog-navigation gate (Tab focus movement must also
 /// engage while focus sits on the window itself, before any control has
 /// been focused).
-#[cfg(target_os = "windows")]
 pub fn is_perry_window_hwnd(hwnd_val: isize) -> bool {
     HWND_TO_WINDOW.with(|m| m.borrow().contains_key(&hwnd_val))
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn window_default_wnd_proc(
     hwnd: windows::Win32::Foundation::HWND,
     msg: u32,
@@ -53,6 +34,17 @@ unsafe extern "system" fn window_default_wnd_proc(
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     match msg {
+        WM_ACTIVATE => {
+            const WA_INACTIVE: usize = 0;
+            if wparam.0 & 0xFFFF == WA_INACTIVE {
+                focus_lost(hwnd);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_NCDESTROY => {
+            forget(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_SIZE => {
             let width = (lparam.0 & 0xFFFF) as i32;
             let height = ((lparam.0 >> 16) & 0xFFFF) as i32;
@@ -160,12 +152,12 @@ unsafe extern "system" fn window_default_wnd_proc(
 }
 
 static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
-    set_body: crate::ffi::app_window::perry_ui_window_set_body,
-    show: crate::ffi::app_window::perry_ui_window_show,
-    hide: crate::ffi::app_window::perry_ui_window_hide,
-    close: crate::ffi::app_window::perry_ui_window_close,
-    set_size: crate::ffi::app_window::perry_ui_window_set_size,
-    on_focus_lost: crate::ffi::app_window::perry_ui_window_on_focus_lost,
+    set_body,
+    show,
+    hide,
+    close,
+    set_size,
+    on_focus_lost,
 };
 
 /// Create a new window.
@@ -173,7 +165,6 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     let title = unsafe { str_from_header(title_ptr) };
     let id = perry_ui::window::next_id(&WINDOW_OPS);
 
-    #[cfg(target_os = "windows")]
     {
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::*;
@@ -223,184 +214,131 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (title, width, height);
-        WINDOWS.with(|w| w.borrow_mut().insert(id, 0));
-    }
-
     id
 }
 
-/// Set the body (root widget) of a window.
-pub fn set_body(window_handle: i64, widget_handle: i64) {
-    debug_log(&format!(
-        "[perry-window] set_body: window={} widget={}",
-        window_handle, widget_handle
-    ));
-    WINDOW_ROOTS.with(|m| m.borrow_mut().insert(window_handle, widget_handle));
+/// Outside the borrow: the messages that a call on the window sends can run a callback.
+fn hwnd_of(window_handle: i64) -> Option<HWND> {
+    WINDOWS.with_borrow(|windows| windows.get(&window_handle).copied())
+}
 
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Foundation::*;
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        WINDOWS.with(|w| {
-            if let Some(parent_hwnd) = w.borrow().get(&window_handle) {
-                if let Some(child_hwnd) = crate::widgets::get_hwnd(widget_handle) {
-                    unsafe {
-                        let _ = SetParent(child_hwnd, Some(*parent_hwnd));
-                        let style = GetWindowLongW(child_hwnd, GWL_STYLE) as u32;
-                        SetWindowLongW(child_hwnd, GWL_STYLE, (style | WS_CHILD.0) as i32);
-                        // Trigger initial layout (mirrors app_set_body)
-                        let mut rect = RECT::default();
-                        let _ = GetClientRect(*parent_hwnd, &mut rect);
-                        debug_log(&format!(
-                            "[perry-window] set_body layout: rect={}x{} hwnd={:?}",
-                            rect.right, rect.bottom, parent_hwnd
-                        ));
-                        let _ = MoveWindow(child_hwnd, 0, 0, rect.right, rect.bottom, true);
-                        crate::layout::layout_widget(widget_handle, rect.right, rect.bottom);
-                    }
-                } else {
-                    debug_log(&format!(
-                        "[perry-window] set_body: no child hwnd for widget {}",
-                        widget_handle
-                    ));
-                }
-            } else {
-                debug_log(&format!(
-                    "[perry-window] set_body: no parent hwnd for window {}",
-                    window_handle
-                ));
-            }
-        });
+/// Drop what belongs to a window that is gone.
+fn forget(hwnd: HWND) {
+    let id = HWND_TO_WINDOW.with_borrow_mut(|windows| windows.remove(&(hwnd.0 as isize)));
+    if let Some(id) = id {
+        WINDOWS.with_borrow_mut(|windows| windows.remove(&id));
+        WINDOW_ROOTS.with_borrow_mut(|roots| roots.remove(&id));
+        ON_FOCUS_LOST.with_borrow_mut(|callbacks| callbacks.remove(&id));
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (window_handle, widget_handle);
+}
+
+/// Give the root widget the size of the window.
+unsafe fn layout(hwnd: HWND, widget: i64, child: HWND) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let mut rect = RECT::default();
+    let _ = GetClientRect(hwnd, &mut rect);
+    let _ = MoveWindow(child, 0, 0, rect.right, rect.bottom, true);
+    crate::layout::layout_widget(widget, rect.right, rect.bottom);
+}
+
+/// Set the body (root widget) of a window.
+pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
+    crate::toolbar::set_body(Some(window_handle), widget_handle);
+}
+
+/// Show a widget as the whole content of a window.
+pub(crate) fn show_body(window_handle: i64, widget_handle: i64) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    WINDOW_ROOTS.with(|m| m.borrow_mut().insert(window_handle, widget_handle));
+    let (Some(hwnd), Some(child)) = (
+        hwnd_of(window_handle),
+        crate::widgets::get_hwnd(widget_handle),
+    ) else {
+        return;
+    };
+    unsafe {
+        let _ = SetParent(child, Some(hwnd));
+        let style = GetWindowLongW(child, GWL_STYLE) as u32;
+        SetWindowLongW(child, GWL_STYLE, (style | WS_CHILD.0) as i32);
+        layout(hwnd, widget_handle, child);
+    }
+}
+
+/// Lay out the content of a window again, after it changed.
+pub(crate) fn relayout(window_handle: i64) {
+    let root = WINDOW_ROOTS.with_borrow(|roots| roots.get(&window_handle).copied());
+    let child = root.and_then(crate::widgets::get_hwnd);
+    if let (Some(hwnd), Some(root), Some(child)) = (hwnd_of(window_handle), root, child) {
+        unsafe { layout(hwnd, root, child) };
     }
 }
 
 /// Show a window.
-pub fn show(window_handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Foundation::*;
-        use windows::Win32::Graphics::Gdi::UpdateWindow;
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        WINDOWS.with(|w| {
-            if let Some(hwnd) = w.borrow().get(&window_handle) {
-                unsafe {
-                    let _ = ShowWindow(*hwnd, SW_SHOW);
-                    // Re-layout in case set_body was called before the window was visible
-                    let root = WINDOW_ROOTS.with(|m| m.borrow().get(&window_handle).copied());
-                    debug_log(&format!(
-                        "[perry-window] show: window={} root={:?}",
-                        window_handle, root
-                    ));
-                    if let Some(root_handle) = root {
-                        if let Some(child_hwnd) = crate::widgets::get_hwnd(root_handle) {
-                            let mut rect = RECT::default();
-                            let _ = GetClientRect(*hwnd, &mut rect);
-                            debug_log(&format!(
-                                "[perry-window] show layout: rect={}x{}",
-                                rect.right, rect.bottom
-                            ));
-                            let _ = MoveWindow(child_hwnd, 0, 0, rect.right, rect.bottom, true);
-                            crate::layout::layout_widget(root_handle, rect.right, rect.bottom);
-                        }
-                    }
-                    let _ = UpdateWindow(*hwnd);
-                }
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = window_handle;
+pub extern "C" fn show(window_handle: i64) {
+    use windows::Win32::Graphics::Gdi::UpdateWindow;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let Some(hwnd) = hwnd_of(window_handle) else {
+        return;
+    };
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        // The window that lost the focus may have closed this one.
+        if hwnd_of(window_handle).is_none() {
+            return;
+        }
+        // `set_body` may have run while the window was hidden.
+        relayout(window_handle);
+        let _ = UpdateWindow(hwnd);
     }
 }
 
 /// Close a window.
-pub fn close(window_handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        WINDOWS.with(|w| {
-            if let Some(hwnd) = w.borrow().get(&window_handle) {
-                unsafe {
-                    let _ = DestroyWindow(*hwnd);
-                }
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = window_handle;
+pub extern "C" fn close(window_handle: i64) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if let Some(hwnd) = hwnd_of(window_handle) {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 }
 
 thread_local! {
-    pub(crate) static FOCUS_LOST_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_windows_window_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    FOCUS_LOST_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
+    static ON_FOCUS_LOST: RefCell<HashMap<i64, Callback>> = RefCell::new(HashMap::new());
 }
 
 /// Hide a window without destroying it.
-pub fn hide(window_handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        WINDOWS.with(|w| {
-            if let Some(hwnd) = w.borrow().get(&window_handle) {
-                unsafe {
-                    let _ = ShowWindow(*hwnd, SW_HIDE);
-                }
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = window_handle;
+pub extern "C" fn hide(window_handle: i64) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if let Some(hwnd) = hwnd_of(window_handle) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
     }
 }
 
 /// Set window size.
-pub fn set_size(window_handle: i64, width: f64, height: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        WINDOWS.with(|w| {
-            if let Some(hwnd) = w.borrow().get(&window_handle) {
-                unsafe {
-                    let _ = SetWindowPos(
-                        *hwnd,
-                        None,
-                        0,
-                        0,
-                        width as i32,
-                        height as i32,
-                        SWP_NOMOVE | SWP_NOZORDER,
-                    );
-                }
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (window_handle, width, height);
+pub extern "C" fn set_size(window_handle: i64, width: f64, height: f64) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    if let Some(hwnd) = hwnd_of(window_handle) {
+        let flags = SWP_NOMOVE | SWP_NOZORDER;
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, 0, 0, width as i32, height as i32, flags);
+        }
     }
 }
 
-/// Register a callback for focus loss. Store it and handle in wndproc WM_ACTIVATE.
-pub fn on_focus_lost(window_handle: i64, callback: f64) {
-    FOCUS_LOST_CALLBACKS.with(|cbs| {
-        cbs.borrow_mut().insert(window_handle, callback);
-    });
+/// Register a callback for focus loss.
+pub extern "C" fn on_focus_lost(window_handle: i64, callback: f64) {
+    let callback = Callback::new(callback);
+    ON_FOCUS_LOST.with_borrow_mut(|callbacks| callbacks.insert(window_handle, callback));
+}
+
+fn focus_lost(hwnd: HWND) {
+    let window = HWND_TO_WINDOW.with_borrow(|windows| windows.get(&(hwnd.0 as isize)).copied());
+    let callback =
+        window.and_then(|id| ON_FOCUS_LOST.with_borrow(|callbacks| callbacks.get(&id).cloned()));
+    if let Some(callback) = callback {
+        callback.run();
+    }
 }

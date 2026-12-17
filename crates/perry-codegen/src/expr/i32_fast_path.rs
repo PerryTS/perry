@@ -596,10 +596,12 @@ fn byte_read_is_bounds_proven(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     let (Expr::Uint8ArrayGet {
         array: object,
         index,
+        ..
     }
     | Expr::BufferIndexGet {
         buffer: object,
         index,
+        ..
     }) = e
     else {
         return false;
@@ -796,7 +798,7 @@ fn lower_checked_typed_array_i32_load(
     let chk_idx = ctx.new_block("cta.get.chk");
     let load_idx = ctx.new_block("cta.get.load");
     let oob_idx = ctx.new_block("cta.get.oob");
-    let slow_idx = ctx.new_block("cta.get.slow");
+    let slow_idx = ctx.new_cold_block("cta.get.slow");
     let merge_idx = ctx.new_block("cta.get.merge");
     let chk_label = ctx.block_label(chk_idx);
     let load_label = ctx.block_label(load_idx);
@@ -1061,6 +1063,28 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
         }
     }
     Ok(lower_expr_native_i32(ctx, e)?.value)
+}
+
+/// An operand of the native form of `op` in [`lower_expr_native_i32`]: a
+/// chain operand, or a value proven to be a Number (never a string, an
+/// object or a BigInt), on which ToNumeric is the identity.
+fn bitwise_operand_is_number(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> bool {
+    region_chain_operand_bits(ctx, op, e).is_some()
+        || super::dispatch::math_operand_is_proven_number(ctx, e)
+}
+
+/// The i32 of an operand [`bitwise_operand_is_number`] admits: a chain
+/// operand through the chain, any other Number through the bitwise operand
+/// path (ToInt32: NaN, fractions and magnitudes past 2^32 wrap exactly).
+fn native_bitwise_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Result<String> {
+    if region_chain_operand_bits(ctx, op, e).is_some() {
+        return lower_chain_operand_i32(ctx, op, e);
+    }
+    if let Some(v) = super::lower_bitwise_operand_i32(ctx, e)? {
+        return Ok(v);
+    }
+    let d = lower_expr(ctx, e)?;
+    Ok(ctx.toint32_wrap(&d))
 }
 
 /// R-I32-NEG-CLZ: `Math.clz32(o)` as an i32, `llvm.ctlz.i32` with a defined
@@ -1333,6 +1357,7 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
         {
             let l = lower_chain_operand_i32(ctx, *op, left)?;
             let mut r = lower_chain_operand_i32(ctx, *op, right)?;
+            crate::verify_facts::zero_sign::absorb_i32(ctx, e, &l, &r);
             let blk = ctx.block();
             if matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::UShr) {
                 r = blk.js_shift_count(&r);
@@ -1402,11 +1427,30 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
                 None
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet {
+            array,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, array, index, *element_offset) =>
+        {
+            // R-TA-SITE-DECL: the proven site's single path.
+            super::typed_element::try_lower_read_i32(ctx, array, index, *element_offset)?
+        }
+        Expr::BufferIndexGet {
+            buffer,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, buffer, index, *element_offset) =>
+        {
+            super::typed_element::try_lower_read_i32(ctx, buffer, index, *element_offset)?
+        }
+        Expr::Uint8ArrayGet { array, index, .. } => {
             let lowered = super::arrays_finds::lower_uint8array_get_i32(ctx, array, index)?;
             Some(i32_from_indexed_get_lowered(ctx, lowered))
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             let lowered = super::arrays_finds::lower_buffer_index_get_i32(ctx, buffer, index)?;
             Some(i32_from_indexed_get_lowered(ctx, lowered))
         }
@@ -1797,13 +1841,8 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         // which is what the spec asks for.
         //
         // Scoped to `Add`/`Sub`/`Mul`, the only operators whose exact integer
-        // result can leave the double's exact range. The bitwise arm below is
-        // ToInt32-wrapped by definition and needs no proof — and must NOT get
-        // one: its operands here are untyped-but-ToInt32-consumed values
-        // (bcryptjs's `S[l >>> 24]` reaches exactly this arm), and routing
-        // those through `lower_expr` swaps a native `lshr` for a
-        // `js_dynamic_ushr` call. Measured on
-        // `benchmarks/suite/bench_typed_array_untyped_access.ts`.
+        // result can leave the double's exact range. The bitwise arms below
+        // are ToInt32-wrapped by definition and need no range proof.
         Expr::Binary { op, .. }
             if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
                 && region_i32_chain_magnitude_bits(ctx, e).is_none() =>
@@ -1811,11 +1850,28 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
             let d = lower_expr(ctx, e)?;
             ctx.block().toint32(&d)
         }
+        // A bitwise operator applies ToNumeric to each operand (`valueOf`,
+        // strings, the BigInt mix TypeError) before ToInt32/ToUint32. Its
+        // native `and/or/xor/shl/ashr/lshr i32` is that operator only over
+        // operands proven to be Numbers ([`bitwise_operand_is_number`]). Any
+        // other operand (an untyped parameter holding `"12"` or an object
+        // with `valueOf`) takes the operator's own lowering, whose result is
+        // an int32 Number (a uint32 for `>>>`); ToInt32 of it is its i32.
+        Expr::Binary {
+            op, left, right, ..
+        } if is_i32_chain_op(*op)
+            && !(bitwise_operand_is_number(ctx, *op, left)
+                && bitwise_operand_is_number(ctx, *op, right)) =>
+        {
+            let d = lower_expr(ctx, e)?;
+            ctx.toint32_wrap(&d)
+        }
         Expr::Binary {
             op, left, right, ..
         } if is_i32_chain_op(*op) => {
-            let l = lower_expr_native_i32(ctx, left)?.value;
-            let mut r = lower_expr_native_i32(ctx, right)?.value;
+            let l = native_bitwise_operand_i32(ctx, *op, left)?;
+            let mut r = native_bitwise_operand_i32(ctx, *op, right)?;
+            crate::verify_facts::zero_sign::absorb_i32(ctx, e, &l, &r);
             let blk = ctx.block();
             if matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::UShr) {
                 r = blk.js_shift_count(&r);
@@ -1881,11 +1937,32 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
                 ctx.block().fptosi(DOUBLE, &d, I32)
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet {
+            array,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, array, index, *element_offset) =>
+        {
+            // R-TA-SITE-DECL: the proven site's single path.
+            super::typed_element::try_lower_read_i32(ctx, array, index, *element_offset)?
+                .expect("read_i32_is_lowerable")
+        }
+        Expr::BufferIndexGet {
+            buffer,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, buffer, index, *element_offset) =>
+        {
+            super::typed_element::try_lower_read_i32(ctx, buffer, index, *element_offset)?
+                .expect("read_i32_is_lowerable")
+        }
+        Expr::Uint8ArrayGet { array, index, .. } => {
             let lowered = super::arrays_finds::lower_uint8array_get_i32(ctx, array, index)?;
             i32_from_indexed_get_lowered(ctx, lowered)
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             let lowered = super::arrays_finds::lower_buffer_index_get_i32(ctx, buffer, index)?;
             i32_from_indexed_get_lowered(ctx, lowered)
         }

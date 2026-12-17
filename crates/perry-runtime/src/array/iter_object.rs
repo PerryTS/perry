@@ -143,6 +143,8 @@ fn view_step(backing: f64, idx: u32) -> Option<f64> {
 /// the cursor is seen; no copy of the elements is made.
 /// `which`: 0 values, 1 keys, 2 entries.
 pub(crate) fn typed_view_iter(view: f64, which: u8) -> f64 {
+    let addr = JSValue::from_bits(view.to_bits()).as_pointer::<u8>() as usize;
+    unsafe { crate::buffer::store::validated_length(addr) };
     let kind = match which {
         1 => KIND_PROXY_KEYS,
         2 => KIND_PROXY_ENTRIES,
@@ -756,6 +758,14 @@ unsafe fn dispatch_array_iterator_method_inner(
             };
 
             if idx >= len {
+                // A failed indexed read can also mean the view became invalid
+                // since iterator creation. Only a live view is exhausted.
+                if reads_generic_backing(kind)
+                    && JSValue::from_bits(backing_f64.to_bits()).is_pointer()
+                    && crate::buffer::header::ByteCell::admit(backing_ptr as usize).is_some()
+                {
+                    crate::buffer::store::validated_length(backing_ptr as usize);
+                }
                 js_object_set_field(iter_obj(), 0, JSValue::undefined());
                 return crate::iter_result::emit_iter_result(
                     target,

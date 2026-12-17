@@ -10,7 +10,7 @@ function callWasmClosure(callback, ...args) {
 // The shared font-weight conversion uses the legacy runtime's Math alias.
 const __Math = Math;
 
-function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTerminate, onRun }) {
+function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTerminate, onRun, answer }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
   const hiddenDisplays = new WeakMap();
@@ -924,7 +924,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     },
     // Without JSPI the host refuses to start the program before any import runs.
     perry_dom_clipboard_read: WebAssembly.Suspending
-      ? new WebAssembly.Suspending(readClipboard) : () => -1,
+      ? new WebAssembly.Suspending(() => answer(readClipboard())) : () => -1,
     perry_dom_canvas(node, name, nameLength, text, textLength, args, count) {
       const element = uiGet(node);
       if (!element) return;
@@ -954,7 +954,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       if (element && source) context2d(element).drawImage(source, ...readNumbers(args, count));
     },
     perry_dom_load_image: WebAssembly.Suspending
-      ? new WebAssembly.Suspending((node, url, length) => loadImage(node, readSlice(url, length)))
+      ? new WebAssembly.Suspending((node, url, length) => answer(loadImage(node, readSlice(url, length))))
       : () => 0,
     perry_dom_on_pick(node, listener) {
       const element = uiGet(node);
