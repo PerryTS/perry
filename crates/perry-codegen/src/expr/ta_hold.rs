@@ -7,9 +7,17 @@
 //! **Which bindings.** A binding `id` read only at proven owner element
 //! sites of one kind (no site of it may receive a view: R-TA-VIEW
 //! `ta_view_elements`), where `id` is a parameter (not boxed, not rest, not
-//! mapped by a sloppy `arguments` object, never written in the body) or a module global
-//! (no transfer, never written in the body). A sloppy `arguments[i] = x`
-//! writes the parameter it maps, so a mapped parameter counts as written.
+//! mapped by a sloppy `arguments` object, never written in the body), a module global
+//! (no transfer, never written in the body), or a body local (R-TA-HOLD-LOCAL:
+//! not boxed, not a closure capture, and no declaration or assignment of it
+//! inside any loop of the body, `for` heads included). A sloppy
+//! `arguments[i] = x` writes the parameter it maps, so a mapped parameter
+//! counts as written. A live region is a loop, so a local written only outside
+//! loops never changes while one is open: each region's entry takes the value
+//! the binding has then (`undefined` before its declaration ran: length 0),
+//! read from the local's plain boxed slot (`local_home`; a local in any other
+//! representation is not held). A site is an element read or store whose
+//! receiver is the binding, an untyped `a[i] = v` (`PutValueSet`) included.
 //!
 //! **Which bodies.** Plain functions, methods and closures. Never a body
 //! that can be suspended and resumed in the middle of a loop: async and
@@ -47,7 +55,7 @@
 //! that may collect or write (`LlBlock::refresh_ta_holds_after_call`, reached
 //! from the direct-call, void-call and indirect-call emitters, with the callee
 //! filter `block::ta_hold_call_skips`): the binding is reloaded from its
-//! GC-updated home (parameter root slot or module global) and both slots are
+//! GC-updated home (parameter or local slot, or module global) and both slots are
 //! recomputed inline (plain loads, no call). Most such calls are slow exits
 //! of fast paths, so the refresh is cold code. (An out-of-line shared helper
 //! pair measured smaller, +66 KB instead of +143 KB of oxipng text, but 0.8%
@@ -151,6 +159,20 @@ fn site(e: &Expr) -> Option<(u32, u32)> {
             element_offset,
             ..
         } => (object, *element_offset),
+        // `a[i] = v` where `a` has no static type: the computed store keeps
+        // its PutValue form and reaches the same proven element store
+        // (`proxy_reflect` -> `index_set`) with `target` as the receiver.
+        Expr::PutValueSet {
+            target,
+            key,
+            receiver,
+            element_offset,
+            ..
+        } if matches!((target.as_ref(), receiver.as_ref()), (Expr::LocalGet(a), Expr::LocalGet(b)) if a == b)
+            && !matches!(key.as_ref(), Expr::String(_)) =>
+        {
+            (target, *element_offset)
+        }
         _ => return None,
     };
     match object.as_ref() {
@@ -251,10 +273,18 @@ pub(crate) fn install(
                 Some(slot) => slot.clone(),
                 None => continue,
             }
+        } else if !params.iter().any(|p| p.id == id)
+            && !ctx.boxed_vars.contains(&id)
+            && !ctx.closure_captures.contains_key(&id)
+            && written_outside_loops_only(body, id)
+        {
+            // R-TA-HOLD-LOCAL: resolved at each region's entry (`local_home`),
+            // once the declaration has made the binding's slot.
+            String::new()
         } else {
             continue;
         };
-        if binding_written(body, id) {
+        if !source.is_empty() && binding_written(body, id) {
             continue;
         }
         let empty = empty
@@ -323,6 +353,129 @@ fn has_let(stmts: &[Stmt], id: u32) -> bool {
         }
         _ => false,
     })
+}
+
+/// R-TA-HOLD-LOCAL: no declaration or assignment of `id` lies inside a loop
+/// of the body (a `for` head included). A live region is a loop, so the
+/// binding never changes while one is open; each region's entry reads the
+/// value the binding has then. (A `var` is a hoisted `Let` of `undefined`
+/// plus the `Let` of its declarator.)
+fn written_outside_loops_only(body: &[Stmt], id: u32) -> bool {
+    /// Any `Let` of `id` inside a loop; every outermost loop statement.
+    fn walk<'a>(
+        stmts: &'a [Stmt],
+        id: u32,
+        in_loop: bool,
+        looped_let: &mut bool,
+        loops: &mut Vec<&'a Stmt>,
+    ) {
+        for s in stmts {
+            match s {
+                Stmt::Let { id: target, .. } if *target == id => *looped_let |= in_loop,
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    walk(then_branch, id, in_loop, looped_let, loops);
+                    if let Some(b) = else_branch {
+                        walk(b, id, in_loop, looped_let, loops);
+                    }
+                }
+                Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                    if !in_loop {
+                        loops.push(s);
+                    }
+                    walk(body, id, true, looped_let, loops);
+                }
+                Stmt::For { init, body, .. } => {
+                    if !in_loop {
+                        loops.push(s);
+                    }
+                    if let Some(i) = init {
+                        walk(
+                            std::slice::from_ref(i.as_ref()),
+                            id,
+                            true,
+                            looped_let,
+                            loops,
+                        );
+                    }
+                    walk(body, id, true, looped_let, loops);
+                }
+                Stmt::Switch { cases, .. } => {
+                    for c in cases {
+                        walk(&c.body, id, in_loop, looped_let, loops);
+                    }
+                }
+                Stmt::Labeled { body, .. } => walk(
+                    std::slice::from_ref(body.as_ref()),
+                    id,
+                    in_loop,
+                    looped_let,
+                    loops,
+                ),
+                Stmt::Try {
+                    body,
+                    catch,
+                    finally,
+                    ..
+                } => {
+                    walk(body, id, in_loop, looped_let, loops);
+                    if let Some(c) = catch {
+                        walk(&c.body, id, in_loop, looped_let, loops);
+                    }
+                    if let Some(f) = finally {
+                        walk(f, id, in_loop, looped_let, loops);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (mut looped_let, mut loops) = (false, Vec::new());
+    walk(body, id, false, &mut looped_let, &mut loops);
+    !looped_let
+        && loops
+            .iter()
+            .all(|l| writes_of(std::slice::from_ref(*l), id) == 0)
+}
+
+/// Assignments of the binding (`LocalSet`, `Update`) in `stmts`.
+fn writes_of(stmts: &[Stmt], id: u32) -> u32 {
+    let mut n = 0;
+    crate::collectors::for_each_expr_in_stmts(stmts, &mut |e| match e {
+        Expr::LocalSet(target, _) if *target == id => n += 1,
+        Expr::Update { id: target, .. } if *target == id => n += 1,
+        _ => {}
+    });
+    n
+}
+
+/// The slot a held body local is read from: its plain boxed home, the one
+/// `literals_vars` loads for a `LocalGet` with no other representation.
+/// `None` (not held in this region) when the declaration was not lowered yet
+/// or the binding lives in any other representation: a value record, a
+/// stack array record, a scoped temp, an i32 or f64 numeric slot, a receiver
+/// descriptor, a scalar-replaced object, array or uppercase source (their
+/// `locals` entry is a dummy slot), or a box made after `install` (boxes,
+/// scope objects, TDZ boxes).
+fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
+    let slot = ctx.locals.get(&id)?;
+    let other_rep = ctx.pod_records.contains_key(&id)
+        || ctx.array_stack_records.contains_key(&id)
+        || ctx.scoped_temp_roots.iter().any(|(t, _)| *t == id)
+        || super::slot_rep::canonical_local_i32_slot(ctx, id).is_some()
+        || ctx.i32_counter_slots.contains_key(&id)
+        || ctx.numeric_accumulator_f64_slots.contains_key(&id)
+        || ctx.receiver_descriptors.rooted_box_slot(id).is_some()
+        || ctx.scalar_replaced.contains_key(&id)
+        || ctx.scalar_replaced_arrays.contains_key(&id)
+        || ctx.scalar_replaced_uppercase_sources.contains_key(&id)
+        || ctx.boxed_vars.contains(&id)
+        || ctx.prealloc_boxes.contains(&id)
+        || ctx.tdz_boxes.contains(&id);
+    (!other_rep).then(|| slot.clone())
 }
 
 /// A call the loop's main path makes (module docs, admission).
@@ -535,7 +688,14 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
                     c.ta_held.get(&id),
                 ) {
                     if *held_kind == kind && !candidates.iter().any(|(i, _)| *i == id) {
-                        candidates.push((id, hold.clone()));
+                        let mut hold = hold.clone();
+                        if hold.source.is_empty() {
+                            match local_home(c, id) {
+                                Some(slot) => hold.source = slot,
+                                None => return,
+                            }
+                        }
+                        candidates.push((id, hold));
                     }
                 }
             }
