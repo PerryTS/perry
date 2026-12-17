@@ -379,8 +379,12 @@ pub unsafe extern "C" fn perry_probe_get_value(
         }
 
         /// [`hop_admits_family`] for a hop with an overflow (`t`), which holds every
-        /// own key's attributes in its entries: its attribute summary, else its
-        /// blocking entries' hashes against `d`'s index.
+        /// own key's attributes in its entries: its attribute summary, else, asked
+        /// from `d`'s side, each of `d`'s keys against the table's hash index (a
+        /// prototype that gained hundreds of methods costs the handful of `d`'s
+        /// keys, not its length). A table no longer than `d`'s key list, or one
+        /// that ever held a private name (no index bucket names one), is scanned:
+        /// its blocking entries' hashes against `d`'s index.
         #[cold]
         unsafe fn overflow_admits_family(
             t: *const crate::object::overflow::Table,
@@ -393,12 +397,26 @@ pub unsafe extern "C" fn perry_probe_get_value(
             if (*t).summary & u32::from(SUMMARY_BLOCKS_STORE | SUMMARY_PRIVATE) == 0 {
                 return true;
             }
+            const BLOCKING: u8 = ENTRY_ACCESSOR_MASK | ENTRY_NON_WRITABLE | ENTRY_PRIVATE;
+            if (*t).summary & u32::from(SUMMARY_PRIVATE) == 0
+                && !d.keys.is_null()
+                && (*t).length > d.key_count
+            {
+                // A blocking entry named like key `k` of `d` is on the chain of
+                // `k`'s hash (`overflow::any_on_hash_chain`); an entry there whose
+                // key has no hash declines, as the scan does.
+                let keys = std::slice::from_raw_parts(d.keys, d.key_count as usize);
+                return !keys.iter().any(|k| {
+                    let h = (*k.atom).hash;
+                    crate::object::overflow::any_on_hash_chain(t, h, BLOCKING, |key| {
+                        key_word_hash(key).is_none_or(|kh| kh == h)
+                    })
+                });
+            }
             for i in 0..(*t).length {
                 let key = *crate::object::overflow::key_at(t, i);
                 if key == TAG_HOLE
-                    || (*crate::object::overflow::attrs_at(t, i) as u8)
-                        & (ENTRY_ACCESSOR_MASK | ENTRY_NON_WRITABLE | ENTRY_PRIVATE)
-                        == 0
+                    || (*crate::object::overflow::attrs_at(t, i) as u8) & BLOCKING == 0
                 {
                     continue;
                 }

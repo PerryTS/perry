@@ -1,0 +1,1 @@
+- fix(runtime): constructing an object no longer costs time proportional to the number of keys on its prototype when the prototype holds a setter or read-only key in its overflow table (three.js `Node.prototype`: 1000 prototype keys, 35,058 -> 3,650 instructions per `new`).
