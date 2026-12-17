@@ -1384,9 +1384,13 @@ pub(super) fn cp_destroy_stdin(cp: f64) {
 /// stdio; perry's `stdio` option takes no streams, so none is.)
 #[cfg(unix)]
 fn cp_queue_flush_stdio(cp: f64) {
+    // The closure allocates and may collect: the ChildProcess is rooted across
+    // it and captured from the root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
     let closure =
         crate::closure::js_closure_alloc(crate::fn_info!(cp_flush_stdio, 0; with_declared(0)), 1);
-    crate::closure::js_closure_set_capture_ptr(closure, 0, cp.to_bits() as i64);
+    crate::closure::js_closure_set_capture_ptr(closure, 0, cp.get_nanbox_u64() as i64);
     crate::builtins::js_queue_next_tick(closure as i64);
 }
 
@@ -1756,7 +1760,25 @@ fn cp_reactor_pump_inner() {
         }
         out
     };
-    for item in to_finish {
+    // The taken values left the live table (no longer scanned) and each item
+    // runs user code (exit/close listeners, exec callbacks) that allocates:
+    // every item's abort signal, listener and exec callback is rooted for the
+    // whole drain and handed on from the roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let held: Vec<_> = to_finish
+        .iter()
+        .map(|item| {
+            let cb_bits = item.exec.as_ref().map_or(0, |exec| exec.cb_bits);
+            [item.abort_signal_bits, item.abort_listener_bits, cb_bits]
+                .map(|bits| scope.root_nanbox_u64(bits))
+        })
+        .collect();
+    for (mut item, held) in to_finish.into_iter().zip(&held) {
+        item.abort_signal_bits = held[0].get_nanbox_u64();
+        item.abort_listener_bits = held[1].get_nanbox_u64();
+        if let Some(exec) = item.exec.as_mut() {
+            exec.cb_bits = held[2].get_nanbox_u64();
+        }
         if !item.close {
             // `close` (or the exec callback) is this child's next pump, and no
             // producer will wake the loop for it: every pipe is at EOF and the
@@ -1766,23 +1788,27 @@ fn cp_reactor_pump_inner() {
             let Some(cp_bits) = cp_lookup_cp_bits(item.handle) else {
                 continue;
             };
-            let cp = f64::from_bits(cp_bits);
+            // The signal name, the field keys and the listeners allocate: the
+            // ChildProcess and the signal name are rooted across them.
+            let item_scope = crate::gc::RuntimeHandleScope::new();
+            let cp = item_scope.root_nanbox_u64(cp_bits);
             let code_f = item.code.map(|c| c as f64).unwrap_or(TAG_NULL_F64);
-            let signal_f = item
-                .signal
-                .map(|s| cp_box_string(cp_signal_name(s)))
-                .unwrap_or(TAG_NULL_F64);
+            let signal_f = item_scope.root_nanbox_f64(
+                item.signal
+                    .map(|s| cp_box_string(cp_signal_name(s)))
+                    .unwrap_or(TAG_NULL_F64),
+            );
             // Node populates exitCode/signalCode before emitting `exit`, and
             // destroys stdin first (`onexit`: `this.stdin.destroy()`).
-            cp_set_field(cp, b"exitCode", code_f);
-            cp_set_field(cp, b"signalCode", signal_f);
+            cp_set_field(cp.get_nanbox_f64(), b"exitCode", code_f);
+            cp_set_field(cp.get_nanbox_f64(), b"signalCode", signal_f.get_nanbox_f64());
             #[cfg(unix)]
-            cp_destroy_stdin(cp);
+            cp_destroy_stdin(cp.get_nanbox_f64());
             cp_loop_turn(|| {
-                cp_emit(cp, "exit", &[code_f, signal_f]);
+                cp_emit(cp.get_nanbox_f64(), "exit", &[code_f, signal_f.get_nanbox_f64()]);
             });
             #[cfg(unix)]
-            cp_queue_flush_stdio(cp);
+            cp_queue_flush_stdio(cp.get_nanbox_f64());
             cp_count_close(item.handle);
             continue;
         }
@@ -1811,11 +1837,18 @@ fn cp_finish_close(item: CpCloseItem) {
         crate::async_hook_slots::leave_resource_scope(ids.async_id);
     }
     if let Some(cp_bits) = cp_lookup_cp_bits(item.handle) {
-        let cp = f64::from_bits(cp_bits);
-        let code_f = cp_get_field(cp, b"exitCode");
-        let signal_f = cp_get_field(cp, b"signalCode");
+        // Each field key allocates: the ChildProcess and the values read are
+        // rooted across the reads.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let cp = scope.root_nanbox_u64(cp_bits);
+        let code_f = scope.root_nanbox_f64(cp_get_field(cp.get_nanbox_f64(), b"exitCode"));
+        let signal_f = scope.root_nanbox_f64(cp_get_field(cp.get_nanbox_f64(), b"signalCode"));
         cp_loop_turn(|| {
-            cp_emit(cp, "close", &[code_f, signal_f]);
+            cp_emit(
+                cp.get_nanbox_f64(),
+                "close",
+                &[code_f.get_nanbox_f64(), signal_f.get_nanbox_f64()],
+            );
         });
     }
     // Release any loop entry still carrying one of this child's pipes

@@ -364,11 +364,14 @@ pub(super) fn cp_exec_fire_close(
     signal: Option<i32>,
     pid: i32,
 ) {
-    let cb_bits = exec.cb_bits;
+    // The record left the live table (no longer scanned) and the arguments
+    // allocate and may collect: the callback is rooted across them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cb = scope.root_nanbox_u64(exec.cb_bits);
     let Ok((err, out, errout)) = cp_exec_close_args(*exec, code, signal, pid) else {
         crate::string::throw_invalid_string_length()
     };
-    let cb = crate::fs::extract_closure_ptr(f64::from_bits(cb_bits));
+    let cb = crate::fs::extract_closure_ptr(cb.get_nanbox_f64());
     if !cb.is_null() {
         crate::closure::js_closure_call3(
             cb,

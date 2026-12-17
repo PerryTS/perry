@@ -193,10 +193,10 @@ fn spawn_sync(
         let err = cp_make_error(
             msg,
             &[
-                ("code", cp_box_string(code)),
-                ("errno", cp_errno_number(code)),
-                ("syscall", cp_box_string(&syscall)),
-                ("path", cp_box_string(&cmd_str)),
+                ("code", CpErrField::Str(code)),
+                ("errno", CpErrField::Value(cp_errno_number(code))),
+                ("syscall", CpErrField::Str(&syscall)),
+                ("path", CpErrField::Str(&cmd_str)),
             ],
         );
         set(slot::ERROR, err);
@@ -207,9 +207,9 @@ fn spawn_sync(
         let err = cp_make_error(
             &message,
             &[
-                ("code", cp_box_string(code)),
-                ("errno", cp_errno_number(code)),
-                ("syscall", cp_box_string(&syscall)),
+                ("code", CpErrField::Str(code)),
+                ("errno", CpErrField::Value(cp_errno_number(code))),
+                ("syscall", CpErrField::Str(&syscall)),
             ],
         );
         set(slot::ERROR, err);
