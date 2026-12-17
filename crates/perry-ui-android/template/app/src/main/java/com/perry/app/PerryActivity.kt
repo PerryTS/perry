@@ -222,7 +222,6 @@ class PerryActivity : Activity() {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
             setPadding(pad, pad, pad, pad)
-            setBackgroundColor(android.graphics.Color.BLACK)
         }
         fun line(text: String, size: Float, color: Int) = android.widget.TextView(this).apply {
             this.text = text
@@ -237,7 +236,13 @@ class PerryActivity : Activity() {
             text = "Close"
             setOnClickListener { finishAndRemoveTask() }
         })
-        setContentView(column)
+        // Inside rootLayout, which keeps it clear of the system bars; scrollable, so Close stays
+        // reachable with a long reason or large text.
+        rootLayout.addView(android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(column)
+        })
     }
 
     /**

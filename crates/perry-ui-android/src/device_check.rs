@@ -8,11 +8,12 @@
 //!
 //! It returns NULL when the app may start. Otherwise it returns the reason, a NUL-terminated
 //! UTF-8 text for the user (one or two sentences), shown under the title "<App> can't run on this
-//! device". The pointer must stay valid for the life of the process. `files_dir` is the Activity's files directory and `build`
-//! the app's version code, for a library that keeps state across starts.
+//! device". The pointer must stay valid for the life of the process. `files_dir` is the Activity's
+//! files directory and `build` the app's version code, for a library that keeps state across starts.
 //!
-//! PerryActivity asks once, after `libperry_app` is loaded and before `nativeInit`. With an answer,
-//! it shows a screen with the text and does not run the app. Without the symbol, nothing changes.
+//! Each PerryActivity asks once, after `libperry_app` is loaded and before `nativeInit`. With an
+//! answer, it shows a screen with the text and does not run the app. Without the symbol, the app
+//! starts. `perry compile` keeps the symbol in the link and exports it (`ANDROID_DEVICE_CHECK_HOOK`).
 //! The symbol is looked up in this library's own image (`dladdr`, then `dlopen` with
 //! `RTLD_NOLOAD`), not in the global scope, because `System.loadLibrary` loads it local.
 
@@ -78,7 +79,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeDeviceUnsupportedReason<'
 
 #[cfg(test)]
 mod tests {
-    /// No library in a test binary exports the hook: the app starts as before.
+    /// No library in a test binary exports the hook: the app starts.
     #[test]
     fn without_a_hook_the_app_starts() {
         assert_eq!(super::unsupported_reason("/data/x", "1"), None);
