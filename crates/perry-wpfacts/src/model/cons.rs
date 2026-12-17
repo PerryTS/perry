@@ -162,6 +162,9 @@ pub enum Cons {
     /// holds only the Booleans the values give, so an arm the compare
     /// guards opens when a value that may equal `lit` arrives, not before.
     PrimEqual { lit: u32, ne: bool, dst: NodeId },
+    /// Rule R-TYPEOF-STR: `typeof x` (ECMA-262 13.5.3) is the String set of
+    /// the type names of `x`'s values, not any String.
+    TypeofValue { dst: NodeId },
     /// Relational result; operand coercions are installed separately.
     GreaterThan {
         left: NodeId,
@@ -1521,6 +1524,7 @@ impl Cons {
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
         )
     }
@@ -1549,6 +1553,7 @@ impl Cons {
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
                 | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
@@ -1628,6 +1633,7 @@ impl Cons {
             Cons::SameObject { .. } => "sameobject",
             Cons::IntegerEqual { .. } => "integerequal",
             Cons::PrimEqual { .. } => "primequal",
+            Cons::TypeofValue { .. } => "typeofvalue",
             Cons::GreaterThan { .. } => "greaterthan",
             Cons::ProxyArmTarget { .. } => "proxyarmtarget",
             Cons::DeclaredArm { .. } => "declaredarm",
@@ -1783,6 +1789,7 @@ impl Cons {
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
             | Cons::PrimEqual { .. }
+            | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }

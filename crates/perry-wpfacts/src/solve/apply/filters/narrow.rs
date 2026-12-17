@@ -113,6 +113,7 @@ impl Model {
             Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
         ) {
             for &t in toks.iter().filter(|t| self.beside_markers.contains(t)) {
@@ -191,6 +192,7 @@ impl Model {
                 }
             }
             Cons::PrimEqual { lit, ne, dst } => self.prim_equal(n, lit, ne, dst, toks, prim),
+            Cons::TypeofValue { dst } => self.typeof_value(dst, toks, prim),
             Cons::IntegerEqual { value, dst } => {
                 let mut out = 0;
                 for &t in toks {
@@ -827,5 +829,84 @@ impl Model {
             return lit.contains(c);
         }
         true
+    }
+
+    /// Rule R-TYPEOF-STR: `typeof x` (ECMA-262 13.5.3, its table) is one
+    /// String per value of `x`: "undefined", "object" for `null` and an
+    /// object without [[Call]], "function" for one with it, "boolean",
+    /// "number", "string", "symbol", "bigint". A Proxy (its [[Call]] is
+    /// found during the solve) and an object of unsure callability give
+    /// both "object" and "function", the same split as `guard::TYPEOF_OBJ`
+    /// / `TYPEOF_FN`; the runtime has no [[IsHTMLDDA]] object. ⊤ and a
+    /// marker alone give every name; a marker beside values waits for them.
+    pub(in crate::solve::apply) fn typeof_value(
+        &mut self,
+        dst: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
+        const ALL: [&str; 8] = [
+            "undefined",
+            "object",
+            "boolean",
+            "number",
+            "string",
+            "symbol",
+            "function",
+            "bigint",
+        ];
+        let mut names: Vec<&'static str> = Vec::new();
+        let mut push = |s: &'static str| {
+            if !names.contains(&s) {
+                names.push(s);
+            }
+        };
+        for (b, s) in [
+            (prim::UNDEF, "undefined"),
+            (prim::NULL, "object"),
+            (prim::BOOL, "boolean"),
+            (prim::NUM, "number"),
+            (prim::STR, "string"),
+            (prim::SYMBOL, "symbol"),
+            (prim::BIGINT, "bigint"),
+        ] {
+            if prim & b != 0 {
+                push(s);
+            }
+        }
+        // The decline sentinel of a settled resume is no language value.
+        if prim & prim::DECLINED != 0 {
+            ALL.into_iter().for_each(&mut push);
+        }
+        for &t in toks {
+            if t == TOP || (self.is_marker(t) && !self.beside_values(t)) {
+                ALL.into_iter().for_each(&mut push);
+            } else if self.is_marker(t) {
+                continue;
+            } else if matches!(self.toks[t as usize], TokKind::Proxy(_)) {
+                push("object");
+                push("function");
+            } else if self.typeof_function_tok(t) {
+                push("function");
+            } else if crate::builtins::never_callable(self, t) {
+                push("object");
+            } else {
+                push("object");
+                push("function");
+            }
+        }
+        // Negative control (`PERRY_FACTS_SABOTAGE=typeofstr`): never
+        // "function", a wrong claim the dead-site trap must stop on.
+        if self.typeof_str_sabotage {
+            names.retain(|&s| s != "function");
+        }
+        if names.is_empty() {
+            return;
+        }
+        let mut atoms: Vec<crate::model::Atom> = names.iter().map(|s| self.atom(s)).collect();
+        atoms.sort_unstable();
+        atoms.dedup();
+        let set = self.str_set(&atoms);
+        self.add_s(dst, &[], prim::STR, set);
     }
 }

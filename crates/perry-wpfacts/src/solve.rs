@@ -1595,6 +1595,7 @@ impl Model {
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::ProxyArmTarget { .. }
                 | Cons::Load { .. }
                 | Cons::ExportsLoad { .. }

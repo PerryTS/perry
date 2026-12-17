@@ -2147,6 +2147,7 @@ mod top_arm;
 mod topc;
 mod typeof_call;
 mod typeof_object;
+mod typeof_str;
 mod unres_import;
 mod native_export;
 mod url_setter_decls;
