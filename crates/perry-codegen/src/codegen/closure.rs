@@ -1211,6 +1211,63 @@ pub(super) fn compile_closure(
         HashMap::new()
     };
 
+    // R-SCOPE-BASE-ROOT: each captured scope group's base comes from a frame
+    // root loaded once at entry (as the defining frame reads its own root),
+    // not from the capture slot at every access. The capture slot is written
+    // once at the closure's birth and rewritten only by the collector, so the
+    // root holds the same word; a cell store goes through the object and
+    // cannot change it, so LLVM keeps the base, and the cells it reads, across
+    // the stores of a body. The gate and the "repays its root" admission are
+    // the entry-cell cache's above; a group admits writes, because its cells
+    // are loaded and stored per use through the base. A group that cache
+    // already roots reuses that root.
+    let scope_capture_bases = if !trusted_box_captures
+        && crate::expr::box_capture_entry_cells_enabled()
+        && !is_async
+        && !cross_module.local_generator_funcs.contains(&func_id)
+        && !cross_module.async_step_closures.contains(&func_id)
+    {
+        let scoped: Vec<(u32, u32)> = closure_captures
+            .iter()
+            .filter(|(id, _)| {
+                !module_globals.contains_key(id) && cross_module.scope_map.slot(**id).is_some()
+            })
+            .map(|(id, index)| (*id, *index))
+            .collect();
+        let mut bases: HashMap<u32, String> = HashMap::new();
+        let mut uses_by_index: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
+        if !scoped.is_empty() {
+            let uses =
+                super::closure_collect::collect_capture_use(body, scoped.iter().map(|(id, _)| *id));
+            for (id, index) in &scoped {
+                // Reuse only a rooted base: an unrooted one serves reads
+                // today, and writes would go through it here.
+                if let Some(cached) = trusted_box_capture_ptrs.get(id).filter(|c| c.rooted) {
+                    bases.insert(*index, cached.bits.clone());
+                }
+                let u = uses.get(id).copied().unwrap_or_default();
+                let e = uses_by_index.entry(*index).or_default();
+                e.0 += u.reads + u.writes;
+                e.1 += u.loop_reads;
+            }
+        }
+        let groups: Vec<u32> = uses_by_index
+            .iter()
+            .filter(|(index, (accesses, loop_reads))| {
+                !bases.contains_key(index) && (*accesses >= 2 || *loop_reads >= 1)
+            })
+            .map(|(index, _)| *index)
+            .collect();
+        bases.extend(super::closure_capture_cells::cache_scope_bases(
+            lf,
+            &groups,
+            &cross_module.target_triple,
+        ));
+        bases
+    } else {
+        HashMap::new()
+    };
+
     let entry_param_cells = super::arguments::box_rooted_parameter_slots(
         lf,
         params,
@@ -1417,6 +1474,7 @@ pub(super) fn compile_closure(
         resume_locals: None,
         versioned_loop_deopt_context,
         trusted_box_capture_ptrs,
+        scope_capture_bases,
         ready_cell_roots: crate::stmt::binding_cell::ReadyCellRoots::with_entry_cells(
             entry_param_cells,
         ),

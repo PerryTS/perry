@@ -835,6 +835,7 @@ pub(super) fn compile_method(
         resume_locals: None,
         versioned_loop_deopt_context: None,
         trusted_box_capture_ptrs: HashMap::new(),
+        scope_capture_bases: HashMap::new(),
         ready_cell_roots: crate::stmt::binding_cell::ReadyCellRoots::with_entry_cells(
             entry_param_cells,
         ),
