@@ -1640,6 +1640,10 @@ impl Model {
                     {
                         *self.adds_keys.entry(tm).or_default() += 1;
                         *self.adds_named.entry((tm, a)).or_default() += 1;
+                        *self.adds_by_key.entry(tm).or_default() += 1;
+                    }
+                    if !matches!(self.toks[t as usize], TokKind::ClassObj(_)) {
+                        self.recheck_map_store(tm, Some(a));
                     }
                 }
             }
@@ -1672,7 +1676,10 @@ impl Model {
                     // Rule NUMAPP: this application names a non-numeric key
                     // only if its key is not a number-only key.
                     let bit = if num_only { bit } else { bit | 8 };
-                    *self.any_writer_objs.entry((tm, site)).or_default() |= bit;
+                    let flags = self.any_writer_objs.entry((tm, site)).or_default();
+                    let refuses = (*flags & 8 == 0 && !num_only)
+                        || (*flags == 0 && self.mapkeys_sabotage);
+                    *flags |= bit;
                     let birth = self.stores[site as usize].birth;
                     let w = self.any_writers.entry(tm).or_default();
                     if birth {
@@ -1690,7 +1697,13 @@ impl Model {
                         let class_obj = bit & 2 != 0 && !self.escaped.contains_key(&t);
                         if !effect && !class_obj {
                             *self.adds_keys.entry(tm).or_default() += 1;
+                            if num_only {
+                                *self.adds_by_key.entry(tm).or_default() += 1;
+                            }
                         }
+                    }
+                    if refuses {
+                        self.recheck_map_store(tm, None);
                     }
                 }
             }

@@ -440,7 +440,7 @@ pub(in crate::derive) fn judge(
                                             && !m
                                                 .accessor_keys
                                                 .get(&h)
-                                                .is_some_and(|ks| ks.contains(&s.key)))
+                                                .is_some_and(|ks| m.accessor_key_in(ks, s.key)))
                                     }
                                     _ => false,
                                 })

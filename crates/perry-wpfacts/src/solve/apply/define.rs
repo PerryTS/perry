@@ -74,6 +74,39 @@ impl Model {
                     }
                 }
             }
+            // Rule R-MAP-KEYS: a definition under the numeric class
+            // (`NUM_KEY`: a numeric name of unknown value) on a program
+            // object or prototype (`num_class_holder`) defines numeric names
+            // only: a prototype gains them as accessor keys (as a named
+            // key, under the class), an ordinary object is E5 HARD without
+            // the unknown write of every field (rules D1 / D3). On any other
+            // holder it is a definition under a computed key (E5), as
+            // before the rule.
+            Cons::DefineKey { key, reason, .. } if self.atoms[key as usize] == NUM_KEY => {
+                for &t in toks {
+                    if !self.num_class_holder(t) {
+                        let hard = Cons::Hard {
+                            kind: Hard::E5DefineProperty,
+                            reason,
+                        };
+                        self.apply_define(n, &hard, Tokens::Slice(&[t]), prim);
+                        continue;
+                    }
+                    self.mark_hole(t);
+                    self.len_event_through(t, u32::MAX, false, NO_NODE);
+                    self.arr_len_top(t);
+                    match self.toks[t as usize] {
+                        TokKind::Proto(_) => {
+                            self.virt_revoke(t, None);
+                            let ks = self.accessor_keys.entry(t).or_default();
+                            if !ks.contains(&key) {
+                                ks.push(key);
+                            }
+                        }
+                        _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
+                    }
+                }
+            }
             Cons::DefineKey { key, data, reason } => {
                 for &t in toks {
                     // Defining an index or `length` may leave a hole (`hole`).

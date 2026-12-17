@@ -216,7 +216,7 @@ pub(super) fn window_own(m: &Model, w: &SettledWin) -> bool {
                     && !m
                         .accessor_keys
                         .get(&p)
-                        .is_some_and(|ks| w.keys.iter().any(|k| ks.contains(k)))
+                        .is_some_and(|ks| w.keys.iter().any(|&k| m.accessor_key_in(ks, k)))
             })
         })
         && (w.keys.is_empty()

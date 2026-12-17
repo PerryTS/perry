@@ -135,7 +135,7 @@ fn tok_unwritten(m: &Model, h: Tok, a: Atom) -> bool {
     holds_nothing(m.fields.get(&(h, a)))
         && holds_nothing(m.field_any.get(&h))
         && !m.super_relink.contains(&h)
-        && m.accessor_keys.get(&h).is_none_or(|k| !k.contains(&a))
+        && m.accessor_keys.get(&h).is_none_or(|k| !m.accessor_key_in(k, a))
 }
 
 /// RAYBOX15 (`FieldFacts::absent`): every token of a class template lacks

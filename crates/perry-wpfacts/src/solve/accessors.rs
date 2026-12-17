@@ -6,7 +6,56 @@ use crate::model::*;
 
 impl Model {
     fn numeric_accessor_key(&self, a: Atom) -> bool {
-        self.atoms[a as usize] == crate::STAR_KEY || self.atoms[a as usize].parse::<f64>().is_ok()
+        let s = &self.atoms[a as usize];
+        s == crate::STAR_KEY || s == NUM_KEY || s.parse::<f64>().is_ok()
+    }
+
+    /// Rule R-MAP-KEYS: a holder whose accessors and definitions under the
+    /// numeric class (`NUM_KEY`) stay that class: a program prototype, or
+    /// an ordinary program object (a literal, a class instance) that is no
+    /// other unit's value. On any other holder (⊤, a marker, a realm or
+    /// shared object, an Array, an arguments object, a typed array) the
+    /// class is a computed key, as before the rule.
+    pub(crate) fn num_class_holder(&self, t: Tok) -> bool {
+        if t == TOP || self.is_marker(t) || self.shared_of(t).is_some() {
+            return false;
+        }
+        match self.toks[t as usize] {
+            TokKind::Proto(_) => builtins::realm_proto_of(self, t).is_none(),
+            TokKind::Obj(tm, _) => matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Lit { .. } | TmplKind::Class { .. } | TmplKind::ObjCreate { .. }
+            ),
+            _ => false,
+        }
+    }
+
+    /// `a` is among accessor keys `keys`: listed, or a numeric name while
+    /// the numeric class (`NUM_KEY`, rule R-MAP-KEYS) is listed.
+    pub(crate) fn accessor_key_in(&self, keys: &[Atom], a: Atom) -> bool {
+        keys.contains(&a)
+            || self
+                .atom_index
+                .get(NUM_KEY)
+                .is_some_and(|n| keys.contains(n))
+                && crate::solve::numeric_key(&self.atoms[a as usize])
+    }
+
+    /// Accessor key `a` may answer a lookup under `key`: the key may name
+    /// it, or `a` is the numeric class (`NUM_KEY`, rule R-MAP-KEYS) and the
+    /// key may be a canonical numeric name (`numeric_key`: every ToString
+    /// of a Number is one, ECMA-262 6.1.6.1.20).
+    pub(crate) fn acc_key_admits(&self, key: Key, a: Atom) -> bool {
+        if self.key_may_name(key, a) {
+            return true;
+        }
+        if self.atoms[a as usize] != NUM_KEY {
+            return false;
+        }
+        match key {
+            Key::Named(b) => crate::solve::numeric_key(&self.atoms[b as usize]),
+            Key::Any(s) => self.key_shapes[s as usize].may_be_numeric(),
+        }
     }
 
     /// A key becomes an accessor key: generation names an accessor under it,
@@ -24,10 +73,15 @@ impl Model {
         // Rule I: a class whose construction read `a` (or any key: STAR)
         // through the chain no longer knows its inert keys present.
         let star = self.atoms[a as usize] == crate::STAR_KEY;
+        // R-MAP-KEYS: the numeric class answers every numeric name.
+        let num = self.atoms[a as usize] == NUM_KEY;
         let hit: Vec<TmplId> = (0..self.tmpls.len() as TmplId)
             .filter(|&tm| {
                 let r = &self.tmpls[tm as usize].inert_reads;
-                !r.is_empty() && (star || r.contains(&a))
+                !r.is_empty()
+                    && (star
+                        || r.contains(&a)
+                        || num && r.iter().any(|&k| crate::solve::numeric_key(&self.atoms[k as usize])))
             })
             .collect();
         for &tm in &hit {
@@ -137,7 +191,7 @@ impl Model {
             let star = self.atom(crate::STAR_KEY);
             let names = self.accessor_keys.get(&holder).cloned().unwrap_or_default();
             for a in names {
-                if (a == star || self.key_may_name(key, a))
+                if (a == star || self.acc_key_admits(key, a))
                     && self.accessors.contains_key(&(holder, a))
                 {
                     let k = Key::Named(a);
@@ -155,6 +209,17 @@ impl Model {
                 let wildcard = Key::Named(star);
                 self.acc_group(holder, wildcard);
                 self.group_hit(origin, holder, wildcard, act);
+            }
+            // R-MAP-KEYS: a numeric name meets the numeric class's
+            // accessors (`NUM_KEY`), a non-numeric one never does.
+            let num = self.atom(NUM_KEY);
+            if a != num
+                && self.accessors.contains_key(&(holder, num))
+                && crate::solve::numeric_key(&self.atoms[a as usize])
+            {
+                let class = Key::Named(num);
+                self.acc_group(holder, class);
+                self.group_hit(origin, holder, class, act);
             }
         }
         let has = match key {
@@ -649,13 +714,19 @@ impl Model {
     fn visits_of_key(&self, holder: Tok, key: Atom) -> Vec<(Tok, Key, ChainAct)> {
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
+        // R-MAP-KEYS: the numeric class's walks are those under a numeric
+        // name.
+        let class = self.atoms[key as usize] == NUM_KEY;
         self.visits
             .get(&holder)
             .map(|v| {
                 v.iter()
                     .copied()
                     .filter(|&(_, kk, _)| {
-                        wildcard || kk == k || (kk.is_any() && self.shape_admits(holder, kk, key))
+                        wildcard
+                            || kk == k
+                            || (class && !kk.is_any() && self.acc_key_admits(kk, key))
+                            || (kk.is_any() && self.shape_admits(holder, kk, key))
                     })
                     .collect()
             })
@@ -676,7 +747,7 @@ impl Model {
                 setter: wanted,
             } = act
             {
-                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
+                if wanted == setter && (wildcard || self.acc_key_admits(query, key)) {
                     self.add_tok(dst, f);
                 }
             }
@@ -736,7 +807,7 @@ impl Model {
                 .unwrap_or_default();
             for (origin, wk, act) in walks {
                 if self.shape_splits(holder, wk).is_some() {
-                    if wildcard || self.key_may_name(wk, key) {
+                    if wildcard || self.acc_key_admits(wk, key) {
                         self.acc_group(holder, k);
                         self.group_hit(origin, holder, k, act);
                     }
@@ -751,7 +822,7 @@ impl Model {
     /// A computed-key lookup `kk` that reached `holder` may name accessor
     /// key `a`: always, unless its shape splits the holder and excludes `a`.
     fn shape_admits(&self, holder: Tok, kk: Key, a: Atom) -> bool {
-        self.shape_splits(holder, kk).is_none() || self.key_may_name(kk, a)
+        self.shape_splits(holder, kk).is_none() || self.acc_key_admits(kk, a)
     }
 
     /// Reuse recorded visits and leave nodes to start the walks that were
@@ -792,6 +863,15 @@ impl Model {
             {
                 if let Some(v) = self.visits_named.get(&a) {
                     take(a, v);
+                }
+            }
+            // R-MAP-KEYS: the numeric class answers the walks under every
+            // numeric name (each under its own name).
+            if key == num {
+                for (&a, v) in &self.visits_named {
+                    if a != num && crate::solve::numeric_key(&self.atoms[a as usize]) {
+                        take(a, v);
+                    }
                 }
             }
         }
