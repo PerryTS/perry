@@ -608,6 +608,9 @@ STEM_EMITTER_ARG_INDEX = {
     # value is a heap pointer); the class-field store calls it directly, with
     # the stem at the same index. The plain emitter forwards its stem to it.
     "emit_jsvalue_slot_store_pointer_tested_known": 7,
+    # The body both forward to since the SATB split (#8185 census): the
+    # class-field and private-field stores call it with their stem at index 7.
+    "emit_jsvalue_slot_store_value_tested": 7,
     "emit_guarded_inbounds_array_store": 4,
     "emit_guarded_inbounds_array_store_keyed": 4,
     # The static-key store IC (`expr/put_value_store_ic.rs`): its bookkeeping
@@ -620,6 +623,7 @@ STEM_EMITTER_ARG_INDEX = {
 # (which the census scans through the same table above).
 STEM_FORWARDERS = {
     "emit_jsvalue_slot_store_pointer_tested",
+    "emit_jsvalue_slot_store_pointer_tested_known",
     "emit_guarded_inbounds_array_store",
     "emit_guarded_inbounds_array_store_keyed",
 }
@@ -649,7 +653,15 @@ CODEGEN_BARRIERED_BINDINGS = {
     # caller (`lower_index_set_fast`) that is `idxset.inbounds`, a stem already
     # registered in `VERIFIED_BARRIER_STEMS` with a live IR witness, so the new
     # claim brings no new obligation of its own.
-    "crates/perry-codegen/src/expr/write_barrier.rs": ("*", 3),
+    # Four since the SATB split: `emit_jsvalue_slot_store_value_tested`'s
+    # non-pointer arm stores after `emit_satb_numeric_overwrite_barrier`, the
+    # numeric arm every value-tested census stem's witness walks.
+    "crates/perry-codegen/src/expr/write_barrier.rs": ("*", 4),
+    # `store_captured_cell` (the `capture_set` stem) and the generator slot's
+    # pointer-free store, which takes the SATB-only arm
+    # (`emit_satb_numeric_overwrite_barrier`): the numeric arm the
+    # `capture_set` witness walks (`verify_numeric_arms`).
+    "crates/perry-codegen/src/expr/literals_vars.rs": ("capture_set", 2),
     # Two markers: the original generation-tested push store and, since #8872,
     # the unconditional element store inside `emit_dynamic_pointer_push_store`,
     # which the same `apush`-stem caller barriers after its layout bookkeeping.
@@ -1631,13 +1643,21 @@ def run_self_tests() -> int:
         )
         return {
             "crates/perry-codegen/src/expr/write_barrier.rs": (
-                # Three, matching CODEGEN_BARRIERED_BINDINGS since #9246 added
-                # `emit_scalar_aware_store_gated_on_pointerness`. The baseline has
-                # to track the binding or V-P1 goes red and V-P9 stops firing.
+                # Four, matching CODEGEN_BARRIERED_BINDINGS (the SATB split's
+                # non-pointer arm). The baseline has to track the binding or
+                # V-P1 goes red and V-P9 stops firing.
                 "fn a() {\n"
                 "    // GC_STORE_AUDIT(BARRIERED): planted one\n"
                 "    // GC_STORE_AUDIT(BARRIERED): planted two\n"
                 "    // GC_STORE_AUDIT(BARRIERED): planted three\n"
+                "    // GC_STORE_AUDIT(BARRIERED): planted four\n"
+                "}\n"
+            ),
+            "crates/perry-codegen/src/expr/literals_vars.rs": (
+                "// GC_STORE_AUDIT(BARRIERED): planted capture store\n"
+                "// GC_STORE_AUDIT(BARRIERED): planted generator slot\n"
+                "fn lower_capture(ctx: &mut FnCtx) {\n"
+                "    emit_write_barrier_slot_value_and_generation_tested(ctx, a, b, c, d, \"capture_set\");\n"
                 "}\n"
             ),
             "crates/perry-codegen/src/expr/array_push.rs": (
@@ -1676,6 +1696,7 @@ def run_self_tests() -> int:
                 "pub(super) const VERIFIED_BARRIER_STEMS: &[(&str, StemKind)] = &[\n"
                 + registry
                 + "    (\"frame_slot\", StemKind::ValueAndGenerationTested),\n"
+                + "    (\"capture_set\", StemKind::ValueAndGenerationTested),\n"
                 + "    (\"put.pic\", StemKind::PointerTestedStore),\n"
                 + "    (\"append\", StemKind::ValueAndGenerationTested),\n"
                 + "    (\"l2s\", StemKind::PointerTestedStore),\n"
@@ -1840,6 +1861,7 @@ def run_self_tests() -> int:
     # Remove the extra private-frame witness too, keeping this fixture below
     # the existing floor rather than weakening scanner-rot detection.
     del t["crates/perry-codegen/src/expr/private_resume_frame.rs"]
+    del t["crates/perry-codegen/src/expr/literals_vars.rs"]
     expect_verify("V-P13 census below floor", t, None, "scanner rot")
 
     t = dict(base)

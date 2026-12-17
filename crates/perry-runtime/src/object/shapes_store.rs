@@ -2216,6 +2216,8 @@ impl IdList {
                 .cast::<u8>()
                 .add(8)
                 .cast::<*mut SpillList>()
+                // GC_STORE_AUDIT(POINTER_FREE): the spill is a Rust `Box`, and
+                // an `IdList` lives in Rust or band memory: no GC heap edge.
                 .write(p)
         }
     }
