@@ -726,7 +726,7 @@ fn compile_target(
     let program_layouts::Layouts {
         constructor_contracts,
         program_layouts,
-    } = program_layouts::compute(&args, &ctx, &prepare_module)?;
+    } = program_layouts::compute(&args, &ctx, &prepare_module, program_facts.as_deref())?;
     // Design step 4 (DESIGN 7.2): link-time ShapeIds. Collect the content of
     // every class birth each module's string pool will mint — from codegen's
     // own derivation, run on the options the module's codegen gets — and

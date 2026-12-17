@@ -44,6 +44,7 @@ use perry_hir::{Class, ClassFieldOrigin, Expr, Module as HirModule, Stmt};
 
 #[path = "layout_families/literal.rs"]
 mod literal;
+pub use literal::FactsLate;
 
 /// One key of a family layout. Only a [`FamilyKey::Name`] is a property: it
 /// alone compares equal to a property name (`== "x"`), so no consumer that
@@ -2216,6 +2217,20 @@ pub fn compute_image<'a>(
     colour: bool,
     reexports: &BTreeMap<(String, String), String>,
 ) -> ProgramLayouts {
+    compute_image_with_facts(modules, families, colour, reexports, &BTreeMap::new())
+}
+
+/// [`compute_image`] where the whole-program facts name literal classes'
+/// late keys (R-LATE-SLOTS, LAYOUT2's one layout authority): such a literal
+/// family's late keys are the facts' list, in its order
+/// ([`FactsLate`]).
+pub fn compute_image_with_facts<'a>(
+    modules: impl IntoIterator<Item = (&'a str, &'a HirModule)>,
+    families: bool,
+    colour: bool,
+    reexports: &BTreeMap<(String, String), String>,
+    facts_late: &BTreeMap<u32, literal::FactsLate>,
+) -> ProgramLayouts {
     let program: Vec<(&str, &HirModule)> = modules.into_iter().collect();
     let modules: Vec<&HirModule> = program.iter().map(|(_, m)| *m).collect();
     let literal_keys: BTreeMap<u32, Vec<String>> = modules
@@ -2260,6 +2275,7 @@ pub fn compute_image<'a>(
             .cloned()
             .collect();
         add_late_keys(literals, &creations);
+        literal::facts_late(literals, &owns[nominal_count..], facts_late);
         fams.iter().map(|f| f.keys.len()).sum::<usize>() - before
     };
     // A family that neither stores nor receives a key has the empty layout:
