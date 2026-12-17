@@ -148,6 +148,14 @@ pub mod alloc_census;
     not(feature = "alloc-census")
 ))]
 mod alloc_tls_tests;
+#[cfg(all(
+    test,
+    target_pointer_width = "64",
+    feature = "alloc-mimalloc",
+    not(feature = "alloc-census"),
+    not(sanitize = "address")
+))]
+mod alloc_arena_tests;
 /// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
 /// under an external GC host, Perry's own GC census (which dumps it) never runs.
 /// Returns 1 when the census is compiled in (it then appends one document if
