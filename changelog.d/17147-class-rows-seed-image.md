@@ -1,0 +1,1 @@
+- Startup is faster (Freehand --version: 7.4% fewer instructions): class shape records are seed image rows instead of being published at module init (#17147).
