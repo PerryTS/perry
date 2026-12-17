@@ -461,7 +461,9 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
             unsafe extern "C" {
                 fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
             }
-            let path_str_for_log = decode_path_value(path_value).unwrap_or_default();
+            let path_str_for_log = decode_path_value(path_value)
+                .map(FsPath::into_text)
+                .unwrap_or_default();
             let c_path = std::ffi::CString::new(path_str_for_log).unwrap_or_default();
             __android_log_print(
                 3,
@@ -939,7 +941,6 @@ fn mkdirp_first_created(path: &std::path::Path) -> Option<String> {
     let is_sep = |c: &u8| *c == b'/' || *c == b'\\';
     #[cfg(not(windows))]
     let is_sep = |c: &u8| *c == b'/';
-    // Bytes, not text: a Buffer path need not be UTF-8 (#16806).
     // SAFETY: every slice is the whole path or the path cut just before an
     // ASCII separator, which `from_encoded_bytes_unchecked` allows.
     fn at(b: &[u8]) -> &std::path::Path {
@@ -1418,9 +1419,7 @@ pub(crate) unsafe fn js_fs_chown_result(
 
 /// Helper: decode a NaN-boxed PathLike (string / Buffer / file: URL) into an
 /// owned [`FsPath`]. Returns `None` if the value is not a recognized path form
-/// or a string's bytes are not valid UTF-8. A Buffer's bytes are kept as they
-/// are (#16806): Node hands them to the syscall unchanged, so a name that is
-/// not UTF-8 still names its file.
+/// or a string's bytes are not valid UTF-8. A Buffer's bytes are kept as they are.
 ///
 /// Always owns — previous revisions returned `&str` and used `Box::leak` for
 /// the Buffer/URL paths, which leaked memory on every fs call with those
@@ -1739,18 +1738,19 @@ fn fs_encoding_option(options_value: f64) -> Option<String> {
 }
 
 fn encoded_string_ptr(bytes: &[u8], encoding: &str) -> *mut StringHeader {
-    match encoding {
-        "hex" => crate::buffer::hex_encode_into_string(bytes),
-        "base64" => crate::buffer::base64_encode_into_string(bytes),
-        "base64url" => crate::buffer::base64url_encode_into_string(bytes),
-        // A non-UTF-8 OS name (a readlink target) reads as Node's lossy text.
-        "utf8" | "utf-8" => {
-            let text = String::from_utf8_lossy(bytes);
-            js_string_from_bytes(text.as_ptr(), text.len() as u32)
-        }
-        "ascii" | "latin1" | "binary" => js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32),
-        _ => js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32),
-    }
+    // An OS name need not be UTF-8, so every encoding goes through the Buffer
+    // decoder: a string built from the raw bytes would be malformed.
+    let tag = match encoding {
+        "hex" => 1,
+        "base64" => 2,
+        "base64url" => 3,
+        "latin1" | "binary" => 4,
+        "ascii" => 5,
+        "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => 6,
+        _ => 0,
+    };
+    crate::buffer::decode_bytes_to_string(bytes, tag)
+        .unwrap_or_else(|crate::buffer::StringTooLong| crate::string::throw_string_too_long())
 }
 
 fn realpath_bytes_result(
@@ -1763,9 +1763,11 @@ fn realpath_bytes_result(
             None => validate::throw_invalid_path_arg("path", path_value),
         };
         match fs::canonicalize(&path_str) {
+            #[cfg(not(windows))]
+            Ok(p) => Ok(p.into_os_string().into_encoded_bytes()),
+            #[cfg(windows)]
             Ok(p) => {
                 let path = p.to_string_lossy();
-                #[cfg(windows)]
                 let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
                     format!(r"\\{}", unc)
                 } else {
@@ -1867,10 +1869,11 @@ pub(crate) fn mkdtemp_bytes_result(prefix_value: f64) -> Result<Vec<u8>, crate::
         // Six characters, as mkdtemp(3) appends: a longer suffix takes a Unix
         // socket path under the directory past `sun_path` (104 bytes on macOS).
         let suffix = Alphanumeric.sample_string(&mut rand::rng(), 6);
-        let candidate = format!("{prefix}{suffix}");
+        let mut candidate = prefix.as_path().as_os_str().to_owned();
+        candidate.push(suffix);
         attempts += 1;
-        match builder.create(crate::agent_state::os_path_str(&candidate)) {
-            Ok(()) => return Ok(candidate.into_bytes()),
+        match builder.create(crate::agent_state::os_path(candidate.as_ref())) {
+            Ok(()) => return Ok(candidate.into_encoded_bytes()),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempts < 64 => {}
             // Node's error names the template, not the candidate.
             Err(err) => {

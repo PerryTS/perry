@@ -1,8 +1,7 @@
 // A Buffer path that is not valid UTF-8 reaches the syscall with its exact
-// bytes, as in Node (#16806). It used to decode to nothing, and most path ops
-// then reported success without touching the file system. Linux file systems
-// take such names; APFS refuses them with EILSEQ. Either way every op below
-// must give Node's answer, so each line prints the result or the error.
+// bytes, as in Node (#16806). Linux file systems take such names; APFS refuses
+// them with EILSEQ. Either way every op below must give Node's answer, so each
+// line prints the result or the error.
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -58,14 +57,48 @@ run("copyFileSync", () => fs.copyFileSync(file, copy));
 run("renameSync", () => fs.renameSync(file, moved));
 run("symlinkSync", () => fs.symlinkSync(moved, link));
 run("readlinkSync", () => (fs.readlinkSync(link, { encoding: "buffer" }) as Buffer).equals(moved));
+run("readlinkSync latin1", () =>
+  path.basename(fs.readlinkSync(link, { encoding: "latin1" }) as string));
+run("realpathSync", () =>
+  (fs.realpathSync(link, { encoding: "buffer" }) as Buffer).subarray(-2).toString("hex"));
+run("mkdtempSync", () => {
+  const made = fs.mkdtempSync(dir, { encoding: "buffer" }) as Buffer;
+  const exact = made.subarray(0, dir.length).equals(dir) && fs.existsSync(made);
+  fs.rmdirSync(made);
+  return exact;
+});
 run("linkSync", () => fs.linkSync(moved, hard));
 run("mkdirSync", () => fs.mkdirSync(dir));
 run("write inner", () => fs.writeFileSync(inner, "in"));
+run("readdirSync recursive", () =>
+  (fs.readdirSync(root, { encoding: "buffer", recursive: true }) as Buffer[])
+    .map((b) => b.toString("hex")).sort().join(","));
+run("readdirSync text", () => JSON.stringify(fs.readdirSync(root).sort()));
+run("readdirSync dirents", () =>
+  JSON.stringify(fs.readdirSync(root, { withFileTypes: true }).map((d) => d.name).sort()));
+run("readdirSync recursive dirents", () =>
+  JSON.stringify(
+    fs.readdirSync(root, { withFileTypes: true, recursive: true }).map((d) => d.name).sort()));
+run("opendirSync", () => {
+  const handle = fs.opendirSync(root);
+  const names: string[] = [];
+  for (let d = handle.readSync(); d; d = handle.readSync()) names.push(d.name);
+  handle.closeSync();
+  return JSON.stringify(names.sort());
+});
 run("rmdirSync non-empty", () => fs.rmdirSync(dir));
 console.log("listing", listing());
 run("rmSync dir", () => fs.rmSync(dir, { recursive: true }));
 for (const p of [moved, copy, link, hard]) run("unlinkSync", () => fs.unlinkSync(p));
 console.log("listing", listing());
+
+// A returned name is decoded from its bytes in the requested encoding. APFS
+// takes these names too, so this part checks a success on every platform.
+const accented = path.join(root, "accented");
+fs.symlinkSync("\u00e9-t", accented);
+for (const encoding of ["utf8", "latin1", "ascii", "utf16le", "hex"] as const)
+  run(`readlinkSync ${encoding}`, () => JSON.stringify(fs.readlinkSync(accented, { encoding })));
+fs.unlinkSync(accented);
 
 // A missing non-UTF-8 path fails like Node, with the lossy text in the error.
 run("stat missing", () => fs.statSync(missing));

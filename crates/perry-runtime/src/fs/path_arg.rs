@@ -1,17 +1,14 @@
-//! The decoded form of a Node `PathLike` (#16806).
+//! The decoded form of a Node `PathLike`.
 //!
 //! Node hands a `Buffer` path's bytes to the syscall unchanged, so a name that
-//! is not valid UTF-8 still names its file on Unix. A `String` cannot hold such
-//! a name, and the decoder used to answer `None` for it, which most fs ops read
-//! as "nothing to do" and reported success without a syscall. [`FsPath`] keeps
-//! both spellings: `os` is the exact bytes for the syscall, `text` is the lossy
-//! UTF-8 Node itself shows in error messages and `err.path`.
+//! is not valid UTF-8 still names its file on Unix. [`FsPath`] keeps both
+//! spellings: `os` is the exact path for the syscall, `text` is the lossy UTF-8
+//! Node shows in error messages and `err.path`.
 //!
-//! `Deref<Target = str>` gives the text, so error building and the embedded
-//! file table keep reading a `&str`; `AsRef<Path>` / `AsRef<OsStr>` give the
-//! exact bytes, so every generic `std::fs` / `agent_state::fs` call reaches the
-//! file Node would reach. A syscall that takes a `&str` must use
-//! [`FsPath::as_path`] instead of the text.
+//! `Deref<Target = str>` gives the text and `AsRef<Path>` / `AsRef<OsStr>` the
+//! exact path, so a generic `std::fs` / `agent_state::fs` call is right as it
+//! stands. Code that takes a `&str`, or formats the value into a new path, gets
+//! the lossy text and must use [`FsPath::as_path`] instead.
 use std::ffi::OsStr;
 use std::fmt;
 use std::ops::Deref;
@@ -66,6 +63,7 @@ impl FsPath {
 
     /// The exact path, resolved against the agent's directory, as a C string
     /// for a raw syscall; `None` when it holds a NUL byte.
+    #[cfg(unix)]
     pub(crate) fn os_c_string(&self) -> Option<std::ffi::CString> {
         let resolved = crate::agent_state::os_path(&self.os);
         std::ffi::CString::new(resolved.as_os_str().as_encoded_bytes()).ok()
