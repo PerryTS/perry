@@ -1418,6 +1418,10 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Only statically-known local closure calls may select these clones after
     /// closure identity/arity and numeric argument guards pass.
     pub typed_f64_closures: std::collections::HashSet<u32>,
+    /// R-CLOSURE-SIG: the closures compiled as a typed body `C$sig` behind a
+    /// boxed public entry (`signature_entry::select_closures`), with their
+    /// signature.
+    pub closure_signatures: std::collections::HashMap<u32, crate::codegen::FactsSignature>,
     /// Inline closure bodies that have a generated internal typed-i32 clone.
     /// Only statically-known local closure calls may select these clones after
     /// closure identity/arity and Int32 argument guards pass.

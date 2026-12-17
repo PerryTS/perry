@@ -133,6 +133,40 @@ fn emit_public_typed_closure_trampoline(
     Ok(())
 }
 
+/// R-CLOSURE-SIG: the second symbol of a typed closure. With `typed_body`
+/// the body is `C$sig` and this emits the public `C`, the boxed entry the
+/// dispatcher and every untyped call enter: it passes its parameters through
+/// and returns the result as a JS value. Otherwise the body kept the public
+/// name and this emits `C$sig` as a forwarder to it.
+fn emit_closure_sig_pair(
+    llmod: &mut LlModule,
+    public: &str,
+    sig: &super::FactsSignature,
+    params: &[(LlvmType, String)],
+    typed_body: bool,
+) {
+    let sig_name = super::signature_entry::closure_sig_name(public);
+    let ret_ty = super::signature_entry::sig_llvm_ty(sig.ret);
+    let (name, callee, ty, callee_ty) = if typed_body {
+        (public.to_string(), sig_name, DOUBLE, ret_ty)
+    } else {
+        (sig_name, public.to_string(), ret_ty, DOUBLE)
+    };
+    let wf = llmod.define_function(&name, ty, params.to_vec());
+    if !typed_body {
+        wf.linkage = "internal".to_string();
+    }
+    let blk = wf.create_block("entry");
+    let args: Vec<(LlvmType, &str)> = params.iter().map(|(t, v)| (*t, v.as_str())).collect();
+    let value = blk.call(callee_ty, &callee, &args);
+    let value = match (sig.ret == super::FactsRep::I32, typed_body) {
+        (true, true) => blk.sitofp(I32, &value, DOUBLE),
+        (true, false) => blk.fptosi(DOUBLE, &value, I32),
+        _ => value,
+    };
+    blk.ret(ty, &value);
+}
+
 /// Capture word `index` of the running closure (`%this_closure`), one inline
 /// load at entry. The body's own capture layout puts `index` in range: every
 /// closure that reaches this body was born for it with every slot filled
@@ -568,10 +602,30 @@ pub(super) fn compile_closure(
     } else {
         public_llvm_name.clone()
     };
+    // R-CLOSURE-SIG (`signature_entry::select_closures`): the ordinary body
+    // is `C$sig`, returning in its signature's representation, behind the
+    // boxed public entry emitted below. A body variant that cannot be typed
+    // (a resume frame, a continuation) keeps its body and gets a `C$sig`
+    // forwarder, so every typed call still links.
+    let closure_sig = cross_module
+        .closure_signatures
+        .get(&func_id)
+        .filter(|_| !trusted_box_captures && !versioned_loop_callback);
+    let sig_body = closure_sig.filter(|_| {
+        typed_public_trampoline.is_none()
+            && !private_resume_frame
+            && !private_async_resume_frame
+            && !continuation
+            && !counts_arguments
+            && !is_async
+            && !is_generator
+    });
     let llvm_name = if versioned_loop_callback {
         format!("{ordinary_body_name}$trusted_boxes$versioned_loop")
     } else if trusted_box_captures {
         format!("{ordinary_body_name}$trusted_boxes")
+    } else if sig_body.is_some() {
+        super::signature_entry::closure_sig_name(&public_llvm_name)
     } else {
         ordinary_body_name
     };
@@ -590,7 +644,15 @@ pub(super) fn compile_closure(
     let ic_base = llmod.ic_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     let closure_function_index = llmod.function_count();
-    let lf = llmod.define_function(&llvm_name, DOUBLE, llvm_params);
+    let entry_params = llvm_params.clone();
+    let lf = llmod.define_function(
+        &llvm_name,
+        super::signature_entry::sig_llvm_ty(sig_body.map_or(super::FactsRep::Boxed, |s| s.ret)),
+        llvm_params,
+    );
+    if sig_body.is_some() {
+        lf.linkage = "internal".to_string();
+    }
     lf.private_resume_entry = private_resume_frame || private_async_resume_frame;
     lf.continuation = continuation;
     // #7908: closures live outside `hir.functions`, so they do not pass
@@ -1436,8 +1498,8 @@ pub(super) fn compile_closure(
         ),
         spec_i32_params: std::collections::HashSet::new(),
         spec_bool_params: std::collections::HashSet::new(),
-        sig_return: None,
-        sig_return_zero_tol: false,
+        sig_return: sig_body.map(|s| s.ret),
+        sig_return_zero_tol: sig_body.is_some_and(|s| s.ret_zero_tol),
         sig_record_return: None,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
@@ -1523,6 +1585,7 @@ pub(super) fn compile_closure(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
         typed_i1_closure_param_reps: &cross_module.typed_i1_closure_param_reps,
@@ -1664,6 +1727,12 @@ pub(super) fn compile_closure(
         "a checked loop copy was left open"
     );
 
+    if !ctx.block().is_terminated() && ctx.sig_return == Some(super::FactsRep::I32) {
+        // The facts prove an I32 body never completes normally.
+        let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        super::signature_entry::witness_return(&mut ctx, super::FactsRep::I32, &undef);
+        ctx.block().unreachable();
+    }
     if !ctx.block().is_terminated() {
         let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
         if is_async {
@@ -1680,7 +1749,7 @@ pub(super) fn compile_closure(
     // The public body of a closure that is exactly `return <captured
     // binding>` says so in its info: a read of an accessor whose getter it is
     // loads the binding instead of calling (layout_probe `accessor_answer`).
-    let returns_capture = (llvm_name == public_llvm_name
+    let returns_capture = ((llvm_name == public_llvm_name || sig_body.is_some())
         && !trusted_box_captures
         && !versioned_loop_callback
         && typed_public_trampoline.is_none()
@@ -1746,6 +1815,15 @@ pub(super) fn compile_closure(
                 lowered.guarded_preinline = true;
             }
         }
+    }
+    if let Some(sig) = closure_sig {
+        emit_closure_sig_pair(
+            llmod,
+            &public_llvm_name,
+            sig,
+            &entry_params,
+            sig_body.is_some(),
+        );
     }
     if !trusted_box_captures {
         if let Some(kind) = typed_public_trampoline {

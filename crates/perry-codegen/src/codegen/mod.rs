@@ -1284,6 +1284,7 @@ fn lower_module(
         pshape_arg_methods,
         pshape_tower_routable,
         typed_f64_closures: std::collections::HashSet::new(),
+        closure_signatures: std::collections::HashMap::new(),
         typed_i32_closures: std::collections::HashSet::new(),
         typed_i1_closures: std::collections::HashSet::new(),
         typed_string_closures: std::collections::HashSet::new(),

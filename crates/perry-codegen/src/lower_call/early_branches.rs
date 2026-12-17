@@ -1258,6 +1258,15 @@ pub(crate) fn emit_known_closure_body_call(
             ],
         );
         result
+    } else if let Some(value) = crate::codegen::signature_entry::try_emit_typed_closure_call(
+        ctx,
+        func_id,
+        closure_fn,
+        closure_handle,
+        direct_this_bits,
+        lowered_args,
+    ) {
+        value
     } else {
         crate::expr::body_call::emit_js_body_call(
             ctx.block(),

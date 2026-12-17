@@ -362,6 +362,109 @@ pub(crate) fn select(
     }
 }
 
+/// R-CLOSURE-SIG: a closure gets the typed body a function gets. A closure
+/// whose signature (wpfacts, from the same facts as a function's) is not all
+/// Boxed and that a same-module typed call reaches is compiled as `C$sig`,
+/// the one body, behind its public entry `C`, a boxed entry for the
+/// dispatcher and every untyped call (`closure::emit_closure_boxed_entry`).
+/// A direct call the facts name typed enters `C$sig` (`try_emit_typed_closure_call`).
+/// Async, generator and `new.target`-reading bodies, argument-count bodies,
+/// split regions and state-machine step closures keep their one body. The
+/// closure's older typed clones (`typed_f64_closures` ...) are dropped for it.
+pub(crate) fn select_closures(hir: &perry_hir::Module, cm: &mut CrossModuleCtx) {
+    let facts = cm.wpfacts.clone();
+    if facts.signatures.is_empty() {
+        return;
+    }
+    let reached: HashSet<u32> = facts.typed_calls.values().copied().collect();
+    for (id, c) in perry_hir::emitted_closures(hir) {
+        if !reached.contains(&id) {
+            continue;
+        }
+        let Some(sig) = facts.signatures.get(&id) else {
+            continue;
+        };
+        let Expr::Closure {
+            params,
+            body,
+            is_arrow,
+            captures_new_target,
+            is_async,
+            is_generator,
+            ..
+        } = c
+        else {
+            continue;
+        };
+        if *is_async
+            || *is_generator
+            || sig.record_ret.is_some()
+            || !sig.record_params.is_empty()
+            || sig.params.len() != params.len()
+            || (!*is_arrow
+                && !*captures_new_target
+                && perry_hir::analysis::body_reads_new_target(body))
+            || super::arguments::reads_only_argument_count(params, body)
+            || cm.async_step_closures.contains(&id)
+            || cm.local_generator_funcs.contains(&id)
+            || cm.region_closures.contains(&id)
+        {
+            continue;
+        }
+        if sig.ret.encoding() == FactsEnc::Boxed {
+            continue;
+        }
+        cm.typed_f64_closures.remove(&id);
+        cm.typed_i32_closures.remove(&id);
+        cm.typed_i1_closures.remove(&id);
+        cm.typed_string_closures.remove(&id);
+        cm.closure_signatures.insert(id, sig.clone());
+    }
+}
+
+/// The name of closure body `public`'s typed body.
+pub(crate) fn closure_sig_name(public: &str) -> String {
+    format!("{public}$sig")
+}
+
+/// R-CLOSURE-SIG at a direct call of closure `func_id` (body symbol
+/// `closure_fn`): when the facts name this call a typed call of that body and
+/// the body has `C$sig`, enter it with the closure handle, `this` and the
+/// arguments, and return the result as a JS value (an I32 result is
+/// `sitofp`).
+pub(crate) fn try_emit_typed_closure_call(
+    ctx: &mut FnCtx<'_>,
+    func_id: u32,
+    closure_fn: &str,
+    closure_handle: &str,
+    this_bits: &str,
+    lowered_args: &[String],
+) -> Option<String> {
+    let offset = direct_call_offset()?;
+    if ctx.wpfacts_off || ctx.wpfacts.typed_calls.get(&offset) != Some(&func_id) {
+        return None;
+    }
+    let sig = ctx.closure_signatures.get(&func_id)?.clone();
+    if lowered_args.len() != sig.params.len() {
+        return None;
+    }
+    crate::verify_facts::consumed(Fact::Signature, || serde_json::json!({ "call": offset }));
+    crate::facts_consumed::used();
+    let mut call_args: Vec<(LlvmType, String)> = vec![
+        (I64, closure_handle.to_string()),
+        (I64, this_bits.to_string()),
+    ];
+    call_args.extend(lowered_args.iter().map(|v| (DOUBLE, v.clone())));
+    let sig_name = closure_sig_name(closure_fn);
+    let args: Vec<(LlvmType, &str)> = call_args.iter().map(|(t, v)| (*t, v.as_str())).collect();
+    let value = ctx.block().call(sig_llvm_ty(sig.ret), &sig_name, &args);
+    Some(if sig.ret == FactsRep::I32 {
+        ctx.block().sitofp(I32, &value, DOUBLE)
+    } else {
+        value
+    })
+}
+
 /// A typed class method (§3.2): its plan, and the proven-`this` layout
 /// `M$sig` is compiled with (E2): `Some` only when the signature's
 /// `this_class` is the method's own class, that class's layout is fixed,
