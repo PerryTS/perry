@@ -407,6 +407,16 @@ fn typed_reads(ctx: &FnCtx<'_>, e: &Expr, kinds: &mut std::collections::BTreeMap
         object,
         element_offset,
         ..
+    }
+    | Expr::Uint8ArrayGet {
+        array: object,
+        element_offset,
+        ..
+    }
+    | Expr::BufferIndexGet {
+        buffer: object,
+        element_offset,
+        ..
     } = e
     {
         if let Expr::LocalGet(id) = object.as_ref() {
@@ -497,7 +507,7 @@ fn raw_labels(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn successors(block: &crate::block::LlBlock) -> Vec<String> {
+pub(super) fn successors(block: &crate::block::LlBlock) -> Vec<String> {
     match block.insts().last() {
         Some(LlInst::Br { label, .. }) => vec![label.clone()],
         Some(LlInst::CondBr { t, f, .. }) => vec![t.clone(), f.clone()],

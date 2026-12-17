@@ -373,10 +373,12 @@ fn pointer_locals(
             | Expr::Uint8ArrayGet {
                 array: object,
                 index,
+                ..
             }
             | Expr::BufferIndexGet {
                 buffer: object,
                 index,
+                ..
             } => {
                 match expr_value_type(object, local_types, local_value_types, non_pointer_locals)? {
                     // An element's type is unknown here: the analysis sees the
@@ -1137,6 +1139,7 @@ mod tests {
                 ty: Type::Any,
                 mutable: false,
                 init: Some(Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: Box::new(Expr::LocalGet(0)),
                     index: Box::new(Expr::WellKnownSymbol("iterator")),
                 }),
@@ -1175,6 +1178,7 @@ mod tests {
                 ty: Type::Any,
                 mutable: false,
                 init: Some(Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: Box::new(Expr::LocalGet(0)),
                     index: Box::new(Expr::Binary {
                         byte_offset: 0,
@@ -1212,11 +1216,13 @@ mod tests {
             let index = Box::new(Expr::Integer(0));
             let read = if buffer {
                 Expr::BufferIndexGet {
+                    element_offset: 0,
                     buffer: object,
                     index,
                 }
             } else {
                 Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: object,
                     index,
                 }

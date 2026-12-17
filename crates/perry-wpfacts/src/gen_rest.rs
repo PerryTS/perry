@@ -1194,7 +1194,6 @@ impl<'a> Gen<'a> {
             // operand and nothing is called on it.
             Expr::ArrayIsArray(..)
             | Expr::BooleanCoerce(..)
-            | Expr::IsUndefinedOrBareNan(..)
             | Expr::NumberIsNaN(..)
             | Expr::NumberIsFinite(..)
             | Expr::NumberIsInteger(..)

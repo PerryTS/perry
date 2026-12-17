@@ -124,10 +124,12 @@ impl Walk<'_, '_> {
             | Expr::Uint8ArrayGet {
                 array: object,
                 index,
+                ..
             }
             | Expr::BufferIndexGet {
                 buffer: object,
                 index,
+                ..
             } => self.element(object, index),
             Expr::IndexSet {
                 object,
@@ -139,11 +141,13 @@ impl Walk<'_, '_> {
                 array: object,
                 index,
                 value,
+                ..
             }
             | Expr::BufferIndexSet {
                 buffer: object,
                 index,
                 value,
+                ..
             } => self.element(object, index) && self.expr(value),
             Expr::Binary {
                 op, left, right, ..

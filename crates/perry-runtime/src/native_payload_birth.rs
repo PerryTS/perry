@@ -154,6 +154,7 @@ unsafe fn unpublished_state(count: u32) -> *mut ObjectHeader {
 unsafe fn stamp(obj: *mut ObjectHeader, id: LayoutWord) {
     if crate::arena::pointer_in_nursery(obj as usize) {
         // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
+        crate::object::layout_desc::debug_assert_word_admits(obj, 0, id);
         (*obj).parent_class_id = id.0;
         // As the funnel's stamp: during an incremental full's mark the memo
         // names `id` without carrying it, so the table may hold its keys

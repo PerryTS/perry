@@ -294,6 +294,14 @@ def main():
         ("fill-birth-negative", "fillbirth", "array rep"),
         ("zero-sign-negative", "zerosign", "zero sign"),
         ("zero-sign-elem-negative", "zerosign", "zero sign"),
+        # VFZERO1: an absorb claim (a pass-through operation's result is
+        # never -0 over a tolerated operand) is tested where it runs; a
+        # never -0 claim on a typed slot is tested per slot.
+        ("zero-sign-top-call-negative", "zerosign-top", "zero sign"),
+        ("zero-sign-top-field-negative", "zerosign-top", "zero sign"),
+        ("zero-sign-nz-arg-negative", "zerosign-nz", "signature"),
+        ("zero-sign-nz-ret-negative", "zerosign-nz", "signature"),
+        ("zero-sign-nz-local-negative", "zerosign-nz", "int32 input"),
         ("birth-image-negative", "birthimage", "birth image"),
         ("string-call-negative", "stringcall", "call kinds"),
         ("loop-trip-negative", "looptrip", "loop trip bound"),
@@ -496,6 +504,19 @@ def main():
     assert sum(row.get("consumed", False) for row in inventory) == 3, inventory
     assert any(row.get("check") == "numeric result" and row.get("emitted_checks") for row in inventory), inventory
     save("manifest", consumed=len(inventory), uncovered=uncovered)
+
+    # VFZERO1: a tolerated -0 that no use observes passes the absorb
+    # witnesses, and every absorb claim is checked (the accounting).
+    source = fixtures / "zero-sign-tolerated.ts"
+    exe, e = compile_(source, "zero-sign-tolerated", PERRY_VERIFY_ZERO_SIGN_REPORT="1")
+    observed = observe(exe, e)
+    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+    compiled = (args.out / "zero-sign-tolerated.compile").read_text()
+    totals = re.search(r"zero-sign absorbs: claims (\d+) checked (\d+) unchecked (\d+)", compiled)
+    assert totals and int(totals.group(1)) >= 3 and int(totals.group(3)) == 0, compiled
+    rows = [json.loads(l) for l in Path(str(exe) + ".zero-sign.jsonl").read_text().splitlines()]
+    assert rows and all(r["checked"] for r in rows), rows
+    save("zero-sign-tolerated", status=0, claims=int(totals.group(1)))
 
     samples = []
     for mode in ["0", "1"]:

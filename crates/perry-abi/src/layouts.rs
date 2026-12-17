@@ -19,6 +19,19 @@ pub const LAYOUT_KIND_MASK: u32 = 0x0c00_0000;
 /// The whole row field: generation bits above row bits.
 pub const LAYOUT_ROW_MASK: u32 = 0x03ff_ffff;
 pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
+/// The most static rows one layout image may have, reservation included, on a
+/// target with 32-bit (`ilp32`) or 64-bit pointers. It is also the first
+/// dynamic row of the process there: static rows lie below it whatever image
+/// an agent runs. A 32-bit Region holds only `1 << 16` rows, static and
+/// dynamic together. The compiler refuses a larger image for its target; the
+/// runtime asserts the same bound when an agent starts.
+pub const fn static_layout_rows_limit(ilp32: bool) -> u32 {
+    if ilp32 {
+        1 << 14
+    } else {
+        1 << 20
+    }
+}
 /// A word's row bits are its physical row minus this, modulo the row limit
 /// (see [`FUNCTION_LAYOUT_WORD`]).
 pub const LAYOUT_ROW_BIAS: u32 = 10;
@@ -564,7 +577,7 @@ pub const SEED_KEYS_PLAIN: u32 = 1;
 
 /// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
 /// from the row (its facts key and colour masks), not interned at birth. Set
-/// for a plain literal seed (default prototype, no ConstFn body, no private
+/// for a plain literal seed (default prototype, optional ConstFn bodies, no private
 /// key, brand or attribute) with [`SEED_KEYS_PLAIN`], or with
 /// [`SEED_RECORD_INDEX_KEYS`].
 pub const SEED_RECORD_IMAGED: u32 = 2;
@@ -749,7 +762,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 7;
+pub const STATIC_BAND_ABI: u64 = 9;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes

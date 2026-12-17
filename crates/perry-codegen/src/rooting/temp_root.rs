@@ -514,13 +514,15 @@ pub(crate) fn expr_is_inert_primitive(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
         // `buf[i]` as collecting made `buf[i] = (buf[i] + 1) & 255` discard
         // the enclosing store's cached-view proof even though the RHS lowers
         // to a load and integer arithmetic only.
-        Expr::Uint8ArrayGet { array, index } => crate::expr::can_lower_buffer_access_without_calls(
-            ctx,
-            array,
-            index,
-            crate::expr::BufferAccessSpec::uint8array_get(),
-        ),
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
+            crate::expr::can_lower_buffer_access_without_calls(
+                ctx,
+                array,
+                index,
+                crate::expr::BufferAccessSpec::uint8array_get(),
+            )
+        }
+        Expr::BufferIndexGet { buffer, index, .. } => {
             crate::expr::can_lower_buffer_access_without_calls(
                 ctx,
                 buffer,

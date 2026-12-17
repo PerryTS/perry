@@ -196,7 +196,9 @@ pub struct FamilyProof {
     /// the state holding the added key: born of a `new` whose raw-f64 lanes
     /// receive plain finite constants, and no declared-field store, method
     /// call or accessor can reach it. A store then writes the slot and the
-    /// state word with no compare.
+    /// state word with no compare. For a class the program layouts lay out
+    /// (`AddPresence::Hole`) there is one such word, its slots are boxed, so
+    /// declared-field stores keep it, and a store writes the slot alone.
     pub exact: bool,
     /// Every store of the added key on this local writes a Number by
     /// construction (with `exact` and a present read: a JsNumber).
@@ -677,7 +679,7 @@ fn collect_shape_proven_ptr_locals_impl(
         let family = (family_stores.contains_key(id) || family_reads.contains(id)).then(|| {
             let stores = family_stores.get(id).map(Vec::as_slice).unwrap_or(&[]);
             let exact = !return_seeded.contains(id)
-                && !field_stores.contains_key(id)
+                && (!field_stores.contains_key(id) || family_word_is_fixed(class_name))
                 && !method_calls.contains_key(id)
                 && family_birth_is_exact(class_name, new_args.get(id).copied());
             let numeric = !stores.is_empty()
@@ -835,11 +837,20 @@ fn collect_shape_proven_ptr_locals_impl(
 /// finite numeric constant, so the birth never takes the downgrading
 /// constructor path.
 fn family_birth_is_exact(class_name: &str, args: Option<&[Expr]>) -> bool {
-    let (Some(args), Some(rep)) = (args, crate::layout_desc::family_birth_rep(class_name)) else {
+    let (Some(args), Some(add)) = (args, crate::layout_desc::family_add_of(class_name)) else {
         return false;
     };
-    let (key_count, rep) = rep;
-    if args.len() != key_count as usize {
+    let rep = add.birth_rep;
+    if args.len() != add.birth_keys as usize {
+        return false;
+    }
+    // A literal with a function value may be born complete on a layout of its
+    // own (`static_constfn::birth_literal`), which has no slot for the add.
+    if matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. })
+        && args
+            .iter()
+            .any(|a| matches!(a, Expr::Closure { .. } | Expr::FuncRef(_)))
+    {
         return false;
     }
     args.iter().enumerate().all(|(i, a)| {
@@ -851,6 +862,13 @@ fn family_birth_is_exact(class_name: &str, args: Option<&[Expr]>) -> bool {
                 _ => false,
             }
     })
+}
+
+/// Whether no store to a declared field can move an object of the family off
+/// its layout word (`AddPresence::Hole`: the layout's slots are boxed).
+fn family_word_is_fixed(class_name: &str) -> bool {
+    crate::layout_desc::family_add_of(class_name)
+        .is_some_and(|add| matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. }))
 }
 
 #[path = "ptr_shape_aliases.rs"]

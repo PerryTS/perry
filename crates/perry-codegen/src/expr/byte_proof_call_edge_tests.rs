@@ -193,10 +193,12 @@ fn witnesses() -> Vec<(&'static str, String)> {
     let index = || Box::new(Expr::LocalGet(3));
     let bytes = || Box::new(Expr::LocalGet(1));
     let read = || Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: bytes(),
         index: index(),
     };
     let write = || Expr::Uint8ArraySet {
+        element_offset: 0,
         array: bytes(),
         index: index(),
         value: Box::new(Expr::Integer(19)),

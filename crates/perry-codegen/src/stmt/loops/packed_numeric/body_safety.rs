@@ -40,10 +40,9 @@ pub(super) fn stmt_is_packed_f64_loop_safe(
         Stmt::Labeled { body, .. } => {
             stmt_is_packed_f64_loop_safe(ctx, body.as_ref(), arr_id, counter_id)
         }
-        Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) => true,
-        // Conservative: a box release clears cells; keep it out of packed
-        // f64 loop bodies (it never appears in one today).
-        Stmt::ReleaseBoxes(_) => false,
+        // Boxes are heap cells: allocating one may collect, releasing one
+        // clears it. Neither appears in a packed body today.
+        Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::ReleaseBoxes(_) => false,
         // Leaving *this* loop early neither calls out nor touches the array, so
         // the relaxation the caller documents still holds: the entry guard has
         // already revalidated the receiver, and an iteration that exits simply
@@ -218,7 +217,7 @@ fn expr_is_packed_f64_loop_safe(
     arr_id: u32,
     counter_id: u32,
 ) -> bool {
-    use perry_hir::{ArrayElement, Expr};
+    use perry_hir::Expr;
     match expr {
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             is_packed_f64_loop_foreign_read_index(ctx, object, index, arr_id, counter_id)
@@ -280,13 +279,6 @@ fn expr_is_packed_f64_loop_safe(
         | Expr::MathTrunc(value)
         | Expr::MathSign(value)
         | Expr::MathF16round(value) => expr_is_packed_f64_loop_safe(ctx, value, arr_id, counter_id),
-        Expr::Array(elements, _) => elements
-            .iter()
-            .all(|expr| expr_is_packed_f64_loop_safe(ctx, expr, arr_id, counter_id)),
-        Expr::ArraySpread(elements) => elements.iter().all(|element| match element {
-            ArrayElement::Expr(expr) => expr_is_packed_f64_loop_safe(ctx, expr, arr_id, counter_id),
-            ArrayElement::Spread(_) | ArrayElement::Hole => false,
-        }),
         Expr::LocalGet(_)
         | Expr::Number(_)
         | Expr::Integer(_)

@@ -1359,7 +1359,6 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::ObjectCoerce { .. }
         | Expr::BooleanCoerce { .. }
         | Expr::IsNaN { .. }
-        | Expr::IsUndefinedOrBareNan { .. }
         | Expr::IsFinite { .. }
         | Expr::NumberIsNaN { .. }
         | Expr::NumberIsFinite { .. }

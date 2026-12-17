@@ -96,15 +96,33 @@ const LAYOUT_ID_CARRIED: u32 = u32::MAX;
 /// Coexistence: the shape table takes presence from a shape's key list, so
 /// "the key is present" is a layout of its own (`desc_global`, registered at
 /// startup) until holes in slots are the presence authority (steps 4 and 5).
+/// A class the program layouts lay out is past that step: its one layout
+/// names the key and the slot's hole says whether it is there
+/// ([`AddPresence::Hole`]).
 #[derive(Clone, Debug)]
 pub(crate) struct FamilyAdd {
     pub key: String,
     pub slot: u32,
-    /// The descriptor of the state "birth keys + `key`".
-    pub desc_global: String,
+    pub presence: AddPresence,
     /// The family's birth key count and birth rep.
     pub birth_keys: u32,
     pub birth_rep: u64,
+}
+
+/// What says that an object of the family holds the added key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AddPresence {
+    /// The layout word: the descriptor of the state "birth keys + `key`".
+    Word(String),
+    /// The slot: the class's layout (`layout_families`) names the key, and
+    /// the slot holds the hole until the key is stored. Adding the key
+    /// leaves the object's layout word alone.
+    Hole {
+        class_id: u32,
+        /// The key is the last of the layout, so no present key can come
+        /// after it in the enumeration order when it is added.
+        last: bool,
+    },
 }
 
 /// One carried family state to emit: its keys in slot order.
@@ -219,14 +237,9 @@ pub(crate) fn layout_id_global(desc_global: &str) -> String {
     format!("{desc_global}_id")
 }
 
-/// `(birth key count, birth rep)` of class `class_name`'s literal family.
-pub(crate) fn family_birth_rep(class_name: &str) -> Option<(u32, u64)> {
-    MODULE_FAMILIES.with(|m| {
-        m.borrow()
-            .adds
-            .get(class_name)
-            .map(|add| (add.birth_keys, add.birth_rep))
-    })
+/// The added key of class `class_name`'s literal family.
+pub(crate) fn family_add_of(class_name: &str) -> Option<FamilyAdd> {
+    MODULE_FAMILIES.with(|m| m.borrow().adds.get(class_name).cloned())
 }
 
 /// Whether `key` spells an atom (the descriptor emitter's test).

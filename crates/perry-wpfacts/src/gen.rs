@@ -204,6 +204,8 @@ pub struct Gen<'a> {
     /// NDISP2: every HIR-specialized member op (`member_ops`).
     pub(crate) member_ops: Vec<crate::member_ops::MemberOp>,
     pub(crate) element_sites: Vec<ElementSite>,
+    /// Check mode: every `+`, `-`, `*` operation (`zero_absorbs`).
+    pub(crate) binary_sites: Vec<crate::zero_absorbs::BinarySite>,
     /// `(module, element_offset, value node)` of every `IndexGet` copy
     /// (`canonical_numbers`, P3 B1).
     pub(crate) element_values: Vec<(u32, u32, NodeId)>,
@@ -493,6 +495,9 @@ pub struct Gen<'a> {
     /// handle-free hash call is read as a member of the `crypto` namespace
     /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
     pub chain_call_sabotage: bool,
+    /// Negative control `nativeexport`: an import of a body-less extern
+    /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
+    pub native_export_sabotage: bool,
     /// Integer intervals are generated (`FactsConfig::no_int_ranges`).
     pub int_ranges: bool,
     /// Array literals record their birth length (`solve::arr_len`;
@@ -939,6 +944,7 @@ impl<'a> Gen<'a> {
             folded_sites: Vec::new(),
             member_ops: Vec::new(),
             element_sites: Vec::new(),
+            binary_sites: Vec::new(),
             element_values: Vec::new(),
             field_reads: Vec::new(),
             load_sites: Vec::new(),
@@ -1048,6 +1054,7 @@ impl<'a> Gen<'a> {
             export_sources: Default::default(),
             dynimport_sabotage: false,
             chain_call_sabotage: false,
+            native_export_sabotage: false,
             int_ranges: true,
             arr_lengths: true,
             new_array_site: None,

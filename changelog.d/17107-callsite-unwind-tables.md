@@ -1,0 +1,1 @@
+- Programs for x86-64 Linux (glibc) are about 3% smaller: unwind tables keep only the state needed at call sites, and a hole in them stops the program with a clear message (#17107).
