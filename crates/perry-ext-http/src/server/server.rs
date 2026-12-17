@@ -1307,6 +1307,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             count += 1;
         }
         count += crate::server::turnloop_serve::flush_bodies(object_handle(owner.get()));
+        crate::server::turnloop_serve::settle_deferred_eofs(object_handle(owner.get()));
         exchanges::finish(owner.get());
     }
 
@@ -1366,6 +1367,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             count += 1;
             count += crate::server::http2_server::process_pending_h2_events();
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
     count += crate::server::http2_server::process_pending_h2_events();

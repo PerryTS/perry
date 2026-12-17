@@ -5,6 +5,8 @@
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
 
+let partArrived = () => {};
+
 const server = createServer(async (req, res) => {
   const declared = Number(req.headers["content-length"] ?? 0);
   if (req.url === "/limit" && declared > 1000) {
@@ -15,7 +17,7 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === "/parts") {
     let total = 0;
-    req.on("data", (c: Buffer) => { total += c.length; console.log(`parts: data ${c.toString()}`); });
+    req.on("data", (c: Buffer) => { total += c.length; partArrived(); });
     req.on("end", () => res.end(`parts=${total}`));
     return;
   }
@@ -64,11 +66,12 @@ server.listen(0, "127.0.0.1", async () => {
   console.log(`limit: ${(await got)[0]}`);
   s.destroy();
 
-  // The body is sent in two parts 50 ms apart.
+  // The second part is sent only after the handler has received the first.
   s = await open();
   got = responses(s, 1);
+  const first = new Promise<void>((r) => { partArrived = r; });
   s.write("POST /parts HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\nhello");
-  await wait(50);
+  await first;
   s.write(" world");
   console.log(`parts: ${(await got)[0]}`);
   s.destroy();

@@ -2291,6 +2291,14 @@
    "why": "Holds an extern \"C\" fn pointer to a perry-stdlib fetch helper, stored only by js_register_global_fetch_notify_abort (global_fetch.rs:231) and transmuted back to a fn type at call sites; code address."
   },
   {
+   "file": "crates/perry-runtime/src/node_stream/http_incoming.rs",
+   "names": [
+    "HTTP_INCOMING_READ"
+   ],
+   "verdict": "no_heap_address",
+   "why": "AtomicPtr holding perry-ext-http's extern \"C\" read hook, written only by js_register_http_incoming_read_hook; code address, never a heap pointer."
+  },
+  {
    "file": "crates/perry-runtime/src/node_stream_constructors/web_adapter.rs",
    "names": [
     "WEB_READABLE_NEW_PTR"

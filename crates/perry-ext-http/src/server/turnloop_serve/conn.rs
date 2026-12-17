@@ -1453,20 +1453,27 @@ fn note_body(id: &RootedSocket, server: ServerOwner, work: bool, stop: bool) {
     }
 }
 
-/// Stop or restart the socket's read on behalf of its feed.
+/// Stop or restart the socket's read on behalf of its feed. A refused stop
+/// leaves the read running; a refused restart destroys the connection, as
+/// node's `tryReadStart` does, because nothing else would restart it.
 fn set_reading(id: &RootedSocket, reading: bool) {
-    let changed = with_conn(id, |c| match c.feed.as_mut() {
-        Some(feed) if feed.read_stopped == reading => {
-            feed.set_read_stopped(!reading);
-            true
-        }
+    let due = with_conn(id, |c| match c.feed.as_ref() {
+        Some(feed) => feed.read_stopped == reading,
         // A feed that ended restarts a read it had stopped.
-        None if reading => true,
-        _ => false,
+        None => reading,
     })
     .unwrap_or(false);
-    if changed {
-        unsafe { id.with_native_io(|io| io.set_reading(reading)) };
+    if !due {
+        return;
+    }
+    if unsafe { id.with_native_io(|io| io.set_reading(reading)) } == Some(true) {
+        with_conn(id, |c| {
+            if let Some(feed) = c.feed.as_mut() {
+                feed.set_read_stopped(!reading);
+            }
+        });
+    } else if reading {
+        destroy_connection(id);
     }
 }
 
@@ -1534,6 +1541,9 @@ fn flush_body(id: &RootedSocket) -> bool {
     };
     let wants = crate::server::request_payload::push_body(handle, &bytes, ended);
     if ended {
+        // The `'end'` listeners answer before a deferred EOF closes the
+        // connection, as they do after node's `kOnMessageComplete`.
+        unsafe { crate::server::types::js_promise_run_microtasks() };
         end_feed(id, state.get());
     } else {
         set_reading(id, wants);
@@ -1664,7 +1674,8 @@ fn write_raw_notified(
 /// A request the decoder refused.
 fn bad_request(conn_id: &RootedSocket, error: turnloop_http::Error) {
     let Some((in_body, input)) = with_conn(conn_id, |c| {
-        (c.building.is_some(), std::mem::take(&mut c.input))
+        let in_body = c.building.is_some() || c.feed.as_ref().is_some_and(|f| !f.ended);
+        (in_body, std::mem::take(&mut c.input))
     }) else {
         return;
     };
@@ -1695,13 +1706,20 @@ fn fail(conn_id: &RootedSocket, code: &str, kind: ClientErrorKind, read_ended: b
         })
         .unwrap_or(false),
     };
+    // node's `socketOnError` answers only while no response head is out.
+    let head_sent =
+        with_conn(conn_id, |c| c.active.as_ref().is_some_and(|a| a.head_sent)).unwrap_or(false);
     if !listening || net::set_route(conn_id.value(), net::ROUTE).is_err() {
-        answer_and_close(conn_id, code);
+        if head_sent {
+            destroy_connection(conn_id);
+        } else {
+            answer_and_close(conn_id, code);
+        }
         return;
     }
     cancel_deadline(conn_id);
     drop_exchange(conn_id);
-    queue_client_error(conn_id, server.address(), code, kind, read_ended);
+    queue_client_error(conn_id, server.address(), code, kind, read_ended, head_sent);
 }
 
 fn queue_client_error(
@@ -1710,6 +1728,7 @@ fn queue_client_error(
     code: &str,
     kind: ClientErrorKind,
     read_ended: bool,
+    head_sent: bool,
 ) {
     use crate::server::server::{exchanges, object, object_handle};
     let scope = TransientRootScope::enter();
@@ -1731,6 +1750,7 @@ fn queue_client_error(
         code: code.to_string(),
         kind,
         read_ended,
+        head_sent,
     };
     with_base_server_mut(object_handle(owner.get()), move |server| {
         server.with_client_errors(|errors| errors.push_back(error));
@@ -1790,7 +1810,7 @@ fn on_eof(id: &RootedSocket) {
     if already {
         return;
     }
-    if answering && defer_eof(id) {
+    if (answering || with_conn(id, |c| c.feed.is_some()) == Some(true)) && defer_eof(id) {
         return;
     }
     settle_eof(id, answering, partial);
@@ -1800,14 +1820,21 @@ fn on_eof(id: &RootedSocket) {
 /// arrive, before it reads the EOF behind them. Here a decoded request waits
 /// in its server's queue for the pump, and TLS hands over the last record and
 /// the peer's `close_notify` in one read, so the EOF can land first. It waits
-/// for the queue to drain: answering it now would abort a request whose
-/// handler has not run yet and shut the write side before the response.
+/// for the queue to drain, and for the request's decoded body to be pushed:
+/// answering it now would abort a request whose handler has not seen it all
+/// yet and shut the write side before the response.
 fn defer_eof(id: &RootedSocket) -> bool {
     let Some(server_handle) = with_conn(id, |c| c.server).map(ServerOwner::address) else {
         return false;
     };
+    let body_waits = with_conn(id, |c| {
+        c.feed
+            .as_ref()
+            .is_some_and(|feed| !feed.bytes.is_empty() || feed.ended)
+    })
+    .unwrap_or(false);
     let queued = crate::server::server::with_base_server_mut(server_handle, |s| {
-        let queued = !s.pending.is_empty();
+        let queued = !s.pending.is_empty() || body_waits;
         s.deferred_eofs |= queued;
         queued
     })
@@ -1845,14 +1872,17 @@ pub(crate) fn settle_deferred_eofs(server_handle: i64) {
 }
 
 fn settle_eof(id: &RootedSocket, answering: bool, partial: bool) {
-    if answering {
+    // A dispatched request whose body the EOF cut short is a parse error, as
+    // it is for one still being decoded.
+    let cut = with_conn(id, |c| c.feed.as_ref().is_some_and(|feed| !feed.ended)).unwrap_or(false);
+    if answering && !cut {
         // The peer stopped sending before its response was written. Node's
         // server is not `httpAllowHalfOpen`, so `socketOnEnd` raises
         // `'aborted'` on the request (`abortIncoming`) and ends the socket; the
         // unfinished response is closed with it.
         note_aborted(id);
     }
-    if partial && !answering {
+    if cut || (partial && !answering) {
         let kind = ClientErrorKind::Parse {
             reason: "Invalid EOF state",
             raw_packet: None,
@@ -1947,7 +1977,7 @@ fn on_error(id: &RootedSocket, code: Option<&str>, syscall: Option<&str>, termin
         let kind = ClientErrorKind::Transport {
             syscall: syscall.unwrap_or("read").to_string(),
         };
-        queue_client_error(id, server_handle, code, kind, false);
+        queue_client_error(id, server_handle, code, kind, false, false);
     }
     destroy_connection(id);
 }

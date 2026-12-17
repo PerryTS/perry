@@ -94,6 +94,11 @@ pub use server::*;
 
 static GC_REGISTERED: Once = Once::new();
 
+/// `IncomingMessage.prototype._read`'s `readStart(this.socket)`.
+unsafe extern "C" fn incoming_read(socket: f64) {
+    turnloop_serve::resume_body(socket);
+}
+
 /// Register the http-server GC root scanner exactly once. User
 /// closures (request handler, per-request event listeners on
 /// IncomingMessage / ServerResponse, server-level event listeners)
@@ -101,11 +106,6 @@ static GC_REGISTERED: Once = Once::new();
 /// handles. Without this scanner, a malloc-triggered GC between
 /// closure registration and callback dispatch would sweep them —
 /// same root cause as issue #35 for net.Socket listeners.
-/// `IncomingMessage.prototype._read`'s `readStart(this.socket)`.
-unsafe extern "C" fn incoming_read(socket: f64) {
-    turnloop_serve::resume_body(socket);
-}
-
 pub(crate) fn ensure_gc_scanner_registered() {
     gc_register_mutable_root_scanner_named("perry-ext-http-server", scan_http_server_roots);
     GC_REGISTERED.call_once(|| {
@@ -838,6 +838,7 @@ mod tests {
                 code: "HPE_INVALID_METHOD".into(),
                 kind: client_error::ClientErrorKind::Timeout,
                 read_ended: false,
+                head_sent: false,
             });
         let handle = register_handle(http);
 
