@@ -118,7 +118,9 @@ fn is_string_value(value: f64) -> bool {
 }
 
 fn bun_path_from_value(value: f64) -> Result<String, crate::error::CoreError> {
-    if let Some(path) = unsafe { crate::fs::decode_path_value(value) } {
+    if let Some(path) =
+        unsafe { crate::fs::decode_path_value(value).and_then(crate::fs::FsPath::into_utf8) }
+    {
         return Ok(path);
     }
     let message = b"Expected file path string, Uint8Array, or file: URL";
