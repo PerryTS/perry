@@ -2658,6 +2658,23 @@ impl<'a> Gen<'a> {
     /// A version of local `id` of body `f` holding `vn` (through `guard`):
     /// the reads that follow see it until the next write of the local on
     /// the way, then the end node. Whether it pushed one.
+    ///
+    /// Rule R-WEB-DERIVED: the start is a relay (`Node::relay`, the flag of
+    /// R-GATE-RANGE). Its input here is the written value `vn` (an edge or
+    /// one `Cons::Guard`); a read returns `start` itself, so a call's
+    /// binding may add inputs to it later (instance slots that write back
+    /// into an argument's node), as it does to a gate relay. A relay keeps
+    /// every value that arrives (only its interval's widening changes), so
+    /// its interval is the join of what arrives, not that join widened.
+    /// `vn` is made before `start`, so every cycle
+    /// through `start` also passes a node that receives an edge from a node
+    /// made after it (the local's node, an `end`, a field, a parameter, a
+    /// return): a copy target, which widens (the R1 argument,
+    /// `solve::range_inputs`). Past `WIDEN_LIMIT` growths `grow_rule_range`
+    /// widens as a backstop. Which reads see the version is unchanged
+    /// (R-ASSIGNED); only how its interval is computed. The `end` node and
+    /// the local's node stay copy targets. `PERRY_FACTS_VERSION_RELAY=0`
+    /// turns it off.
     fn push_version(
         &mut self,
         mi: u32,
@@ -2678,6 +2695,9 @@ impl<'a> Gen<'a> {
         let prev = std::mem::replace(&mut self.m.cur_fn, f);
         let start = self.tmp("assigned");
         self.zs_carrier(start);
+        if self.version_relay {
+            self.m.nodes[start as usize].set_relay(true);
+        }
         match guard {
             None => self.m.edge(vn, start),
             Some((t, test)) => self.m.cons(

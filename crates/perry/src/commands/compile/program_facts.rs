@@ -352,6 +352,10 @@ pub(crate) fn run(
             std::env::var("PERRY_FACTS_LEAVING_WRITES").as_deref(),
             Ok("0") | Ok("off") | Ok("false")
         ),
+        no_version_relay: matches!(
+            std::env::var("PERRY_FACTS_VERSION_RELAY").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
         no_elem_undef: matches!(
             std::env::var("PERRY_FACTS_ELEM_UNDEF").as_deref(),
             Ok("0") | Ok("off") | Ok("false")
@@ -1985,6 +1989,10 @@ pub(crate) fn activation(
         ),
         no_leaving_writes: matches!(
             std::env::var("PERRY_FACTS_LEAVING_WRITES").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
+        no_version_relay: matches!(
+            std::env::var("PERRY_FACTS_VERSION_RELAY").as_deref(),
             Ok("0") | Ok("off") | Ok("false")
         ),
         no_elem_undef: matches!(

@@ -155,3 +155,47 @@ fn the_sabotage_arms_claim_a_read_in_the_floor_that_is_not() {
     );
     assert!(call(&exact, "at(r * 16 + f + 9)").1, "{exact:?}");
 }
+
+/// R-WEB-DERIVED: a local written once per iteration from a scaled counter
+/// (`row = 8 * i`, the jpeg IDCT shape) is read through its R-ASSIGNED
+/// version, whose start is a relay: the reads see the join of the values
+/// written ([0,56]), not that join widened to the 127 rung.
+fn derived() -> String {
+    program(
+        "  rows(): number { let s = 0; for (let i = 0; i < 8; i++) { const row = 8 * i; s += this.at(row + 7); s += this.at(row + 0); } return s; }\n\
+           later(c: boolean): number { let s = 0; for (let i = 0; i < 8; i++) { let row = 8 * i; if (c && i === 5) row = 100; s += this.at(row + 1); } return s; }\n\
+           captured(): number { let s = 0; let row = 0; const bump = () => { row += 64; }; for (let i = 0; i < 8; i++) { row = 8 * i; if (i & 1) bump(); s += this.at(row - 0); } return s; }",
+        "b.rows(), b.later(true), b.captured()",
+    )
+}
+
+#[test]
+fn a_version_of_a_scaled_counter_holds_the_values_written() {
+    let calls = keys(&derived(), FactsConfig::default());
+    assert_eq!(call(&calls, "at(row + 7)"), (Some((7, 63)), true));
+    assert_eq!(call(&calls, "at(row + 0)"), (Some((0, 56)), true));
+}
+
+#[test]
+fn a_later_write_or_a_capturing_closure_keeps_the_read_wide() {
+    let calls = keys(&derived(), FactsConfig::default());
+    // The read after the `if` sees the end node: the def joined with 100.
+    let (k, _) = call(&calls, "at(row + 1)");
+    assert!(k.is_none_or(|(_, hi)| hi >= 101), "{k:?}");
+    // A closure writes `row`: no version, the local's node (past 120).
+    let (k, in_floor) = call(&calls, "at(row - 0)");
+    assert!(k.is_none_or(|(_, hi)| hi >= 120) && !in_floor, "{k:?}");
+}
+
+#[test]
+fn the_version_relay_switch_off_widens_the_version_again() {
+    let calls = keys(
+        &derived(),
+        FactsConfig {
+            no_version_relay: true,
+            ..Default::default()
+        },
+    );
+    let (k, in_floor) = call(&calls, "at(row + 7)");
+    assert!(k.is_some_and(|(_, hi)| hi > 63) && !in_floor, "{k:?}");
+}
