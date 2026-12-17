@@ -191,16 +191,20 @@ class CategoryRoutingTests(unittest.TestCase):
                          "${{ !cancelled() && needs.plan.result == 'success' && needs.gap-suite-build.result == 'success'"
                          " && fromJSON(needs.plan.outputs.plan).jobs.test262 }}")
 
-    def test_runtime_abi_gate_runs_after_a_sibling_lint_step_fails(self):
-        # #15737: without a status check the step inherits `success()`, so any
-        # earlier failing lint audit skipped it and a stale wasm32 table passed.
+    def test_lint_gates_run_after_a_sibling_lint_step_fails(self):
+        # #15737: a step without a status check inherits `success()`, so an
+        # earlier failing lint audit skips it and hides what it would report.
         from pathlib import Path
         import yaml
-        workflow = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)
-        [step] = [s for s in workflow["jobs"]["lint"]["steps"]
-                  if "runtime_abi_check.py --check-wasm-abi" in s.get("run", "")]
-        self.assertEqual(step.get("if"), "${{ !cancelled() }}")
-        self.assertNotIn("continue-on-error", step)
+        workflow = yaml.load(Path(".github/workflows/test.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["lint"]["steps"]
+        first = next(i for i, step in enumerate(steps) if step.get("name") == "Check formatting")
+        gates = [step for step in steps[first + 1:] if "run" in step]
+        self.assertTrue(any("runtime_abi_check.py --check-wasm-abi" in step["run"] for step in gates))
+        for step in gates:
+            with self.subTest(step=step.get("name")):
+                self.assertRegex(step.get("if", ""), r"!cancelled\(\)|always\(\)")
+                self.assertNotIn("continue-on-error", step)
 
     def test_required_wasi_job_executes_all_command_suites(self):
         from pathlib import Path
