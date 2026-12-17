@@ -46,9 +46,12 @@ pub(super) fn lower_for_stmt(
                         let name = get_binding_name(&decl.name)?;
                         let init_expr =
                             decl.init.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
-                        let id =
-                            ctx.define_local_spanned(name.clone(), Type::Any, decl.name.span());
-                        ctx.var_hoisted_ids.insert(id);
+                        let id = if init_expr.is_some() {
+                            ctx.var_declarator_target(&name, Type::Any)
+                        } else {
+                            ctx.var_binding(&name, Type::Any)
+                        };
+                        ctx.record_local_source_span(id, decl.name.span());
                         result.push(Stmt::Let {
                             lexical: false,
                             byte_offset: stmt.span().lo.0,

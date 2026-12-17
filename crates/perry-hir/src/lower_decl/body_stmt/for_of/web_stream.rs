@@ -130,7 +130,15 @@ pub(super) fn lower_web_stream_for_await(
         } else {
             "__chunk".to_string()
         };
-        let item_id = ctx.define_local(item_name.clone(), Type::Any);
+        let item_id = match &for_of_stmt.left {
+            ast::ForHead::VarDecl(var_decl)
+                if var_decl.kind == ast::VarDeclKind::Var
+                    && matches!(var_decl.decls.first().map(|d| &d.name), Some(ast::Pat::Ident(_))) =>
+            {
+                ctx.var_declarator_target(&item_name, Type::Any)
+            }
+            _ => ctx.define_local(item_name.clone(), Type::Any),
+        };
 
         let mut body_stmts: Vec<Stmt> = Vec::new();
         body_stmts.push(Stmt::Let {
@@ -139,7 +147,7 @@ pub(super) fn lower_web_stream_for_await(
             id: item_id,
             name: item_name,
             ty: Type::Any,
-            mutable: false,
+            mutable: ctx.var_hoisted_ids.contains(&item_id),
             init: Some(Expr::PropertyGet {
                 byte_end: 0,
                 byte_offset: for_of_stmt.span.lo.0,
