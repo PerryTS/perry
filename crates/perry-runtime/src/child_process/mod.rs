@@ -182,6 +182,22 @@ mod tests {
         }
     }
 
+    /// Codegen strips every child_process operand through `js_ffi_arg_ptr`, so
+    /// an inline command (`execSync("echo")`) arrives as a scratch header that
+    /// the next strips on this thread reuse. The entry reads it first.
+    #[cfg(not(windows))]
+    #[test]
+    fn exec_sync_runs_an_inline_command_from_its_scratch_header() {
+        let value = JSValue::short_string_unchecked(b"echo");
+        let cmd = crate::value::js_ffi_arg_ptr(f64::from_bits(value.bits())) as *const StringHeader;
+        let result = js_child_process_exec_sync(cmd, std::ptr::null());
+        assert!(JSValue::from_bits(result.to_bits()).is_pointer());
+        let buf =
+            (result.to_bits() & crate::value::POINTER_MASK) as *const crate::buffer::BufferHeader;
+        // `echo` with no arguments prints one newline.
+        assert_eq!(unsafe { crate::buffer::store::raw_length(buf as usize) }, 1);
+    }
+
     #[test]
     fn test_spawn_sync_result_fields() {
         // The result is a declared runtime layout: register them first.
