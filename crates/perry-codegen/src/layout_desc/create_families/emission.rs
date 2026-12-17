@@ -124,7 +124,7 @@ pub(crate) fn lower_holder_read(
     Some((|| {
         let recv = crate::expr::lower_expr(ctx, object)?;
         let check = ctx.new_block("cholder.recv");
-        let slow = ctx.new_block("cholder.generic");
+        let slow = ctx.new_cold_block("cholder.generic");
         let merge = ctx.new_block("cholder.merge");
         let check_l = ctx.block_label(check);
         let slow_l = ctx.block_label(slow);
@@ -309,7 +309,7 @@ pub(crate) fn lower_add(
         let check_idx = ctx.new_block("create_add.layout");
         let chain_idx = (!family.chain.is_empty()).then(|| ctx.new_block("create_add.chain"));
         let fast_idx = ctx.new_block("create_add.slot");
-        let slow_idx = ctx.new_block("create_add.generic");
+        let slow_idx = ctx.new_cold_block("create_add.generic");
         let merge_idx = ctx.new_block("create_add.merge");
         let check_label = ctx.block_label(check_idx);
         let fast_label = ctx.block_label(fast_idx);

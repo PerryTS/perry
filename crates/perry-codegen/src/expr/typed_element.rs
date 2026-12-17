@@ -636,7 +636,7 @@ fn emit_read(
     in_range: bool,
     held: Option<(String, String)>,
 ) -> NumberRead {
-    let slow = ctx.new_block("tael.get.slow");
+    let slow = ctx.new_cold_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
     let slow_l = ctx.block_label(slow);
     let done_l = ctx.block_label(done);
@@ -822,7 +822,7 @@ fn emit_store(
     proven: bool,
     held: Option<(String, String)>,
 ) {
-    let slow = ctx.new_block("tael.set.slow");
+    let slow = ctx.new_cold_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
     let slow_l = ctx.block_label(slow);
     let done_l = ctx.block_label(done);
@@ -1328,7 +1328,7 @@ pub(crate) fn try_lower_read_i32(
     let held = held_for(ctx, object, kind, proven);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let (boxed, key) = (&values[0], &values[1]);
-        let slow = ctx.new_block("tael.i32.slow");
+        let slow = ctx.new_cold_block("tael.i32.slow");
         let done = ctx.new_block("tael.i32.done");
         let slow_l = ctx.block_label(slow);
         let done_l = ctx.block_label(done);
@@ -1483,7 +1483,7 @@ pub(crate) fn try_lower_int_compare<'f>(
         CompareOp::Gt => "sgt",
         CompareOp::Ge => "sge",
     };
-    let slow = ctx.new_block("tael.icmp.slow");
+    let slow = ctx.new_cold_block("tael.icmp.slow");
     let done = ctx.new_block("tael.icmp.done");
     let slow_l = ctx.block_label(slow);
     let done_l = ctx.block_label(done);
@@ -1614,7 +1614,7 @@ pub(crate) fn try_lower_relational(
         // Ordered and true decides at once; otherwise an unordered element
         // (NaN or any NaN-boxed value) takes the runtime helper.
         let unordered = ctx.new_block("tael.rel.unordered");
-        let slow = ctx.new_block("tael.rel.slow");
+        let slow = ctx.new_cold_block("tael.rel.slow");
         let done = ctx.new_block("tael.rel.done");
         let unordered_l = ctx.block_label(unordered);
         let slow_l = ctx.block_label(slow);

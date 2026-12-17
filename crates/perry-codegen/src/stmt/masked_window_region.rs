@@ -961,7 +961,7 @@ pub(super) fn lower_masked_window_region(
     let ta_pre_idx = ctx.new_block("masked_region.ta_i32.preheader");
     let try_plain_idx = ctx.new_block("masked_region.try_plain");
     let plain_pre_idx = ctx.new_block("masked_region.plain_f64.preheader");
-    let slow_pre_idx = ctx.new_block("masked_region.slow");
+    let slow_pre_idx = ctx.new_cold_block("masked_region.slow");
     let merge_idx = ctx.new_block("masked_region.merge");
     let ta_pre_label = ctx.block_label(ta_pre_idx);
     let try_plain_label = ctx.block_label(try_plain_idx);

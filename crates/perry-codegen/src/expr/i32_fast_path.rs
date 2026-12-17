@@ -798,7 +798,7 @@ fn lower_checked_typed_array_i32_load(
     let chk_idx = ctx.new_block("cta.get.chk");
     let load_idx = ctx.new_block("cta.get.load");
     let oob_idx = ctx.new_block("cta.get.oob");
-    let slow_idx = ctx.new_block("cta.get.slow");
+    let slow_idx = ctx.new_cold_block("cta.get.slow");
     let merge_idx = ctx.new_block("cta.get.merge");
     let chk_label = ctx.block_label(chk_idx);
     let load_label = ctx.block_label(load_idx);

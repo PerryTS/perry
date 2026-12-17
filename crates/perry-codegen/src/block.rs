@@ -1699,19 +1699,36 @@ impl LlBlock {
             t: fast.to_string(),
             f: original.to_string(),
             meta: Some(Box::new(crate::inst::BranchMeta {
-                loop_tag: None,
                 byte_view_version: true,
+                ..Default::default()
             })),
         });
         self.terminated = true;
     }
 
+    /// A branch with exactly one successor that the emitter created as its
+    /// own slow arm (`FnCtx::new_cold_block`) marks that side unlikely, so
+    /// LLVM's block frequencies (placement, spill and split decisions, the
+    /// frame-home price) do not weigh a guard miss or a generic fallback as
+    /// if it ran half the time.
+    /// This block is a slow arm the emitter created itself.
+    pub(crate) fn mark_cold_arm(&self) {
+        self.counter.mark_cold_arm(&self.label);
+    }
+
     pub fn cond_br(&mut self, cond: &str, true_label: &str, false_label: &str) {
+        let cold_true = self.counter.is_cold_arm(true_label);
+        let meta = (cold_true != self.counter.is_cold_arm(false_label)).then(|| {
+            Box::new(crate::inst::BranchMeta {
+                cold_arm: Some(cold_true),
+                ..Default::default()
+            })
+        });
         self.push_inst(crate::inst::LlInst::CondBr {
             cond: cond.to_string(),
             t: true_label.to_string(),
             f: false_label.to_string(),
-            meta: None,
+            meta,
         });
         self.terminated = true;
     }
@@ -1834,7 +1851,7 @@ fn latch_meta(tag: Option<crate::inst::LoopTag>) -> Option<Box<crate::inst::Bran
     tag.map(|tag| {
         Box::new(crate::inst::BranchMeta {
             loop_tag: Some(tag),
-            byte_view_version: false,
+            ..Default::default()
         })
     })
 }

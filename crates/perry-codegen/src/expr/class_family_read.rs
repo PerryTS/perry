@@ -122,7 +122,7 @@ pub(crate) fn begin(
     }
     crate::expr::note_site("case2c-class-field");
     let word_idx = ctx.new_block("class_family.word");
-    let miss_idx = ctx.new_block("class_family.miss");
+    let miss_idx = ctx.new_cold_block("class_family.miss");
     let merge = ctx.new_block("class_family.merge");
     let word_label = ctx.block_label(word_idx);
     let miss_label = ctx.block_label(miss_idx);

@@ -215,7 +215,7 @@ fn witness_string(ctx: &mut FnCtx<'_>, e: &Expr, value: &str) {
         blk.or(crate::types::I1, &heap, &inline)
     };
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("string.call.verify_miss");
+    let miss = ctx.new_cold_block("string.call.verify_miss");
     let next = ctx.new_block("string.call.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);

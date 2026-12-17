@@ -503,7 +503,7 @@ pub(crate) fn emit_agent_ptr(ctx: &mut FnCtx<'_>, slot: usize, fallback_fn: &str
             access,
             AgentPtrAccess::ExecutableTls | AgentPtrAccess::WindowsTeb
         ) {
-        let slow_idx = ctx.new_block("agent_ptr.slow");
+        let slow_idx = ctx.new_cold_block("agent_ptr.slow");
         let fast_idx = ctx.new_block("agent_ptr.fast");
         let at = match hoisted {
             Some(at) => at,

@@ -65,7 +65,7 @@ pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> Str
     let bits = ctx.block().bitcast_double_to_i64(&cached);
     let empty = ctx.block().icmp_eq(I64, &bits, "0");
     let from_l = ctx.block_label(ctx.current_block);
-    let miss_idx = ctx.new_block("classval.miss");
+    let miss_idx = ctx.new_cold_block("classval.miss");
     let join_idx = ctx.new_block("classval.join");
     let miss_l = ctx.block_label(miss_idx);
     let join_l = ctx.block_label(join_idx);
@@ -2848,7 +2848,7 @@ pub(crate) fn emit_versioned_loop_callback_deopt(ctx: &mut FnCtx<'_>) {
     let resume_ptr = ctx.block().gep(I64, &context, &[(I64, "2")]);
     let resume = ctx.block().load(I64, &resume_ptr);
     let unmarked = ctx.block().icmp_eq(I64, &resume, "-1");
-    let mark_idx = ctx.new_block("versioned_callback.deopt.mark");
+    let mark_idx = ctx.new_cold_block("versioned_callback.deopt.mark");
     let continue_idx = ctx.new_block("versioned_callback.deopt.continue");
     let mark_label = ctx.block_label(mark_idx);
     let continue_label = ctx.block_label(continue_idx);
@@ -3397,6 +3397,15 @@ impl<'a> FnCtx<'a> {
     /// to flip.
     pub fn new_block(&mut self, name: &str) -> usize {
         let _ = self.func.create_block(name);
+        self.func.num_blocks() - 1
+    }
+
+    /// [`Self::new_block`] for a slow arm this emitter creates itself: a guard
+    /// miss, a generic fallback, a cold or deopt path. A conditional branch
+    /// into it from a non-cold block carries `!prof` weights marking it
+    /// unlikely ([`crate::inst::COLD_ARM_WEIGHTS`]).
+    pub fn new_cold_block(&mut self, name: &str) -> usize {
+        let _ = self.func.create_cold_block(name);
         self.func.num_blocks() - 1
     }
 

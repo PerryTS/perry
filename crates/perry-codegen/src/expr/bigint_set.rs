@@ -85,7 +85,7 @@ fn guarded_set_number_add(ctx: &mut FnCtx<'_>, set_handle: &str, value_box: &str
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, value_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("set_number.add.fast");
-    let fallback_idx = ctx.new_block("set_number.add.fallback");
+    let fallback_idx = ctx.new_cold_block("set_number.add.fallback");
     let merge_idx = ctx.new_block("set_number.add.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -196,7 +196,7 @@ fn guarded_set_number_has(ctx: &mut FnCtx<'_>, set_handle: &str, value_box: &str
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, value_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("set_number.has.fast");
-    let fallback_idx = ctx.new_block("set_number.has.fallback");
+    let fallback_idx = ctx.new_cold_block("set_number.has.fallback");
     let merge_idx = ctx.new_block("set_number.has.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -263,7 +263,7 @@ fn guarded_set_number_delete(ctx: &mut FnCtx<'_>, set_handle: &str, value_box: &
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, value_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("set_number.delete.fast");
-    let fallback_idx = ctx.new_block("set_number.delete.fallback");
+    let fallback_idx = ctx.new_cold_block("set_number.delete.fallback");
     let merge_idx = ctx.new_block("set_number.delete.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);

@@ -55,7 +55,7 @@ pub(super) fn try_lower(
             if ctx.block().is_terminated() {
                 return Ok(stored.clone());
             }
-            let slow_idx = ctx.new_block("append.slow");
+            let slow_idx = ctx.new_cold_block("append.slow");
             let done_idx = ctx.new_block("append.done");
             let slow = ctx.block_label(slow_idx);
             let done = ctx.block_label(done_idx);

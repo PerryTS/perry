@@ -268,7 +268,7 @@ fn witness_wide(ctx: &mut FnCtx<'_>, key: &str) {
     let ok = blk.and(I1, &inside, &integral);
     let ok = blk.and(I1, &ok, &positive_zero);
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("widekey.verify_miss");
+    let miss = ctx.new_cold_block("widekey.verify_miss");
     let next = ctx.new_block("widekey.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&ok, &next_l, &miss_l);
@@ -310,7 +310,7 @@ fn witness_sign(ctx: &mut FnCtx<'_>, key: &str, fact: KeyFact) {
     let exact = blk.fcmp("oeq", &back, key);
     let ok = blk.and(I1, &inside, &exact);
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("keysign.verify_miss");
+    let miss = ctx.new_cold_block("keysign.verify_miss");
     let next = ctx.new_block("keysign.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&ok, &next_l, &miss_l);

@@ -394,7 +394,7 @@
             // complete guarded push the unfused lowering below performs.
             let handled = blk.icmp_ne(I64, &fast_handle, "0");
             let fast_end = blk.label.clone();
-            let generic_idx = ctx.new_block("apush.u31.generic");
+            let generic_idx = ctx.new_cold_block("apush.u31.generic");
             let merge_idx = ctx.new_block("apush.u31.merge");
             let generic_label = ctx.block_label(generic_idx);
             let merge_label = ctx.block_label(merge_idx);

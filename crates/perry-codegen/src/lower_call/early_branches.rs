@@ -530,7 +530,7 @@ pub fn try_lower_closure_typed_local_call(
             {
                 let fast_ok = ctx.block().icmp_ne(PTR, &target, "null");
                 let fast_idx = ctx.new_block("callback_plain_direct.fast");
-                let fallback_idx = ctx.new_block("callback_plain_direct.fallback");
+                let fallback_idx = ctx.new_cold_block("callback_plain_direct.fallback");
                 let merge_idx = ctx.new_block("callback_plain_direct.merge");
                 let fast_label = ctx.block_label(fast_idx);
                 let fallback_label = ctx.block_label(fallback_idx);
@@ -594,7 +594,7 @@ pub fn try_lower_closure_typed_local_call(
                     let expected_arity = declared_count.to_string();
                     let call_arity = lowered_args.len().to_string();
                     let fast_idx = ctx.new_block("closure_direct.fast");
-                    let fallback_idx = ctx.new_block("closure_direct.fallback");
+                    let fallback_idx = ctx.new_cold_block("closure_direct.fallback");
                     let merge_idx = ctx.new_block("closure_direct.merge");
                     let fast_label = ctx.block_label(fast_idx);
                     let fallback_label = ctx.block_label(fallback_idx);
@@ -848,7 +848,7 @@ pub(crate) fn emit_known_closure_body_call(
         };
         let any_number = guards.iter().any(|g| g.number);
         let typed_idx = ctx.new_block("closure_direct.typed_f64");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);
@@ -978,7 +978,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
 
         let typed_idx = ctx.new_block("closure_direct.typed_i32");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);
@@ -1078,7 +1078,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
 
         let typed_idx = ctx.new_block("closure_direct.typed_string");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);
@@ -1180,7 +1180,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
 
         let typed_idx = ctx.new_block("closure_direct.typed_i1");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);

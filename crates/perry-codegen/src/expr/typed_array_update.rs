@@ -128,7 +128,7 @@ pub(super) fn try_lower(
             return Ok(old);
         }
         let fast_idx = ctx.new_block("ta_update.number");
-        let slow_idx = ctx.new_block("ta_update.generic");
+        let slow_idx = ctx.new_cold_block("ta_update.generic");
         let merge_idx = ctx.new_block("ta_update.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);

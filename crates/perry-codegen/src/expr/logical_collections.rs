@@ -121,7 +121,7 @@ pub(crate) fn emit_private_site_guard(
     miss: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> String {
     let probe_idx = ctx.new_block("psite.shape");
-    let miss_idx = ctx.new_block("psite.miss");
+    let miss_idx = ctx.new_cold_block("psite.miss");
     let join_idx = ctx.new_block("psite.join");
     let probe_l = ctx.block_label(probe_idx);
     let miss_l = ctx.block_label(miss_idx);
@@ -186,7 +186,7 @@ fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box:
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.delete.fast");
-    let fallback_idx = ctx.new_block("map_number_key.delete.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.delete.fallback");
     let merge_idx = ctx.new_block("map_number_key.delete.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -1430,7 +1430,7 @@ fn lower_math_minmax_n(
             return Ok(fold(ctx, intrinsic, vals));
         };
         let fast_idx = ctx.new_block("math.minmax.fast");
-        let slow_idx = ctx.new_block("math.minmax.slow");
+        let slow_idx = ctx.new_cold_block("math.minmax.slow");
         let merge_idx = ctx.new_block("math.minmax.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);

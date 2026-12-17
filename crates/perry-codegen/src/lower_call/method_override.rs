@@ -536,7 +536,7 @@ pub(super) fn emit_pshape_argument_dispatch(
     }
 
     let fast_idx = ctx.new_block("pshape_arg.fast");
-    let fallback_idx = ctx.new_block("pshape_arg.fallback");
+    let fallback_idx = ctx.new_cold_block("pshape_arg.fallback");
     let merge_idx = ctx.new_block("pshape_arg.merge");
     let intermediate_idxs: Vec<usize> = (1..guarded.len())
         .map(|_| ctx.new_block("pshape_arg.guard_next"))
@@ -903,7 +903,7 @@ pub(super) fn emit_guarded_direct_method_call(
     let sub_case_idxs: Vec<usize> = (0..subclass_arms.len())
         .map(|i| ctx.new_block(&format!("method_direct.sub{i}")))
         .collect();
-    let fallback_idx = ctx.new_block("method_direct.fallback");
+    let fallback_idx = ctx.new_cold_block("method_direct.fallback");
     let merge_idx = ctx.new_block("method_direct.merge");
     let guard_label = ctx.block_label(guard_idx);
     let fast_label = ctx.block_label(fast_idx);
@@ -995,7 +995,7 @@ pub(super) fn emit_guarded_direct_method_call(
         for (i, (cid, shape, fast, public)) in targets.iter().enumerate() {
             let Some(test) = tests[i] else { continue };
             ctx.current_block = test;
-            let ordinary = ctx.new_block("method_direct.layout_miss");
+            let ordinary = ctx.new_cold_block("method_direct.layout_miss");
             let ordinary_l = ctx.block_label(ordinary);
             // Case 2c: a compiled `new C` births at C's family layout. Where
             // that layout is the birth pair's instance, its exact word enters
@@ -1342,7 +1342,7 @@ pub(super) fn emit_guarded_direct_method_call(
             }
 
             let typed_idx = ctx.new_block("typed_f64_recv_method.fast");
-            let generic_idx = ctx.new_block("typed_f64_recv_method.generic");
+            let generic_idx = ctx.new_cold_block("typed_f64_recv_method.generic");
             let typed_merge_idx = ctx.new_block("typed_f64_recv_method.merge");
             let typed_label = ctx.block_label(typed_idx);
             let generic_label = ctx.block_label(generic_idx);
@@ -1432,7 +1432,7 @@ pub(super) fn emit_guarded_direct_method_call(
             }
 
             let typed_idx = ctx.new_block("typed_f64_method.fast");
-            let generic_idx = ctx.new_block("typed_f64_method.generic");
+            let generic_idx = ctx.new_cold_block("typed_f64_method.generic");
             let typed_merge_idx = ctx.new_block("typed_f64_method.merge");
             let typed_label = ctx.block_label(typed_idx);
             let generic_label = ctx.block_label(generic_idx);
@@ -1516,7 +1516,7 @@ pub(super) fn emit_guarded_direct_method_call(
             }
 
             let typed_idx = ctx.new_block("typed_i32_method.fast");
-            let generic_idx = ctx.new_block("typed_i32_method.generic");
+            let generic_idx = ctx.new_cold_block("typed_i32_method.generic");
             let typed_merge_idx = ctx.new_block("typed_i32_method.merge");
             let typed_label = ctx.block_label(typed_idx);
             let generic_label = ctx.block_label(generic_idx);
@@ -1602,7 +1602,7 @@ pub(super) fn emit_guarded_direct_method_call(
             }
 
             let typed_idx = ctx.new_block("typed_i1_method.fast");
-            let generic_idx = ctx.new_block("typed_i1_method.generic");
+            let generic_idx = ctx.new_cold_block("typed_i1_method.generic");
             let typed_merge_idx = ctx.new_block("typed_i1_method.merge");
             let typed_label = ctx.block_label(typed_idx);
             let generic_label = ctx.block_label(generic_idx);
@@ -1689,7 +1689,7 @@ pub(super) fn emit_guarded_direct_method_call(
             }
 
             let typed_idx = ctx.new_block("typed_string_method.fast");
-            let generic_idx = ctx.new_block("typed_string_method.generic");
+            let generic_idx = ctx.new_cold_block("typed_string_method.generic");
             let typed_merge_idx = ctx.new_block("typed_string_method.merge");
             let typed_label = ctx.block_label(typed_idx);
             let generic_label = ctx.block_label(generic_idx);

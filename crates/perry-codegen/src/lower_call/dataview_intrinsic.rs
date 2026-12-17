@@ -408,7 +408,7 @@ fn emit_inline(
     // An integer read at a facts-proven site merges its lane as an i32 and
     // converts once after the merge (`int_merge` below).
     let int_merge = !is_set && kind_code <= 5 && admission == Admission::Proven;
-    let slow = ctx.new_block("dv.slow");
+    let slow = ctx.new_cold_block("dv.slow");
     let access_b = ctx.new_block("dv.access");
     let done = ctx.new_block("dv.done");
     let slow_l = ctx.block_label(slow);

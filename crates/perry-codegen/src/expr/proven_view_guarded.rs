@@ -128,7 +128,7 @@ pub(crate) fn try_lower_proven_view_guarded_load(
         let (ok, idx_i32) = emit_exact_index_test(ctx, idx_d, &len);
 
         let load_idx = ctx.new_block("pview.gget.load");
-        let slow_idx = ctx.new_block("pview.gget.slow");
+        let slow_idx = ctx.new_cold_block("pview.gget.slow");
         let merge_idx = ctx.new_block("pview.gget.merge");
         let load_label = ctx.block_label(load_idx);
         let slow_label = ctx.block_label(slow_idx);
@@ -218,7 +218,7 @@ pub(crate) fn try_lower_proven_view_guarded_store(
         };
 
         let store_idx = ctx.new_block("pview.gset.store");
-        let slow_idx = ctx.new_block("pview.gset.slow");
+        let slow_idx = ctx.new_cold_block("pview.gset.slow");
         let merge_idx = ctx.new_block("pview.gset.merge");
         let store_label = ctx.block_label(store_idx);
         let slow_label = ctx.block_label(slow_idx);

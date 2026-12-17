@@ -19,7 +19,7 @@ use super::*;
 /// check.
 fn lower_typeof_number_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) -> String {
     let fast_idx = ctx.new_block("typeof.num.fast");
-    let slow_idx = ctx.new_block("typeof.num.slow");
+    let slow_idx = ctx.new_cold_block("typeof.num.slow");
     let merge_idx = ctx.new_block("typeof.num.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

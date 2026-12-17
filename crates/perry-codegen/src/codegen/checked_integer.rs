@@ -380,7 +380,7 @@ pub(super) fn dispatch(
         args.push((I32, raw));
     }
     let run = ctx.new_block("integer.entry");
-    let fallback = ctx.new_block("integer.fallback");
+    let fallback = ctx.new_cold_block("integer.fallback");
     let result = ctx.new_block("integer.result");
     let run_label = ctx.block_label(run);
     let fallback_label = ctx.block_label(fallback);

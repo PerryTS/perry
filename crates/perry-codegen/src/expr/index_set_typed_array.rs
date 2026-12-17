@@ -70,7 +70,7 @@ pub(super) fn lower_inline_dyn_typed_array_set(
     // tier declined, so the site carries it once.
     let ta_idx = ctx.new_block("dynarr.ta");
     let array_idx = ctx.new_block("dynarr.array");
-    let slow_idx = ctx.new_block("dynarr.slow");
+    let slow_idx = ctx.new_cold_block("dynarr.slow");
     let done_idx = ctx.new_block("dynarr.done");
     let ta_label = ctx.block_label(ta_idx);
     let array_label = ctx.block_label(array_idx);
@@ -216,7 +216,9 @@ fn emit_inline_ta_set(
 ) -> Option<OwnDecline> {
     let fast_idx = ctx.new_block("tav.set.fast");
     let store_idx = ctx.new_block("tav.set.store");
-    let own_slow_idx = decline.is_none().then(|| ctx.new_block("tav.set.slow"));
+    let own_slow_idx = decline
+        .is_none()
+        .then(|| ctx.new_cold_block("tav.set.slow"));
     let merge_idx = ctx.new_block("tav.set.merge");
     let fast_label = ctx.block_label(fast_idx);
     let store_label = ctx.block_label(store_idx);

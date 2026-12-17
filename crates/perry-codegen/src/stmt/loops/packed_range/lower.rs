@@ -145,7 +145,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
     }
 
     let fast_pre_idx = ctx.new_block("packed_f64_range.loop.fast.preheader");
-    let slow_pre_idx = ctx.new_block("packed_f64_range.loop.slow.preheader");
+    let slow_pre_idx = ctx.new_cold_block("packed_f64_range.loop.slow.preheader");
     let merge_idx = ctx.new_block("packed_f64_range.loop.merge");
     let fast_pre_label = ctx.block_label(fast_pre_idx);
     let slow_pre_label = ctx.block_label(slow_pre_idx);

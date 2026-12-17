@@ -1302,7 +1302,8 @@ fn lower_unguarded(
                                     TypedFeedbackContract::numeric_array_set_index(),
                                 );
                                 let fast_idx = ctx.new_block("idxset.bounded_numeric_fast");
-                                let fallback_idx = ctx.new_block("idxset.bounded_numeric_fallback");
+                                let fallback_idx =
+                                    ctx.new_cold_block("idxset.bounded_numeric_fallback");
                                 let merge_idx = ctx.new_block("idxset.bounded_numeric_merge");
                                 let fast_label = ctx.block_label(fast_idx);
                                 let fallback_label = ctx.block_label(fallback_idx);

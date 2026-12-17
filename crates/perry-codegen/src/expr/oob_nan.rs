@@ -227,7 +227,7 @@ fn lower_side(ctx: &mut FnCtx<'_>, e: &Expr, side: Side) -> Result<(String, (Str
                 truthy_num
             } else {
                 let hot_end = ctx.block().label.clone();
-                let cold_b = ctx.new_block("oobnan.or.cold");
+                let cold_b = ctx.new_cold_block("oobnan.or.cold");
                 let join_b = ctx.new_block("oobnan.or.join");
                 let (cold_l, join_l) = (ctx.block_label(cold_b), ctx.block_label(join_b));
                 ctx.block().cond_br(&exotic, &cold_l, &join_l);
@@ -281,7 +281,7 @@ fn lower_split(
                 ("false", x) | (x, "false") => x.to_owned(),
                 (a, b) => ctx.block().or(I1, a, b),
             };
-            let generic_b = ctx.new_block("oobnan.generic");
+            let generic_b = ctx.new_cold_block("oobnan.generic");
             let fast_b = ctx.new_block("oobnan.fast");
             let done_b = ctx.new_block("oobnan.done");
             let (generic_l, fast_l, done_l) = (

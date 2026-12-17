@@ -123,7 +123,7 @@ pub(super) fn try_lower_imported_object_method_call(
         .push((closure_symbol.clone(), DOUBLE, closure_params));
 
     let cache_idx = ctx.new_block("imported_object.cache_guard");
-    let fallback_idx = ctx.new_block("imported_object.fallback");
+    let fallback_idx = ctx.new_cold_block("imported_object.fallback");
     let merge_idx = ctx.new_block("imported_object.merge");
     let cache_label = ctx.block_label(cache_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -264,7 +264,7 @@ pub(super) fn try_lower_dynamic_object_method_call(
 
     let key_index = ctx.strings.intern(property);
     let dispatch_global = ctx.strings.static_dispatch_global(key_index);
-    let fallback_idx = ctx.new_block("object_candidate.fallback");
+    let fallback_idx = ctx.new_cold_block("object_candidate.fallback");
     let merge_idx = ctx.new_block("object_candidate.merge");
     let fallback_label = ctx.block_label(fallback_idx);
     let merge_label = ctx.block_label(merge_idx);

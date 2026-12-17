@@ -438,7 +438,7 @@ pub(crate) fn try_lower_fact_add_tree(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<O
         }
     }
     let values: Vec<String> = values.into_iter().map(|v| v.expect("lowered")).collect();
-    let gen_i = ctx.new_block("rloop.tree.generic");
+    let gen_i = ctx.new_cold_block("rloop.tree.generic");
     let merge_i = ctx.new_block("rloop.tree.merge");
     let gen_l = ctx.block_label(gen_i);
     let merge_l = ctx.block_label(merge_i);

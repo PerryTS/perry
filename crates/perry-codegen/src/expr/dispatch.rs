@@ -920,7 +920,7 @@ pub(crate) fn math_operand_is_proven_number(ctx: &FnCtx<'_>, expr: &Expr) -> boo
 pub(crate) fn emit_math_to_number(ctx: &mut FnCtx<'_>, raw: &str) -> String {
     let plain = crate::codegen::emit_plain_number_test(ctx.block(), raw);
     let entry_label = ctx.block().label.clone();
-    let slow_idx = ctx.new_block("math.tonum.slow");
+    let slow_idx = ctx.new_cold_block("math.tonum.slow");
     let merge_idx = ctx.new_block("math.tonum.merge");
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);

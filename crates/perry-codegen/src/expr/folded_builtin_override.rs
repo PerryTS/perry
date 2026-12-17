@@ -495,7 +495,7 @@ fn lower_pre_read_entry(
     let recv = group.reread_emitted(ctx, rooted_recv);
     let args = group.reread_all(ctx)?;
 
-    let generic_idx = ctx.new_block("arrentry.generic");
+    let generic_idx = ctx.new_cold_block("arrentry.generic");
     let direct_idx = ctx.new_block("arrentry.direct");
     let merge_idx = ctx.new_block("arrentry.merge");
     let generic_label = ctx.block_label(generic_idx);

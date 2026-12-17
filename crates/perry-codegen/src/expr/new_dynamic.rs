@@ -929,7 +929,7 @@ fn lower_cjs_class_ref_new(
         let shared_bits = ctx.block().bitcast_double_to_i64(&shared);
         let same = ctx.block().icmp_eq(I64, &callee_bits, &shared_bits);
         let hit_idx = ctx.new_block("cjsclass.hit");
-        let miss_idx = ctx.new_block("cjsclass.miss");
+        let miss_idx = ctx.new_cold_block("cjsclass.miss");
         let join_idx = ctx.new_block("cjsclass.join");
         let hit_l = ctx.block_label(hit_idx);
         let miss_l = ctx.block_label(miss_idx);

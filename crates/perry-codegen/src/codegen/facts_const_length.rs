@@ -69,7 +69,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> anyhow::Result<Option<S
         let actual = actual?;
         let same = ctx.block().fcmp("oeq", &actual, &constant);
         crate::verify_facts::tick(ctx);
-        let miss = ctx.new_block("const.length.verify_miss");
+        let miss = ctx.new_cold_block("const.length.verify_miss");
         let next = ctx.new_block("const.length.admitted");
         let miss_l = ctx.block_label(miss);
         let next_l = ctx.block_label(next);

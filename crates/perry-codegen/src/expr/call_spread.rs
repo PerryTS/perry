@@ -142,7 +142,7 @@ pub(crate) fn emit_spread_append(
         );
         return;
     };
-    let slow = ctx.new_block("spreaditer.generic");
+    let slow = ctx.new_cold_block("spreaditer.generic");
     let merge = ctx.new_block("spreaditer.merge");
     let slow_l = ctx.block_label(slow);
     let merge_l = ctx.block_label(merge);
