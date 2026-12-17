@@ -302,7 +302,7 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     let b0_idx = (n >= 1 && !words).then(|| ctx.new_block("streqlit.b0"));
     let bl_idx = (n >= 2 && !words).then(|| ctx.new_block("streqlit.bl"));
     let bm_idx = (n == 3).then(|| ctx.new_block("streqlit.bm"));
-    let slow_idx = (n > 16).then(|| ctx.new_block("streqlit.slow"));
+    let slow_idx = (n > 16).then(|| ctx.new_cold_block("streqlit.slow"));
     let true_idx = ctx.new_block("streqlit.true");
     let false_idx = ctx.new_block("streqlit.false");
     let merge_idx = ctx.new_block("streqlit.merge");
@@ -569,7 +569,7 @@ fn lower_dynamic_compare_bits(
     let both_plain = ctx.block().and(I1, &l_plain, &r_plain);
 
     let fast_idx = ctx.new_block("dyncmp.num");
-    let slow_idx = ctx.new_block("dyncmp.slow");
+    let slow_idx = ctx.new_cold_block("dyncmp.slow");
     let merge_idx = ctx.new_block("dyncmp.merge");
     let fast_l = ctx.block_label(fast_idx);
     let slow_l = ctx.block_label(slow_idx);
@@ -781,7 +781,7 @@ fn lower_loose_eq_inline_any(ctx: &mut FnCtx<'_>, l: &str, r: &str) -> String {
     let num_idx = ctx.new_block("looseeq.num");
     let other_idx = ctx.new_block("looseeq.other");
     let nullish_idx = ctx.new_block("looseeq.nullish");
-    let slow_idx = ctx.new_block("looseeq.slow");
+    let slow_idx = ctx.new_cold_block("looseeq.slow");
     let true_idx = ctx.new_block("looseeq.true");
     let false_idx = ctx.new_block("looseeq.false");
     let merge_idx = ctx.new_block("looseeq.merge");
@@ -862,7 +862,7 @@ fn lower_strict_eq_inline_any(
 
     let same_idx = ctx.new_block("anyeq.same");
     let diff_idx = ctx.new_block("anyeq.diff");
-    let slow_idx = ctx.new_block("anyeq.slow");
+    let slow_idx = ctx.new_cold_block("anyeq.slow");
     let true_idx = ctx.new_block("anyeq.true");
     let false_idx = ctx.new_block("anyeq.false");
     let merge_idx = ctx.new_block("anyeq.merge");
@@ -1071,7 +1071,7 @@ fn lower_relational_against_number(
     let primitive = ctx.block().or(I1, &is_plain_number, &is_singleton);
 
     let fast_idx = ctx.new_block("relnum.fast");
-    let slow_idx = ctx.new_block("relnum.slow");
+    let slow_idx = ctx.new_cold_block("relnum.slow");
     let merge_idx = ctx.new_block("relnum.merge");
     let fast_l = ctx.block_label(fast_idx);
     let slow_l = ctx.block_label(slow_idx);
@@ -1154,7 +1154,7 @@ fn lower_short_heap_string_eq(
     let heap_two_idx = ctx.new_block("streq.heap.two");
     let heap_middle_idx = ctx.new_block("streq.heap.middle");
     let heap_middle_byte_idx = ctx.new_block("streq.heap.middle.byte");
-    let heap_slow_idx = ctx.new_block("streq.heap.slow");
+    let heap_slow_idx = ctx.new_cold_block("streq.heap.slow");
     let heap_valid_l = ctx.block_label(heap_valid_idx);
     let heap_len_l = ctx.block_label(heap_len_idx);
     let heap_first_l = ctx.block_label(heap_first_idx);

@@ -1263,9 +1263,9 @@ pub fn detect_native_instance_creation_with_context(
         // Only the fetch intrinsics prove that the result is a native Response.
         // An ExternFuncRef named `fetch` can instead be an imported user function
         // (e.g. npm-registry-fetch) returning an ordinary JavaScript object.
-        Expr::FetchWithOptions { .. }
-        | Expr::FetchGetWithAuth { .. }
-        | Expr::FetchPostWithAuth { .. } => Some(("fetch".to_string(), "Response".to_string())),
+        Expr::FetchGetWithAuth { .. } | Expr::FetchPostWithAuth { .. } => {
+            Some(("fetch".to_string(), "Response".to_string()))
+        }
         Expr::NativeMethodCall {
             module,
             object: None,

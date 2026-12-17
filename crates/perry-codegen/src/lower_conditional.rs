@@ -115,7 +115,7 @@ pub(crate) fn lower_truthy(ctx: &mut FnCtx<'_>, cond_val: &str, cond_expr: &Expr
 
     let num_idx = ctx.new_block("truthy.num");
     let tag_idx = ctx.new_block("truthy.tag");
-    let slow_idx = ctx.new_block("truthy.slow");
+    let slow_idx = ctx.new_cold_block("truthy.slow");
     let merge_idx = ctx.new_block("truthy.merge");
     let num_l = ctx.block_label(num_idx);
     let tag_l = ctx.block_label(tag_idx);

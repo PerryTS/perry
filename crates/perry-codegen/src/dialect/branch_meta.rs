@@ -25,6 +25,9 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         if meta.byte_view_version {
             parts.push("!perry.byte_view.version !{}".to_string());
         }
+        if let Some(cold_true) = meta.cold_arm {
+            parts.push(crate::inst::cold_arm_prof(cold_true));
+        }
         attach_trailing_metadata(self.ctx, self.metadata, Some(inst), &parts)
     }
 }

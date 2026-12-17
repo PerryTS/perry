@@ -818,7 +818,7 @@ fn lower_bounded_array_index_get(
     };
 
     let fast_idx = ctx.new_block("bidx.receiver_region.fast");
-    let fallback_idx = ctx.new_block("bidx.receiver_region.fallback");
+    let fallback_idx = ctx.new_cold_block("bidx.receiver_region.fallback");
     let merge_idx = ctx.new_block("bidx.receiver_region.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);

@@ -1,0 +1,1 @@
+- `fetch()` of `blob:` and `data:` URLs now answers as Node does (status, headers, Range requests, binary bodies) instead of rejecting with "fetch failed"; `about:`, `file:` and other schemes reject with Node's causes.

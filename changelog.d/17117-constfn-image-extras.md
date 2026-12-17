@@ -1,0 +1,1 @@
+- Startup is faster (Freehand --version: 45k fewer instructions): ConstFn shape extras live in the seed image and are claimed once (#17117).

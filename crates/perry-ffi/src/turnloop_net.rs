@@ -333,6 +333,7 @@ unsafe extern "C" {
     fn js_perry_net_queued_bytes(id: i64) -> usize;
     fn js_perry_net_is_live(id: i64) -> i32;
     fn js_perry_net_live_handles() -> usize;
+    fn js_perry_net_issue_submitted();
     fn js_perry_net_local_address(
         id: i64,
         out: *mut u8,
@@ -872,6 +873,18 @@ pub fn live_handles() -> usize {
             unsafe { js_perry_net_live_handles() }
         },
         0
+    )
+}
+
+/// Issue the operations submitted so far, so that a connect is on the wire
+/// before the poll phase. Their completions are still dispatched there.
+pub fn issue_submitted() {
+    runtime_call!(
+        {
+            // SAFETY: takes no arguments and runs no JS.
+            unsafe { js_perry_net_issue_submitted() }
+        },
+        ()
     )
 }
 

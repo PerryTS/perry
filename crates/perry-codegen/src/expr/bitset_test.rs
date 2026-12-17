@@ -151,7 +151,7 @@ pub(super) fn try_lower_u32_bitset_test(
 
     let header_idx = ctx.new_block("u32bitset.header");
     let fast_idx = ctx.new_block("u32bitset.fast");
-    let slow_idx = ctx.new_block("u32bitset.slow");
+    let slow_idx = ctx.new_cold_block("u32bitset.slow");
     let merge_idx = ctx.new_block("u32bitset.merge");
     let header_label = ctx.block_label(header_idx);
     let fast_label = ctx.block_label(fast_idx);

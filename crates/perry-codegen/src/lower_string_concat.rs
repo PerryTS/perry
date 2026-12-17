@@ -293,7 +293,7 @@ pub(crate) fn str_operand_handle_tag_dispatched(
         .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);
 
     let heap_idx = ctx.new_block("strrecv.heap");
-    let cold_idx = ctx.new_block("strrecv.cold");
+    let cold_idx = ctx.new_cold_block("strrecv.cold");
     let merge_idx = ctx.new_block("strrecv.merge");
     let heap_label = ctx.block_label(heap_idx);
     let cold_label = ctx.block_label(cold_idx);

@@ -339,7 +339,7 @@ fn lower_predicted_class_field_get(
     let obj_bits = ctx.block().bitcast_double_to_i64(&obj_box);
     let token_idx = ctx.new_block("pget.class.token");
     let hit_idx = ctx.new_block("pget.class.hit");
-    let miss_idx = ctx.new_block("pget.class.miss");
+    let miss_idx = ctx.new_cold_block("pget.class.miss");
     let merge_idx = ctx.new_block("pget.class.merge");
     let token_label = ctx.block_label(token_idx);
     let hit_label = ctx.block_label(hit_idx);
@@ -753,7 +753,7 @@ pub(crate) fn lower_property_site_tail(
     };
 
     let recv_idx = ctx.new_block("pget.recv_ok");
-    let call_idx = ctx.new_block("pget.slow");
+    let call_idx = ctx.new_cold_block("pget.slow");
     let other_idx = ctx.new_block("pget.recv_other");
     let merge_idx = ctx.new_block("pget.recv_merge");
     let recv_label = ctx.block_label(recv_idx);

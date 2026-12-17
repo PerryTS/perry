@@ -286,7 +286,7 @@ pub(crate) fn witness(ctx: &mut FnCtx<'_>) {
     blk.store(I64, &n1, &slot);
     let inside = blk.icmp_ule(I64, &n1, &t.bound.to_string());
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("loop_trip.verify_miss");
+    let miss = ctx.new_cold_block("loop_trip.verify_miss");
     let next = ctx.new_block("loop_trip.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&inside, &next_l, &miss_l);
@@ -336,7 +336,7 @@ pub(crate) fn end(ctx: &mut FnCtx<'_>, opened: bool) {
     let effects = ctx.func.gc_effects();
     let call = (scope.start..stop)
         .filter(|&idx| !own(idx))
-        .find_map(|idx| collecting_call(&ctx.func.blocks()[idx], &effects));
+        .find_map(|idx| collecting_call(&ctx.func.blocks()[idx], &effects, &[]));
     let needs_entry = !scope.polls.is_empty() || !scope.child_entries.is_empty();
     let bounded = scope
         .trip
@@ -409,7 +409,13 @@ pub(crate) fn end(ctx: &mut FnCtx<'_>, opened: bool) {
 
 /// The first call in `block` that may collect or run user code (module
 /// docs, 2), by its callee.
-fn collecting_call(block: &crate::block::LlBlock, effects: &GcEffects) -> Option<String> {
+/// `module_leaves` names helpers the module defines itself that the caller
+/// knows to be leaves; the table does not list them.
+pub(super) fn collecting_call(
+    block: &crate::block::LlBlock,
+    effects: &GcEffects,
+    module_leaves: &[&str],
+) -> Option<String> {
     let insts = block.insts();
     if matches!(insts.last(), Some(LlInst::Unreachable)) {
         return None;
@@ -423,6 +429,7 @@ fn collecting_call(block: &crate::block::LlBlock, effects: &GcEffects) -> Option
         // (`llvm.experimental.*`), which can wrap a collecting call.
         (callee.starts_with("llvm.") && !callee.starts_with("llvm.experimental."))
             || matches!(callee, "js_shadow_slot_set" | "js_shadow_slot_bind")
+            || module_leaves.contains(&callee)
             || effects.classify_direct_callee(callee) == GcCallEffect::CannotCollect
     };
     insts.iter().find_map(|inst| match inst {
@@ -433,6 +440,20 @@ fn collecting_call(block: &crate::block::LlBlock, effects: &GcEffects) -> Option
     })
 }
 
+/// Where the `@` of a direct callee is: the first `@name(` or `%name(` token
+/// is the callee, so a global that is only an argument (`call void %f(ptr
+/// @g)`) does not hide an indirect call.
+fn raw_direct_callee_at(rest: &str) -> Option<usize> {
+    rest.char_indices()
+        .filter(|(_, c)| matches!(c, '@' | '%'))
+        .find(|(at, _)| {
+            let name = rest[at + 1..]
+                .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "_.$-".contains(c));
+            name.starts_with('(') && !rest[at + 1..].starts_with('(')
+        })
+        .and_then(|(at, c)| (c == '@').then_some(at))
+}
+
 /// [`collecting_call`] for a pre-rendered line: any `call` or `invoke` in it
 /// of anything but inline asm or a leaf.
 fn raw_collecting_call(line: &str, leaf: &dyn Fn(&str) -> bool) -> Option<String> {
@@ -441,7 +462,7 @@ fn raw_collecting_call(line: &str, leaf: &dyn Fn(&str) -> bool) -> Option<String
         for (at, _) in line.match_indices(op) {
             let rest = &line[at + op.len()..];
             // The callee is the first global or the inline asm of this call.
-            let name_at = rest.find('@');
+            let name_at = raw_direct_callee_at(rest);
             let asm_at = rest.find("asm ");
             let callee = match (name_at, asm_at) {
                 (Some(n), Some(a)) if a < n => continue,
@@ -1203,6 +1224,15 @@ mod tests {
             )
             .as_deref(),
             Some("perry_fn_m__f$sig")
+        );
+        assert_eq!(
+            call("  %r1 = call double %fp(ptr @js_leaf)").as_deref(),
+            Some("<indirect>")
+        );
+        assert_eq!(
+            call("  %r1 = invoke ptr addrspace(1) %fp(ptr @js_leaf) to label %a unwind label %b")
+                .as_deref(),
+            Some("<indirect>")
         );
         assert_eq!(call("  call void @js_leaf()"), None);
         assert_eq!(call("  %r2 = call double @llvm.fabs.f64(double %r1)"), None);

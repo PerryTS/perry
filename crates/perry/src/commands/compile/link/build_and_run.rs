@@ -287,6 +287,9 @@ pub(crate) fn build_and_run_link(
                     android_exports_map(&android_companion_imports),
                 )?;
                 cmd.arg(format!("-Wl,--version-script={}", script.display()));
+                // Only `dlsym` refers to the hook, so nothing else extracts its archive
+                // member. Without a definition, lld ignores the option.
+                cmd.arg(format!("-Wl,-u,{ANDROID_DEVICE_CHECK_HOOK}"));
                 android_exports_script = Some(script);
             }
         } else if is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos {
@@ -347,21 +350,6 @@ pub(crate) fn build_and_run_link(
                 && matches!(target, None | Some("linux")),
             verbose,
         )?;
-        super::wrapper_hooks::add_link_args(
-            &mut cmd,
-            !(is_linux || is_android || is_harmonyos),
-            is_cross_ios || is_cross_visionos || is_cross_macos || is_cross_tvos,
-            is_watchos || is_visionos,
-            well_known_libs,
-        );
-        if let Some(object) = super::wrapper_hooks::absent_hook_object(
-            !(is_linux || is_android || is_harmonyos),
-            target,
-            well_known_libs,
-            &ctx.cache_dir,
-        )? {
-            cmd.arg(object);
-        }
         // PERRY_LINK_MAP=<path> — emit a linker map (which archive each symbol
         // resolves from) for diagnosing dup-symbol / shadowing bugs. Honor it on
         // every non-Windows linker, not just native macOS. GNU ld (ELF) spells
@@ -437,20 +425,6 @@ pub(crate) fn build_and_run_link(
             || is_watchos
             || is_tvos
             || is_windows);
-    // Install hooks of the linked wrappers, named from the SOURCE archives:
-    // `prepare_well_known` below rewrites them into cache files whose names
-    // no longer map to a hook (#Windows: no /INCLUDE was emitted, the weak
-    // stdlib defaults won, and the first call through a routed wrapper
-    // aborted with "wrapper archive is not linked").
-    let wrapper_install_hooks: Vec<&'static str> = source_well_known_libs
-        .iter()
-        .filter_map(|wk| {
-            wk.file_stem()
-                .and_then(|stem| stem.to_str())
-                .map(|stem| stem.trim_start_matches("lib"))
-                .and_then(perry_codegen::ext_registry::wrapper_install_hook)
-        })
-        .collect();
     let prepare_well_known = || {
         let cacheable = std::sync::atomic::AtomicBool::new(true);
         let failed = || cacheable.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -587,17 +561,6 @@ pub(crate) fn build_and_run_link(
                 if wrappers_precede_stdlib {
                     for wk in &well_known_libs {
                         cmd.arg(wk);
-                    }
-                }
-                // The stdlib's `external-*` adapters name wrapper symbols that
-                // carry weak defaults on MSVC (perry-stdlib
-                // `common::wrapper_imports`), and a weak reference does not
-                // pull an archive member. Force each linked wrapper's own
-                // object in through its install hook, so its definitions
-                // always replace the defaults whatever else references it.
-                if is_windows {
-                    for hook in &wrapper_install_hooks {
-                        cmd.arg(format!("/INCLUDE:{hook}"));
                     }
                 }
                 // Tier-3 (tvOS/watchOS) std-duplication dedup; no-op elsewhere.
@@ -1945,12 +1908,17 @@ pub(crate) fn build_and_run_link(
 /// `-Zbuild-std` / `-Zbuild-std-features` exactly as the workspace's
 /// `.cargo/config.toml` `[unstable]` table sets them for every perry archive.
 /// A native crate built outside the workspace gets them on its command line.
-/// The Android version script: the JNI entry points (patterns: lld rejects
-/// a named global the program doesn't define) plus, by name, the Perry
-/// symbols that bundled companion `.so` files import.
+/// The optional device check of a native library, which `perry-ui-android`'s
+/// `device_check` finds with `dlsym`.
+const ANDROID_DEVICE_CHECK_HOOK: &str = "perry_device_unsupported_reason";
+
+/// The Android version script: the JNI entry points and the device check hook
+/// (patterns: lld rejects a named global the program doesn't define) plus, by
+/// name, the Perry symbols that bundled companion `.so` files import.
 fn android_exports_map(companion_imports: &std::collections::BTreeSet<String>) -> String {
-    let mut map =
-        String::from("{\n  global:\n    Java_*;\n    JNI_On*;\n    ANativeActivity_on*;\n");
+    let mut map = format!(
+        "{{\n  global:\n    Java_*;\n    JNI_On*;\n    ANativeActivity_on*;\n    {ANDROID_DEVICE_CHECK_HOOK}*;\n"
+    );
     for symbol in companion_imports {
         map.push_str(&format!("    {symbol};\n"));
     }
@@ -2035,6 +2003,18 @@ mod native_glibc_link_tests {
             false,
             Some("aarch64-linux-android")
         ));
+    }
+}
+
+#[cfg(test)]
+mod android_exports_tests {
+    /// A pattern, because most apps have no hook and lld rejects an undefined exact name.
+    #[test]
+    fn the_optional_device_check_hook_is_exported() {
+        let map = super::android_exports_map(&Default::default());
+        let (global, local) = map.split_once("local:").expect("a local section");
+        assert!(global.contains("perry_device_unsupported_reason*;"));
+        assert!(local.contains("*;"));
     }
 }
 

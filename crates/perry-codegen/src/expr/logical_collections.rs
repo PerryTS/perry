@@ -26,20 +26,11 @@
 //! **Two unrooted accumulators.** `Math.min`/`Math.max` with three or more
 //! arguments allocate a scratch array and then thread a **raw `ArrayHeader*`**
 //! through `js_array_push_f64` — across each remaining argument's own lowering.
-//! `Math.min(f(), g(), h())` therefore pushed into a pre-move address. The
-//! static-headers path of `fetch(url, { headers: { k: f() } })` has the same
-//! shape with `js_object_alloc`. Both are #7154's `ObjectSpread` bug, and
+//! `Math.min(f(), g(), h())` therefore pushed into a pre-move address. It is
+//! #7154's `ObjectSpread` bug, and
 //! because what is stale is a raw `i64` derived above the window rather than a
 //! NaN-boxed double, #7280's `root_reload` structurally cannot repair either
 //! (slice 1b's finding 2).
-//!
-//! **`fetch`'s three string operands.** `url`, `method` and `body` sat in
-//! registers across the whole headers construction *and* across
-//! `js_fetch_headers_to_json`, which enumerates the own properties of a
-//! program-supplied value and so can re-enter user code through an accessor —
-//! the argument `Expr::ObjectSpread` already makes for `js_object_copy_own_fields`
-//! below. That step is emitted rather than lowered, so the window is stated
-//! rather than derived: see `with_operands_rooted_across_call`.
 
 pub(crate) mod for_in_live;
 pub(crate) mod for_in_slot;
@@ -48,7 +39,7 @@ use anyhow::{bail, Result};
 use perry_hir::{Expr, ObjectPart};
 
 use crate::lower_conditional::lower_logical;
-use crate::nanbox::{double_literal, POINTER_MASK_I64, TAG_UNDEFINED};
+use crate::nanbox::{double_literal, TAG_UNDEFINED};
 use crate::rooting::{self, Arg, Repr};
 use crate::type_analysis::string_value_is_runtime_guaranteed;
 use crate::types::{DOUBLE, I32, I64, PTR};
@@ -130,7 +121,7 @@ pub(crate) fn emit_private_site_guard(
     miss: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> String {
     let probe_idx = ctx.new_block("psite.shape");
-    let miss_idx = ctx.new_block("psite.miss");
+    let miss_idx = ctx.new_cold_block("psite.miss");
     let join_idx = ctx.new_block("psite.join");
     let probe_l = ctx.block_label(probe_idx);
     let miss_l = ctx.block_label(miss_idx);
@@ -195,7 +186,7 @@ fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box:
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.delete.fast");
-    let fallback_idx = ctx.new_block("map_number_key.delete.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.delete.fallback");
     let merge_idx = ctx.new_block("map_number_key.delete.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -336,161 +327,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 );
                 Ok(nanbox_pointer_inline(blk, &result))
             })
-        }
-
-        // -------- fetch(url, { method, body, headers }) --------
-        // Build a runtime headers object from the static (key, dynamic-value)
-        // pairs, JSON-stringify it, and pass everything to
-        // `js_fetch_with_options(url, method, body, headers_json)` which
-        // returns a `*mut Promise`. The result is NaN-boxed with POINTER_TAG
-        // so the rest of the await/then machinery sees a normal Promise.
-        Expr::FetchWithOptions {
-            url,
-            method,
-            body,
-            headers,
-            headers_dynamic,
-            signal,
-            redirect,
-        } => {
-            // Drop BodyInit state a throwing operand could leave behind.
-            ctx.block().call(DOUBLE, "js_response_body_init_reset", &[]);
-            // Lower `init.signal` / `init.redirect` (when present) with the
-            // other operands so they can be stashed for
-            // `js_fetch_with_options` right before the call below.
-            let mut operands: Vec<&Expr> = vec![url, method, body];
-            let signal_index = signal.as_ref().map(|s| {
-                let index = operands.len();
-                operands.push(s);
-                index
-            });
-            let redirect_index = redirect.as_ref().map(|r| {
-                let index = operands.len();
-                operands.push(r);
-                index
-            });
-            // The window is STATED, not derived (`with_operands_rooted_across_call`):
-            // the across step ends in `js_fetch_headers_to_json`, which enumerates
-            // the own properties of a program-supplied value and therefore can run
-            // a user accessor — the same argument `Expr::ObjectSpread` makes for
-            // `js_object_copy_own_fields` below. No property of the *headers
-            // expression* can rule that out, and `fetch` is about to do I/O, so
-            // the three string operands pay for slots unconditionally.
-            rooting::with_operands_rooted_across_call(
-                ctx,
-                &operands,
-                |ctx| {
-                    // Obtain the headers as a NaN-boxed object value, then
-                    // JSON-stringify it. Two cases:
-                    //   * `headers_dynamic` — the headers value was a variable, a
-                    //     spread literal, or a call (`Object.assign`/`new
-                    //     Headers`/`JSON.parse`). Lower it directly;
-                    //     `js_json_stringify` enumerates its own properties at
-                    //     runtime (#4932).
-                    //   * otherwise — statically-extracted `{ "k": v, ... }`
-                    //     pairs, which we build into a fresh object field-by-field.
-                    let headers_obj_box = if let Some(hexpr) = headers_dynamic {
-                        lower_expr(ctx, hexpr)?
-                    } else {
-                        // Build the headers object: js_object_alloc(0, N) followed
-                        // by js_object_set_field_by_name for each (key, value).
-                        let n_str = (headers.len() as u32).to_string();
-                        let zero_str = "0".to_string();
-                        let headers_handle = ctx.block().call(
-                            I64,
-                            "js_object_alloc",
-                            &[(I32, &zero_str), (I32, &n_str)],
-                        );
-                        // #7615 slice 2: the half-built headers object was a raw
-                        // `i64` across every value's lowering — #7154's
-                        // `ObjectSpread` bug in a second arm.
-                        let protect =
-                            rooting::any_operand_may_collect(ctx, headers.iter().map(|(_, v)| v));
-                        rooting::with_rooted_accumulator(
-                            ctx,
-                            Repr::Ptr,
-                            &headers_handle,
-                            protect,
-                            |ctx, acc| {
-                                for (key, val_expr) in headers {
-                                    let key_idx = ctx.strings.intern(key);
-                                    let key_handle_global =
-                                        format!("@{}", ctx.strings.entry(key_idx).handle_global);
-                                    let v_box = lower_expr(ctx, val_expr)?;
-                                    let key_raw = {
-                                        let blk = ctx.block();
-                                        let key_box = blk.load(DOUBLE, &key_handle_global);
-                                        let key_bits = blk.bitcast_double_to_i64(&key_box);
-                                        blk.and(I64, &key_bits, POINTER_MASK_I64)
-                                    };
-                                    acc.call_void(
-                                        ctx,
-                                        "js_object_set_field_by_name",
-                                        &[Arg::Plain(I64, &key_raw), Arg::Plain(DOUBLE, &v_box)],
-                                    );
-                                }
-                                Ok(())
-                            },
-                            |ctx, headers_handle| {
-                                let blk = ctx.block();
-                                Ok(nanbox_pointer_inline(blk, headers_handle))
-                            },
-                        )?
-                    };
-                    // Stringify the headers value into the flat `{name:value}`
-                    // JSON that `js_fetch_with_options` parses. Routed through
-                    // `js_fetch_headers_to_json` (not the generic
-                    // `js_json_stringify`) so a `Headers` instance — a fetch-band
-                    // registry handle, e.g. `headers: new Headers(h)` — is read
-                    // from its registry instead of being dereferenced as a heap
-                    // pointer (the `js_json_stringify`-on-handle SIGSEGV; same
-                    // #5559/#5560 handle-band family).
-                    let blk = ctx.block();
-                    Ok(blk.call(
-                        I64,
-                        "js_fetch_headers_to_json",
-                        &[(DOUBLE, &headers_obj_box)],
-                    ))
-                },
-                |ctx, vals, headers_str| {
-                    let blk = ctx.block();
-                    // The runtime takes a raw URL StringHeader pointer or native
-                    // Request handle (i64), followed by raw string pointers.
-                    // `body` may be undefined → unbox produces 0 which the
-                    // runtime treats as "no body" via string_from_header(). The
-                    // conversion happens BELOW the re-read, which is the only
-                    // place it can be correct (slice 1b's `BufferSlice` finding).
-                    let url_handle = blk.call(I64, "js_fetch_input_ptr", &[(DOUBLE, &vals[0])]);
-                    // #11519: `method: "GET"` built at runtime is an inline SSO
-                    // string; the runtime copies it out on entry.
-                    let method_handle = crate::expr::unbox_ffi_str_arg(blk, &vals[1]);
-                    // The shared BodyInit classifier: a stream or async-iterable
-                    // body is handed to `js_fetch_with_options` out of band.
-                    let body_handle =
-                        blk.call(I64, "js_response_body_init_ptr", &[(DOUBLE, &vals[2])]);
-                    // Stash the AbortSignal so `js_fetch_with_options` can cancel
-                    // the request when it aborts (`controller.abort()` /
-                    // `AbortSignal.timeout`).
-                    if let Some(index) = signal_index {
-                        let sig = &vals[index];
-                        blk.call_void("js_fetch_set_pending_signal", &[(DOUBLE, sig)]);
-                    }
-                    if let Some(index) = redirect_index {
-                        blk.call_void("js_fetch_set_pending_redirect", &[(DOUBLE, &vals[index])]);
-                    }
-                    let promise = blk.call(
-                        I64,
-                        "js_fetch_with_options",
-                        &[
-                            (I64, &url_handle),
-                            (I64, &method_handle),
-                            (I64, &body_handle),
-                            (I64, &headers_str),
-                        ],
-                    );
-                    Ok(nanbox_pointer_inline(blk, &promise))
-                },
-            )
         }
 
         // -------- arr.some(callback) -> boolean --------
@@ -969,14 +805,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             Ok(ctx
                 .block()
                 .call(DOUBLE, "js_number_is_finite", &[(DOUBLE, &v)]))
-        }
-
-        // -------- internal: is value === undefined OR a bare-NaN double --------
-        Expr::IsUndefinedOrBareNan(operand) => {
-            let v = lower_expr(ctx, operand)?;
-            let blk = ctx.block();
-            let i32_v = blk.call(I32, "js_is_undefined_or_bare_nan", &[(DOUBLE, &v)]);
-            Ok(i32_bool_to_nanbox(blk, &i32_v))
         }
 
         // -------- Math.min(...args) --------
@@ -1602,7 +1430,7 @@ fn lower_math_minmax_n(
             return Ok(fold(ctx, intrinsic, vals));
         };
         let fast_idx = ctx.new_block("math.minmax.fast");
-        let slow_idx = ctx.new_block("math.minmax.slow");
+        let slow_idx = ctx.new_cold_block("math.minmax.slow");
         let merge_idx = ctx.new_block("math.minmax.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);

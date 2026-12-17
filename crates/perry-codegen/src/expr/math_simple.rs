@@ -204,7 +204,7 @@ fn guarded_map_number_key_set(
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.set.fast");
-    let fallback_idx = ctx.new_block("map_number_key.set.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.set.fallback");
     let merge_idx = ctx.new_block("map_number_key.set.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -299,7 +299,7 @@ fn guarded_map_number_key_get(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.get.fast");
-    let fallback_idx = ctx.new_block("map_number_key.get.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.get.fallback");
     let merge_idx = ctx.new_block("map_number_key.get.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
@@ -368,7 +368,7 @@ fn guarded_map_number_key_has(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &s
         .call(I32, "js_typed_f64_arg_guard", &[(DOUBLE, key_box)]);
     let guard = ctx.block().icmp_ne(I32, &guard_raw, "0");
     let fast_idx = ctx.new_block("map_number_key.has.fast");
-    let fallback_idx = ctx.new_block("map_number_key.has.fallback");
+    let fallback_idx = ctx.new_cold_block("map_number_key.has.fallback");
     let merge_idx = ctx.new_block("map_number_key.has.merge");
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);

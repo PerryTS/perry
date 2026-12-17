@@ -9,7 +9,8 @@ description = "Native bindings for Node's `zlib` module — uses only `perry-ffi
 workspace = true
 
 [lib]
-crate-type = ["staticlib", "rlib"]
+# Linked through perry-stdlib-static: no staticlib of its own.
+crate-type = ["rlib"]
 
 [dependencies]
 perry-ffi.workspace = true

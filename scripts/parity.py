@@ -110,20 +110,6 @@ def compile_budget(text: str, auto: bool) -> int:
     return COMPILE_TIMEOUT
 
 
-# Modules whose no-auto links need prebuilt wrapper archives built in the same
-# cargo invocation as the stdlib archive.
-EXT_ARCHIVES = {
-    "http": ("perry_ext_http", "perry_ext_net", "perry_ext_ws"),
-    "https": ("perry_ext_http", "perry_ext_net", "perry_ext_ws"),
-    "http2": ("perry_ext_http", "perry_ext_net", "perry_ext_ws"),
-    "net": ("perry_ext_net",),
-    "ws": ("perry_ext_http", "perry_ext_net", "perry_ext_ws"),
-}
-EXT_BUILD = (
-    "cargo build --release -p perry -p perry-runtime -p perry-stdlib -p perry-runtime-static "
-    "-p perry-stdlib-static -p perry-ext-http -p perry-ext-net -p perry-ext-ws "
-    "--features perry-stdlib/external-http-server-pump,perry-stdlib/external-http-client-pump"
-)
 # A case that names a port gets the server listening on it, started once per run.
 COMPANIONS = {
     17891: ("test_net_echo_server.py", []),
@@ -546,20 +532,14 @@ def check_toolchain(root: Path, mode: str, cases) -> tuple[str, Path]:
     os.environ["PERRY_RUNTIME_DIR"] = str(runtime)
     if mode == "fast":
         lib = (lambda stem: f"{stem}.lib") if WINDOWS else (lambda stem: f"lib{stem}.a")
-        needed = {"perry_runtime", "perry_stdlib"}
-        for cid, path in cases:
-            if cid.startswith("node-suite/"):
-                needed.update(EXT_ARCHIVES.get(subject_of(cid).split("/")[-1], ()))
-            for routed in EXT_ROUTED.finditer(path.read_text(encoding="utf-8", errors="replace")):
-                needed.update(EXT_ARCHIVES.get(routed[3], ()))
-        missing = sorted(lib(s) for s in needed if not (runtime / lib(s)).is_file())
+        missing = [lib(s) for s in ("perry_runtime", "perry_stdlib") if not (runtime / lib(s)).is_file()]
         sidecar = runtime / (lib("perry_runtime") + ".gc-effects")
         if not missing and not sidecar.is_file():
             raise HarnessError(f"{sidecar} is missing; perry refuses every link without it. "
                                f"Run: scripts/gc_call_effects/sidecars.sh {runtime}")
         if missing:
-            raise HarnessError(f"missing from {runtime}: {', '.join(missing)}. Build every archive "
-                               f"in ONE cargo invocation (two give two tokio copies): {EXT_BUILD}")
+            raise HarnessError(f"missing from {runtime}: {', '.join(missing)}. Build both with: "
+                               "cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static")
     return str(perry), runtime
 
 

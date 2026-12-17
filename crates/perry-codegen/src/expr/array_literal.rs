@@ -369,7 +369,7 @@ pub(crate) fn emit_array_birth<'f>(
         let fits = blk.icmp_ule(I64, &new_offset, &size_val);
 
         let fast_idx = ctx.new_block("arrlit.fast");
-        let slow_idx = ctx.new_block("arrlit.slow");
+        let slow_idx = ctx.new_cold_block("arrlit.slow");
         let merge_idx = ctx.new_block("arrlit.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);

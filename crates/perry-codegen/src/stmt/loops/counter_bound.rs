@@ -360,7 +360,12 @@ pub(in crate::stmt) fn loop_counter_entry_i32_range_is_safe(
     match init {
         Expr::Integer(n) => (0..=i64::from(i32::MAX)).contains(n),
         Expr::Number(n) => {
-            n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && *n <= f64::from(i32::MAX)
+            // `-0 >= 0` holds, but a `-0` counter is not an int32.
+            n.is_finite()
+                && n.fract() == 0.0
+                && *n >= 0.0
+                && n.is_sign_positive()
+                && *n <= f64::from(i32::MAX)
         }
         _ => false,
     }

@@ -91,7 +91,7 @@ fn refresh_param(
     access: &crate::collectors::ByteViewParamAccess,
     boxed: &str,
 ) {
-    let miss = ctx.new_block("bytes.hoist.miss");
+    let miss = ctx.new_cold_block("bytes.hoist.miss");
     let done = ctx.new_block("bytes.hoist.done");
     let miss_l = ctx.block_label(miss);
     let done_l = ctx.block_label(done);

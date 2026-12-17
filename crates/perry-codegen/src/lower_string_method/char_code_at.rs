@@ -315,7 +315,7 @@ fn lower_inline(
     let sso_fast_idx = ctx.new_block("cca.sso_fast");
     let bounds_idx = ctx.new_block("cca.bounds");
     let oob_idx = ctx.new_block("cca.oob");
-    let slow_idx = ctx.new_block("cca.slow");
+    let slow_idx = ctx.new_cold_block("cca.slow");
     let merge_idx = ctx.new_block("cca.merge");
     let hdr_label = ctx.block_label(hdr_idx);
     let fast_label = ctx.block_label(fast_idx);

@@ -438,6 +438,66 @@ pub(crate) fn json_value(
     (j, ja)
 }
 
+/// `JSON.parse(text, reviver)`: InternalizeJSONProperty (ECMA-262 25.5.1.1)
+/// on each object value of the tree, `vals` (the values the reviver is
+/// passed: what Get(holder, name) read, step 1). A value is an object the
+/// parse made, or one the program stored into a holder ahead of the walk
+/// (`this[k] = o` in the reviver, a Proxy among them); either is walked
+/// (step 2) with the same operations, which on an object the parse made
+/// add nothing to its own rules. The walked objects (`Objects`: no
+/// primitive is walked) are returned: each is a holder, the `this` of the
+/// reviver's calls under its keys (step 3). Each one's operations, as the
+/// object's own rules (on a Proxy its traps, with the forwards):
+/// - IsArray( val ) (2.a: a Proxy answers by its target, no trap), then
+///   LengthOfArrayLike( val ) (2.b.i): Get( "length" ) and ToLength of it
+///   (its ToPrimitive);
+/// - EnumerableOwnProperties( val, key ) (2.c.i: [[OwnPropertyKeys]] and
+///   [[GetOwnProperty]] of each key) and Get( val, P ) of each key and
+///   index (step 1 of the nested walk): `Cons::OwnValues`, whose values are
+///   values of the tree in turn (into `vals`);
+/// - with the reviver's result `revived`: val.[[Delete]]( P ) when it is
+///   undefined (2.b.iii.2, 2.c.ii.2: `Cons::DeleteIdx` under a String key),
+///   else CreateDataProperty( val, P, newElement ) (2.b.iii.3, 2.c.ii.3:
+///   [[DefineOwnProperty]], `Cons::DefineOwn`).
+pub(crate) fn json_reviver_walk(m: &mut Model, vals: NodeId, revived: NodeId) -> NodeId {
+    let walked = m.node_l("json-walked");
+    m.cons(vals, Cons::Objects { dst: walked });
+    let region = m.thrown;
+    m.cons(walked, Cons::OwnValues { dst: vals, region });
+    let length = Key::Named(m.atom("length"));
+    let len = m.node_l("json-walked-length");
+    m.cons(
+        walked,
+        Cons::Load {
+            key: length,
+            dst: len,
+            region,
+        },
+    );
+    let r = m.reason("ToLength of a revived array's length (InternalizeJSONProperty)");
+    m.cons(
+        len,
+        Cons::Implicit {
+            reason: r,
+            proto: Protocol::ToPrimitive,
+            region,
+        },
+    );
+    let prop = m.node_l("json-walked-key");
+    m.add_prim(prop, prim::STR);
+    let dr = m.reason("delete of an undefined revived value on its holder (InternalizeJSONProperty)");
+    m.cons(walked, Cons::DeleteIdx { idx: prop, reason: dr });
+    m.cons(
+        walked,
+        Cons::DefineOwn {
+            key: Key::any(),
+            value: revived,
+            region,
+        },
+    );
+    walked
+}
+
 /// RTOBJ33: a message clone site at `call` (`Model::clone_value`): its
 /// ordinary object and Array templates (StructuredDeserialize makes
 /// ordinary objects of %Object.prototype% and Arrays, HTML 2.7.6).

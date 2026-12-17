@@ -248,7 +248,7 @@ fn lower_checked_typed_array_f64_load(
     let chk_idx = ctx.new_block("ctaf.get.chk");
     let load_idx = ctx.new_block("ctaf.get.load");
     let oob_idx = ctx.new_block("ctaf.get.oob");
-    let slow_idx = ctx.new_block("ctaf.get.slow");
+    let slow_idx = ctx.new_cold_block("ctaf.get.slow");
     let merge_idx = ctx.new_block("ctaf.get.merge");
     let chk_label = ctx.block_label(chk_idx);
     let load_label = ctx.block_label(load_idx);

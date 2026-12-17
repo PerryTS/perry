@@ -331,6 +331,7 @@ mod tests {
                 None,
                 None,
                 None,
+                false,
                 &mut Vec::new(),
                 None,
             );

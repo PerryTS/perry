@@ -52,7 +52,7 @@ pub(super) fn lower(
         carried.push((id, slot));
     }
     let fast_idx = ctx.new_block("for.iv.fast.preheader");
-    let slow_idx = ctx.new_block("for.iv.slow.preheader");
+    let slow_idx = ctx.new_cold_block("for.iv.slow.preheader");
     let merge_idx = ctx.new_block("for.iv.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

@@ -346,6 +346,21 @@ pub unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
     OBJECT_URL_REGISTRY.lock().unwrap().remove(&s);
 }
 
+/// The Blob handle id an unrevoked object URL names, as node's
+/// `resolveObjectURL` finds it: node parses the URL and splits its pathname at
+/// ':' into `nodedata` and the id, so a query or fragment is not part of the
+/// lookup. `fetch()` of a `blob:` URL resolves through the same lookup.
+pub(crate) fn object_url_blob_id(url: &str) -> Option<usize> {
+    let path = url.strip_prefix("blob:")?;
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    let mut parts = path.split(':');
+    let (Some("nodedata"), Some(id), None) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    let key = format!("blob:nodedata:{id}");
+    OBJECT_URL_REGISTRY.lock().unwrap().get(&key).copied()
+}
+
 /// `import { resolveObjectURL } from "node:buffer"` (node lib/internal/blob.js
 /// `resolveObjectURL`): `url` goes through ToString (`${url}`, so a program
 /// `toString` runs), then a `blob:nodedata:<id>` URL whose id is registered
@@ -359,18 +374,7 @@ pub unsafe extern "C" fn js_buffer_resolve_object_url(url: f64) -> f64 {
     let Some(s) = string_from_header(str_ptr) else {
         return undefined;
     };
-    // node parses the URL and splits its pathname at ':' into `nodedata`
-    // and the id: a query or fragment is not part of the pathname.
-    let Some(path) = s.strip_prefix("blob:") else {
-        return undefined;
-    };
-    let path = path.split(['?', '#']).next().unwrap_or("");
-    let mut parts = path.split(':');
-    let (Some("nodedata"), Some(id), None) = (parts.next(), parts.next(), parts.next()) else {
-        return undefined;
-    };
-    let key = format!("blob:nodedata:{id}");
-    let id = OBJECT_URL_REGISTRY.lock().unwrap().get(&key).copied();
+    let id = object_url_blob_id(&s);
     // The id is rooted until revoke, so it cannot have been recycled; check the
     // kind anyway rather than copy whatever handle now owns the number.
     let data = id.and_then(|id| {

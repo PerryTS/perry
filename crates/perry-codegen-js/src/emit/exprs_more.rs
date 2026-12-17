@@ -33,48 +33,6 @@ impl JsEmitter {
             }
 
             // --- Fetch ---
-            Expr::FetchWithOptions {
-                url,
-                method,
-                body,
-                headers,
-                headers_dynamic,
-                signal,
-                redirect,
-            } => {
-                self.output.push_str("fetch(");
-                self.emit_expr(url);
-                self.output.push_str(", {method: ");
-                self.emit_expr(method);
-                self.output.push_str(", body: ");
-                self.emit_expr(body);
-                self.output.push_str(", headers: ");
-                if let Some(hexpr) = headers_dynamic {
-                    // Dynamically-built headers (variable / spread / call): emit
-                    // the expression verbatim so the JS engine enumerates it.
-                    self.emit_expr(hexpr);
-                } else {
-                    self.output.push('{');
-                    for (i, (key, val)) in headers.iter().enumerate() {
-                        if i > 0 {
-                            self.output.push_str(", ");
-                        }
-                        self.output.push_str(&self.quote_string(key));
-                        self.output.push_str(": ");
-                        self.emit_expr(val);
-                    }
-                    self.output.push('}');
-                }
-                if let Some(sig) = signal {
-                    self.output.push_str(", signal: ");
-                    self.emit_expr(sig);
-                }
-                if let Some(mode) = redirect {
-                    self.output.push_str(", redirect: ");
-                    self.emit_expr(mode);
-                }
-                self.output.push_str("})");
-            }
             Expr::FetchGetWithAuth { url, auth_header } => {
                 self.output.push_str("fetch(");
                 self.emit_expr(url);
@@ -1155,14 +1113,6 @@ impl JsEmitter {
                 self.output.push_str("isNaN(");
                 self.emit_expr(val);
                 self.output.push(')');
-            }
-            Expr::IsUndefinedOrBareNan(val) => {
-                // JS fallback: (v === undefined || Number.isNaN(v))
-                self.output.push_str("((");
-                self.emit_expr(val);
-                self.output.push_str(") === undefined || Number.isNaN(");
-                self.emit_expr(val);
-                self.output.push_str("))");
             }
             Expr::IsFinite(val) => {
                 self.output.push_str("isFinite(");

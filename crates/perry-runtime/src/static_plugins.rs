@@ -33,7 +33,7 @@ pub extern "C" fn perry_resolve_static_plugin(path: *const StringHeader) -> f64 
     let path_str = string_as_str(path);
     STATIC_PLUGINS.with(|m| {
         m.borrow()
-            .get(path_str)
+            .get(&*path_str)
             .copied()
             .unwrap_or(f64::from_bits(TAG_UNDEFINED))
     })

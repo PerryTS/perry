@@ -549,6 +549,12 @@ pub extern "C" fn js_perry_net_live_handles() -> usize {
     super::live_handles()
 }
 
+/// Issue the operations submitted so far without dispatching a completion.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_perry_net_issue_submitted() {
+    crate::event_pump::issue_submitted();
+}
+
 /// Write one endpoint into `out` as text, returning its port.
 ///
 /// Returns [`PERRY_NET_ERR`] when the handle has no such endpoint. `out_len`

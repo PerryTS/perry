@@ -778,7 +778,7 @@ fn boxed_binding(ctx: &mut FnCtx<'_>, id: u32) -> String {
 /// Number is one, or the witness reports the site.
 pub(crate) fn verify_number_input(ctx: &mut FnCtx<'_>, number: &str, value: &str, id: u32) {
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("indexed.owner.verify_miss");
+    let miss = ctx.new_cold_block("indexed.owner.verify_miss");
     let miss_l = ctx.block_label(miss);
     branch_guard(ctx, number, &miss_l);
     let ok = ctx.current_block;
@@ -1785,7 +1785,7 @@ pub(super) fn lower(
         let controls: Vec<_> = condition.into_iter().chain(update).collect();
         super::loops::emit_gc_loop_safepoint(ctx, body, &controls);
     }
-    let slow_idx = ctx.new_block("indexed.owner.slow");
+    let slow_idx = ctx.new_cold_block("indexed.owner.slow");
     let slow_l = ctx.block_label(slow_idx);
     let done_idx = ctx.new_block("indexed.owner.done");
     let done_l = ctx.block_label(done_idx);

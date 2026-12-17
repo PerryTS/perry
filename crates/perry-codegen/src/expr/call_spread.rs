@@ -142,7 +142,7 @@ pub(crate) fn emit_spread_append(
         );
         return;
     };
-    let slow = ctx.new_block("spreaditer.generic");
+    let slow = ctx.new_cold_block("spreaditer.generic");
     let merge = ctx.new_block("spreaditer.merge");
     let slow_l = ctx.block_label(slow);
     let merge_l = ctx.block_label(merge);
@@ -437,14 +437,14 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // Skip the same callee shapes the regular-Call path skips: GlobalGet
             // (e.g. `console.log` — handled by the spread-bundling arm above),
             // NativeModuleRef (dedicated codegen elsewhere), and ExternFuncRef
-            // (the previous `FuncRef` arm catches the FuncRef case; ExternFuncRef
-            // here means a top-level imported function reference, not a method).
+            // (the previous `FuncRef` arm catches the FuncRef case) unless it
+            // names an imported value or class.
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
             {
-                // #7191: imported values need method dispatch, while imported
-                // namespace/function exports normally use the value path below.
+                // #7191: imported values and classes need method dispatch, while
+                // imported namespace/function exports use the value path below.
                 // #11175: call/apply/bind are shared, unbound prototype methods.
                 // Their spread calls must retain the function receiver, including
                 // an imported function.
@@ -454,7 +454,9 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     Expr::GlobalGet(_) | Expr::NativeModuleRef(_)
                 ) || (!function_method
                     && matches!(object.as_ref(), Expr::ExternFuncRef { name, .. }
-                            if !ctx.imported_vars.contains(name.as_str())));
+                            if !ctx.imported_vars.contains(name.as_str())
+                                && (ctx.namespace_imports.contains(name)
+                                    || !ctx.class_ids.contains_key(name))));
                 // `recv.prop(...args)` where `prop` is an instance ACCESSOR
                 // (`get prop()`) is NOT a method call: it must READ the accessor
                 // (running the getter, which yields a function) and CALL that
@@ -505,9 +507,17 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         return Ok(result);
                     }
                     // #11910: the method is read before arguments that can
-                    // observe it.
-                    let observes =
-                        crate::lower_call::lookup_first::spread_args_may_observe_lookup(ctx, args);
+                    // observe it. A static getter can write the spread array.
+                    let static_getter = match object.as_ref() {
+                        Expr::ClassRef(name) | Expr::ExternFuncRef { name, .. } => {
+                            crate::collectors::is_class_getter(ctx.classes, name, property)
+                        }
+                        _ => false,
+                    };
+                    let observes = static_getter
+                        || crate::lower_call::lookup_first::spread_args_may_observe_lookup(
+                            ctx, args,
+                        );
                     if observes {
                         use crate::lower_call::lookup_first::{lower, Args, Key};
                         return lower(

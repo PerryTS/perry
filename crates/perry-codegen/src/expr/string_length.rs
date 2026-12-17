@@ -33,7 +33,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
     let sso_idx = ctx.new_block("strlen.sso");
     let chk_idx = (!proven_string).then(|| ctx.new_block("strlen.chk"));
     let heap_idx = ctx.new_block("strlen.heap");
-    let slow_idx = chk_idx.map(|_| ctx.new_block("strlen.slow"));
+    let slow_idx = chk_idx.map(|_| ctx.new_cold_block("strlen.slow"));
     let merge_idx = ctx.new_block("strlen.merge");
     let sso_label = ctx.block_label(sso_idx);
     let heap_label = ctx.block_label(heap_idx);

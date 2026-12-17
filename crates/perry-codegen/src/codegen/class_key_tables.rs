@@ -133,6 +133,15 @@ pub(super) fn build_class_key_tables(
         std::collections::HashSet::new();
     let mut keys_class_ids: HashMap<String, u32> = HashMap::new();
     for c in &hir.classes {
+        if c.is_declared_keys_record() {
+            declared_keys_record_tables(
+                c,
+                &mut class_field_counts_map,
+                &mut class_init_chains_map,
+                true,
+            );
+            continue;
+        }
         let global_name = helpers::unique_class_keys_global(
             &module_prefix,
             &c.name,
@@ -327,6 +336,15 @@ pub(super) fn build_class_key_tables(
         if class_keys_globals_map.contains_key(&c.name) {
             continue;
         }
+        if c.is_declared_keys_record() {
+            declared_keys_record_tables(
+                c,
+                &mut class_field_counts_map,
+                &mut class_init_chains_map,
+                false,
+            );
+            continue;
+        }
         let global_name = helpers::unique_class_keys_global(
             &module_prefix,
             &c.name,
@@ -448,5 +466,43 @@ pub(super) fn build_class_key_tables(
         class_field_counts_map,
         class_init_chains_map,
         defined_class_keys_len,
+    }
+}
+
+/// A declared-keys record (`perry_hir::Class::is_declared_keys_record`,
+/// the synthesized class of a CommonJS `exports` object or of
+/// `require.cache`) is born from its layout family descriptor and runs no
+/// code (`lower_call::new::lower_declared_keys_birth`), so it gets no keys
+/// global, no module-init keys array and no class birth: no birth row, no
+/// empty-key `$deferred` row (both derive from `class_keys_init_data`), and
+/// its family row is its only static row. Type analysis still reads its
+/// field count and its (one-class) init chain; it has no parent, so the chain
+/// is the class alone. A local class overrides an imported stub of the same
+/// name (`overwrite`).
+fn declared_keys_record_tables(
+    c: &perry_hir::Class,
+    counts: &mut HashMap<String, u32>,
+    chains: &mut HashMap<String, Vec<(String, Vec<perry_hir::ClassField>)>>,
+    overwrite: bool,
+) {
+    debug_assert!(c.extends_name.is_none());
+    let count = c
+        .fields
+        .iter()
+        .filter(|f| f.key_expr.is_none() && !f.is_private)
+        .count() as u32;
+    let chain = vec![(c.name.clone(), c.fields.clone())];
+    if overwrite {
+        counts.insert(c.name.clone(), count);
+        chains.insert(c.name.clone(), chain.clone());
+    } else {
+        counts.entry(c.name.clone()).or_insert(count);
+        chains
+            .entry(c.name.clone())
+            .or_insert_with(|| chain.clone());
+    }
+    for alias in &c.aliases {
+        counts.entry(alias.clone()).or_insert(count);
+        chains.entry(alias.clone()).or_insert_with(|| chain.clone());
     }
 }

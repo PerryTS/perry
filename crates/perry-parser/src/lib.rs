@@ -3,6 +3,8 @@
 //! This crate provides a high-level interface to parse TypeScript source code
 //! into an AST using the SWC parser, with integrated diagnostic support.
 
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use perry_diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, FileId, SourceCache, Span};
 use std::path::Path;
