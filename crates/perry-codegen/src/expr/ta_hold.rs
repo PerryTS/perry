@@ -4,9 +4,10 @@
 //! that reads or writes it runs, instead of re-deriving them from the cell
 //! header at every access.
 //!
-//! **Which bindings.** A binding `id` read only at proven owner element
-//! sites of one kind (no site of it may receive a view: R-TA-VIEW
-//! `ta_view_elements`), or owner-or-nullish sites (R-TA-HOLD-NULLISH: the
+//! **Which bindings.** A binding `id` read only at proven element sites of
+//! one kind (every receiver value an owner of the kind, or with R-TA-VIEW
+//! `ta_view_elements` also a `subarray` view of such an owner: a view hold,
+//! `emit_compute_view`), or owner-or-nullish sites (R-TA-HOLD-NULLISH: the
 //! hold of `null` or `undefined` is length 0 (**Total** below), so every
 //! access of it fails the kept bounds test and its exit's `[[Get]]`/`[[Set]]`
 //! throws the TypeError at that access, as the unheld site's receiver test
@@ -300,18 +301,19 @@ pub(crate) fn install(
         .map(|(_, param)| param)
         .collect();
     let mut kinds: BTreeMap<u32, Option<u8>> = BTreeMap::new();
+    let mut views: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     {
         let c: &FnCtx<'_> = ctx;
         crate::collectors::for_each_expr_in_stmts(body, &mut |e| {
             if let Some((id, offset)) = site(e) {
                 if let Some(kind) = super::typed_element::hold_site_kind(c, offset) {
-                    // A site that may receive a view (R-TA-VIEW) is not an
-                    // owner-only site: the binding is not held (the owner
-                    // compute would give a view length 0 and send every
-                    // access to the slow exit).
-                    let view = c.wpfacts.ta_view_elements.contains(&offset);
+                    // A site that may receive a view (R-TA-VIEW) makes the
+                    // hold a view hold (`emit_compute_view`).
+                    if c.wpfacts.ta_view_elements.contains(&offset) {
+                        views.insert(id);
+                    }
                     let entry = kinds.entry(id).or_insert(Some(kind));
-                    if *entry != Some(kind) || view {
+                    if *entry != Some(kind) {
                         *entry = None;
                     }
                 }
@@ -367,11 +369,15 @@ pub(crate) fn install(
             len_slot: String::new(),
             data_slot: String::new(),
             empty: String::new(),
+            view: views.contains(&id),
         };
-        ctx.ta_held.insert(id, (kind, hold));
         if diag() {
-            eprintln!("[perry ta hold] fn={} id={id} kind={kind}", ctx.func.name);
+            eprintln!(
+                "[perry ta hold] fn={} id={id} kind={kind} view={}",
+                ctx.func.name, hold.view
+            );
         }
+        ctx.ta_held.insert(id, (kind, hold));
     }
 }
 
@@ -1169,6 +1175,9 @@ pub(crate) fn live_slots(ctx: &FnCtx<'_>, id: u32, kind: u8) -> Option<(String, 
 /// Compute one hold from its binding's current value (module docs: total),
 /// branch-free: the region's entry and every refresh.
 fn emit_compute(blk: &mut crate::block::LlBlock, hold: &TaHold) {
+    if hold.view {
+        return emit_compute_view(blk, hold);
+    }
     let value = blk.load(DOUBLE, &hold.source);
     let bits = blk.bitcast_double_to_i64(&value);
     let receiver = emit_fused_receiver_test(blk, &bits);
@@ -1194,6 +1203,100 @@ fn emit_compute(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     let nonempty = blk.icmp_ne(I32, &len, "0");
     let third = blk.select(I1, &nonempty, I64, &second, &empty_biased);
     let data = super::typed_element::emit_data_base(blk, &third);
+    blk.store(I32, &len, &hold.len_slot);
+    blk.store(I64, &data, &hold.data_slot);
+}
+
+/// R-TA-VIEW-HOLD: the hold of a binding whose proven values are owners or
+/// `subarray` views of the brands (R-TA-VIEW), total and branch-free like
+/// `emit_compute`. Admitted: an owner of the brands (its length and
+/// storage), or a view whose type byte is a brand with `BYTES_TYPE_VIEW` and
+/// without `BYTES_LENGTH_TRACKING` (header bit 23), whose owner is plain
+/// (`byte_cell::plain_owner`: attached, not resizable, not shared, not
+/// arena) and non-empty: the view's length and its owner's storage plus the
+/// view's byte offset (`BYTES_AUX`). Both are written once, at the view's
+/// birth (perry-runtime buffer/store.rs `new_view`); only the owner's
+/// storage can move, at a call, and every call in the live region is
+/// followed by the refresh. Anything else: length 0 (every access takes the
+/// one slow exit). Every load addresses a cell the previous select admitted
+/// or the zeroed frame cell (a zero link and a zero owner word select the
+/// frame cell again), so nothing dereferences a non-cell.
+fn emit_compute_view(blk: &mut crate::block::LlBlock, hold: &TaHold) {
+    use crate::runtime_abi::{BYTES_AUX, BYTES_LINK, BYTES_TYPE_VIEW, BYTES_VIEW_BAG_OWNER};
+    let header = crate::target_layout::GC_HEADER_SIZE_BYTES as i64;
+    let value = blk.load(DOUBLE, &hold.source);
+    let bits = blk.bitcast_double_to_i64(&value);
+    let receiver = emit_fused_receiver_test(blk, &bits);
+    let empty_addr = blk.ptrtoint(&hold.empty, I64);
+    let empty_raw = blk.add(I64, &empty_addr, &EMPTY_HANDLE_OFFSET.to_string());
+    let empty_biased = blk.sub(I64, &empty_raw, &(HANDLE_FLOOR as i64).to_string());
+    let first = blk.select(
+        I1,
+        &receiver.is_object_pointer,
+        I64,
+        &receiver.biased,
+        &empty_biased,
+    );
+    let word_ptr = emit_field_ptr(blk, &first, -header);
+    let word = blk.load(I64, &word_ptr);
+    let type_byte = blk.trunc(I64, &word, I8);
+    let own_hit = brand_hit(blk, &type_byte, &hold.brands);
+    let role = blk.and(I64, &word, &(0xffu64 | (1 << 23)).to_string());
+    let mut view_hit = "false".to_string();
+    for brand in &hold.brands {
+        let v = blk.icmp_eq(I64, &role, &((*brand | BYTES_TYPE_VIEW) as u64).to_string());
+        view_hit = blk.or(I1, &view_hit, &v);
+    }
+    let own = blk.and(I1, &receiver.is_object_pointer, &own_hit);
+    let is_view = blk.and(I1, &receiver.is_object_pointer, &view_hit);
+    // The view's owner: its link, or the bag's fixed first slot.
+    let vcell = blk.select(I1, &is_view, I64, &receiver.biased, &empty_biased);
+    let link_ptr = emit_field_ptr(blk, &vcell, BYTES_LINK as i64);
+    let link = blk.load(I64, &link_ptr);
+    let has_link = blk.icmp_ne(I64, &link, "0");
+    let link = blk.select(I1, &has_link, I64, &link, &empty_raw);
+    let lword_addr = blk.sub(I64, &link, &header.to_string());
+    let lword_ptr = blk.inttoptr(I64, &lword_addr);
+    let lword = blk.load(I64, &lword_ptr);
+    let ltype = blk.and(I64, &lword, "255");
+    let bagged = crate::target_layout::emit_object_has_meta_word(blk, I64, &ltype);
+    let bag_slot = blk.add(I64, &link, &BYTES_VIEW_BAG_OWNER.to_string());
+    let link_addr = blk.ptrtoint(&link_ptr, I64);
+    let owner_addr = blk.select(I1, &bagged, I64, &bag_slot, &link_addr);
+    let owner_ptr = blk.inttoptr(I64, &owner_addr);
+    let owner_bits = blk.load(I64, &owner_ptr);
+    let owner_raw = blk.and(I64, &owner_bits, crate::nanbox::POINTER_MASK_I64);
+    let has_owner = blk.icmp_ne(I64, &owner_raw, "0");
+    let owner_raw = blk.select(I1, &has_owner, I64, &owner_raw, &empty_raw);
+    let oword_addr = blk.sub(I64, &owner_raw, &header.to_string());
+    let oword_ptr = blk.inttoptr(I64, &oword_addr);
+    let oword = blk.load(I64, &oword_ptr);
+    let plain = super::byte_cell::plain_owner(blk, &oword);
+    let owner_biased = blk.sub(I64, &owner_raw, &(HANDLE_FLOOR as i64).to_string());
+    let olen = load_len(blk, &owner_biased);
+    let ofull = blk.icmp_ne(I32, &olen, "0");
+    let vlen = load_len(blk, &vcell);
+    let vfull = blk.icmp_ne(I32, &vlen, "0");
+    let view_ok = blk.and(I1, &is_view, &has_owner);
+    let view_ok = blk.and(I1, &view_ok, &plain);
+    let view_ok = blk.and(I1, &view_ok, &ofull);
+    let view_ok = blk.and(I1, &view_ok, &vfull);
+    // Owner arm: as `emit_compute`.
+    let ocell = blk.select(I1, &own, I64, &receiver.biased, &empty_biased);
+    let own_len = load_len(blk, &ocell);
+    let own_full = blk.icmp_ne(I32, &own_len, "0");
+    let own_ok = blk.and(I1, &own, &own_full);
+    // One data-base computation over the selected storage cell.
+    let store_cell = blk.select(I1, &view_ok, I64, &owner_biased, &empty_biased);
+    let store_cell = blk.select(I1, &own_ok, I64, &receiver.biased, &store_cell);
+    let base = super::typed_element::emit_data_base(blk, &store_cell);
+    let aux_ptr = emit_field_ptr(blk, &vcell, BYTES_AUX as i64);
+    let aux = blk.load(I32, &aux_ptr);
+    let aux = blk.zext(I32, &aux, I64);
+    let aux = blk.select(I1, &view_ok, I64, &aux, "0");
+    let data = blk.add(I64, &base, &aux);
+    let len = blk.select(I1, &view_ok, I32, &vlen, "0");
+    let len = blk.select(I1, &own_ok, I32, &own_len, &len);
     blk.store(I32, &len, &hold.len_slot);
     blk.store(I64, &data, &hold.data_slot);
 }
