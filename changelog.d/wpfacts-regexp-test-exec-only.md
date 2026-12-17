@@ -1,0 +1,1 @@
+wpfacts: `RegExp.prototype.test` is modeled as the spec runs it (ToString of the argument, then the regexp's `exec`): it no longer reads `flags` or the keys of the match, which cuts the solve work of a hot shared regex by more than half.

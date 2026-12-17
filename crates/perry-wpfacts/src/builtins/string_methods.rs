@@ -842,6 +842,15 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             match_all(m, call, recv);
             return;
         }
+        // 22.2.6.16 RegExp.prototype.test: ToString(S) (above), then
+        // RegExpExec(R, string) (22.2.7.1: Get `exec` and call it, else
+        // RegExpBuiltinExec), and the match compared with null. It reads no
+        // `flags` and no key of the match, so no getter of either runs.
+        "test" => {
+            if let Some(s) = c.arg(0).copied() {
+                method_call(m, call, recv, "exec", vec![s]);
+            }
+        }
         _ => {
             let mut groups = None;
             if let Some(s) = c.arg(0).copied() {
