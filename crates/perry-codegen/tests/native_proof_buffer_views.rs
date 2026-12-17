@@ -489,6 +489,7 @@ fn length(local_id: u32) -> Expr {
 
 fn buffer_set(buffer_id: u32, index: Expr) -> Stmt {
     Stmt::Expr(Expr::BufferIndexSet {
+        element_offset: 0,
         buffer: Box::new(local(buffer_id)),
         index: Box::new(index),
         value: Box::new(int(1)),
@@ -1837,6 +1838,7 @@ fn native_owned_uint8array_get_fallback_uses_uint8array_helper() {
             Stmt::Expr(Expr::NativeArenaDispose(Box::new(local(1)))),
             Stmt::Return(
                 Some(Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: Box::new(local(2)),
                     index: Box::new(int(0)),
                 }),
@@ -1878,6 +1880,7 @@ fn native_owned_uint8array_set_fallback_uses_uint8array_helper() {
             ),
             Stmt::Expr(Expr::NativeArenaDispose(Box::new(local(1)))),
             Stmt::Expr(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(local(2)),
                 index: Box::new(int(0)),
                 value: Box::new(int(7)),
@@ -1914,6 +1917,7 @@ fn uint8array_const_local_length_uses_inline_byte_get_set() {
                 3,
                 local(1),
                 vec![Stmt::Expr(Expr::Uint8ArraySet {
+                    element_offset: 0,
                     array: Box::new(local(2)),
                     index: Box::new(local(3)),
                     value: Box::new(local(3)),
@@ -1921,6 +1925,7 @@ fn uint8array_const_local_length_uses_inline_byte_get_set() {
             ),
             Stmt::Return(
                 Some(Expr::Uint8ArrayGet {
+                    element_offset: 0,
                     array: Box::new(local(2)),
                     index: Box::new(int(0)),
                 }),
@@ -1956,6 +1961,7 @@ fn uint8array_const_local_length_uses_inline_byte_get_set() {
 #[test]
 fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
     let read = Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(local(1)),
         index: Box::new(local(2)),
     };
@@ -1976,6 +1982,7 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
                     2,
                     length(1),
                     vec![Stmt::Expr(Expr::Uint8ArraySet {
+                        element_offset: 0,
                         array: Box::new(local(1)),
                         index: Box::new(local(2)),
                         value: Box::new(value),
@@ -2037,6 +2044,7 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
 #[test]
 fn any_key_byte_read_in_int_context_takes_the_keyed_get() {
     let read = Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(local(1)),
         index: Box::new(local(2)),
     };

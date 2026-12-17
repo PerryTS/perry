@@ -125,7 +125,7 @@ pub(crate) use shapes_prototype::{
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
 pub(crate) use shapes_seed_records::{
-    birth_seed_records, birth_unbanded_row, copied_records_verified,
+    birth_seed_records, birth_unbanded_row, copied_records_verified, verify_extras_owners, BandRows,
 };
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{
@@ -1366,6 +1366,7 @@ impl ShapeTable {
             band.facts_cap as usize,
             band.facts_len as usize,
             band.builtins as usize == perry_abi::builtin_records::BUILTIN_RECORD_COUNT,
+            band.family_nodes[0] != 0,
         )
     }
 
@@ -1388,9 +1389,20 @@ impl ShapeTable {
     /// closure's info). Once per agent at realm set-up, after the table and
     /// the image atoms exist and before user code runs: inside table
     /// creation the list allocation would re-enter it.
+    ///
+    /// R-KEYED-BUILTINS: when this agent adopted a `band` that buckets the
+    /// family records keyed (`family_nodes`), the band's exact-facts index
+    /// already holds every family record under its keyed facts on its list's
+    /// band node: the records only take their keys (no bucket leaves or
+    /// enters). The two lists must link to those nodes, or the image is
+    /// broken. Verify mode checks each record's computed keyed facts against
+    /// the band's bucket.
     #[cold]
     #[inline(never)]
-    pub(crate) fn key_function_families(&self) {
+    pub(crate) fn key_function_families(
+        &self,
+        band: Option<&crate::codegen_abi::PerryStaticBandV1>,
+    ) {
         let _no_gc = crate::gc::GcSuppressScope::new();
         // SAFETY: the table exists; collection is suppressed.
         let Some(keys) = (unsafe { super::static_shapes::function_family_keys(false) }) else {
@@ -1399,16 +1411,68 @@ impl ShapeTable {
         let Some(ctor_keys) = (unsafe { super::static_shapes::function_family_keys(true) }) else {
             return;
         };
+        let banded = band.map(|band| band.family_nodes).filter(|nodes| nodes[0] != 0);
+        if let Some(nodes) = banded {
+            if keys.node() != nodes[0] || ctor_keys.node() != nodes[1] {
+                crate::object::canonical_keys::broken_seed_image(
+                    "the function family key lists are not on the band's family nodes",
+                );
+            }
+        }
+        let verify = banded.is_some() && crate::object::canonical_keys::seed_image_verifies();
         let mut inner = self.inner.borrow_mut();
         let family = crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize;
         for row in &perry_abi::builtin_records::BUILTIN_RECORDS[..family] {
-            let keys = if row.keys == perry_abi::builtin_records::BUILTIN_KEYS_FAMILY_CTOR {
-                ctor_keys
+            let ctor = row.keys == perry_abi::builtin_records::BUILTIN_KEYS_FAMILY_CTOR;
+            let keys = if ctor { ctor_keys } else { keys };
+            if banded.is_some() {
+                let keyed = row.summary | perry_abi::builtin_records::family_keys_summary(ctor);
+                if verify {
+                    if let Some(what) = keyed_family_differs(&inner, row, keys, keyed) {
+                        crate::object::canonical_keys::broken_seed_image(&format!(
+                            "a band-keyed family record differs from the computed one: {what}"
+                        ));
+                    }
+                }
+                self.key_banded_function_shape(&mut inner, row, keys, keyed);
             } else {
-                keys
-            };
-            self.key_function_shape(&mut inner, row, keys);
+                self.key_function_shape(&mut inner, row, keys);
+            }
         }
+        if verify {
+            eprintln!("perry-builtin-records: {family} family records keyed from the band, verified");
+        }
+    }
+
+    /// R-KEYED-BUILTINS: [`Self::key_function_shape`] for a family record the
+    /// adopted band already buckets under its keyed facts: the record takes
+    /// its keys and keyed `summary` and joins its list's family.
+    #[inline(never)]
+    fn key_banded_function_shape(
+        &self,
+        inner: &mut ShapeTableInner,
+        row: &perry_abi::builtin_records::PerryBuiltinRecordV1,
+        keys: super::ObjectKeys,
+        keyed: u8,
+    ) {
+        let word = LayoutWord(row.word);
+        let Some(r) = self.slab().handle_record_ptr(word) else {
+            return;
+        };
+        inner.family_remove(crate::object::canonical_keys::ROOT_NODE, 0, word);
+        let list = keys.arr() as u64;
+        // SAFETY: the record is this table's published family record; no
+        // reference into the slab is held.
+        unsafe {
+            (*r).keys = list;
+            (*r).logical_key_count = keys.count();
+            (*r).set_keys_node(keys.node());
+            (*r).probe = 0;
+            // GC_STORE_AUDIT(POINTER_FREE): rewrites the record in place with only its scalar
+            // summary changed; every pointer word is the one already stored above.
+            std::ptr::write(r, std::ptr::read(r).with_summary(keyed));
+        }
+        inner.family_append_fresh(keys.node(), list, word);
     }
 
     #[inline(never)]
@@ -3109,6 +3173,7 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
     // proof loses it on every stamp but its own proof shape's.
     store_kind::retire_proof_before_stamp(obj, id);
     let previous = (*obj).parent_class_id;
+    super::layout_desc::debug_assert_word_admits(obj, previous, id);
     debug_assert_brands_carried(
         LayoutWord(super::layout_desc::layout_id_of_word(previous)),
         id,
@@ -4030,6 +4095,7 @@ unsafe fn install_cached_object_shape_version_impl(
         // published after the stamp, exactly as the funnel does (DEC 250, the
         // prototype-validity bump and the ChainDesc rebuild).
         let previous = (*obj).parent_class_id;
+        super::layout_desc::debug_assert_word_admits(obj, previous, target_shape_id);
         let marked = crate::object::proto_validity::note_object_shape_stamping(
             obj as usize,
             previous,
@@ -4297,6 +4363,7 @@ pub(crate) unsafe fn try_birth_stamp_preinstalled_shape(
         }
         return false;
     }
+    super::layout_desc::debug_assert_word_admits(obj, (*obj).parent_class_id, runtime_shape_id);
     (*obj).parent_class_id =
         super::layout_desc::carry_shadow((*obj).parent_class_id, runtime_shape_id).0;
     if !crate::arena::pointer_in_nursery(obj as usize) {
@@ -7432,7 +7499,7 @@ pub(crate) fn snap_image_shape_state() -> SnapShapeState {
         // SAFETY: a present record of this agent's slab.
         records.push((id.0, unsafe { &*p }.snap_image_state()));
     });
-    records.sort_by_key(|r| r.0);
+    crate::cold_sort::sort_by_key(&mut records, |r| r.0);
     SnapShapeState {
         records,
         next: std::array::from_fn(|i| SHAPE_ID_NEXT[i].load(Relaxed)),
@@ -7725,10 +7792,10 @@ fn snap_image_mint_order(keys: &[(u32, u32)]) -> Vec<usize> {
             lazy[snap_image_mint_family(id)].push(i);
         }
     }
-    dynamic.sort_by_key(|&i| keys[i].1);
-    statics.sort_by_key(|&i| keys[i].0);
+    crate::cold_sort::sort_by_key(&mut dynamic, |&i| keys[i].1);
+    crate::cold_sort::sort_by_key(&mut statics, |&i| keys[i].0);
     for l in lazy.iter_mut() {
-        l.sort_by_key(|&i| keys[i].0);
+        crate::cold_sort::sort_by_key(l, |&i| keys[i].0);
     }
     let mut cursor = [0usize; 8];
     let mut out = Vec::with_capacity(keys.len());
@@ -8060,4 +8127,54 @@ pub(crate) static RELOADLEAK_FACTS_MISSES: std::sync::atomic::AtomicUsize =
 #[cfg(all(test, feature = "native-host-objects"))]
 pub(crate) fn reloadleak_skip_facts_row_delete() {
     shapes_facts_index::FACTS_ROW_DELETE_SKIPPED.with(|c| c.set(true));
+}
+
+/// R-KEYED-BUILTINS verify: where the adopted band's keying of family record
+/// `row` differs from the computed one: its keyed summary against the list's
+/// own (`key_attrs::keys_summary`), and its word in the bucket of the keyed
+/// facts the runtime folds for it (`builtin_keyed_facts`) and in no keyless
+/// bucket. `None`: equal.
+fn keyed_family_differs(
+    inner: &ShapeTableInner,
+    row: &perry_abi::builtin_records::PerryBuiltinRecordV1,
+    keys: super::ObjectKeys,
+    keyed: u8,
+) -> Option<String> {
+    let word = LayoutWord(row.word);
+    // SAFETY: the list is a published canonical list of this agent.
+    let computed = row.summary | unsafe { super::key_attrs::keys_summary(keys.arr(), keys.count()) };
+    if computed != keyed {
+        return Some(format!(
+            "record {:#x}: keyed summary {keyed:#x}, computed {computed:#x}",
+            row.identity
+        ));
+    }
+    let facts = perry_abi::builtin_records::builtin_keyed_facts(
+        row,
+        keys.node(),
+        keys.arr() as u64,
+        keys.count(),
+        computed,
+    );
+    if !inner
+        .by_facts
+        .get(&facts)
+        .is_some_and(|ids| ids.as_slice().contains(&word))
+    {
+        return Some(format!(
+            "record {:#x}: not in its keyed bucket {facts:#x}",
+            row.identity
+        ));
+    }
+    if inner
+        .by_facts
+        .get(&row.facts)
+        .is_some_and(|ids| ids.as_slice().contains(&word))
+    {
+        return Some(format!(
+            "record {:#x}: still in its keyless bucket {:#x}",
+            row.identity, row.facts
+        ));
+    }
+    None
 }

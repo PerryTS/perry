@@ -53,6 +53,9 @@ if [[ -n "$target" ]]; then
   sub="$target/$profile_dir"
 fi
 unset RUSTFLAGS
+if [[ -n "${PERRY_CTEVAL_RUSTFLAGS:-}" ]]; then
+  export RUSTFLAGS="$PERRY_CTEVAL_RUSTFLAGS"
+fi
 read -r -a build <<< "${PERRY_CTEVAL_CARGO:-cargo build}"
 env CARGO_TARGET_DIR="$variant" PERRY_RUNTIME_CTEVAL_RUNNER=1 \
   "${build[@]}" -p perry-runtime-static -p perry-stdlib-static "${args[@]}"

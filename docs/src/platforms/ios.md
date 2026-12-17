@@ -191,7 +191,7 @@ Perry apps automatically handle keyboard avoidance on iOS. When the keyboard app
 
 ## Differences from macOS
 
-- **No menu bar**: iOS doesn't support menu bars. Use toolbar or navigation patterns.
+- **No menu bar**: iOS doesn't support menu bars. Use buttons or navigation patterns. `toolbarAttach` shows nothing.
 - **Touch events**: `onHover` is not available. Use `onClick` (mapped to touch).
 - **Slider precision**: iOS UISlider uses Float32 internally (automatically converted).
 - **File dialogs**: Limited to UIDocumentPicker.

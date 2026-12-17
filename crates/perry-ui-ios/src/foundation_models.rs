@@ -21,8 +21,6 @@ unsafe extern "C" {
         context: i64,
         completion: Completion,
     );
-    fn js_string_from_bytes(bytes: *const u8, len: u32)
-        -> *mut perry_runtime::string::StringHeader;
 }
 
 /// Promise address → owner agent. The Promise itself is malloc-space pinned
@@ -37,10 +35,6 @@ fn lock_pending() -> std::sync::MutexGuard<'static, HashMap<i64, perry_runtime::
     }
 }
 
-fn runtime_string(value: &str) -> i64 {
-    unsafe { js_string_from_bytes(value.as_ptr(), value.len() as u32) as i64 }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ios_foundation_model_availability() -> i64 {
     let value = unsafe {
@@ -52,7 +46,7 @@ pub extern "C" fn perry_ios_foundation_model_availability() -> i64 {
             _ => "unsupported",
         }
     };
-    runtime_string(value)
+    perry_ui::js::raw_string(value)
 }
 
 #[unsafe(no_mangle)]

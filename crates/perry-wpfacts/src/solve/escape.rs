@@ -489,6 +489,16 @@ impl Model {
                     self.escape(a, reason);
                 }
             }
+            // Unknown code given a node module namespace may write the
+            // string arrays it references (`tls.rootCertificates`).
+            if let TokKind::Builtin(BuiltinNs::Module(_)) = self.toks[t as usize] {
+                for i in 0..self.ns_string_arrays.len() {
+                    let (display, _, a) = self.ns_string_arrays[i];
+                    if self.holds_string_array(t, display) {
+                        self.escape(a, reason);
+                    }
+                }
+            }
             return;
         }
         if self.rel_phase != b'S' {
@@ -1117,6 +1127,7 @@ impl Model {
         }
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1183,6 +1194,7 @@ impl Model {
         self.add_prim(args_n, prim::ALL);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -1572,6 +1584,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1630,6 +1643,7 @@ impl Model {
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1647,7 +1661,7 @@ impl Model {
                 self.sink_node(ret, reason);
             }
             TokKind::Bound(b) => {
-                let (target, bthis, bargs) = self.bound[b as usize].clone();
+                let (target, bthis, bargs, _) = self.bound[b as usize].clone();
                 let spread = self.bound_list_spread.get(&b).copied();
                 for n in [target, bthis].into_iter().chain(bargs).chain(spread) {
                     self.sink_node(n, reason);
@@ -1691,6 +1705,24 @@ impl Model {
     /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
     /// a for-in or `Object.keys` walk of `t` yields (B-del below).
     pub fn mark_hard_walk(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool, walk_key: bool) {
+        // R-EXPORTS-KEY: after a freeze, seal or preventExtensions a later
+        // store may create no key (`exports_sure`).
+        if matches!(
+            kind,
+            Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions
+        ) {
+            let fresh = if t == TOP {
+                !std::mem::replace(&mut self.top_frozen, true)
+            } else {
+                match self.tmpl_of(t) {
+                    Some(tm) if self.exports_tmpls.contains(&tm) => self.exports_blocked.insert(tm),
+                    _ => false,
+                }
+            };
+            if fresh {
+                self.recheck_exports();
+            }
+        }
         // E7DEL2: a definition or `with` may add or redefine any key of
         // `t`: its walk is no longer the program's keys (`enum_lost_exact`).
         if t != TOP && !matches!(kind, Hard::E7Delete | Hard::B1Exposed) {
@@ -1855,6 +1887,7 @@ impl Model {
             if self.objproto_frozen.is_none() {
                 self.objproto_frozen = Some((kind, reason));
                 self.objproto_frozen_sets_fail();
+                self.recheck_exports();
             }
             return;
         }

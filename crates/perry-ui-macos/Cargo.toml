@@ -13,7 +13,7 @@ crate-type = ["rlib", "staticlib"]
 [features]
 default = []
 plugins = []
-geisterhand = []
+geisterhand = ["perry-ui/geisterhand"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 perry-ffi.workspace = true
@@ -74,6 +74,8 @@ objc2-app-kit = { version = "0.3", features = [
     "NSPopUpButton",
     "NSImage",
     "NSImageView",
+    "NSToolbar",
+    "NSToolbarItem",
     # System tray icon (issue #490)
     "NSStatusBar",
     "NSStatusItem",
@@ -139,6 +141,31 @@ path = "tests/native_text_spacing.rs"
 harness = false
 
 [[test]]
+name = "native_drag_drop"
+path = "tests/native_drag_drop.rs"
+harness = false
+
+[[test]]
+name = "native_bottom_nav"
+path = "tests/native_bottom_nav.rs"
+harness = false
+
+[[test]]
+name = "native_callbacks"
+path = "tests/native_callbacks.rs"
+harness = false
+
+[[test]]
+name = "native_scroll"
+path = "tests/native_scroll.rs"
+harness = false
+
+[[test]]
+name = "native_pointer"
+path = "tests/native_pointer.rs"
+harness = false
+
+[[test]]
 name = "native_window_appearance"
 path = "tests/native_window_appearance.rs"
 harness = false
@@ -171,4 +198,63 @@ harness = false
 [[test]]
 name = "native_chart"
 path = "tests/native_chart.rs"
+harness = false
+
+[[test]]
+name = "native_lazy_list"
+path = "tests/native_lazy_list.rs"
+harness = false
+
+[[test]]
+name = "native_media"
+harness = false
+
+[[test]]
+name = "native_navigation"
+path = "tests/native_navigation.rs"
+harness = false
+
+[[test]]
+name = "native_toast"
+path = "tests/native_toast.rs"
+harness = false
+
+[[test]]
+name = "native_text_style"
+path = "tests/native_text_style.rs"
+harness = false
+
+[[test]]
+name = "native_webview"
+path = "tests/native_webview.rs"
+harness = false
+
+[[test]]
+name = "native_main_window"
+path = "tests/native_main_window.rs"
+harness = false
+
+[[test]]
+name = "native_view_style"
+path = "tests/native_view_style.rs"
+harness = false
+
+[[test]]
+name = "native_rich_tooltip"
+path = "tests/native_rich_tooltip.rs"
+harness = false
+
+[[test]]
+name = "native_pump"
+path = "tests/native_pump.rs"
+harness = false
+
+[[test]]
+name = "native_toolbar"
+path = "tests/native_toolbar.rs"
+harness = false
+
+[[test]]
+name = "native_text_input"
+path = "tests/native_text_input.rs"
 harness = false

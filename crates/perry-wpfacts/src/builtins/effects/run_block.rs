@@ -404,6 +404,8 @@ pub(super) fn run_block(
                                 cb,
                                 this,
                                 args,
+                                // An effect can describe a prefix only.
+                                ArgList::Unstated,
                                 spread,
                                 thrown,
                                 first_literal,
@@ -471,7 +473,15 @@ pub(super) fn run_block(
                     Some(i) => crate::host::effects::is(m, value, i),
                     None => value,
                 };
-                held(m, run, dst, &Vals { nodes: vec![value], spread: Vec::new() });
+                held(
+                    m,
+                    run,
+                    dst,
+                    &Vals {
+                        nodes: vec![value],
+                        spread: Vec::new(),
+                    },
+                );
                 if let (RealmSlotRoot::Callee, [], RealmSlotStep::Internal(k)) =
                     (dst.root, inner, st)
                 {

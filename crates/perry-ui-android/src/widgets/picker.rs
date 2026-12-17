@@ -3,6 +3,7 @@
 use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -55,6 +56,7 @@ pub fn create(label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
 
         let global = jni_bridge::new_global_ref(env, spinner).expect("Failed to create global ref");
         let handle = super::register_widget(global);
+        geisterhand::register(handle, Widget::Picker, Event::Change, on_change, label_ptr);
 
         PICKER_STATES.with(|s| {
             s.borrow_mut().insert(

@@ -112,7 +112,8 @@ imperative free-function setters: `widgetSet*`, `textSet*`,
 remain available for cases where you want fine-grained control or
 need to mutate styles after creation. Colors here are RGBA floats in
 `[0.0, 1.0]` (divide each hex byte by 255 — `0xFF3B30` →
-`(1.0, 0.231, 0.188, 1.0)`).
+`(1.0, 0.231, 0.188, 1.0)`). A component outside of that range takes its nearest
+end.
 
 Every snippet below is excerpted from
 [`docs/examples/ui/styling/snippets.ts`](../../examples/ui/styling/snippets.ts),
@@ -206,7 +207,17 @@ runs top to bottom, otherwise left to right.
 {{#include ../../examples/ui/styling/snippets.ts:control-size}}
 ```
 
-> **macOS**: Maps to `NSControl.ControlSize`. Other platforms may interpret differently.
+| Value | Size |
+|---|---|
+| `0` | mini |
+| `1` | small |
+| `2` | regular |
+| `3` | large |
+
+The numbers mean the same on every platform, and any other integer is regular. macOS
+uses the native control sizes, Android scales the view, and Linux, Windows and the web
+change the font size. On iOS, tvOS, visionOS, watchOS and the Fluent controls of
+`--target windows-winui` it has no effect.
 
 ### Tooltips
 

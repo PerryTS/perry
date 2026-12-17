@@ -287,10 +287,15 @@ impl Model {
                         && (self.tmpls[tm as usize].definite.contains(&a)
                             || self.spread_sure(tm, a)
                             || self.inert_sure(tm, a));
-                    if sure && self.present_seen.insert((tm, a, dst)) {
-                        self.present_reads.entry(tm).or_default().push((a, dst));
+                    let exports =
+                        !sure && self.exports_load == Some((key, dst)) && self.exports_sure(tm, a);
+                    if (sure || exports) && self.present_seen.insert((tm, a, dst)) {
+                        self.present_reads
+                            .entry(tm)
+                            .or_default()
+                            .push((a, dst, exports));
                     }
-                    sure
+                    sure || exports
                 }
                 _ => false,
             };

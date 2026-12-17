@@ -14,20 +14,21 @@ const UNDEFINED: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
 const NEW: u64 = 0;
 const EVALUATING: u64 = 1;
 const ASYNC: u64 = 2;
-const EVALUATED: u64 = 3;
+const EVALUATED: u64 = perry_abi::ASYNC_MODULE_EVALUATED;
 const FAILED: u64 = 4;
 const ASYNC_DONE: u64 = u64::MAX;
 static ASYNC_ORDER: AtomicU64 = AtomicU64::new(1);
 
-/// Layout mirrored by codegen's sixteen-word module global. Every JSValue
-/// field is registered independently as a mutable global GC root.
+/// Lives in the module global codegen emits (`perry_abi::ASYNC_MODULE_WORDS`).
+/// `status` is first because compiled code reads it. Every JSValue field is
+/// registered independently as a mutable global GC root.
 #[repr(C)]
 struct AsyncModule {
+    status: u64,
     body: usize,
     visit: usize,
     namespace: *mut f64,
     flags: u64,
-    status: u64,
     dfs: u64,
     ancestor: u64,
     async_order: u64,
@@ -40,6 +41,12 @@ struct AsyncModule {
     finish: usize,
     reserved: u64,
 }
+const _: () = {
+    use std::mem::{align_of, offset_of, size_of};
+    assert!(offset_of!(AsyncModule, status) == perry_abi::ASYNC_MODULE_STATUS_OFFSET);
+    assert!(size_of::<AsyncModule>() <= perry_abi::ASYNC_MODULE_WORDS * 8);
+    assert!(align_of::<AsyncModule>() <= 8);
+};
 /// Size of the module record: the layout's owner states it for the census.
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) const MODULE_RECORD_SIZE: usize = std::mem::size_of::<AsyncModule>();
@@ -331,7 +338,9 @@ extern "C" fn fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f64) -> 
         complete(m);
         let mut available = Vec::new();
         gather(m, &mut available);
-        available.sort_by_key(|a| (**a).async_order);
+        crate::cold_sort::sort_by_dyn(&mut available, &mut |a, b| {
+            (**a).async_order.cmp(&(**b).async_order)
+        });
         for a in available {
             if (*a).status == FAILED {
                 continue;

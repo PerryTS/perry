@@ -1,30 +1,6 @@
 use gtk4::prelude::*;
 use gtk4::ScrolledWindow;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
-struct ScrollEndState {
-    closure: f64,
-    threshold_px: f64,
-    armed: bool,
-}
-
-thread_local! {
-    static SCROLL_END_STATES: RefCell<HashMap<i64, ScrollEndState>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_gtk4_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    SCROLL_END_STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.closure);
-        }
-    });
-}
+use perry_ui::scroll_view;
 
 /// Create a GtkScrolledWindow with vertical scrollbar. Returns widget handle.
 pub fn create() -> i64 {
@@ -82,45 +58,13 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
     let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>() else {
         return;
     };
-    SCROLL_END_STATES.with(|s| {
-        s.borrow_mut().insert(
-            scroll_handle,
-            ScrollEndState {
-                closure: callback,
-                threshold_px: if threshold_px > 0.0 {
-                    threshold_px
-                } else {
-                    200.0
-                },
-                armed: true,
-            },
-        );
-    });
-    let h = scroll_handle;
+    if !scroll_view::on_end(scroll_handle, callback, threshold_px) {
+        return;
+    }
     scrolled.vadjustment().connect_value_changed(move |adj| {
-        let visible_bottom = adj.value() + adj.page_size();
-        let upper = adj.upper();
-        let (closure, in_zone, should_fire) = SCROLL_END_STATES.with(|s| {
-            let mut states = s.borrow_mut();
-            let Some(state) = states.get_mut(&h) else {
-                return (0.0, false, false);
-            };
-            let in_zone = visible_bottom >= upper - state.threshold_px;
-            let mut fire = false;
-            if in_zone && state.armed {
-                state.armed = false;
-                fire = true;
-            } else if !in_zone && !state.armed {
-                state.armed = true;
-            }
-            (state.closure, in_zone, fire)
-        });
-        let _ = in_zone;
-        if should_fire && closure != 0.0 {
-            unsafe {
-                let ptr = js_nanbox_get_pointer(closure) as *const u8;
-                js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-            }
+        let below = adj.upper() - adj.value() - adj.page_size();
+        if let Some(callback) = scroll_view::scrolled(scroll_handle, below) {
+            callback.run();
         }
     });
 }

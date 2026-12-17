@@ -146,6 +146,82 @@ struct SectionTask<'a> {
     fmt: Format,
     labels: BTreeMap<u64, Vec<String>>,
     relocs: Vec<(u64, String, String)>,
+    /// Relocation address -> the jump table entries it addresses (section
+    /// addresses), from [`jump_table`].
+    tables: HashMap<u64, Vec<u64>>,
+}
+/// Per non-text section of an ELF x86-64 object, its `R_X86_64_PC32`
+/// relocations into a section: `(offset, target section, addend)`, by offset.
+type Pc32 = HashMap<object::SectionIndex, Vec<(u64, object::SectionIndex, i64)>>;
+fn pc32_target(
+    file: &object::File<'_>,
+    reloc: &object::Relocation,
+) -> Option<object::SectionIndex> {
+    if !matches!(reloc.flags(), RelocationFlags::Elf { r_type } if r_type == object::elf::R_X86_64_PC32)
+    {
+        return None;
+    }
+    match reloc.target() {
+        RelocationTarget::Section(i) => Some(i),
+        RelocationTarget::Symbol(i) => {
+            let s = file.symbol_by_index(i).ok()?;
+            (s.kind() == object::SymbolKind::Section)
+                .then(|| s.section_index())
+                .flatten()
+        }
+        _ => None,
+    }
+}
+fn pc32_entries(file: &object::File<'_>) -> Result<Pc32> {
+    let mut out: Pc32 = HashMap::new();
+    for section in file.sections() {
+        if section.kind() == SectionKind::Text {
+            continue;
+        }
+        for (offset, reloc) in section.relocations() {
+            if let Some(t) = pc32_target(file, &reloc) {
+                out.entry(section.index())
+                    .or_default()
+                    .push((offset, t, reloc.addend()));
+            }
+        }
+    }
+    for v in out.values_mut() {
+        v.sort_by_key(|e| e.0);
+    }
+    Ok(out)
+}
+/// The targets (offsets in `text`) of the jump table a rip-relative
+/// `R_X86_64_PC32` relocation of section `text` addresses: the table starts at
+/// the relocation's addend + 4 (its rel32 field ends the instruction, which
+/// `parse_section` checks), and each entry is a `.long target - table`, i.e. a
+/// PC32 relocation into `text` whose addend minus its distance from the table
+/// start is the target. Entries are taken while they are contiguous and point
+/// into `text`; a following table of the same switch section adds targets,
+/// which only adds edges. `None` when the first entry is not such a one.
+fn jump_table(
+    file: &object::File<'_>,
+    pc32: &Pc32,
+    text: object::SectionIndex,
+    text_len: usize,
+    reloc: &object::Relocation,
+) -> Option<Vec<u64>> {
+    let table_sec = pc32_target(file, reloc)?;
+    let entries = pc32.get(&table_sec)?;
+    let start = u64::try_from(reloc.addend().checked_add(4)?).ok()?;
+    let first = entries.partition_point(|e| e.0 < start);
+    let mut targets = Vec::new();
+    for (k, &(off, sec, addend)) in entries[first..].iter().enumerate() {
+        if off != start + 4 * k as u64 || sec != text {
+            break;
+        }
+        let target = addend.checked_sub(i64::try_from(off - start).ok()?)?;
+        match u64::try_from(target) {
+            Ok(t) if (t as usize) < text_len => targets.push(t),
+            _ => return None,
+        }
+    }
+    (!targets.is_empty()).then_some(targets)
 }
 fn parse_section(task: SectionTask<'_>, dis: &Disassembler) -> Vec<Node> {
     let SectionTask {
@@ -157,6 +233,7 @@ fn parse_section(task: SectionTask<'_>, dis: &Disassembler) -> Vec<Node> {
         fmt,
         mut labels,
         relocs,
+        tables,
     } = task;
     let mut nodes = Vec::new();
     let mut ri = 0;
@@ -198,6 +275,13 @@ fn parse_section(task: SectionTask<'_>, dis: &Disassembler) -> Vec<Node> {
         while ri < relocs.len() && relocs[ri].0 < addr + len as u64 {
             ins.relocs
                 .push((relocs[ri].1.clone(), relocs[ri].2.clone()));
+            // A table addressed rip-relative: the rel32 field ends the
+            // instruction, so the field's addend locates the table.
+            if relocs[ri].0 + 4 == addr + len as u64 {
+                if let Some(t) = tables.get(&relocs[ri].0) {
+                    ins.jump_table = Some(t.clone());
+                }
+            }
             ri += 1;
         }
         if current.is_some() {
@@ -389,6 +473,11 @@ pub fn build_graph(archives: &[PathBuf]) -> Result<Graph> {
                             sym.to_owned()
                         });
                 }
+                let pc32 = if fmt == Format::Elf && arch == Arch::X86 {
+                    pc32_entries(&file)?
+                } else {
+                    HashMap::new()
+                };
                 for section in file.sections() {
                     if data_holds_addresses(
                         section.kind(),
@@ -455,7 +544,15 @@ pub fn build_graph(archives: &[PathBuf]) -> Result<Graph> {
                         labels.insert(base, vec![uniq(section.index(), section.name()?)]);
                     }
                     let mut relocs = Vec::new();
+                    let mut tables = HashMap::new();
                     for (offset, reloc) in section.relocations() {
+                        if let Some(t) = jump_table(&file, &pc32, section.index(), data.len(), &reloc)
+                        {
+                            tables.insert(
+                                base + offset,
+                                t.into_iter().map(|a| base + a).collect::<Vec<_>>(),
+                            );
+                        }
                         let target = match reloc.target() {
                             RelocationTarget::Symbol(i) => {
                                 let s = file.symbol_by_index(i)?;
@@ -489,6 +586,7 @@ pub fn build_graph(archives: &[PathBuf]) -> Result<Graph> {
                             fmt,
                             labels,
                             relocs,
+                            tables,
                         },
                     ));
                     index += 1;
@@ -556,6 +654,7 @@ mod tests {
             fmt: Format::Coff,
             labels: BTreeMap::from([(0, vec!["body".into()]), (1, vec!["range_end".into()])]),
             relocs: Vec::new(),
+            tables: HashMap::new(),
         };
         let nodes = parse_section(task, &Disassembler::new(Arch::X86).unwrap());
         assert_eq!(nodes.len(), 1);

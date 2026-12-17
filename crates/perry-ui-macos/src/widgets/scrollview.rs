@@ -2,19 +2,13 @@ use crate::ffi::class_addMethod;
 use crate::ffi::sel_registerName;
 use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, AnyThread, DefinedClass};
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::{NSScrollView, NSView};
 use objc2_core_foundation::{CGPoint, CGRect};
-use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use objc2_foundation::{MainThreadMarker, NSObjectProtocol};
+use perry_ui::scroll_view;
+use perry_ui_apple::callbacks::action::on_notification;
 use std::sync::Once;
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 // Raw ObjC runtime FFI for dynamic class registration
 unsafe extern "C" {
@@ -183,164 +177,34 @@ pub fn set_offset(scroll_handle: i64, offset: f64) {
     }
 }
 
-// =============================================================================
-// Issue #553 — onScrollEnd hook (infinite-scroll callback)
-// =============================================================================
-
-struct ScrollEndState {
-    closure: f64,
-    threshold_px: f64,
-    armed: bool,
-}
-
-thread_local! {
-    static SCROLL_END_STATES: RefCell<HashMap<i64, ScrollEndState>> = RefCell::new(HashMap::new());
-    static SCROLL_END_OBSERVER_TO_HANDLE: RefCell<HashMap<usize, i64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    SCROLL_END_STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.closure);
-        }
-    });
-}
-
-pub struct PerryScrollEndObserverIvars {
-    key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryScrollEndObserver"]
-    #[ivars = PerryScrollEndObserverIvars]
-    pub struct PerryScrollEndObserver;
-
-    impl PerryScrollEndObserver {
-        #[unsafe(method(boundsDidChange:))]
-        fn bounds_did_change(&self, _notification: &AnyObject) {
-            let key = self.ivars().key.get();
-            let handle = SCROLL_END_OBSERVER_TO_HANDLE.with(|m| {
-                m.borrow().get(&key).copied().unwrap_or(0)
-            });
-            if handle == 0 {
-                return;
-            }
-            check_scroll_end(handle);
-        }
-    }
-);
-
-impl PerryScrollEndObserver {
-    fn new(key: usize) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryScrollEndObserverIvars {
-            key: std::cell::Cell::new(key),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-fn check_scroll_end(handle: i64) {
-    let Some(scroll_view) = super::get_widget(handle) else {
-        return;
-    };
-    let (closure, in_zone) = unsafe {
-        let sv: &NSScrollView = &*(Retained::as_ptr(&scroll_view) as *const NSScrollView);
-        let content_view = sv.contentView();
-        let bounds: CGRect = msg_send![&*content_view, bounds];
-        let doc: Retained<AnyObject> = msg_send![sv, documentView];
-        if Retained::as_ptr(&doc).is_null() {
-            return;
-        }
-        let doc_frame: CGRect = msg_send![&*doc, frame];
-        let visible_bottom = bounds.origin.y + bounds.size.height;
-        let (closure, threshold_px) = SCROLL_END_STATES.with(|s| {
-            s.borrow()
-                .get(&handle)
-                .map(|st| (st.closure, st.threshold_px))
-                .unwrap_or((0.0, 0.0))
-        });
-        let in_zone = visible_bottom >= doc_frame.size.height - threshold_px;
-        (closure, in_zone)
-    };
-    if closure == 0.0 {
-        return;
-    }
-    let should_fire = SCROLL_END_STATES.with(|s| {
-        let mut states = s.borrow_mut();
-        let Some(state) = states.get_mut(&handle) else {
-            return false;
-        };
-        if in_zone && state.armed {
-            state.armed = false;
-            true
-        } else if !in_zone && !state.armed {
-            state.armed = true;
-            false
-        } else {
-            false
-        }
-    });
-    if should_fire {
-        unsafe {
-            let ptr = js_nanbox_get_pointer(closure) as *const u8;
-            js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-        }
-    }
-}
-
-/// Fire `callback` once when the user scrolls within `threshold_px` of the
-/// content's bottom edge. Re-arms when the user scrolls back up past the
-/// threshold so the callback can fire repeatedly across pagination loads.
+/// Call `callback` near the end of the content.
 pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: f64) {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    let Some(scroll_view) = super::get_widget(scroll_handle) else {
+    let Some(view) = super::get_widget(scroll_handle) else {
         return;
     };
-    SCROLL_END_STATES.with(|s| {
-        s.borrow_mut().insert(
-            scroll_handle,
-            ScrollEndState {
-                closure: callback,
-                threshold_px: if threshold_px > 0.0 {
-                    threshold_px
-                } else {
-                    200.0
-                },
-                armed: true,
-            },
-        );
-    });
-    unsafe {
-        let sv: &NSScrollView = &*(Retained::as_ptr(&scroll_view) as *const NSScrollView);
-        let clip: Retained<AnyObject> = Retained::cast_unchecked(sv.contentView());
-        let _: () = msg_send![&*clip, setPostsBoundsChangedNotifications: true];
-
-        let observer = PerryScrollEndObserver::new(0);
-        let observer_addr = Retained::as_ptr(&observer) as usize;
-        observer.ivars().key.set(observer_addr);
-        SCROLL_END_OBSERVER_TO_HANDLE.with(|m| {
-            m.borrow_mut().insert(observer_addr, scroll_handle);
-        });
-
-        let nc_cls = AnyClass::get(c"NSNotificationCenter").unwrap();
-        let nc: Retained<AnyObject> = msg_send![nc_cls, defaultCenter];
-        let name = NSString::from_str("NSViewBoundsDidChangeNotification");
-        let sel = Sel::register(c"boundsDidChange:");
-        let _: () = msg_send![
-            &*nc,
-            addObserver: &*observer,
-            selector: sel,
-            name: &*name,
-            object: &*clip,
-        ];
-        std::mem::forget(observer);
+    if !scroll_view::on_end(scroll_handle, callback, threshold_px) {
+        return;
     }
+    let scroll = unsafe { Retained::cast_unchecked::<NSScrollView>(view) };
+    let clip = scroll.contentView();
+    clip.setPostsBoundsChangedNotifications(true);
+    on_notification(&clip, "NSViewBoundsDidChangeNotification", move |_| {
+        let Some(view) = super::get_widget(scroll_handle) else {
+            return;
+        };
+        let scroll = unsafe { Retained::cast_unchecked::<NSScrollView>(view) };
+        let Some(document) = scroll.documentView() else {
+            return;
+        };
+        let visible = scroll.contentView().bounds();
+        let below = document.frame().size.height - visible.origin.y - visible.size.height;
+        if let Some(callback) = scroll_view::scrolled(scroll_handle, below) {
+            callback.run();
+        }
+    });
 }
 
-/// Set both x and y scroll offsets. Used by geisterhand for programmatic scrolling.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scroll_set_offset(scroll_handle: i64, x: f64, y: f64) {
+pub fn scroll_to(scroll_handle: i64, x: f64, y: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
             let sv: &NSScrollView = &*(Retained::as_ptr(&scroll_view) as *const NSScrollView);

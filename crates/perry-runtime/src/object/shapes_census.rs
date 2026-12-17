@@ -33,6 +33,9 @@ pub(crate) fn shrink_shape_tables() {
         let target = inner.owned_families.len() + inner.owned_families.len() / 4;
         inner.owned_families.shrink_to(target);
     }
+    // A record copied after the adoption check must not share its extension.
+    #[cfg(debug_assertions)]
+    verify_extras_owners();
     // SAFETY: the prune that precedes this call holds no slab reference, and
     // neither does anything else while the major collection owns the agent.
     unsafe { table.slab_mut().release_empty_chunks() };

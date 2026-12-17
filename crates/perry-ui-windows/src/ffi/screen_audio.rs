@@ -32,32 +32,7 @@ pub extern "C" fn perry_get_orientation() -> i64 {
     0
 }
 
-/// perry_get_device_idiom() → "desktop" (raw `*mut StringHeader`,
-/// NaN-boxed by the `ReturnKind::Str` dispatch row). Was the bare
-/// numeric phone code 0.0.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_get_device_idiom() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(b"desktop".as_ptr(), 7) }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
-}
-/// Bug-report-flow utility: stable OS-version string. Windows stub —
-/// native impl will use `GetVersionEx` / `RtlGetVersion`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_os_version() -> i64 {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_get_os_version",
-        "Windows getOSVersion (RtlGetVersion) not yet implemented",
-        None,
-    );
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }

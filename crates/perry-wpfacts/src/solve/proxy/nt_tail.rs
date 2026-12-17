@@ -169,11 +169,11 @@ impl Model {
             Cons::InterpRuns { .. } => {}
             // FB-WALK-SITE: a Proxy is a value too; the walk feeds its sites.
             Cons::WalkLive => self.walk_live(n),
-            Cons::Load { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.load_from(t, t, key, dst);
             }
-            Cons::Load { key, dst, .. } => self.proxy_get_into(p, key, NO_NODE, dst),
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => self.proxy_get_into(p, key, NO_NODE, dst),
             // Not a Map: what an element read of the Proxy reads.
             Cons::MapEntryAt { dst, .. } => {
                 let ek = self.elem_key();
@@ -574,7 +574,7 @@ impl Model {
             // ToObject of an object (7.1.18). None runs a trap: the Proxy is
             // an object token there like any other, and the ordinary rule
             // decides.
-            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
             | Cons::Guard { .. }
             | Cons::Defined { .. }

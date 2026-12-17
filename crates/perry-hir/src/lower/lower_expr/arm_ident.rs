@@ -21,7 +21,7 @@ pub(crate) fn class_binding_read(
     // prevents the GC root pass from treating a runtime-call result containing
     // an INT32-tagged ClassRef as a heap pointer. Only a class declaration
     // actually reassigned from a closure needs the mutable side-table bridge.
-    if !ctx.reassigned_top_level_identifiers.contains(source_name) {
+    if !ctx.assigned_bindings.module.contains(&class_name) {
         return Expr::ClassRef(class_name);
     }
     Expr::Call {

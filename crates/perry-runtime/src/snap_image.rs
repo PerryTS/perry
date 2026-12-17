@@ -519,7 +519,7 @@ pub(crate) fn build_from(
                 slots.retain(|s| (s.0 as usize) < GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE);
             }
         }
-        slots.sort_by_key(|s| s.0);
+        crate::cold_sort::sort_by_key(&mut slots, |s| s.0);
         img.cells.push(Cell {
             obj_type: t,
             flags,

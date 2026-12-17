@@ -39,7 +39,11 @@ fn reactor_kill_terminates_live_child() {
         args = crate::array::js_array_push_f64(args, crate::value::js_nanbox_string(s as i64));
     }
     let start = std::time::Instant::now();
-    let cp = js_child_process_spawn_streams(cmd_ptr as i64, args as i64, 0);
+    let cp = js_child_process_spawn_streams(
+        cmd_ptr as i64,
+        cp_box_ptr(args as *const u8),
+        cp_undefined(),
+    );
     let pid = cp_get_field(cp, b"pid");
     assert!(pid > 0.0, "spawn should set a real pid, got {pid}");
     let handle = cp_get_field(cp, b"__cpHandle") as u64;

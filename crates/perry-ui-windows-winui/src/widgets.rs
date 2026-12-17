@@ -14,16 +14,14 @@ use crate::winui::backend::{self, RenderBackend};
 
 pub use perry_ui_windows::widgets::{
     ad_banner, attributed_text, bloomview, bottom_nav, calendar, canvas, chart, combobox,
-    command_palette, date_picker, image, image_gallery, map_view, navstack, pdf_view, picker,
-    qrcode, rich_text, rich_tooltip, table, textarea, toast, tree_view, webview, WidgetKind,
+    command_palette, date_picker, image, image_gallery, map_view, pdf_view, picker, qrcode,
+    rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview, WidgetKind,
 };
 
 unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_string_from_bytes(data: *const u8, len: u32) -> *mut u8;
 }
 
 #[derive(Clone, Default)]
@@ -260,26 +258,14 @@ fn invoke_node1(handle: i64, slot: CallbackSlot, value: f64) {
 }
 
 fn invoke_node_string(handle: i64, slot: CallbackSlot, value: &str) {
-    unsafe {
-        let string = js_string_from_bytes(value.as_ptr(), value.len() as u32);
-        let boxed = js_nanbox_string(string as i64);
-        // String allocation may collect. Resolve the callback only afterwards
-        // so even that collection's rewritten slot is observed.
-        let callback = node_callback(handle, slot);
-        if callback != 0 {
-            js_closure_call1(callback as *const u8, perry_ffi::JsThis::UNDEFINED, boxed);
-        }
-    }
+    let text = perry_ui::js::string(value);
+    // Allocating the text can move the callback, so it is read afterwards.
+    invoke_node1(handle, slot, text);
 }
 
 fn color(r: f64, g: f64, b: f64, a: f64) -> Color {
-    let channel = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color {
-        a: channel(a),
-        r: channel(r),
-        g: channel(g),
-        b: channel(b),
-    }
+    let [r, g, b, a] = perry_ui::color::bytes([r, g, b, a]);
+    Color { a, r, g, b }
 }
 
 fn register(kind: NodeKind) -> i64 {
@@ -844,22 +830,26 @@ pub fn set_shadow(
     }
 }
 
-pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
+pub fn set_tooltip(handle: i64, text: &str) {
     if !is_fluent() {
-        perry_ui_windows::widgets::set_tooltip(handle, text_ptr);
+        perry_ui_windows::widgets::set_tooltip(handle, text);
         return;
     }
-    let value = read_string(text_ptr);
-    with_node_mut(handle, |node| node.common.tooltip = Some(value));
+    with_node_mut(handle, |node| node.common.tooltip = Some(text.to_owned()));
 }
 
-pub fn set_control_size(handle: i64, size: i64) {
+pub fn set_control_size(handle: i64, size: perry_ui::ControlSize) {
     if !is_fluent() {
         perry_ui_windows::widgets::set_control_size(handle, size);
     }
 }
 
 pub fn set_on_click(handle: i64, callback: f64) {
+    if !is_fluent() {
+        perry_ui_windows::widgets::set_on_click(handle, callback);
+        return;
+    }
+    perry_ui_windows::widgets::register_click(handle, callback);
     let callback = callback_ptr(callback);
     with_node_mut(handle, |node| node.common.on_click = callback);
 }
@@ -1042,15 +1032,14 @@ pub mod text {
         });
     }
 
-    pub fn set_font_family(handle: i64, family_ptr: *const u8) {
+    pub fn set_font_family(handle: i64, family: &str) {
         if !is_fluent() {
-            perry_ui_windows::widgets::text::set_font_family(handle, family_ptr);
+            perry_ui_windows::widgets::text::set_font_family(handle, family);
             return;
         }
-        let family = read_string(family_ptr);
         with_node_mut(handle, |node| {
             if let NodeKind::Text { font_family, .. } = &mut node.kind {
-                *font_family = Some(family);
+                *font_family = Some(family.to_owned());
             }
         });
     }
@@ -1116,9 +1105,11 @@ pub mod button {
         });
     }
 
-    pub fn set_image(handle: i64, name_ptr: *const u8) {
+    pub use set_text_color as set_content_tint_color;
+
+    pub fn set_image(handle: i64, name_ptr: *const u8, point_size: f64) {
         if !is_fluent() {
-            perry_ui_windows::widgets::button::set_image(handle, name_ptr);
+            perry_ui_windows::widgets::button::set_image(handle, name_ptr, point_size);
         }
     }
     pub fn set_image_position(handle: i64, position: i64) {
@@ -1212,11 +1203,8 @@ pub mod textfield {
 
     pub fn set_string_str(handle: i64, value: &str) {
         if !is_fluent() {
-            let bytes = value.as_bytes();
-            unsafe {
-                let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                perry_ui_windows::widgets::textfield::set_string_value(handle, ptr);
-            }
+            let text = perry_ui::js::raw_string(value) as *const u8;
+            perry_ui_windows::widgets::textfield::set_string_value(handle, text);
             return;
         }
         set_textfield_value(handle, value.to_owned());
@@ -1232,8 +1220,10 @@ pub mod textfield {
                 _ => None,
             })
             .unwrap_or_default();
-        unsafe { js_string_from_bytes(value.as_ptr(), value.len() as u32) as i64 }
+        perry_ui::js::raw_string(&value)
     }
+
+    pub use perry_ui_windows::widgets::textfield::set_on_submit;
 
     pub fn set_borderless(handle: i64, value: f64) {
         if !is_fluent() {
@@ -1304,7 +1294,7 @@ pub mod toggle {
             callback: callback_ptr(callback),
         })
     }
-    pub fn set_state(handle: i64, value: i32) {
+    pub fn set_state(handle: i64, value: i64) {
         if !is_fluent() {
             perry_ui_windows::widgets::toggle::set_state(handle, value);
             return;

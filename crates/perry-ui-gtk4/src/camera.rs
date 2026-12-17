@@ -2,6 +2,7 @@ use gstreamer_app::prelude::*;
 use gtk4::gdk;
 use gtk4::gdk_pixbuf;
 use gtk4::prelude::*;
+use perry_ui::{callback::Callback, js};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,18 +12,6 @@ use std::sync::Mutex;
 thread_local! {
     static CAMERA_VIEWS: Mutex<HashMap<i64, CameraViewData>> = Mutex::new(HashMap::new());
     static GST_INITIALIZED: RefCell<bool> = RefCell::new(false);
-}
-
-unsafe extern "C" {
-    fn js_closure_call3(
-        closure: *const u8,
-        this: perry_ffi::JsThis,
-        arg1: f64,
-        arg2: f64,
-        arg3: f64,
-    ) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
 }
 
 fn ensure_gst_init() -> Result<(), String> {
@@ -43,7 +32,7 @@ struct CameraViewData {
     is_frozen: AtomicBool,
     last_frame: RefCell<Option<(Vec<u8>, usize, usize)>>,
     receiver: Option<mpsc::Receiver<FrameData>>,
-    frame_callback: Mutex<Option<f64>>,
+    frame_callback: Option<Callback>,
     frame_count: std::sync::atomic::AtomicU64,
 }
 
@@ -53,20 +42,6 @@ struct FrameData {
     height: i32,
     format: String,
     stride: i32,
-}
-
-pub(crate) fn scan_gtk4_camera_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    CAMERA_VIEWS.with(|views| {
-        if let Ok(mut views) = views.lock() {
-            for view in views.values_mut() {
-                if let Ok(mut callback) = view.frame_callback.lock() {
-                    if let Some(callback) = callback.as_mut() {
-                        visitor.visit_nanbox_f64_slot(callback);
-                    }
-                }
-            }
-        }
-    });
 }
 
 pub fn create() -> i64 {
@@ -84,7 +59,7 @@ pub fn create() -> i64 {
         is_frozen: AtomicBool::new(false),
         last_frame: RefCell::new(None),
         receiver: None,
-        frame_callback: Mutex::new(None),
+        frame_callback: None,
         frame_count: std::sync::atomic::AtomicU64::new(0),
     };
 
@@ -127,156 +102,132 @@ pub fn start(handle: i64) {
 
 fn schedule_frame_processing(handle: i64) {
     gtk4::glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-        let should_continue = std::panic::catch_unwind(|| {
-            // Frame bytes are *owned* here (an explicit copy), not a borrowed
-            // pointer into `last_frame`. The JS callback is deferred to the GTK
-            // idle handler (below), which runs at a lower priority than this
-            // 16ms timeout — so a borrowed pointer into `last_frame` could dangle
-            // if the next tick overwrites `last_frame` before the idle fires.
-            let mut pending_callback: Option<(f64, Vec<u8>, usize, usize)> = None;
-            let is_running = CAMERA_VIEWS.with(|c| {
-                let mut views = c.lock().unwrap();
-                let Some(view) = views.get_mut(&handle) else {
-                    return false;
-                };
+        // Frame bytes are *owned* here (an explicit copy), not a borrowed
+        // pointer into `last_frame`. The JS callback is deferred to the GTK
+        // idle handler (below), which runs at a lower priority than this
+        // 16ms timeout — so a borrowed pointer into `last_frame` could dangle
+        // if the next tick overwrites `last_frame` before the idle fires.
+        let mut pending_callback: Option<(Callback, Vec<u8>, usize, usize)> = None;
+        let is_running = CAMERA_VIEWS.with(|c| {
+            let mut views = c.lock().unwrap();
+            let Some(view) = views.get_mut(&handle) else {
+                return false;
+            };
 
-                if !view.is_running.load(Ordering::Relaxed) {
-                    return false;
-                }
-
-                let receiver = match view.receiver.as_mut() {
-                    Some(r) => r,
-                    None => return true,
-                };
-
-                while let Ok(frame) = receiver.try_recv() {
-                    let running = view.is_running.load(Ordering::Relaxed);
-                    let frozen = view.is_frozen.load(Ordering::Relaxed);
-
-                    if !running || frozen {
-                        continue;
-                    }
-
-                    if frame.data.is_empty() {
-                        continue;
-                    }
-
-                    let (display_data, stride) = match frame.format.as_str() {
-                        "YUY2" => {
-                            let rgb_data = yuy2_to_rgb(
-                                &frame.data,
-                                frame.width as usize,
-                                frame.height as usize,
-                            );
-                            (rgb_data, frame.width as usize * 3)
-                        }
-                        "BGR" => {
-                            let rgb_data = bgr_to_rgb(&frame.data);
-                            (rgb_data, frame.width as usize * 3)
-                        }
-                        "BGRA" => {
-                            let rgb_data = bgra_to_rgb(
-                                &frame.data,
-                                frame.width as usize,
-                                frame.height as usize,
-                                "BGRA",
-                            );
-                            (rgb_data, frame.width as usize * 3)
-                        }
-                        "ABGR" => {
-                            let rgb_data = bgra_to_rgb(
-                                &frame.data,
-                                frame.width as usize,
-                                frame.height as usize,
-                                "ABGR",
-                            );
-                            (rgb_data, frame.width as usize * 3)
-                        }
-                        "RGB" => (frame.data.clone(), frame.width as usize * 3),
-                        "RGB16" => {
-                            let rgb_data = rgb16_to_rgb(&frame.data);
-                            (rgb_data, frame.width as usize * 3)
-                        }
-                        "NV12" => {
-                            let rgb_data = nv12_to_rgb(
-                                &frame.data,
-                                frame.width as usize,
-                                frame.height as usize,
-                            );
-                            (rgb_data, frame.width as usize * 3)
-                        }
-                        "I420" => {
-                            let rgb_data = i420_to_rgb(
-                                &frame.data,
-                                frame.width as usize,
-                                frame.height as usize,
-                            );
-                            (rgb_data, frame.width as usize * 3)
-                        }
-                        f => {
-                            eprintln!("[CameraView] Unsupported format: {}", f);
-                            continue;
-                        }
-                    };
-
-                    let bytes = gtk4::glib::Bytes::from_owned(display_data.clone());
-                    let pixbuf = gdk_pixbuf::Pixbuf::from_bytes(
-                        &bytes,
-                        gdk_pixbuf::Colorspace::Rgb,
-                        false,
-                        8,
-                        frame.width,
-                        frame.height,
-                        stride as i32,
-                    );
-                    let texture = gdk::Texture::for_pixbuf(&pixbuf);
-                    view.image.set_paintable(Some(&texture));
-
-                    *view.last_frame.borrow_mut() =
-                        Some((display_data, frame.width as usize, frame.height as usize));
-                    view.frame_count.fetch_add(1, Ordering::Relaxed);
-
-                    // Collect callback info while holding the lock, but don't call
-                    // it here. Capture an *owned* copy of the frame so the buffer
-                    // outlives this tick and is valid for the whole deferred call.
-                    if let Some(callback) = *view.frame_callback.lock().unwrap() {
-                        let last_frame = view.last_frame.borrow();
-                        if let Some((data, w, h)) = last_frame.as_ref() {
-                            if *w > 0 && *h > 0 && !data.is_empty() {
-                                pending_callback = Some((callback, data.clone(), *w, *h));
-                            }
-                        }
-                    }
-                }
-
-                view.is_running.load(Ordering::Relaxed)
-            });
-
-            // Defer the callback to the GTK idle handler so the CAMERA_VIEWS lock
-            // is released before (potentially re-entrant) JS runs. The owned
-            // `frame_bytes` is moved into the closure and kept alive for the whole
-            // synchronous call — same buffer-lifetime contract as the audio path.
-            if let Some((callback, frame_bytes, w, h)) = pending_callback {
-                gtk4::glib::idle_add_once(move || unsafe {
-                    let closure_ptr = js_nanbox_get_pointer(callback) as *const u8;
-                    js_closure_call3(
-                        closure_ptr,
-                        perry_ffi::JsThis::UNDEFINED,
-                        js_nanbox_pointer(frame_bytes.as_ptr() as i64),
-                        w as f64,
-                        h as f64,
-                    );
-                    // `frame_bytes` dropped here, after the JS call returns.
-                });
+            if !view.is_running.load(Ordering::Relaxed) {
+                return false;
             }
 
-            is_running
+            let receiver = match view.receiver.as_mut() {
+                Some(r) => r,
+                None => return true,
+            };
+
+            while let Ok(frame) = receiver.try_recv() {
+                let running = view.is_running.load(Ordering::Relaxed);
+                let frozen = view.is_frozen.load(Ordering::Relaxed);
+
+                if !running || frozen {
+                    continue;
+                }
+
+                if frame.data.is_empty() {
+                    continue;
+                }
+
+                let (display_data, stride) = match frame.format.as_str() {
+                    "YUY2" => {
+                        let rgb_data =
+                            yuy2_to_rgb(&frame.data, frame.width as usize, frame.height as usize);
+                        (rgb_data, frame.width as usize * 3)
+                    }
+                    "BGR" => {
+                        let rgb_data = bgr_to_rgb(&frame.data);
+                        (rgb_data, frame.width as usize * 3)
+                    }
+                    "BGRA" => {
+                        let rgb_data = bgra_to_rgb(
+                            &frame.data,
+                            frame.width as usize,
+                            frame.height as usize,
+                            "BGRA",
+                        );
+                        (rgb_data, frame.width as usize * 3)
+                    }
+                    "ABGR" => {
+                        let rgb_data = bgra_to_rgb(
+                            &frame.data,
+                            frame.width as usize,
+                            frame.height as usize,
+                            "ABGR",
+                        );
+                        (rgb_data, frame.width as usize * 3)
+                    }
+                    "RGB" => (frame.data.clone(), frame.width as usize * 3),
+                    "RGB16" => {
+                        let rgb_data = rgb16_to_rgb(&frame.data);
+                        (rgb_data, frame.width as usize * 3)
+                    }
+                    "NV12" => {
+                        let rgb_data =
+                            nv12_to_rgb(&frame.data, frame.width as usize, frame.height as usize);
+                        (rgb_data, frame.width as usize * 3)
+                    }
+                    "I420" => {
+                        let rgb_data =
+                            i420_to_rgb(&frame.data, frame.width as usize, frame.height as usize);
+                        (rgb_data, frame.width as usize * 3)
+                    }
+                    f => {
+                        eprintln!("[CameraView] Unsupported format: {}", f);
+                        continue;
+                    }
+                };
+
+                let bytes = gtk4::glib::Bytes::from_owned(display_data.clone());
+                let pixbuf = gdk_pixbuf::Pixbuf::from_bytes(
+                    &bytes,
+                    gdk_pixbuf::Colorspace::Rgb,
+                    false,
+                    8,
+                    frame.width,
+                    frame.height,
+                    stride as i32,
+                );
+                let texture = gdk::Texture::for_pixbuf(&pixbuf);
+                view.image.set_paintable(Some(&texture));
+
+                *view.last_frame.borrow_mut() =
+                    Some((display_data, frame.width as usize, frame.height as usize));
+                view.frame_count.fetch_add(1, Ordering::Relaxed);
+
+                // Collect callback info while holding the lock, but don't call
+                // it here. Capture an *owned* copy of the frame so the buffer
+                // outlives this tick and is valid for the whole deferred call.
+                if let Some(callback) = &view.frame_callback {
+                    let last_frame = view.last_frame.borrow();
+                    if let Some((data, w, h)) = last_frame.as_ref() {
+                        if *w > 0 && *h > 0 && !data.is_empty() {
+                            pending_callback = Some((callback.clone(), data.clone(), *w, *h));
+                        }
+                    }
+                }
+            }
+
+            view.is_running.load(Ordering::Relaxed)
         });
 
-        match should_continue {
-            Ok(val) => val.into(),
-            Err(_) => false.into(),
+        // Defer the callback to the GTK idle handler so the CAMERA_VIEWS lock
+        // is released before (potentially re-entrant) JS runs. The owned
+        // `frame_bytes` is moved into the closure and kept alive for the whole
+        // synchronous call — same buffer-lifetime contract as the audio path.
+        if let Some((callback, frame_bytes, w, h)) = pending_callback {
+            gtk4::glib::idle_add_local_once(move || {
+                callback.call_with(|| [js::address(&frame_bytes), w as f64, h as f64]);
+            });
         }
+
+        is_running.into()
     });
 }
 
@@ -594,7 +545,7 @@ pub fn register_frame_callback(handle: i64, callback: f64) {
     CAMERA_VIEWS.with(|c| {
         let mut views = c.lock().unwrap();
         if let Some(view) = views.get_mut(&handle) {
-            *view.frame_callback.lock().unwrap() = Some(callback);
+            view.frame_callback = Some(Callback::new(callback));
         }
     });
 }
@@ -603,7 +554,7 @@ pub fn unregister_frame_callback(handle: i64) {
     CAMERA_VIEWS.with(|c| {
         let mut views = c.lock().unwrap();
         if let Some(view) = views.get_mut(&handle) {
-            *view.frame_callback.lock().unwrap() = None;
+            view.frame_callback = None;
         }
     });
 }

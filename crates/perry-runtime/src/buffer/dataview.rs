@@ -158,6 +158,10 @@ unsafe fn read_bytes<const N: usize>(buf: *const BufferHeader, offset: i64) -> [
     }
     let len = (super::store::length(buf as usize) as u32) as i64;
     if offset + (N as i64) > len {
+        // An empty view at offset zero still fits the cleared owner after detach.
+        if len == 0 && super::detach::is_detached_buffer(buf as usize) {
+            throw_dataview_detached();
+        }
         // Failure path only: a view its resizable buffer shrank past has a
         // zeroed length, and the spec's answer for it is a TypeError
         // (IsViewOutOfBounds), not the ordinary RangeError (#10873).

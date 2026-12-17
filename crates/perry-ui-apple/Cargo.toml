@@ -13,7 +13,7 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-geisterhand = []
+geisterhand = ["perry-ui/geisterhand"]
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 perry-ffi.workspace = true
@@ -26,7 +26,7 @@ objc2-foundation = { version = "0.3", features = ["NSString"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
-objc2-app-kit = { version = "0.3", features = ["NSResponder", "NSView"] }
+objc2-app-kit = { version = "0.3", features = ["NSControl", "NSResponder", "NSTextField", "NSView"] }
 
 [target.'cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))'.dependencies]
 objc2-foundation = { version = "0.3", features = [
@@ -35,7 +35,9 @@ objc2-foundation = { version = "0.3", features = [
     "NSRunLoop",
     "NSURL",
     "NSArray",
+    "NSEnumerator",
     "NSError",
+    "NSSet",
 ] }
 objc2-core-foundation = { version = "0.3", features = [
     "CFCGTypes",
@@ -62,6 +64,7 @@ objc2-ui-kit = { version = "0.3", features = [
     "UIFont",
     "UIControl",
     "UIGeometry",
+    "UIGestureRecognizer",
     "UIPasteboard",
     "UIResponder",
     "UIScreen",

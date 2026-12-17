@@ -3,37 +3,10 @@
 //! a free swipe scrolls without snapping.
 
 use gtk4::prelude::*;
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui::gallery;
 
 const PAGE_PX: i32 = 320;
-
-struct GalleryState {
-    scrolled: gtk4::ScrolledWindow,
-    inner: gtk4::Box,
-    pages: Vec<gtk4::Picture>,
-    on_index_change: f64,
-    current_index: i64,
-}
-
-thread_local! {
-    static STATES: RefCell<HashMap<i64, GalleryState>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_gtk4_image_gallery_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    STATES.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.on_index_change);
-        }
-    });
-}
 
 pub fn create(on_index_change: f64) -> i64 {
     crate::app::ensure_gtk_init();
@@ -41,99 +14,62 @@ pub fn create(on_index_change: f64) -> i64 {
     scrolled.set_hscrollbar_policy(gtk4::PolicyType::Automatic);
     scrolled.set_vscrollbar_policy(gtk4::PolicyType::Never);
     scrolled.set_size_request(PAGE_PX, PAGE_PX);
+    let pages = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    scrolled.set_child(Some(&pages));
 
-    let inner = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    scrolled.set_child(Some(&inner));
-
-    let handle = super::register_widget(scrolled.clone().upcast());
-
-    {
-        let h_handle = handle;
-        let hadj = scrolled.hadjustment();
-        hadj.connect_value_changed(move |adj| {
-            let value = adj.value();
-            STATES.with(|s| {
-                let mut states = s.borrow_mut();
-                let Some(state) = states.get_mut(&h_handle) else {
-                    return;
-                };
-                let new_index = ((value + PAGE_PX as f64 / 2.0) / PAGE_PX as f64).floor() as i64;
-                let count = state.pages.len() as i64;
-                let new_index = new_index.max(0).min(count.saturating_sub(1));
-                if new_index != state.current_index {
-                    state.current_index = new_index;
-                    let cb = state.on_index_change;
-                    if cb != 0.0 {
-                        unsafe {
-                            let ptr = js_nanbox_get_pointer(cb) as *const u8;
-                            js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, new_index as f64);
-                        }
-                    }
-                }
-            });
-        });
-    }
-
-    STATES.with(|s| {
-        s.borrow_mut().insert(
+    let position = scrolled.hadjustment();
+    let handle = super::register_widget(scrolled.upcast());
+    gallery::open(handle, on_index_change);
+    position.connect_value_changed(move |position| {
+        gallery::turn(
             handle,
-            GalleryState {
-                scrolled,
-                inner,
-                pages: Vec::new(),
-                on_index_change,
-                current_index: 0,
-            },
+            (position.value() / f64::from(PAGE_PX)).round() as i64,
+            || (),
         );
     });
     handle
 }
 
+fn scrolled_window(handle: i64) -> Option<gtk4::ScrolledWindow> {
+    super::get_widget(handle)?.downcast().ok()
+}
+
+/// The box that holds the pages, inside the viewport that GTK adds around it.
+fn pages(handle: i64) -> Option<gtk4::Box> {
+    let viewport = scrolled_window(handle)?.child()?;
+    viewport.first_child()?.downcast().ok()
+}
+
 pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
     let url = unsafe { str_from_header(url_ptr) };
     let alt = unsafe { str_from_header(alt_ptr) };
-    STATES.with(|s| {
-        let mut states = s.borrow_mut();
-        let Some(state) = states.get_mut(&handle) else {
-            return;
-        };
-
-        let pic = gtk4::Picture::new();
-        pic.set_size_request(PAGE_PX, PAGE_PX);
-        pic.set_can_shrink(true);
-        // keep-aspect-ratio + can_shrink already behaves as ContentFit::Contain.
-
-        if !alt.is_empty() {
-            pic.set_tooltip_text(Some(&alt));
-        }
-
-        if !url.is_empty() {
-            if url.starts_with("http://") || url.starts_with("https://") {
-                // Remote URLs are not loaded on GTK4 (that would need libsoup3).
-            } else {
-                let path = std::path::Path::new(&url);
-                if path.exists() {
-                    pic.set_filename(Some(url));
-                }
-            }
-        }
-
-        state.inner.append(&pic);
-        state.pages.push(pic);
-    });
+    let Some(pages) = pages(handle) else {
+        return;
+    };
+    if gallery::add(handle).is_none() {
+        return;
+    }
+    let picture = gtk4::Picture::new();
+    picture.set_size_request(PAGE_PX, PAGE_PX);
+    // It keeps the aspect ratio, so this is ContentFit::Contain.
+    picture.set_can_shrink(true);
+    if !alt.is_empty() {
+        picture.set_tooltip_text(Some(&alt));
+    }
+    // Remote URLs are not loaded on GTK4 (that would need libsoup3).
+    let path = perry_ui::assets::resolve(&url);
+    if path.exists() {
+        picture.set_filename(Some(path));
+    }
+    pages.append(&picture);
 }
 
 pub fn set_index(handle: i64, index: i64) {
-    STATES.with(|s| {
-        let mut states = s.borrow_mut();
-        let Some(state) = states.get_mut(&handle) else {
-            return;
-        };
-        if (index as usize) >= state.pages.len() {
-            return;
-        }
-        state.current_index = index;
-        let target = (index as f64) * (PAGE_PX as f64);
-        state.scrolled.hadjustment().set_value(target);
+    let Some(scrolled) = scrolled_window(handle) else {
+        return;
+    };
+    gallery::turn(handle, index, || {
+        let position = index as f64 * f64::from(PAGE_PX);
+        scrolled.hadjustment().set_value(position);
     });
 }

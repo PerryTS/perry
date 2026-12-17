@@ -6,30 +6,16 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, AnyThread};
 use objc2_foundation::{NSObject, NSString};
-use perry_ffi::TransientRootScope;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 
 use super::center;
-use crate::ffi::{js_nanbox_get_pointer, js_promise_run_microtasks, js_run_stdlib_pump, js_string};
-
-unsafe extern "C" {
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
-}
-
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
 thread_local! {
-    static ON_TAP_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
+    static ON_TAP_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
     /// The notification center does not retain its delegate.
     static TAP_DELEGATE: RefCell<Option<Retained<PerryNotificationDelegate>>> =
         const { RefCell::new(None) };
-}
-
-pub(super) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    ON_TAP_CALLBACK.with(|slot| {
-        if let Some(callback) = slot.borrow_mut().as_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
 }
 
 pub struct PerryNotificationDelegateIvars;
@@ -86,28 +72,24 @@ unsafe fn dispatch_tap(response: &AnyObject) {
             && a != "com.apple.UNNotificationDismissActionIdentifier"
     });
 
-    js_run_stdlib_pump();
-    js_promise_run_microtasks();
-
-    let Some(callback) = ON_TAP_CALLBACK.with(|c| *c.borrow()) else {
+    js::pump();
+    let Some(callback) = ON_TAP_CALLBACK.with_borrow(|callback| callback.clone()) else {
         return;
     };
-    let undefined = f64::from_bits(TAG_UNDEFINED);
-    let scope = TransientRootScope::enter();
-    let id = scope.root_nanbox(id.map_or(undefined, |id| js_string(&id.to_string())));
-    let callback = scope.root_nanbox(callback);
-    let action = action.map_or(undefined, |a| js_string(&a));
-    let ptr = js_nanbox_get_pointer(callback.get()) as *const u8;
-    if !ptr.is_null() {
-        js_closure_call2(ptr, perry_ffi::JsThis::UNDEFINED, id.get(), action);
-    }
+    let id = id.map(|id| id.to_string());
+    callback.call_with(|| {
+        js::pair(
+            || js::optional_string(id.as_deref()),
+            || js::optional_string(action.as_deref()),
+        )
+    });
 }
 
 /// Register the JS closure that fires on notification tap (#97). Lazily
 /// creates a `PerryNotificationDelegate` instance, retains it, and assigns
 /// it as the `UNUserNotificationCenter.delegate`.
 pub fn set_on_tap(callback: f64) {
-    ON_TAP_CALLBACK.with(|c| *c.borrow_mut() = Some(callback));
+    ON_TAP_CALLBACK.with(|c| *c.borrow_mut() = Some(Callback::new(callback)));
     unsafe {
         TAP_DELEGATE.with(|d| {
             let mut d = d.borrow_mut();

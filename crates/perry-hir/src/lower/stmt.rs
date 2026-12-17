@@ -524,7 +524,10 @@ fn emit_for_of_pattern_binding_indexed(
             let default_val = lower_expr(ctx, &assign_pat.right)?;
             let with_default = Expr::Conditional {
                 byte_offset: assign_pat.span.lo.0,
-                condition: Box::new(Expr::IsUndefinedOrBareNan(Box::new(Expr::LocalGet(tmp_id)))),
+                condition: Box::new(crate::destructuring::is_strictly_undefined(
+                    Expr::LocalGet(tmp_id),
+                    assign_pat.span.lo.0,
+                )),
                 then_expr: Box::new(default_val),
                 else_expr: Box::new(Expr::LocalGet(tmp_id)),
             };
@@ -1198,31 +1201,8 @@ fn lower_stmt_inner(
                     push_class_start(ctx, module, &class, class_decl.class.span.lo.0);
                     // R9BIRTH6: the init index its evaluation starts at.
                     class.decl_stmt = (!class.is_nested).then_some(module.init.len() as u32);
-                    // #5833: give the class NAME a real mutable lexical
-                    // binding slot, matching GlobalDeclarationInstantiation's
-                    // "a class declaration creates a MUTABLE binding" step
-                    // (unlike `const`) — test262 `language/global-code/
-                    // decl-lex.js`. Without a local slot, every bare read of
-                    // the name fell through to `ctx.lookup_class` and
-                    // re-derived `Expr::ClassRef` from the class registry,
-                    // and every assignment hit the `lookup_class`/`lookup_func`
-                    // "evaluate RHS, don't shadow the binding" special case in
-                    // `expr_assign.rs` (added for Drizzle's `sql || (sql =
-                    // {})` idiom, #420) — so `Foo = 5; console.log(Foo)`
-                    // silently dropped the store and printed the frozen
-                    // class-id value instead of `5`.
-                    //
-                    // Gated on `reassigned_top_level_identifiers`: `lookup_local`
-                    // is checked before both of those class-registry fallbacks,
-                    // so seeding a local unconditionally would ALSO redirect
-                    // every plain read of the name (not just reassignments) to
-                    // `Expr::LocalGet` — breaking call sites that pattern-match
-                    // `Expr::ClassRef` after lowering a bare class-name
-                    // identifier, e.g. `export default Widget;` (#665). Only
-                    // classes actually reassigned somewhere in the module get a
-                    // local; the overwhelmingly common never-reassigned case is
-                    // untouched.
-                    if ctx.reassigned_top_level_identifiers.contains(&binding_name) {
+                    // Keep unwritten classes as ClassRefs for static recognition.
+                    if ctx.assigned_bindings.module.contains(&binding_name) {
                         let class_local_id = match ctx.lookup_local(&binding_name) {
                             Some(id) => id,
                             None => ctx.define_local(binding_name.clone(), Type::Any),

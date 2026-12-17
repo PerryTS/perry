@@ -238,7 +238,7 @@ impl LoweringContext {
             is_entry_module: false,
             platform_globals: HashSet::new(),
             saw_global_this_expr: false,
-            reassigned_top_level_identifiers: HashSet::new(),
+            assigned_bindings: Default::default(),
             module_strict: false,
             module_goal_is_module: false,
             native_syntactic_module: false,

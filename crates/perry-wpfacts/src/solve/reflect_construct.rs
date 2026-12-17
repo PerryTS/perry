@@ -118,13 +118,14 @@ impl Model {
                 self.construct(call, TOP);
                 return;
             }
-            let (callee, _, mut args) = self.bound[b as usize].clone();
+            let (callee, _, mut args, _) = self.bound[b as usize].clone();
             args.extend(c.args.iter().copied());
             let Some(call2) = self.solver_call_keyed(
                 call,
                 (crate::summary::MK_BOUND_REFLECT, b, new_target),
                 None,
                 CallSite {
+                    arg_list: self.bound_arg_list(b, &c),
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,

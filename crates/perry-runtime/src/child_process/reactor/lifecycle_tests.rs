@@ -116,8 +116,8 @@ fn spawn_fixture(mode: &str, timeout: Option<f64>) -> f64 {
     let ptr = crate::string::js_string_from_bytes(path.as_ptr(), path.len() as u32);
     let cp = js_child_process_spawn_streams(
         ptr as i64,
-        args as i64,
-        cp_object_ptr(opts.get_nanbox_f64()).unwrap() as i64,
+        cp_box_ptr(args as *const u8),
+        opts.get_nanbox_f64(),
     );
     assert!(cp_get_field(cp, b"pid") > 0.0);
     for (id, name) in ["spawn", "exit", "close", "error"].iter().enumerate() {

@@ -194,3 +194,53 @@ fn the_wide_sabotage_claims_a_key_that_may_be_negative() {
         Some((0, 4_999_999_999))
     );
 }
+
+/// Rule R-GATE-RANGE: a read inside an `if` arm passes a gate relay
+/// (DEADARM `live-read`; R2 `guard-read` under a presence test) that holds
+/// its source's interval: the loop test's clip reaches the key as it does
+/// for the same loop outside any arm.
+#[test]
+fn a_loop_inside_an_if_arm_keeps_its_clipped_key_interval() {
+    let body = "for (let k = 4; k <= n; k += 3) { a[k - 1] = false; }";
+    let top = format!(
+        "export function f(a: boolean[], n: number): boolean[] {{ {body} return a; }}\n\
+         const a: boolean[] = new Array(5000); a.fill(true); f(a, 5000);\n\
+         console.log(a.filter(x => x).length);"
+    );
+    assert_eq!(
+        sign_at(&top, "a[k - 1]", FactsConfig::default()),
+        Some((3, 4999))
+    );
+    let arm = format!(
+        "export function g(a: boolean[], n: number): boolean[] {{ if (n > 3) {{ {body} }} return a; }}\n\
+         const a: boolean[] = new Array(5000); a.fill(true); g(a, 5000);\n\
+         console.log(a.filter(x => x).length);"
+    );
+    assert_eq!(
+        sign_at(&arm, "a[k - 1]", FactsConfig::default()),
+        Some((3, 4999))
+    );
+    // A presence-tested arm (rule R2) and a nested arm.
+    let presence = format!(
+        "export function h(a: boolean[] | undefined, n: number): void {{ if (a !== undefined) {{ if (n > 3) {{ {body} }} }} }}\n\
+         const a: boolean[] = new Array(5000); a.fill(true); h(a, 5000);\n\
+         console.log(a.filter(x => x).length);"
+    );
+    assert_eq!(
+        sign_at(&presence, "a[k - 1]", FactsConfig::default()),
+        Some((3, 4999))
+    );
+}
+
+/// R-GATE-RANGE adds no bound of its own: two callers join their bounds.
+#[test]
+fn a_gated_loop_key_joins_every_callers_bound() {
+    let src = "export function g(a: boolean[], n: number): boolean[] { if (n > 3) { for (let k = 4; k <= n; k += 3) { a[k - 1] = false; } } return a; }\n\
+               const a: boolean[] = new Array(5000); a.fill(true); g(a, 5000);\n\
+               const b: boolean[] = new Array(10000); b.fill(true); g(b, 10000);\n\
+               console.log(a.filter(x => x).length + b.filter(x => x).length);";
+    assert_eq!(
+        sign_at(src, "a[k - 1]", FactsConfig::default()),
+        Some((3, 9999))
+    );
+}

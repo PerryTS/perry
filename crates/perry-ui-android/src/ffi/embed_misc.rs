@@ -1,12 +1,6 @@
 //! Embedded native views and device queries.
 
-use crate::{audio, file_dialog, jni_bridge, widgets};
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
-    // On Android, use the same file dialog (SAF) for folder picking
-    file_dialog::open_dialog(callback);
-}
+use crate::{audio, jni_bridge, widgets};
 
 /// Register an external Android View (from a native library) as a Perry widget.
 /// The pointer must be a JNI GlobalRef to an Android View object.
@@ -127,35 +121,9 @@ pub extern "C" fn perry_get_scale_factor() -> f64 {
     query_display_metrics().2
 }
 
-/// perry_get_device_idiom() → "phone" (raw `*mut StringHeader`, NaN-boxed
-/// by the `ReturnKind::Str` dispatch row). Android tablets are not yet
-/// discriminated (needs a JNI smallest-width check); report the phone
-/// form factor, matching the previous numeric code 0.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_get_device_idiom() -> i64 {
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(b"phone".as_ptr(), 5) }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
     audio::get_device_model()
-}
-/// Bug-report-flow utility: stable OS-version string. Android stub —
-/// native impl will read `Build.VERSION.RELEASE` via JNI.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_os_version() -> i64 {
-    perry_runtime::stub_diag::perry_stub_warn(
-        "perry_system_get_os_version",
-        "Android getOSVersion (Build.VERSION.RELEASE) not yet implemented",
-        None,
-    );
-    unsafe extern "C" {
-        fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
 // Geisterhand screenshot stub: only when the geisterhand feature is OFF.
 // When the feature is ON, `screenshot::perry_ui_screenshot_capture` is the
@@ -172,14 +140,6 @@ pub extern "C" fn perry_on_layout_change(_callback: f64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_perry_on_layout_change(_callback: f64) {}
-
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-}
-
-unsafe extern "C" {
-    fn js_nanbox_string(ptr: *const u8) -> f64;
-}
 
 fn get_app_files_dir_string() -> f64 {
     jni_bridge::with_env(|env| {
@@ -231,18 +191,12 @@ fn get_app_files_dir_string() -> f64 {
             let mut path = String::from_utf8_lossy(bytes).to_string();
             path.push_str("/workspace");
             crate::log_debug(&format!("get_app_files_dir: path={}", path));
-            let path_bytes = path.as_bytes();
-            let str_ptr =
-                unsafe { js_string_from_bytes(path_bytes.as_ptr(), path_bytes.len() as i64) };
-            // NaN-box the string pointer so Perry can use it as a string value
-            let nanboxed = unsafe { js_nanbox_string(str_ptr) };
-            Some(nanboxed)
+            Some(perry_ui::js::string(&path))
         })();
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }
-        // Return empty string NaN-boxed (not 0, which is integer 0)
-        result.unwrap_or_else(|| unsafe { js_nanbox_string(std::ptr::null()) })
+        result.unwrap_or_else(|| perry_ui::js::string(""))
     })
 }
 

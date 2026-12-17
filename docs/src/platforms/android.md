@@ -56,7 +56,7 @@ Perry maps UI widgets to Android views via JNI:
 
 - **Dark mode**: `Configuration.uiMode` detection
 - **Preferences**: SharedPreferences
-- **Keychain**: Android Keystore
+- **Keychain**: SharedPreferences private to the app (not encrypted)
 - **Notifications**: NotificationManager
 - **Open URL**: `Intent.ACTION_VIEW`
 - **Alerts**: `PerryBridge.showAlert`
@@ -129,7 +129,7 @@ app to devices without the feature.
 
 - **Touch-only**: No hover events, no right-click context menus
 - **Single window**: Multi-window maps to Dialog views
-- **Toolbar**: Horizontal LinearLayout
+- **Toolbar**: A row of buttons above the content
 - **Font**: Typeface-based font family support
 
 ## Next Steps

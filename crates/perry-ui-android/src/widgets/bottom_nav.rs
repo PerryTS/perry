@@ -1,648 +1,340 @@
-//! Issue #553 — `BottomNavigation` on Android using a horizontal LinearLayout
-//! of vertical (ImageView + TextView) tabs with optional badge text.
-//!
-//! Plain `android.widget.*` (no Material/AndroidX dependency) — matches the
-//! repo's existing tabbar.rs convention. Icons are loaded as drawable
-//! resource names via `Resources.getIdentifier(..., "drawable", pkg)`; if
-//! the resource is missing the icon slot is left empty.
+//! `BottomNavigation` on Android: a row of plain views, each tab an icon over its label and its
+//! badge. The icon is the name of a drawable of the app, and stays empty without one.
 
-use crate::callback;
-use crate::jni_bridge;
+use super::{argb, dp_to_px, get_activity, get_widget, register_widget};
+use crate::jni_bridge::{self, call, GlobalRef};
+use jni::errors::Result;
 use jni::objects::JObject;
-use jni::JValue;
-use std::cell::RefCell;
-use std::collections::HashMap;
+use jni::{Env, JValue};
+use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui::bottom_nav::{Bars, Tab};
+use perry_ui::color::Color;
 
-struct ItemViews {
-    container: i64,
+const MATCH_PARENT: i32 = -1;
+const WRAP_CONTENT: i32 = -2;
+const CENTER: i32 = 17;
+const SP: i32 = 2;
+
+const SELECTED: i32 = 0xFF25_63EB_u32 as i32;
+const UNSELECTED: i32 = 0xFF6B_7280_u32 as i32;
+
+/// Handles, because the views go away with the window that shows them.
+#[derive(Clone, Copy)]
+struct Item {
     icon: i64,
     label: i64,
-    badge: Option<i64>,
-}
-
-struct BottomNavState {
-    layout_handle: i64,
-    items: Vec<ItemViews>,
-    callback_key: i64,
-    selected: i64,
-    /// Issue #706 — explicit ARGB tint for the selected tab. None
-    /// keeps the existing default blue (#FF2563EB) used in apply_styling.
-    selected_tint: Option<i32>,
-    /// Issue #706 — explicit ARGB tint for unselected tabs. None falls
-    /// back to the existing default gray (#FF6B7280).
-    unselected_tint: Option<i32>,
+    badge: i64,
 }
 
 thread_local! {
-    static STATES: RefCell<HashMap<i64, BottomNavState>> = RefCell::new(HashMap::new());
+    static BARS: Bars<Item> = const { Bars::new() };
 }
 
-/// Create a BottomNavigation bar.
+perry_ui::bottom_nav!(BARS);
+
 pub fn create(on_select: f64) -> i64 {
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 32);
-        let activity = super::get_activity(env);
-
-        // Wrapper: vertical LinearLayout with thin top divider + tab row.
-        let divider = env
-            .new_object(
-                jni::jni_str!("android/view/View"),
-                jni::jni_sig!("(Landroid/content/Context;)V"),
-                &[JValue::Object(&activity)],
-            )
-            .expect("BottomNav divider");
-        let _ = env.call_method(
+    let Some(handle) = jni_bridge::in_frame(16, |env| {
+        let divider = new_view(env, "android/view/View")?;
+        call!(
+            env,
             &divider,
-            jni::jni_str!("setBackgroundColor"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(0xFFE0E0E0u32 as i32)],
+            "setBackgroundColor",
+            "(I)V",
+            JValue::Int(0xFFE0_E0E0_u32 as i32)
         );
-        let dp1 = super::dp_to_px(env, 1.0);
-        let dlp = env
-            .new_object(
-                jni::jni_str!("android/widget/LinearLayout$LayoutParams"),
-                jni::jni_sig!("(II)V"),
-                &[JValue::Int(-1), JValue::Int(dp1)],
-            )
-            .expect("dlp");
-        let _ = env.call_method(
-            &divider,
-            jni::jni_str!("setLayoutParams"),
-            jni::jni_sig!("(Landroid/view/ViewGroup$LayoutParams;)V"),
-            &[JValue::Object(&dlp)],
-        );
+        let line = dp_to_px(env, 1.0);
+        set_size(env, &divider, MATCH_PARENT, line, 0.0)?;
 
-        let row = env
-            .new_object(
-                jni::jni_str!("android/widget/LinearLayout"),
-                jni::jni_sig!("(Landroid/content/Context;)V"),
-                &[JValue::Object(&activity)],
-            )
-            .expect("BottomNav row");
-        let _ = env.call_method(
-            &row,
-            jni::jni_str!("setOrientation"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(0)],
-        ); // HORIZONTAL
-        let _ = env.call_method(
-            &row,
-            jni::jni_str!("setBackgroundColor"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(0xFFFFFFFFu32 as i32)],
-        );
+        let row = new_view(env, "android/widget/LinearLayout")?;
+        call!(env, &row, "setBackgroundColor", "(I)V", JValue::Int(-1));
 
-        let wrapper = env
-            .new_object(
-                jni::jni_str!("android/widget/LinearLayout"),
-                jni::jni_sig!("(Landroid/content/Context;)V"),
-                &[JValue::Object(&activity)],
-            )
-            .expect("BottomNav wrapper");
-        let _ = env.call_method(
-            &wrapper,
-            jni::jni_str!("setOrientation"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(1)],
-        ); // VERTICAL
-        let _ = env.call_method(
-            &wrapper,
-            jni::jni_str!("addView"),
-            jni::jni_sig!("(Landroid/view/View;)V"),
-            &[JValue::Object(&divider)],
-        );
-        let _ = env.call_method(
-            &wrapper,
-            jni::jni_str!("addView"),
-            jni::jni_sig!("(Landroid/view/View;)V"),
-            &[JValue::Object(&row)],
-        );
-        let wp = env
-            .new_object(
-                jni::jni_str!("android/widget/LinearLayout$LayoutParams"),
-                jni::jni_sig!("(II)V"),
-                &[JValue::Int(-1), JValue::Int(-2)],
-            )
-            .expect("wp");
-        let _ = env.call_method(
-            &wrapper,
-            jni::jni_str!("setLayoutParams"),
-            jni::jni_sig!("(Landroid/view/ViewGroup$LayoutParams;)V"),
-            &[JValue::Object(&wp)],
-        );
-
-        let global = jni_bridge::new_global_ref(env, wrapper).expect("BottomNav ref");
-        let handle = super::register_widget(global);
-        let row_global = jni_bridge::new_global_ref(env, row).expect("BottomNav row ref");
-        let layout_handle = super::register_widget(row_global);
-
-        let cb_key = callback::register(on_select);
-        STATES.with(|s| {
-            s.borrow_mut().insert(
-                handle,
-                BottomNavState {
-                    layout_handle,
-                    items: Vec::new(),
-                    callback_key: cb_key,
-                    selected: 0,
-                    selected_tint: None,
-                    unselected_tint: None,
-                },
-            );
-        });
-
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-        }
-        handle
-    })
+        let bar = new_column(env)?;
+        set_size(env, &bar, MATCH_PARENT, WRAP_CONTENT, 0.0)?;
+        add_view(env, &bar, &divider)?;
+        add_view(env, &bar, &row)?;
+        register(env, &bar)
+    }) else {
+        return 0;
+    };
+    BARS.with(|bars| bars.insert(handle, on_select));
+    handle
 }
 
-/// Add a tab item (icon drawable name + label).
-pub fn add_item(handle: i64, icon_ptr: *const u8, label_ptr: *const u8) {
-    let icon = unsafe { crate::app::str_from_header(icon_ptr) };
-    let label = unsafe { crate::app::str_from_header(label_ptr) };
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 32);
-        let activity = super::get_activity(env);
-
-        let (layout_handle, cb_key, idx) = STATES.with(|s| {
-            let map = s.borrow();
-            match map.get(&handle) {
-                Some(st) => (st.layout_handle, st.callback_key, st.items.len() as i64),
-                None => (0, 0, 0),
-            }
-        });
-        let Some(layout_ref) = super::get_widget(layout_handle) else {
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-            }
-            return;
-        };
-
-        // Tab container: vertical LinearLayout with icon on top, label below.
-        let tab = env
-            .new_object(
-                jni::jni_str!("android/widget/LinearLayout"),
-                jni::jni_sig!("(Landroid/content/Context;)V"),
-                &[JValue::Object(&activity)],
-            )
-            .expect("Tab container");
-        let _ = env.call_method(
-            &tab,
-            jni::jni_str!("setOrientation"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(1)],
-        ); // VERTICAL
-        let _ = env.call_method(
-            &tab,
-            jni::jni_str!("setGravity"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(17)],
-        ); // CENTER
-        let _ = env.call_method(
-            &tab,
-            jni::jni_str!("setClickable"),
-            jni::jni_sig!("(Z)V"),
-            &[JValue::Bool(true)],
-        );
-
-        let dp8 = super::dp_to_px(env, 8.0);
-        let _ = env.call_method(
-            &tab,
-            jni::jni_str!("setPadding"),
-            jni::jni_sig!("(IIII)V"),
-            &[
-                JValue::Int(dp8),
-                JValue::Int(dp8),
-                JValue::Int(dp8),
-                JValue::Int(dp8),
-            ],
-        );
-
-        // Equal-weight layout params so each tab gets the same width.
-        let lp = env
-            .new_object(
-                jni::jni_str!("android/widget/LinearLayout$LayoutParams"),
-                jni::jni_sig!("(IIF)V"),
-                &[JValue::Int(0), JValue::Int(-2), JValue::Float(1.0)],
-            )
-            .expect("tab lp");
-        let _ = env.call_method(
-            &tab,
-            jni::jni_str!("setLayoutParams"),
-            jni::jni_sig!("(Landroid/view/ViewGroup$LayoutParams;)V"),
-            &[JValue::Object(&lp)],
-        );
-
-        // Icon: ImageView with drawable lookup by resource name.
-        let iv = env
-            .new_object(
-                jni::jni_str!("android/widget/ImageView"),
-                jni::jni_sig!("(Landroid/content/Context;)V"),
-                &[JValue::Object(&activity)],
-            )
-            .expect("icon iv");
-        let dp24 = super::dp_to_px(env, 24.0);
-        let icon_lp = env
-            .new_object(
-                jni::jni_str!("android/widget/LinearLayout$LayoutParams"),
-                jni::jni_sig!("(II)V"),
-                &[JValue::Int(dp24), JValue::Int(dp24)],
-            )
-            .expect("icon lp");
-        let _ = env.call_method(
-            &iv,
-            jni::jni_str!("setLayoutParams"),
-            jni::jni_sig!("(Landroid/view/ViewGroup$LayoutParams;)V"),
-            &[JValue::Object(&icon_lp)],
-        );
-        if !icon.is_empty() {
-            // Resources.getIdentifier(icon, "drawable", pkg)
-            if let Ok(resources) = env.call_method(
-                &activity,
-                jni::jni_str!("getResources"),
-                jni::jni_sig!("()Landroid/content/res/Resources;"),
-                &[],
-            ) {
-                if let Ok(res_obj) = resources.l() {
-                    let pkg = env
-                        .call_method(
-                            &activity,
-                            jni::jni_str!("getPackageName"),
-                            jni::jni_sig!("()Ljava/lang/String;"),
-                            &[],
-                        )
-                        .ok()
-                        .and_then(|p| p.l().ok());
-                    let icon_str = env.new_string(&icon).ok();
-                    let drawable_str = env.new_string("drawable").ok();
-                    if let (Some(pkg_obj), Some(icon_str), Some(drawable_str)) =
-                        (pkg, icon_str, drawable_str)
-                    {
-                        let id = env
-                            .call_method(
-                                &res_obj,
-                                jni::jni_str!("getIdentifier"),
-                                jni::jni_sig!(
-                                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I"
-                                ),
-                                &[
-                                    JValue::Object(&icon_str),
-                                    JValue::Object(&drawable_str),
-                                    JValue::Object(&pkg_obj),
-                                ],
-                            )
-                            .ok()
-                            .and_then(|v| v.i().ok())
-                            .unwrap_or(0);
-                        if id != 0 {
-                            let _ = env.call_method(
-                                &iv,
-                                jni::jni_str!("setImageResource"),
-                                jni::jni_sig!("(I)V"),
-                                &[JValue::Int(id)],
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        // Initial tint: gray.
-        let _ = env.call_method(
-            &iv,
-            jni::jni_str!("setColorFilter"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(0xFF6B7280u32 as i32)],
-        );
-
-        let _ = env.call_method(
-            &tab,
-            jni::jni_str!("addView"),
-            jni::jni_sig!("(Landroid/view/View;)V"),
-            &[JValue::Object(&iv)],
-        );
-
-        // Label
-        let tv = env
-            .new_object(
-                jni::jni_str!("android/widget/TextView"),
-                jni::jni_sig!("(Landroid/content/Context;)V"),
-                &[JValue::Object(&activity)],
-            )
-            .expect("Tab TV");
-        let jstr = env.new_string(&label).expect("tab label str");
-        let _ = env.call_method(
-            &tv,
-            jni::jni_str!("setText"),
-            jni::jni_sig!("(Ljava/lang/CharSequence;)V"),
-            &[JValue::Object(&jstr)],
-        );
-        let _ = env.call_method(
-            &tv,
-            jni::jni_str!("setTextSize"),
-            jni::jni_sig!("(IF)V"),
-            &[JValue::Int(2), JValue::Float(11.0)],
-        );
-        let _ = env.call_method(
-            &tv,
-            jni::jni_str!("setGravity"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(17)],
-        );
-        let _ = env.call_method(
-            &tv,
-            jni::jni_str!("setTextColor"),
-            jni::jni_sig!("(I)V"),
-            &[JValue::Int(0xFF6B7280u32 as i32)],
-        );
-        let _ = env.call_method(
-            &tab,
-            jni::jni_str!("addView"),
-            jni::jni_sig!("(Landroid/view/View;)V"),
-            &[JValue::Object(&tv)],
-        );
-
-        let _ = env.call_method(
-            layout_ref.as_obj(),
-            jni::jni_str!("addView"),
-            jni::jni_sig!("(Landroid/view/View;)V"),
-            &[JValue::Object(&tab)],
-        );
-
-        let tab_global = jni_bridge::new_global_ref(env, tab).expect("tab ref");
-        let tab_handle = super::register_widget(tab_global);
-        let iv_global = jni_bridge::new_global_ref(env, iv).expect("icon ref");
-        let icon_handle = super::register_widget(iv_global);
-        let tv_global = jni_bridge::new_global_ref(env, tv).expect("label ref");
-        let label_handle = super::register_widget(tv_global);
-
-        // Click handler.
-        if let Some(tab_ref) = super::get_widget(tab_handle) {
-            let bridge_class =
-                jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
-            let bridge_cls: &jni::objects::JClass = &bridge_class;
-            let _ = env.call_static_method(
-                bridge_cls,
-                jni::jni_str!("setOnClickCallbackWithArg"),
-                jni::jni_sig!("(Landroid/view/View;JD)V"),
-                &[
-                    JValue::Object(tab_ref.as_obj()),
-                    JValue::Long(cb_key),
-                    JValue::Double(idx as f64),
-                ],
-            );
-        }
-
-        STATES.with(|s| {
-            if let Some(state) = s.borrow_mut().get_mut(&handle) {
-                state.items.push(ItemViews {
-                    container: tab_handle,
-                    icon: icon_handle,
-                    label: label_handle,
-                    badge: None,
-                });
-            }
-        });
-        apply_styling(handle);
-
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-        }
-    })
-}
-
-/// Set or clear the badge string on a tab. Empty clears the badge.
-pub fn set_badge(handle: i64, index: i64, badge_ptr: *const u8) {
-    let badge = unsafe { crate::app::str_from_header(badge_ptr) };
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 16);
-
-        let (item_container, existing_badge) = STATES.with(|s| {
-            let map = s.borrow();
-            match map.get(&handle).and_then(|st| st.items.get(index as usize)) {
-                Some(item) => (item.container, item.badge),
-                None => (0, None),
-            }
-        });
-        if item_container == 0 {
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-            }
-            return;
-        }
-
-        // Remove existing badge.
-        if let Some(existing) = existing_badge {
-            if let Some(badge_ref) = super::get_widget(existing) {
-                // Detach from parent: ((ViewGroup) badge.getParent()).removeView(badge)
-                if let Ok(parent) = env.call_method(
-                    badge_ref.as_obj(),
-                    jni::jni_str!("getParent"),
-                    jni::jni_sig!("()Landroid/view/ViewParent;"),
-                    &[],
-                ) {
-                    if let Ok(parent_obj) = parent.l() {
-                        let _ = env.call_method(
-                            &parent_obj,
-                            jni::jni_str!("removeView"),
-                            jni::jni_sig!("(Landroid/view/View;)V"),
-                            &[JValue::Object(badge_ref.as_obj())],
-                        );
-                    }
-                }
-            }
-        }
-
-        let new_badge_handle = if badge.is_empty() {
-            None
-        } else {
-            // Append a small TextView with red background as a badge.
-            let activity = super::get_activity(env);
-            let tv = env
-                .new_object(
-                    jni::jni_str!("android/widget/TextView"),
-                    jni::jni_sig!("(Landroid/content/Context;)V"),
-                    &[JValue::Object(&activity)],
+pub fn add_item(handle: i64, icon: *const u8, label: *const u8) {
+    let (icon, label) = unsafe { (str_from_header(icon), str_from_header(label)) };
+    let Some(bar) = get_widget(handle) else {
+        return;
+    };
+    BARS.with(|bars| {
+        bars.add(handle, |index| {
+            jni_bridge::in_frame(32, |env| {
+                let row = call!(
+                    env,
+                    bar.as_obj(),
+                    "getChildAt",
+                    "(I)Landroid/view/View;",
+                    JValue::Int(1)
                 )
-                .expect("badge TV");
-            let jstr = env.new_string(&badge).expect("badge str");
-            let _ = env.call_method(
-                &tv,
-                jni::jni_str!("setText"),
-                jni::jni_sig!("(Ljava/lang/CharSequence;)V"),
-                &[JValue::Object(&jstr)],
-            );
-            let _ = env.call_method(
-                &tv,
-                jni::jni_str!("setTextSize"),
-                jni::jni_sig!("(IF)V"),
-                &[JValue::Int(2), JValue::Float(9.0)],
-            );
-            let _ = env.call_method(
-                &tv,
-                jni::jni_str!("setTextColor"),
-                jni::jni_sig!("(I)V"),
-                &[JValue::Int(0xFFFFFFFFu32 as i32)],
-            );
-            let _ = env.call_method(
-                &tv,
-                jni::jni_str!("setBackgroundColor"),
-                jni::jni_sig!("(I)V"),
-                &[JValue::Int(0xFFD83333u32 as i32)],
-            );
-            let dp4 = super::dp_to_px(env, 4.0);
-            let _ = env.call_method(
-                &tv,
-                jni::jni_str!("setPadding"),
-                jni::jni_sig!("(IIII)V"),
-                &[
-                    JValue::Int(dp4),
-                    JValue::Int(0),
-                    JValue::Int(dp4),
-                    JValue::Int(0),
-                ],
-            );
-            let _ = env.call_method(
-                &tv,
-                jni::jni_str!("setGravity"),
-                jni::jni_sig!("(I)V"),
-                &[JValue::Int(17)],
-            );
-
-            if let Some(tab_ref) = super::get_widget(item_container) {
-                let _ = env.call_method(
-                    tab_ref.as_obj(),
-                    jni::jni_str!("addView"),
-                    jni::jni_sig!("(Landroid/view/View;)V"),
-                    &[JValue::Object(&tv)],
-                );
-            }
-            let badge_global = jni_bridge::new_global_ref(env, tv).expect("badge ref");
-            let badge_handle = super::register_widget(badge_global);
-            Some(badge_handle)
-        };
-
-        STATES.with(|s| {
-            if let Some(state) = s.borrow_mut().get_mut(&handle) {
-                if let Some(item) = state.items.get_mut(index as usize) {
-                    item.badge = new_badge_handle;
-                }
-            }
-        });
-
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-        }
-    })
+                .l()?;
+                let (tab, views) = new_tab(env, &icon, &label)?;
+                let bridge = jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class))?;
+                env.call_static_method(
+                    &bridge,
+                    jni::jni_str!("setOnClickCallbackWithArg"),
+                    jni::jni_sig!("(Landroid/view/View;JD)V"),
+                    // The keys of `callback` are positive, so this one comes to `tapped`.
+                    &[
+                        JValue::Object(&tab),
+                        JValue::Long(-handle),
+                        JValue::Double(index as f64),
+                    ],
+                )?;
+                add_view(env, &row, &tab)?;
+                let [icon, label, badge] = views.map(register_widget);
+                Ok(Item { icon, label, badge })
+            })
+        })
+    });
 }
 
-/// A tab tap reaches JS through `nativeInvokeCallback1(callback_key, index)`.
-/// Mark the tapped tab selected first, the way a native tab bar does on its
-/// own (UITabBar, BottomNavigationView): previously the highlight stayed on
-/// the initial tab unless the program echoed every tap back through
-/// `bottomNavSetSelected`. The JS callback runs afterwards and may still
-/// override the selection. Returns false when `callback_key` is not a nav bar's.
-pub(crate) fn select_from_tap(callback_key: i64, index: f64) -> bool {
-    let handle = STATES.with(|s| {
-        s.borrow()
-            .iter()
-            .find(|(_, st)| st.callback_key == callback_key)
-            .map(|(h, _)| *h)
-    });
-    match handle {
-        Some(h) if index.is_finite() && index >= 0.0 => {
-            set_selected(h, index as i64);
-            true
+/// A click whose key is no callback: it is a bar, and `index` one of its tabs.
+pub(crate) fn tapped(key: i64, index: f64) {
+    BARS.with(|bars| bars.tapped(-key, index as i64));
+}
+
+/// The view of a tab, and its icon, label and badge. Those are not registered yet, so that a tab
+/// that does not reach the bar leaves nothing behind.
+fn new_tab<'local>(
+    env: &mut Env<'local>,
+    icon: &str,
+    label: &str,
+) -> Result<(JObject<'local>, [GlobalRef; 3])> {
+    let tab = new_column(env)?;
+    call!(env, &tab, "setGravity", "(I)V", JValue::Int(CENTER));
+    let padding = JValue::Int(dp_to_px(env, 8.0));
+    call!(
+        env,
+        &tab,
+        "setPadding",
+        "(IIII)V",
+        padding,
+        padding,
+        padding,
+        padding
+    );
+    // All the tabs are equally wide.
+    set_size(env, &tab, 0, WRAP_CONTENT, 1.0)?;
+
+    let image = new_view(env, "android/widget/ImageView")?;
+    let side = dp_to_px(env, 24.0);
+    set_size(env, &image, side, side, 0.0)?;
+    let drawable = drawable(env, icon)?;
+    if drawable != 0 {
+        call!(
+            env,
+            &image,
+            "setImageResource",
+            "(I)V",
+            JValue::Int(drawable)
+        );
+    }
+    add_view(env, &tab, &image)?;
+
+    let text = new_text(env, 11.0)?;
+    set_text(env, &text, label)?;
+    add_view(env, &tab, &text)?;
+
+    let badge = new_text(env, 9.0)?;
+    call!(env, &badge, "setTextColor", "(I)V", JValue::Int(-1));
+    call!(
+        env,
+        &badge,
+        "setBackgroundColor",
+        "(I)V",
+        JValue::Int(0xFFD8_3333_u32 as i32)
+    );
+    let side = JValue::Int(dp_to_px(env, 4.0));
+    call!(
+        env,
+        &badge,
+        "setPadding",
+        "(IIII)V",
+        side,
+        JValue::Int(0),
+        side,
+        JValue::Int(0)
+    );
+    show(env, &badge, false)?;
+    add_view(env, &tab, &badge)?;
+
+    let views = [
+        jni_bridge::new_global_ref(env, &image)?,
+        jni_bridge::new_global_ref(env, &text)?,
+        jni_bridge::new_global_ref(env, &badge)?,
+    ];
+    Ok((tab, views))
+}
+
+impl Tab for Item {
+    fn style(&self, selected: bool, tint: Option<Color>) {
+        let color = match tint {
+            Some(tint) => argb(tint),
+            None if selected => SELECTED,
+            None => UNSELECTED,
+        };
+        let (Some(icon), Some(label)) = (get_widget(self.icon), get_widget(self.label)) else {
+            return;
+        };
+        jni_bridge::in_frame(4, |env| {
+            call!(
+                env,
+                icon.as_obj(),
+                "setColorFilter",
+                "(I)V",
+                JValue::Int(color)
+            );
+            call!(
+                env,
+                label.as_obj(),
+                "setTextColor",
+                "(I)V",
+                JValue::Int(color)
+            );
+            Ok(())
+        });
+    }
+
+    fn set_badge(&self, text: &str) {
+        if let Some(badge) = get_widget(self.badge) {
+            jni_bridge::in_frame(4, |env| {
+                set_text(env, badge.as_obj(), text)?;
+                show(env, badge.as_obj(), !text.is_empty())
+            });
         }
-        _ => false,
     }
 }
 
-pub fn set_selected(handle: i64, index: i64) {
-    STATES.with(|s| {
-        if let Some(state) = s.borrow_mut().get_mut(&handle) {
-            state.selected = index;
-        }
-    });
-    apply_styling(handle);
+fn new_view<'local>(env: &mut Env<'local>, class: &str) -> Result<JObject<'local>> {
+    let activity = get_activity(env);
+    env.new_object(
+        jni::strings::JNIString::from(class),
+        jni::jni_sig!("(Landroid/content/Context;)V"),
+        &[JValue::Object(&activity)],
+    )
 }
 
-fn apply_styling(handle: i64) {
-    let (items, selected, selected_tint, unselected_tint) = STATES.with(|s| {
-        let map = s.borrow();
-        match map.get(&handle) {
-            Some(st) => (
-                st.items
-                    .iter()
-                    .map(|i| (i.icon, i.label))
-                    .collect::<Vec<_>>(),
-                st.selected,
-                st.selected_tint,
-                st.unselected_tint,
-            ),
-            None => (Vec::new(), 0, None, None),
-        }
-    });
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 16);
-        for (i, (icon_handle, label_handle)) in items.iter().enumerate() {
-            let is_sel = i as i64 == selected;
-            let color = if is_sel {
-                selected_tint.unwrap_or(0xFF2563EBu32 as i32)
-            } else {
-                unselected_tint.unwrap_or(0xFF6B7280u32 as i32)
-            };
-            if let Some(icon_ref) = super::get_widget(*icon_handle) {
-                let _ = env.call_method(
-                    icon_ref.as_obj(),
-                    jni::jni_str!("setColorFilter"),
-                    jni::jni_sig!("(I)V"),
-                    &[JValue::Int(color)],
-                );
-            }
-            if let Some(label_ref) = super::get_widget(*label_handle) {
-                let _ = env.call_method(
-                    label_ref.as_obj(),
-                    jni::jni_str!("setTextColor"),
-                    jni::jni_sig!("(I)V"),
-                    &[JValue::Int(color)],
-                );
-            }
-        }
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-        }
-    })
+fn new_column<'local>(env: &mut Env<'local>) -> Result<JObject<'local>> {
+    const VERTICAL: i32 = 1;
+    let column = new_view(env, "android/widget/LinearLayout")?;
+    call!(
+        env,
+        &column,
+        "setOrientation",
+        "(I)V",
+        JValue::Int(VERTICAL)
+    );
+    Ok(column)
 }
 
-/// Pack RGBA 0..1 into Android ARGB int (`0xAARRGGBB`).
-fn rgba_to_argb(r: f64, g: f64, b: f64, a: f64) -> i32 {
-    let to_u8 = |v: f64| -> u32 { (v.clamp(0.0, 1.0) * 255.0).round() as u32 };
-    let argb = (to_u8(a) << 24) | (to_u8(r) << 16) | (to_u8(g) << 8) | to_u8(b);
-    argb as i32
+/// A centered text of `size` sp.
+fn new_text<'local>(env: &mut Env<'local>, size: f32) -> Result<JObject<'local>> {
+    let text = new_view(env, "android/widget/TextView")?;
+    call!(
+        env,
+        &text,
+        "setTextSize",
+        "(IF)V",
+        JValue::Int(SP),
+        JValue::Float(size)
+    );
+    call!(env, &text, "setGravity", "(I)V", JValue::Int(CENTER));
+    Ok(text)
 }
 
-/// Issue #706 — override the active tab's tint. Stored in `BottomNavState`
-/// and applied via `setColorFilter` (icon) + `setTextColor` (label) on the
-/// next `apply_styling` pass.
-pub fn set_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = rgba_to_argb(r, g, b, a);
-    STATES.with(|s| {
-        if let Some(state) = s.borrow_mut().get_mut(&handle) {
-            state.selected_tint = Some(argb);
-        }
-    });
-    apply_styling(handle);
+fn set_text(env: &mut Env, view: &JObject, text: &str) -> Result<()> {
+    let text = env.new_string(text)?;
+    call!(
+        env,
+        view,
+        "setText",
+        "(Ljava/lang/CharSequence;)V",
+        JValue::Object(&text)
+    );
+    Ok(())
 }
 
-/// Issue #706 — override inactive tabs' tint.
-pub fn set_unselected_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = rgba_to_argb(r, g, b, a);
-    STATES.with(|s| {
-        if let Some(state) = s.borrow_mut().get_mut(&handle) {
-            state.unselected_tint = Some(argb);
-        }
-    });
-    apply_styling(handle);
+fn show(env: &mut Env, view: &JObject, visible: bool) -> Result<()> {
+    const GONE: i32 = 8;
+    call!(
+        env,
+        view,
+        "setVisibility",
+        "(I)V",
+        JValue::Int(if visible { 0 } else { GONE })
+    );
+    Ok(())
+}
+
+/// How a `LinearLayout` places the view.
+fn set_size(env: &mut Env, view: &JObject, width: i32, height: i32, weight: f32) -> Result<()> {
+    let params = env.new_object(
+        jni::jni_str!("android/widget/LinearLayout$LayoutParams"),
+        jni::jni_sig!("(IIF)V"),
+        &[
+            JValue::Int(width),
+            JValue::Int(height),
+            JValue::Float(weight),
+        ],
+    )?;
+    call!(
+        env,
+        view,
+        "setLayoutParams",
+        "(Landroid/view/ViewGroup$LayoutParams;)V",
+        JValue::Object(&params)
+    );
+    Ok(())
+}
+
+fn add_view(env: &mut Env, parent: &JObject, child: &JObject) -> Result<()> {
+    call!(
+        env,
+        parent,
+        "addView",
+        "(Landroid/view/View;)V",
+        JValue::Object(child)
+    );
+    Ok(())
+}
+
+fn register(env: &mut Env, view: &JObject) -> Result<i64> {
+    Ok(register_widget(jni_bridge::new_global_ref(env, view)?))
+}
+
+/// The resource of that name, or 0.
+fn drawable(env: &mut Env, name: &str) -> Result<i32> {
+    if name.is_empty() {
+        return Ok(0);
+    }
+    let activity = get_activity(env);
+    let resources = call!(
+        env,
+        &activity,
+        "getResources",
+        "()Landroid/content/res/Resources;"
+    )
+    .l()?;
+    let package = call!(env, &activity, "getPackageName", "()Ljava/lang/String;").l()?;
+    let name = env.new_string(name)?;
+    let kind = env.new_string("drawable")?;
+    call!(
+        env,
+        &resources,
+        "getIdentifier",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+        JValue::Object(&name),
+        JValue::Object(&kind),
+        JValue::Object(&package)
+    )
+    .i()
 }

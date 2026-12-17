@@ -98,7 +98,7 @@ pub(super) fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> 
 
 /// Copy the `logo` / `assets` / `resources` / `images` directories
 /// from `project_root` into `dest_dir`. Used by the bundle writers
-/// so `[[NSBundle mainBundle] resourcePath]` / `resolve_asset_path`
+/// so `[[NSBundle mainBundle] resourcePath]` / `perry_ui::assets`
 /// can find assets at runtime.
 pub(super) fn copy_bundle_resource_dirs(project_root: &Path, dest_dir: &Path) {
     for dir_name in &["logo", "assets", "resources", "images"] {

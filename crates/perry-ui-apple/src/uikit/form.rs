@@ -6,7 +6,7 @@ use objc2_ui_kit::UIView;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-pub fn form_create() -> i64 {
+pub fn create() -> i64 {
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     unsafe {
         let stack_cls = objc2::runtime::AnyClass::get(c"UIStackView").unwrap();

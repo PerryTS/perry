@@ -237,6 +237,83 @@ fn app_config_window_options_emit_ffi_calls() {
     );
 }
 
+/// The operand that passes `text` to a callee that takes the address of a string. A short string
+/// lives inside its value and has none, so the runtime makes one; a longer literal has an image.
+fn string_pointer(ir: &str, text: &str) -> String {
+    let definition = match text.len() {
+        0..=5 => {
+            let mut bytes = [0; 8];
+            bytes[..text.len()].copy_from_slice(text.as_bytes());
+            let value =
+                0x7FF9_0000_0000_0000 | (text.len() as u64) << 40 | u64::from_le_bytes(bytes);
+            format!(" = call i64 @js_get_string_pointer_unified(double 0x{value:X})")
+        }
+        _ => {
+            let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
+            format!(".image = getelementptr i8, ptr @perry_image_literal_0_{hex}, i64 8")
+        }
+    };
+    ir.lines()
+        .find_map(|line| line.trim().strip_suffix(&definition))
+        .unwrap_or_else(|| panic!("no pointer to {text:?}:\n{ir}"))
+        .to_string()
+}
+
+fn assert_passes_string(ir: &str, callee: &str, text: &str) {
+    let pointer = format!(" {}", string_pointer(ir, text));
+    let call = ir
+        .lines()
+        .find(|line| line.contains("call ") && line.contains(callee))
+        .unwrap_or_else(|| panic!("no call of {callee}:\n{ir}"));
+    assert!(
+        call.split([',', '(', ')'])
+            .any(|arg| arg.ends_with(&pointer)),
+        "{text:?} is not passed as{pointer}: {call}"
+    );
+}
+
+#[test]
+fn string_options_are_passed_as_pointers() {
+    let webview = |url: &str, agent: &str| {
+        Stmt::Expr(Expr::NativeMethodCall {
+            byte_offset: 0,
+            module: "perry/ui".to_string(),
+            class_name: None,
+            object: None,
+            method: "WebView".to_string(),
+            args: vec![Expr::Object(vec![
+                ("url".to_string(), Expr::String(url.to_string())),
+                ("userAgent".to_string(), Expr::String(agent.to_string())),
+            ])],
+        })
+    };
+    for [url, agent, title, icon, state, level] in [
+        ["a:b", "bot", "pump", "i.png", "full", "modal"],
+        [
+            "https://perryts.com",
+            "a long agent",
+            "A long title",
+            "icon-long.png",
+            "fullscreen",
+            "floating",
+        ],
+    ] {
+        let app = app_call(vec![
+            ("title", Expr::String(title.to_string())),
+            ("icon", Expr::String(icon.to_string())),
+            ("windowState", Expr::String(state.to_string())),
+            ("level", Expr::String(level.to_string())),
+        ]);
+        let ir = compile_ir("string_options", vec![webview(url, agent), app]);
+        assert_passes_string(&ir, "@perry_ui_webview_create(", url);
+        assert_passes_string(&ir, "@perry_ui_webview_set_user_agent(", agent);
+        assert_passes_string(&ir, "@perry_ui_app_create(", title);
+        assert_passes_string(&ir, "@perry_ui_app_set_icon(", icon);
+        assert_passes_string(&ir, "@perry_ui_app_set_window_state(", state);
+        assert_passes_string(&ir, "@perry_ui_app_set_level(", level);
+    }
+}
+
 #[test]
 fn named_frame_persistence_is_sso_safe_and_configured_before_run() {
     for name in ["main", "settings-window-with-a-long-name", ""] {
@@ -251,29 +328,7 @@ fn named_frame_persistence_is_sso_safe_and_configured_before_run() {
             let ir = compile_ir("app_frame_persistence", vec![app_call(fields)]);
             let setter = "call void @perry_ui_app_set_frame_autosave_name";
             assert_eq!(ir.matches(setter).count(), 1, "IR:\n{ir}");
-            // A literal name is passed as the address of its immutable string
-            // image (never an inline short-string value, which has no
-            // address): the setter's pointer operand is the image's payload.
-            let hex: String = name.bytes().map(|b| format!("{b:02x}")).collect();
-            let setter_line = ir
-                .lines()
-                .find(|l| l.contains(setter))
-                .unwrap_or_else(|| panic!("IR:\n{ir}"));
-            let operand = setter_line
-                .rsplit("i64 ")
-                .next()
-                .unwrap()
-                .trim_end_matches(')')
-                .to_string();
-            let image = format!(
-                "{}.image = getelementptr i8, ptr @perry_image_literal_0_{hex}, i64 8",
-                operand
-            );
-            assert!(
-                ir.contains(&image)
-                    && ir.contains(&format!("{operand} = ptrtoint ptr {operand}.image to i64")),
-                "the autosave name must be the literal's image pointer ({image}):\n{ir}"
-            );
+            assert_passes_string(&ir, "@perry_ui_app_set_frame_autosave_name(", name);
             let create = ir.find("call i64 @perry_ui_app_create").unwrap();
             let state = ir.find("call void @perry_ui_app_set_window_state").unwrap();
             let autosave = ir.find(setter).unwrap();

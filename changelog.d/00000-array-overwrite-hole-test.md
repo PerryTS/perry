@@ -1,0 +1,1 @@
+- perf(codegen): overwriting an array element no longer tests whether the array header claims need an update for a new element; only a store that fills a hole does.

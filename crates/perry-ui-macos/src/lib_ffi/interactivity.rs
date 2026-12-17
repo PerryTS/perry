@@ -45,29 +45,6 @@ pub extern "C" fn perry_ui_menu_add_standard_action(
     );
 }
 
-/// Open a file dialog. Calls callback with selected path or undefined if cancelled.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_open_file_dialog(callback: f64) {
-    file_dialog::open_dialog(callback);
-}
-
-/// Open a folder dialog. Calls callback with selected directory path or undefined.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_open_folder_dialog(callback: f64) {
-    file_dialog::open_folder_dialog(callback);
-}
-
-/// Get the current text content of a TextField.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
-    widgets::textfield::get_string_value(handle) as i64
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_on_submit(handle: i64, on_submit: f64) {
-    widgets::textfield::set_on_submit(handle, on_submit);
-}
-
 /// Set an onFocus callback for a text field (fires when editing begins).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_on_focus(handle: i64, on_focus: f64) {
@@ -86,33 +63,3 @@ pub extern "C" fn perry_ui_textfield_set_next_key_view(handle: i64, next_handle:
 }
 
 // --- TextArea (multi-line editor) ---
-
-/// Create a multi-line text area with onChange callback. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textarea_create(placeholder_ptr: i64, on_change: f64) -> i64 {
-    widgets::textarea::create(placeholder_ptr as *const u8, on_change)
-}
-
-/// Set the text of a TextArea.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textarea_set_string(handle: i64, text_ptr: i64) {
-    widgets::textarea::set_string(handle, text_ptr as *const u8);
-}
-
-/// Get the text of a TextArea as a StringHeader pointer.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
-    widgets::textarea::get_string(handle) as i64
-}
-
-/// Create a BloomView render-surface host (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
-    widgets::bloomview::create(width, height)
-}
-
-/// Return the BloomView's native view pointer as an integer (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
-    widgets::bloomview::get_native_handle(handle)
-}

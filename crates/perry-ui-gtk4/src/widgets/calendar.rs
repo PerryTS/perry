@@ -1,95 +1,49 @@
-//! GTK4 Calendar widget — wraps `gtk4::Calendar` (issue #481 / Linux
-//! parity work).
-//!
-//! `gtk4::Calendar` is the natural 1:1 mapping for `Calendar(year,
-//! month, onChange)`. The widget displays a month grid; `connect_day_selected`
-//! fires when the user picks a date. We format the selected date as
-//! `yyyy-MM-dd` to match the macOS impl's POSIX-locale ISO output.
+//! The calendar and the date field, which GTK does not have: both are a `gtk4::Calendar`.
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use std::cell::RefCell;
-use std::collections::HashMap;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
+fn iso(calendar: &gtk4::Calendar) -> String {
+    let date = calendar.date();
+    let (year, month, day) = (date.year(), date.month(), date.day_of_month());
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
-thread_local! {
-    static CALENDARS: RefCell<HashMap<i64, gtk4::Calendar>> = RefCell::new(HashMap::new());
+fn calendar(handle: i64) -> Option<gtk4::Calendar> {
+    super::get_widget(handle)?.downcast().ok()
 }
 
-fn iso_date(cal: &gtk4::Calendar) -> String {
-    let dt: glib::DateTime = cal.date();
-    format!(
-        "{:04}-{:02}-{:02}",
-        dt.year(),
-        dt.month(),
-        dt.day_of_month()
-    )
+fn show(calendar: &gtk4::Calendar, year: i64, month: i64, day: i64) {
+    let (month, day) = (month.clamp(1, 12) as i32, day.clamp(1, 31) as i32);
+    if let Ok(date) = glib::DateTime::from_local(year as i32, month, day, 0, 0, 0.0) {
+        calendar.select_day(&date);
+    }
 }
 
 pub fn create(year: i64, month: i64, on_change: f64) -> i64 {
     crate::app::ensure_gtk_init();
-    let cal = gtk4::Calendar::new();
+    let calendar = gtk4::Calendar::new();
+    let year = if year > 0 { year } else { 2026 };
+    let month = if (1..=12).contains(&month) { month } else { 1 };
+    show(&calendar, year, month, 1);
 
-    // gtk4::Calendar.set_year/set_month exist as setters.
-    if year > 0 {
-        cal.set_year(year as i32);
-    }
-    if (1..=12).contains(&month) {
-        // GTK months are 0-based.
-        cal.set_month((month - 1) as i32);
-    }
-
-    if on_change != 0.0 {
-        let on = on_change;
-        cal.connect_day_selected(move |c| {
-            let iso = iso_date(c);
-            let bytes = iso.as_bytes();
-            unsafe {
-                let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                let arg = js_nanbox_string(header as i64);
-                let closure_ptr = js_nanbox_get_pointer(on) as *const u8;
-                js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-            }
-        });
-    }
-
-    let handle = super::register_widget(cal.clone().upcast());
-    CALENDARS.with(|m| m.borrow_mut().insert(handle, cal));
-    handle
+    let on_change = Callback::new(on_change);
+    calendar.connect_day_selected(move |calendar| {
+        let date = iso(calendar);
+        on_change.call(|| js::string(&date));
+    });
+    super::register_widget(calendar.upcast())
 }
 
 pub fn set_date(handle: i64, year: i64, month: i64, day: i64) {
-    let cal = CALENDARS.with(|m| m.borrow().get(&handle).cloned());
-    let Some(cal) = cal else { return };
-    let target = match glib::DateTime::from_local(
-        year as i32,
-        month.clamp(1, 12) as i32,
-        day.clamp(1, 31) as i32,
-        0,
-        0,
-        0.0,
-    ) {
-        Ok(dt) => dt,
-        Err(_) => return,
-    };
-    cal.select_day(&target);
+    if let Some(calendar) = calendar(handle) {
+        show(&calendar, year, month, day);
+    }
 }
 
+/// `yyyy-MM-dd`, or `undefined` for a handle that names no calendar.
 pub fn get_selected_date(handle: i64) -> f64 {
-    let cal = CALENDARS.with(|m| m.borrow().get(&handle).cloned());
-    let Some(cal) = cal else {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    };
-    let iso = iso_date(&cal);
-    let bytes = iso.as_bytes();
-    unsafe {
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    js::optional_string(calendar(handle).map(|calendar| iso(&calendar)).as_deref())
 }

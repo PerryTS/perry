@@ -10,16 +10,4 @@ pub extern "C" fn perry_ui_image_create_url(url_ptr: i64, alt_ptr: i64) -> i64 {
     widgets::image::create_url(url_ptr as *const u8, alt_ptr as *const u8)
 }
 
-/// Create a BloomView render-surface host (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
-    widgets::bloomview::create(width, height)
-}
-
-/// Return the BloomView's native view pointer as an integer (issue #2395).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
-    widgets::bloomview::get_native_handle(handle)
-}
-
 perry_ui::export_images!(crate::uikit);

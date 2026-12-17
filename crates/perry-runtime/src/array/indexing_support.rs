@@ -50,6 +50,10 @@ pub(super) unsafe fn array_sparse_index_property_set(
     let new_length = index + 1;
     if (*arr).length < new_length {
         (*arr).length = new_length;
+        // A raise of `length` that writes no slot and notes nothing: drop an
+        // element-shape proof (cold path; `verified_len` could otherwise meet
+        // the new length again).
+        crate::array::element_shape::clear_element_shape(arr);
         // `length` now exceeds the store: no raw-slot layout claim covers
         // `[0, length)` any more (the guarded numeric readers test the claim
         // and `index < length` only).

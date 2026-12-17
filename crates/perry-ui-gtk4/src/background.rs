@@ -47,9 +47,7 @@
 #![cfg(target_os = "linux")]
 
 use async_executor::Executor;
-use futures_lite::FutureExt;
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::sync::OnceLock;
 
 /// The shared executor, and the thread that ticks it.
@@ -89,23 +87,11 @@ fn executor() -> Option<&'static Executor<'static>> {
 ///
 /// The replacement for `tokio::runtime::Runtime::spawn`. Safe to call
 /// from any thread, including the GTK main thread; it never blocks.
-///
-/// A panicking task is caught here rather than allowed to unwind out of
-/// `Executor::run`, which would kill the driver thread for the rest of
-/// the process and leave every later `spawn_detached` queued behind a
-/// runner that no longer exists — a tray that silently stops updating.
-/// tokio isolated a panicking task to that task; so does this.
 pub(crate) fn spawn_detached(future: impl Future<Output = ()> + Send + 'static) {
     let Some(executor) = executor() else {
         return;
     };
-    executor
-        .spawn(async move {
-            if AssertUnwindSafe(future).catch_unwind().await.is_err() {
-                eprintln!("[perry] warning: a perry-ui background task panicked");
-            }
-        })
-        .detach();
+    executor.spawn(future).detach();
 }
 
 /// Run `future` to completion on the calling thread.

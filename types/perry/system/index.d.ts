@@ -42,12 +42,13 @@ export function getSafeAreaInsets(): SafeAreaInsets;
 /** Returns the device model identifier (e.g. "iPhone13,4"). */
 export function getDeviceModel(): string;
 
-/** Returns the BCP 47 locale tag for the device's primary language (e.g. "en-US", "fr-FR"). */
+/** Returns the language of the user without its region (e.g. "en", "fr"). */
 export function getLocale(): string;
 
 /**
- * Returns a stable, human-readable OS-version string for the current
- * platform (e.g. `"15.2"`, `"macOS 14.5"`, `"Android 14"`). Common need
+ * Returns a human-readable OS-version string, such as
+ * `"Version 14.5 (Build 23F79)"` on the Apple systems. It is empty on
+ * Windows, Linux and Android. Common need
  * for crash-report and telemetry payloads; pairs with
  * `getDeviceModel()` / `getAppVersion()`.
  */
@@ -142,15 +143,13 @@ export function keychainDelete(key: string): void;
 
 /**
  * Read a preference value. Returns the stored string or number, or `undefined`
- * if the key is absent. The runtime branches on the NaN-box tag of the stored
- * NSUserDefaults entry, so callers see the original type back.
+ * if the key is absent.
  */
 export function preferencesGet(key: string): string | number | undefined;
 
 /**
- * Write a preference value. Strings and numbers are stored natively via
- * NSUserDefaults / GSettings / the Windows registry depending on platform;
- * the same value round-trips through `preferencesGet`.
+ * Write a preference value. `preferencesGet` returns it with the same type,
+ * except with `--target web-legacy`, where it is always a string.
  */
 export function preferencesSet(key: string, value: string | number): void;
 
@@ -311,14 +310,14 @@ export function audioStart(): number;
 /** Stop audio capture. */
 export function audioStop(): void;
 
-/** Get the current audio input level (0-1). */
+/** Get the current A-weighted sound level in dB (0-140). */
 export function audioGetLevel(): number;
 
 /** Get the peak audio input level (0-1). */
 export function audioGetPeak(): number;
 
-/** Get waveform data with the given number of samples. */
-export function audioGetWaveform(sampleCount: number): number;
+/** Get the last `sampleCount` sound levels (up to 256), oldest first. */
+export function audioGetWaveform(sampleCount: number): number[];
 
 /** Set the output filename for audio recording. */
 export function audioSetOutputFilename(filename: string): void;

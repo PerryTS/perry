@@ -1,0 +1,1 @@
+Fix loops that counted an update twice: a numeric packed loop that read an element at an offset or at an enclosing loop counter after updating a running total or counter, and a loop whose body declares a `var` that keeps its value between iterations, re-ran the iteration after leaving the fast copy and applied the update again.

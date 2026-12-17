@@ -6,20 +6,13 @@
 //! "unknown"`. Until the monitor delivers its first path, right after `start`,
 //! the status is `(false, "unknown")`.
 
-use crate::ffi::js_string_from_bytes;
 use block2::RcBlock;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI64, Ordering};
-
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
 
 unsafe extern "C" {
     fn nw_path_monitor_create() -> *mut c_void;
@@ -31,12 +24,6 @@ unsafe extern "C" {
     fn nw_path_monitor_start(monitor: *mut c_void);
     fn nw_path_get_status(path: *mut c_void) -> i32;
     fn nw_path_uses_interface_type(path: *mut c_void, kind: i32) -> bool;
-
-    static _dispatch_main_q: u8;
-}
-
-fn dispatch_main_queue() -> *mut c_void {
-    unsafe { &_dispatch_main_q as *const u8 as *mut c_void }
 }
 
 // nw_path_status_t — Network framework header.
@@ -45,9 +32,6 @@ const NW_PATH_STATUS_SATISFIED: i32 = 1;
 const NW_INTERFACE_TYPE_WIFI: i32 = 1;
 const NW_INTERFACE_TYPE_CELLULAR: i32 = 2;
 const NW_INTERFACE_TYPE_WIRED: i32 = 3;
-
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
 #[derive(Copy, Clone)]
 struct Status {
@@ -68,38 +52,13 @@ thread_local! {
     static MONITOR: RefCell<Option<*mut c_void>> = const { RefCell::new(None) };
     static MONITOR_BLOCK: RefCell<Option<RcBlock<dyn Fn(*mut c_void)>>> = const { RefCell::new(None) };
     static CACHED: RefCell<Status> = const { RefCell::new(Status::unknown()) };
-    static LISTENERS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
+    static LISTENERS: RefCell<HashMap<i64, Callback>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_network_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    LISTENERS.with(|listeners| {
-        for listener in listeners.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(listener);
-        }
-    });
-}
 static NEXT_LISTENER_ID: AtomicI64 = AtomicI64::new(1);
 
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
-
-fn bool_to_jsvalue(b: bool) -> f64 {
-    f64::from_bits(if b { TAG_TRUE } else { TAG_FALSE })
-}
-
-unsafe fn invoke_callback(closure_f64: f64, status: Status) {
-    js_run_stdlib_pump();
-    js_promise_run_microtasks();
-    let ptr = js_nanbox_get_pointer(closure_f64) as *const u8;
-    if ptr.is_null() {
-        return;
-    }
-    let connected = bool_to_jsvalue(status.connected);
-    let kind = nanbox_str(status.kind);
-    js_closure_call2(ptr, perry_ffi::JsThis::UNDEFINED, connected, kind);
+fn call(callback: &Callback, status: Status) {
+    callback.call_with(|| [js::boolean(status.connected), js::string(status.kind)]);
 }
 
 fn classify(path: *mut c_void) -> Status {
@@ -144,14 +103,21 @@ fn ensure_monitor_started() {
             let block = RcBlock::new(move |path: *mut c_void| {
                 let status = classify(path);
                 CACHED.with(|c| *c.borrow_mut() = status);
-                let listeners: Vec<f64> =
-                    LISTENERS.with(|l| l.borrow().values().copied().collect());
-                for cb in listeners {
-                    invoke_callback(cb, status);
+                // A listener that the pump adds has seen this status, and one that it removes
+                // wants no more.
+                let subscribed: Vec<i64> =
+                    LISTENERS.with_borrow(|listeners| listeners.keys().copied().collect());
+                js::pump();
+                let listeners: Vec<Callback> = LISTENERS.with_borrow(|listeners| {
+                    let callback = |id| listeners.get(id).cloned();
+                    subscribed.iter().filter_map(callback).collect()
+                });
+                for listener in &listeners {
+                    call(listener, status);
                 }
             });
             nw_path_monitor_set_update_handler(monitor, &*block);
-            nw_path_monitor_set_queue(monitor, dispatch_main_queue());
+            nw_path_monitor_set_queue(monitor, crate::queue::main());
             nw_path_monitor_start(monitor);
             MONITOR_BLOCK.with(|b| *b.borrow_mut() = Some(block));
             *m.borrow_mut() = Some(monitor);
@@ -160,18 +126,17 @@ fn ensure_monitor_started() {
 }
 
 pub fn get_status(callback: f64) {
+    let callback = Callback::new(callback);
     ensure_monitor_started();
-    let status = CACHED.with(|c| *c.borrow());
-    unsafe {
-        invoke_callback(callback, status);
-    }
+    js::pump();
+    call(&callback, CACHED.with(|c| *c.borrow()));
 }
 
 pub fn on_change(callback: f64) -> f64 {
     ensure_monitor_started();
     let id = NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed);
     LISTENERS.with(|l| {
-        l.borrow_mut().insert(id, callback);
+        l.borrow_mut().insert(id, Callback::new(callback));
     });
     id as f64
 }

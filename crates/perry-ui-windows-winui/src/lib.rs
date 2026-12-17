@@ -21,13 +21,10 @@ pub mod state;
 
 // Platform services that do not render widgets remain shared with Win32.
 pub use perry_ui_windows::{
-    audio, audio_playback, clipboard, dialog, dpi_compat, drag_drop, dwm, file_dialog,
-    folder_dialog, keyboard, keychain, layout, media_playback, menu, screenshot, sheet, system,
-    theme, toolbar, tray, unsupported, window,
+    audio, audio_playback, clipboard, dialog, dpi_compat, drag_drop, dwm, file_dialog, keyboard,
+    keychain, layout, locale, media_playback, menu, preferences, screenshot, sheet, system, theme,
+    toolbar, tray, unsupported, window,
 };
-
-#[cfg(feature = "geisterhand")]
-pub use perry_ui_windows::geisterhand_style;
 
 // Compile the proven ABI wrappers against this crate's `app`, `state`, and
 // `widgets` modules. `perry-ui-windows` disables its own `ffi-exports` feature

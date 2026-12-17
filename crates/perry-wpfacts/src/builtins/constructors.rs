@@ -43,6 +43,7 @@ pub(crate) fn super_collection_adder(m: &mut Model, ns: BuiltinNs, call: CallId,
     let adder_call = m.solver_call(
         call,
         CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -93,6 +94,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
         let vals = all_arg_values(m, call);
         let c2 = m.calls.len() as CallId;
         m.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Projected,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -185,6 +187,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                     0,
                     ex,
                     CallSite {
+                        arg_list: crate::model::ArgList::Complete,
                         ordered_spreads: Vec::new(),
                         first_arg_fixed: false,
                         spread_pos: None,
@@ -247,6 +250,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             if let Some(o) = arg(m, call, options) {
                 let ca = m.atom("cause");
                 let f = m.error_birth_field(e, ca);
+                // InstallErrorCause (20.5.8.1): HasProperty(options,
+                // "cause") (a Proxy's `has` trap), then Get when present.
+                m.cons(
+                    o,
+                    Cons::HasProp {
+                        key: Key::Named(ca),
+                        idx: NO_NODE,
+                        dst: NO_NODE,
+                    },
+                );
                 m.cons(
                     o,
                     Cons::Load {

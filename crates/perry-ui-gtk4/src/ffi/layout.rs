@@ -1,35 +1,8 @@
 //! Sizes, insets and stacks.
 
-use crate::widgets;
-
-/// Get the current text content of a TextField.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
-    widgets::textfield::get_string_value(handle) as i64
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handle: i64) {
     // GTK4 handles tab navigation automatically via the widget tree
-}
-
-/// Set distribution on a stack (GtkBox).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_distribution(handle: i64, distribution: f64) {
-    widgets::set_distribution(handle, distribution as i64);
-}
-
-/// Set alignment on a stack (GtkBox).
-/// macOS NSLayoutAttribute values: Leading=5, CenterX=9, Width=7, Top=3, CenterY=12, Bottom=4.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_alignment(handle: i64, alignment: f64) {
-    widgets::set_alignment(handle, alignment as i64);
-}
-
-/// GTK4 already excludes non-visible children from layout — this is a no-op stub.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_stack_set_detaches_hidden(handle: i64, flag: i64) {
-    widgets::set_detaches_hidden(handle, flag != 0);
 }
 
 /// Set the application icon.
@@ -40,8 +13,7 @@ pub extern "C" fn perry_ui_app_set_icon(path_ptr: i64) {
         return;
     }
 
-    // Resolve path: try relative to executable, then relative to cwd
-    let resolved = resolve_asset_path(&path);
+    let resolved = perry_ui::assets::resolve(&path);
     if !resolved.exists() {
         return;
     }
@@ -57,32 +29,4 @@ pub extern "C" fn perry_ui_app_set_icon(path_ptr: i64) {
             gtk4::Window::set_default_icon_name(stem);
         }
     }
-}
-
-/// Resolve an asset path relative to the executable directory.
-///
-/// `pub(crate)` so `widgets::image` (and any other widget module that
-/// loads files bundled next to the executable) can reuse this exact
-/// resolution rule without duplicating it. Pre-#1246 the function lived
-/// at crate root and was reachable as `crate::resolve_asset_path`;
-/// after the file split it moved here and stayed private, so
-/// `widgets/image.rs`'s `crate::resolve_asset_path(path)` call broke at
-/// link-target time on linux-aarch64-gnu (E0425, surfaced on the
-/// v0.5.1020 release-packages run 26249481496).
-pub(crate) fn resolve_asset_path(path: &str) -> std::path::PathBuf {
-    let p = std::path::Path::new(path);
-    if p.is_absolute() && p.exists() {
-        return p.to_path_buf();
-    }
-    // Try relative to executable
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join(path);
-            if candidate.exists() {
-                return candidate;
-            }
-        }
-    }
-    // Fallback to the path as-is (relative to cwd)
-    p.to_path_buf()
 }

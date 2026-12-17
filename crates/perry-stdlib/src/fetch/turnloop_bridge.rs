@@ -85,7 +85,7 @@ pub(crate) fn dispatch_inputs(
         FetchDispatch {
             url,
             method,
-            headers: custom_headers.into_iter().collect(),
+            headers: custom_headers,
             body,
             abort_key,
             redirect,

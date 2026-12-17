@@ -112,6 +112,7 @@ pub(super) fn assign<'a>(
     static_shape_started: Instant,
     dynamic_layouts: bool,
     layout_bands: &super::super::layout_bands::Mode,
+    target: Option<&str>,
 ) -> Result<StaticShapes<'a>> {
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
     let desc_rows = std::sync::Mutex::new(Vec::new());
@@ -218,6 +219,9 @@ pub(super) fn assign<'a>(
         }
         .map_err(|error| anyhow!("layout rows: {error}"))?;
         plan.dynamic_layouts = dynamic_layouts;
+        let triple = target.and_then(perry_codegen::resolve_target_triple);
+        plan.check_static_rows(triple.as_deref())
+            .map_err(|error| anyhow!(error))?;
         if let Mode::Reserve { receipt, .. } = layout_bands {
             super::super::layout_bands::write(receipt, &plan.bands())?;
         }

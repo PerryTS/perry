@@ -75,54 +75,34 @@
         };
 
         let mut web_roots = crate::rooting::open_rooted_group(props.len());
-        let mut url_ptr: String = "0".to_string();
+        let mut url: Option<usize> = None;
         let mut width_d: String = "0.0".to_string();
         let mut height_d: String = "0.0".to_string();
-        let mut user_agent_ptr: Option<String> = None;
-        let mut allowed_domains_handle: Option<String> = None;
+        let mut user_agent: Option<usize> = None;
+        let mut allowed_domains: Option<usize> = None;
         let mut ephemeral_d: Option<String> = None;
-        let mut on_should_navigate_d: Option<String> = None;
-        let mut on_loaded_d: Option<String> = None;
-        let mut on_error_d: Option<String> = None;
+        let mut on_should_navigate: Option<usize> = None;
+        let mut on_loaded: Option<usize> = None;
+        let mut on_error: Option<usize> = None;
 
-        // #11789 sweep: the option values are lowered and rooted FIRST, in
-        // property order, each across the ones after it; the raw string
-        // pointers, array handles and callbacks below are taken from the
-        // re-read, so none is a pre-move address by the time it is used.
+        // All the values are lowered and rooted before the first is used, and stay rooted across
+        // the calls below: each of those may collect, so a value is read again right before the
+        // call that takes it.
         let mut prop_roots: Vec<usize> = Vec::with_capacity(props.len());
-        for (i, (_, val)) in props.iter().enumerate() {
-            let collects = crate::rooting::any_operand_may_collect(
-                ctx,
-                props[i + 1..].iter().map(|(_, later)| later),
-            );
-            prop_roots.push(web_roots.lower(ctx, val, collects)?);
+        for (_, val) in props.iter() {
+            prop_roots.push(web_roots.lower(ctx, val, true)?);
         }
         for (i, (key, _)) in props.iter().enumerate() {
             match key.as_str() {
-                "url" => {
-                    let v = web_roots.reread(ctx, prop_roots[i])?;
-                    let blk = ctx.block();
-                    url_ptr = unbox_to_i64(blk, &v);
-                }
+                "url" => url = Some(prop_roots[i]),
                 "width" => {
                     width_d = web_roots.reread(ctx, prop_roots[i])?;
                 }
                 "height" => {
                     height_d = web_roots.reread(ctx, prop_roots[i])?;
                 }
-                "userAgent" => {
-                    let v = web_roots.reread(ctx, prop_roots[i])?;
-                    let blk = ctx.block();
-                    user_agent_ptr = Some(unbox_to_i64(blk, &v));
-                }
-                "allowedDomains" => {
-                    // The user passes a JS array of strings; we treat it as a
-                    // generic widget-like handle (i64 unbox of POINTER) and
-                    // the runtime walks it via js_array_get_length / element.
-                    let v = web_roots.reread(ctx, prop_roots[i])?;
-                    let blk = ctx.block();
-                    allowed_domains_handle = Some(unbox_to_i64(blk, &v));
-                }
+                "userAgent" => user_agent = Some(prop_roots[i]),
+                "allowedDomains" => allowed_domains = Some(prop_roots[i]),
                 "ephemeral" => {
                     // Boolean → JS truthy → i32 (1 = ephemeral).
                     let v = web_roots.reread(ctx, prop_roots[i])?;
@@ -130,15 +110,9 @@
                     let truthy = blk.call(I32, "js_is_truthy", &[(DOUBLE, &v)]);
                     ephemeral_d = Some(truthy);
                 }
-                "onShouldNavigate" => {
-                    on_should_navigate_d = Some(web_roots.reread(ctx, prop_roots[i])?);
-                }
-                "onLoaded" => {
-                    on_loaded_d = Some(web_roots.reread(ctx, prop_roots[i])?);
-                }
-                "onError" => {
-                    on_error_d = Some(web_roots.reread(ctx, prop_roots[i])?);
-                }
+                "onShouldNavigate" => on_should_navigate = Some(prop_roots[i]),
+                "onLoaded" => on_loaded = Some(prop_roots[i]),
+                "onError" => on_error = Some(prop_roots[i]),
                 _ => {
                     // Unknown key — lower for side effects so any nested
                     // closures still get collected by the closure-conversion
@@ -200,7 +174,8 @@
             double_literal(1.0)
         };
 
-        let handle = blk.call(
+        let url_ptr = string_option(ctx, &web_roots, url)?;
+        let handle = ctx.block().call(
             I64,
             "perry_ui_webview_create",
             &[
@@ -210,39 +185,36 @@
                 (DOUBLE, &eph_hint),
             ],
         );
-        if let Some(ua) = &user_agent_ptr {
-            blk.call_void(
+        if user_agent.is_some() {
+            let user_agent = string_option(ctx, &web_roots, user_agent)?;
+            ctx.block().call_void(
                 "perry_ui_webview_set_user_agent",
-                &[(I64, &handle), (I64, ua)],
+                &[(I64, &handle), (I64, &user_agent)],
             );
         }
-        if let Some(dom) = &allowed_domains_handle {
+        if let Some(root) = allowed_domains {
+            let domains = web_roots.reread(ctx, root)?;
+            let blk = ctx.block();
+            let domains = unbox_to_i64(blk, &domains);
             blk.call_void(
                 "perry_ui_webview_set_allowed_domains",
-                &[(I64, &handle), (I64, dom)],
+                &[(I64, &handle), (I64, &domains)],
             );
         }
-        if let Some(cb) = &on_should_navigate_d {
-            blk.call_void(
-                "perry_ui_webview_set_on_should_navigate",
-                &[(I64, &handle), (DOUBLE, cb)],
-            );
-        }
-        if let Some(cb) = &on_loaded_d {
-            blk.call_void(
-                "perry_ui_webview_set_on_loaded",
-                &[(I64, &handle), (DOUBLE, cb)],
-            );
-        }
-        if let Some(cb) = &on_error_d {
-            blk.call_void(
-                "perry_ui_webview_set_on_error",
-                &[(I64, &handle), (DOUBLE, cb)],
-            );
+        for (setter, root) in [
+            ("perry_ui_webview_set_on_should_navigate", on_should_navigate),
+            ("perry_ui_webview_set_on_loaded", on_loaded),
+            ("perry_ui_webview_set_on_error", on_error),
+        ] {
+            if let Some(root) = root {
+                let callback = web_roots.reread(ctx, root)?;
+                ctx.block()
+                    .call_void(setter, &[(I64, &handle), (DOUBLE, &callback)]);
+            }
         }
 
         // Return as a NaN-boxed widget handle (POINTER tag).
-        let result = crate::expr::nanbox_inline::nanbox_handle_inline(blk, &handle);
+        let result = crate::expr::nanbox_inline::nanbox_handle_inline(ctx.block(), &handle);
         web_roots.release(ctx);
         return Ok(result);
     }
@@ -264,39 +236,27 @@
             );
         };
         return crate::rooting::with_rooted_group(ctx, 1, |ctx, frame_roots| {
-            let mut title_ptr: String = "0".to_string();
+            let mut title: Option<usize> = None;
             let mut width_d: String = "1024.0".to_string();
             let mut height_d: String = "768.0".to_string();
             let mut body_handle: String = "0".to_string();
-            let mut icon_ptr: Option<String> = None;
-            let mut window_state_ptr: Option<String> = None;
-            let mut frame_autosave_name_root: Option<usize> = None;
-            let mut frameless_val: Option<String> = None;
-            let mut level_ptr: Option<String> = None;
-            let mut transparent_val: Option<String> = None;
-            let mut vibrancy_ptr: Option<String> = None;
-            let mut activation_policy_ptr: Option<String> = None;
-            let mut quit_on_last_window_close_val: Option<String> = None;
-            // #11789 sweep: every option value, not just `frameAutosaveName`,
-            // is held across the ones after it (a `body` builder collects),
-            // and `title` / `icon` / `windowState` are unboxed to raw string
-            // pointers. So all of them are lowered and rooted FIRST, in
-            // property order, and the conversions below read the re-read.
+            let mut icon: Option<usize> = None;
+            let mut window_state: Option<usize> = None;
+            let mut frame_autosave_name: Option<usize> = None;
+            let mut frameless: Option<usize> = None;
+            let mut level: Option<usize> = None;
+            let mut transparent: Option<usize> = None;
+            let mut vibrancy: Option<usize> = None;
+            let mut activation_policy: Option<usize> = None;
+            let mut quit_on_last_window_close: Option<usize> = None;
+            // As in `WebView`: rooted across the other options and across the calls below.
             let mut prop_roots: Vec<usize> = Vec::with_capacity(props.len());
-            for (i, (_, val)) in props.iter().enumerate() {
-                let collects = crate::rooting::any_operand_may_collect(
-                    ctx,
-                    props[i + 1..].iter().map(|(_, later)| later),
-                );
-                prop_roots.push(frame_roots.lower(ctx, val, collects)?);
+            for (_, val) in props.iter() {
+                prop_roots.push(frame_roots.lower(ctx, val, true)?);
             }
             for (i, (key, _)) in props.iter().enumerate() {
                 match key.as_str() {
-                    "title" => {
-                        let v = frame_roots.reread(ctx, prop_roots[i])?;
-                        let blk = ctx.block();
-                        title_ptr = unbox_to_i64(blk, &v);
-                    }
+                    "title" => title = Some(prop_roots[i]),
                     "width" => {
                         width_d = frame_roots.reread(ctx, prop_roots[i])?;
                     }
@@ -308,58 +268,27 @@
                         let blk = ctx.block();
                         body_handle = unbox_to_i64(blk, &v);
                     }
-                    "icon" => {
-                        let v = frame_roots.reread(ctx, prop_roots[i])?;
-                        let blk = ctx.block();
-                        icon_ptr = Some(unbox_to_i64(blk, &v));
-                    }
+                    "icon" => icon = Some(prop_roots[i]),
                     // Issue #1280 — `windowState: "normal" | "maximized" | "fullscreen"`.
                     // Forwarded to perry_ui_app_set_window_state; each platform
                     // backend applies the state at app_run time.
-                    "windowState" => {
-                        let v = frame_roots.reread(ctx, prop_roots[i])?;
-                        let blk = ctx.block();
-                        window_state_ptr = Some(unbox_to_i64(blk, &v));
-                    }
-                    "frameAutosaveName" => {
-                        // Later options (especially body builders) can collect.
-                        // Keep the JS string rooted until the backend copies it:
-                        // its root outlives the re-reads below.
-                        frame_autosave_name_root = Some(prop_roots[i]);
-                    }
+                    "windowState" => window_state = Some(prop_roots[i]),
+                    "frameAutosaveName" => frame_autosave_name = Some(prop_roots[i]),
                     // Launcher-style window options. `frameless`
                     // and `transparent` are forwarded as the raw NaN-boxed value —
                     // every platform backend only acts when the bits equal
                     // TAG_TRUE.
-                    "frameless" => {
-                        frameless_val = Some(frame_roots.reread(ctx, prop_roots[i])?);
-                    }
-                    "transparent" => {
-                        transparent_val = Some(frame_roots.reread(ctx, prop_roots[i])?);
-                    }
+                    "frameless" => frameless = Some(prop_roots[i]),
+                    "transparent" => transparent = Some(prop_roots[i]),
                     // `level` / `vibrancy` / `activationPolicy` are strings. Route
                     // through the SSO-safe unbox (js_get_string_pointer_unified)
                     // rather than the raw pointer mask: short literals like
                     // "modal" or "menu" can arrive as inline SSO values whose low
                     // 48 bits are not a StringHeader pointer.
-                    "level" => {
-                        let v = frame_roots.reread(ctx, prop_roots[i])?;
-                        let blk = ctx.block();
-                        level_ptr = Some(crate::expr::unbox_str_handle(blk, &v));
-                    }
-                    "vibrancy" => {
-                        let v = frame_roots.reread(ctx, prop_roots[i])?;
-                        let blk = ctx.block();
-                        vibrancy_ptr = Some(crate::expr::unbox_str_handle(blk, &v));
-                    }
-                    "activationPolicy" => {
-                        let v = frame_roots.reread(ctx, prop_roots[i])?;
-                        let blk = ctx.block();
-                        activation_policy_ptr = Some(crate::expr::unbox_str_handle(blk, &v));
-                    }
-                    "quitOnLastWindowClose" => {
-                        quit_on_last_window_close_val = Some(frame_roots.reread(ctx, prop_roots[i])?);
-                    }
+                    "level" => level = Some(prop_roots[i]),
+                    "vibrancy" => vibrancy = Some(prop_roots[i]),
+                    "activationPolicy" => activation_policy = Some(prop_roots[i]),
+                    "quitOnLastWindowClose" => quit_on_last_window_close = Some(prop_roots[i]),
                     _ => {
                         let _ = prop_roots[i];
                     }
@@ -425,63 +354,37 @@
                 crate::types::VOID,
                 vec![I64],
             ));
-            let blk = ctx.block();
-            let app_handle = blk.call(
+            let title_ptr = string_option(ctx, frame_roots, title)?;
+            let app_handle = ctx.block().call(
                 I64,
                 "perry_ui_app_create",
                 &[(I64, &title_ptr), (DOUBLE, &width_d), (DOUBLE, &height_d)],
             );
-            if let Some(icon) = icon_ptr {
-                blk.call_void("perry_ui_app_set_icon", &[(I64, &icon)]);
+            if icon.is_some() {
+                let icon = string_option(ctx, frame_roots, icon)?;
+                ctx.block()
+                    .call_void("perry_ui_app_set_icon", &[(I64, &icon)]);
             }
-            if let Some(state_ptr) = window_state_ptr {
-                blk.call_void(
-                    "perry_ui_app_set_window_state",
-                    &[(I64, &app_handle), (I64, &state_ptr)],
-                );
-            }
-            // Window properties are applied BEFORE the body so vibrancy /
-            // frameless can reconfigure the window (content view swap, style
-            // mask) before Auto Layout constraints are installed — same call
-            // order the Cranelift backend used (v0.4.11).
-            if let Some(v) = &frameless_val {
-                blk.call_void(
-                    "perry_ui_app_set_frameless",
-                    &[(I64, &app_handle), (DOUBLE, v)],
-                );
-            }
-            if let Some(p) = &level_ptr {
-                blk.call_void("perry_ui_app_set_level", &[(I64, &app_handle), (I64, p)]);
-            }
-            if let Some(v) = &transparent_val {
-                blk.call_void(
-                    "perry_ui_app_set_transparent",
-                    &[(I64, &app_handle), (DOUBLE, v)],
-                );
-            }
-            if let Some(p) = &vibrancy_ptr {
-                blk.call_void("perry_ui_app_set_vibrancy", &[(I64, &app_handle), (I64, p)]);
-            }
-            if let Some(p) = &activation_policy_ptr {
-                blk.call_void(
-                    "perry_ui_app_set_activation_policy",
-                    &[(I64, &app_handle), (I64, p)],
-                );
-            }
-            if let Some(value) = &quit_on_last_window_close_val {
-                blk.call_void(
-                    "perry_ui_app_set_quit_on_last_window_close",
-                    &[(I64, &app_handle), (DOUBLE, value)],
-                );
-            }
-            if let Some(root) = frame_autosave_name_root {
-                let value = frame_roots.reread(ctx, root)?;
-                let blk = ctx.block();
-                let name_ptr = crate::expr::unbox_str_handle(blk, &value);
-                blk.call_void(
-                    "perry_ui_app_set_frame_autosave_name",
-                    &[(I64, &app_handle), (I64, &name_ptr)],
-                );
+            // Window properties are applied before the body, so that vibrancy and frameless
+            // reconfigure the window before the constraints of the body are installed.
+            for (setter, option, is_string) in [
+                ("perry_ui_app_set_window_state", window_state, true),
+                ("perry_ui_app_set_frameless", frameless, false),
+                ("perry_ui_app_set_level", level, true),
+                ("perry_ui_app_set_transparent", transparent, false),
+                ("perry_ui_app_set_vibrancy", vibrancy, true),
+                ("perry_ui_app_set_activation_policy", activation_policy, true),
+                ("perry_ui_app_set_quit_on_last_window_close", quit_on_last_window_close, false),
+                ("perry_ui_app_set_frame_autosave_name", frame_autosave_name, true),
+            ] {
+                let Some(root) = option else { continue };
+                let value = if is_string {
+                    (I64, string_option(ctx, frame_roots, option)?)
+                } else {
+                    (DOUBLE, frame_roots.reread(ctx, root)?)
+                };
+                ctx.block()
+                    .call_void(setter, &[(I64, &app_handle), (value.0, &value.1)]);
             }
             let blk = ctx.block();
             blk.call_void(

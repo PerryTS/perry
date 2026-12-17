@@ -168,20 +168,15 @@ impl LoweringContext {
         self.classes_index.get(name).map(|&idx| self.classes[idx].1)
     }
 
-    /// Is the heritage identifier `name` a lexical LOCAL binding (the heritage
-    /// value must then be read from that binding at runtime), rather than a
-    /// statically resolvable class?
-    ///
-    /// A scope-renamed class (`class_renames`) normally resolves statically,
-    /// even though a same-named local may also be in scope. The exception is a
-    /// class lowered per evaluation (`per_evaluation_class_decls`): its
-    /// declared name IS a local bound to the evaluated class object, and a
-    /// static `extends` would instead reach the shared template, so the
-    /// subclass's [[Prototype]] and the instance chains of two evaluations
-    /// would be the template's instead of the evaluation's own.
+    /// A renamed class normally resolves statically. A per-evaluation or
+    /// reassigned declaration instead binds its value under the source name.
     pub(crate) fn heritage_ident_is_lexical_local(&self, name: &str) -> bool {
         if self.locals.lookup(name).is_none() {
-            return false;
+            // A module class can also be accessed through its lexical slot
+            // from a closure lowered before the declaration.
+            return self.assigned_bindings.module.contains(name)
+                && self.module_class_decl_names.contains(name)
+                && !self.class_renames.contains_key(name);
         }
         !self.class_renames.contains_key(name)
             || self
