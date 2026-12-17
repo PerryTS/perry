@@ -759,6 +759,10 @@ pub struct ModuleBindings {
     /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
     /// their writes `| 0` (`perry_hir::trunc_writes`) before codegen.
     pub trunc_locals: Vec<u32>,
+    /// R-TOINT-USES locals (`toint_uses`), sorted: each holds integer
+    /// Numbers inside the int32 range, `undefined` or `null`, and every read
+    /// of it is a use that ToInt32 of its value answers alike.
+    pub toint_locals: Vec<u32>,
     /// Numeric leaf functions: evaluating the expression on numeric arguments
     /// has no calls, allocation, mutation or user coercion.
     pub numeric_functions: Vec<(u32, Vec<u32>, perry_hir::Expr)>,

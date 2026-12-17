@@ -418,6 +418,11 @@ pub struct ElisionFacts {
     /// Number bindings whose every value is an int32 (the wpfacts interval
     /// proof, `BindingFacts::int_range`), never an observable `-0`.
     pub int32_inputs: std::collections::BTreeSet<u32>,
+    /// R-TOINT-USES (wpfacts `toint_uses`): bindings that hold integer
+    /// Numbers inside the int32 range, `undefined` or `null`, and whose every
+    /// read is a use ToInt32 of the value answers alike (a bitwise operand, a
+    /// truthiness test, `==`/`===` against a nonzero int32 literal).
+    pub toint32_inputs: std::collections::BTreeSet<u32>,
     /// −0 tolerance (wpfacts PR D): the `int32_inputs` whose values may hold
     /// a `-0` no use observes (`BindingFacts::zero_tol`). Check mode admits
     /// `-0` entering their slot, and a sign-observing operation reading one
@@ -804,6 +809,7 @@ impl ElisionFacts {
             && self.ta_elements.is_empty()
             && self.number_inputs.is_empty()
             && self.int32_inputs.is_empty()
+            && self.toint32_inputs.is_empty()
             && self.local_reps.is_empty()
             && self.length_number_inputs.is_empty()
             && self.arguments_locals.is_empty()
