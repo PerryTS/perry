@@ -1776,6 +1776,7 @@ mod array_iter_lock;
 mod async_result;
 mod builtin_ctor_statics;
 mod collection_entries;
+mod concat;
 mod concat_elements;
 mod console_output_arguments;
 mod console_protocol;

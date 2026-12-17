@@ -683,11 +683,13 @@ pub fn map_cons(
             right,
         },
         Plus {
+            nested,
             str,
             num,
             other,
             right,
         } => Plus {
+            nested,
             str: n(str),
             num: n(num),
             other: if other == NO_NODE { NO_NODE } else { n(other) },

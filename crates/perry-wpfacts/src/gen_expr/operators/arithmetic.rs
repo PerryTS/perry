@@ -5,6 +5,18 @@ use crate::r#gen::{Fx, Gen};
 use perry_hir::{Expr, UnaryOp};
 
 impl<'a> Gen<'a> {
+    /// A sum or the implicit `"" + value` in a template has one producer.
+    /// No variable, field or call carries this permission to another sum.
+    pub(crate) fn concat_operand(e: &Expr) -> bool {
+        matches!(
+            e,
+            Expr::Binary {
+                op: perry_hir::BinaryOp::Add,
+                ..
+            } | Expr::TemplateStringCoerce(_)
+        )
+    }
+
     /// Update, binary and unary operators.
     pub(in crate::gen_expr) fn expr_arithmetic(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let mi = fx.module;
@@ -101,11 +113,13 @@ impl<'a> Gen<'a> {
                     // String, and the numeric kinds of one operand reach
                     // the result only when the other may be no String.
                     use crate::model::guard::NOT_STR;
+                    let nested = [Self::concat_operand(left), Self::concat_operand(right)];
                     let nl = self.tmp("plus-num");
                     let nr = self.tmp("plus-num");
                     self.m.cons(
                         l,
                         Cons::Plus {
+                            nested,
                             str: out,
                             num: nl,
                             other: rv,
@@ -115,6 +129,7 @@ impl<'a> Gen<'a> {
                     self.m.cons(
                         rv,
                         Cons::Plus {
+                            nested,
                             str: out,
                             num: nr,
                             other: l,

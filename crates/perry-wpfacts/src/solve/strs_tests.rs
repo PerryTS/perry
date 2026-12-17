@@ -121,7 +121,7 @@ fn ranked_case(suffix_count: usize) -> (usize, usize) {
     let left_atom = m.atom("fixed");
     let left = model_node(&mut m, vec![left_atom], prim::STR);
     reset_checks();
-    let (result, gated) = m.plus_strs(left, right);
+    let (result, gated) = m.plus_strs(left, right, [false; 2]);
     let work = checks();
     assert!(!gated);
     let result_atoms = m.str_atoms(result);
@@ -233,9 +233,9 @@ fn fallback_tag_join_settles_without_growing_the_atom_table() {
     let left = model_node(&mut m, vec![tag], prim::STR | prim::UNDEF);
     let right = model_node(&mut m, vec![suffix], prim::STR);
     let atoms = m.atoms.len();
-    let (first, _) = m.plus_strs(left, right);
+    let (first, _) = m.plus_strs(left, right, [false; 2]);
     assert!(m.join_strs(left, first));
-    let (next, _) = m.plus_strs(left, right);
+    let (next, _) = m.plus_strs(left, right, [false; 2]);
     assert!(!m.join_strs(left, next));
     assert!(m.strs_can_spell(next, "prototype"));
     assert_eq!(m.atoms.len(), atoms);
@@ -250,7 +250,7 @@ fn fallback_doubling_and_substring_never_materialize_prefixes() {
     let mut recv = model_node(&mut m, vec![a], prim::STR);
     let atoms = m.atoms.len();
     for _ in 0..32 {
-        let (s, _) = m.plus_strs(recv, recv);
+        let (s, _) = m.plus_strs(recv, recv, [false; 2]);
         recv = model_node(&mut m, vec![], prim::STR);
         m.nodes[recv as usize].strs = s;
     }
@@ -304,14 +304,14 @@ fn named_primitive_parts_are_their_texts() {
         vec![a],
         prim::STR | prim::UNDEF | prim::NULL | prim::BOOL | prim::SYMBOL,
     );
-    let (s, _) = m.plus_strs(l, r);
+    let (s, _) = m.plus_strs(l, r, [false; 2]);
     assert_eq!(
         texts(&m, s),
         ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]
     );
     let l2 = model_node(&mut m, vec![a], prim::STR | prim::UNDEF);
     let r2 = model_node(&mut m, vec![], prim::NULL);
-    let (s, _) = m.plus_strs(l2, r2);
+    let (s, _) = m.plus_strs(l2, r2, [false; 2]);
     assert_eq!(texts(&m, s), ["anull"]);
     // `"" + x` (a template part) gives x's texts, a set a rule made; its
     // texts are literals or the names, so `"$p$" + ("" + x)` folds too.
@@ -319,13 +319,13 @@ fn named_primitive_parts_are_their_texts() {
     let empty = model_node(&mut m, vec![e], prim::STR);
     let lit = m.node_l("lit");
     m.str_literals.insert(a, lit);
-    let (s, _) = m.plus_strs(empty, r);
+    let (s, _) = m.plus_strs(empty, r, [false; 2]);
     assert_eq!(texts(&m, s), ["a", "false", "null", "true", "undefined"]);
     let v = m.str_atoms(s).to_vec();
     let id = model_node(&mut m, v, prim::STR);
     let run = m.nodes[id as usize].strs | STRS_RUN;
     m.nodes[id as usize].strs = run;
-    let (s, _) = m.plus_strs(l, id);
+    let (s, _) = m.plus_strs(l, id, [false; 2]);
     assert_eq!(
         texts(&m, s),
         ["$p$a", "$p$false", "$p$null", "$p$true", "$p$undefined"]
@@ -337,10 +337,10 @@ fn named_primitive_parts_are_their_texts() {
     let run = m.nodes[grown as usize].strs | STRS_RUN;
     m.nodes[grown as usize].strs = run;
     let u = model_node(&mut m, vec![], prim::UNDEF);
-    let (s, _) = m.plus_strs(grown, u);
+    let (s, _) = m.plus_strs(grown, u, [false; 2]);
     assert!(!texts(&m, s).iter().any(|t| t == "aundefinedundefined"));
     let num = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NUM);
-    let (s, _) = m.plus_strs(l, num);
+    let (s, _) = m.plus_strs(l, num, [false; 2]);
     assert!(texts(&m, s)
         .iter()
         .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
@@ -519,8 +519,8 @@ fn substring_span_is_the_listed_set_for_every_reader() {
                     for (l, rr, l2, r2) in
                         [(dst, kn, fl, kn), (kn, dst, kn, fl), (dst, dst, fl, fl)]
                     {
-                        let (p1, g1) = m.plus_strs(l, rr);
-                        let (p2, g2) = m.plus_strs(l2, r2);
+                        let (p1, g1) = m.plus_strs(l, rr, [false; 2]);
+                        let (p2, g2) = m.plus_strs(l2, r2, [false; 2]);
                         let (p1, p2) = (m.flat_strs(p1), m.flat_strs(p2));
                         assert_eq!(g1, g2);
                         if p1 < STRS_SET0 || p2 < STRS_SET0 {

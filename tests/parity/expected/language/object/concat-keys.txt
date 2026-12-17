@@ -1,0 +1,4 @@
+sum 2 string number
+template 2 template
+1 sum number string
+1 template template

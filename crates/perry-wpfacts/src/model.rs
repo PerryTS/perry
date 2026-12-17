@@ -2594,6 +2594,8 @@ pub struct Model {
     /// Wrong-fact control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys-wrong`,
     /// verify-facts must stop): a map's named keys are not defined.
     pub mapkeys_wrong: bool,
+    /// Wrong-fact control: a nested concatenation names a different key.
+    pub concat_sabotage: bool,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.

@@ -659,6 +659,7 @@ fn generate<'a>(
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
     g.m.spread_key_sabotage = cfg.sabotage.as_deref() == Some("spreadkey");
