@@ -1830,6 +1830,9 @@ pub(crate) struct ShapeSlab<const GB: u32 = { crate::codegen_abi::LAYOUT_GEN_BIT
     /// generations are spent never enters (so with no generation bits,
     /// nothing does).
     free_rows: Vec<u32>,
+    /// Dynamic publications so far, fresh and reused rows alike (the
+    /// `PERRY_GC_LOG` row line: [`Self::dynamic_row_usage`]).
+    minted: u64,
     /// This is the agent's slab (the runtime state's shape table), so it
     /// publishes its directories into [`AGENT_SHAPE_DIR`]. A slab a test
     /// builds on its own does not.
@@ -2472,6 +2475,12 @@ impl ChunkAllocator {
     }
 }
 pub(super) static CHUNKS: ChunkAllocator = ChunkAllocator::new();
+
+/// Chunks the process claimed so far (never handed out twice): the
+/// `PERRY_GC_LOG` row line.
+pub(crate) fn dynamic_chunks_claimed() -> u32 {
+    CHUNKS.next.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The chunks one agent owns. The first few live inline, so a typical agent
 /// (one or two chunks) allocates nothing for the list.

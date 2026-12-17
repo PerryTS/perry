@@ -1515,6 +1515,20 @@ impl ShapeTable {
         inner.family_append_fresh(keys.node(), list, word);
     }
 
+    /// `[shape-rows]` (`PERRY_GC_LOG`, after each collection's line and at
+    /// the process exit sequence): this agent's dynamic rows
+    /// (in use now, most ever in use, publications, its chunks) and the
+    /// process's claimed chunks against the target's chunk space.
+    pub(crate) fn report_dynamic_rows(&self, at: &str) {
+        let (fresh, free, minted, chunks, limit) = self.slab().dynamic_row_usage();
+        let claimed = shapes_store::dynamic_chunks_claimed();
+        eprintln!(
+            "[shape-rows] at={at} in_use={} peak={fresh} minted={minted} agent_chunks={chunks} process_chunks={claimed}/{limit} rows_per_chunk={}",
+            fresh - free,
+            shapes_store::DYNAMIC_CHUNK_ROWS,
+        );
+    }
+
     /// Shared view of the slab. Sound under the single-threaded agent
     /// discipline the whole table relies on; mutation happens only through
     /// [`Self::slab_mut`] in code that holds no other slab reference.
