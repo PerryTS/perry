@@ -472,6 +472,8 @@ pub(crate) enum Lane {
     /// INTSUM1 R-EXACT-SUM: an exact integer key past int32 (an i64 of an
     /// exact chain, `|k| < 2^53`); keys only.
     Wide(String),
+    /// R-U8-ARITH (store values only): `(v, nan)`, the Number `nan ? NaN : v`.
+    U8(String, String),
 }
 
 impl Lane {
@@ -481,6 +483,7 @@ impl Lane {
             Lane::Num(v) => v.clone(),
             Lane::Int(i) => ctx.block().sitofp(I32, i, DOUBLE),
             Lane::Wide(k) => ctx.block().sitofp(I64, k, DOUBLE),
+            Lane::U8(v, nan) => super::u8_arith::to_number(ctx.block(), v, nan),
         }
     }
 }
@@ -754,7 +757,12 @@ pub(crate) fn try_lower_store(
     // R-TA-INT-LANE: an exact int32 value into kinds 0-5. Else
     // R-TA-STORE-LANE: a discarded value whose ToInt32 the element takes.
     let value_int = int_value(ctx, kind, value);
+    // R-U8-ARITH: integer element arithmetic in the `i32` lane.
+    let u8_lane = !value_int
+        && proven == Proof::Owner
+        && super::u8_arith::store_applies(ctx, kind, value);
     let lane = !value_int
+        && !u8_lane
         && value_discarded
         && (integer_index || key_int || key_is_number(ctx, index))
         && store_lane_admitted(ctx, value, kind, proven);
@@ -780,7 +788,10 @@ pub(crate) fn try_lower_store(
             // Both int forms store the i32's low bits (Uint8Clamped: the
             // lane's exact value, clamped); the Number the exit and the
             // assignment get is `sitofp` of it, made only where it is used.
-            let stored = if value_int || lane {
+            let stored = if u8_lane {
+                let (v, nan) = super::u8_arith::lower(ctx, value)?;
+                Lane::U8(v, nan)
+            } else if value_int || lane {
                 Lane::Int(super::lower_expr_as_i32(ctx, value)?)
             } else {
                 Lane::Num(super::lower_expr(ctx, value)?)
@@ -791,7 +802,7 @@ pub(crate) fn try_lower_store(
             if ctx.block().is_terminated() {
                 return Ok(Some(match stored {
                     Lane::Num(v) => v,
-                    Lane::Int(_) | Lane::Wide(_) => undefined_literal(),
+                    Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) => undefined_literal(),
                 }));
             }
             let key = key.unwrap_or_else(|| Lane::Num(values[1].clone()));
@@ -1057,6 +1068,7 @@ fn emit_index_below(
             return (k.clone(), ok);
         }
         Lane::Num(key) => key,
+        Lane::U8(..) => unreachable!("a key is never an R-U8-ARITH lane"),
     };
     let converted = blk.fptosi(DOUBLE, key, I32);
     let (index, exact) = if integer_index {
@@ -1315,6 +1327,7 @@ fn in_range_index(blk: &mut crate::block::LlBlock, key: &Lane) -> String {
         Lane::Int(index) => index.clone(),
         Lane::Wide(k) => return k.clone(),
         Lane::Num(key) => blk.fptosi(DOUBLE, key, I32),
+        Lane::U8(..) => unreachable!("a key is never an R-U8-ARITH lane"),
     };
     blk.zext(I32, &index, I64)
 }
@@ -1344,6 +1357,7 @@ fn emit_int_lane(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_store(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
@@ -1392,7 +1406,8 @@ fn emit_store(
         // run user code, which the runtime orders before the index check.
         // An i32 lane (`store_lane_admitted`) is a Number already.
         let (number, clamped) = match value {
-            Lane::Int(_) | Lane::Wide(_) => ("true".to_string(), None),
+            // R-U8-ARITH: a lane value is a Number by construction.
+            Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) => ("true".to_string(), None),
             // R-TA-STORE-NUMBER: a proven Number converts inline for every
             // value (ToInt32 below), so it never needs the exit.
             Lane::Num(_) if proven_number && is_modular_kind(kind) => ("true".to_string(), None),
@@ -1417,6 +1432,13 @@ fn emit_store(
         };
         match value {
             Lane::Int(int) => emit_int_lane_store(ctx.block(), &ptr, int, kind),
+            // ToIntN of the lane value: the low bits of its ToInt32 (a
+            // wrapping kind, `u8_arith::store_applies`).
+            Lane::U8(v, nan) => {
+                let blk = ctx.block();
+                let int = super::u8_arith::to_int32(blk, v, nan);
+                emit_int_lane_store(blk, &ptr, &int, kind);
+            }
             Lane::Wide(_) => unreachable!("a store value is never a wide key"),
             Lane::Num(value) if proven_number && is_modular_kind(kind) => {
                 let int = ctx.toint32_wrap(value);
@@ -2266,5 +2288,114 @@ pub(crate) fn try_lower_relational(
                 (&slow_bit, &slow_end),
             ],
         )))
+    })
+}
+
+/// R-U8-ARITH (`u8_arith`): the integer kind of a read whose value is the
+/// element or `undefined` and nothing else: a PROVEN owner site of a kind
+/// whose elements fit int32 (Uint32 does not), read with a Number key.
+pub(crate) fn proven_int_read_kind(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> Option<u8> {
+    let (kind, proven) = selected_kind(ctx, object, element_offset)?;
+    (proven == Proof::Owner
+        && matches!(kind, 0..=4 | KIND_UINT8_CLAMPED)
+        && key_is_element_candidate(ctx, index)
+        && super::ta_element_read::key_is_number(ctx, index))
+    .then_some(kind)
+}
+
+/// The value range of an element of integer kind `kind` (not Uint32).
+pub(crate) fn int_kind_range(kind: u8) -> (i64, i64) {
+    match kind {
+        0 => (-128, 127),
+        2 => (-32768, 32767),
+        3 => (0, 65535),
+        4 => (i32::MIN as i64, i32::MAX as i64),
+        _ => (0, 255),
+    }
+}
+
+/// The integer kinds whose store is ToIntN / ToUintN: the low bits of
+/// ToInt32 (every integer kind but Uint8Clamped, which rounds and clamps).
+pub(crate) fn wrapping_int_kind(kind: u8) -> bool {
+    matches!(kind, 0..=5)
+}
+
+/// R-U8-ARITH: a [`proven_int_read_kind`] read as a lane pair `(v, nan)`:
+/// the admitted arm is the element widened to `i32` (`nan` false); the cold
+/// `[[Get]]` arm can only give `undefined` (`nan` true) or, for a key the
+/// inline test did not admit that still names an element, the element.
+pub(crate) fn try_lower_read_lane(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> Result<Option<(String, String)>> {
+    let Some(kind) = proven_int_read_kind(ctx, object, index, element_offset) else {
+        return Ok(None);
+    };
+    let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    let held = held_for(ctx, object, kind, Proof::Owner);
+    let in_bounds = fixed_in_bounds(ctx, object, element_offset, Proof::Owner);
+    with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
+        let slow = ctx.new_cold_block("tael.lane.slow");
+        let done = ctx.new_block("tael.lane.done");
+        let slow_l = ctx.block_label(slow);
+        let done_l = ctx.block_label(done);
+        let admit = Admit {
+            kind,
+            integer_index,
+            proven: Proof::Owner,
+            hoisted: hoisted.as_ref(),
+            in_range,
+            drop_bounds: false,
+            in_bounds,
+            held: held.clone(),
+        };
+        let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
+        let lane = emit_int_lane(ctx.block(), &ptr, kind, I32);
+        let fast_end = ctx.block().label.clone();
+        ctx.block().br(&done_l);
+        ctx.current_block = slow;
+        let _fallback_decision = crate::fallback_diag::decision(
+            "typed element guard declined; complete dynamic indexed semantics required",
+            "receiver brand/index/value admissibility",
+        );
+        let key = key.number(ctx);
+        let fallback = ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_get",
+            &[(DOUBLE, boxed), (DOUBLE, &key)],
+        );
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(&fallback);
+        let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+        // Not `undefined`: an element of the kind, an exact int32.
+        let number = blk.select(I1, &undef, DOUBLE, "0.0", &fallback);
+        let wrapped = blk.toint32(&number);
+        let slow_end = blk.label.clone();
+        blk.br(&done_l);
+        ctx.current_block = done;
+        let blk = ctx.block();
+        let value = blk.phi(I32, &[(&lane, &fast_end), (&wrapped, &slow_end)]);
+        let nan = blk.phi(I1, &[("false", &fast_end), (&undef, &slow_end)]);
+        ctx.record_lowered_value(
+            "TypedArrayGet",
+            None,
+            "TypedArrayGet.int_kind_lane",
+            &crate::native_value::LoweredValue::i32(value.clone()),
+            None,
+            None,
+            None,
+            false,
+            false,
+            vec![format!("kind={kind}"), proof_note(Proof::Owner).to_string()],
+        );
+        Ok(Some((value, nan)))
     })
 }

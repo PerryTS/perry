@@ -180,7 +180,7 @@ fn byte_read_number_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
 /// `is_numeric_expr` is weaker here: it also admits a read that may miss
 /// (`u8[k]` past the length is `undefined`), and an `undefined` key is the
 /// property "undefined", which the receiver may hold as an expando.
-fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+pub(crate) fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     byte_read_number_key(ctx, index)
         || (matches!(
             index,
