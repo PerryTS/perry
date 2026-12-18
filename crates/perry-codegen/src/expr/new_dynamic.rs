@@ -71,6 +71,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // A dynamic `new` names its callee in the not-a-constructor TypeError; the
     // text is pending only for this construct's own runtime call.
     let callee_text = match expr {
+        // A bare imported variable lowers to New even when its getter
+        // returns a primitive. Name it just as a NewDynamic site would.
+        Expr::New { class_name, .. } if ctx.imported_vars.contains(class_name) => {
+            Some(class_name.as_str().into())
+        }
         Expr::NewDynamic { callee_text, .. } | Expr::NewDynamicSpread { callee_text, .. } => {
             callee_text.clone()
         }

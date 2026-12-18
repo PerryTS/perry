@@ -179,8 +179,7 @@ pub(super) unsafe fn dispatch_handle(
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
     method_name: &str,
-    method_name_ptr: *const i8,
-    method_name_len: usize,
+    callee_text: *const std::ffi::c_char,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
@@ -188,7 +187,6 @@ pub(super) unsafe fn dispatch_handle(
     let raw_bits = object.to_bits();
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
     let _ = (root_scope, object_handle, &refreshed_args, raw_bits, jsval);
-    let _ = (method_name_ptr, method_name_len);
     // Check if this is a handle-based object (small integer, not a real heap pointer)
     // Handles are used by Fastify and other native modules that store
     // objects in a registry and use integer IDs to reference them.
@@ -1051,19 +1049,20 @@ pub(super) unsafe fn dispatch_handle(
                                 obj as *const _,
                                 slot,
                             );
-                            // Optional layout holes are absent, so keep looking
-                            // on the prototype. Preserve the existing boxed and
-                            // legacy raw-closure bridge for present fields.
+                            // A hole falls through to the prototype. For a present
+                            // field, preserve the caller's name on the same error
+                            // path as a computed key. Rebox legacy bare closures
+                            // before testing callability.
                             if field_val.bits() != crate::value::TAG_HOLE {
-                                let result = crate::closure::native_call_value_this(
-                                    f64::from_bits(field_val.bits()),
-                                    crate::closure::JsThis::from_f64(
-                                        object_handle.get_nanbox_f64(),
-                                    ),
+                                let field =
+                                    canonicalize_bare_gc_receiver(f64::from_bits(field_val.bits()));
+                                return Some(call_field_this(
+                                    field,
+                                    object_handle.get_nanbox_f64(),
                                     args_ptr,
                                     args_len,
-                                );
-                                return Some(result);
+                                    callee_text,
+                                ));
                             }
                         }
                     }
