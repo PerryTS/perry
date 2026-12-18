@@ -94,18 +94,27 @@ impl Gen<'_> {
         self.tok_node(t)
     }
 
-    /// A manifest call: its callee is the site's native-born token, so the
-    /// call is foreign by its callee and by `foreign_calls`; the result and
-    /// the throw are that token, the primitives and what foreign code was
-    /// handed (`Model::foreign_call`).
+    /// A manifest call of a library that declares the premise
+    /// (`NativeSignature::handed`): its callee is the site's native-born
+    /// token, so the call is foreign by its callee and by `foreign_calls`;
+    /// the result and the throw are that token, the primitives and what
+    /// foreign code was handed (`Model::foreign_call`). A library that
+    /// declares nothing is unknown code: the callee is the unknown value.
     pub(crate) fn native_foreign(
         &mut self,
         mi: u32,
+        sig: &NativeSignature,
         args: Vec<NodeId>,
         spread: Vec<NodeId>,
     ) -> NodeId {
-        let t = self.native_value_tok(mi);
-        let callee = self.tok_node(t);
+        let callee = if sig.handed {
+            let t = self.native_value_tok(mi);
+            self.tok_node(t)
+        } else {
+            self.m.foreign_fn_value = true;
+            self.m
+                .top_val(&format!("runtime extern value {}", sig.symbol))
+        };
         let (call, ret) = self.new_call(ThisArg::Undef, args, spread);
         self.m.foreign_calls.insert(call);
         self.m.cons(callee, Cons::Call { call });
@@ -144,7 +153,7 @@ impl Gen<'_> {
         let foreign = if !exposed.is_empty()
             || matches!(sig.result, NativeResult::Foreign | NativeResult::Promise(_))
         {
-            Some(self.native_foreign(fx.module, exposed, vec![]))
+            Some(self.native_foreign(fx.module, &sig, exposed, vec![]))
         } else {
             None
         };
@@ -155,6 +164,7 @@ impl Gen<'_> {
             sig.result = NativeResult::Number;
         }
         let result = sig.result;
+        let handed = sig.handed;
         self.m.native_extern_fired.push((fx.module, offset, sig));
         match result {
             NativeResult::Foreign => foreign.unwrap(),
@@ -164,6 +174,9 @@ impl Gen<'_> {
                 // declared payload (`promise<T>`).
                 let rejection = foreign.unwrap();
                 let value = match payload {
+                    // Without the premise the payload kind is a claim of
+                    // unknown code.
+                    _ if !handed => rejection,
                     NativePayload::Foreign => rejection,
                     NativePayload::Number => self.prim_node(prim::NUM),
                     NativePayload::String => self.prim_node(prim::STR),

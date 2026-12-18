@@ -327,7 +327,11 @@ impl<'a> Gen<'a> {
                     // function value (R-EXT-CALLEE); without one it stays
                     // unknown code, as at a direct read (`gen_call.rs`).
                     let target = g.path_index[p.unwrap()] as u32;
-                    match g.native_import(imp, target, e).map(|s| s.symbol.clone()) {
+                    match g
+                        .native_import(imp, target, e)
+                        .filter(|s| s.handed)
+                        .map(|s| s.symbol.clone())
+                    {
                         Some(symbol) => g.native_fn_value(mi, &symbol),
                         None => {
                             g.m.foreign_fn_value = true;

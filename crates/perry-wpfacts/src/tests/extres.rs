@@ -24,6 +24,11 @@ declare function nx_num(x: number): number;
 "#;
 
 fn solve(body: &str, sabotage: Option<&str>) -> (ProgramFacts, String) {
+    solve_as(body, sabotage, true)
+}
+
+/// `handed`: the library declares the premise (`NativeSignature::handed`).
+fn solve_as(body: &str, sabotage: Option<&str>, handed: bool) -> (ProgramFacts, String) {
     let src = format!("{DECLS}{body}");
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(&src, &path).expect("parses");
@@ -42,6 +47,7 @@ fn solve(body: &str, sabotage: Option<&str>) -> (ProgramFacts, String) {
                     symbol,
                     params: p.to_vec(),
                     result: *r,
+                    handed,
                 },
             )
         })
@@ -177,6 +183,10 @@ impl Run {
 }
 
 fn run(body: &str, sabotage: Option<&str>) -> Run {
+    run_as(body, sabotage, true)
+}
+
+fn run_as(body: &str, sabotage: Option<&str>, handed: bool) -> Run {
     let src = format!("{DECLS}{body}");
     let ast = Box::leak(Box::new(
         perry_parser::parse_typescript(&src, "main.ts").unwrap(),
@@ -197,6 +207,7 @@ fn run(body: &str, sabotage: Option<&str>) -> Run {
                     symbol,
                     params: p.to_vec(),
                     result: *r,
+                    handed,
                 },
             )
         })
@@ -439,5 +450,113 @@ seen(`${v}`);
     assert!(r.runs("hit"), "the inherited toString runs");
     let (top, _, prim) = r.param("seen");
     assert!(prim != 0 && !top);
+    assert!(!r.flag);
+}
+
+#[test]
+fn a_library_that_declares_no_premise_is_unknown_code() {
+    let body = r#"function seen(a: any) { return a; }
+seen(nx_v(1));
+"#;
+    // Declared: the result is native-born.
+    let (top, nv, _) = run_as(body, None, true).param("seen");
+    assert!(nv && !top);
+    // Not declared: the result is the unknown value, and a call of the
+    // unknown value is a foreign call.
+    let r = run_as(body, None, false);
+    let (top, nv, _) = r.param("seen");
+    assert!(top && !nv);
+    assert!(r.flag);
+}
+
+/// A native-born value has the intrinsic prototype native code gave it:
+/// one of those an allowed runtime entry makes a value with
+/// (`perry_api_manifest::handed_prototypes`). A method, a getter, a setter
+/// or a `then` the program put on any of them is found through the value
+/// and runs with it as `this`. (A write through a builtin prototype is a
+/// write of the collapsed `%Object.prototype%` token, which
+/// `native_value_get` and `native_value_set` walk.)
+#[test]
+fn a_native_value_inherits_from_every_prototype_an_allowed_entry_gives() {
+    let protos = perry_api_manifest::handed_prototypes();
+    for expected in ["Object", "Array", "Error", "TypeError", "RangeError", "Promise"] {
+        assert!(protos.contains(&expected), "{expected}");
+    }
+    for proto in protos {
+        let cases = [
+            (
+                format!("({proto}.prototype as any).zz = function () {{ seen(this); }};"),
+                "v.zz();",
+            ),
+            (
+                format!(
+                    "Object.defineProperty({proto}.prototype, \"w\", {{ set(q: any) {{ seen(this); }}, configurable: true }});"
+                ),
+                "v.w = 1;",
+            ),
+            (
+                format!(
+                    "Object.defineProperty({proto}.prototype, \"g\", {{ get() {{ seen(this); return 1; }}, configurable: true }});"
+                ),
+                "v.g;",
+            ),
+            (
+                format!("({proto}.prototype as any).then = function (res: any) {{ seen(this); res(2); }};"),
+                "(async () => { await v; })();",
+            ),
+        ];
+        for (def, read) in cases {
+            let this_of = |read: &str| {
+                let body = format!(
+                    "function seen(a: any) {{ return a; }}\n{def}\nconst v: any = nx_v(1);\n{read}\n"
+                );
+                let (top, nv, _) = run(&body, None).param("seen");
+                (top, nv)
+            };
+            let (top, nv) = this_of(read);
+            assert!(top || nv, "{proto}: `{read}` runs the member with the value as this");
+            let (_, nv) = this_of("");
+            assert!(!nv, "{proto}: without `{read}` no native value is its this");
+        }
+    }
+}
+
+#[test]
+fn an_interval_rule_on_a_native_value_gives_every_number() {
+    let (pf, src) = solve(
+        r#"class Q { x = 1 }
+const p = new Q();
+const params: any[] = [nx_v(1)];
+params[0] += " at " + nx_num(1);
+let n = nx_v(2);
+n += 1;
+for (let i = 0; i < n; i++) {}
+/*M*/ console.log(p.x, params[0]);
+"#,
+        None,
+    );
+    assert!(proven(&pf, &src, "x", "/*M*/"), "{}", pf.dump_text());
+    assert!(!pf.dump_text().contains("no model"), "{}", pf.dump_text());
+}
+
+/// `+` and an arithmetic operator on a native-born operand give a String or
+/// a numeric value, as for any object (ToPrimitive), not the unknown value
+/// (three.core.js: `params[ 0 ] += ' ' + stackTrace.getLocation()`).
+#[test]
+fn plus_and_arithmetic_on_a_native_value_give_primitives() {
+    use crate::model::prim;
+    let r = run(
+        r#"function cat(a: any) { return a; }
+function mul(a: any) { return a; }
+const v: any = nx_v(1);
+cat(v + " x");
+mul(v * 2);
+"#,
+        None,
+    );
+    let (top, nv, p) = r.param("cat");
+    assert!(!top && !nv && p == prim::STR, "{p:#x}");
+    let (top, nv, p) = r.param("mul");
+    assert!(!top && !nv && p & prim::NUM != 0 && p & prim::STR == 0, "{p:#x}");
     assert!(!r.flag);
 }

@@ -1872,6 +1872,11 @@ pub struct NativeLibraryManifest {
     /// becomes a hard resolution error. See
     /// `docs/src/native-libraries/manifest-v1.md`.
     pub abi_version: Option<String>,
+    /// `perry.nativeLibrary.programAccess: "handed"`: the library reaches
+    /// program values only through what its calls are handed (jsvalue
+    /// arguments, and the arguments of closures it was handed). The facts
+    /// read it (`NativeSignature::handed`); the link stage verifies it.
+    pub handed_only: bool,
     /// FFI function declarations
     pub functions: Vec<NativeFunctionDecl>,
     /// Target-specific build configuration

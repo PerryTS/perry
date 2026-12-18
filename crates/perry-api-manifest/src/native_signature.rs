@@ -55,4 +55,10 @@ pub struct NativeSignature {
     pub params: Vec<NativeParam>,
     /// JS kind after lowering.
     pub result: NativeResult,
+    /// The library declares `programAccess: "handed"` (premise P-NV): its
+    /// code reaches program values only through what its calls are handed.
+    /// The link stage verifies the declaration against the archive's
+    /// imports. Without it a call that passes or returns an unconverted
+    /// value is a call of unknown code.
+    pub handed: bool,
 }

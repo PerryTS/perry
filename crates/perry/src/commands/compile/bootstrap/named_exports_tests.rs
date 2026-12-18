@@ -257,6 +257,7 @@ fn native_manifest_exports_reach_the_ffi_router() {
         let mut ctx = fixture("foo", name);
         ctx.native_libraries
             .push(super::super::types::NativeLibraryManifest {
+                handed_only: false,
                 module: "foo".into(),
                 abi_version: None,
                 functions: vec![super::super::types::NativeFunctionDecl {
