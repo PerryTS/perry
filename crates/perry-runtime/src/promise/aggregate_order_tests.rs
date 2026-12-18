@@ -35,14 +35,14 @@ fn an_array_with_its_own_iterator_is_stepped_through_it() {
     let arr = crate::array::js_array_push_f64(crate::array::js_array_alloc(1), 1.0);
     let value = crate::value::js_nanbox_pointer(arr as i64);
     assert!(
-        super::combinator_iterable_to_array_caught(value).is_ok(),
+        super::combinator_items_caught(value, false).is_ok(),
         "a plain array is iterable"
     );
     let sym = crate::symbol::well_known_symbol("iterator");
     let sym = f64::from_bits(crate::value::JSValue::pointer(sym as *const u8).bits());
     unsafe { crate::symbol::js_object_set_symbol_property(value, sym, 1.0) };
     assert!(
-        super::combinator_iterable_to_array_caught(value).is_err(),
+        super::combinator_items_caught(value, false).is_err(),
         "a non-callable own @@iterator must reject, not be skipped by the clone"
     );
 }
