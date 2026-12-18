@@ -322,6 +322,7 @@ pub(super) unsafe fn install_fetch_registrations() {
     );
     js_register_global_headers_entries_json(crate::fetch::js_headers_setheaders_entries_json);
     js_register_global_headers_prototype(crate::fetch::install_headers_prototype);
+    perry_runtime::object::register_blob_prototype(crate::fetch::blob::install_prototype);
     // `instanceof` for WHATWG fetch handles
     // (Response/Request/Headers/Blob/File).
     // They are pointer-tagged small-integer ids, not heap objects, so the
@@ -560,6 +561,8 @@ pub(super) unsafe fn install_streams_registrations() {
             crate::streams::js_readable_stream_new_from_source_object,
             crate::streams::js_writable_stream_new_from_sink_object,
             crate::streams::js_transform_stream_new_from_transformer_object,
+            crate::streams::js_stream_web_compression_stream_new,
+            crate::streams::js_stream_web_decompression_stream_new,
         );
     }
 }

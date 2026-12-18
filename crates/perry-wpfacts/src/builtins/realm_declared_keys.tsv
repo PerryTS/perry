@@ -2221,12 +2221,7 @@ native	File	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	File	toLocaleString	Object.prototype.toLocaleString
 native	File	toString	Function.prototype.toString
 native	File	valueOf	Object.prototype.valueOf
-native	File.prototype	arrayBuffer	File.prototype.arrayBuffer
-native	File.prototype	bytes	File.prototype.bytes
 native	File.prototype	constructor	File
-native	File.prototype	slice	File.prototype.slice
-native	File.prototype	stream	File.prototype.stream
-native	File.prototype	text	File.prototype.text
 native	FinalizationRegistry	@@hasInstance	Function.prototype["@@hasInstance"]
 native	FinalizationRegistry	__defineGetter__	Object.prototype.__defineGetter__
 native	FinalizationRegistry	__defineSetter__	Object.prototype.__defineSetter__

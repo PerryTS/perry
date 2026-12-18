@@ -45,28 +45,31 @@ static WEB_WRITER_ABORT_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut()
 
 type WebReadableFromSourceFn = unsafe extern "C" fn(f64, f64) -> f64;
 type WebWritableFromSinkFn = unsafe extern "C" fn(f64, f64) -> f64;
+type WebCodecFn = unsafe extern "C" fn(f64) -> f64;
 type WebTransformFromTransformerFn = unsafe extern "C" fn(f64, f64, f64) -> f64;
 
 static WEB_READABLE_FROM_SOURCE_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 static WEB_WRITABLE_FROM_SINK_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+static WEB_COMPRESS: crate::feature_hooks::Hook<WebCodecFn> = crate::feature_hooks::Hook::empty();
+static WEB_DECOMPRESS: crate::feature_hooks::Hook<WebCodecFn> = crate::feature_hooks::Hook::empty();
 static WEB_TRANSFORM_FROM_TRANSFORMER_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
-/// The Web Streams constructors' `[[Construct]]` bodies (perry-stdlib's
-/// `js_*_stream_new_from_*_object`), registered during stdlib init. They are
-/// what `new C(...)` runs when `C` is the `ReadableStream` /
-/// `WritableStream` / `TransformStream` constructor VALUE, however the
-/// program reached it: a renamed or const-aliased import, a re-export, a
-/// `globalThis` read, an object member or a parameter.
+/// By-value construction needs the same provider as direct construction.
+/// A compression stream needs the codec and both live transform endpoints.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_web_stream_constructors(
     readable_from_source: WebReadableFromSourceFn,
     writable_from_sink: WebWritableFromSinkFn,
     transform_from_transformer: WebTransformFromTransformerFn,
+    compress: WebCodecFn,
+    decompress: WebCodecFn,
 ) {
     WEB_READABLE_FROM_SOURCE_PTR.store(readable_from_source as *mut (), Ordering::Release);
     WEB_WRITABLE_FROM_SINK_PTR.store(writable_from_sink as *mut (), Ordering::Release);
     WEB_TRANSFORM_FROM_TRANSFORMER_PTR
         .store(transform_from_transformer as *mut (), Ordering::Release);
+    WEB_COMPRESS.set(compress);
+    WEB_DECOMPRESS.set(decompress);
 }
 
 #[unsafe(no_mangle)]
@@ -136,6 +139,8 @@ pub(crate) unsafe fn construct_web_stream(
             }
             Some(construct(arg(0, undefined), arg(1, 1.0)))
         }
+        Id::CompressionStream => Some(WEB_COMPRESS.get()?(arg(0, undefined))),
+        Id::DecompressionStream => Some(WEB_DECOMPRESS.get()?(arg(0, undefined))),
         Id::TransformStream => {
             let construct = load_web_callback!(
                 WEB_TRANSFORM_FROM_TRANSFORMER_PTR,

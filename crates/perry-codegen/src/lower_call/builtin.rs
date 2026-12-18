@@ -1005,13 +1005,7 @@ pub(super) fn lower_builtin_new<'a>(
             Ok(Some(handle))
         }
 
-        // Issue #1211: `new Blob(parts, opts)` / `new File(parts, name, opts)`.
-        // `parts` is a JS array of mixed string/Buffer/Blob inputs — the
-        // runtime helper (`js_blob_new` / `js_file_new`) walks the array
-        // and concatenates the bytes. Locals bound by `const b = new Blob(...)`
-        // are tagged `("blob", "Blob")` in `destructuring/var_decl.rs` so
-        // subsequent property/method access dispatches through the
-        // `module == "blob"` arm above.
+        // Resolved node:buffer exports or proven global constructors.
         "Blob" => {
             // #11789 sweep: `parts` is held across the options' evaluation and
             // the `type` across the options after it; both are read back below
@@ -1485,17 +1479,19 @@ pub(super) fn lower_builtin_new<'a>(
     }
 }
 
-/// #10359: construct the global intrinsic `class_name` through the builtin
-/// table alone, for a `new globalThis.<name>()` whose name a module class,
-/// class alias or import shadows. `lower_new` resolves those bindings first,
-/// so it would construct the binding. `None` means no builtin arm owns the name
-/// and no argument was lowered; the caller then constructs the global
-/// property's runtime value.
+/// The callee is proven to be the original global. Bypass local class
+/// resolution. For a WebIDL options dictionary use the constructor's
+/// normal property reads, including inherited properties and getters.
 pub(crate) fn lower_global_intrinsic_new(
     ctx: &mut FnCtx<'_>,
     class_name: &str,
     args: &[Expr],
 ) -> Result<Option<String>> {
+    if perry_hir::lower::buffer_constructor_options_index(class_name)
+        .is_some_and(|index| args.len() > index)
+    {
+        return Ok(None);
+    }
     let mut group = rooting::open_rooted_group(args.len() + 1);
     let result = lower_builtin_new(ctx, class_name, args, &mut group);
     group.release(ctx);

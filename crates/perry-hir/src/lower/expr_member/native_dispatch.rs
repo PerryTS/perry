@@ -8,12 +8,6 @@
 /// property access. Mirrors the methods + accessors hardcoded in
 /// `crates/perry-codegen/src/lower_call.rs`'s
 /// `module == "<stream_kind>"` arms.
-/// Native data-property getters exposed by `blob`-module instances (Blob /
-/// File). A bare read of one of these must keep the 0-arg NativeMethodCall
-/// dispatch so codegen routes it to the FFI getter (`js_blob_size`, …).
-/// Everything else read off a Blob instance is a user-assigned own property
-/// and must lower to a plain PropertyGet (see the heap-object guard in
-/// `lower_member`).
 /// #wall (debug `_.colors` / `_.init`): the inverted-default predicate for the
 /// native-instance bare-member-READ block in `lower_member`. Returns `true` only
 /// when `(module, class, property)` is a *known* native method/getter that must
@@ -26,7 +20,7 @@
 ///
 /// This is the consolidated set of the genuine native members that legitimately
 /// reach the dispatching arm: the data getters whose values come from FFI
-/// (`blob.size`, `res.status`, classic/web-stream state getters), the HTTP
+/// (`res.status`, classic/web-stream state getters), the HTTP
 /// per-class FFI getters / methods that are rewritten to `__get_<name>` or
 /// dispatched by class_filter, and the events/net method sets. Method-VALUE
 /// reads that the per-module arms above already lower to `PropertyGet` are NOT
@@ -35,7 +29,6 @@
 pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -> bool {
     match module {
         // Data getters resolved by FFI.
-        "blob" => is_blob_getter_name(prop),
         "fetch" => is_fetch_response_getter_name(prop),
         // `State` is an opaque perry/ui handle, so `.value` must invoke the
         // platform getter instead of falling through to an own-property read
@@ -144,10 +137,6 @@ pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -
 
 pub(crate) fn is_worker_messaging_heap_object(module: &str, class: &str) -> bool {
     module == "worker_threads" && matches!(class, "MessagePort" | "BroadcastChannel")
-}
-
-pub(crate) fn is_blob_getter_name(prop: &str) -> bool {
-    matches!(prop, "size" | "type" | "name" | "lastModified")
 }
 
 /// Native data-property getters exposed by `fetch`-module Response instances.

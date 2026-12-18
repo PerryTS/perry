@@ -108,22 +108,6 @@ pub(crate) fn lower_new_member_native(
                     cap_args_appended: 0,
                 }));
             }
-            if obj_name == "globalThis"
-                && ctx.lookup_local("globalThis").is_none()
-                && is_fetch_constructor_name(prop_ident.sym.as_ref())
-                && !global_name_has_user_binding(ctx, prop_ident.sym.as_ref())
-            {
-                ctx.uses_fetch = true;
-                return Ok(Some(Expr::New {
-                    byte_end: 0,
-                    class_name: prop_ident.sym.to_string(),
-                    args: lower_optional_args(ctx, new_expr.args.as_deref())?,
-                    type_args: Vec::new(),
-                    byte_offset: new_byte_offset,
-                    cap_args_appended: 0,
-                }));
-            }
-
             // #6562: namespace/default/CommonJS `bun:ffi` access uses the
             // same explicit-return constructor route as a named
             // `JSCallback` import. OpenTUI's runtime-selected backend calls

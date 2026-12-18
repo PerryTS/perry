@@ -31,9 +31,9 @@ mod stdlib_guard;
 
 pub(crate) use member_tail::lower_member_tail;
 pub(crate) use native_dispatch::{
-    is_blob_getter_name, is_classic_stream_getter_name, is_classic_stream_method_name,
-    is_console_instance_method_name, is_dgram_socket_method_name, is_dns_resolver_method_name,
-    is_fetch_response_getter_name, is_headers_method_name, is_http_client_request_method_name,
+    is_classic_stream_getter_name, is_classic_stream_method_name, is_console_instance_method_name,
+    is_dgram_socket_method_name, is_dns_resolver_method_name, is_fetch_response_getter_name,
+    is_headers_method_name, is_http_client_request_method_name,
     is_http_incoming_message_method_name, is_http_incoming_message_runtime_property_name,
     is_http_server_response_method_name, is_http_server_response_runtime_property_name,
     is_native_dispatch_member, is_net_server_method_name, is_net_socket_method_name,
@@ -1244,27 +1244,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     // expando side-table (`object/handle_expando.rs`), so the
                     // value persists and reads back. Real stream methods/getters
                     // (handled by `is_stream_api_member` above) keep dispatching.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "blob" && !is_blob_getter_name(&property_name) {
-                    // #wall (debug `_.colors`): a Blob/File instance is a real
-                    // heap object that also carries user-assigned OWN properties
-                    // (library bookkeeping fields, `x.colors = [...]`, etc.). A
-                    // bare read of any name that is NOT a known native data
-                    // getter (`size`/`type`/`name`/`lastModified`, handled by the
-                    // generic fallback's 0-arg NativeMethodCall → FFI dispatch)
-                    // must be a plain own-property GET — NOT the invoking
-                    // fallback, which lowers to `js_native_call_method_nullsafe(
-                    // inst, "<name>", 0 args)` and *calls* the stored value (an
-                    // array → `TypeError: value is not a function`). Real Blob
-                    // *methods* (`x.text()`, `x.slice()`, `x.arrayBuffer()`)
-                    // arrive through the call-expression path, not this bare
-                    // read, so they still dispatch.
                     let object_expr = lower_expr(ctx, &member.obj)?;
                     return Ok(Expr::PropertyGet {
                         byte_end: 0,

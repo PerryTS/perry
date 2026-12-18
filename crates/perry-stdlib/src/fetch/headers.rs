@@ -792,7 +792,7 @@ extern "C" fn proto_for_each(
 /// WebIDL operations: `{ writable, enumerable, configurable }`.
 const OPERATION: u8 = 0x07;
 
-fn define(
+pub(super) fn define(
     proto: *mut perry_runtime::ObjectHeader,
     name: &str,
     info: *const JsFunctionInfo,

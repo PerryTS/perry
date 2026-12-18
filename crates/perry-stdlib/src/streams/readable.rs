@@ -161,19 +161,19 @@ pub unsafe extern "C" fn js_readable_stream_new_from_source_object(
 /// byte buffer. Used by `blob.stream()` and `response.body`.
 pub(crate) fn alloc_readable_from_bytes(bytes: Vec<u8>) -> RsRef {
     ensure_gc_registered();
-    let id = alloc_readable(0, 0, 0, 1.0);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream = state::Held::new(&scope, alloc_readable_with_type(0, 0, 0, 0.0, true));
     unsafe {
         let chunk_bits = alloc_uint8array_from_bytes(&bytes);
-        if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
+        if let Some(s) = rs_rec(RsRef(stream.id())).as_deref_mut() {
             s.started = true;
-            s.is_byte_stream = true;
             if !bytes.is_empty() {
                 s.push_chunk(chunk_bits, bytes.len() as f64);
             }
             s.state = ReadableState::Closed;
         }
     }
-    RsRef(id)
+    RsRef(stream.id())
 }
 
 /// A default (not byte) readable stream that is already closed and empty.

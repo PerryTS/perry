@@ -216,6 +216,10 @@ Own properties, including an own `constructor` set to `undefined`, take
 precedence over the prototype. Replacing a global constructor does not
 change the constructor inherited by existing instances.
 
+Each call to `blob.stream()` returns a fresh `ReadableStream` of `Uint8Array`
+chunks. To unpack gzip data, pass `blob.stream().pipeThrough(new DecompressionStream("gzip"))`
+to `new Response(stream)` and await the response’s `arrayBuffer()`.
+
 `Headers` and `FormData` are iterable and can be passed to
 `Object.fromEntries`, which respects an own `Symbol.iterator` override.
 Their default `[Symbol.iterator]()` methods return iterators whose `next()`

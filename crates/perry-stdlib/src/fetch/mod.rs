@@ -28,6 +28,7 @@ pub(crate) enum FetchRedirectMode {
 // lint gate (#1649). The child module sees mod.rs's private items via its
 // `use super::*`.
 mod abort_bridge;
+pub(crate) mod blob;
 pub use abort_bridge::*;
 
 // turnloop P6: the outbound transport. Every transport-bearing entry point

@@ -472,6 +472,7 @@ pub(crate) use field_get_set::{
     private_member_access_hints_check_marks, private_member_access_hints_unwind_to,
     scan_private_lexical_brand_roots_mut,
 };
+pub use global_fetch::register_blob_prototype;
 #[cfg(test)]
 pub(crate) use this_binding::derived_super_scope_push_at;
 #[cfg(test)]
@@ -495,7 +496,7 @@ pub(crate) use to_string_tag::fetch_handle_constructor_value;
 pub(crate) use to_string_tag::typed_array_to_string_tag_name;
 pub(crate) use to_string_tag::web_builtin_to_string_tag;
 pub(crate) use to_string_tag::web_stream_interface_name;
-pub use to_string_tag::web_stream_prototype_value;
+pub use to_string_tag::{fetch_handle_property, web_stream_prototype_value};
 pub use to_string_tag::{js_object_to_string, object_prototype_to_string};
 /// An atomic GC root whose backing slot belongs to the calling Perry agent.
 ///

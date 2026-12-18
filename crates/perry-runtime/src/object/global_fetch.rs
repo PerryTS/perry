@@ -471,6 +471,13 @@ pub(super) fn call_global_headers_init_from_value(handle: f64, init: f64) -> f64
     warn_unregistered_fetch_symbol("js_headers_init_from_value")
 }
 
+pub(crate) static BLOB_PROTOTYPE: crate::feature_hooks::Hook<fn(*mut ObjectHeaderAlias)> =
+    crate::feature_hooks::Hook::empty();
+
+pub fn register_blob_prototype(install: fn(*mut ObjectHeaderAlias)) {
+    BLOB_PROTOTYPE.set(install);
+}
+
 /// perry-stdlib's installer of the `Headers.prototype` members: the realm's
 /// lazy Headers family calls it when the prototype is born. A program that
 /// links no provider gets the declared family (constructor and tag) only.
