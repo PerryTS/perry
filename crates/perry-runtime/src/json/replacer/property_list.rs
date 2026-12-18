@@ -4,7 +4,7 @@ use super::*;
 
 pub(crate) unsafe fn stringify_object_with_array_replacer(
     ptr: *const u8,
-    allowed_keys: &[String],
+    allowed_keys: &[Vec<u8>],
     buf: &mut String,
     indent: &str,
     depth: usize,
@@ -37,8 +37,7 @@ pub(crate) unsafe fn stringify_object_with_array_replacer(
     let mut first = true;
     for allowed_key in allowed_keys {
         let member_scope = crate::gc::RuntimeHandleScope::new();
-        let key =
-            member_scope.root_raw_const_ptr(crate::string::canonical_key(allowed_key.as_bytes()));
+        let key = member_scope.root_raw_const_ptr(crate::string::canonical_key(allowed_key));
         // PropertyList determines which Get operations run, and their order.
         // Read each value immediately before serializing it: an earlier getter
         // or nested serialization can change a later property or move storage.
@@ -76,7 +75,7 @@ pub(crate) unsafe fn stringify_object_with_array_replacer(
             for _ in 0..inner_indent_count {
                 buf.push_str(indent);
             }
-            write_escaped_string(buf, allowed_key);
+            write_escaped_wtf8_bytes(buf, allowed_key, false);
             buf.push_str(": ");
             stringify_value_with_array_replacer(
                 field_val.get_nanbox_f64(),
@@ -87,7 +86,7 @@ pub(crate) unsafe fn stringify_object_with_array_replacer(
                 true,
             );
         } else {
-            write_escaped_string(buf, allowed_key);
+            write_escaped_wtf8_bytes(buf, allowed_key, false);
             buf.push(':');
             stringify_value_with_array_replacer(
                 field_val.get_nanbox_f64(),
@@ -127,7 +126,7 @@ pub(super) unsafe fn serializable_member(value: f64) -> bool {
 /// buffers, Map/Set, etc. defer to the ordinary (whitelist-agnostic) serializer.
 pub(crate) unsafe fn stringify_value_with_array_replacer(
     val: f64,
-    allowed_keys: &[String],
+    allowed_keys: &[Vec<u8>],
     buf: &mut String,
     indent: &str,
     depth: usize,
@@ -191,7 +190,7 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
 /// same key whitelist.
 pub(crate) unsafe fn stringify_array_with_array_replacer(
     ptr: *const u8,
-    allowed_keys: &[String],
+    allowed_keys: &[Vec<u8>],
     buf: &mut String,
     indent: &str,
     depth: usize,
@@ -282,7 +281,7 @@ pub(crate) unsafe fn stringify_array_with_array_replacer(
 
 // ─── Extract array of strings from a JSValue array ──────────────────────────
 
-pub(crate) unsafe fn extract_string_array(ptr: *const u8) -> Vec<String> {
+pub(crate) unsafe fn extract_string_array(ptr: *const u8) -> Vec<Vec<u8>> {
     // #7269: the PropertyList replacer array (`JSON.stringify(v, ['a','b'])`)
     // is exactly as susceptible to the GC_FLAG_FORWARDED array-growth stub as
     // any other array pointer in this file — resolve before the header read.
@@ -329,28 +328,26 @@ fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(
     result
 }
 
-/// Resolve one PropertyList element to its key name (or `None` to skip it).
-/// String/Number values and `Number`/`String` wrapper objects qualify; all
+/// Resolve one PropertyList element to its WTF-8 key bytes (or `None` to skip
+/// it). String/Number values and `Number`/`String` wrapper objects qualify; all
 /// other types (booleans, null, plain objects, symbols, …) are skipped.
-pub(super) unsafe fn json_property_list_key(elem: f64) -> Option<String> {
+pub(super) unsafe fn json_property_list_key(elem: f64) -> Option<Vec<u8>> {
     let bits = elem.to_bits();
     let tag = bits & 0xFFFF_0000_0000_0000;
     if tag == STRING_TAG {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
-        return str_from_header(str_ptr).map(|s| s.to_string());
+        return bytes_from_header(str_ptr).map(<[u8]>::to_vec);
     }
     if tag == crate::value::SHORT_STRING_TAG {
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
-        return std::str::from_utf8(&scratch[..n])
-            .ok()
-            .map(|s| s.to_string());
+        return Some(scratch[..n].to_vec());
     }
     let jsval = JSValue::from_bits(bits);
     if jsval.is_number() {
         let p = crate::string::js_number_to_string(elem);
-        return str_from_header(p).map(|s| s.to_string());
+        return bytes_from_header(p).map(<[u8]>::to_vec);
     }
     // String / Number wrapper objects → ToString(v). This runs the object's
     // own `toString`/`valueOf` (ToPrimitive), not a raw read of [[*Data]] — so
@@ -361,7 +358,7 @@ pub(super) unsafe fn json_property_list_key(elem: f64) -> Option<String> {
         const CLASS_ID_BOXED_STRING: u32 = 0xFFFF_00D1;
         if cid == CLASS_ID_BOXED_NUMBER || cid == CLASS_ID_BOXED_STRING {
             let s = crate::value::js_jsvalue_to_string(elem);
-            return str_from_header(s).map(|s| s.to_string());
+            return bytes_from_header(s).map(<[u8]>::to_vec);
         }
     }
     None

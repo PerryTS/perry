@@ -1045,6 +1045,8 @@ pub(super) fn compile_method(
         int_range_aliases: HashMap::new(),
         int32_shadow_plan: crate::expr::int32_shadow::plan(method_body),
         int32_shadows: std::collections::HashMap::new(),
+        number_shadow_plan: std::collections::HashSet::new(),
+        number_shadows: std::collections::HashMap::new(),
         int_range_facts: match sig {
             Some(tm) => super::signature_entry::param_range_facts(method, &tm.plan),
             None => Vec::new(),

@@ -831,3 +831,15 @@ they are never rematerialized. A re-read could observe a later assignment.
   bisecting a `not a function` five cycles downstream.
 - **When in doubt, root it.** A redundant shadow slot costs a store. A missing
   one costs a day, and it costs it to whoever hits the crash, not to you.
+
+## Payload classes with per-instance descriptors
+
+For a private class, call `native_payload::private_prototype` before allocating the first
+instance. The family holds the original prototype in the realm's traced prototype
+slots. Reassigning the constructor's writable `prototype` property leaves that root intact.
+
+Each `BirthProperty` holds a runtime handle for its getter or data value.
+`alloc_with_descriptors` roots the payload cell across instance allocation.
+`define_birth_properties` reads each handle while installing the keys in order. After publication the ordinary property slots trace the values. A fresh
+getter belongs to its instance. A shared getter needs a traced owner between births.
+Use `require_brand` in methods that require the receiver's native payload.

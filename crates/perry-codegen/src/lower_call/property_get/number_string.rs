@@ -1,5 +1,4 @@
-//! Number / Buffer / universal `.toString()` PropertyGet dispatch arms.
-//! Pure code move from `property_get.rs` — no behavior change.
+//! Number / Buffer `.toString()` PropertyGet dispatch arms.
 
 use super::*;
 
@@ -15,7 +14,7 @@ use crate::type_analysis::{
 use crate::types::{DOUBLE, I32, I64};
 
 /// Number `.toFixed` / `.toPrecision` / `.toExponential`, Buffer/Number
-/// `.toString(encoding|radix)`, and the universal `.toString()` arms. Returns
+/// `.toString(encoding|radix)`, and numeric `.toString()`. Returns
 /// `Ok(Some(_))` when one of these claims the call, otherwise `Ok(None)` so the
 /// caller continues down the dispatch tower.
 pub(crate) fn try_lower_number_string_methods(
@@ -184,71 +183,18 @@ pub(crate) fn try_lower_number_string_methods(
             return Ok(Some(boxed));
         }
     }
-    // Universal `.toString()` — works for any JS value via the
-    // runtime's js_jsvalue_to_string dispatch (numbers print as
-    // their decimal form, strings as themselves, objects as
-    // [object Object], etc.). Only intercepts if NO class
-    // method dispatch can win (i.e. the receiver isn't a known
-    // class with its own toString) — otherwise the user's
-    // override wouldn't run.
-    if property == "toString"
-        && args.len() <= 1
-        && !is_string_expr(ctx, object)
-        && !is_array_expr(ctx, object)
-        && !is_date_receiver(ctx, object)
-        && !is_url_search_params_subclass_expr(ctx, object)
-    {
-        // Check whether the receiver class (if any) defines
-        // toString itself or via inheritance.
-        let has_user_to_string = receiver_class_name(ctx, object)
-            .map(|cls| {
-                let mut cur = Some(cls);
-                while let Some(c) = cur {
-                    if ctx
-                        .methods
-                        .contains_key(&(c.clone(), "toString".to_string()))
-                    {
-                        return true;
-                    }
-                    cur = ctx.classes.get(&c).and_then(|cd| cd.extends_name.clone());
-                }
-                false
-            })
-            .unwrap_or(false);
-        if !has_user_to_string {
-            let numeric = args.is_empty() && crate::type_analysis::is_numeric_expr(ctx, object);
-            // #11789 sweep: the receiver is held across the (discarded)
-            // argument's evaluation.
-            let (v, _discarded, recv_group) =
-                crate::lower_call::lower_operands_rooted(ctx, object, args)?;
-            // A number receiver's small-integer text is built inline (#10762).
-            if numeric {
-                let text = crate::expr::number_to_string_inline::emit_number_to_string_inline(
-                    ctx,
-                    &v,
-                    |ctx| {
-                        Ok(ctx.block().call(
-                            DOUBLE,
-                            "js_jsvalue_to_string_method_box",
-                            &[(DOUBLE, &v)],
-                        ))
-                    },
-                )?;
-                recv_group.release(ctx);
-                return Ok(Some(text));
-            }
-            let blk = ctx.block();
-            // #3146: an explicit `.toString()` member call must throw a
-            // TypeError on a nullish receiver, unlike abstract ToString
-            // (`String(x)` / templates). `js_jsvalue_to_string_method`
-            // adds only that nullish guard and otherwise matches
-            // `js_jsvalue_to_string`. Its `_box` twin returns a short
-            // number's text as an SSO immediate instead of allocating a
-            // heap string for it (#10762).
-            let text = blk.call(DOUBLE, "js_jsvalue_to_string_method_box", &[(DOUBLE, &v)]);
-            recv_group.release(ctx);
-            return Ok(Some(text));
-        }
+    // A user method can return any value. Leave dynamic receivers to
+    // ordinary method dispatch, which preserves the result of the call.
+    if property == "toString" && args.is_empty() && is_numeric_expr(ctx, object) {
+        let (v, _, recv_group) = crate::lower_call::lower_operands_rooted(ctx, object, args)?;
+        let text =
+            crate::expr::number_to_string_inline::emit_number_to_string_inline(ctx, &v, |ctx| {
+                Ok(ctx
+                    .block()
+                    .call(DOUBLE, "js_jsvalue_to_string_method_box", &[(DOUBLE, &v)]))
+            })?;
+        recv_group.release(ctx);
+        return Ok(Some(text));
     }
     Ok(None)
 }

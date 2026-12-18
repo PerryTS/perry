@@ -5,8 +5,8 @@
 //! enumerable property) iff nothing that runs in the body can change a link
 //! of the path. Each program reads a parsed value (which may be an Array:
 //! its non-enumerable methods) through the path into `dst`, then calls
-//! `dst.foo` with `kept`: an Array.prototype method there hands `kept` to
-//! unknown code.
+//! a copied method with `kept`. When the path changes, inherited array
+//! members can reach their own names, never an unrelated `dst.foo`.
 use super::*;
 
 fn whole_cfg(src: &str, cfg: &FactsConfig) -> ProgramFacts {
@@ -66,6 +66,17 @@ fn skinfa1_r2_gltf_extensions() {
     assert!(!kept_escapes(&pf), "{}", pf.dump_text());
 }
 
+// A changed path can expose Array.prototype.map. The receiver of a
+// borrowed map call reaches its callback as argument 3 (23.1.3.21).
+// A key "foo" on the original subject cannot fetch that member.
+fn changed_link(src: &str) {
+    assert!(!kept_escapes(&whole_cfg(src, &FactsConfig::default())));
+    let map = src
+        .replace("dst.foo", "dst.map")
+        .replace("{ keptmark: 1 }", "{ keptmark: 1, 0: 7, length: 1 }");
+    assert!(kept_escapes(&whole_cfg(&map, &FactsConfig::default())));
+}
+
 /// k1: the body assigns a path link (`o.a = other`).
 #[test]
 fn keep_skinfa1_k1_body_assigns_link() {
@@ -74,7 +85,7 @@ fn keep_skinfa1_k1_body_assigns_link() {
         "function run(o: any, dst: any, other: any) { for (const k in o.a.b) { o.a = other; dst[k] = o.a.b[k]; } }",
         "run(o, dst, other);",
     );
-    assert!(kept_escapes(&whole_cfg(&src, &FactsConfig::default())));
+    changed_link(&src);
 }
 
 /// k2: an unknown-key store into an object that may be `o` or `o.a`.
@@ -110,7 +121,7 @@ fn keep_skinfa1_k4_accessor_link() {
         "function run(o: any, dst: any) { for (const k in o.a.b) { dst[k] = o.a.b[k]; } }",
         "run(o, dst);",
     );
-    assert!(kept_escapes(&whole_cfg(&src, &FactsConfig::default())));
+    changed_link(&src);
 }
 
 /// k5: the body deletes a path link: the inherited one shows through.
@@ -121,7 +132,7 @@ fn keep_skinfa1_k5_delete_link() {
         "function run(o: any, dst: any) { for (const k in o.a.b) { delete o.a; dst[k] = o.a.b[k]; } }",
         "run(o, dst);",
     );
-    assert!(kept_escapes(&whole_cfg(&src, &FactsConfig::default())));
+    changed_link(&src);
 }
 
 /// k6: a path through an array element whose index the body changes.

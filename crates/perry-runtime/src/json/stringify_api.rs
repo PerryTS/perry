@@ -427,9 +427,10 @@ pub unsafe extern "C" fn js_json_is_valid(text_ptr: *const StringHeader) -> f64 
 
 // ─── Utility functions ────────────────────────────────────────────────────────
 
-/// Legacy wrapper that allocates a String from a StringHeader
+/// Legacy wrapper that allocates a String from a StringHeader. A lone
+/// surrogate has no `String` form and becomes U+FFFD.
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
-    str_from_header(ptr).map(|s| s.to_string())
+    bytes_from_header(ptr).map(crate::string::wtf8::to_string_lossy)
 }
 
 /// Get a value from parsed JSON by key (for object access)
@@ -442,13 +443,13 @@ pub unsafe extern "C" fn js_json_get_string(
         Some(j) => j,
         None => return std::ptr::null_mut(),
     };
-    let key = match string_from_header(key_ptr) {
+    let key = match str_from_header(key_ptr) {
         Some(k) => k,
         None => return std::ptr::null_mut(),
     };
     if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&json_str)
     {
-        if let Some(serde_json::Value::String(s)) = obj.get(&key) {
+        if let Some(serde_json::Value::String(s)) = obj.get(key) {
             return js_string_from_bytes(s.as_ptr(), s.len() as u32);
         }
     }
@@ -465,13 +466,13 @@ pub unsafe extern "C" fn js_json_get_number(
         Some(j) => j,
         None => return f64::NAN,
     };
-    let key = match string_from_header(key_ptr) {
+    let key = match str_from_header(key_ptr) {
         Some(k) => k,
         None => return f64::NAN,
     };
     if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&json_str)
     {
-        if let Some(serde_json::Value::Number(n)) = obj.get(&key) {
+        if let Some(serde_json::Value::Number(n)) = obj.get(key) {
             return n.as_f64().unwrap_or(f64::NAN);
         }
     }
@@ -488,13 +489,13 @@ pub unsafe extern "C" fn js_json_get_bool(
         Some(j) => j,
         None => return false,
     };
-    let key = match string_from_header(key_ptr) {
+    let key = match str_from_header(key_ptr) {
         Some(k) => k,
         None => return false,
     };
     if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&json_str)
     {
-        if let Some(serde_json::Value::Bool(b)) = obj.get(&key) {
+        if let Some(serde_json::Value::Bool(b)) = obj.get(key) {
             return *b;
         }
     }

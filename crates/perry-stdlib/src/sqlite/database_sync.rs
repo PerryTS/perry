@@ -168,11 +168,6 @@ pub(crate) struct NodeDb {
     pub(crate) in_authorizer: bool,
 }
 
-unsafe extern "C" {
-    // In the bundled SQLite; libsqlite3-sys does not bind it.
-    fn sqlite3_close_v2(db: *mut ffi::sqlite3) -> c_int;
-}
-
 impl Drop for NodeDb {
     fn drop(&mut self) {
         // From here the connection finalizes every statement; a statement
@@ -186,14 +181,7 @@ impl Drop for NodeDb {
             // whose callback closed the database (deferred close); finalize
             // it here, while the sites it may call are still alive. Its own
             // frame sees the database closed and leaves it alone.
-            loop {
-                let stmt = ffi::sqlite3_next_stmt(self.raw, std::ptr::null_mut());
-                if stmt.is_null() {
-                    break;
-                }
-                ffi::sqlite3_finalize(stmt);
-            }
-            sqlite3_close_v2(self.raw);
+            finalize_and_close(self.raw);
         }
         #[cfg(test)]
         test_counters::DB_DROPS.with(|c| c.set(c.get() + 1));
@@ -372,16 +360,8 @@ unsafe fn load_config(db: f64) -> DbConfig {
 /// Open the C connection for `cfg` (rusqlite's flags, extended result codes
 /// and default busy timeout, then node's pragmas and limits).
 unsafe fn open_raw(cfg: &DbConfig) -> Result<*mut ffi::sqlite3, NodeSqliteBackupError> {
-    let mut flags = ffi::SQLITE_OPEN_URI | ffi::SQLITE_OPEN_NOMUTEX | ffi::SQLITE_OPEN_EXRESCODE;
-    if cfg.opts.read_only {
-        flags |= ffi::SQLITE_OPEN_READONLY;
-    }
-    if cfg.opts.read_write {
-        flags |= ffi::SQLITE_OPEN_READWRITE;
-    }
-    if cfg.opts.create {
-        flags |= ffi::SQLITE_OPEN_CREATE;
-    }
+    let flags = open_flags(cfg.opts.read_only, cfg.opts.read_write, cfg.opts.create)
+        | ffi::SQLITE_OPEN_EXRESCODE;
     let path = if cfg.path == ":memory:" {
         cfg.path.clone()
     } else {
@@ -659,6 +639,7 @@ unsafe fn node_sqlite_path_bytes(value: f64) -> Option<Vec<u8>> {
 // ---- prototype -----------------------------------------------------------
 
 fn install_db_prototype(proto: &mut PayloadPrototype) {
+    proto.writable_prototype();
     proto.method_enumerable("open", builtin!(db_open_thunk, 0));
     proto.method_enumerable("close", builtin!(db_close_thunk, 0));
     proto.method_enumerable("prepare", builtin!(db_prepare_thunk, 2));

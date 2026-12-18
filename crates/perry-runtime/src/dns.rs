@@ -21,6 +21,7 @@ mod ffi;
 pub(crate) use ffi::dispatch_export;
 mod records;
 mod resolve_build;
+pub(crate) mod resolver;
 
 pub(crate) use records::{
     any_address_record, caa_record, hex_encode, mx_record, naptr_record, object_value, soa_record,
@@ -39,23 +40,6 @@ static DNS_PROMISE_SERVERS: LazyLock<Mutex<Option<Vec<String>>>> =
 
 const RESOLVER_CONTROL_METHODS: &[&str] =
     &["cancel", "getServers", "setServers", "setLocalAddress"];
-const RESOLVER_RESOLVE_METHODS: &[&str] = &[
-    "resolve",
-    "resolve4",
-    "resolve6",
-    "resolveAny",
-    "resolveCaa",
-    "resolveCname",
-    "resolveMx",
-    "resolveNaptr",
-    "resolveNs",
-    "resolvePtr",
-    "resolveSoa",
-    "resolveSrv",
-    "resolveTlsa",
-    "resolveTxt",
-    "reverse",
-];
 const RESOLVER_SERVERS_FIELD: &str = "__dns_servers";
 const RESOLVER_TIMEOUT_FIELD: &str = "__dns_timeout";
 const RESOLVER_TRIES_FIELD: &str = "__dns_tries";
@@ -1320,7 +1304,11 @@ fn method_value(name: &str) -> f64 {
     js_nanbox_pointer(closure as i64)
 }
 
-fn resolver_object(initial_servers: Vec<String>, options: f64) -> *mut ObjectHeader {
+fn resolver_object(
+    initial_servers: Vec<String>,
+    options: f64,
+    constructor: extern "C" fn(i32) -> f64,
+) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let timeout_key = scope.root_string_ptr(key("timeout"));
@@ -1341,7 +1329,10 @@ fn resolver_object(initial_servers: Vec<String>, options: f64) -> *mut ObjectHea
         })
         .unwrap_or_else(undefined_value);
     let tries = scope.root_nanbox_f64(tries);
-    let method_count = RESOLVER_CONTROL_METHODS.len() + RESOLVER_RESOLVE_METHODS.len() + 3;
+    let prototype = scope.root_nanbox_f64(crate::object::js_function_prototype_value_for_read(
+        constructor(0),
+    ));
+    let method_count = RESOLVER_CONTROL_METHODS.len() + 3;
     let obj = scope.root_raw_mut_ptr(js_object_alloc(0, method_count as u32));
     let servers = scope.root_nanbox_f64(servers_array_value(&initial_servers));
     let servers_key = scope.root_string_ptr(key(RESOLVER_SERVERS_FIELD));
@@ -1371,15 +1362,8 @@ fn resolver_object(initial_servers: Vec<String>, options: f64) -> *mut ObjectHea
             });
         });
     }
-    for method in RESOLVER_RESOLVE_METHODS {
-        let value = scope.root_nanbox_f64(method_value(method));
-        let field_key = scope.root_string_ptr(key(method));
-        obj.with_mut_ptr::<ObjectHeader, _>(|object| {
-            field_key.with_mut_ptr::<crate::StringHeader, _>(|field_key| {
-                js_object_set_field_by_name(object, field_key, value.get_nanbox_f64());
-            });
-        });
-    }
+    let receiver = obj.with_mut_ptr::<ObjectHeader, _>(|p| js_nanbox_pointer(p as i64));
+    crate::object::js_object_set_prototype_of(receiver, prototype.get_nanbox_f64());
     let (_, obj_ptr) = obj.across_mut::<ObjectHeader, _>(|| {
         obj.with_mut_ptr::<ObjectHeader, _>(|obj_ptr| {
             let _ = crate::async_hook_slots::init_resource(

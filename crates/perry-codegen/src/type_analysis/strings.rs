@@ -411,20 +411,20 @@ pub(crate) fn is_definitely_string_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         | Expr::OsEndianness
         | Expr::OsMachine
         | Expr::OsVersion => true,
-        // `.toString()` always returns a string regardless of receiver
-        // type, so it's safe to count as definitely-string for concat.
-        // Same for other unary string-returning string methods.
+        // A user-defined toString can return any value. Only a string
+        // or numeric receiver supports the string result inference here.
         Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }
             if matches!(
                 callee.as_ref(),
-                Expr::PropertyGet { property, .. } if matches!(
+                Expr::PropertyGet { property, object, .. } if matches!(
                     property.as_str(),
                     "toString" | "toLowerCase" | "toUpperCase" | "trim"
                         | "trimStart" | "trimEnd" | "slice" | "substring"
                         | "substr" | "charAt" | "repeat" | "replace"
                         | "replaceAll" | "padStart" | "padEnd" | "concat"
                         | "normalize" | "toFixed" | "toPrecision" | "toExponential"
-                )
+                ) && (property != "toString" || is_definitely_string_expr(ctx, object)
+                    || is_numeric_expr(ctx, object))
             ) =>
         {
             true
@@ -813,13 +813,7 @@ pub(crate) fn is_string_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         | Expr::OsEndianness
         | Expr::OsMachine
         | Expr::OsVersion => true,
-        // `obj.toString()` always returns a string. Same for the
-        // string-returning method family (trim, trimStart, trimEnd,
-        // toLowerCase, toUpperCase, slice, substring, charAt, repeat,
-        // replace, replaceAll, split's first elem, etc. — limited to
-        // unary methods on a string receiver). Recognize these so
-        // chained calls like `s.trimStart().trimEnd()` detect the
-        // inner result as a string.
+        // A chained string method needs evidence about the receiver.
         Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }
             if matches!(
                 callee.as_ref(),
@@ -832,7 +826,7 @@ pub(crate) fn is_string_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                         | "normalize" | "at" | "toWellFormed"
                 ) && (
                     is_string_expr(ctx, object)
-                        || matches!(property.as_str(), "toString")
+                        || (property == "toString" && is_numeric_expr(ctx, object))
                 )
             ) =>
         {

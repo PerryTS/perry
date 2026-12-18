@@ -993,8 +993,11 @@ impl Prop {
 
 extern "C" fn stream_property_get(c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
     let index = js_closure_get_capture_f64(c, 0) as usize;
+    // node's getters read `this._readableState`, which builds a
+    // LazyTransform's stream state on first read.
+    let stream = constructors::ensure_lazy_stream(this.as_f64());
     match PROPS.get(index) {
-        Some(prop) => prop.get(this.as_f64()),
+        Some(prop) => prop.get(stream),
         None => f64::from_bits(TAG_UNDEFINED),
     }
 }
@@ -1005,7 +1008,10 @@ extern "C" fn stream_property_set(
 ) -> f64 {
     let index = js_closure_get_capture_f64(c, 0) as usize;
     if let Some(slot) = PROPS.get(index).and_then(|prop| prop.settable()) {
-        write_slot(this.as_f64(), slot, v);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let v = scope.root_nanbox_f64(v);
+        let stream = constructors::ensure_lazy_stream(this.as_f64());
+        write_slot(stream, slot, v.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)
 }

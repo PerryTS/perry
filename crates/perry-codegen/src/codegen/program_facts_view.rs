@@ -24,6 +24,8 @@ pub struct ProgramFactsView {
     /// Known body classifications; absent without the verification mode.
     pub verification_bodies:
         Option<std::sync::Arc<std::collections::BTreeMap<(u32, String), bool>>>,
+    pub verification_native:
+        std::sync::Arc<std::collections::BTreeMap<u32, perry_api_manifest::NativeSignature>>,
     pub verification_module: Option<String>,
     pub verification_sites: Option<std::sync::Arc<Vec<crate::verify_facts::SiteClaim>>>,
     pub dynamic_code_reach: perry_hir::dynamic_code::DynamicCodeReach,

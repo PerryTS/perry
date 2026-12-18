@@ -763,6 +763,24 @@ pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_
     }
 }
 
+// Certificate is callable with or without new. Both entries create
+// a stateless object inheriting the current constructor prototype.
+unsafe fn certificate_instance() -> f64 {
+    let constructor = crate::object::bound_native_callable_export_value("crypto", "Certificate");
+    let prototype = crate::object::js_function_prototype_value_for_read(constructor);
+    crate::object::js_object_create(prototype)
+}
+
+#[inline(always)]
+pub(crate) unsafe fn nm_ctor_crypto(
+    module: &str,
+    method: &str,
+    _args: *const f64,
+    _len: usize,
+) -> Option<f64> {
+    (module == "crypto" && method == "Certificate").then(|| certificate_instance())
+}
+
 #[allow(
     unused_variables,
     unused_mut,
@@ -813,11 +831,7 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
             "Class constructor X509Certificate cannot be invoked without 'new'",
             "ERR_CONSTRUCT_CALL_REQUIRED",
         ),
-        // Node's legacy `Certificate` returns an instance with or without
-        // `new`; its instances are the same stateless SPKAC namespace.
-        ("crypto", "Certificate") => {
-            crate::object::native_module::create_sub_namespace("crypto.Certificate")
-        }
+        ("crypto", "Certificate") => certificate_instance(),
         ("crypto.KeyObject", "from") => {
             super::native_module_crypto_key_object::key_object_from(arg(0))
         }

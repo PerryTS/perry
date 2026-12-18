@@ -192,9 +192,7 @@ pub(super) fn run(
             .collect(),
         &ctx.cache_dir,
         activation,
-        super::super::program_facts::native_externs(
-            ctx.native_libraries.iter().flat_map(|l| l.functions.iter()),
-        ),
+        super::super::program_facts::native_externs(&ctx.native_libraries),
         // perry installs the Node-API host, the only loader of a `.node`
         // file, for a program with an approved native addon.
         !ctx.native_addons.is_empty(),

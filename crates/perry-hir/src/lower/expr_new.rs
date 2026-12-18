@@ -340,6 +340,20 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             });
         }
         if ctx.lookup_local(callee_name).is_none() {
+            // A callable data export owns its [[Construct]] behavior even when
+            // capitalized. Keep the actual value instead of allocating an
+            // empty instance for a class that was never declared.
+            if let Some((module, Some(export))) = ctx.lookup_native_module(callee_name)
+                && ctx.lookup_class(callee_name).is_none()
+                && perry_api_manifest::module_has_symbol(module, export).is_some_and(|entry| {
+                    matches!(entry.kind, perry_api_manifest::ApiKind::Property)
+                })
+                && perry_dispatch::native_callable_exports::export_value_symbol(module, export)
+                    .is_some()
+            {
+                let (module, export) = (module.to_owned(), export.to_owned());
+                return lower_module_export_new(ctx, new_expr, &module, &export);
+            }
             let export = match ctx.lookup_native_module(callee_name) {
                 Some(("events" | "node:events", Some("EventEmitter"))) => Some("EventEmitter"),
                 Some(("events" | "node:events", None | Some("default"))) => Some("default"),

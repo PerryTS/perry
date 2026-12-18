@@ -10,7 +10,7 @@ use crate::{js_string_from_bytes, JSValue, StringHeader};
 
 pub(crate) use super::stringify_scalars::{
     bigint_apply_to_json, serialize_bigint, throw_bigint_serialize, write_escaped_string,
-    write_heap_string, write_number, write_short_string,
+    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string,
 };
 // The homogeneous-array shape template lives in a sibling (file-size gate);
 // both the object and the array emitter below drive it.
@@ -498,9 +498,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
     let tag = bits & 0xFFFF_0000_0000_0000;
     if tag == STRING_TAG {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
-        if let Some(s) = str_from_header(str_ptr) {
-            write_escaped_string(buf, s);
-        } else {
+        if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
         }
         return;
@@ -693,9 +691,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
             }
             crate::gc::GC_TYPE_STRING => {
                 let str_ptr = ptr as *const StringHeader;
-                if let Some(s) = str_from_header(str_ptr) {
-                    write_escaped_string(buf, s);
-                } else {
+                if !write_heap_string(buf, str_ptr) {
                     buf.push_str("null");
                 }
             }
@@ -753,8 +749,8 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                         }
                     }
                     let str_ptr = ptr as *const StringHeader;
-                    if let Some(s) = str_from_header(str_ptr) {
-                        write_escaped_string(buf, s);
+                    if let Some(bytes) = bytes_from_header(str_ptr) {
+                        write_escaped_wtf8_bytes(buf, bytes, false);
                     } else {
                         buf.push_str("null");
                     }
@@ -796,9 +792,7 @@ pub(crate) unsafe fn stringify_value_depth(
     let tag = bits & 0xFFFF_0000_0000_0000;
     if tag == STRING_TAG {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
-        if let Some(s) = str_from_header(str_ptr) {
-            write_escaped_string(buf, s);
-        } else {
+        if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
         }
         return;
@@ -935,9 +929,7 @@ pub(crate) unsafe fn stringify_value_depth(
             crate::gc::GC_TYPE_CLOSURE => buf.push_str("null"),
             crate::gc::GC_TYPE_STRING => {
                 let str_ptr = ptr as *const StringHeader;
-                if let Some(s) = str_from_header(str_ptr) {
-                    write_escaped_string(buf, s);
-                } else {
+                if !write_heap_string(buf, str_ptr) {
                     buf.push_str("null");
                 }
             }
@@ -971,8 +963,8 @@ pub(crate) unsafe fn stringify_value_depth(
                         }
                     }
                     let str_ptr = ptr as *const StringHeader;
-                    if let Some(s) = str_from_header(str_ptr) {
-                        write_escaped_string(buf, s);
+                    if let Some(bytes) = bytes_from_header(str_ptr) {
+                        write_escaped_wtf8_bytes(buf, bytes, false);
                     } else {
                         buf.push_str("null");
                     }
@@ -1197,9 +1189,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             buf.push_str("null");
         } else if elem_tag == STRING_TAG {
             let str_ptr = (elem_bits & POINTER_MASK) as *const StringHeader;
-            if let Some(s) = str_from_header(str_ptr) {
-                write_escaped_string(buf, s);
-            } else {
+            if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
         } else if elem_tag == crate::value::SHORT_STRING_TAG {
@@ -1302,9 +1292,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
                 crate::gc_array_type_pat!() => stringify_array_depth(elem_ptr, buf, depth + 1),
                 crate::gc::GC_TYPE_STRING => {
                     let str_ptr = elem_ptr as *const StringHeader;
-                    if let Some(s) = str_from_header(str_ptr) {
-                        write_escaped_string(buf, s);
-                    } else {
+                    if !write_heap_string(buf, str_ptr) {
                         buf.push_str("null");
                     }
                 }
@@ -1331,8 +1319,8 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
                             stringify_array_depth(elem_ptr, buf, depth + 1);
                         } else {
                             let str_ptr = elem_ptr as *const StringHeader;
-                            if let Some(s) = str_from_header(str_ptr) {
-                                write_escaped_string(buf, s);
+                            if let Some(bytes) = bytes_from_header(str_ptr) {
+                                write_escaped_wtf8_bytes(buf, bytes, false);
                             } else {
                                 buf.push_str("null");
                             }

@@ -1,4 +1,4 @@
-//! Callback-free positive Get for ordinary data properties.
+//! Callback-free property lookup for ordinary receivers.
 //!
 //! Every pointer and key borrow below is confined to a lookup that cannot
 //! allocate in the JS heap, collect, or invoke user code. A miss is NOT an
@@ -77,26 +77,44 @@ pub(crate) unsafe fn try_data_lookup_by_name(
     try_data_lookup_key(receiver, key_bits, bytes)
 }
 
+/// A callback-free answer. Resolve the position before any safepoint.
+pub(crate) enum NamedRead {
+    Value(JSValue),
+    InstanceAccessor {
+        holder: *const ObjectHeader,
+        position: u32,
+    },
+}
+
+impl NamedRead {
+    #[inline]
+    pub(crate) fn data(self) -> Option<JSValue> {
+        match self {
+            Self::Value(value) => Some(value),
+            Self::InstanceAccessor { .. } => None,
+        }
+    }
+}
+
 /// The settled `[[Get]]` of a named read on an ordinary receiver: its data
 /// value, or `undefined` once the shapes prove the key is on no link of the
 /// chain AND the receiver is one whose reads the shapes alone decide (see
 /// [`shapes::plain_receiver_miss_is_final`]), or, for an instance of a declared
 /// class, what its class chain's shapes answer
-/// ([`super::native_call_method::class_holder::class_instance_inherited_read`]).
-/// `None` leaves the read to the
-/// generic path, which owns every other receiver and every accessor.
+/// ([`super::native_call_method::class_holder::class_instance_inherited_lookup`]).
+/// `None` leaves the read to the generic path.
 /// The first step of `js_object_get_field_by_name`: always inlined there.
 #[inline(always)]
 pub(crate) unsafe fn try_settled_get_by_name(
     object: *const ObjectHeader,
     key: *const crate::StringHeader,
-) -> Option<JSValue> {
+) -> Option<NamedRead> {
     let (receiver, bytes, key_bits) = named_lookup_inputs(object, key)?;
     match try_data_lookup_key(receiver, key_bits, bytes) {
-        Some(Some(value)) => Some(value),
+        Some(Some(value)) => Some(NamedRead::Value(value)),
         Some(None) => {
             shapes::plain_receiver_miss_is_final(receiver.as_pointer::<ObjectHeader>(), bytes)
-                .then(JSValue::undefined)
+                .then(|| NamedRead::Value(JSValue::undefined()))
         }
         // The data walk declines at a declared class's prototype hop: an
         // instance of one is settled by its class chain's shapes instead.
@@ -105,7 +123,9 @@ pub(crate) unsafe fn try_settled_get_by_name(
             if FORCE_SLOW.with(|value| value.get()) {
                 return None;
             }
-            super::native_call_method::class_holder::class_instance_inherited_read(receiver, bytes)
+            super::native_call_method::class_holder::class_instance_inherited_lookup(
+                receiver, bytes,
+            )
         }
     }
 }
@@ -467,9 +487,10 @@ unsafe fn try_data_lookup_key(
                 // list is absent on it and past it (null [[Prototype]]).
                 // Under a host the default is the creation realm's: declined.
                 #[cfg(not(feature = "native-host-objects"))]
-                if crate::object::unborn_object_prototype_lacks_hash(
-                    super::key_bytes_hash(key.as_ptr(), key.len()),
-                ) {
+                if crate::object::unborn_object_prototype_lacks_hash(super::key_bytes_hash(
+                    key.as_ptr(),
+                    key.len(),
+                )) {
                     return Some(None);
                 }
                 return None;

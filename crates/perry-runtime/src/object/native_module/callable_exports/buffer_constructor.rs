@@ -269,3 +269,38 @@ pub(crate) fn install_buffer_prototype_members(proto: *mut ObjectHeader) {
         );
     });
 }
+
+/// Resolve an own `Buffer.prototype` method (`BUFFER_PROTOTYPE_METHODS`) to
+/// the canonical closure installed on `Buffer.prototype`, so
+/// `b.readUInt8 === b.readUInt8`, `b1.readUInt8 === b2.readUInt8`, and
+/// `b.readUInt8 === Buffer.prototype.readUInt8` all hold without allocating a
+/// bound closure per read (#10527).
+///
+/// Reached through `typedarray_hook_slots::buffer_prototype_method_value` so
+/// programs that never use `Buffer` do not link `Buffer.prototype`'s member
+/// table. Only called for a Node `Buffer` receiver while `Buffer.prototype`
+/// is unwritten (once written, `buffer_written_member` resolves through the
+/// live prototype chain instead).
+pub(crate) fn buffer_prototype_method_value(
+    addr: usize,
+    name: &str,
+) -> Option<crate::value::JSValue> {
+    if !crate::buffer::is_node_buffer(addr) {
+        return None;
+    }
+    let index = buffer_prototype_method_index(name)?;
+    let proto_f64 =
+        cached_buffer_intrinsic_prototype_value().unwrap_or_else(buffer_original_prototype_value);
+    let proto_val = crate::value::JSValue::from_bits(proto_f64.to_bits());
+    if !proto_val.is_pointer() {
+        return None;
+    }
+    let proto = proto_val.as_pointer::<ObjectHeader>();
+    // `buffer_constructor_value` installs `constructor` at key position 0,
+    // then `install_buffer_prototype_members` installs
+    // `BUFFER_PROTOTYPE_METHODS` at key positions `1..=N` in declaration
+    // order, then seals `Buffer.prototype`. While unwritten, position
+    // `1 + index` holds `BUFFER_PROTOTYPE_METHODS[index]`.
+    let value = unsafe { crate::object::js_object_get_key_field(proto, 1 + index as u32) };
+    value.is_pointer().then_some(value)
+}

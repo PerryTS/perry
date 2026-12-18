@@ -228,6 +228,37 @@ struct Birth {
     own: Vec<NodeId>,
 }
 
+/// A load on the instance regenerates each derived view from that
+/// instance's fields. The template's view must never supply a shared
+/// input to a different invocation (in particular, a rest spread).
+fn derived_views(m: &Model, t: Tok) -> impl Iterator<Item = NodeId> + '_ {
+    [&m.all_fields, &m.num_fields, &m.proto_node, &m.named_any]
+        .into_iter()
+        .filter_map(move |map| map.get(&t).copied())
+}
+
+fn views_are_local(
+    m: &Model,
+    t: Tok,
+    preds: &FxHashMap<NodeId, Vec<NodeId>>,
+    is_own: impl Fn(NodeId) -> bool,
+) -> bool {
+    derived_views(m, t).all(|n| preds.get(&n).is_none_or(|v| v.iter().copied().all(&is_own)))
+}
+
+#[test]
+fn an_external_input_to_the_numeric_view_prevents_a_local_birth() {
+    let mut m = Model::default();
+    let (array, element, indices, external) = (1, 2, 3, 4);
+    m.num_fields.insert(array, indices);
+    let mut preds = FxHashMap::default();
+    preds.insert(indices, vec![element]);
+    let owned = |n| n == element || n == indices;
+    assert!(views_are_local(&m, array, &preds, owned));
+    preds.get_mut(&indices).unwrap().push(external);
+    assert!(!views_are_local(&m, array, &preds, owned));
+}
+
 /// Literals each function births whose template token only its own body
 /// holds, with fields only generation's direct writes fill: per instance.
 fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
@@ -273,10 +304,8 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
         }
     }
     for t in holders.keys() {
-        for map in [&m.all_fields, &m.proto_node, &m.named_any] {
-            if let Some(&n) = map.get(t) {
-                own_of.insert(n, *t);
-            }
+        for n in derived_views(m, *t) {
+            own_of.insert(n, *t);
         }
     }
     for (&n, &t) in &lookup_own {
@@ -411,13 +440,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             fields.push((k, n, ws, m.nodes[n as usize].prim, direct));
         }
         // Only the template's own nodes reach its other nodes.
-        for map in [&m.all_fields, &m.proto_node, &m.named_any] {
-            if let Some(&n) = map.get(&t) {
-                if preds.get(&n).is_some_and(|v| v.iter().any(|&p| !is_own(p))) {
-                    ok = false;
-                }
-            }
-        }
+        ok &= views_are_local(m, t, &preds, is_own);
         if ok {
             out.entry(f).or_default().push(Birth {
                 tok: t,

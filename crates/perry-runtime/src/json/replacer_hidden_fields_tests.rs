@@ -20,14 +20,14 @@ unsafe fn check_hidden_fields(mode: u8) {
         crate::fn_info!(identity, 2),
         0,
     ));
-    let keys: Vec<String> = [
+    let keys: Vec<Vec<u8>> = [
         "visible",
         "__perry_cap_45m0000331fa678",
         "__perry_cap_7",
         "__perry_cap_user",
     ]
     .into_iter()
-    .map(String::from)
+    .map(|s| s.as_bytes().to_vec())
     .collect();
     // Identical physical slots: on class instances only the compiler's exact
     // salted capture spelling `__perry_cap_<digits>m<12 hex>` is hidden (the

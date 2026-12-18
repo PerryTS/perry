@@ -60,6 +60,14 @@ impl Clone for Expr {
     }
 }
 
+/// The copy of `e` with each child the walkers visit replaced by `f` of it:
+/// only this node is copied, so a recursive `f` copies each node once.
+pub(crate) fn map_expr_children(e: &Expr, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {
+    let mut kids = Vec::new();
+    walk_expr_children(e, &mut |c| kids.push(f(c)));
+    copy_node(e, kids.len(), &mut kids)
+}
+
 /// The copy of `e`, its `kids` children's copies the last ones of `done`
 /// (taken from it).
 fn copy_node(e: &Expr, kids: usize, done: &mut Vec<Expr>) -> Expr {

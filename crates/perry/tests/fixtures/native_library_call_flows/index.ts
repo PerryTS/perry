@@ -8,3 +8,6 @@ export declare function set(o: object, k: string, v: any): void;
 export declare function num(): number;
 export declare function js_natfix_num(): number;
 export declare function js_natfix_firen(v: number): number;
+
+export declare function readJson(value: any): string;
+export declare function done(value: number): Promise<number>;

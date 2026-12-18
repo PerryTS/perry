@@ -1384,6 +1384,17 @@ pub(crate) fn v8_class_deserializer_read_double(id: usize) -> Option<f64> {
     })
 }
 
+/// Advance the same cursor as readRawBytes, returning its starting offset.
+pub(crate) fn v8_class_deserializer_read_offset(id: usize, len: usize) -> Option<usize> {
+    DESERIALIZERS.with(|d| {
+        d.borrow_mut().get_mut(id)?.with(|inner| {
+            let start = inner.pos;
+            inner.read_raw(len)?;
+            Some(start)
+        })
+    })
+}
+
 /// Read `len` raw bytes from the deserializer's cursor; `None` past the end.
 pub(crate) fn v8_class_deserializer_read_raw_bytes(id: usize, len: usize) -> Option<Vec<u8>> {
     DESERIALIZERS.with(|d| {

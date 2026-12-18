@@ -2,8 +2,9 @@
 //! Declaration metadata only supplies an absent lazy holder and generic origin.
 use crate::object::{shapes, ObjectHeader};
 
-/// Parameter proofs use `build = false`: absent lazy holders decline the
-/// optimization without allocating or running JavaScript.
+/// Parameter proofs use `build = false`: they allocate nothing and run no
+/// JavaScript. An unbuilt declared holder is crossed through its static
+/// heritage; any other absent holder declines the optimization.
 pub(crate) unsafe fn class_shape_reaches(
     object: *const ObjectHeader,
     want: u32,
@@ -116,7 +117,18 @@ pub(crate) unsafe fn class_shape_reaches(
                     next = v.as_pointer::<ObjectHeader>() as *mut ObjectHeader;
                 }
             }
+            if next.is_null() && holder.bits() == crate::value::TAG_UNDEFINED {
+                match unbuilt_holder_hop(cid, want) {
+                    UnbuiltHop::Reaches => return true,
+                    UnbuiltHop::Holder(built) => next = built,
+                    UnbuiltHop::Decline => {}
+                }
+            }
             if next.is_null() {
+                #[cfg(test)]
+                if holder.bits() == crate::value::TAG_UNDEFINED {
+                    UNBUILT_HOLDER_DECLINES.with(|n| n.set(n.get() + 1));
+                }
                 return false;
             }
             current.set_raw_mut_ptr(next);
@@ -165,6 +177,58 @@ pub(crate) unsafe fn class_shape_reaches(
         current.set_raw_mut_ptr(next);
     }
     false
+}
+
+enum UnbuiltHop {
+    Reaches,
+    Holder(*mut ObjectHeader),
+    Decline,
+}
+
+/// Where the declared, unbuilt holder of `cid` links once it is built, read
+/// from the declaration facts its birth reads (`decl_prototype_parent_bits`)
+/// without allocating or running JavaScript. An unbuilt holder has never been
+/// observed, so no prototype mutation can have changed that link. Only a
+/// statically declared user-band parent answers; a dynamic, `null` or native
+/// heritage declines.
+fn unbuilt_holder_hop(mut cid: u32, want: u32) -> UnbuiltHop {
+    use crate::object::class_registry as registry;
+    for _ in 0..128 {
+        if cid >= 0xFFFF_0000 {
+            return UnbuiltHop::Decline;
+        }
+        let dynamic = registry::active_class_evaluation_parent(cid)
+            .or_else(|| registry::stashed_dynamic_parent_value(cid))
+            .map(|v| crate::JSValue::from_bits(v.to_bits()));
+        if dynamic.is_some_and(|v| v.is_reference() || v.bits() == crate::value::TAG_NULL) {
+            return UnbuiltHop::Decline;
+        }
+        let Some(parent) = crate::object::get_parent_class_id(cid)
+            .filter(|&parent| parent != 0 && parent != cid && parent < 0xFFFF_0000)
+        else {
+            return UnbuiltHop::Decline;
+        };
+        let parent = registry::decl_prototype_identity_id(parent);
+        let word = crate::JSValue::from_bits(registry::class_holder_word_selected(parent));
+        if !word.is_pointer() && word.bits() != crate::value::TAG_UNDEFINED {
+            return UnbuiltHop::Decline;
+        }
+        if parent == want {
+            return UnbuiltHop::Reaches;
+        }
+        if word.is_pointer() {
+            return UnbuiltHop::Holder(word.as_pointer::<ObjectHeader>() as *mut ObjectHeader);
+        }
+        cid = parent;
+    }
+    UnbuiltHop::Decline
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Walks that stopped at a declared holder that is not built yet.
+    pub(crate) static UNBUILT_HOLDER_DECLINES: std::cell::Cell<u32> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// A local root, resolved only when a physical prototype hop needs it.

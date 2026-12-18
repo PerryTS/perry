@@ -78,12 +78,9 @@ pub(crate) struct ChainEntry {
     pub(crate) holder: *mut ChainNode,
     pub(crate) loc: u32,
     pub(crate) hash32: u32,
-    /// The holder's load word for a data hit, derived from the holder's key
-    /// index at build: an inline slot number (one load), else a word with
-    /// `SPILL_LOAD` (bit 31) set: a spilled key's spill field index with the
-    /// bit, or `NO_LOAD` (all ones) = read through the holder's record. Read
-    /// it with `hit_value`; never use it as a slot number without testing
-    /// bit 31.
+    /// Bit 31 clear names inline data. With it set, DATA_INLINE names a
+    /// spill slot and ACCESSOR names an inline pair slot. All ones always
+    /// means resolve through the record at `loc`, including spilled pairs.
     pub(crate) load: u32,
     pub(crate) act: u8,
     /// The holder's key is an enumerable string key (for-in visible), read
@@ -171,6 +168,7 @@ pub(crate) struct OwnKey {
     pub(crate) key_bits: u64,
     pub(crate) hash: u64,
     pub(crate) loc: u32,
+    /// Encoded as in [`ChainEntry::load`].
     pub(crate) load: u32,
     pub(crate) act: u8,
     /// An enumerable string key (for-in visible).
