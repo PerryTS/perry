@@ -1,0 +1,15 @@
+const webcrypto = require("node:crypto").webcrypto;
+console.log("subtle" in webcrypto, "getRandomValues" in webcrypto, "randomUUID" in webcrypto);
+const proto = Object.getPrototypeOf(webcrypto);
+console.log(proto === Crypto.prototype, Object.getOwnPropertyNames(proto).join(","));
+console.log(Object.hasOwn(webcrypto, "subtle"), typeof Object.getOwnPropertyDescriptor(proto, "subtle").get);
+console.log(webcrypto.subtle === require("node:crypto").subtle);
+console.log(Object.getPrototypeOf(webcrypto.subtle) === SubtleCrypto.prototype, "encrypt" in webcrypto.subtle);
+let calls = 0;
+Object.defineProperty(proto, "probe", { get() { ++calls; return this === webcrypto; } });
+console.log("probe" in webcrypto, calls);
+console.log(webcrypto.probe, calls);
+Object.defineProperty(proto, "subtle", { get() { return this === webcrypto ? 8 : 0; } });
+console.log("subtle" in webcrypto, webcrypto.subtle);
+Object.setPrototypeOf(webcrypto, null);
+console.log("subtle" in webcrypto, webcrypto.subtle);

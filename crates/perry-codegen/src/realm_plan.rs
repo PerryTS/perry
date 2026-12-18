@@ -450,7 +450,7 @@ mod tests {
     #[test]
     fn full_realm_contains_source_derived_internal_set_entries_and_atoms() {
         let plan = RealmPlan::from_reach(&reach("with ({}) {}")).unwrap();
-        let storage = plan.cells["process.allowedNodeEnvironmentFlags"]
+        let storage = plan.cells["%NodeEnvironmentFlagEntries%"]
             .storage
             .as_ref()
             .unwrap();
@@ -461,8 +461,16 @@ mod tests {
             };
             assert!(plan.atoms.contains(text), "unemitted Set string {text}");
         }
+        assert!(plan.cells["process.allowedNodeEnvironmentFlags"]
+            .storage
+            .as_ref()
+            .unwrap()
+            .values()
+            .is_empty());
         assert_eq!(
-            Some(storage),
+            plan.cells["process.allowedNodeEnvironmentFlags"]
+                .storage
+                .as_ref(),
             plan.cells["node:process.allowedNodeEnvironmentFlags"]
                 .storage
                 .as_ref()

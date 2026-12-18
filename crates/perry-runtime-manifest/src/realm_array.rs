@@ -60,7 +60,13 @@ pub(super) fn set(entry: &[Token<'_>]) -> Result<Value, String> {
     let clauses = info::split(entry, ",");
     // `prototype = <path>`: a Set born with its own prototype object (declared
     // elsewhere, extending `Set.prototype`), such as `NodeEnvironmentFlagsSet`.
-    let (name, prototype) = match clauses.as_slice() {
+    let (clauses, integrity) = match clauses.as_slice() {
+        [rest @ .., [key, eq, level]] if key.text == "integrity" && eq.text == "=" => {
+            (rest, super::derive::integrity(level.text)?)
+        }
+        rest => (rest, Integrity::Extensible),
+    };
+    let (name, prototype) = match clauses {
         [name] => (facts::path(name)?, "Set.prototype".to_owned()),
         [name, proto] if proto.first().is_some_and(|t| t.text == "prototype") => (
             facts::path(name)?,
@@ -81,7 +87,7 @@ pub(super) fn set(entry: &[Token<'_>]) -> Result<Value, String> {
             "header",
             object([
                 ("gc_type", number(gc["GC_TYPE_SET"])),
-                ("reserved", number(0)),
+                ("reserved", number(u64::from(integrity.bits()))),
             ]),
         ),
     ]))
@@ -392,6 +398,24 @@ mod tests {
         assert_eq!(d.get("prototype").unwrap().string(), Some("Set.prototype"));
         assert_eq!(d.get("properties").unwrap().encode(), "[]");
         assert!(set(&super::super::tokens("Example.flags, length = 0").unwrap()).is_err());
+        let frozen = set(&super::super::tokens(
+            "Example.flags, prototype = Flags.prototype, integrity = frozen",
+        )
+        .unwrap())
+        .unwrap();
+        assert_eq!(
+            frozen.get("prototype").unwrap().string(),
+            Some("Flags.prototype")
+        );
+        assert_eq!(
+            frozen
+                .get("header")
+                .unwrap()
+                .get("reserved")
+                .unwrap()
+                .encode(),
+            Integrity::Frozen.bits().to_string()
+        );
     }
     #[test]
     fn empty_array_birth_has_only_derived_intrinsics() {
