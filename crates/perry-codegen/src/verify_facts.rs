@@ -697,7 +697,6 @@ mod callable_state_tests {
                 ordinal: 0,
                 site_ordinal: 0,
                 copy: String::new(),
-                native: Default::default(),
             })
         });
         SITE.with(|s| s.set(Some((13, "call"))));
