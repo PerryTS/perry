@@ -416,6 +416,18 @@ impl Model {
         }
     }
 
+    /// What a [[Get]] of `key` on `holder` itself returns (ECMA-262
+    /// 10.1.8.1 step 7 with the holder as Receiver): the result of the
+    /// holder's own sub-group, the holder its receiver. The field an
+    /// accessor of unknown function value is kept in holds it
+    /// (`Cons::AccessorInstall`, ⊤): a read that finds the field runs no
+    /// group hit of its own.
+    pub(crate) fn group_own_result(&mut self, holder: Tok, key: Key) -> NodeId {
+        let s = self.acc_sub(holder, key, self.acc_lay(holder));
+        self.add_tok(s.gt, holder);
+        self.acc_result(holder, key, s)
+    }
+
     /// The result node a hit of sub-group `s` reads.
     fn acc_result(&self, holder: Tok, key: Key, s: AccSub) -> NodeId {
         if self.accrecv_sabotage {

@@ -135,11 +135,17 @@ impl Model {
                         } else {
                             group
                         };
+                        // Rule R-ACC-RECV: the field holds what a
+                        // [[Get]] of the key on the holder returns, the
+                        // result of the holder's own sub-group: the
+                        // unknown accessor's ⊤ and the result of each
+                        // known getter of the group run on the holder.
+                        let own = self.group_own_result(t, group);
                         self.cons(
                             n,
                             Cons::Store {
                                 key: k,
-                                src: fa,
+                                src: own,
                                 site,
                                 region: self.thrown,
                             },
