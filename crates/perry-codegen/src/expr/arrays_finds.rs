@@ -815,10 +815,6 @@ pub(crate) fn lower(
             Ok(nanbox_pointer_inline(blk, &arr_ptr))
         }
         Expr::GetIterator(o) => {
-            // #1831: `yield*` iterator resolution. `js_get_iterator` returns the
-            // operand's `Symbol.iterator` result when iterable (effect, custom
-            // iterables) or the operand unchanged when it is already an iterator
-            // (a perry generator object). Returns a NaN-boxed JSValue directly.
             let v = lower_expr(ctx, o)?;
             Ok(ctx.block().call(DOUBLE, "js_get_iterator", &[(DOUBLE, &v)]))
         }
