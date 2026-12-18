@@ -104,6 +104,8 @@ pub(crate) fn materialize(ctx: &mut FnCtx<'_>, id: u32) -> Result<()> {
         Some(slot) => slot.clone(),
         None => {
             let slot = ctx.func.alloca_entry(DOUBLE);
+            // A `switch` case can jump past the binding to a later read.
+            ctx.func.entry_allocas_push_store(DOUBLE, &nan, &slot);
             ctx.number_shadows.insert(id, slot.clone());
             slot
         }
