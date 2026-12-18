@@ -29,6 +29,12 @@
 //! an owner's storage, or a view's owner's storage plus the view's fixed
 //! byte offset (`emit_cell_data_base`). No test sends a view elsewhere.
 //!
+//! R-TA-SITE-NULLISH-VIEW (`Proof::OwnerOrViewOrNullish`): a view site whose
+//! receiver may also be `null` or `undefined`. The receiver test of
+//! R-TA-SITE-NULLISH, then the base selection of R-TA-VIEW: a heap pointer
+//! is the proven owner or view, and `null` / `undefined` leave through the
+//! same runtime exit at the same point, which throws the TypeError.
+//!
 //! Otherwise a receiver whose declared type is a typed array (a class-field
 //! read `o.f` with `f: Int32Array`) selects it. The declaration only selects
 //! it; the value's own header proves it, in O(1), at every access:
@@ -149,11 +155,15 @@ pub(crate) enum Proof {
     OwnerOrNullish,
     /// R-TA-VIEW: every receiver value is an owner of the kind or a
     /// `subarray` view of one whose owner the facts keep attached and
-    /// fixed (wpfacts `ta_view_elements`), never `null` or `undefined`
-    /// (the facts refuse that pair, `receiver:view-nullish`). No receiver
-    /// test; the element base is selected by representation
+    /// fixed (wpfacts `ta_view_elements`), never `null` or `undefined`.
+    /// No receiver test; the element base is selected by representation
     /// (`emit_cell_data_base`).
     OwnerOrView,
+    /// R-TA-SITE-NULLISH-VIEW: every receiver value is such an owner or
+    /// view, `null` or `undefined`. The receiver test as `OwnerOrNullish`
+    /// (`null` and `undefined` take the site's runtime exit, which throws);
+    /// on a heap pointer the element base as `OwnerOrView`.
+    OwnerOrViewOrNullish,
 }
 
 impl Proof {
@@ -164,6 +174,18 @@ impl Proof {
     /// (`Proof::Brand`) proves nothing.
     fn facts(self) -> bool {
         !matches!(self, Proof::Brand)
+    }
+
+    /// The receiver may be a view: the element base is selected by
+    /// representation (`emit_cell_data_base`).
+    pub(crate) fn view(self) -> bool {
+        matches!(self, Proof::OwnerOrView | Proof::OwnerOrViewOrNullish)
+    }
+
+    /// The receiver may be `null` or `undefined`: the receiver test runs
+    /// (`emit_owner_proof`).
+    pub(crate) fn nullish(self) -> bool {
+        matches!(self, Proof::OwnerOrNullish | Proof::OwnerOrViewOrNullish)
     }
 }
 
@@ -181,10 +203,27 @@ pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
     }
 }
 
+/// The sites this module's emitters take from another tier. R-TA-SITE-DECL:
+/// the site's proof replaces the declaration-selected tier of a binding
+/// declared a typed array (`ta_element_read`, the HIR's declared-byte
+/// spellings); a `PutValueSet` store of a proven site takes the element
+/// store (`proxy_reflect`). An owner site, a view site, and
+/// R-TA-SITE-NULLISH-VIEW: a view site whose receiver may also be `null` or
+/// `undefined` (each emitter runs `emit_owner_proof`'s receiver test, and
+/// the nullish receiver takes the emitter's runtime exit, which throws). An
+/// owner-or-nullish site stays with the other tier.
+pub(crate) fn taken_site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
+    match site_proof(ctx, element_offset)? {
+        (kind, Proof::Owner | Proof::OwnerOrView | Proof::OwnerOrViewOrNullish) => Some(kind),
+        _ => None,
+    }
+}
+
 /// R-TA-HOLD-NULLISH: the kind of a site whose receiver values are owners of
-/// it, or also `null` / `undefined` (R-TA-SITE-NULLISH). `ta_hold` holds such
-/// a binding: a non-owner's hold is length 0, so a nullish receiver takes the
-/// site's exit at its access, which throws the TypeError.
+/// it (or R-TA-VIEW views), or also `null` / `undefined` (R-TA-SITE-NULLISH,
+/// R-TA-SITE-NULLISH-VIEW). `ta_hold` holds such a binding: a non-cell's hold
+/// is length 0, so a nullish receiver takes the site's exit at its access,
+/// which throws the TypeError.
 pub(crate) fn hold_site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
     site_proof(ctx, element_offset).map(|(kind, _)| kind)
 }
@@ -208,10 +247,20 @@ fn site_proof(ctx: &FnCtx<'_>, element_offset: u32) -> Option<(u8, Proof)> {
         (false, false) => Proof::Owner,
         (true, false) => Proof::OwnerOrNullish,
         (false, true) => Proof::OwnerOrView,
-        // The facts never list this pair (`receiver:view-nullish`).
-        (true, true) => return None,
+        (true, true) if view_nullish_sabotaged() => Proof::OwnerOrView,
+        (true, true) => Proof::OwnerOrViewOrNullish,
     };
     (!is_bigint(kind)).then_some((kind, proof))
+}
+
+/// Negative control, verify builds only (`PERRY_VERIFY_FACTS=1`):
+/// `PERRY_TA_VIEW_NULLISH_SABOTAGE=1` drops the receiver test of an
+/// R-TA-SITE-NULLISH-VIEW site, so a `null` / `undefined` receiver reaches
+/// the witness (`held_extent::verify`) and the run exits 86.
+fn view_nullish_sabotaged() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::verify_facts::enabled()
+        && *ON.get_or_init(|| std::env::var("PERRY_TA_VIEW_NULLISH_SABOTAGE").as_deref() == Ok("1"))
 }
 
 /// The kind selecting this lowering and whether the facts prove it (no owner
@@ -910,9 +959,13 @@ pub(crate) fn try_lower_store(
     let value_int = int_value(ctx, kind, value);
     // R-U8-ARITH: integer element arithmetic in the `i32` lane (a proven
     // owner, or R-TA-VIEW an owner or a view: both store by
-    // TypedArraySetElement).
+    // TypedArraySetElement; R-TA-SITE-NULLISH-VIEW: `null` / `undefined`
+    // take the exit, the complete `[[Set]]`, which throws).
     let u8_lane = !value_int
-        && matches!(proven, Proof::Owner | Proof::OwnerOrView)
+        && matches!(
+            proven,
+            Proof::Owner | Proof::OwnerOrView | Proof::OwnerOrViewOrNullish
+        )
         && super::u8_arith::store_applies(ctx, kind, value);
     // Its miss arm, for a statement (`u8_arith::MissArm`).
     let miss_arm =
@@ -1127,6 +1180,7 @@ fn proof_note(proven: Proof) -> &'static str {
         Proof::Owner => "proof=facts_owner_kind",
         Proof::OwnerOrNullish => "proof=facts_owner_kind_or_nullish",
         Proof::OwnerOrView => "proof=facts_owner_or_view_kind",
+        Proof::OwnerOrViewOrNullish => "proof=facts_owner_or_view_kind_or_nullish",
         Proof::Brand => "proof=owner_brand_header",
     }
 }
@@ -1142,6 +1196,8 @@ fn proof_note(proven: Proof) -> &'static str {
 /// (R-TA-SITE-NULLISH): step 1 alone; a heap pointer is such an owner.
 /// `Proof::OwnerOrView` (R-TA-VIEW): neither test, as `Proof::Owner`; the
 /// caller selects the element base by representation.
+/// `Proof::OwnerOrViewOrNullish` (R-TA-SITE-NULLISH-VIEW): step 1 alone, as
+/// `Proof::OwnerOrNullish`; a heap pointer is such an owner or view.
 fn emit_owner_proof(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
@@ -1160,7 +1216,7 @@ fn emit_owner_proof(
         let bits = blk.bitcast_double_to_i64(boxed);
         return emit_fused_receiver_test(blk, &bits).biased;
     }
-    if proven == Proof::OwnerOrNullish {
+    if proven.nullish() {
         let owner = ctx.new_block("tael.owner");
         let owner_l = ctx.block_label(owner);
         let blk = ctx.block();
@@ -1169,7 +1225,8 @@ fn emit_owner_proof(
         blk.cond_br(&receiver.is_object_pointer, &owner_l, miss);
         ctx.current_block = owner;
         // PERRY_VERIFY_FACTS=1: past the receiver test the value must be an
-        // owner of the site's brands (`held_extent::verify`).
+        // owner of the site's brands, or at a view site such a view
+        // (`held_extent::verify`).
         super::held_extent::verify(ctx, boxed, kind, proven, None);
         return receiver.biased;
     }
@@ -1604,7 +1661,7 @@ fn emit_admitted_address(
     ctx.current_block = load;
     emit_contract_witness(ctx, boxed, kind, &index);
     match (&biased, admit.hoisted) {
-        (Some(biased), _) if admit.proven == Proof::OwnerOrView => {
+        (Some(biased), _) if admit.proven.view() => {
             let data = emit_cell_data_base(ctx, biased);
             emit_address_from(ctx.block(), &data, &index, kind)
         }
@@ -1730,7 +1787,7 @@ fn emit_store(
         ctx.current_block = store;
         emit_contract_witness(ctx, boxed, kind, &index);
         let ptr = match (&biased, &held) {
-            (Some(biased), _) if proven == Proof::OwnerOrView => {
+            (Some(biased), _) if proven.view() => {
                 let data = emit_cell_data_base(ctx, biased);
                 emit_address_from(ctx.block(), &data, &index, kind)
             }
@@ -1828,7 +1885,7 @@ pub(crate) fn update_kind(
     // R-TA-VIEW: the update arm has no view address; a site a view may
     // reach keeps the owner tests (a view takes the runtime exit).
     let proven = match proven {
-        Proof::OwnerOrView => Proof::Brand,
+        Proof::OwnerOrView | Proof::OwnerOrViewOrNullish => Proof::Brand,
         p => p,
     };
     (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
@@ -2775,8 +2832,10 @@ pub(crate) fn proven_int_read_kind(
     proven_int_read(ctx, object, index, element_offset).map(|(kind, _)| kind)
 }
 
-/// `proven_int_read_kind` with the site's proof (`Proof::Owner` or
-/// `Proof::OwnerOrView`), which selects the element base.
+/// `proven_int_read_kind` with the site's proof (`Proof::Owner`,
+/// `Proof::OwnerOrView` or `Proof::OwnerOrViewOrNullish`), which selects the
+/// receiver test and the element base. A `null` / `undefined` receiver of
+/// the last takes the lane's cold arm, the complete `[[Get]]`, which throws.
 fn proven_int_read(
     ctx: &FnCtx<'_>,
     object: &Expr,
@@ -2784,8 +2843,10 @@ fn proven_int_read(
     element_offset: u32,
 ) -> Option<(u8, Proof)> {
     let (kind, proven) = selected_kind(ctx, object, element_offset)?;
-    (matches!(proven, Proof::Owner | Proof::OwnerOrView)
-        && matches!(kind, 0..=4 | KIND_UINT8_CLAMPED)
+    (matches!(
+        proven,
+        Proof::Owner | Proof::OwnerOrView | Proof::OwnerOrViewOrNullish
+    ) && matches!(kind, 0..=4 | KIND_UINT8_CLAMPED)
         && key_is_element_candidate(ctx, index)
         && super::ta_element_read::key_is_number(ctx, index))
     .then_some((kind, proven))

@@ -1118,7 +1118,7 @@ pub(crate) fn lower(
             }
             // R-TA-SITE-DECL: a site the facts prove an owner of one kind
             // takes the single proven store (expr/typed_element.rs).
-            if super::typed_element::site_kind(ctx, *element_offset).is_some() {
+            if super::typed_element::taken_site_kind(ctx, *element_offset).is_some() {
                 let strict = ctx.is_strict_fn;
                 if let Some(stored) = super::typed_element::try_lower_store(
                     ctx,
@@ -1347,7 +1347,7 @@ pub(crate) fn lower(
                 ));
             }
             // R-TA-SITE-DECL, as `Uint8ArraySet`.
-            if super::typed_element::site_kind(ctx, *element_offset).is_some() {
+            if super::typed_element::taken_site_kind(ctx, *element_offset).is_some() {
                 let strict = ctx.is_strict_fn;
                 if let Some(stored) = super::typed_element::try_lower_store(
                     ctx,

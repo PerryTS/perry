@@ -108,7 +108,47 @@ function walk(o: any) {
   }
 }
 if (N < 0) walk(bare);
-console.log(s, seen, r1b, born[0]);
+
+// R-TA-SITE-NULLISH-VIEW: an array-pattern binding also holds `undefined`
+// for the facts; a holey array of views holds it for real.
+function mk(k: number): [Uint8Array, number] {
+  const o = new Uint8Array(k + 4);
+  return [o.subarray(1), 1];
+}
+const [nv, nn] = mk(N);
+function nsum(nd: Uint8Array) {
+  let t = 0;
+  for (let ni = 0; ni < 4; ni++) t += nd[ni];
+  nd[0] = t;
+  nd[1]++;
+  return t;
+}
+s += nsum(nv) + nn;
+const no = new Uint8Array(8);
+const holey = [no.subarray(1), undefined, null];
+function hread(hd: any) {
+  return hd[0];
+}
+for (const h of holey) s += hread(h);
+// Attack: the same shape over a family whose buffer is read stays open.
+function mko(k: number): [Uint8Array, number] {
+  const oo = new Uint8Array(k + 4);
+  return [oo.subarray(1), 1];
+}
+const [ov] = mko(N);
+const obuf = ov.buffer;
+function oread(od: Uint8Array) {
+  return od[0];
+}
+s += oread(ov);
+// Attack: a view, `null` or a Number: no typed-array site.
+const mo = new Uint8Array(8);
+const mixed: any[] = [mo.subarray(1), null, 5];
+function mread(md: any) {
+  return md[0];
+}
+for (const x of mixed) if (x) s += mread(x);
+console.log(s, seen, r1b, born[0], obuf);
 "#;
 
 #[test]
@@ -137,6 +177,36 @@ fn an_exposed_owner_opens_only_views_over_it() {
     assert_eq!(line(&pf, "w2[0]"), "refused=receiver:view-open");
     // The own view of `r2` shares no buffer with `r1`.
     assert_eq!(line(&pf, "r2v[1]"), "kind=1 view");
+}
+
+/// R-TA-SITE-NULLISH-VIEW: a view site whose receiver may also be `null` or
+/// `undefined` keeps the kind, with the nullish bit, as a view site.
+#[test]
+fn a_view_or_nullish_receiver_keeps_the_kind_with_the_bit() {
+    let pf = solve();
+    let bindings = pf.bindings_for("t.ts").expect("module bindings");
+    for text in ["nd[ni]", "nd[0] = t", "nd[1]++", "hd[0]"] {
+        assert_eq!(line(&pf, text), "kind=1 view nullish", "{text}");
+        assert!(is_view_site(&pf, text), "{text}");
+        let fact = bindings
+            .ta_elements
+            .iter()
+            .find(|(offset, _)| *offset == at(text))
+            .map(|(_, k)| *k);
+        assert_eq!(fact, Some(1 | crate::ta_elements::NULLISH), "{text}");
+    }
+    // A view site with no nullish value carries no bit.
+    assert_eq!(line(&pf, "v[i] + vv[i]"), "kind=1 view");
+}
+
+/// The view conditions are unchanged beside `null` / `undefined`: an exposed
+/// family stays open, and another primitive refuses the site.
+#[test]
+fn a_view_or_nullish_receiver_keeps_the_view_conditions() {
+    let pf = solve();
+    assert_eq!(line(&pf, "od[0]"), "refused=receiver:view-open");
+    assert_eq!(line(&pf, "md[0]"), "refused=receiver:primitive");
+    assert!(!is_view_site(&pf, "od[0]") && !is_view_site(&pf, "md[0]"));
 }
 
 #[test]

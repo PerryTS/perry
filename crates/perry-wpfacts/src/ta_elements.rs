@@ -27,6 +27,15 @@
 //! call, a summary instance) whose receiver is `null` / `undefined` alone
 //! only sets the bit. A site all of whose copies are so stays refused.
 //!
+//! R-TA-SITE-NULLISH-VIEW: the two rules compose. A site whose receiver
+//! values, at every copy, are owners of kind `K` or R-TA-VIEW views of them
+//! (the view conditions unchanged) and also `null` and/or `undefined` (no
+//! other primitive) has kind `K` with the [`NULLISH`] bit and is listed in
+//! `ta_view_elements`. Codegen's one receiver test decides: a heap pointer
+//! is such an owner or view (the element base selected by representation),
+//! and `null` / `undefined` take the site's runtime exit, whose `[[Get]]` /
+//! `[[Set]]` throws (7.1.18).
+//!
 //! What the fact does not cover stays with codegen's run-time tests: the key
 //! (an integral Number below the cell's live length; a detached owner has
 //! length 0) and the stored value (a Number; anything else goes to the
@@ -457,9 +466,6 @@ pub(crate) fn collect(
                 false,
                 false,
             )),
-            // R-TA-SITE-NULLISH has no view arm: a site whose receiver may
-            // be a view and `null`/`undefined` keeps the runtime tests.
-            Ok((_, true, true)) => Err("receiver:view-nullish"),
             v => v,
         };
         if let Some(p) = probe.as_deref_mut() {
@@ -473,7 +479,9 @@ pub(crate) fn collect(
                 Ok((k, false, true)) => {
                     format!("# ta_element module={mi} offset={offset} kind={k} view")
                 }
-                Ok((_, true, true)) => unreachable!("refused above"),
+                Ok((k, true, true)) => {
+                    format!("# ta_element module={mi} offset={offset} kind={k} view nullish")
+                }
                 Err(why) => format!("# ta_element module={mi} offset={offset} refused={why}"),
             });
         }

@@ -287,3 +287,59 @@ fn a_nullish_site_update_takes_the_update_arm() {
         );
     }
 }
+
+/// R-TA-SITE-NULLISH-VIEW: a view site whose receiver may also be `null` or
+/// `undefined` (`ta_elements` kind with the nullish bit, the site listed in
+/// `ta_view_elements`). The arm runs the receiver test alone (no type-byte
+/// test), selects the element base by representation, and keeps the one
+/// runtime exit, which a nullish receiver takes.
+#[test]
+fn a_view_or_nullish_site_tests_the_receiver_and_selects_the_base() {
+    for (name, kind) in KINDS {
+        let module = union_module(name);
+        let compile = |view: bool| {
+            let mut elision = ElisionFacts::default();
+            elision.ta_elements.insert(STORE_SITE, kind | 0x80);
+            elision.ta_elements.insert(READ_SITE, kind | 0x80);
+            if view {
+                elision.ta_view_elements.insert(STORE_SITE);
+                elision.ta_view_elements.insert(READ_SITE);
+            }
+            let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+            opts.program_facts = ProgramFactsView {
+                elision: std::sync::Arc::new(elision),
+                ..Default::default()
+            };
+            String::from_utf8(compile_module(&module, opts).expect("module compiles"))
+                .expect("LLVM IR should be UTF-8")
+        };
+        let with = compile(true);
+        let f = body(&with, "rw");
+        assert!(
+            f.contains("tael.set.store") && f.contains("tael.get.load"),
+            "{name}: no inline arm:\n{f}"
+        );
+        assert!(
+            f.contains("call double @js_dyn_index_set_strict(")
+                && f.contains("call double @js_dyn_index_get("),
+            "{name}: the arm lost its runtime exit"
+        );
+        assert!(
+            f.contains("tael.owner") && !f.contains("tael.header"),
+            "{name}: the receiver test alone admits the site:\n{f}"
+        );
+        assert_eq!(
+            f.matches("\ntael.cell.view.").count(),
+            2,
+            "{name}: each access selects its element base by representation:\n{f}"
+        );
+        // Control: the same sites without the view listing address the
+        // owner's storage directly.
+        let owner = compile(false);
+        let f = body(&owner, "rw");
+        assert!(
+            f.contains("tael.owner") && !f.contains("tael.cell.view"),
+            "{name}: an owner-or-nullish site selected a view base:\n{f}"
+        );
+    }
+}
