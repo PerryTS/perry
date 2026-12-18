@@ -2790,6 +2790,14 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Verify that every named delete on an intrinsic records absence.
+    pub verify_named_delete: bool,
+    /// Negative control: omit the named absence effect.
+    pub named_delete_sabotage: bool,
+    /// Negative control: omit the stores of a path copy.
+    pub path_copy_sabotage: bool,
+    /// Negative control: skip the iterator protocol call.
+    pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=declined`): a settled
     /// resume's result is the settled value alone, without the decline
     /// sentinel (`prim::DECLINED`), the false rule before AWAITSENT1.

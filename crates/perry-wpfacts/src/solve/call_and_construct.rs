@@ -2040,6 +2040,13 @@ impl Model {
         // `Cons::IterNext`'s: the runtime makes no such call on an array,
         // whatever its chain holds.
         if let Key::Named(a) = key {
+            // Negative control: omit the protocol through which a record iterates.
+            if self.iter_record_sabotage
+                && self.protocol_calls.contains(&call)
+                && self.atoms[a as usize] == builtins::WK_ITERATOR
+            {
+                return;
+            }
             if self.protocol_calls.contains(&call)
                 && matches!(self.atoms[a as usize].as_str(), "next" | "return")
                 && matches!(self.toks[t as usize], TokKind::Obj(tm, _)

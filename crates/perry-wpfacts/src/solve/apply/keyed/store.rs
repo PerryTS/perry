@@ -141,9 +141,8 @@ impl Model {
                                 region,
                             },
                         ),
-                        None if subj != NO_NODE => self.cons(
-                            subj,
-                            Cons::EnumKeyStore {
+                        None if subj != NO_NODE => {
+                            let store = |copy: Option<crate::model::SameKey>| Cons::EnumKeyStore {
                                 o,
                                 src,
                                 site,
@@ -153,8 +152,17 @@ impl Model {
                                     key,
                                     origin: None,
                                 }),
-                            },
-                        ),
+                            };
+                            self.cons(subj, store(copy));
+                            // The path can change after enumeration. Use the
+                            // same ordinary read as the RHS when F-A opens.
+                            if let Some(mut key) = copy {
+                                if let Some(gate) = key.path_gate {
+                                    key.enumerable = false;
+                                    self.cons(gate, store(Some(key)));
+                                }
+                            }
+                        }
                         None => self.enum_key_any(o, src, site),
                     }
                 }
