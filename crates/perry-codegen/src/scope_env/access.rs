@@ -59,6 +59,14 @@ pub(crate) fn load_base(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option<(ScopeSlo
         return Ok(Some((slot, base)));
     }
     if let Some(root) = ctx.locals.get(&id).cloned() {
+        // R-SCOPE-PARAM: until the group statement has moved a seeded
+        // parameter into the object, `ctx.locals[id]` is its entry value slot
+        // (a NaN-boxed value, not a base). The statement is first in the
+        // body, and parameter defaults read the value slot, never the cell.
+        debug_assert!(
+            !slot.param || ctx.prealloc_boxes.contains(&id),
+            "scope base of seeded parameter {id} loaded before its group statement"
+        );
         let base = ctx.block().load(I64, &root);
         return Ok(Some((slot, base)));
     }
