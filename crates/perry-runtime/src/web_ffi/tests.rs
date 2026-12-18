@@ -229,9 +229,10 @@ fn a_page_object_is_released_once_the_program_drops_it() {
     assert_eq!(released, (3..=MIN_SWEEP as u32).collect::<Vec<_>>());
     assert_eq!(perry_web_ffi_page_object(3), value::TAG_UNDEFINED);
     assert_eq!(perry_web_ffi_page_object(2), kept.get_nanbox_u64());
+    // The sweep freed 3..=MIN_SWEEP, and the next object takes the last id freed.
     assert_eq!(
         perry_web_ffi_page_id(last.get_nanbox_u64()),
-        MIN_SWEEP as u32 + 1
+        MIN_SWEEP as u32
     );
     assert_eq!(perry_web_ffi_page_id(boxed("text").to_bits()), 0);
 
@@ -354,4 +355,54 @@ fn a_value_the_tape_does_not_cover_takes_the_json_and_releases_its_closures() {
     let list = parsed("[0]");
     crate::array::js_array_set_f64(value::js_nanbox_get_pointer(list) as *mut _, 0, surrogate);
     assert_eq!(tape_of(list), None);
+}
+
+#[test]
+fn page_objects_keep_their_ids_and_one_shape_across_a_moving_collection() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let scope = RuntimeHandleScope::new();
+    let objects: Vec<_> = (0..4)
+        .map(|_| scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())))
+        .collect();
+    let shape = |bits: u64| unsafe {
+        let obj = value::js_nanbox_get_pointer(f64::from_bits(bits)) as *mut crate::ObjectHeader;
+        crate::object::shapes::object_shape_stamp(obj).0
+    };
+    // The first birth records the shape and the later ones are born in it.
+    let first = shape(objects[0].get_nanbox_u64());
+    assert_eq!(PAGE_BIRTH.with(Cell::get) >> 32, u64::from(first));
+    for object in &objects {
+        assert_eq!(shape(object.get_nanbox_u64()), first);
+    }
+    gc::js_gc_collect();
+    let ids: Vec<u32> = objects
+        .iter()
+        .map(|object| perry_web_ffi_page_id(object.get_nanbox_u64()))
+        .collect();
+    assert_eq!(ids, vec![1, 2, 3, 4]);
+    let text = value::js_jsvalue_to_string(objects[3].get_nanbox_f64());
+    assert_eq!(string::string_as_str(text), "the page object number 4");
+}
+
+#[test]
+fn every_dropped_page_object_is_released_and_no_kept_one() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let scope = RuntimeHandleScope::new();
+    let kept = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    for _ in 1..(2 * MIN_SWEEP) {
+        perry_web_ffi_page_new();
+    }
+    gc::js_gc_collect();
+    perry_web_ffi_page_new();
+    let mut released = page::RELEASED.with(|released| released.borrow().clone());
+    released.sort_unstable();
+    assert_eq!(released, (2..=2 * MIN_SWEEP as u32).collect::<Vec<_>>());
+    assert_eq!(perry_web_ffi_page_id(kept.get_nanbox_u64()), 1);
 }
