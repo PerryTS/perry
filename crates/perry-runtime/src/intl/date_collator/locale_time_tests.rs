@@ -507,9 +507,56 @@ fn offset_time_zone_names_carry_the_offset() {
         .map(|(options, text, parts)| ("en-US", options.as_str(), at, *text, *parts))
         .collect();
     check(&cases);
+    // Paris local mean time, +00:09:21, keeps its seconds.
+    let lmt = -2208988800000.0; // 1900-01-01T00:00Z
+    check(&[
+        (
+            "en-US",
+            r#"{"timeZoneName":"shortOffset","timeZone":"Europe/Paris"}"#,
+            lmt,
+            "1/1/1900, GMT+0:09:21",
+            "month=1;literal=/;day=1;literal=/;year=1900;literal=, ;timeZoneName=GMT+0:09:21",
+        ),
+        (
+            "en-US",
+            r#"{"timeZoneName":"longOffset","timeZone":"Europe/Paris"}"#,
+            lmt,
+            "1/1/1900, GMT+00:09:21",
+            "month=1;literal=/;day=1;literal=/;year=1900;literal=, ;timeZoneName=GMT+00:09:21",
+        ),
+    ]);
+}
+
+/// A `numberingSystem` option reaches the date a range rebuilds, not only
+/// its endpoints (#16433).
+#[test]
+fn numbering_system_option_reaches_a_range() {
+    let cases: &[(&str, f64, &str, &str)] = &[
+        (
+            r#"{"numberingSystem":"arab","dateStyle":"medium","timeStyle":"short","timeZone":"UTC"}"#,
+            3600000.0,
+            "Jan ١, ١٩٧٠, ١٢:٠٠\u{2009}–\u{2009}١:٠٠ AM",
+            "shared:month=Jan;shared:literal= ;shared:day=١;shared:literal=, ;shared:year=١٩٧٠;shared:literal=, ;startRange:hour=١٢;startRange:literal=:;startRange:minute=٠٠;shared:literal=\u{2009}–\u{2009};endRange:hour=١;endRange:literal=:;endRange:minute=٠٠;shared:literal= ;shared:dayPeriod=AM",
+        ),
+        (
+            r#"{"numberingSystem":"arab","hour":"numeric","minute":"numeric","timeZone":"UTC"}"#,
+            90000000.0,
+            "١/١/١٩٧٠, ١٢:٠٠ AM\u{2009}–\u{2009}١/٢/١٩٧٠, ١:٠٠ AM",
+            "startRange:month=١;startRange:literal=/;startRange:day=١;startRange:literal=/;startRange:year=١٩٧٠;startRange:literal=, ;startRange:hour=١٢;startRange:literal=:;startRange:minute=٠٠;startRange:literal= ;startRange:dayPeriod=AM;shared:literal=\u{2009}–\u{2009};endRange:month=١;endRange:literal=/;endRange:day=٢;endRange:literal=/;endRange:year=١٩٧٠;endRange:literal=, ;endRange:hour=١;endRange:literal=:;endRange:minute=٠٠;endRange:literal= ;endRange:dayPeriod=AM",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for &(options, end, text, parts) in cases {
+        let got = range_and_parts("en-US", options, end);
+        if got != (text.to_string(), parts.to_string()) {
+            failures.push(format!("{options}\n  node  {text:?} {parts:?}\n  perry {got:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// `(format(t), formatToParts(t) joined)` for `Temporal.PlainTime.from(time)`.
+#[cfg(feature = "temporal")]
 fn format_plain_time(locale: &str, options: &str, time: &str) -> (String, String) {
     let global = crate::object::js_get_global_this();
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -551,6 +598,7 @@ fn format_plain_time(locale: &str, options: &str, time: &str) -> (String, String
 /// clock, in the locale's own cycle of that kind; a `-u-hc` keyword keeps its
 /// exact cycle (#16435).
 #[test]
+#[cfg(feature = "temporal")]
 fn temporal_values_take_the_locale_cycle_for_an_hour_cycle_option() {
     let hm = |hc: &str| format!(r#"{{"hour":"numeric","minute":"2-digit","hourCycle":"{hc}"}}"#);
     let mut failures = Vec::new();

@@ -763,17 +763,19 @@ fn time_zone_name_suffix(
 }
 
 /// The English localized GMT format of a zone offset: `GMT-5`, `GMT+5:30`,
-/// `GMT+0` (short); `GMT-05:00`, `GMT+00:00` (long).
+/// `GMT+0` (short); `GMT-05:00`, `GMT+00:00` (long); a local mean time keeps
+/// its seconds (`GMT+0:09:21`).
 fn gmt_offset_name(offset_secs: i64, long: bool) -> String {
     let sign = if offset_secs < 0 { '-' } else { '+' };
-    let minutes = offset_secs.unsigned_abs() / 60;
-    let (h, m) = (minutes / 60, minutes % 60);
+    let abs = offset_secs.unsigned_abs();
+    let (h, m, s) = (abs / 3600, abs / 60 % 60, abs % 60);
+    let secs = if s == 0 { String::new() } else { format!(":{s:02}") };
     if long {
-        format!("GMT{sign}{h:02}:{m:02}")
-    } else if m == 0 {
+        format!("GMT{sign}{h:02}:{m:02}{secs}")
+    } else if m == 0 && s == 0 {
         format!("GMT{sign}{h}")
     } else {
-        format!("GMT{sign}{h}:{m:02}")
+        format!("GMT{sign}{h}:{m:02}{secs}")
     }
 }
 

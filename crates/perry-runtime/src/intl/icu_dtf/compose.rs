@@ -460,7 +460,7 @@ fn weekday_time_parts(
     let hour = match req.hour_cycle {
         "h11" => 'K',
         "h12" => 'h',
-        "h24" => 'k',
+        // ICU4X has no `k`; `H` writes 0, which the `h24` pass below turns into 24.
         _ => 'H',
     };
     let mut pattern = String::new();

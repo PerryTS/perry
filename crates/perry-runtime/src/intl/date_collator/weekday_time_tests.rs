@@ -64,6 +64,13 @@ fn weekday_with_time_uses_the_locale_pattern() {
             "weekday=Dinsdag;literal= ;hour=09;literal=:;minute=07",
         ),
         (
+            "de-DE",
+            r#"{"weekday":"long","hour":"numeric","minute":"2-digit","hourCycle":"h24","timeZone":"UTC"}"#,
+            1709597220000.0,
+            "Dienstag, 24:07",
+            "weekday=Dienstag;literal=, ;hour=24;literal=:;minute=07",
+        ),
+        (
             "ko-KR",
             r#"{"weekday":"short","hour":"numeric","minute":"2-digit","timeZone":"UTC"}"#,
             1709647620000.0,

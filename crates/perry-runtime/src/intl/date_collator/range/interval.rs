@@ -72,7 +72,7 @@ pub(super) fn range_parts(
     px: &[Part],
     py: &[Part],
 ) -> Vec<RangePart> {
-    let locale = super::super::icu::dtf_locale(obj);
+    let locale = super::super::dtf_format_locale(obj);
     // The calendar the endpoint parts are written in.
     let calendar = crate::intl::icu_dtf::default_calendar(&locale).unwrap_or("gregory");
     let chain = cldr::chain(&locale);
