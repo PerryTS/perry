@@ -182,3 +182,14 @@ console.log(
   b2.writeUInt8 === Buffer.prototype.writeUInt8,
   b1.writeUInt8(),
 );
+
+// 7. A method read off one Buffer and called on another runs the builtin
+//    body, not the other receiver's own shadow.
+const shadowed: any = Buffer.from([7, 8, 9]);
+shadowed.readUInt8 = () => 99;
+console.log("extracted on shadowed:", b2.readUInt8.call(shadowed, 0));
+
+// 8. A builtin stored under another name keeps its own body.
+const aliased: any = Buffer.from([1, 2, 3, 4]);
+(Buffer.prototype as any).readUInt16LE = Buffer.prototype.readUInt8;
+console.log("aliased:", aliased.readUInt16LE(0), aliased["readUInt16LE"](1));

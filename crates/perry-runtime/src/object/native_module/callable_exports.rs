@@ -549,8 +549,12 @@ extern "C" fn buffer_prototype_method_thunk(
         };
         return unsafe { crate::object::buffer_dispatch::node_buffer_search(addr, method, args) };
     }
+    // The [[Get]] that produced this closure already passed the receiver's
+    // own members, so the body runs without consulting them again.
     unsafe {
-        crate::object::buffer_dispatch::dispatch_builtin_buffer_method(addr, method, args, argc)
+        crate::object::buffer_dispatch::dispatch_builtin_buffer_body(
+            addr, method, args, argc, false,
+        )
     }
 }
 
@@ -788,21 +792,24 @@ pub(crate) fn is_buffer_prototype_member(name: &str) -> bool {
     buffer_prototype_method_index(name).is_some()
 }
 
-/// Is `value` a builtin method member of `Buffer.prototype` that shares
-/// [`buffer_prototype_method_thunk`]? That thunk has no behaviour of its own:
-/// the member's body is the receiver's name dispatch
-/// (`buffer_dispatch::dispatch_buffer_method`). Decided by the closure's body.
-pub(crate) fn is_buffer_prototype_method_thunk(value: crate::value::JSValue) -> bool {
+/// The builtin `Buffer.prototype` method `value` is, when it is a closure of
+/// the shared [`buffer_prototype_method_thunk`]: the member its capture 0
+/// names, whatever property it is now stored under.
+pub(crate) fn buffer_prototype_thunk_method(value: crate::value::JSValue) -> Option<&'static str> {
     if !value.is_pointer() {
-        return false;
+        return None;
     }
     let addr = value.as_pointer::<u8>() as usize;
-    let Some(header) = (unsafe { crate::value::addr_class::try_read_gc_header(addr) }) else {
-        return false;
-    };
-    header.obj_type == crate::gc::GC_TYPE_CLOSURE
-        && crate::closure::js_closure_get_func(addr as *const crate::closure::ClosureHeader)
-            == buffer_prototype_method_thunk as *const u8
+    let header = unsafe { crate::value::addr_class::try_read_gc_header(addr) }?;
+    let closure = addr as *const crate::closure::ClosureHeader;
+    if header.obj_type != crate::gc::GC_TYPE_CLOSURE
+        || crate::closure::js_closure_get_func(closure)
+            != buffer_prototype_method_thunk as *const u8
+    {
+        return None;
+    }
+    let index = crate::closure::js_closure_get_capture_f64(closure, 0) as usize;
+    BUFFER_PROTOTYPE_METHODS.get(index).map(|&(name, _)| name)
 }
 
 const ASSERT_PROTOTYPE_METHODS: &[&str] = &[

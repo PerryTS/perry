@@ -658,9 +658,10 @@ pub(crate) fn buffer_prototype_method(addr: usize, name: &str) -> Option<JSValue
 /// The name dispatch once the program has written `Buffer.prototype`, linked
 /// through the typed-array hook group (`dispatch_buffer_method` reaches it
 /// behind the shadow bit). A Buffer's own property and a non-Buffer receiver
-/// are [`dispatch_builtin_buffer_method`]'s, as is a name whose lookup still
-/// finds the builtin member; any other own member of `Buffer.prototype` is
-/// what `[[Get]](buf, name)` finds, called with the Buffer as `this`.
+/// are [`dispatch_builtin_buffer_method`]'s. A builtin member the lookup
+/// finds runs the body it names, which an aliasing write can make differ from
+/// `name`; any other own member of `Buffer.prototype` is what
+/// `[[Get]](buf, name)` finds, called with the Buffer as `this`.
 ///
 /// # Safety
 /// As [`dispatch_buffer_method`].
@@ -672,17 +673,20 @@ pub(crate) unsafe fn dispatch_written_buffer_lookup(
 ) -> f64 {
     if !crate::buffer::buffer_has_own_prop(addr, method_name) {
         if let Some(member) = buffer_written_member_lookup(addr, method_name) {
-            if !crate::object::native_module::callable_exports::is_buffer_prototype_method_thunk(
-                member,
-            ) {
-                let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
-                let args = if !args_ptr.is_null() && args_len > 0 {
-                    std::slice::from_raw_parts(args_ptr, args_len)
-                } else {
-                    &[]
-                };
-                return call_buffer_member(member, buf_f64, args);
+            if let Some(builtin) =
+                crate::object::native_module::callable_exports::buffer_prototype_thunk_method(
+                    member,
+                )
+            {
+                return dispatch_builtin_buffer_body(addr, builtin, args_ptr, args_len, false);
             }
+            let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
+            let args = if !args_ptr.is_null() && args_len > 0 {
+                std::slice::from_raw_parts(args_ptr, args_len)
+            } else {
+                &[]
+            };
+            return call_buffer_member(member, buf_f64, args);
         }
     }
     dispatch_builtin_buffer_method(addr, method_name, args_ptr, args_len)
@@ -874,12 +878,25 @@ pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, e
 
 /// The builtin name dispatch: the receiver's own property, the `#BUFNS` view
 /// members, then the Buffer and typed-array method bodies by name.
-#[inline(never)]
 pub(crate) unsafe fn dispatch_builtin_buffer_method(
     addr: usize,
     method_name: &str,
     args_ptr: *const f64,
     args_len: usize,
+) -> f64 {
+    dispatch_builtin_buffer_body(addr, method_name, args_ptr, args_len, true)
+}
+
+/// [`dispatch_builtin_buffer_method`]; `own_lookup` false runs the builtin
+/// body even when the receiver owns a member of that name, as a call through
+/// a `Buffer.prototype` closure does.
+#[inline(never)]
+pub(crate) unsafe fn dispatch_builtin_buffer_body(
+    addr: usize,
+    method_name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+    own_lookup: bool,
 ) -> f64 {
     let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
     let buf_ptr = addr as *mut crate::buffer::BufferHeader;
@@ -904,7 +921,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
             crate::buffer::store::PROTOTYPE_KEY.as_bytes(),
         ],
     );
-    if own_method {
+    if own_method && own_lookup {
         let own_scope = crate::gc::RuntimeHandleScope::new();
         let own_receiver = own_scope.root_nanbox_f64(buf_f64);
         let own = crate::buffer::buffer_read_own_prop(addr, method_name)
