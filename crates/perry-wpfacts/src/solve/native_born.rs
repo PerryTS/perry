@@ -75,10 +75,16 @@ impl Model {
 
     /// [[Get]] of `key` on native-born value `t` (ECMA-262 10.1.8): an own
     /// slot native code filled (`native_value_read`), or a property it
-    /// inherits. Whatever prototype native code gave it, the chain a
-    /// program can have written ends at `%Object.prototype%` (a store
-    /// through any builtin prototype is a store there,
-    /// `Model::native_proto_alias`), read with `t` as the Receiver.
+    /// inherits. Its prototype is an intrinsic one: an allowed runtime entry
+    /// makes a value with %Object.prototype%, %Array.prototype%, an Error
+    /// prototype, %Promise.prototype% or a byte-view prototype
+    /// (`perry_api_manifest::handed_prototypes`), never with a program
+    /// object. What a program wrote on any builtin prototype is a write of
+    /// the `ObjectProto` token (`Model::native_proto_alias`), so the walk
+    /// from that token, with `t` as the Receiver, is the walk of each of
+    /// those chains (`tests::extres::
+    /// a_native_value_inherits_from_every_prototype_an_allowed_entry_gives`
+    /// holds it per prototype of the classification).
     pub(crate) fn native_value_get(&mut self, t: Tok, key: Key, dst: NodeId) {
         self.native_value_read(t, dst);
         let op = self.tok(TokKind::ObjectProto);
@@ -88,8 +94,8 @@ impl Model {
     /// [[Set]] of `key` on native-born value `t` (ECMA-262 10.1.9
     /// OrdinarySet with `t` the Receiver): the value becomes a slot of the
     /// native object (foreign code holds it), unless a setter the object
-    /// inherits takes it. As for `native_value_get`, the chain a program
-    /// can have written is `%Object.prototype%`: an accessor found there
+    /// inherits takes it. As for `native_value_get`, the chains a program
+    /// can have written are the `ObjectProto` token: an accessor found there
     /// under `key` runs with `t` as `this` and the value as its argument
     /// (10.1.9.2 step 7), throwing into the store's region.
     pub(crate) fn native_value_set(&mut self, t: Tok, key: Key, src: NodeId, region: NodeId) {
@@ -291,6 +297,15 @@ impl Model {
             | Cons::Objects { .. }
             | Cons::PrimEqual { .. }
             | Cons::IntegerEqual { .. } => self.native_value_carried(n, c, t),
+            // An interval rule reads its operand node, not a token: a node
+            // that holds any token has no Number interval
+            // (`Model::range_input`), so the result is every Number.
+            Cons::Range { .. } => self.native_value_carried(n, c, t),
+            // `+` and the arithmetic operators ask an object operand no
+            // kind: after ToPrimitive it is a String or a numeric value
+            // (ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator). The
+            // calls of ToPrimitive are the `Implicit` rule's, above.
+            Cons::Plus { .. } | Cons::Arith { .. } => self.native_value_carried(n, c, t),
             _ => {
                 let kind = c.kind_name();
                 self.add_top(n, |_| format!("a native-born value under rule `{kind}`: no model"));

@@ -442,6 +442,7 @@ mod native_resource_tests {
 
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
+            handed_only: false,
             module: "@scope/demo".to_string(),
             abi_version: None,
             functions: Vec::new(),
@@ -563,6 +564,7 @@ mod native_resource_tests {
 
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
+            handed_only: false,
             module: "@scope/demo".to_string(),
             abi_version: None,
             functions: Vec::new(),

@@ -228,6 +228,7 @@ impl<'a> Gen<'a> {
                     .m
                     .native_externs
                     .get(&(String::new(), name.clone()))
+                    .filter(|s| s.handed)
                     .map(|s| s.symbol.clone());
                 let v = match symbol {
                     Some(symbol) => self.native_fn_value(mi, &symbol),

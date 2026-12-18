@@ -35,6 +35,7 @@ fn solve_signature(
                     symbol,
                     params: params.to_vec(),
                     result: *r,
+                    handed: false,
                 },
             )
         })

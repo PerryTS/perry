@@ -71,7 +71,10 @@ pub(crate) fn native_externs(
                 | T::ISize
         )
     };
-    for f in libraries.iter().flat_map(|l| &l.functions) {
+    for (handed, f) in libraries
+        .iter()
+        .flat_map(|l| l.functions.iter().map(move |f| (l.handed_only, f)))
+    {
         let key = (String::new(), f.name.clone());
         out.remove(&key);
         let result = match &f.returns {
@@ -108,6 +111,7 @@ pub(crate) fn native_externs(
                     symbol: f.name.clone(),
                     params,
                     result,
+                    handed,
                 },
             );
         }

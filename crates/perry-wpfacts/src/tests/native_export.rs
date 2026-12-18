@@ -52,6 +52,11 @@ fn solve(externs: &[(&str, NativeResult)]) -> Solved {
 }
 
 fn solve_imports(externs: &[(&str, NativeResult)], main: &str) -> Solved {
+    solve_imports_as(externs, main, false)
+}
+
+/// `handed`: the library declares the premise (`NativeSignature::handed`).
+fn solve_imports_as(externs: &[(&str, NativeResult)], main: &str, handed: bool) -> Solved {
     let mut hirs = Vec::new();
     for (name, src) in [("lib", LIB), ("main", main)] {
         let path = format!("{name}.ts");
@@ -87,6 +92,7 @@ fn solve_imports(externs: &[(&str, NativeResult)], main: &str) -> Solved {
                     symbol,
                     params: vec![crate::NativeParam::Checked],
                     result: *r,
+                    handed,
                 },
             )
         })
@@ -188,4 +194,15 @@ fn nativeabi_alias_is_precise_only_at_a_direct_call() {
         &main.replace("ret(send(8))", "const f = send; ret(f(8))"),
     );
     assert!(s.param("ret").toks.iter().any(|t| t == "TOP"));
+    // A library that declares the premise: `f` is the extern's function
+    // value, the call is a foreign call, and its result is native-born
+    // (R-EXT-CALLEE), not the unknown value.
+    let s = solve_imports_as(
+        &list,
+        &main.replace("ret(send(8))", "const f = send; ret(f(8))"),
+        true,
+    );
+    let toks = &s.param("ret").toks;
+    assert!(toks.iter().any(|t| t.contains("native value")), "{toks:?}");
+    assert!(toks.iter().all(|t| t != "TOP"), "{toks:?}");
 }

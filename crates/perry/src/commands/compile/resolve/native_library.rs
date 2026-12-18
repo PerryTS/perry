@@ -187,6 +187,19 @@ pub(crate) fn parse_native_library_manifest(
         .and_then(|v| v.as_str())
         .map(String::from);
 
+    // The premise of the native-born result rule, declared by the library
+    // and verified at link time against what its archive imports.
+    let handed_only = match native_lib.get("programAccess") {
+        None => false,
+        Some(v) if v.as_str() == Some("handed") => true,
+        Some(v) => {
+            return Err(anyhow::anyhow!(
+                "{}: perry.nativeLibrary.programAccess is {v}; the one value is \"handed\"",
+                package_json.display()
+            ))
+        }
+    };
+
     let functions = parse_native_library_functions(&package_json, native_lib)?;
 
     // Parse target config
@@ -221,6 +234,7 @@ pub(crate) fn parse_native_library_manifest(
         .transpose()?;
 
     Ok(Some(NativeLibraryManifest {
+        handed_only,
         module: module_name.to_string(),
         abi_version,
         functions,
