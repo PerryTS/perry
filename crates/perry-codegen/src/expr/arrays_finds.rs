@@ -1130,6 +1130,15 @@ pub(crate) fn lower(
                     return Ok(stored);
                 }
             }
+            if !super::ta_element_read::byte_receiver_is_proven(ctx, array) {
+                return super::index_set_typed_array::lower_dynamic_byte_store(
+                    ctx,
+                    array,
+                    index,
+                    value,
+                    ctx.is_strict_fn,
+                );
+            }
             // A value that needs ToNumber (an object, a string, a Boolean, a
             // BigInt, ...) takes the runtime's element store with the JS
             // value: it converts before its bounds test (the conversion can
@@ -1327,6 +1336,15 @@ pub(crate) fn lower(
                     }
                     return Ok(stored);
                 }
+            }
+            if !super::ta_element_read::byte_receiver_is_proven(ctx, buffer) {
+                return super::index_set_typed_array::lower_dynamic_byte_store(
+                    ctx,
+                    buffer,
+                    index,
+                    value,
+                    ctx.is_strict_fn,
+                );
             }
             // The same rule as `Uint8ArraySet`: a value that needs ToNumber
             // takes the runtime's complete `[[Set]]` with the JS value.
