@@ -689,6 +689,7 @@ mod callable_state_tests {
     fn worker_names_sites_like_the_module_thread() {
         MODULE.with(|m| {
             *m.borrow_mut() = Some(Module {
+                native: Default::default(),
                 name: "m.ts".to_owned(),
                 line_starts: vec![0, 10, 25],
                 prefix_lines: 0,
