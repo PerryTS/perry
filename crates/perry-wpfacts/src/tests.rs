@@ -2012,6 +2012,7 @@ mod global_all;
 mod global_define_accessor;
 mod global_define_navigator;
 mod global_define_value_call;
+mod globget;
 mod global_self_store;
 mod groups_arg;
 mod gs1;

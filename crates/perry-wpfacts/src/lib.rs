@@ -644,6 +644,7 @@ fn generate<'a>(
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
+    g.m.globget_sabotage = cfg.sabotage.as_deref() == Some("globget");
     g.m.defcls_sabotage = cfg.sabotage.as_deref() == Some("defcls");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
