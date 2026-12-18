@@ -1,5 +1,6 @@
-Compile-time Solid universal JSX regression for #10099, using OpenTUI 0.4.5
-(the OpenCode v1.18.30 renderer) and its declared Solid 1.9.12 peer version.
+Compile-time Solid universal JSX regression for #10099, using OpenTUI 0.9.13
+and Solid 1.9.20. OpenCode v1.18.30 renders with OpenTUI 0.4.5, whose exact
+Solid 1.9.12 peer pins a seroval release with open security advisories (#16241).
 
 `fixture.sh` compares a native executable with the official OpenTUI transform.
 The headless host uses the real `solid-js/universal` renderer and exercises

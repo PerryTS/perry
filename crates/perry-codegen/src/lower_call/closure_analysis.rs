@@ -258,7 +258,9 @@ fn find_outer_writes_expr(
             find_outer_writes_expr(then_expr, inner_ids, out);
             find_outer_writes_expr(else_expr, inner_ids, out);
         }
-        _ => {} // Literals, LocalGet, GlobalGet, etc. — no writes
+        _ => perry_hir::walker::walk_expr_children(expr, &mut |child| {
+            find_outer_writes_expr(child, inner_ids, out)
+        }),
     }
 }
 

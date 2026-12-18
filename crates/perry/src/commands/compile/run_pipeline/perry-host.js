@@ -180,20 +180,29 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
                 case 3: { const n = data.getFloat64(p, true); p += 8; return n; }
                 case 4: return string();
                 case 5: { const id = data.getInt32(p, true), length = data.getUint32(p + 4, true); p += 8; return guestFunction(id, length); }
-                case 6: { const list = []; for (let n = u32(); n > 0; n--) list.push(item()); return list; }
+                case 6: {
+                    const list = [];
+                    for (let i = 0, n = u32(); i < n; i++) own(list, i, item());
+                    return list;
+                }
                 case 7: {
                     const object = {};
                     for (let n = u32(); n > 0; n--) {
-                        const key = string(), value = item();
-                        // An own `__proto__`, as JSON.parse makes it.
-                        if (key === "__proto__") Object.defineProperty(object, key, { value, writable: true, enumerable: true, configurable: true });
-                        else object[key] = value;
+                        const key = string();
+                        own(object, key, item());
                     }
                     return object;
                 }
             }
         };
         return item();
+    }
+
+    // An own data property, as JSON.parse makes it: plain assignment would run an
+    // inherited setter (`__proto__`, or one the page added) instead.
+    function own(target, key, value) {
+        if (key in target) Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+        else target[key] = value;
     }
 
     function parse(json) {

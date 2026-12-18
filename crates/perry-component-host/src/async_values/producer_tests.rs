@@ -122,6 +122,40 @@ fn production_factory_future_transfers_nominal_resource_and_cancellation_returns
 }
 
 #[test]
+fn production_factory_cancel_outcome_follows_submission_order_not_timing() {
+    let (mut driver, client) = instance(false);
+    let ty = client.async_value_types()[0].clone();
+    let (_reader, writer) = pair(&mut driver, &client, &ty);
+    let original = owned(&mut driver, &client);
+    let mut write = client
+        .write_async_value(&writer, std::slice::from_ref(&original))
+        .unwrap();
+    let mut cancel = client.cancel_async_write(&writer).unwrap();
+    assert!(result(&mut driver, &mut cancel).is_ok());
+    let early = result(&mut driver, &mut write).unwrap().unwrap();
+    assert_eq!(early["cancelled"], true);
+    assert_eq!(early["written"], 0);
+    assert_eq!(early["remaining"][0], original);
+
+    let mut write = client
+        .write_async_value(&writer, std::slice::from_ref(&original))
+        .unwrap();
+    assert_eq!(drops(&mut driver, &client), json!(0));
+    let mut cancel = client.cancel_async_write(&writer).unwrap();
+    assert!(result(&mut driver, &mut cancel).is_ok());
+    let late = result(&mut driver, &mut write).unwrap().unwrap();
+    assert_eq!(late["cancelled"], true);
+    assert_eq!(late["written"], 0);
+    assert_ne!(late["remaining"][0], original);
+    assert!(result(
+        &mut driver,
+        &mut client.call(NS, "consume", &[original]).unwrap()
+    )
+    .is_err());
+    assert_eq!(drops(&mut driver, &client), json!(0));
+}
+
+#[test]
 fn production_factory_stream_partial_write_returns_unconsumed_resource_and_close_produces_eof() {
     let (mut driver, client) = instance(true);
     let ty = client.async_value_types()[0].clone();

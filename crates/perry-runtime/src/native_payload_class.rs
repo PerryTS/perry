@@ -65,7 +65,7 @@ pub fn private_prototype(family: &'static NativePayloadFamily, new_error: &str) 
         family.constructor_length,
     );
     let proto = adopt_prototype_with(family.class_id, proto, |proto| {
-        let mut builder = PayloadPrototype { proto };
+        let mut builder = PayloadPrototype::from_raw(proto);
         (family.install_prototype)(&mut builder);
         closure::closure_set_dynamic_prop(
             ctor as usize,

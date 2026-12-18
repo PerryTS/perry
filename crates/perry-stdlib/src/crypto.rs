@@ -40,6 +40,8 @@ pub use self::{
 
 #[cfg(test)]
 mod bytes_contract_tests;
+#[cfg(test)]
+mod zeroize_tests;
 
 /// A crypto value whose methods or properties the runtime dispatches through
 /// perry-stdlib's crypto install (a Sign/Verify/ECDH/DiffieHellman/X509

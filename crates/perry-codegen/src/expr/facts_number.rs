@@ -50,6 +50,10 @@ pub(crate) enum Operand {
     /// An element read the facts prove a Number or `undefined`
     /// (`facts_canonical::Num::NumberOrUndefined`).
     NumOrUndef,
+    /// A local whose ToNumber its binding computed once
+    /// (`number_shadow`). Its value may still be `undefined`; only its
+    /// converted operand is a Number.
+    Shadow,
 }
 
 /// The facts' answer for the element read `e` (`facts_canonical::of`): a
@@ -95,6 +99,9 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     // region verifier counts as one that may run JS.
     if crate::stmt::region_loop::is_f64_read(ctx, e) {
         return Some(Operand::Number);
+    }
+    if super::number_shadow::is_shadowed(ctx, e) {
+        return Some(Operand::Shadow);
     }
     if let Some(k) = element_operand(ctx, e) {
         return Some(k);
@@ -231,10 +238,8 @@ pub(crate) fn try_lower_arith(
     if has_nan_leaf(ctx, left) || has_nan_leaf(ctx, right) {
         return lower_nan_tree_root(ctx, op, left, right).map(Some);
     }
-    let l_raw = lower_expr(ctx, left)?;
-    let l = arith_to_number(ctx, left, lk, &l_raw)?;
-    let r_raw = lower_expr(ctx, right)?;
-    let r = arith_to_number(ctx, right, rk, &r_raw)?;
+    let l = lower_to_number(ctx, left, lk)?;
+    let r = lower_to_number(ctx, right, rk)?;
     crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &l, &r);
     Ok(Some(ieee(ctx, op, &l, &r)))
 }
@@ -330,8 +335,20 @@ fn lower_nan_tree(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, bool)> {
         return Ok((raw, true));
     }
     let k = operand(ctx, e).expect("a tree operand is classified");
+    Ok((lower_to_number(ctx, e, k)?, false))
+}
+
+/// Evaluate the operand `e` classified `k` and convert it
+/// (`arith_to_number`). A shadowed local's conversion is its shadow, which
+/// makes reading the local itself unnecessary.
+fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> {
+    if k == Operand::Shadow {
+        if let Some(number) = super::number_shadow::load(ctx, e) {
+            return Ok(number);
+        }
+    }
     let raw = lower_expr(ctx, e)?;
-    Ok((arith_to_number(ctx, e, k, &raw)?, false))
+    arith_to_number(ctx, e, k, &raw)
 }
 
 /// The root `left op right` of a tree with a Number-or-undefined leaf.
@@ -378,6 +395,12 @@ pub(crate) fn arith_to_number(
             return Ok(raw.to_string());
         }
         Operand::NumOrUndef => true,
+        Operand::Shadow => {
+            if let Some(number) = super::number_shadow::load(ctx, e) {
+                return Ok(number);
+            }
+            true
+        }
         Operand::Prim => prim_read_mask(ctx, e).is_some_and(|m| m & !(K_NUM | K_UNDEF) == 0),
     };
     if num_or_undef {
@@ -434,10 +457,8 @@ pub(crate) fn try_lower_add(
     if lk == Operand::Number && rk == Operand::Number {
         return Ok(None);
     }
-    let l_raw = lower_expr(ctx, left)?;
-    let l = arith_to_number(ctx, left, lk, &l_raw)?;
-    let r_raw = lower_expr(ctx, right)?;
-    let r = arith_to_number(ctx, right, rk, &r_raw)?;
+    let l = lower_to_number(ctx, left, lk)?;
+    let r = lower_to_number(ctx, right, rk)?;
     crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &l, &r);
     Ok(Some(ctx.block().fadd(&l, &r)))
 }

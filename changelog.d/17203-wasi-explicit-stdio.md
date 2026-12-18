@@ -1,0 +1,1 @@
+`new WASI({ stdin: 0, stdout: 1, stderr: 2 })`, Node's defaults spelled out, no longer throws `bad WASI stdio descriptor`: descriptors 0, 1 and 2 are the agent's own stdin, stdout and stderr (the process's when no agent is installed); any other descriptor is still a `fs.openSync` ID.

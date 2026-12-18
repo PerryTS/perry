@@ -12,8 +12,11 @@ use compare::collator_compare_order;
 pub(crate) use compare::CollatorCompareOptions;
 mod icu;
 use icu::{
-    icu_component_parts, icu_components, icu_numeric_time_parts, icu_style, icu_style_parts,
+    dtf_locale, icu_component_parts, icu_components, icu_numeric_time_parts, icu_style,
+    icu_style_parts,
 };
+#[cfg(all(test, feature = "intl-datetime"))]
+mod calendar_option_tests;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod combined_date_time_tests;
 mod icu_full;
@@ -21,6 +24,8 @@ mod icu_full;
 mod locale_time_tests;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod two_digit_date_tests;
+#[cfg(all(test, feature = "intl-full-data"))]
+mod weekday_time_tests;
 
 /// ECMA-402 FormatDateTime / HandleDateTimeValue step 1: coerce the
 /// `format`/`formatToParts` argument to a TimeClip'd integer-millisecond value.
@@ -134,6 +139,24 @@ fn dtf_zone_local_secs(
     secs + crate::date::zone_offset_seconds(&tz, secs)
 }
 
+/// The locale a DateTimeFormat draws its fields in: `dtf_locale` (the
+/// resolved locale with a non-default calendar), plus the numbering system.
+/// ResolveLocale keeps a `nu` keyword in the resolved locale only when the tag itself carried it,
+/// so a `numberingSystem` option other than the locale's default is added
+/// back here (`ar-EG` with `latn` writes `2:07`, not `٢:٠٧`).
+fn dtf_format_locale(obj: *const ObjectHeader) -> String {
+    let locale = dtf_locale(obj);
+    match get_string_field(obj, KEY_NUMBERING_SYSTEM) {
+        Some(ns)
+            if numbering_system::numbering_system_from_locale(&locale).is_none()
+                && ns != numbering_system::default_numbering_system(&locale) =>
+        {
+            numbering_system::with_numbering_system_keyword(&locale, &ns)
+        }
+        _ => locale,
+    }
+}
+
 fn format_parts_with_dtf_obj(
     obj: *const ObjectHeader,
     ms: f64,
@@ -144,7 +167,7 @@ fn format_parts_with_dtf_obj(
         return parts;
     }
     let mut parts = fallback_parts_with_dtf_obj(obj, ms, temporal_kind);
-    if let Some((literal, name)) = time_zone_name_suffix(obj, temporal_kind) {
+    if let Some((literal, name)) = time_zone_name_suffix(obj, ms, temporal_kind) {
         // A pattern that ends in a literal (`00 Uhr`, `0時`) runs it into the
         // zone's: one `literal= Uhr ` part, as ICU reports it.
         match parts.last_mut() {
@@ -168,7 +191,7 @@ fn fallback_parts_with_dtf_obj(
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
     let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
     let mi = month.saturating_sub(1).min(11) as usize;
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = dtf_format_locale(obj);
 
     let date_style = get_string_field(obj, KEY_DATE_STYLE);
     let time_style = get_string_field(obj, KEY_TIME_STYLE);
@@ -182,6 +205,8 @@ fn fallback_parts_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
+    let (hour12_v, hour_cycle) =
+        temporal_hour_options(&locale, hour12_v, hour_cycle, temporal_kind.is_some());
     let hour_cycle_eff = dtf_hour_cycle(
         &locale,
         hour12_v,
@@ -479,7 +504,6 @@ fn fallback_parts_with_dtf_obj(
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
             if let Some(parts) = dtf_icu_component_parts(
-                obj,
                 &locale,
                 (year, month, day),
                 (hour, minute, second),
@@ -495,6 +519,7 @@ fn fallback_parts_with_dtf_obj(
                     second_opt.as_deref(),
                 ],
                 era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
+                (hour_cycle.as_deref(), hour12_v),
             ) {
                 return parts;
             }
@@ -715,6 +740,7 @@ fn build_parts_from_components(
 /// Perry ships no CLDR zone-name data here, so the label is best-effort.
 fn time_zone_name_suffix(
     obj: *const ObjectHeader,
+    ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<(&'static str, String)> {
     use crate::temporal::TemporalKind::*;
@@ -729,17 +755,41 @@ fn time_zone_name_suffix(
     let mask = dtf_primary_mask(obj);
     let has_time = mask & 0x08 != 0 || (mask == 0 && temporal_kind == Some(Instant));
     let literal = if has_time { " " } else { ", " };
+    if matches!(style.as_str(), "shortOffset" | "longOffset") {
+        let offset = crate::date::zone_offset_seconds(&tz, (ms as i64).div_euclid(1000));
+        return Some((literal, gmt_offset_name(offset, style == "longOffset")));
+    }
     Some((literal, time_zone_name_display(&tz, &style)))
 }
 
-/// Best-effort display label for a `timeZoneName` part. Perry has no CLDR
-/// zone-name database, so this covers the UTC default and an offset zone with a
-/// plausible `GMT`/offset string; named IANA zones fall back to `GMT`.
+/// The English localized GMT format of a zone offset: `GMT-5`, `GMT+5:30`,
+/// `GMT+0` (short); `GMT-05:00`, `GMT+00:00` (long); a local mean time keeps
+/// its seconds (`GMT+0:09:21`).
+fn gmt_offset_name(offset_secs: i64, long: bool) -> String {
+    let sign = if offset_secs < 0 { '-' } else { '+' };
+    let abs = offset_secs.unsigned_abs();
+    let (h, m, s) = (abs / 3600, abs / 60 % 60, abs % 60);
+    let secs = if s == 0 {
+        String::new()
+    } else {
+        format!(":{s:02}")
+    };
+    if long {
+        format!("GMT{sign}{h:02}:{m:02}{secs}")
+    } else if m == 0 && s == 0 {
+        format!("GMT{sign}{h}")
+    } else {
+        format!("GMT{sign}{h}:{m:02}{secs}")
+    }
+}
+
+/// Best-effort display label for a non-offset `timeZoneName` part. Perry has
+/// no CLDR zone-name database, so this covers the UTC default and an offset
+/// zone with a plausible `GMT` string; named IANA zones fall back to `GMT`.
 fn time_zone_name_display(time_zone: &str, style: &str) -> String {
     if time_zone == "UTC" {
         return match style {
             "long" | "longGeneric" | "shortGeneric" => "Coordinated Universal Time".to_string(),
-            "shortOffset" | "longOffset" => "GMT".to_string(),
             _ => "UTC".to_string(),
         };
     }
@@ -985,6 +1035,33 @@ fn format_time_style(hour: u32, minute: u32, second: u32, style: &str, use_24h: 
         format_time_24h(hour, minute, second, inc_secs)
     } else {
         format_time_12h(hour, minute, second, inc_secs)
+    }
+}
+
+/// The `hour12` / `hourCycle` a Temporal value is formatted with. Node reads
+/// an `hourCycle` option there only as a 12- or 24-hour clock and takes the
+/// locale's own cycle of that kind (`h11` writes `12:30 AM` in `en-US`,
+/// `午前0:30` in `ja`); a `-u-hc` keyword in the locale keeps its exact cycle,
+/// and a `Date` keeps both.
+fn temporal_hour_options(
+    locale: &str,
+    hour12: Option<bool>,
+    hour_cycle: Option<String>,
+    temporal: bool,
+) -> (Option<bool>, Option<String>) {
+    match hour_cycle {
+        Some(hc)
+            if temporal
+                && hour12.is_none()
+                && unicode_extension_keyword(locale, "hc").is_none() =>
+        {
+            let twelve = matches!(hc.as_str(), "h11" | "h12");
+            match icu_full::resolved_hour_cycle(locale, Some(twelve), None) {
+                Some(cycle) => (None, Some(cycle.to_string())),
+                None => (Some(twelve), None),
+            }
+        }
+        hc => (hour12, hc),
     }
 }
 
@@ -1258,7 +1335,7 @@ fn format_ms_with_dtf_obj(
         return icu_full::join_parts(parts);
     }
     let mut out = fallback_format_with_dtf_obj(obj, ms, temporal_kind);
-    if let Some((literal, name)) = time_zone_name_suffix(obj, temporal_kind) {
+    if let Some((literal, name)) = time_zone_name_suffix(obj, ms, temporal_kind) {
         out.push_str(literal);
         out.push_str(&name);
     }
@@ -1288,7 +1365,9 @@ fn fallback_format_with_dtf_obj(
         }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = dtf_format_locale(obj);
+    let (hour12_v, hour_cycle) =
+        temporal_hour_options(&locale, hour12_v, hour_cycle, temporal_kind.is_some());
     let hour_cycle_eff = dtf_hour_cycle(
         &locale,
         hour12_v,
@@ -1456,7 +1535,6 @@ fn fallback_format_with_dtf_obj(
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
             if let Some(parts) = dtf_icu_component_parts(
-                obj,
                 &locale,
                 (year, month, day),
                 (hour, minute, second),
@@ -1472,6 +1550,7 @@ fn fallback_format_with_dtf_obj(
                     second_opt.as_deref(),
                 ],
                 era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
+                (hour_cycle.as_deref(), hour12_v),
             ) {
                 return parts.into_iter().map(|(_, value)| value).collect();
             }
@@ -1507,29 +1586,20 @@ fn fallback_format_with_dtf_obj(
 /// `numeric` hour. icu4x's semantic date-with-time sets spell a short month
 /// as digits (`05.01., 14:07` for Node's `5. Jan., 14:07`).
 fn dtf_icu_component_parts(
-    obj: *const ObjectHeader,
     locale: &str,
     date: (i32, u32, u32),
     time: (u32, u32, u32),
     date_opts: [Option<&str>; 4],
     time_opts: [Option<&str>; 3],
     unmodeled: bool,
+    (hour_cycle, hour12): (Option<&str>, Option<bool>),
 ) -> Option<Vec<(&'static str, String)>> {
     let has_date = date_opts.iter().any(Option::is_some);
     let has_time = time_opts.iter().any(Option::is_some);
     if unmodeled || (has_date && has_time) || !matches!(time_opts[0], None | Some("numeric")) {
         return None;
     }
-    let hour12 = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-    icu_component_parts(
-        locale,
-        date,
-        time,
-        date_opts,
-        time_opts,
-        get_string_field(obj, KEY_HOUR_CYCLE).as_deref(),
-        hour12.is_bool().then(|| hour12.as_bool()),
-    )
+    icu_component_parts(locale, date, time, date_opts, time_opts, hour_cycle, hour12)
 }
 
 /// Parse a raw option value as a string; treat `undefined`/`null` as absent.

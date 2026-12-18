@@ -988,6 +988,15 @@ fn lower_unguarded(
                         MaterializationReason::FunctionAbi,
                     ));
                 }
+                if !super::ta_element_read::byte_receiver_is_proven(ctx, object) {
+                    return super::index_set_typed_array::lower_dynamic_byte_store(
+                        ctx,
+                        object,
+                        index,
+                        value,
+                        assignment_strict,
+                    );
+                }
                 // A value that needs ToNumber takes the runtime element store
                 // too: it converts before its bounds test (`Uint8ArraySet`).
                 if typed_array_index_needs_runtime_key(ctx, object.as_ref(), index.as_ref())

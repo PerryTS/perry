@@ -1,0 +1,42 @@
+//! Native temporaries that hold key material are typed to clear themselves on
+//! drop (#15740). Reading freed memory is unsound, so these pin the types the
+//! helpers hand out: a plain `Vec<u8>` or `String` in their place fails to compile.
+
+use super::*;
+use zeroize::ZeroizeOnDrop;
+
+fn cleared_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+
+#[test]
+fn secret_argument_bytes_are_cleared_on_drop() {
+    let source = unsafe { alloc_buffer_from_slice(b"hmac key") };
+    let key = unsafe { secret_bytes_from_ptr(source as i64) };
+    cleared_on_drop(&key);
+    assert_eq!(key.as_slice(), b"hmac key");
+}
+
+#[test]
+fn derived_pbkdf2_key_is_cleared_on_drop() {
+    let key = pbkdf2_derive(b"password", b"salt", 1, 20, "sha1");
+    cleared_on_drop(&key);
+    // RFC 6070, c = 1.
+    assert_eq!(
+        perry_hex::encode(&*key),
+        "0c60c80f961f0e71f3a9b524af6012062fe037a6"
+    );
+}
+
+#[test]
+fn private_key_text_is_cleared_on_drop() {
+    let _: unsafe fn(u64) -> Option<Zeroizing<String>> = crypto_key_input_to_private_pem;
+    let text = secret_utf8(b"-----BEGIN PRIVATE KEY-----".to_vec()).unwrap();
+    cleared_on_drop(&text);
+    assert!(secret_utf8(vec![0xff, 0xfe]).is_none());
+}
+
+#[test]
+fn post_quantum_private_der_and_shared_keys_are_cleared_on_drop() {
+    let _: fn(&str) -> Option<(PqAlgorithm, Zeroizing<Vec<u8>>)> = pq_private_key_from_pem;
+    let _: fn(PqAlgorithm, &[u8]) -> Option<(Vec<u8>, Zeroizing<Vec<u8>>)> = pq_encapsulate;
+    let _: fn(PqAlgorithm, &[u8], &[u8]) -> Option<Zeroizing<Vec<u8>>> = pq_decapsulate;
+}

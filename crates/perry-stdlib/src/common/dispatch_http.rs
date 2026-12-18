@@ -177,6 +177,22 @@ pub(super) unsafe fn dispatch_client_incoming_method(
     Some(value)
 }
 
+/// `res.<name>` as a bound method. The receiver is the boxed handle the
+/// method arms return as `this`, not the bare id: the bound method dispatches
+/// on what it captured.
+#[cfg(feature = "external-http-client-pump")]
+fn bind_client_incoming_method(handle: i64, name: &'static [u8]) -> f64 {
+    unsafe extern "C" {
+        fn js_class_method_bind(
+            instance: f64,
+            method_name_ptr: *const u8,
+            method_name_len: usize,
+        ) -> f64;
+    }
+    let receiver = perry_runtime::value::js_nanbox_pointer(handle);
+    unsafe { js_class_method_bind(receiver, name.as_ptr(), name.len()) }
+}
+
 #[cfg(feature = "external-http-client-pump")]
 pub(super) unsafe fn dispatch_client_incoming_property(
     handle: i64,
@@ -202,21 +218,12 @@ pub(super) unsafe fn dispatch_client_incoming_property(
         return None;
     }
 
-    unsafe extern "C" {
-        fn js_class_method_bind(
-            instance: f64,
-            method_name_ptr: *const u8,
-            method_name_len: usize,
-        ) -> f64;
-    }
-
     if unsafe { js_http_is_incoming_message(handle) } == 0 {
         return None;
     }
 
     if property_name == "setEncoding" {
-        let name = b"setEncoding";
-        return Some(unsafe { js_class_method_bind(handle as f64, name.as_ptr(), name.len()) });
+        return Some(bind_client_incoming_method(handle, b"setEncoding"));
     }
 
     use perry_runtime::JSValue;
@@ -253,3 +260,21 @@ pub(super) unsafe fn dispatch_client_incoming_property(
 
 #[allow(unused_imports)]
 use crate::common::wrapper_imports::*;
+
+#[cfg(all(test, feature = "external-http-client-pump"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bound_incoming_method_captures_the_boxed_handle() {
+        let handle = 7;
+        let bound = bind_client_incoming_method(handle, b"setEncoding");
+        let closure = (bound.to_bits() & PTR_MASK) as *const perry_runtime::closure::ClosureHeader;
+        let receiver = perry_runtime::closure::js_closure_get_capture_f64(closure, 0);
+        assert_eq!(
+            receiver.to_bits(),
+            perry_runtime::value::js_nanbox_pointer(handle).to_bits(),
+            "the bound method must dispatch on the handle value, not on the number {handle}"
+        );
+    }
+}

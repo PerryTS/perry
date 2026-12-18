@@ -221,7 +221,7 @@ unsafe fn unpublished_state(count: u32) -> *mut ObjectHeader {
 }
 
 /// Stamp a fresh, unobserved object with `id`.
-unsafe fn stamp(obj: *mut ObjectHeader, id: LayoutWord) {
+pub(super) unsafe fn stamp(obj: *mut ObjectHeader, id: LayoutWord) {
     if crate::arena::pointer_in_nursery(obj as usize) {
         // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
         crate::object::layout_desc::debug_assert_word_admits(obj, 0, id);
@@ -328,7 +328,7 @@ unsafe fn pairs_match(pairs: f64, accessors: &[OwnAccessor]) -> bool {
 
 /// Do the recorded shape's lanes hold any value in slots `0..count` (no
 /// typed lane), so a newborn's slots take plain initializing stores?
-fn any_lanes(id: LayoutWord, count: usize) -> bool {
+pub(super) fn any_lanes(id: LayoutWord, count: usize) -> bool {
     let rep = crate::object::shapes::shape_rep_for_word(id);
     (0..count as u32).all(|slot| {
         crate::object::field_rep::slot_rep(rep, slot) == crate::object::field_rep::REP_ANY
@@ -338,7 +338,7 @@ fn any_lanes(id: LayoutWord, count: usize) -> bool {
 /// Initialize slot `i` of an unobserved newborn stamped with an all-`Any`
 /// shape: the canonical store's string alias and barrier work; the shape's
 /// rep is what traces the slot.
-unsafe fn init_slot(obj: *mut ObjectHeader, i: usize, bits: u64) {
+pub(super) unsafe fn init_slot(obj: *mut ObjectHeader, i: usize, bits: u64) {
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *mut u64;
     crate::gc::runtime_store_jsvalue_slot_layout_deferred(
         obj as usize,

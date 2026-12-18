@@ -18,7 +18,7 @@
 //! invocations, the `.then` invocations, and the resolve-element call counts
 //! are all asserted.
 
-use super::combinators::{combinator_catch_js, combinator_iterable_to_array_caught};
+use super::combinators::{combinator_catch_js, combinator_items_caught, CombinatorItems};
 use super::*;
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_set_f64};
 use crate::closure::{js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64};
@@ -695,15 +695,25 @@ fn as_closure_ptr(value: f64) -> Option<crate::promise::ClosurePtr> {
     Some(raw as crate::promise::ClosurePtr)
 }
 
+/// Where `perform` takes each value from.
+enum Items {
+    /// The listed values ([`CombinatorItems::Listed`]).
+    Listed(*mut crate::array::ArrayHeader),
+    /// An iterator record: the iterator and the `next` method GetIterator
+    /// read. Each value is stepped after the previous value's steps ran.
+    Record { iter: f64, next: f64 },
+}
+
 /// Run the per-element loop. `cap` is the result capability, `promise_resolve`
-/// the `C.resolve` function, `elements` the snapshot of iterated values.
-/// Returns `Ok(())` on success or `Err(thrown)` for `IfAbruptRejectPromise`.
+/// the `C.resolve` function, `items` the source of iterated values.
+/// Returns `Ok(())` on success or `Err(thrown)` for `IfAbruptRejectPromise`;
+/// a throw from a value's steps closes an iterator record first.
 fn perform(
     kind: CombinatorKind,
     c: f64,
     cap: &Capability,
     promise_resolve: f64,
-    elements: *mut crate::array::ArrayHeader,
+    items: Items,
 ) -> Result<(), f64> {
     // #7497: this loop runs USER JS twice per element — `Call(promiseResolve, C,
     // «next»)` and `Invoke(nextPromise, "then", …)` — and allocates a guard array
@@ -714,14 +724,27 @@ fn perform(
     // per-element handles live in a scope INSIDE the loop so a 50 000-element
     // combinator does not push 50 000 entries onto the handle stack.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let elements_h = scope.root_nanbox_f64(boxed_ptr(elements));
+    let (elements_h, record) = match items {
+        Items::Listed(elements) => (scope.root_nanbox_f64(boxed_ptr(elements)), None),
+        Items::Record { iter, next } => (
+            scope.root_nanbox_f64(undef()),
+            Some((scope.root_nanbox_f64(iter), scope.root_nanbox_f64(next))),
+        ),
+    };
     let ctor_h = scope.root_nanbox_f64(c);
     let resolve_fn_h = scope.root_nanbox_f64(promise_resolve);
     let cap_promise_h = scope.root_nanbox_f64(cap.promise);
     let cap_resolve_h = scope.root_nanbox_f64(cap.resolve);
     let cap_reject_h = scope.root_nanbox_f64(cap.reject);
 
-    let count = unsafe { (*elements).length };
+    // A record's values are counted as they are stepped; `values` grows with
+    // them.
+    let count = match record {
+        Some(_) => 0,
+        None => unsafe {
+            (*unboxed_ptr::<crate::array::ArrayHeader>(elements_h.get_nanbox_f64())).length
+        },
+    };
 
     // Shared state: remaining-count (init 1, spec's remainingElementsCount).
     // The intrinsic Promise.all state uses slot 1 as its rejection latch and
@@ -784,82 +807,123 @@ fn perform(
     // `cap_reject_h` at each point of use.
     let cap_reject_is_closure = fast_arm && as_closure_ptr(cap_reject_h.get_nanbox_f64()).is_some();
 
-    for i in 0..count {
+    let mut i = 0u32;
+    loop {
         let iter = crate::gc::RuntimeHandleScope::new();
-        let next = js_array_get_f64(unboxed_ptr(elements_h.get_nanbox_f64()), i);
-        // nextPromise = ? Call(promiseResolve, C, «next»)
-        //
-        // #7911 fast arm: with C = %Promise% and the intrinsic `Promise.resolve`
-        // this call is `js_promise_resolved(next)` verbatim — see
-        // `js_promise_resolve_spec`'s `is_default_promise_constructor` branch.
-        // The `combinator_catch_js` frame is kept because thenable assimilation
-        // reads `Get(next, "then")`, whose getter may throw and must funnel
-        // through IfAbruptRejectPromise exactly as the generic call does.
-        let element_fast = cap_reject_is_closure && !promise_lifecycle_observed();
-        // A plain native promise needs neither the catch frame (no getter can
-        // run) nor the constructor/`then` probes; see `plain_native_promise`.
-        let plain = if element_fast {
-            plain_native_promise(next)
-        } else {
-            None
+        let next = match &record {
+            None if i >= count => break,
+            None => js_array_get_f64(unboxed_ptr(elements_h.get_nanbox_f64()), i),
+            // IteratorStepValue: a throw sets [[Done]], so it rejects without
+            // IteratorClose.
+            Some((iter_h, next_h)) => match crate::exception::catch_js_throw(|| {
+                crate::collection_iter::iterator_next_value(
+                    iter_h.get_nanbox_f64(),
+                    next_h.get_nanbox_f64(),
+                )
+            })? {
+                None => break,
+                Some(value) => {
+                    let value_h = iter.root_nanbox_f64(value);
+                    if kind != CombinatorKind::Race {
+                        let grown = crate::array::js_array_push_f64(values_ptr(), undef());
+                        values_h.set_nanbox_f64(boxed_ptr(grown));
+                    }
+                    value_h.get_nanbox_f64()
+                }
+            },
         };
-        let next_promise = if plain.is_some() {
-            next
-        } else if element_fast {
-            let next_h = iter.root_nanbox_f64(next);
-            combinator_catch_js(|| {
-                let p = crate::promise::js_promise_resolved(next_h.get_nanbox_f64());
-                boxed_ptr(p)
-            })?
-        } else {
-            call_with_this(
-                resolve_fn_h.get_nanbox_f64(),
-                ctor_h.get_nanbox_f64(),
-                &[next],
-            )
-            .map_err(|error| error.value())?
-        };
-        let next_promise_h = iter.root_nanbox_f64(next_promise);
+        let step = (|| -> Result<(), f64> {
+            // nextPromise = ? Call(promiseResolve, C, «next»)
+            //
+            // #7911 fast arm: with C = %Promise% and the intrinsic `Promise.resolve`
+            // this call is `js_promise_resolved(next)` verbatim — see
+            // `js_promise_resolve_spec`'s `is_default_promise_constructor` branch.
+            // The `combinator_catch_js` frame is kept because thenable assimilation
+            // reads `Get(next, "then")`, whose getter may throw and must funnel
+            // through IfAbruptRejectPromise exactly as the generic call does.
+            let element_fast = cap_reject_is_closure && !promise_lifecycle_observed();
+            // A plain native promise needs neither the catch frame (no getter can
+            // run) nor the constructor/`then` probes; see `plain_native_promise`.
+            let plain = if element_fast {
+                plain_native_promise(next)
+            } else {
+                None
+            };
+            let next_promise = if plain.is_some() {
+                next
+            } else if element_fast {
+                let next_h = iter.root_nanbox_f64(next);
+                combinator_catch_js(|| {
+                    let p = crate::promise::js_promise_resolved(next_h.get_nanbox_f64());
+                    boxed_ptr(p)
+                })?
+            } else {
+                call_with_this(
+                    resolve_fn_h.get_nanbox_f64(),
+                    ctor_h.get_nanbox_f64(),
+                    &[next],
+                )
+                .map_err(|error| error.value())?
+            };
+            let next_promise_h = iter.root_nanbox_f64(next_promise);
 
-        match kind {
-            CombinatorKind::All => {
-                let state = state_ptr();
-                js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
+            match kind {
+                CombinatorKind::All => {
+                    let state = state_ptr();
+                    js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
 
-                // `attachable_native_promise` is tested after
-                // `js_promise_resolved`: that call may return the element
-                // itself, so the expandos that make `Invoke` observable belong
-                // to the resolved promise rather than the raw input.
-                let direct = if plain.is_some() {
-                    // No JS ran since `plain` was proved, so the observers
-                    // checked there are unchanged and the element is still the
-                    // same cell (re-read from its handle).
-                    Some(unboxed_ptr(next_promise_h.get_nanbox_f64()))
-                } else if element_fast && !promise_lifecycle_observed() {
-                    attachable_native_promise(next_promise_h.get_nanbox_f64())
-                } else {
-                    None
-                };
+                    // `attachable_native_promise` is tested after
+                    // `js_promise_resolved`: that call may return the element
+                    // itself, so the expandos that make `Invoke` observable belong
+                    // to the resolved promise rather than the raw input.
+                    let direct = if plain.is_some() {
+                        // No JS ran since `plain` was proved, so the observers
+                        // checked there are unchanged and the element is still the
+                        // same cell (re-read from its handle).
+                        Some(unboxed_ptr(next_promise_h.get_nanbox_f64()))
+                    } else if element_fast && !promise_lifecycle_observed() {
+                        attachable_native_promise(next_promise_h.get_nanbox_f64())
+                    } else {
+                        None
+                    };
 
-                if let Some(promise) = direct {
-                    // Re-read every pointer from a live handle after the
-                    // expandos probe above, the last operation that can
-                    // allocate. The keyed table / Task queue becomes their GC
-                    // root before this function does any more runtime work.
-                    super::combinators::attach_promise_all_state(
-                        promise,
-                        super::combinators::PromiseAllState {
-                            result_promise: unboxed_ptr(cap_promise_h.get_nanbox_f64()),
-                            results_arr: values_ptr(),
-                            state_arr: state_ptr(),
-                            index: i,
-                        },
-                    );
-                    note_fast_arm_element(true);
-                } else {
+                    if let Some(promise) = direct {
+                        // Re-read every pointer from a live handle after the
+                        // expandos probe above, the last operation that can
+                        // allocate. The keyed table / Task queue becomes their GC
+                        // root before this function does any more runtime work.
+                        super::combinators::attach_promise_all_state(
+                            promise,
+                            super::combinators::PromiseAllState {
+                                result_promise: unboxed_ptr(cap_promise_h.get_nanbox_f64()),
+                                results_arr: values_ptr(),
+                                state_arr: state_ptr(),
+                                index: i,
+                            },
+                        );
+                        note_fast_arm_element(true);
+                    } else {
+                        let guard_h = iter.root_nanbox_f64(boxed_ptr(new_guard()));
+                        let elem_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
+                            &ALL_RESOLVE_ELEMENT_FN_INFO,
+                            unboxed_ptr(guard_h.get_nanbox_f64()),
+                            i,
+                            values_ptr(),
+                            state_ptr(),
+                            cap_resolve_h.get_nanbox_f64(),
+                            cap_reject_h.get_nanbox_f64(),
+                        )));
+                        note_fast_arm_element(false);
+                        invoke_then(
+                            next_promise_h.get_nanbox_f64(),
+                            &[elem_h.get_nanbox_f64(), cap_reject_h.get_nanbox_f64()],
+                        )?;
+                    }
+                }
+                CombinatorKind::AllSettled => {
                     let guard_h = iter.root_nanbox_f64(boxed_ptr(new_guard()));
-                    let elem_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
-                        &ALL_RESOLVE_ELEMENT_FN_INFO,
+                    let on_ful_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
+                        &SETTLED_FULFILL_ELEMENT_FN_INFO,
                         unboxed_ptr(guard_h.get_nanbox_f64()),
                         i,
                         values_ptr(),
@@ -867,68 +931,61 @@ fn perform(
                         cap_resolve_h.get_nanbox_f64(),
                         cap_reject_h.get_nanbox_f64(),
                     )));
-                    note_fast_arm_element(false);
+                    let on_rej_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
+                        &SETTLED_REJECT_ELEMENT_FN_INFO,
+                        unboxed_ptr(guard_h.get_nanbox_f64()),
+                        i,
+                        values_ptr(),
+                        state_ptr(),
+                        cap_resolve_h.get_nanbox_f64(),
+                        cap_reject_h.get_nanbox_f64(),
+                    )));
+                    let state = state_ptr();
+                    js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
                     invoke_then(
                         next_promise_h.get_nanbox_f64(),
-                        &[elem_h.get_nanbox_f64(), cap_reject_h.get_nanbox_f64()],
+                        &[on_ful_h.get_nanbox_f64(), on_rej_h.get_nanbox_f64()],
+                    )?;
+                }
+                CombinatorKind::Any => {
+                    let guard_h = iter.root_nanbox_f64(boxed_ptr(new_guard()));
+                    let on_rej_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
+                        &ANY_REJECT_ELEMENT_FN_INFO,
+                        unboxed_ptr(guard_h.get_nanbox_f64()),
+                        i,
+                        values_ptr(),
+                        state_ptr(),
+                        cap_resolve_h.get_nanbox_f64(),
+                        cap_reject_h.get_nanbox_f64(),
+                    )));
+                    let state = state_ptr();
+                    js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
+                    invoke_then(
+                        next_promise_h.get_nanbox_f64(),
+                        &[cap_resolve_h.get_nanbox_f64(), on_rej_h.get_nanbox_f64()],
+                    )?;
+                }
+                CombinatorKind::Race => {
+                    invoke_then(
+                        next_promise_h.get_nanbox_f64(),
+                        &[
+                            cap_resolve_h.get_nanbox_f64(),
+                            cap_reject_h.get_nanbox_f64(),
+                        ],
                     )?;
                 }
             }
-            CombinatorKind::AllSettled => {
-                let guard_h = iter.root_nanbox_f64(boxed_ptr(new_guard()));
-                let on_ful_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
-                    &SETTLED_FULFILL_ELEMENT_FN_INFO,
-                    unboxed_ptr(guard_h.get_nanbox_f64()),
-                    i,
-                    values_ptr(),
-                    state_ptr(),
-                    cap_resolve_h.get_nanbox_f64(),
-                    cap_reject_h.get_nanbox_f64(),
-                )));
-                let on_rej_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
-                    &SETTLED_REJECT_ELEMENT_FN_INFO,
-                    unboxed_ptr(guard_h.get_nanbox_f64()),
-                    i,
-                    values_ptr(),
-                    state_ptr(),
-                    cap_resolve_h.get_nanbox_f64(),
-                    cap_reject_h.get_nanbox_f64(),
-                )));
-                let state = state_ptr();
-                js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
-                invoke_then(
-                    next_promise_h.get_nanbox_f64(),
-                    &[on_ful_h.get_nanbox_f64(), on_rej_h.get_nanbox_f64()],
-                )?;
+            Ok(())
+        })();
+        if let Err(thrown) = step {
+            if let Some((iter_h, _)) = &record {
+                let thrown_h = iter.root_nanbox_f64(thrown);
+                crate::collection_iter::iterator_close(iter_h.get_nanbox_f64());
+                return Err(thrown_h.get_nanbox_f64());
             }
-            CombinatorKind::Any => {
-                let guard_h = iter.root_nanbox_f64(boxed_ptr(new_guard()));
-                let on_rej_h = iter.root_nanbox_f64(boxed_ptr(build_element_closure(
-                    &ANY_REJECT_ELEMENT_FN_INFO,
-                    unboxed_ptr(guard_h.get_nanbox_f64()),
-                    i,
-                    values_ptr(),
-                    state_ptr(),
-                    cap_resolve_h.get_nanbox_f64(),
-                    cap_reject_h.get_nanbox_f64(),
-                )));
-                let state = state_ptr();
-                js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
-                invoke_then(
-                    next_promise_h.get_nanbox_f64(),
-                    &[cap_resolve_h.get_nanbox_f64(), on_rej_h.get_nanbox_f64()],
-                )?;
-            }
-            CombinatorKind::Race => {
-                invoke_then(
-                    next_promise_h.get_nanbox_f64(),
-                    &[
-                        cap_resolve_h.get_nanbox_f64(),
-                        cap_reject_h.get_nanbox_f64(),
-                    ],
-                )?;
-            }
+            return Err(thrown);
         }
+        i += 1;
     }
 
     // Iterator exhausted: remainingElementsCount -= 1.
@@ -990,7 +1047,7 @@ pub fn run_combinator(kind: CombinatorKind, c: f64, iterable: f64) -> f64 {
 pub(super) fn run_installed_combinator(kind: CombinatorKind, c: f64, iterable: f64) -> f64 {
     // #7497: `c`, `iterable` and all three capability slots stay live across
     // `get_promise_resolve` (a property read that can run a getter),
-    // `combinator_iterable_to_array_caught` (a full iterator drain) and
+    // `combinator_items_caught` and GetIterator (program iterator code) and
     // `perform` (the per-element user-JS loop). `cap.promise` in particular is
     // the value this function RETURNS, so a stale copy hands the caller a
     // from-space promise.
@@ -1008,9 +1065,25 @@ pub(super) fn run_installed_combinator(kind: CombinatorKind, c: f64, iterable: f
     let result: Result<(), f64> = (|| {
         let promise_resolve = get_promise_resolve(ctor_h.get_nanbox_f64())?;
         let resolve_fn_h = scope.root_nanbox_f64(promise_resolve);
-        let elements = combinator_iterable_to_array_caught(iterable_h.get_nanbox_f64())?;
-        // Rebuild the capability from the handles AFTER the drain, so `perform`
-        // roots post-collection addresses.
+        let items = match combinator_items_caught(iterable_h.get_nanbox_f64(), true)? {
+            CombinatorItems::Listed(elements) => Items::Listed(elements),
+            // GetIterator: `[Symbol.iterator]()`, then its `next`, read once.
+            CombinatorItems::Stepped => {
+                let iter = combinator_catch_js(|| {
+                    crate::symbol::js_get_iterator(iterable_h.get_nanbox_f64())
+                })?;
+                let iter_h = scope.root_nanbox_f64(iter);
+                let next = combinator_catch_js(|| {
+                    crate::collection_iter::iterator_next_method(iter_h.get_nanbox_f64())
+                })?;
+                Items::Record {
+                    iter: iter_h.get_nanbox_f64(),
+                    next,
+                }
+            }
+        };
+        // Rebuild the capability from the handles AFTER the iterator is
+        // acquired, so `perform` roots post-collection addresses.
         let cap = Capability {
             promise: cap_promise_h.get_nanbox_f64(),
             resolve: cap_resolve_h.get_nanbox_f64(),
@@ -1021,7 +1094,7 @@ pub(super) fn run_installed_combinator(kind: CombinatorKind, c: f64, iterable: f
             ctor_h.get_nanbox_f64(),
             &cap,
             resolve_fn_h.get_nanbox_f64(),
-            elements,
+            items,
         )
     })();
 

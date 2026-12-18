@@ -66,6 +66,7 @@ mod loader_sites;
 mod lock_scan;
 mod lowering_report;
 mod module_schedule;
+mod native_addon_deps;
 mod native_addon_sidecar;
 mod native_class_ids;
 mod object_cache;

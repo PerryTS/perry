@@ -37,6 +37,32 @@ response from that class. The `IncomingMessage` option is not supported yet.
 (`HPE_*`), `ERR_HTTP_REQUEST_TIMEOUT` and socket errors, and owns the socket.
 Without a listener the server answers 400, 408 or 431 and closes.
 
+### Client responses (`http.get` / `http.request`)
+
+The `IncomingMessage` a client request's callback receives carries the Readable
+and EventEmitter members as callable methods and as property reads (`typeof`,
+`in`, a detached `const p = res.pipe; p.call(res, dest)`): `on`, `once`,
+`addListener`, `prependListener`, `prependOnceListener`, `off`,
+`removeListener`, `removeAllListeners`, `emit`, `listenerCount`, `listeners`,
+`rawListeners`, `eventNames`, `setMaxListeners`, `getMaxListeners`, `pipe`,
+`unpipe`, `read`, `pause`, `resume`, `isPaused`, `setEncoding`, `unshift` and
+`destroy`. Listeners run with `this` set to the response, `emit('error')` with
+no listener throws, and `unpipe` emits `'unpipe'` on each destination. A fresh
+response lists Node's internal `'end'` listener (`listenerCount('end')` is 1).
+
+Two members are absent (`typeof` reads `undefined`):
+
+- `res.setTimeout(ms[, cb])`. In Node it arms the socket's idle timer. On a
+  Perry client socket that timer is the exchange's deadline, and expiry ends
+  the exchange and discards the rest of the body, so `res.socket.setTimeout`
+  has the same effect.
+- `res.wrap(stream)`. It would feed a second, old-style source into a response
+  whose body already comes from its socket.
+
+Not reproduced: the `MaxListenersExceededWarning`, `'newListener'` and
+`'removeListener'` events, and the `'data'`/`'end'` listeners Node's `pipe`
+adds to the source (`listenerCount('data')` does not count pipe destinations).
+
 ### Live request and response prototypes
 
 HTTP/1 handler arguments inherit from `http.IncomingMessage.prototype` and

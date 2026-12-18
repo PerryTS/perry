@@ -92,7 +92,8 @@ unsafe fn item(
 
 unsafe fn string(bits: u64, out: &mut Vec<u8>) -> bool {
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-    let Some((data, len)) = crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch)
+    let Some((data, len)) =
+        crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch)
     else {
         return false;
     };
@@ -115,14 +116,19 @@ unsafe fn dense_array(bits: u64) -> Option<*const crate::ArrayHeader> {
     let arr = (bits & POINTER_MASK) as *const crate::ArrayHeader;
     let header = crate::value::addr_class::try_read_tracked_gc_header(arr as usize)?;
     let header = header.as_ref();
-    if crate::gc_type_is_not_array!(header.obj_type) || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    if crate::gc_type_is_not_array!(header.obj_type)
+        || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
     {
         return None;
     }
     let fits = |extra: usize| {
-        (header.size as usize) >= crate::gc::GC_HEADER_SIZE + std::mem::size_of::<crate::ArrayHeader>() + extra
+        (header.size as usize)
+            >= crate::gc::GC_HEADER_SIZE + std::mem::size_of::<crate::ArrayHeader>() + extra
     };
-    if !fits(0) || (*arr).length > (*arr).capacity || !(*arr).named.is_null() || !fits((*arr).length as usize * 8)
+    if !fits(0)
+        || (*arr).length > (*arr).capacity
+        || !(*arr).named.is_null()
+        || !fits((*arr).length as usize * 8)
     {
         return None;
     }
@@ -159,7 +165,8 @@ unsafe fn object(
     global_proof: &mut bool,
     depth: u32,
 ) -> bool {
-    let Some((obj, member)) = super::stringify_tojson_probe::plain_object_member(bits, global_proof)
+    let Some((obj, member)) =
+        super::stringify_tojson_probe::plain_object_member(bits, global_proof)
     else {
         return false;
     };
@@ -171,7 +178,9 @@ unsafe fn object(
         || keys.is_null() && count != 0
         || count > member.live_slots
         || header._reserved & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS != 0
-        || (header.size as usize) < crate::gc::GC_HEADER_SIZE + crate::object::header::meta_form_alloc_bytes(count as usize)
+        || (header.size as usize)
+            < crate::gc::GC_HEADER_SIZE
+                + crate::object::header::meta_form_alloc_bytes(count as usize)
         || crate::object::prototype_chain::object_static_prototype_is_linked(obj as usize)
         || count != 0 && crate::object::key_attrs::keys_have_slots(keys, count)
     {
@@ -186,7 +195,8 @@ unsafe fn object(
     for f in 0..count as usize {
         let key_bits = *crate::array::array_elements_ptr(keys).cast::<u64>().add(f);
         let bits = *fields.add(f);
-        if key_bits == crate::value::TAG_HOLE || is_symbol_value(key_bits) || bits == TAG_UNDEFINED {
+        if key_bits == crate::value::TAG_HOLE || is_symbol_value(key_bits) || bits == TAG_UNDEFINED
+        {
             continue;
         }
         let mut sso = [0; crate::value::SHORT_STRING_MAX_LEN];

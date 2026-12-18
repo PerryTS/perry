@@ -12,6 +12,16 @@ use super::{
 /// target's `[[HasProperty]]` (recursing through a proxy target).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_has(proxy_boxed: f64, key: f64) -> f64 {
+    // A direct `in` expression supplies the unconverted operand. Coercion can
+    // run user code (including revocation) before [[HasProperty]] starts.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proxy = scope.root_nanbox_f64(proxy_boxed);
+    let key = unsafe { crate::object::js_to_property_key(key) };
+    has_property(proxy.get_nanbox_f64(), key)
+}
+
+/// Internal [[HasProperty]] callers already hold a property key.
+pub(crate) extern "C" fn has_property(proxy_boxed: f64, key: f64) -> f64 {
     let _proxy_pin = pin_proxy_for_native_call(proxy_boxed);
     let id = match lookup(proxy_boxed) {
         Some(id) => id,
@@ -55,7 +65,7 @@ pub extern "C" fn js_proxy_has(proxy_boxed: f64, key: f64) -> f64 {
     // No has trap — forward to the target's `[[HasProperty]]`, recursing through
     // a proxy target.
     if lookup(target).is_some() {
-        return js_proxy_has(target, key);
+        return has_property(target, key);
     }
     crate::object::js_object_has_property(target, key)
 }

@@ -647,19 +647,6 @@ unsafe fn internalize_array(
     }
 }
 
-unsafe fn enumerable_keys_for_internalize(
-    value_handle: &crate::gc::RuntimeHandle<'_>,
-) -> *mut crate::ArrayHeader {
-    let value = value_handle.get_nanbox_f64();
-    let keys_value = if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
-        crate::proxy_hooks::proxy_own_keys_for_json(value)
-    } else {
-        let keys = crate::object::js_object_keys_value(value);
-        f64::from_bits(POINTER_TAG | ((keys as u64) & POINTER_MASK))
-    };
-    (keys_value.to_bits() & POINTER_MASK) as *mut crate::ArrayHeader
-}
-
 unsafe fn internalize_object(
     value_handle: &crate::gc::RuntimeHandle<'_>,
     reviver: *const crate::closure::ClosureHeader,
@@ -667,7 +654,9 @@ unsafe fn internalize_object(
 ) {
     let reviver_scope = crate::gc::RuntimeHandleScope::new();
     let reviver_handle = reviver_scope.root_raw_const_ptr(reviver);
-    let keys = enumerable_keys_for_internalize(value_handle);
+    // Snapshot enumerable string keys (including every descriptor check)
+    // before the first child Get or reviver call.
+    let keys = crate::object::js_object_keys_value(value_handle.get_nanbox_f64());
     let scope = crate::gc::RuntimeHandleScope::new();
     let keys_handle = scope.root_raw_mut_ptr(keys);
     let len = crate::array::js_array_length(keys_handle.get_raw_mut_ptr::<crate::ArrayHeader>());

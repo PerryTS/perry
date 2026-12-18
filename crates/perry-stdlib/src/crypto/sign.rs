@@ -13,7 +13,7 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256(
     type HmacSha256 = Hmac<Sha256>;
 
     let key = match string_from_header(key_ptr) {
-        Some(k) => k,
+        Some(k) => Zeroizing::new(k),
         None => return std::ptr::null_mut(),
     };
 
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
     use hmac::{Hmac, KeyInit, Mac};
     type HmacSha256 = Hmac<Sha256>;
 
-    let key = bytes_from_ptr(key_ptr);
+    let key = secret_bytes_from_ptr(key_ptr);
     let data = bytes_from_ptr(data_ptr);
     let mut mac = match HmacSha256::new_from_slice(&key) {
         Ok(m) => m,
@@ -375,7 +375,7 @@ pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *m
         }
     };
     let pem = match curve25519_surrogate_from_pem(&pem) {
-        Some((surrogate, true)) => surrogate,
+        Some((surrogate, true)) => Zeroizing::new(surrogate),
         _ => pem,
     };
     let asym_type = classify_private_key_surrogate(&pem);
