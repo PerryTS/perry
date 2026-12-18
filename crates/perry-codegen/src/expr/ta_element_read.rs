@@ -307,7 +307,7 @@ pub(crate) fn applies(ctx: &FnCtx<'_>, object: &Expr, index: &Expr, element_offs
     }
     // R-TA-SITE-DECL: a proven site takes the facts' single path, not this
     // declaration-selected tier.
-    if super::typed_element::site_kind(ctx, element_offset).is_some()
+    if super::typed_element::taken_site_kind(ctx, element_offset).is_some()
         && super::typed_element::read_applies(ctx, object, index, element_offset)
     {
         return true;
@@ -358,7 +358,7 @@ pub(crate) fn try_lower_want(
     // R-TA-SITE-DECL: the facts prove every receiver value of this site an
     // owner of one kind: the single proven path (no hoisted twin, no owner
     // test) replaces this declaration-selected tier.
-    if super::typed_element::site_kind(ctx, element_offset).is_some() {
+    if super::typed_element::taken_site_kind(ctx, element_offset).is_some() {
         if let Some(read) =
             super::typed_element::try_lower_read_want(ctx, object, index, element_offset, want)?
         {

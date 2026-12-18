@@ -1605,7 +1605,7 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
             array,
             index,
             element_offset,
-        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+        } if super::typed_element::taken_site_kind(ctx, *element_offset).is_some()
             && super::typed_element::read_i32_is_lowerable(ctx, array, index, *element_offset) =>
         {
             // R-TA-SITE-DECL: the proven site's single path.
@@ -1615,7 +1615,7 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
             buffer,
             index,
             element_offset,
-        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+        } if super::typed_element::taken_site_kind(ctx, *element_offset).is_some()
             && super::typed_element::read_i32_is_lowerable(ctx, buffer, index, *element_offset) =>
         {
             super::typed_element::try_lower_read_i32(ctx, buffer, index, *element_offset)?
@@ -2095,7 +2095,7 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
             array,
             index,
             element_offset,
-        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+        } if super::typed_element::taken_site_kind(ctx, *element_offset).is_some()
             && super::typed_element::read_i32_is_lowerable(ctx, array, index, *element_offset) =>
         {
             // R-TA-SITE-DECL: the proven site's single path.
@@ -2106,7 +2106,7 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
             buffer,
             index,
             element_offset,
-        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+        } if super::typed_element::taken_site_kind(ctx, *element_offset).is_some()
             && super::typed_element::read_i32_is_lowerable(ctx, buffer, index, *element_offset) =>
         {
             super::typed_element::try_lower_read_i32(ctx, buffer, index, *element_offset)?

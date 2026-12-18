@@ -775,10 +775,11 @@ pub(crate) fn put_value_index_fast_path(
     // A field declared as a typed array takes `index_set::lower`'s declared
     // element-kind store (expr/typed_element.rs).
     let recv_declared_element = super::typed_element::declared_kind(ctx, target).is_some();
-    // R-TA-SITE / R-TA-SITE-NULLISH: the facts prove every receiver value an
-    // owner of one kind, or also `null` / `undefined` (expr/typed_element.rs
-    // `hold_site_kind`). `index_set::lower` reaches `typed_element::try_lower_store`,
-    // whose receiver test sends a nullish receiver to the shared exit
+    // R-TA-SITE / R-TA-SITE-NULLISH / R-TA-VIEW / R-TA-SITE-NULLISH-VIEW: the
+    // facts prove every receiver value an owner of one kind or a view of one,
+    // or also `null` / `undefined` (expr/typed_element.rs `hold_site_kind`).
+    // `index_set::lower` reaches `typed_element::try_lower_store`, whose
+    // receiver test sends a nullish receiver to the shared exit
     // (`js_dyn_index_set_strict`), which throws the TypeError of `[[Set]]`.
     let recv_site_kind = super::typed_element::hold_site_kind(ctx, element_offset).is_some();
     (recv_unknown || recv_typed_array || recv_declared_element || recv_site_kind)

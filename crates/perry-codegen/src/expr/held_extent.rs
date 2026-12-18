@@ -8,10 +8,12 @@
 //! view of them over a plain, attached, non-resizable, non-shared owner):
 //! - an owner site (`Proof::Owner`, `Proof::OwnerOrNullish`) must see an
 //!   owner;
-//! - a view site (`Proof::OwnerOrView`) may also see such a view;
-//! - a held owner-or-nullish site (R-TA-HOLD-NULLISH) may also see `null` or
-//!   `undefined` while its held length is 0 (its access then takes the exit,
-//!   which throws); an unheld one is checked past its receiver test;
+//! - a view site (`Proof::OwnerOrView`, `Proof::OwnerOrViewOrNullish`) may
+//!   also see such a view;
+//! - a held nullish site (R-TA-HOLD-NULLISH: `Proof::OwnerOrNullish`,
+//!   `Proof::OwnerOrViewOrNullish`) may also see `null` or `undefined` while
+//!   its held length is 0 (its access then takes the exit, which throws); an
+//!   unheld one is checked past its receiver test;
 //! - a held site's held length must be the live length, and its held base
 //!   the live base while that length is not 0 (no site addresses it then).
 //!
@@ -37,7 +39,7 @@ pub(crate) fn verify(
     if !crate::verify_facts::enabled() || proven == Proof::Brand {
         return;
     }
-    let view = proven == Proof::OwnerOrView;
+    let view = proven.view();
     let fact = if held.is_some() {
         crate::verify_facts::Fact::HeldExtent
     } else {
@@ -50,7 +52,7 @@ pub(crate) fn verify(
     let miss = ctx.new_cold_block("taheld.verify_miss");
     let next = ctx.new_block("taheld.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
-    if let (Proof::OwnerOrNullish, Some((len_slot, _))) = (proven, held) {
+    if let (true, Some((len_slot, _))) = (proven.nullish(), held) {
         // R-TA-HOLD-NULLISH: `null` / `undefined` with held length 0.
         let cell = ctx.new_block("taheld.cell");
         let nullish = ctx.new_block("taheld.nullish");
