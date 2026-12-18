@@ -119,8 +119,20 @@ calls by name (for example `js_object_get_field_by_name`,
 the `perry-ffi` surface, is a compile error that names the entry and the
 function it is reached from. Any other value of the key is an error too.
 
-A runtime entry here is an import that the runtime archives of the link
-define, or any `js_*` / `perry_*` symbol. The allowed entries make ordinary
+A runtime entry here is any `js_*` / `perry_*` symbol, or an import that the
+runtime archives of the link define. The runtime archives also define names
+that are no part of the runtime: the C math names (`acos`, `pow`, ...), the
+compiler's arithmetic helpers and the C libraries they bundle. Such an import
+is decided by the code it resolves to, followed the same way through the
+runtime archives: it is allowed when that code refers to no storage (nothing
+writable, nothing thread-local) and to no `js_*` / `perry_*` entry but an
+allowed one, so it computes from its arguments only. The walk ends at the
+panic handler: the runtime is built with `panic = "abort"`, so a panic (a
+failed bounds check in a math kernel) ends the process. One that keeps state,
+for example a bundled allocator, is refused. An import that no runtime
+archive defines is the system's and is not checked.
+
+The allowed `js_*` / `perry_*` entries make ordinary
 objects, Arrays, Errors, Promises and byte views, each with its intrinsic
 prototype. `js_object_alloc` takes a class id, which can select a class of
 the program, and `js_array_push` runs the `push` of a Proxy or of an Array

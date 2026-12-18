@@ -64,7 +64,6 @@ mod abi_validation_tests {
     use super::*;
 
     fn manifest_with_abi(abi: Option<&str>) -> NativeLibraryManifest {
-        handed_only: false,
         NativeLibraryManifest {
             handed_only: false,
             module: "test".to_string(),
