@@ -195,8 +195,12 @@ pub(super) fn optimize_and_emit(
         // around the dominated stack checks (`stack_checks`, after the
         // inlining that duplicates them, before the rewrite turns their
         // overflow arms into statepoints), and around the inline-chain
-        // stamps (`inline_frames`: scopes before the inlining, the stamp
-        // directly before the rewrite).
+        // stamps (`inline_frames`: the forwarders inlined first, scopes
+        // before the inlining of the bodies, the stamp directly before the
+        // rewrite).
+        super::inline_frames::inline_forwarders(module, &|| {
+            rewrite(crate::linker::STATEPOINT_INLINE_PASS)
+        })?;
         let frames = super::inline_frames::prepare(module);
         rewrite(crate::linker::STATEPOINT_INLINE_PASS)?;
         if super::stack_checks::prologue_cost_enabled() {
