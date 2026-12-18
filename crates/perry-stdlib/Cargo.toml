@@ -185,6 +185,7 @@ external-tls-server = [
 # is deliberately retained through the flip (Refs #643).
 database = ["database-sqlite"]
 database-sqlite = ["dep:rusqlite"]
+sqlite-owner-bench = ["database-sqlite", "perry-runtime/sqlite-owner-test"]
 
 # Crypto (sha256, md5, bcrypt, jwt, etc.)
 # Implies `async-bridge` (the tokio-free promise pump) because bcrypt/argon2
@@ -421,7 +422,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # Test-only runtime layout definitions (DESIGN 3.2 item 10): these tests
 # link the runtime without a compiled program.
-perry-runtime = { workspace = true, features = ["test-layout-descriptors"] }
+perry-runtime = { workspace = true, features = ["test-layout-descriptors", "sqlite-owner-test"] }
 # Property tests for the container FFI bridge (gated behind `container` feature
 # at the test-file level via `#[cfg(feature = "container")]`).
 proptest = "1"
