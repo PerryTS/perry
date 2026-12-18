@@ -1718,13 +1718,12 @@ fn bind_lazy_constructor(
     // not list, and an interface child's parent constructor (a native
     // error's `Error`) is linked only in its birth:
     // FunctionDictionary, so no read site proves one of those keys
-    // absent (the read reaches the bag and births the family). `Iterator` declares none in the realm source, yet
-    // its birth installs `from` and `concat`.
+    // absent (the read reaches the bag and births the family).
     let inherits_constructor = INTERFACE_PARENTS
         .iter()
         .any(|&(child, _, inherits)| inherits && child == name)
         || is_native_error_subclass_constructor(name);
-    if !declaration.statics.is_empty() || inherits_constructor || name == "Iterator" {
+    if !declaration.statics.is_empty() || inherits_constructor {
         unsafe { crate::closure::shape::closure_become_dictionary(closure_ptr.cast()) };
     }
 }

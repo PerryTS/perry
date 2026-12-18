@@ -614,7 +614,7 @@ pub(crate) unsafe fn declaration_of_constructor(
 }
 
 #[cfg(test)]
-mod realm_info_export_tests {
+pub(crate) mod realm_info_export_tests {
     include!(concat!(env!("OUT_DIR"), "/realm_info_exports_test.rs"));
     use super::*;
 

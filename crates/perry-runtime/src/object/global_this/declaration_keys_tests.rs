@@ -106,6 +106,128 @@ fn property(obj: f64, key: &str) -> f64 {
     unsafe { crate::value::js_dynamic_object_get_property(obj, key.as_ptr().cast(), key.len()) }
 }
 
+/// The `JsFunctionInfo` each realm function declaration names
+/// (`info_symbol`), for the functions this crate defines: the identity a
+/// live function object carries in its header. A function a provider crate
+/// defines (perry-stdlib's) is not linked here and has no entry.
+struct DeclaredInfos {
+    by_name: std::collections::HashMap<String, usize>,
+    names: std::collections::HashMap<usize, Vec<String>>,
+}
+
+fn declared_infos(realm: &serde_json::Value) -> DeclaredInfos {
+    let linked: std::collections::HashMap<&str, usize> =
+        crate::object::global_this_tables::realm_info_export_tests::realm_info_exports()
+            .into_iter()
+            .map(|(symbol, info, _)| (symbol, info as *const _ as usize))
+            .collect();
+    let mut infos = DeclaredInfos {
+        by_name: Default::default(),
+        names: Default::default(),
+    };
+    for decl in realm["declarations"].as_array().expect("declarations") {
+        let (Some(name), Some(symbol)) = (decl["name"].as_str(), decl["info_symbol"].as_str())
+        else {
+            continue;
+        };
+        if let Some(&info) = linked.get(symbol) {
+            infos.by_name.insert(name.to_string(), info);
+            infos.names.entry(info).or_default().push(name.to_string());
+        }
+    }
+    infos
+}
+
+/// What [`compare_declared_property`] compared.
+#[derive(Default)]
+struct Compared {
+    accessors: usize,
+    identities: usize,
+    attributes: usize,
+}
+
+/// One declared string-keyed property `p` of the live `obj` the declaration
+/// `holder` describes, against its live descriptor: the kind (data, or an
+/// accessor with exactly the declared getter and setter), the identity of
+/// each accessor function (the live function's info is the one the declared
+/// getter or setter names), and the attribute bits (enumerable and
+/// configurable, and writable of a data property).
+fn compare_declared_property(
+    holder: &str,
+    obj: f64,
+    p: &serde_json::Value,
+    infos: &DeclaredInfos,
+    compared: &mut Compared,
+    mismatches: &mut Vec<String>,
+) {
+    let key = p["key"].as_str().expect("key");
+    let desc = crate::object::js_object_get_own_property_descriptor(obj, js_key(key));
+    if desc.to_bits() == crate::value::TAG_UNDEFINED {
+        mismatches.push(format!("{holder}.{key}: an own key without a descriptor"));
+        return;
+    }
+    let kind = |get: bool, set: bool| match (get, set) {
+        (false, false) => "data",
+        (true, false) => "accessor(get)",
+        (false, true) => "accessor(set)",
+        (true, true) => "accessor(get, set)",
+    };
+    let declared_kind = kind(p["get"].is_string(), p["set"].is_string());
+    let live_kind = kind(is_object(field(desc, "get")), is_object(field(desc, "set")));
+    compared.accessors += usize::from(declared_kind != "data");
+    if declared_kind != live_kind {
+        mismatches.push(format!(
+            "{holder}.{key}: declared {declared_kind}, the runtime installs {live_kind}"
+        ));
+        return;
+    }
+    for slot in ["get", "set"] {
+        let Some(declared) = p[slot].as_str() else {
+            continue;
+        };
+        // A function of a provider crate: its info is not linked here.
+        let Some(&declared_info) = infos.by_name.get(declared) else {
+            continue;
+        };
+        let live = crate::value::js_nanbox_get_pointer(field(desc, slot))
+            as *const crate::closure::ClosureHeader;
+        let live_info =
+            crate::closure::closure_info(live).map_or(0, |info| info as *const _ as usize);
+        compared.identities += 1;
+        if live_info != declared_info {
+            mismatches.push(format!(
+                "{holder}.{key}: the declared {slot} function is {declared}, the runtime installs {:?}",
+                infos.names.get(&live_info).map_or(&[][..], Vec::as_slice)
+            ));
+        }
+    }
+    let Some(declared) = p["attributes"].as_u64() else {
+        return;
+    };
+    let bit = |name: &str, bit: u64| {
+        if field(desc, name).to_bits() == crate::value::TAG_TRUE {
+            bit
+        } else {
+            0
+        }
+    };
+    // [[Writable]] is a data property's attribute only.
+    let (live, declared) = if declared_kind == "data" {
+        (
+            bit("writable", 1) | bit("enumerable", 2) | bit("configurable", 4),
+            declared,
+        )
+    } else {
+        (bit("enumerable", 2) | bit("configurable", 4), declared & !1)
+    };
+    compared.attributes += 1;
+    if live != declared {
+        mismatches.push(format!(
+            "{holder}.{key}: declared attributes {declared} (writable 1, enumerable 2, configurable 4), live {live}"
+        ));
+    }
+}
+
 /// The guard that keeps the realm declarations and the runtime in step, for
 /// every prototype the realm declares and this process can reach by name:
 /// the builtin prototypes and the prototypes of the classes the node
@@ -118,10 +240,18 @@ fn property(obj: f64, key: &str) -> f64 {
 /// and `value` from the declaration (`loads::descriptor_prototype`), so a
 /// getter the runtime installs under a key declared data, or under a key
 /// the declaration omits, is a false fact about that descriptor.
-/// What is compared: the own string key sets, and per key whether a getter
-/// and a setter function are present. NOT compared: which function the
-/// getter is (its realm identity) and the attribute bits (enumerable,
-/// configurable, writable); symbol keys are not compared either.
+/// What is compared: the own string key sets, and per key the kind, the
+/// identity of each getter and setter function (the realm path the
+/// declaration names, by its function info) and the attribute bits
+/// (enumerable, configurable, and writable of a data property). The global
+/// object's own string keys are compared the same way in
+/// `live_namespaces_and_constructors_equal_the_realm_declaration`.
+/// NOT covered: symbol-keyed properties (no kind, identity or attribute
+/// comparison), and holders that are not prototypes other than the global
+/// object (a constructor's or namespace's own properties: their key sets
+/// are compared there, their accessor identities and attribute bits are
+/// not). The identity of a getter or setter a provider crate defines is not
+/// compared either: its function info is not linked into this test.
 #[test]
 fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
     let _gc = crate::gc::GcSuppressScope::new();
@@ -136,7 +266,8 @@ fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
         .filter_map(|d| d["name"].as_str())
         .collect();
     let mut checked = Vec::new();
-    let mut accessors = 0usize;
+    let infos = declared_infos(&realm);
+    let mut compared = Compared::default();
     let mut mismatches = Vec::new();
     for decl in realm["declarations"].as_array().expect("declarations") {
         let name = decl["name"].as_str().expect("name");
@@ -206,29 +337,10 @@ fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
             if p["symbol"].as_bool() == Some(true) {
                 continue;
             }
-            let key = p["key"].as_str().expect("key");
-            if !live.contains(key) {
+            if !live.contains(p["key"].as_str().expect("key")) {
                 continue;
             }
-            let desc = crate::object::js_object_get_own_property_descriptor(proto, js_key(key));
-            if desc.to_bits() == crate::value::TAG_UNDEFINED {
-                mismatches.push(format!("{name}.{key}: an own key without a descriptor"));
-                continue;
-            }
-            let kind = |get: bool, set: bool| match (get, set) {
-                (false, false) => "data",
-                (true, false) => "accessor(get)",
-                (false, true) => "accessor(set)",
-                (true, true) => "accessor(get, set)",
-            };
-            let declared_kind = kind(p["get"].is_string(), p["set"].is_string());
-            let live_kind = kind(is_object(field(desc, "get")), is_object(field(desc, "set")));
-            accessors += usize::from(declared_kind != "data");
-            if declared_kind != live_kind {
-                mismatches.push(format!(
-                    "{name}.{key}: declared {declared_kind}, the runtime installs {live_kind}"
-                ));
-            }
+            compare_declared_property(name, proto, p, &infos, &mut compared, &mut mismatches);
         }
     }
     let host: Vec<&str> = checked
@@ -237,8 +349,11 @@ fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
         .map(String::as_str)
         .collect();
     eprintln!(
-        "declaration guard: {} prototypes, {accessors} accessors compared; node module class prototypes reached: {host:?}",
-        checked.len()
+        "declaration guard: {} prototypes, {} accessors, {} accessor function identities, {} attribute sets compared; node module class prototypes reached: {host:?}",
+        checked.len(),
+        compared.accessors,
+        compared.identities,
+        compared.attributes
     );
     assert!(
         mismatches.is_empty(),
@@ -254,8 +369,10 @@ fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
         checked.len() - host.len()
     );
     assert!(
-        accessors >= 100,
-        "only {accessors} declared accessors were compared"
+        compared.accessors >= 100 && compared.identities >= 100,
+        "only {} declared accessors and {} accessor function identities were compared",
+        compared.accessors,
+        compared.identities
     );
     for must in [
         "Map.prototype",
@@ -394,12 +511,15 @@ fn own_symbol_keys(obj: f64) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// The live object a namespace or constructor declaration describes: a
+/// The live object a namespace or constructor declaration describes: the
+/// global object (`%Global%`), a
 /// global by its own name, a node submodule's namespace (`node:trace_events`)
 /// or its `default` object; `None`: the test cannot reach it from here.
 fn live_declared_object(name: &str) -> Option<f64> {
     let global = crate::object::js_get_global_this();
-    let v = if !name.contains(['.', '%', ':', '/', '@']) {
+    let v = if name == "%Global%" {
+        global
+    } else if !name.contains(['.', '%', ':', '/', '@']) {
         field(global, name)
     } else {
         let bare = name.strip_prefix("node:")?;
@@ -431,12 +551,19 @@ fn live_declared_object(name: &str) -> Option<f64> {
 /// node submodule namespace and its `default` object. Their own string and
 /// symbol keys equal the declaration's, and a property declared to hold
 /// `undefined` holds it, one declared to hold a reference holds an object.
+/// The global object (`%Global%`) is one of them: a global the runtime
+/// defines and the declaration omits reads `undefined` in the compiler
+/// (`globalThis.Iterator` did). Each of its string keys is also compared
+/// as a prototype's is (`compare_declared_property`): kind, accessor
+/// function identity, attribute bits.
 #[test]
 fn live_namespaces_and_constructors_equal_the_realm_declaration() {
     let _gc = crate::gc::GcSuppressScope::new();
     let realm: serde_json::Value =
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/realm-v1.json")))
             .expect("realm-v1.json");
+    let infos = declared_infos(&realm);
+    let mut global = Compared::default();
     let mut checked = Vec::new();
     let mut mismatches = Vec::new();
     let strs = |v: &serde_json::Value| -> std::collections::BTreeSet<String> {
@@ -549,9 +676,37 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
                 ));
             }
         }
+        if name == "%Global%" {
+            for p in &props {
+                if p["symbol"].as_bool() == Some(true)
+                    || !live.contains(p["key"].as_str().unwrap_or_default())
+                {
+                    continue;
+                }
+                compare_declared_property(name, obj, p, &infos, &mut global, &mut mismatches);
+            }
+        }
         checked.push(name.to_string());
     }
-    for must in ["Object", "Math", "node:trace_events", "node:test/reporters"] {
+    eprintln!(
+        "declaration guard: {} namespaces and constructors; the global object: {} accessors, {} accessor function identities, {} attribute sets compared",
+        checked.len(),
+        global.accessors,
+        global.identities,
+        global.attributes
+    );
+    assert!(
+        global.attributes >= 100,
+        "only {} keys of the global object were compared",
+        global.attributes
+    );
+    for must in [
+        "%Global%",
+        "Object",
+        "Math",
+        "node:trace_events",
+        "node:test/reporters",
+    ] {
         assert!(checked.iter().any(|c| c == must), "{must} was not reached");
     }
     assert!(
