@@ -349,6 +349,7 @@ impl Model {
                 lays: Vec::new(),
                 getters: Vec::new(),
                 setters: Vec::new(),
+                linked: Vec::new(),
             },
         );
         match key {
@@ -385,7 +386,10 @@ impl Model {
 
     /// Link named group (holder, a) under the holder's Any group.
     pub(super) fn group_link(&mut self, holder: Tok, a: Atom) {
-        let any = &self.acc_groups[&(holder, Key::any())];
+        let any = self.acc_groups.get_mut(&(holder, Key::any())).unwrap();
+        if !any.linked.contains(&a) {
+            any.linked.push(a);
+        }
         let (any_rg, any_rs) = (any.rg, any.rs);
         let lays = any.lays.clone();
         let g = &self.acc_groups[&(holder, Key::Named(a))];
@@ -482,21 +486,25 @@ impl Model {
         }
         match key {
             Key::Named(a) => {
+                // Only a named group linked under the Any group
+                // (`group_link`) runs for its computed-key hits.
                 let linked = self
                     .acc_groups
                     .get(&(holder, Key::any()))
-                    .is_some_and(|any| any.subs.contains_key(&lay));
+                    .is_some_and(|any| any.linked.contains(&a) && any.subs.contains_key(&lay));
                 if linked {
                     self.sub_link(holder, a, lay);
                 }
             }
             Key::Any(_) => {
-                let n = self.accessor_keys.get(&holder).map_or(0, |v| v.len());
-                for i in 0..n {
-                    let a = self.accessor_keys[&holder][i];
-                    if self.acc_groups.contains_key(&(holder, Key::Named(a))) {
-                        self.sub_link(holder, a, lay);
-                    }
+                // The named groups linked under this group, no other: a
+                // named group made before it for an accessor of unknown
+                // function value alone (`Cons::AccessorInstall`, ⊤) is not
+                // linked; the field of the holder under the key holds
+                // that ⊤.
+                let linked = self.acc_groups[&(holder, key)].linked.clone();
+                for a in linked {
+                    self.sub_link(holder, a, lay);
                 }
             }
         }

@@ -5,8 +5,10 @@
 //! claim that dropped those paths would exclude a body Node runs. Two paths
 //! carry one transfer where the solver activates twice: a plain call into a
 //! summarized callee (`call` and its `this` binding), a getter under a
-//! constant computed key (`computed` at registration and `accessor` at the
-//! read). Leaving out either alone keeps the body active (a control).
+//! constant computed key (`computed` at registration, `accessor` at the
+//! read, and `this` where the read binds the getter's call to its receiver,
+//! rule R-ACC-RECV). Leaving out either alone keeps the body active (a
+//! control).
 //! A private method called from the constructor of a class a mixin extends
 //! is the first kind: its call selects the declaring member (CXCHK0 found
 //!  excluded while Node ran it, before private calls were followed).
@@ -76,8 +78,10 @@ const k = "dyn";
 class C { get [k]() { return hit() + 6; } }
 console.log((new C() as any).dyn);
 "#,
-        "computed+accessor",
-        &["computed", "accessor", "call"],
+        // Rule R-ACC-RECV: the read is the getter's call on its receiver,
+        // so the binding of that call's `this` activates the body too.
+        "computed+accessor+this",
+        &["computed", "accessor", "this", "call"],
     ),
     (
         "private-method-of-a-mixin-base",
