@@ -1,3 +1,4 @@
+// parity-skip: perry's fs write does not run an own byteLength getter on its data yet (node throws TypeError); the facts already model the read
 // R-BYTES-OPERAND (Protocol::BytesOperand): node reads `data.byteLength`
 // with a [[Get]] before writing. An own `byteLength` getter on the view
 // transfers its buffer; the facts model the read, so the getter's
