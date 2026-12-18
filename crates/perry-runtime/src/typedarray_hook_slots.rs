@@ -584,6 +584,19 @@ pub(crate) fn buffer_written_member(addr: usize, name: &str) -> Option<crate::va
         .get()
         .and_then(|lookup| lookup(addr, name))
 }
+/// Canonical `Buffer.prototype` method lookup for unwritten `Buffer.prototype`
+/// reads (`b.readUInt8`, `b[k]`): returns the installed `Buffer.prototype`
+/// closure without allocating a bound closure per read (#10527).
+static BUFFER_PROTOTYPE_METHOD_VALUE: Hook<fn(usize, &str) -> Option<crate::value::JSValue>> =
+    Hook::empty();
+pub(crate) fn buffer_prototype_method_value(
+    addr: usize,
+    name: &str,
+) -> Option<crate::value::JSValue> {
+    BUFFER_PROTOTYPE_METHOD_VALUE
+        .get()
+        .and_then(|lookup| lookup(addr, name))
+}
 /// The name dispatch on a Buffer once the program wrote `Buffer.prototype`
 /// (`buffer_dispatch::dispatch_buffer_method` behind the shadow bit), same
 /// group; an empty slot is the builtin dispatch.
@@ -647,6 +660,8 @@ pub(crate) fn install_byte_dispatch() {
 pub(crate) fn install() {
     crate::perry_install_once!({
         BUFFER_WRITTEN_MEMBER.set(crate::object::buffer_written_member_lookup);
+        BUFFER_PROTOTYPE_METHOD_VALUE
+            .set(crate::object::native_module::callable_exports::buffer_prototype_method_value);
         BUFFER_WRITTEN_DISPATCH.set(crate::object::dispatch_written_buffer_lookup);
         BUFFER_PROTOTYPE_MEMBERS
             .set(crate::object::native_module::callable_exports::install_buffer_prototype_members);

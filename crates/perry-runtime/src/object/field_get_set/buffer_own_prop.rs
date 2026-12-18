@@ -43,10 +43,19 @@ pub(super) fn buffer_own_prop_or_method(
         return Some(JSValue::from_bits(v.to_bits()));
     }
     // BUFEQ: once the program wrote `Buffer.prototype`, its own member is
-    // what the chain holds; the bound builtin below is the unwritten answer.
+    // what the chain holds; the canonical `Buffer.prototype` closure below
+    // is the unwritten answer.
     if let Some(member) = crate::object::buffer_dispatch::buffer_written_member(obj as usize, name)
     {
         return Some(member);
+    }
+    // #10527: return the canonical `Buffer.prototype` closure so method reads
+    // have stable identity (`b.readUInt8 === b.readUInt8 === Buffer.prototype.readUInt8`)
+    // and do not allocate a bound closure on every read.
+    if let Some(method) =
+        crate::object::buffer_dispatch::buffer_prototype_method(obj as usize, name)
+    {
+        return Some(method);
     }
     // The bound closure keeps the name POINTER and re-reads it at call time
     // (`dispatch_bound_method`), so it must not point into the key string:

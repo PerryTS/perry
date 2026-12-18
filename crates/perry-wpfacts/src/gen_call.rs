@@ -133,7 +133,9 @@ impl<'a> Gen<'a> {
             }
         };
         if let Expr::ExternFuncRef { name, .. } = callee {
-            if self.is_runtime_extern(fx.module, name) {
+            if self.is_runtime_extern(fx.module, name)
+                && (self.m.native_externs.is_empty() || !self.m.native_externs.contains_key(&(String::new(), name.clone())))
+            {
                 let lits: Vec<Option<String>> = args
                     .iter()
                     .enumerate()
@@ -193,6 +195,14 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         let lit = self.call_lit_arg.take();
         let code_unit = std::mem::take(&mut self.code_unit_arg);
+        if let Expr::ExternFuncRef { name, .. } = callee {
+            if let Some(sig) = self.native_signature(fx.module, name) {
+                if spread.is_empty() && args.len() <= sig.params.len() {
+                    return self.native_call(fx, args, site.map(|s| s.0), sig);
+                }
+                return self.native_foreign(name, args, spread);
+            }
+        }
         if let Expr::PropertyGet {
             object, property, ..
         } = callee
@@ -446,38 +456,12 @@ impl<'a> Gen<'a> {
                 let key = self.m.atom(name);
                 self.mcall(recv, Key::Named(key), args, spread)
             }
-            // ASSUMED (owner 2026-11-16, "Assume it for now", interim): a
-            // native-library extern whose manifest signature is all
-            // primitives reaches no program object. Its arguments are
-            // checked, not converted (`js_native_abi_check_*`: a TypeError,
-            // which every catch already sees as the runtime error; `bool`
-            // is ToBoolean): no program code runs, nothing escapes, the
-            // realm is not held. The result is the descriptor's kind.
-            Expr::ExternFuncRef { name, .. } if self.native_extern(fx.module, name).is_some() => {
-                let r = self
-                    .native_extern(fx.module, name)
-                    .unwrap_or(crate::NativeResult::Undefined);
-                self.m
-                    .native_extern_fired
-                    .push((fx.module, site.map(|(offset, _)| offset)));
-                let _ = (args, spread);
-                self.prim_node(match r {
-                    crate::NativeResult::Number => prim::NUM,
-                    crate::NativeResult::String => prim::STR,
-                    crate::NativeResult::Boolean => prim::BOOL,
-                    crate::NativeResult::Undefined => prim::UNDEF,
-                })
-            }
             Expr::ExternFuncRef { name, .. } if self.is_runtime_extern(fx.module, name) => {
                 self.zs_observe(&args);
                 self.runtime_extern(fx, name, args, spread, vec![])
             }
             _ => {
-                // A body-less `declare function` called by its name is
-                // foreign code (owner 2026-11-16: only an all-primitive
-                // extern reaches no program object, the arm above): its
-                // value is the extern model's ⊤, and what the call hands it
-                // escapes to foreign code (`Model::foreign_calls`).
+                // A body-less declaration without a modeled signature calls foreign code.
                 let foreign = match callee {
                     Expr::ExternFuncRef { name, .. } => self.declared_extern(fx.module, name),
                     _ => false,
@@ -548,56 +532,6 @@ impl<'a> Gen<'a> {
                 ret
             }
         }
-    }
-
-    /// The result kind of a call of `name` when it is a native-library
-    /// extern under the native-extern assumption (`FactsConfig::native_externs`):
-    /// a declared extern, not an import or module binding of that name.
-    ///
-    /// An import binding names the extern when it binds a body-less
-    /// `declare function` of the imported module by the manifest symbol
-    /// itself (`import { js_lib_f } from "lib"`, the exact-match route of
-    /// perry's `import_routes/native.rs`). An ergonomic camelCase binding
-    /// (`f` over `js_lib_f`) is not resolved here: it stays foreign code
-    /// (`Gen::declared_native_export`).
-    fn native_extern(&self, mi: u32, name: &str) -> Option<crate::NativeResult> {
-        if self.mods[mi as usize].scope.contains_key(name) {
-            return None;
-        }
-        if !self.is_import(mi, name) {
-            return self.m.native_externs.get(name).copied();
-        }
-        let symbol = self.imported_extern(mi, name)?;
-        self.m.native_externs.get(symbol).copied()
-    }
-
-    /// The name module `t` declares for the import binding `local` of module
-    /// `mi`, when that is a body-less `declare function` of `t`
-    /// (`Gen::declares_extern`).
-    fn imported_extern(&self, mi: u32, local: &str) -> Option<&'a str> {
-        for imp in self.imports_of(mi as usize) {
-            if imp.type_only {
-                continue;
-            }
-            let Some(t) = imp
-                .resolved_path
-                .as_ref()
-                .and_then(|p| self.path_index.get(p).copied())
-            else {
-                continue;
-            };
-            for spec in &imp.specifiers {
-                let perry_hir::ImportSpecifier::Named { imported, local: l } = spec else {
-                    continue;
-                };
-                if l == local {
-                    return self
-                        .declares_extern(t, imported)
-                        .then_some(imported.as_str());
-                }
-            }
-        }
-        None
     }
 
     /// S8: `object.property` is a bare name on the global sentinel (the

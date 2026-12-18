@@ -27,3 +27,7 @@ void js_natfix_set(double obj, double key, double v) { js_object_set_field_by_na
 double js_natfix_num(void) { return 4294967296.0; }
 /* all-primitive signature, yet it calls the function js_natfix_later kept */
 double js_natfix_firen(double v) { return js_closure_call1(unbox(later_fn), UNDEF, v); }
+
+extern void *js_promise_resolved(double value);
+int64_t js_natfix_read_json(void *s) { return (int64_t)(uintptr_t)s; }
+void *js_natfix_done(double d) { return js_promise_resolved(d); }

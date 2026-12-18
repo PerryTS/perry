@@ -561,8 +561,9 @@ fn update_call_sites_in_expr(
         Expr::Closure { body, .. } => {
             update_call_sites_in_stmts(body, ctx, lookup);
         }
-        // Primitives and simple references don't need updating
-        _ => {}
+        _ => crate::walker::walk_expr_children_mut(expr, &mut |child| {
+            update_call_sites_in_expr(child, ctx, lookup)
+        }),
     }
 }
 

@@ -57,59 +57,19 @@ impl ShadowStackState {
     }
 }
 
-// [`SHADOW`]'s storage mechanism is cfg-split by platform. Both arms are
-// `const`-initialized and drop-free, so neither pays a lazy-init or
-// destructor-registration check; the buffer is reserved lazily on the first
-// push instead of eagerly at thread start, and released by
-// [`ShadowBufferGuard`], on either arm.
+// [`SHADOW`] is `const`-initialized and drop-free, so resolving it runs no
+// initializer and registers no destructor; the buffer is reserved lazily on
+// the first push and released by [`ShadowBufferGuard`].
 //
-// # Why `perry_thread_local!` only on Apple aarch64
-//
-// A raw `thread_local!` on Darwin aarch64 resolves through a leaf `_tlv_get_addr`
-// call, ~6% of instructions retired per non-throwing `try` entry in a `try`/`catch`
-// loop; the fast path (`perry_thread_local!`) removes it (−8% `try`-entry, measured
-// on Darwin only).
-//
-// That fast path is Darwin-aarch64-specific: `tls_hot.rs`'s own module docs say the
-// published-cache shortcut only exists there, and everywhere else "resolving a
-// thread-local is already a fixed offset and the extra cache indirection has no
-// demonstrated benefit." Off that platform it costs one more thread-local
-// resolution (`HOT`) plus a slot-array indirection over the single direct TLS access
-// of a raw `thread_local!`, and `cargo-test` on Linux (debug profile) hit a SIGSEGV
-// with it that a plain `thread_local!` never produced (run 35374727647). Gating
-// `SHADOW` to this cfg split came back green at the same commit (run 35433215970).
-// The cause inside `tls_hot.rs`'s resolution path is not understood; see #10709 for
-// the open investigation (`fill()`'s `temp_roots`-last ordering guards against a
-// half-filled cache being *used* re-entrantly, not against `fill()` being *called*
-// re-entrantly, which remains a live suspect). This file's `thread_local!` count is
-// tracked in `scripts/thread_local_cold_allowlist.json`.
-#[cfg(all(
-    target_vendor = "apple",
-    target_arch = "aarch64",
-    target_pointer_width = "64"
-))]
+// It goes through the hot-TLS cache like any `perry_thread_local!`. That
+// relies on `tls_hot::fill` reaching no `HotKey` — one reached from inside
+// `fill` finds the cache unfilled and re-enters `fill` (#10709) — which holds
+// because every thread-local `fill` resolves is const-initialized (no
+// initializer runs inside it) and `publish_stack_limit` touches raw
+// thread-locals only.
+#[cfg(not(all(target_family = "wasm", not(target_feature = "atomics"))))]
 crate::perry_thread_local! {
-    /// See the cfg-split rationale above this declaration.
-    pub(crate) static SHADOW: UnsafeCell<ShadowStackState> = const {
-        UnsafeCell::new(ShadowStackState {
-            ptr: std::ptr::null_mut(),
-            len: 0,
-            cap: 0,
-            frame_top: usize::MAX,
-        })
-    };
-}
-
-#[cfg(not(any(
-    all(
-        target_vendor = "apple",
-        target_arch = "aarch64",
-        target_pointer_width = "64"
-    ),
-    all(target_family = "wasm", not(target_feature = "atomics"))
-)))]
-thread_local! {
-    /// See the cfg-split rationale above this declaration's sibling arm.
+    /// This thread's shadow stack. See the note above this declaration.
     pub(crate) static SHADOW: UnsafeCell<ShadowStackState> = const {
         UnsafeCell::new(ShadowStackState {
             ptr: std::ptr::null_mut(),
@@ -189,8 +149,9 @@ struct ShadowBufferGuard;
 
 impl Drop for ShadowBufferGuard {
     fn drop(&mut self) {
-        // `SHADOW` is drop-free, so it is never itself destroyed and this
-        // access cannot fail regardless of destructor order.
+        // `SHADOW` is drop-free, so it outlives every destructor: std never
+        // destroys it, and Android's pool frees drop-free values only after
+        // its `Drop` values, this guard among them.
         let _ = SHADOW.try_with(|cell| unsafe {
             let s = &mut *cell.get();
             let (ptr, cap) = (s.ptr, s.cap);
@@ -205,7 +166,7 @@ impl Drop for ShadowBufferGuard {
     }
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static SHADOW_BUFFER_GUARD: ShadowBufferGuard = const { ShadowBufferGuard };
 }
 

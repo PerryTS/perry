@@ -235,6 +235,9 @@ accessor	Intl.Locale.prototype	numeric	Intl.Locale.prototype.numeric.<get>
 accessor	Intl.Locale.prototype	region	Intl.Locale.prototype.region.<get>
 accessor	Intl.Locale.prototype	script	Intl.Locale.prototype.script.<get>
 accessor	Intl.NumberFormat.prototype	format	Intl.NumberFormat.prototype.format.<get>
+accessor	Iterator	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	Iterator	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
+accessor	Iterator	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
 accessor	JSON	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Map	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	Map	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
@@ -1018,6 +1021,7 @@ global	%Global%	Int16Array
 global	%Global%	Int32Array
 global	%Global%	Int8Array
 global	%Global%	Intl
+global	%Global%	Iterator
 global	%Global%	JSON
 global	%Global%	Map
 global	%Global%	Math
@@ -1236,6 +1240,7 @@ native	%Global%	Headers	Headers
 native	%Global%	Int16Array	Int16Array
 native	%Global%	Int32Array	Int32Array
 native	%Global%	Int8Array	Int8Array
+native	%Global%	Iterator	Iterator
 native	%Global%	Map	Map
 native	%Global%	MessageChannel	MessageChannel
 native	%Global%	MessageEvent	MessageEvent
@@ -1327,6 +1332,8 @@ native	%Global%	toLocaleString	Object.prototype.toLocaleString
 native	%Global%	toString	Object.prototype.toString
 native	%Global%	unescape	unescape
 native	%Global%	valueOf	Object.prototype.valueOf
+native	%IteratorHelperPrototype%	next	%IteratorHelperPrototype%.next
+native	%IteratorHelperPrototype%	return	%IteratorHelperPrototype%.return
 native	%IteratorPrototype%	@@dispose	%IteratorPrototype%["@@dispose"]
 native	%IteratorPrototype%	@@iterator	%IteratorPrototype%["@@iterator"]
 native	%IteratorPrototype%	drop	%IteratorPrototype%.drop
@@ -1407,6 +1414,8 @@ native	%TypedArray%.prototype	toSorted	%TypedArray%.prototype.toSorted
 native	%TypedArray%.prototype	toString	Array.prototype.toString
 native	%TypedArray%.prototype	values	%TypedArray%.prototype.values
 native	%TypedArray%.prototype	with	%TypedArray%.prototype.with
+native	%WrapForValidIteratorPrototype%	next	%WrapForValidIteratorPrototype%.next
+native	%WrapForValidIteratorPrototype%	return	%WrapForValidIteratorPrototype%.return
 native	AbortController	@@hasInstance	Function.prototype["@@hasInstance"]
 native	AbortController	__defineGetter__	Object.prototype.__defineGetter__
 native	AbortController	__defineSetter__	Object.prototype.__defineSetter__
@@ -2453,6 +2462,23 @@ native	Intl.RelativeTimeFormat.prototype	resolvedOptions	Intl.RelativeTimeFormat
 native	Intl.Segmenter.prototype	constructor	Intl.Segmenter
 native	Intl.Segmenter.prototype	resolvedOptions	Intl.Segmenter.prototype.resolvedOptions
 native	Intl.Segmenter.prototype	segment	Intl.Segmenter.prototype.segment
+native	Iterator	@@hasInstance	Function.prototype["@@hasInstance"]
+native	Iterator	__defineGetter__	Object.prototype.__defineGetter__
+native	Iterator	__defineSetter__	Object.prototype.__defineSetter__
+native	Iterator	__lookupGetter__	Object.prototype.__lookupGetter__
+native	Iterator	__lookupSetter__	Object.prototype.__lookupSetter__
+native	Iterator	apply	Function.prototype.apply
+native	Iterator	bind	Function.prototype.bind
+native	Iterator	call	Function.prototype.call
+native	Iterator	concat	Iterator.concat
+native	Iterator	constructor	Function
+native	Iterator	from	Iterator.from
+native	Iterator	hasOwnProperty	Object.prototype.hasOwnProperty
+native	Iterator	isPrototypeOf	Object.prototype.isPrototypeOf
+native	Iterator	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	Iterator	toLocaleString	Object.prototype.toLocaleString
+native	Iterator	toString	Function.prototype.toString
+native	Iterator	valueOf	Object.prototype.valueOf
 native	JSON	__defineGetter__	Object.prototype.__defineGetter__
 native	JSON	__defineSetter__	Object.prototype.__defineSetter__
 native	JSON	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -10835,6 +10861,11 @@ ns	Intl	RelativeTimeFormat
 ns	Intl	Segmenter
 ns	Intl	getCanonicalLocales
 ns	Intl	supportedValuesOf
+ns	Iterator	concat
+ns	Iterator	from
+ns	Iterator	length
+ns	Iterator	name
+ns	Iterator	prototype
 ns	JSON	isRawJSON
 ns	JSON	parse
 ns	JSON	rawJSON

@@ -1776,6 +1776,8 @@ pub(super) fn compile_function(
         int_range_aliases: HashMap::new(),
         int32_shadow_plan: crate::expr::int32_shadow::plan(&f.body),
         int32_shadows: std::collections::HashMap::new(),
+        number_shadow_plan: crate::expr::number_shadow::plan(&f.body),
+        number_shadows: std::collections::HashMap::new(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),

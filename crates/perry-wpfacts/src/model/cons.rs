@@ -113,6 +113,8 @@ pub enum MetaOp {
 /// read (FORIN-SAMEKEY-ENUM: always, unless switched off).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SameKey {
+    /// For a path subject, the node carrying it once F-A loses stability.
+    pub path_gate: Option<NodeId>,
     pub shape: KeyShapeId,
     pub enumerable: bool,
 }

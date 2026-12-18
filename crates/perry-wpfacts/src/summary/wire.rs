@@ -127,8 +127,9 @@ impl Model {
             .arguments
             .is_some_and(|a| self.funcs[f as usize].rest == Some(a.0));
         let exact = self.calls[c].spread.is_empty() && (!has_arguments || rest_is_args);
-        let rest_fa = (rest != NO_NODE && !exact).then(|| self.field_any_node_of_node(rest));
         let first = if has_arguments { 0 } else { terms.len() };
+        let rest_fa =
+            (rest != NO_NODE && !exact).then(|| self.binding_rest_input(call, first, None, rest));
         let merged = (rest != NO_NODE)
             .then(|| self.rest_template_any(f))
             .flatten();
@@ -160,7 +161,7 @@ impl Model {
                 let a = self.calls[c].args[i];
                 let d = match rest_fa {
                     Some(fa) => fa,
-                    None => self.rest_elem_node(rest, Some((i - first) as u32)),
+                    None => self.binding_rest_input(call, first, Some(i), rest),
                 };
                 self.edge(a, d);
                 if let Some(m) = merged {
@@ -176,16 +177,7 @@ impl Model {
         let nspread = self.calls[c].spread.len();
         for j in 0..if shifted { 0 } else { nspread } {
             let s = self.calls[c].spread[j];
-            let elems = self.node_l("spread-elems");
-            let ek = self.elem_key();
-            self.cons(
-                s,
-                Cons::Load {
-                    key: ek,
-                    dst: elems,
-                    region: self.thrown,
-                },
-            );
+            let elems = self.binding_spread(s, self.thrown);
             if let Some(fa) = rest_fa {
                 self.edge(elems, fa);
             }

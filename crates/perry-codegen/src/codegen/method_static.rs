@@ -603,6 +603,8 @@ pub(in crate::codegen) fn compile_static_method(
         int_range_aliases: HashMap::new(),
         int32_shadow_plan: std::collections::HashSet::new(),
         int32_shadows: std::collections::HashMap::new(),
+        number_shadow_plan: std::collections::HashSet::new(),
+        number_shadows: std::collections::HashMap::new(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),
