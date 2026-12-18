@@ -966,6 +966,11 @@ fn emit_owner_proof(
 ) -> String {
     use super::receiver_range::{emit_field_ptr, emit_fused_receiver_test};
     if matches!(proven, Proof::Owner | Proof::OwnerOrView) {
+        // PERRY_VERIFY_FACTS=1: the one witness of the whole admission
+        // (`held_extent::verify`, `byte_cell::resolve`): an owner of the
+        // site's brands, or at a view site a non-tracking view over a plain,
+        // attached, non-resizable, non-shared owner of them.
+        super::held_extent::verify(ctx, boxed, kind, proven, None);
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(boxed);
         return emit_fused_receiver_test(blk, &bits).biased;
@@ -978,6 +983,9 @@ fn emit_owner_proof(
         let receiver = emit_fused_receiver_test(blk, &bits);
         blk.cond_br(&receiver.is_object_pointer, &owner_l, miss);
         ctx.current_block = owner;
+        // PERRY_VERIFY_FACTS=1: past the receiver test the value must be an
+        // owner of the site's brands (`held_extent::verify`).
+        super::held_extent::verify(ctx, boxed, kind, proven, None);
         return receiver.biased;
     }
     let header = ctx.new_block("tael.header");
@@ -1381,7 +1389,6 @@ fn emit_admitted_address(
             (index, None)
         }
         None => {
-            super::held_extent::verify(ctx, boxed, kind, admit.proven, None);
             let biased = emit_owner_proof(ctx, boxed, kind, miss, admit.proven);
             if admit.in_bounds {
                 let len = crate::verify_facts::enabled().then(|| emit_live_len(ctx, &biased));
@@ -1483,7 +1490,6 @@ fn emit_store(
                 (None, (index, "true".to_string()))
             }
             None if in_bounds => {
-                super::held_extent::verify(ctx, boxed, kind, proven, None);
                 let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
                 let len = crate::verify_facts::enabled().then(|| emit_live_len(ctx, &biased));
                 let index = emit_inbounds_index(ctx, key, len.as_deref());
@@ -1495,7 +1501,6 @@ fn emit_store(
                 (None, emit_index_below(ctx, &len, key, integer_index))
             }
             None => {
-                super::held_extent::verify(ctx, boxed, kind, proven, None);
                 let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
                 let admitted = emit_index(ctx, &biased, key, integer_index);
                 (Some(biased), admitted)
