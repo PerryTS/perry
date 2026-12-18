@@ -277,7 +277,7 @@ fn has_try(stmts: &[Stmt]) -> bool {
     })
 }
 
-fn brands(kind: u8) -> Vec<u8> {
+pub(crate) fn brands(kind: u8) -> Vec<u8> {
     if kind == 1 {
         super::u8_buffer_read::U8_BRANDS.to_vec()
     } else {
