@@ -237,6 +237,30 @@ fn a_view_hold_refreshes_through_its_shape_helper() {
         !helper.contains("call "),
         "the refresh helper calls:\n{helper}"
     );
+    // A module split into codegen units builds the helper from its lines
+    // (the native construction path): its `<2 x i64>` return type and the
+    // pair it builds must come out as LLVM's own reader makes them.
+    let helper = format!("{helper}\n}}\n");
+    let ctx = inkwell::context::Context::create();
+    let text = crate::inprocess::parse_ir_text(&ctx, &helper, "view_helper_text")
+        .unwrap_or_else(|e| panic!("the helper does not parse alone: {e}\n{helper}"));
+    let native = crate::inprocess::parse_ir_text(&ctx, "", "view_helper_native")
+        .expect("empty module parses");
+    crate::dialect::predeclare_function_from_text(&ctx, &native, &helper).expect("predeclare");
+    crate::dialect::add_function_from_text(&ctx, &native, &helper)
+        .unwrap_or_else(|e| panic!("{e:#}\n{helper}"));
+    native.verify().expect("native helper verifies");
+    let printed = |m: &inkwell::module::Module<'_>| {
+        let all = m.print_to_string().to_string();
+        let at = all.find("define ").expect("helper define");
+        all[at..].to_string()
+    };
+    assert!(
+        printed(&native).contains("<2 x i64> @perry_ta_view_hold_"),
+        "{}",
+        printed(&native)
+    );
+    assert_eq!(printed(&native), printed(&text));
 }
 
 #[test]
