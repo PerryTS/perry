@@ -1,0 +1,5 @@
+present truthy 1 7 object
+absent falsy undefined undefined
+zero falsy 0 7
+program falsy 0 1 truthy s 2 object falsy null 1
+exact other 1 other undefined false true

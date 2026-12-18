@@ -77,6 +77,13 @@
      "returns": "jsvalue"
     },
     {
+     "name": "js_natx_rec",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
      "name": "js_natx_fail",
      "params": [
       "f64"

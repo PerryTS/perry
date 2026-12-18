@@ -621,6 +621,7 @@ fn generate<'a>(
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
     g.ext_result_sabotage = cfg.sabotage.as_deref() == Some("extresult");
     g.m.ext_callee_sabotage = cfg.sabotage.as_deref() == Some("extcallee");
+    g.m.nb_truthy_sabotage = cfg.sabotage.as_deref() == Some("nbtruthy");
     g.sitew_sabotage = cfg.sabotage.as_deref() == Some("sitew-accessor");
     g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
     if let Some(s) = g.m.stop_top.as_mut() {

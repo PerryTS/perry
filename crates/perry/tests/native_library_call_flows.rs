@@ -119,11 +119,34 @@ fn native_born_values_reach_no_program_object() {
     );
 }
 
+/// A test of a field of a native-born value: present and truthy, absent,
+/// and set to a falsy value by native code.
+const TRUTHY: &str = include_str!("fixtures/native_library_call_flows/truthy.ts");
+
+#[test]
+fn a_field_test_on_a_native_born_value_takes_both_branches() {
+    check(
+        TRUTHY,
+        include_str!("fixtures/native_library_call_flows/truthy.expected"),
+    );
+}
+
+#[test]
+fn nbtruthy_a_native_value_claimed_to_fail_its_field_test_stops() {
+    if let Some(rc) = sabotage(TRUTHY, "nbtruthy") {
+        assert_eq!(rc, 86);
+    }
+}
+
 fn born_sabotage(kind: &str) -> Option<i32> {
+    sabotage(BORN, kind)
+}
+
+fn sabotage(main: &str, kind: &str) -> Option<i32> {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     package(root)?;
-    std::fs::write(root.join("main.ts"), BORN).unwrap();
+    std::fs::write(root.join("main.ts"), main).unwrap();
     compile_run(
         root,
         &[("PERRY_VERIFY_FACTS", "1"), ("PERRY_FACTS_SABOTAGE", kind)],

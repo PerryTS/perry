@@ -9,3 +9,4 @@ export declare function arr(n: number): any;
 export declare function err(kind: number): any;
 export declare function pj(n: number): any;
 export declare function fail(kind: number): any;
+export declare function rec(kind: number): any;

@@ -4230,6 +4230,8 @@ pub struct Model {
     /// Negative control `extcallee`: a native-born value that reaches
     /// unknown code does not make a call of ⊤ foreign.
     pub ext_callee_sabotage: bool,
+    /// Negative control `nbtruthy` (`Model::native_value_apply`).
+    pub nb_truthy_sabotage: bool,
     /// Per module: a Worker of the program may run it (`Gen::worker_side`):
     /// it is reachable from a Worker entry module, or some Worker's entry
     /// is not named. A module past the end counts as one (unknown).
