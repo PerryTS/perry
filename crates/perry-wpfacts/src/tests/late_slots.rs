@@ -1,0 +1,114 @@
+//! R-LATE-SLOTS + DEL-KEY on laid-out literals: a literal stored into a
+//! dictionary whose other keys named stores add later, in other functions
+//! and through other bindings (jpeg-js's `component`), lays them out after
+//! its birth keys as reserved slots (slot known, presence not); a named
+//! delete of one of its layout keys is no HARD mark. The dictionary gets no
+//! late slots: its adds are computed-key stores.
+use super::*;
+
+fn one(src: &str) -> ProgramFacts {
+    let path = "t.ts".to_string();
+    let module = perry_parser::parse_typescript(src, &path).expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    crate::compute(&[(path, &hir)], &FactsConfig::default())
+}
+
+const JPEG: &str = r#"
+const frame: any = { components: {} as any, order: [] as number[] };
+function birth(id: number, h: number, v: number) {
+  frame.components[id] = { h, v, quantizationIdx: id };
+  frame.order.push(id);
+}
+function decode(components: any[]) {
+  for (let i = 0; i < components.length; i++) components[i].pred = 0;
+}
+function prepare() {
+  for (const id in frame.components) {
+    if (!frame.components.hasOwnProperty(id)) continue;
+    const component = frame.components[id];
+    component.blocksPerLine = component.h * 8;
+    component.blocks = [component.v];
+  }
+}
+function tables(cp: any[]) {
+  for (let j = 0; j < cp.length; j++) {
+    cp[j].quantizationTable = [cp[j].quantizationIdx];
+    delete cp[j].quantizationIdx;
+  }
+}
+birth(1, 2, 2);
+birth(2, 1, 1);
+const all = frame.order.map((id: number) => frame.components[id]);
+prepare();
+decode(all);
+tables(all);
+let s = 0;
+for (const c of all) s += c.blocks[0] + c.pred + c.blocksPerLine + c.quantizationTable[0];
+console.log(s);
+"#;
+
+#[test]
+fn component_late_keys_are_reserved_slots_and_the_delete_is_no_hard_mark() {
+    let pf = one(JPEG);
+    let t = pf
+        .templates
+        .iter()
+        .find(|t| t.birth_keys.first().is_some_and(|k| k == "h"))
+        .unwrap_or_else(|| panic!("no component template\n{}", pf.dump_text()));
+    assert!(
+        t.hard.is_none(),
+        "the named delete is no HARD mark: {:?}",
+        t.hard
+    );
+    assert!(t.prefix_stable, "{}", pf.dump_text());
+    assert!(!t.fixed_layout);
+    // First store sites in source order: pred (decode), blocksPerLine and
+    // blocks (prepare), quantizationTable (tables).
+    assert_eq!(
+        t.late_keys,
+        ["pred", "blocksPerLine", "blocks", "quantizationTable"],
+        "{}",
+        pf.dump_text()
+    );
+    assert_eq!(t.deleted, ["quantizationIdx"]);
+    let f = |k: &str| t.fields.iter().find(|f| f.key == k).unwrap();
+    let blocks = f("blocks");
+    assert_eq!(blocks.slot, Some(5));
+    assert!(blocks.reserved && !blocks.definite);
+    let q = f("quantizationIdx");
+    assert_eq!(q.slot, Some(2));
+    assert!(q.reserved && !q.definite && !q.readonly);
+    let h = f("h");
+    assert_eq!(h.slot, Some(0));
+    assert!(h.definite && !h.reserved);
+    // The dictionary: computed-key adds make no late key.
+    assert!(
+        pf.templates
+            .iter()
+            .filter(|t| t.birth_keys.is_empty())
+            .all(|t| t.late_keys.is_empty()),
+        "{}",
+        pf.dump_text()
+    );
+}
+
+#[test]
+fn a_delete_of_a_key_outside_the_layout_stays_hard() {
+    let pf = one(
+        "const d: any = {}; function mk(i: number) { d[i] = { h: i }; }\n\
+         function drop(o: any) { delete o.zz; }\n\
+         mk(1); drop(d[1]); console.log(d[1].h);",
+    );
+    let t = pf
+        .templates
+        .iter()
+        .find(|t| t.birth_keys.first().is_some_and(|k| k == "h"))
+        .unwrap();
+    assert!(
+        t.hard.as_deref().is_some_and(|h| h.contains("E7")),
+        "{:?}",
+        t.hard
+    );
+    assert!(!t.prefix_stable);
+    assert!(t.late_keys.is_empty());
+}
