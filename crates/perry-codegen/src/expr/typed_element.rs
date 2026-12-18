@@ -2416,12 +2416,23 @@ pub(crate) fn proven_int_read_kind(
     index: &Expr,
     element_offset: u32,
 ) -> Option<u8> {
+    proven_int_read(ctx, object, index, element_offset).map(|(kind, _)| kind)
+}
+
+/// `proven_int_read_kind` with the site's proof (`Proof::Owner` or
+/// `Proof::OwnerOrView`), which selects the element base.
+fn proven_int_read(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> Option<(u8, Proof)> {
     let (kind, proven) = selected_kind(ctx, object, element_offset)?;
     (matches!(proven, Proof::Owner | Proof::OwnerOrView)
         && matches!(kind, 0..=4 | KIND_UINT8_CLAMPED)
         && key_is_element_candidate(ctx, index)
         && super::ta_element_read::key_is_number(ctx, index))
-    .then_some(kind)
+    .then_some((kind, proven))
 }
 
 /// The value range of an element of integer kind `kind` (not Uint32).
@@ -2451,13 +2462,13 @@ pub(crate) fn try_lower_read_lane(
     index: &Expr,
     element_offset: u32,
 ) -> Result<Option<(String, String)>> {
-    let Some(kind) = proven_int_read_kind(ctx, object, index, element_offset) else {
+    let Some((kind, proven)) = proven_int_read(ctx, object, index, element_offset) else {
         return Ok(None);
     };
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
-    let held = held_for(ctx, object, kind, Proof::Owner);
-    let in_bounds = fixed_in_bounds(ctx, object, element_offset, Proof::Owner);
+    let held = held_for(ctx, object, kind, proven);
+    let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
     with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
         let slow = ctx.new_cold_block("tael.lane.slow");
         let done = ctx.new_block("tael.lane.done");
@@ -2466,7 +2477,7 @@ pub(crate) fn try_lower_read_lane(
         let admit = Admit {
             kind,
             integer_index,
-            proven: Proof::Owner,
+            proven,
             hoisted: hoisted.as_ref(),
             in_range,
             drop_bounds: false,
@@ -2510,7 +2521,7 @@ pub(crate) fn try_lower_read_lane(
             None,
             false,
             false,
-            vec![format!("kind={kind}"), proof_note(Proof::Owner).to_string()],
+            vec![format!("kind={kind}"), proof_note(proven).to_string()],
         );
         Ok(Some((value, nan)))
     })
