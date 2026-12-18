@@ -271,7 +271,7 @@ pub(in crate::codegen) fn compile_static_method(
         performance_now_is_clock: cross_module.performance_now_is_clock,
         process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
-        func: lf,
+        func: lf.owning_js_frame(),
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
         source_function: format!("{}.{}", class.name, f.name),
         source_function_slug: crate::expr::native_region_slug(&format!(

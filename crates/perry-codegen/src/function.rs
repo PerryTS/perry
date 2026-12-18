@@ -55,6 +55,10 @@ pub(crate) enum PreinlineAfterNaming {
     },
 }
 
+/// The attribute of a function that owns a JS stack frame
+/// ([`LlFunction::js_frame`]).
+pub(crate) const JS_FRAME_ATTR: &str = "perry-js-frame";
+
 pub struct LlFunction {
     pub name: String,
     pub return_type: LlvmType,
@@ -122,6 +126,14 @@ pub struct LlFunction {
     /// run reaches its body through the closure it creates, not a call, and
     /// the layout pass places that body in the run beside it.
     pub continuation: bool,
+    /// The function is the lowering of a JS body (a function, method,
+    /// closure or module body: one that an `FnCtx` lowered), so a call of it
+    /// is one JS call and it owns that call's stack frame. Everything else
+    /// codegen defines (a boxed entry, a guarded trampoline, a forwarder, a
+    /// helper) runs on behalf of a body's call and has no frame of its own.
+    /// Rendered as the [`JS_FRAME_ATTR`] attribute, which R-INLINE-FRAMES
+    /// reads (`inprocess/inline_frames.rs`): an inline chain lists bodies.
+    pub js_frame: bool,
     /// When true (and `force_inline` is not), emit the `inlinehint` attribute.
     /// Unlike `alwaysinline`, `inlinehint` only *raises* LLVM's inline
     /// threshold for this callee — LLVM keeps its `-O3` growth budget and can
@@ -357,6 +369,13 @@ struct ShadowFramePush {
 }
 
 impl LlFunction {
+    /// Mark this function as the lowering of a JS body ([`Self::js_frame`]):
+    /// what every `FnCtx` is built over.
+    pub(crate) fn owning_js_frame(&mut self) -> &mut Self {
+        self.js_frame = true;
+        self
+    }
+
     pub fn new(
         name: impl Into<String>,
         return_type: LlvmType,
@@ -389,6 +408,7 @@ impl LlFunction {
             nanbox_operands: false,
             startup: false,
             continuation: false,
+            js_frame: false,
             inline_hint: false,
             hot_loop_callee: false,
             has_indexed_owner_region: false,
@@ -1337,6 +1357,11 @@ impl LlFunction {
             (false, true) => " \"perry-continuation\"",
             (false, false) => "",
         };
+        let js_frame = if self.js_frame {
+            format!(" \"{JS_FRAME_ATTR}\"")
+        } else {
+            String::new()
+        };
         // On x86_64 Linux every named JS body lives in the JS text section
         // (`helpers::js_text_section`): the `Error` capture tells a JS frame
         // from a runtime one by that range. LLVM's grammar puts the
@@ -1346,7 +1371,7 @@ impl LlFunction {
             _ => String::new(),
         };
         format!(
-            "define {}{}{} @{}({}){}{}{}{}{}{}{}{}{} {{",
+            "define {}{}{} @{}({}){}{}{}{}{}{}{}{}{}{} {{",
             linkage,
             cconv,
             self.return_type,
@@ -1358,6 +1383,7 @@ impl LlFunction {
             tail_calls,
             nanbox_operands,
             startup,
+            js_frame,
             section,
             gc_strategy,
             personality
