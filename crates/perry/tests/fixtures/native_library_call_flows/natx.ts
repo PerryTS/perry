@@ -10,3 +10,5 @@ export declare function err(kind: number): any;
 export declare function pj(n: number): any;
 export declare function fail(kind: number): any;
 export declare function rec(kind: number): any;
+export declare function sum(b: ArrayBuffer | ArrayBufferView): number;
+export declare function opt(n?: number): number;

@@ -132,7 +132,9 @@ impl Gen<'_> {
         let mut exposed = Vec::new();
         for (arg, param) in args.into_iter().zip(&sig.params) {
             match param {
-                NativeParam::Checked => {}
+                // A read-only span: the elements are read during the call,
+                // nothing is written or kept, so nothing is handed.
+                NativeParam::Checked | NativeParam::Bytes => {}
                 NativeParam::Json => {
                     let reason = self.m.reason("JSON.stringify value");
                     let region = self.sync_region();

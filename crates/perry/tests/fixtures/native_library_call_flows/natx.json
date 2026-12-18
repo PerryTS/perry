@@ -89,6 +89,20 @@
       "f64"
      ],
      "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_sum",
+     "params": [
+      "bytes"
+     ],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natx_opt",
+     "params": [
+      "number?"
+     ],
+     "returns": "f64"
     }
    ],
    "targets": {

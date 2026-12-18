@@ -106,7 +106,8 @@ pub(crate) fn native_externs(
             .map(|t| match t {
                 T::Json => Some(P::Json),
                 T::JsValue | T::Ptr | T::Promise(_) => Some(P::Foreign),
-                T::String | T::I64String | T::Bool => Some(P::Checked),
+                T::Bytes => Some(P::Bytes),
+                T::String | T::I64String | T::Bool | T::OptionalF64 => Some(P::Checked),
                 t if numeric(t) => Some(P::Checked),
                 _ => None,
             })
