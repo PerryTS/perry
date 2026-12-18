@@ -237,6 +237,40 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
         args: &[ArgKind::Widget, ArgKind::Closure],
         ret: ReturnKind::Void,
     },
+    // The wheel: the closure is kept and called with four numbers (dx, dy, x, y).
+    MethodRow {
+        method: "widgetSetOnWheel",
+        runtime: "perry_ui_widget_set_on_wheel",
+        args: &[ArgKind::Widget, ArgKind::Closure],
+        ret: ReturnKind::Void,
+    },
+    // Pointer lock: true when the pointer is locked.
+    MethodRow {
+        method: "widgetLockPointer",
+        runtime: "perry_ui_widget_lock_pointer",
+        args: &[ArgKind::Widget],
+        ret: ReturnKind::I64AsBool,
+    },
+    MethodRow {
+        method: "unlockPointer",
+        runtime: "perry_ui_unlock_pointer",
+        args: &[],
+        ret: ReturnKind::Void,
+    },
+    // The closure is kept and called with two numbers (dx, dy) on each move.
+    MethodRow {
+        method: "onPointerDelta",
+        runtime: "perry_ui_app_set_on_pointer_delta",
+        args: &[ArgKind::Closure],
+        ret: ReturnKind::Void,
+    },
+    // The closure is kept and called without arguments when a lock is lost.
+    MethodRow {
+        method: "onPointerLockLost",
+        runtime: "perry_ui_app_set_on_pointer_lock_lost",
+        args: &[ArgKind::Closure],
+        ret: ReturnKind::Void,
+    },
     MethodRow {
         method: "widgetAnimateOpacity",
         runtime: "perry_ui_widget_animate_opacity",

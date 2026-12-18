@@ -122,3 +122,20 @@ pub fn set_on_mouse_move(handle: i64, callback_f64: f64) {
     let (_, mov, _) = ensure_keys(handle);
     callback::replace(mov, callback_f64);
 }
+
+// Wheel and pointer lock are not wired on this platform yet: the callbacks are kept but never
+// called, and the pointer cannot be locked (`lock_pointer` gives false).
+
+pub fn set_on_wheel(handle: i64, callback: f64) {
+    perry_ui::pointer::listen(handle, perry_ui::pointer::Event::Wheel, callback);
+}
+
+pub fn lock_pointer(_handle: i64) -> bool {
+    false
+}
+
+pub fn unlock_pointer() {}
+
+pub fn set_on_pointer_delta(callback: f64) {
+    perry_ui::pointer::set_on_delta(callback);
+}

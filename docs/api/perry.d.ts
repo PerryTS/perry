@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2184 entries across 105 modules
+// Coverage: 2189 entries across 105 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -3169,6 +3169,10 @@ declare module "perry/ui" {
   /** stdlib */
   export function onKeyUp(...args: any[]): any;
   /** stdlib */
+  export function onPointerDelta(...args: any[]): any;
+  /** stdlib */
+  export function onPointerLockLost(...args: any[]): any;
+  /** stdlib */
   export function onTerminate(...args: any[]): any;
   /** stdlib */
   export function openFileDialog(...args: any[]): any;
@@ -3411,6 +3415,8 @@ declare module "perry/ui" {
   /** stdlib */
   export function treeViewGetSelectedId(...args: any[]): any;
   /** stdlib */
+  export function unlockPointer(...args: any[]): any;
+  /** stdlib */
   export function webviewCanGoBack(...args: any[]): any;
   /** stdlib */
   export function webviewClearCookies(...args: any[]): any;
@@ -3456,6 +3462,8 @@ declare module "perry/ui" {
   export function widgetAnimatePosition(...args: any[]): any;
   /** stdlib */
   export function widgetClearChildren(...args: any[]): any;
+  /** stdlib */
+  export function widgetLockPointer(...args: any[]): any;
   /** stdlib */
   export function widgetMatchParentHeight(...args: any[]): any;
   /** stdlib */
@@ -3524,6 +3532,8 @@ declare module "perry/ui" {
   export function widgetSetOnMouseMove(...args: any[]): any;
   /** stdlib */
   export function widgetSetOnMouseUp(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnWheel(...args: any[]): any;
   /** stdlib */
   export function widgetSetOpacity(...args: any[]): any;
   /** stdlib */
