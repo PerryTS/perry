@@ -69,6 +69,7 @@ mod rest_fields;
 mod rooted;
 mod shadow_writes;
 mod site_reps;
+mod dv_watch;
 mod ta_elements;
 mod typeof_kinds;
 pub use shadow_writes::{ShadowLists, ShadowWrites};
@@ -700,6 +701,8 @@ fn generate<'a>(
     g.m.number_call_sabotage = cfg.sabotage.as_deref() == Some("numbercall");
     g.m.const_numbers = !cfg.no_const_numbers;
     g.m.const_number_sabotage = cfg.sabotage.as_deref() == Some("constnum");
+    g.m.dv_readonly_off = !dv_watch::enabled();
+    g.m.dv_readonly_sabotage = cfg.sabotage.as_deref() == Some("dvreadonly");
     g.m.arr_cap_sabotage = matches!(cfg.sabotage.as_deref(), Some("arrcap" | "densebirth"));
     g.m.arr_floor_sabotage = cfg.sabotage.as_deref() == Some("arrfloor");
     g.m.arr_append_sabotage = cfg.sabotage.as_deref() == Some("arrappend");

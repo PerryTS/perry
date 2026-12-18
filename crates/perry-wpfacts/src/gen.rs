@@ -579,6 +579,9 @@ pub struct Gen<'a> {
     /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
     /// is held by nothing after the operator. Taken by `expr`.
     pub conv_operand: bool,
+    /// R-DV-READONLY: the `.buffer` read node (and its offset) of the
+    /// `new DataView` being generated (`gen_expr/classes/construct.rs`).
+    pub(crate) dv_buf_arg: Option<(NodeId, u32)>,
     /// DECISIONS 217: the expression being generated is a [[Set]] whose key
     /// the program checks (`Gen::expr`); its store sites get
     /// `StoreSite::proto_checked`.
@@ -1137,6 +1140,7 @@ impl<'a> Gen<'a> {
             trip_caps: Default::default(),
             zs_ok: false,
             conv_operand: false,
+            dv_buf_arg: None,
             set_checked: false,
             conv_here: false,
             conv_wrap: false,

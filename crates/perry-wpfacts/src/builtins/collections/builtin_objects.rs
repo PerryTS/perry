@@ -17,6 +17,11 @@ pub(in crate::builtins) fn bobj_method(
     name: Option<&str>,
     call: CallId,
 ) {
+    // R-DV-READONLY (c): a native member other than a read-only one runs
+    // with `this` = a DataView of a watch.
+    if what == "DataView" {
+        crate::dv_watch::method(m, t, name);
+    }
     let born = members::realm_born(what);
     if let Some(name) = name {
         let callable = match born {

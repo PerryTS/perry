@@ -1274,6 +1274,8 @@ impl Model {
         if !self.construct_done.insert((call, t)) {
             return;
         }
+        // R-DV-READONLY (a): a watched `new DataView` runs another callee.
+        crate::dv_watch::construct(self, call, t);
         // `new` of a bare marker: of an unknown constructor (DECISIONS 119).
         if self.bare_marker(t) {
             self.mark_escape_why(t, &|_| "new: of a marker".into());

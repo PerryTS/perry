@@ -932,6 +932,11 @@ impl<'a> Gen<'a> {
         args: Vec<NodeId>,
         spread: Vec<NodeId>,
     ) -> NodeId {
+        if let Some((n, offset)) = self.dv_buf_arg.take() {
+            if name == "DataView" && args.first() == Some(&n) && spread.is_empty() {
+                crate::dv_watch::watch(&mut self.m, n, _fx.module, offset);
+            }
+        }
         // `new Array(k)` of an integer literal: the length its birth has,
         // when the runtime backs it densely (`capacity >= k`, every slot a
         // hole: `js_array_constructor_single`). A longer one has length `k`

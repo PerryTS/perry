@@ -1834,12 +1834,20 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 what: "TypedArray" | "Buffer" | "DataView",
                 ..
             }
-        ) && !m.ta_buffer_seen.contains(&tm)
-            && ["buffer", "byteOffset", "parent", "offset"]
-                .iter()
-                .any(|n| m.key_may_name_str(key, n))
-        {
-            m.ta_buffer_seen.insert(tm);
+        ) {
+            // R-DV-READONLY (b): a DataView of a watch read under a key
+            // other than its read-only members opens the watch.
+            crate::dv_watch::key_read(m, t, key);
+            // A named `byteOffset` (Buffer: `offset`) read is a Number from
+            // an internal slot (23.2.3.4, 25.3.4.2; Node's `offset`): it keeps
+            // no memory. `buffer` and Node's `parent` give the ArrayBuffer.
+            if !m.ta_buffer_seen.contains(&tm)
+                && ["buffer", "parent"].iter().any(|n| m.key_may_name_str(key, n))
+                && !(m.key_may_name_str(key, "buffer")
+                    && crate::dv_watch::buffer_read(m, tm, key, dst))
+            {
+                m.ta_buffer_seen.insert(tm);
+            }
         }
     }
     // An internal slot (`effects::internal_atom`) is no property of a realm

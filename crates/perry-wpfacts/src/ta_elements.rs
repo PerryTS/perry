@@ -40,8 +40,9 @@
 //! owner is its own root, a view has the roots of every token it was made
 //! from (a source that is no object, or a chain deeper than 8, has unknown
 //! roots). A root is EXPOSED when a token of a template with that root is
-//! observed by a read that may name its `buffer`, `byteOffset`, `parent` or
-//! `offset` (`Model::ta_buffer_seen`) or reached unknown code (escaped), or
+//! observed by a read that may name its `buffer` or Node's `parent`
+//! (`Model::ta_buffer_seen`; a `buffer` read that only feeds a read-only
+//! DataView is not one, R-DV-READONLY `dv_watch`) or reached unknown code (escaped), or
 //! when the root is no typed-array owner (an ArrayBuffer the program
 //! holds). The fact holds only for a view none of whose roots is exposed
 //! (and with known roots), and only while no exposed template has unknown
@@ -160,9 +161,11 @@ fn roots(m: &Model, tm: u32, depth: u32, out: &mut std::collections::HashSet<u32
 }
 
 impl Views {
-    fn new(m: &Model) -> Views {
+    fn new(m: &Model, probe: Option<&mut Vec<String>>) -> Views {
         let mut v = Views::default();
         let mut seen: std::collections::HashSet<u32> = m.ta_buffer_seen.iter().copied().collect();
+        // R-DV-READONLY: the sources of an open watch are seen.
+        seen.extend(crate::dv_watch::seen(m, probe));
         for t in 0..m.toks.len() as u32 {
             if let TokKind::Obj(tm, _) = m.toks[t as usize] {
                 if m.is_escaped(t) && (m.ta_views.contains_key(&tm) || m.ta_elem.contains_key(&tm))
@@ -310,7 +313,7 @@ pub(crate) fn collect(
     }
     let with_copies =
         |n: NodeId| std::iter::once(n).chain(copies.get(&n).into_iter().flatten().copied());
-    let views = Views::new(m);
+    let views = Views::new(m, probe.as_deref_mut());
     // (module, offset) -> every receiver copy of the site: each HIR copy
     // sharing the offset (an inlined call's clone beside the original
     // body) and each summary instance's copy of it.

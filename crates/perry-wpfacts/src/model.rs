@@ -3479,10 +3479,25 @@ pub struct Model {
     /// receiver tokens it was made from (`typed_array_methods`).
     pub ta_views: FxHashMap<TmplId, (bool, Vec<Tok>)>,
     /// R-TA-VIEW: templates of typed arrays, Buffers and DataViews a read
-    /// that may name `buffer`, `byteOffset`, `parent` or `offset` reached
-    /// (`builtins::loads::tok_read`): their buffer is observed, so another
-    /// view, a transfer or a detach may reach it.
+    /// that may name `buffer` or `parent` reached (`builtins::loads::
+    /// tok_read`; a named `byteOffset` / `offset` read is a Number):
+    /// their buffer is observed, so another view, a transfer or a detach
+    /// may reach it. R-DV-READONLY (`dv_watch`) adds the sources of open
+    /// watches after the solve.
     pub ta_buffer_seen: crate::pts::FxHashSet<TmplId>,
+    /// R-DV-READONLY (`dv_watch`): the `.buffer` read node that is the
+    /// buffer argument of an intrinsic `new DataView(..)`, by its watch.
+    pub dv_buf_reads: FxHashMap<NodeId, u32>,
+    /// R-DV-READONLY: one watch per such construct (`dv_watch::DvWatch`).
+    pub dv_watch: Vec<crate::dv_watch::DvWatch>,
+    /// R-DV-READONLY: the watch of a DataView template born at a watched
+    /// construct.
+    pub dv_of: FxHashMap<TmplId, u32>,
+    /// `PERRY_FACTS_DV_READONLY=0`: no watch (every `.buffer` read is seen).
+    pub dv_readonly_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=dvreadonly`): no watch ever
+    /// opens.
+    pub dv_readonly_sabotage: bool,
     /// Rule TA-LEN (`Model::ta_fixed_len`): the length a typed-array
     /// template is born with (-1 when its births disagree) and the Array
     /// literal nodes it was constructed from, whose iteration must stay the
