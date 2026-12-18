@@ -3115,7 +3115,7 @@ pub struct Model {
     pub acc_groups: FxHashMap<(Tok, Key), AccGroup>,
     /// Finite fallback: the one call of a non-function accessor value per
     /// (value, setter), joined by every group it hangs off
-    /// (`group_call`): receiver, stored value, result and throw region.
+    /// (`fallback_group_call`): receiver, stored value, result and throw region.
     pub fallback_group_calls: FxHashMap<(Tok, bool), (NodeId, NodeId, NodeId, NodeId)>,
     /// Reused token buffers (no allocation per rule application).
     pub bufs: Vec<Vec<Tok>>,
@@ -4918,8 +4918,6 @@ pub struct AccGroup {
     /// is unknown returns ⊤ whatever its receiver): it feeds each
     /// sub-group's result.
     pub ar: NodeId,
-    pub st: NodeId,
-    pub sp: NodeId,
     /// What the group's getters throw: it reaches the region of every
     /// read or call that runs them (`group_hit`); [[Get]] runs only the
     /// getter (ECMA-262 10.1.8.1).
@@ -4928,26 +4926,34 @@ pub struct AccGroup {
     /// store that runs them; [[Set]] runs only the setter (10.1.9.2).
     pub rs: NodeId,
     pub has_setter: bool,
-    /// Store sources waiting for a first setter.
-    pub pending: Vec<NodeId>,
+    /// Store sources waiting for a first setter, with the sub-group key of
+    /// the store's receiver.
+    pub pending: Vec<(u32, NodeId)>,
     /// Rule R-ACC-RECV: the group's sub-groups by receiver layout
     /// (`recv_lay` of the hit's origin), and their keys in creation order.
     pub subs: FxHashMap<u32, AccSub>,
     pub lays: Vec<u32>,
-    /// The getter values every sub-group's call is bound to.
+    /// The getter and the setter values every sub-group's calls are bound
+    /// to.
     pub getters: Vec<Tok>,
+    pub setters: Vec<Tok>,
 }
 
 /// Rule R-ACC-RECV: one receiver layout of an accessor group. A [[Get]]
 /// that finds an accessor runs `Call(getter, Receiver)` (ECMA-262 10.1.8.1
 /// step 7): `getc` is that call for the receivers of this layout, with
-/// `gt` as its `this` operand and `ar` as its result, bound to each getter
-/// of the group as any call is (`call_tok`).
+/// `gt` as its `this` operand and `ar` as its result. A [[Set]] runs
+/// `Call(setter, Receiver, « V »)` (10.1.9.2 step 7): `setc`, with `st` as
+/// its `this` operand and `sp` as its one argument. Each call is bound to
+/// each getter or setter of the group as any call is (`call_tok`).
 #[derive(Clone, Copy, Debug)]
 pub struct AccSub {
     pub gt: NodeId,
     pub ar: NodeId,
     pub getc: CallId,
+    pub st: NodeId,
+    pub sp: NodeId,
+    pub setc: CallId,
 }
 
 pub const NO_NODE: NodeId = u32::MAX;

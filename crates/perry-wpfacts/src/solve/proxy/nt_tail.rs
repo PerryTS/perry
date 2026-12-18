@@ -1153,7 +1153,7 @@ impl Model {
             // that finds it calls it (10.1.8.1 step 7, 10.1.9.2 step 7:
             // Call( getter, Receiver ), Call( setter, Receiver, « V » )): the
             // accessor group's call of a non-program function value
-            // (`group_call`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
+            // (`sub_bind`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
             // the apply trap or the forward once its target is callable).
             Cons::Accessor { .. } | Cons::DefineAnyKey { .. } => {
                 let function_operand = match *c {

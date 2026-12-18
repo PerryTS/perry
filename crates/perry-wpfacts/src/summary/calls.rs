@@ -359,7 +359,7 @@ impl Model {
     /// summaries counts as a program call and keeps its own id.
     /// TERMINATES only with finitely many roots: a root is also a call the
     /// solver pushes itself (a protocol touch, one per (token, protocol);
-    /// an accessor group's call, one per (holder, key, value); a Proxy
+    /// an accessor group's calls, two per (holder, key, receiver layout); a Proxy
     /// forward; `bound_merged`), so in the precise solve the roots grow
     /// with the tokens and nothing here bounds them: the precise solve ends
     /// at its work and size bounds (`FactsConfig::max_work`, `max_pts`,

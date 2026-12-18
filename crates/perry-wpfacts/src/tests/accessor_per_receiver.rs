@@ -111,3 +111,72 @@ fn sabotage_hands_a_read_another_receivers_result() {
     let k2 = kind(&pf, "K2", "f");
     assert!(!holds(k2, "P"), "K2.f {k2:?}\n{}", pf.dump_text());
 }
+
+fn stored(pf: &ProgramFacts) {
+    let (d1, d2) = (kind(pf, "D1", "x_"), kind(pf, "D2", "x_"));
+    assert!(
+        !d1.top && holds(d1, "P") && !d2.top && d2.objs.is_empty(),
+        "D1.x_ {d1:?}\nD2.x_ {d2:?}\n{}",
+        pf.dump_text()
+    );
+}
+
+// Node: prints `7 string`.
+#[test]
+fn a_setter_stores_into_its_own_receiver() {
+    stored(&facts(
+        "class P { lm = 7; }
+         class Base { set x(v: any) { (this as any).x_ = v; } }
+         class D1 extends Base { x_: any = 0; }
+         class D2 extends Base { x_: any = 0; }
+         const d1 = new D1(), d2 = new D2();
+         d1.x = new P();
+         d2.x = 's';
+         console.log(d1.x_.lm, typeof d2.x_);",
+    ));
+}
+
+// Node: prints `7 string`.
+#[test]
+fn reflect_set_runs_the_setter_on_the_given_receiver() {
+    stored(&facts(
+        "class P { lm = 7; }
+         class Base { set x(v: any) { (this as any).x_ = v; } }
+         class D1 extends Base { x_: any = 0; }
+         class D2 extends Base { x_: any = 0; }
+         const d1 = new D1(), d2 = new D2();
+         Reflect.set(Base.prototype, 'x', new P(), d1);
+         Reflect.set(d1, 'x', 's', d2);
+         console.log(d1.x_.lm, typeof d2.x_);",
+    ));
+}
+
+// Node: prints `7 string u,v`.
+#[test]
+fn computed_key_accessor_pairs_run_on_each_receiver() {
+    let pf = facts(
+        "class P { lm = 7; }
+         class T { }
+         class T1 extends T { m_: any = 0; }
+         class T2 extends T { m_: any = 0; }
+         class K1 { f: any = 0; }
+         class K2 { f: any = 0; }
+         const k1 = new K1(), k2 = new K2();
+         const names = ['u', 'v'];
+         for (const nm of names) Object.defineProperty(T.prototype, nm, {
+           get(this: any) { return this.m_; },
+           set(this: any, x: any) { this.m_ = x; },
+         });
+         const t1: any = new T1(), t2: any = new T2();
+         for (const nm of names) { t1[nm] = new P(); t2[nm] = 's'; }
+         for (const nm of names) { k1.f = t1[nm]; k2.f = t2[nm]; }
+         console.log(k1.f.lm, typeof k2.f, names.join());",
+    );
+    let (m1, m2) = (kind(&pf, "T1", "m_"), kind(&pf, "T2", "m_"));
+    let (k1, k2) = (kind(&pf, "K1", "f"), kind(&pf, "K2", "f"));
+    assert!(
+        holds(m1, "P") && m2.objs.is_empty() && holds(k1, "P") && k2.objs.is_empty(),
+        "T1.m_ {m1:?}\nT2.m_ {m2:?}\nK1.f {k1:?}\nK2.f {k2:?}\n{}",
+        pf.dump_text()
+    );
+}
