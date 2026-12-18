@@ -1852,7 +1852,7 @@ impl Model {
                 .is_some_and(|attrs| attrs & perry_abi::LAYOUT_KEY_NON_ENUMERABLE != 0)
     }
 
-    pub(super) fn define_site(&self, site: SiteId) -> bool {
+    pub(crate) fn define_site(&self, site: SiteId) -> bool {
         self.stores
             .get(site as usize)
             .is_some_and(|s| s.desc.starts_with("defineProperty"))

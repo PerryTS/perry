@@ -11,7 +11,7 @@ mod facts;
 mod fields;
 mod order;
 mod statics;
-pub(super) use build::{layout_exit, template_facts};
+pub(super) use build::{accessor_exit, layout_exit, template_facts};
 use chain::{chain_tokens, native_root, plain_chain, rule_m_problem};
 pub use facts::{FieldFacts, KindFact, TemplateFacts};
 pub(super) use fields::private_own_slot;

@@ -20,7 +20,7 @@ pub(in crate::derive) fn template_facts(
         .or_else(|| {
             ts.iter().find_map(|&t| layout_exit(m, tm, t)).map(|a| {
                 format!(
-                    "accessor defined on the layout key {} (layout exit)",
+                    "definition on the layout key {} (layout exit)",
                     m.atoms[a as usize]
                 )
             })
@@ -436,7 +436,52 @@ pub(in crate::derive) fn template_facts(
 /// `layout_desc::prepare_hole_define`, `object_ops::define_property`), so no
 /// layout claim of the template survives it. (An accessor on a birth key is
 /// E5 HARD at the definition already: `Cons::DefineKey`.)
+///
+/// A data or generic definition (`Object.defineProperty`,
+/// `Reflect.defineProperty`, `Object.defineProperties`; rules D2 / D3,
+/// `Model::late_defined`) of such a key leaves the layout as well when it
+/// meets the key present ([[DefineOwnProperty]] of an existing property,
+/// ECMA-262 10.1.6.3 step 5 on: after the key's store, a second definition,
+/// the same definition run twice on one object), with any attributes, the
+/// default ones included: the runtime keeps the layout only for the
+/// definition that meets the slot's hole (`layout_desc::prepare_hole_define`).
+/// The solve orders no definition against the key's presence, and the
+/// layout is the template's (every birth site shares it), so a definition
+/// of a key some program store writes may meet it present. A key no store
+/// writes is no layout key (the value a definition stores is the
+/// definition's own, `Model::define_site`): its definitions, the first and
+/// the later ones, keep the layout.
 pub(in crate::derive) fn layout_exit(m: &Model, tm: TmplId, t: Tok) -> Option<Atom> {
+    accessor_exit(m, tm, t).or_else(|| {
+        if m.defcls_sabotage {
+            return None;
+        }
+        // A program store of the key: the value a definition stores is the
+        // definition's own.
+        let stored = |a: Atom| {
+            m.writers.get(&(tm, a)).is_some_and(|w| {
+                w.ctor
+                    .iter()
+                    .chain(w.post.iter())
+                    .any(|&s| !m.define_site(s))
+            })
+        };
+        // The solve fills the list in worklist order: the key reported is
+        // the first by name.
+        m.late_defined
+            .get(&tm)?
+            .iter()
+            .copied()
+            .filter(|&a| stored(a))
+            .min_by_key(|&a| &m.atoms[a as usize])
+    })
+}
+
+/// The accessor case of [`layout_exit`]: an accessor defined on a key the
+/// layout holds. It decides alone where the claim is no layout claim: a
+/// data or generic definition installs no code and leaves every other key
+/// own writable data or absent (`store::value_free_layout`).
+pub(in crate::derive) fn accessor_exit(m: &Model, tm: TmplId, t: Tok) -> Option<Atom> {
     // R-MAP-KEYS: an accessor of the numeric class may be under any
     // numeric name the layout holds: no layout claim survives it.
     let num = m.atom_index.get(crate::model::NUM_KEY).copied();

@@ -187,6 +187,14 @@ impl Model {
                                     self.flush_present_reads(tm);
                                 }
                                 *self.adds_keys.entry(tm).or_default() += 1;
+                                // The definition creates `key` where it
+                                // meets it absent. A key the layout holds
+                                // (one a program store writes) it may meet
+                                // present: `layout_exit`.
+                                let ks = self.late_defined.entry(tm).or_default();
+                                if !ks.contains(&key) {
+                                    ks.push(key);
+                                }
                                 if data {
                                     self.virt_revoke(t, Some(key));
                                     let ks = self.defined_keys.entry(tm).or_default();

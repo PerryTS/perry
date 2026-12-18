@@ -2903,6 +2903,18 @@ pub struct Model {
     /// plain own data slot (`derive::own_data_or_absent_why`, key-scoped;
     /// the template's other keys keep their facts).
     pub defined_keys: FxHashMap<TmplId, Vec<Atom>>,
+    /// The named keys a definition names on a template's objects without
+    /// the E5 mark (rules D2 / D3: a data, generic or accessor descriptor
+    /// under a key that is no birth key). Such a definition creates the key
+    /// only where it meets it absent (ECMA-262 10.1.6.3 step 2); where a
+    /// program store writes the key too, the layout holds it and the
+    /// definition may meet it present (step 5 on): the object leaves its
+    /// layout (`derive::template::layout_exit`).
+    pub late_defined: FxHashMap<TmplId, Vec<Atom>>,
+    /// `PERRY_FACTS_SABOTAGE=defcls`: a data or generic definition of a key
+    /// the layout holds keeps the layout claims (negative control of
+    /// `layout_exit`; verify-facts must stop).
+    pub defcls_sabotage: bool,
     /// Rule BD-A: the attribute entry of each birth key a class's
     /// constructor defines with a literal data descriptor
     /// (`CtorPhase::birth_defines`), on the defining class's template.
