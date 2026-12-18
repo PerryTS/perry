@@ -986,6 +986,7 @@ pub(crate) unsafe fn delete_untabled(obj: *mut ObjectHeader, key: &[u8]) -> Opti
                     slot,
                 );
             if hole && super::layout_desc::is_family_object(obj) {
+                super::layout_desc::debug_assert_fixed_slots(obj);
                 return Some(true);
             }
             // A refused delete changes nothing, so it establishes no
@@ -1010,6 +1011,7 @@ pub(crate) unsafe fn delete_untabled(obj: *mut ObjectHeader, key: &[u8]) -> Opti
             }
             if super::layout_desc::is_family_object(obj) {
                 // An absent family spelling has no order entry to retire.
+                super::layout_desc::debug_assert_fixed_slots(obj);
                 return Some(true);
             }
         }
