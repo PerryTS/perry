@@ -711,6 +711,40 @@ unsafe fn estimate_initial_capacity(
         .min(u32::MAX as u64) as u32
 }
 
+/// Generic join converts the separator before the first Get, then each
+/// element before the next Get. Even a hole must be read through a Proxy.
+pub(super) fn join_array_like(
+    length: i64,
+    separator: f64,
+    get: impl Fn(i64) -> f64,
+) -> *mut StringHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let separator = (separator.to_bits() != TAG_UNDEFINED)
+        .then(|| scope.root_string_ptr(crate::builtins::js_template_string_coerce(separator)));
+    let mut result = DirectJoinBuilder::new(&scope, 64);
+    for index in 0..length {
+        if index != 0 {
+            if let Some(separator) = separator {
+                result.append_separator(separator);
+            } else {
+                result.append_static(b",");
+            }
+        }
+        let element = get(index);
+        result.refresh_after_gc();
+        let value = JSValue::from_bits(element.to_bits());
+        if value.is_null() || value.is_undefined() || element.to_bits() == TAG_HOLE {
+            continue;
+        }
+        let iteration = crate::gc::RuntimeHandleScope::new();
+        let element = iteration.root_nanbox_f64(element);
+        let string = crate::builtins::js_template_string_coerce(element.get_nanbox_f64());
+        result.refresh_after_gc();
+        result.append_rooted_string(string);
+    }
+    result.finish()
+}
+
 fn join_values(
     arr: *const ArrayHeader,
     separator: *const StringHeader,

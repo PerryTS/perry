@@ -1209,37 +1209,16 @@ pub extern "C" fn js_arraylike_at(recv: f64, index: f64) -> f64 {
     al_get(recv_h.get_nanbox_f64(), k as i64)
 }
 
-/// Materialise `recv` into a fresh real array (holes preserved as `TAG_HOLE`)
-/// for the delegating `join` path.
-fn materialize(recv: f64) -> *mut ArrayHeader {
-    let len = al_length(recv);
-    let arr = js_array_alloc_with_length(len.max(0) as u32);
-    let elems = unsafe { crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64 };
-    for k in 0..len {
-        if !al_has(recv, k) {
-            continue; // leave the hole
-        }
-        let v = al_get(recv, k);
-        unsafe {
-            // GC_STORE_AUDIT(BARRIERED): note_array_slot below re-stores this slot with the barrier.
-            ptr::write(elems.add(k as usize), v);
-            note_array_slot(arr, k as usize, v.to_bits());
-        }
-    }
-    arr
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_join(recv: f64, sep: f64) -> f64 {
-    let recv = to_object(recv);
-    let arr = materialize(recv);
-    let sep_ptr = if sep.to_bits() == TAG_UNDEFINED {
-        ptr::null()
-    } else {
-        crate::value::js_jsvalue_to_string(sep) as *const crate::string::StringHeader
-    };
-    let s = crate::array::js_array_join(arr, sep_ptr);
-    f64::from_bits(JSValue::string_ptr(s).bits())
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let sep = scope.root_nanbox_f64(sep);
+    let recv = scope.root_nanbox_f64(to_object(recv));
+    let len = al_length(recv.get_nanbox_f64());
+    let joined = super::join::join_array_like(len, sep.get_nanbox_f64(), |index| {
+        al_get(recv.get_nanbox_f64(), index)
+    });
+    f64::from_bits(JSValue::string_ptr(joined).bits())
 }
 
 #[unsafe(no_mangle)]
