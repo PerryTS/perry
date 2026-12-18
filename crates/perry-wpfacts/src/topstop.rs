@@ -100,12 +100,13 @@ pub struct StopTop {
     pub(crate) nopos: FxHashMap<(&'static Location<'static>, &'static str, &'static str), u64>,
     /// The solver line that attached a rule with no position, by (node, index).
     pub(crate) cons_at: FxHashMap<(NodeId, u32), &'static Location<'static>>,
-    /// The program position of each copy edge, keyed `a << 32 | b`.
-    pub(crate) edge_pos: FxHashMap<u64, (u32, u32)>,
+    /// The program position of each copy edge. Keyed by the pair, not `a << 32 | b`:
+    /// FxHasher buckets by the low bits, so every edge into one node collided.
+    pub(crate) edge_pos: FxHashMap<(NodeId, NodeId), (u32, u32)>,
     /// A copy edge made with no program position, keyed as `edge_pos`: the
     /// solver line that made it, the rule being applied and the phase.
     pub(crate) edge_at: FxHashMap<
-        u64,
+        (NodeId, NodeId),
         (
             &'static Location<'static>,
             Option<(NodeId, Cons)>,
@@ -793,7 +794,7 @@ impl Model {
                 k += 1;
                 let p = s
                     .edge_pos
-                    .get(&((a as u64) << 32 | n as u64))
+                    .get(&(a as NodeId, n))
                     .copied()
                     .unwrap_or(NOPOS);
                 if p == NOPOS {
@@ -824,7 +825,7 @@ impl Model {
         // An edge with no position: where it comes from and the solver
         // line that made it (each one a position bug of that line).
         for &a in nopos.iter().take(5) {
-            let (at, rule, phase) = match s.edge_at.get(&((a as u64) << 32 | n as u64)) {
+            let (at, rule, phase) = match s.edge_at.get(&(a as NodeId, n)) {
                 Some(&(l, r, ph)) => (format!("{}:{}", l.file(), l.line()), r, ph),
                 None => ("(not recorded)".to_string(), None, ""),
             };
@@ -1481,7 +1482,7 @@ impl Model {
             for &a in preds.get(&b).map_or(&[][..], |v| &v[..]) {
                 let p = s
                     .edge_pos
-                    .get(&((a as u64) << 32 | b as u64))
+                    .get(&(a, b))
                     .copied()
                     .unwrap_or(NOPOS);
                 if p != NOPOS {
