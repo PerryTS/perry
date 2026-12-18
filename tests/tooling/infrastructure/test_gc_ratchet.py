@@ -1582,7 +1582,6 @@ class ProbeRunEnvDeliveryTests(unittest.TestCase):
         self.assertEqual(row["false_root_excess_bytes"], 0)
 
 
-
 class TraceCompileEnvTests(unittest.TestCase):
     """The traced executable must be compiled able to print what it is run for.
 
@@ -1617,6 +1616,7 @@ class TraceCompileEnvTests(unittest.TestCase):
         seen = self._compile_env(instruments=False)
         self.assertNotIn("PERRY_GC_INSTRUMENTS", seen)
         self.assertNotIn("PERRY_GC_DIAG", seen)
+
 
 class ProbeRunEnvGateTests(unittest.TestCase):
     """A run under a different arm is not a comparison."""
