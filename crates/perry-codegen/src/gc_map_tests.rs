@@ -1221,6 +1221,61 @@ fn inline_chain_pairs_are_leb128_ordinal_deltas() {
     assert_eq!(inline_chains::pair_bytes(&[(70_000, 2)]), vec![0xf0, 0xa2, 0x04, 2]);
 }
 
+/// Mach-O: `live_support` keeps the cold entry with its caller, but a
+/// function the link reaches only through that entry is marked after the
+/// pass that decides its own `live_support` name record, so the record is
+/// stripped and the inlined frame is rendered without a name (dropped). The
+/// caller's own atom has to reference each chain function.
+#[test]
+fn macho_chain_functions_are_referenced_from_the_callers_atom() {
+    let body = |name: &str| format!("{name}:\n\t.cfi_startproc\n\tret\n\t.cfi_endproc\n");
+    let asm = sample_asm()
+        .replacen(
+            "_probe_fn:\n\tret\n",
+            &format!(
+                "{}\t.p2align\t2\n{}",
+                body("_probe_fn"),
+                body("\"_callee_a$sig\"")
+            ),
+            1,
+        )
+        .replacen(
+            "\t.quad\t0\n\t.long\t64\n",
+            &format!("\t.quad\t{}\n\t.long\t64\n", inline_chain_statepoint_id(1)),
+            1,
+        );
+    let chains: InlineChains = vec![vec![
+        "callee_a$sig".to_string(),
+        "callee_b".to_string(),
+        "callee_a$sig".to_string(),
+    ]];
+    for (target, branch) in [
+        ("arm64-apple-macosx15.0.0", "b"),
+        ("x86_64-apple-macosx15.0.0", "jmp"),
+    ] {
+        let (out, _) = compact_stack_map_asm_with_chains(&asm, target, &chains)
+            .unwrap()
+            .unwrap();
+        // After the caller's last instruction and unwind range, before the
+        // next symbol: inside the caller's atom, never reached. Each
+        // function once, defined here or in another unit.
+        let kept = format!(
+            "_probe_fn:\n\t.cfi_startproc\n\tret\n\t.cfi_endproc\n\
+             \t{branch}\t\"_callee_a$sig\"\n\t{branch}\t_callee_b\n\t.p2align\t2\n"
+        );
+        assert!(out.contains(&kept), "{target}: {out}");
+        assert_eq!(out.matches(&format!("\t{branch}\t")).count(), 2, "{out}");
+        assert!(out.contains("\t.long\t_callee_b-lperry_gcinl0\n"), "{out}");
+        assert!(!out.contains(".reloc"), "{out}");
+    }
+    // A caller without an end of its own cannot carry the references: the
+    // compile fails instead of losing the frame's name.
+    let open = asm.replacen("\tret\n\t.cfi_endproc\n", "\tret\n", 1);
+    let err =
+        compact_stack_map_asm_with_chains(&open, "arm64-apple-macosx15.0.0", &chains).unwrap_err();
+    assert!(err.contains("no `.cfi_endproc`"), "{err}");
+}
+
 #[test]
 fn inline_chains_go_to_a_cold_table_and_leave_the_stream_alone() {
     let plain = sample_with_id(0, false);
