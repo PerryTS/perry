@@ -24,6 +24,11 @@
 //!   names that body's function, so the physical frame is the body's and the
 //!   chain does not list the body again.
 //!
+//! A function with no frame and no stack maps (the guard entry of an indexed
+//! clone, its boxed-ABI adapter) is inlined first, alone
+//! ([`inline_forwarders`]): every inline site of a body is then judged in the
+//! function its copy lands in.
+//!
 //! Three steps, all in this process (the external `opt` path never inlines
 //! a body that can record frames: admission requires `supported`):
 //! - [`prepare`], before `always-inline`: a line-0 subprogram on every
@@ -193,6 +198,57 @@ fn has_stack_maps(f: LLVMValueRef) -> bool {
         let gc = LLVMGetGC(f);
         !gc.is_null() && std::ffi::CStr::from_ptr(gc).to_bytes() == b"statepoint-example"
     }
+}
+
+/// Before [`prepare`]: inline the forwarders, and only them.
+///
+/// A forwarder is an inlinable function that owns no frame and has no stack
+/// maps: it routes a call to a body (a guard entry, a boxed-ABI adapter).
+/// [`prepare`] refuses a recording body at a caller without stack maps, and
+/// the refusal is a call-site attribute the inliner copies with the call.
+/// Judged inside the forwarder, the body stayed a call in every function the
+/// forwarder was inlined into, stack maps or not (AWFY Richards:
+/// `findTask$idx_u31_N$i32` out of line below `queuePacket$sig`). With the
+/// forwarders gone from their callers first, each site of a body is judged
+/// in the function its copy lands in. A forwarder's own physical function
+/// keeps the call, as before: it has no record to carry a chain.
+///
+/// `inline` runs `always-inline`; the bodies with a frame or with stack maps
+/// are not inlinable while it runs.
+pub(super) fn inline_forwarders(
+    module: &Module<'_>,
+    inline: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let always = enum_kind("alwaysinline");
+    let inlinable: Vec<LLVMValueRef> = functions(module)
+        .into_iter()
+        .filter(|&f| is_definition(f) && has_fn_enum_attr(f, always))
+        .collect();
+    let (forwarders, bodies): (Vec<LLVMValueRef>, Vec<LLVMValueRef>) = inlinable
+        .iter()
+        .partition(|&&f| !owns_frame(f) && !has_stack_maps(f));
+    let held: HashSet<usize> = bodies.iter().map(|&f| f as usize).collect();
+    // Only a forwarder that calls a body changes where a site is judged.
+    let routes = forwarders.iter().any(|&f| {
+        instructions(f)
+            .into_iter()
+            .filter(|&i| is_call(i))
+            .filter_map(called_function)
+            .any(|c| held.contains(&(c as usize)))
+    });
+    if !routes {
+        return Ok(());
+    }
+    for &f in &bodies {
+        unsafe { LLVMRemoveEnumAttributeAtIndex(f, LLVMAttributeFunctionIndex, always) };
+    }
+    let ran = inline();
+    let ctx = unsafe { LLVMGetModuleContext(module.as_mut_ptr()) };
+    let attr = unsafe { LLVMCreateEnumAttribute(ctx, always, 0) };
+    for &f in &bodies {
+        unsafe { LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, attr) };
+    }
+    ran
 }
 
 /// Before `always-inline`. `None` when no body can be inlined at all.
@@ -786,14 +842,18 @@ mod tests {
             )
             .ok_or_else(|| anyhow!("no target machine"))?;
         module.set_triple(&triple);
+        let inline = || {
+            module
+                .run_passes(
+                    crate::linker::STATEPOINT_INLINE_PASS,
+                    &tm,
+                    PassBuilderOptions::create(),
+                )
+                .map_err(|e| anyhow!("{e}"))
+        };
+        inline_forwarders(&module, &inline)?;
         let prepared = prepare(&module).expect("an inlinable body");
-        module
-            .run_passes(
-                crate::linker::STATEPOINT_INLINE_PASS,
-                &tm,
-                PassBuilderOptions::create(),
-            )
-            .map_err(|e| anyhow!("{e}"))?;
+        inline()?;
         let lines = stamp(&module, &prepared, true)?;
         Ok((lines, module.print_to_string().to_string()))
     }
@@ -1056,5 +1116,41 @@ define double @caller(double %x) {FRAME} gc "statepoint-example" {{
         );
         let (lines, _) = chains_of(&ir, "recursion").unwrap();
         assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put\n"));
+    }
+
+    /// The guard entry of an indexed clone has no stack maps and no frame.
+    /// Inlined into a caller with stack maps it takes the body with it, under
+    /// a chain; its own physical function, which has no record for a chain,
+    /// keeps the call.
+    #[test]
+    fn a_body_follows_its_forwarder_into_a_caller_with_stack_maps() {
+        let ir = format!(
+            r#"
+declare void @may_collect()
+define internal double @"perry_method_C_at$idx_u31_1$i32"(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @perry_method_C_at(double %x) alwaysinline {{
+  %v = call double @"perry_method_C_at$idx_u31_1$i32"(double %x)
+  ret double %v
+}}
+define double @caller(double %x) {FRAME} gc "statepoint-example" {{
+  %v = call double @perry_method_C_at(double %x)
+  ret double %v
+}}
+"#
+        );
+        let (lines, after) = chains_of(&ir, "forwarder").unwrap();
+        assert_eq!(
+            lines,
+            format!("{INLINE_CHAIN_LINE}1\tperry_method_C_at\n"),
+            "{after}"
+        );
+        // One call of the body is left: the forwarder's own.
+        let body_call = "call double @\"perry_method_C_at$idx_u31_1$i32\"(";
+        assert_eq!(after.matches(body_call).count(), 1, "{after}");
+        let caller = after.split("@caller(").nth(1).unwrap();
+        assert!(!caller.contains("call double @"), "{after}");
     }
 }
