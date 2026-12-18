@@ -86,6 +86,23 @@
 //! use (`Narrow::unwritten`). `PERRY_FACTS_SABOTAGE=exitnarrow` pushes the
 //! narrowing unwritten again (the negative control).
 //!
+//! ## Writes in an argument list (rule ARG-WRITE)
+//!
+//! A call evaluates its callee, then its arguments left to right, then
+//! runs the body (ECMA-262 13.3.6.1 EvaluateCall, 13.3.8.1
+//! ArgumentListEvaluation). What an asserting call (rule ASSERT-CALL) or a
+//! predicate call implies, it implies of the values the arguments had
+//! when each was evaluated. A local that a later argument writes no longer
+//! holds that value when the call completes: after `chk(i, i = i + 1000)`
+//! the guard `x >= 10` of `chk` was false of the old `i`, and `i` holds
+//! the new one. So a fact of the call is kept only where the argument
+//! list writes neither its local nor a local its bound reads
+//! (`holds_past_args`; every form of a write, `written_local`). The
+//! callee of such a call is a function reference: it writes nothing, and
+//! a callee expression that could write runs before every argument.
+//! `PERRY_FACTS_SABOTAGE=assertw` keeps those facts again (the negative
+//! control).
+//!
 //! ## Writes on a leaving path
 //!
 //! A write ends the start reads for the code it can reach, not for the
@@ -211,12 +228,48 @@ fn stmt_has(s: &Stmt, p: &mut impl FnMut(&Expr) -> bool) -> bool {
     perry_hir::walker::stmt_any_expr(s, &mut |e| expr_has(e, p))
 }
 
+/// The write scan of this module: every test for "writes a local" goes
+/// through it. The local the expression `e` itself writes (its operands not
+/// looked at), in every form a write of a local has in the HIR: `LocalSet`
+/// (assignment; the compound and logical assignments, destructuring
+/// targets and `for-in` / `for-of` heads lower to it), `Update`, and the
+/// local a `with` statement's assignment falls back to when the object has
+/// no such property (`WithSet`).
+pub(crate) fn written_local(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::LocalSet(l, _) | Expr::Update { id: l, .. } => Some(*l),
+        Expr::WithSet {
+            fallback:
+                perry_hir::WithSetFallback::Local(l) | perry_hir::WithSetFallback::SloppyImplicit(l),
+            ..
+        } => Some(*l),
+        _ => None,
+    }
+}
+
 fn writes(e: &Expr, id: u32) -> bool {
-    matches!(e, Expr::LocalSet(l, _) | Expr::Update { id: l, .. } if *l == id)
+    written_local(e) == Some(id)
+}
+
+/// Rule ARG-WRITE (module docs, "Writes in an argument list"): whether
+/// the fact `f` a call implies of its arguments' values still holds when
+/// the call has completed: no argument writes the fact's local, nor a
+/// local its bound reads (closure bodies not entered: a local a closure
+/// writes is outside the narrowing scope, `scope_locals`).
+pub(crate) fn holds_past_args(f: &Implied, args: &[Expr]) -> bool {
+    !args.iter().any(|a| {
+        expr_has(a, &mut |e| {
+            written_local(e).is_some_and(|w| match f {
+                Implied::Present(id, _) => w == *id,
+                Implied::Clip(id, _, b) => w == *id || b.reads(w),
+            })
+        })
+    })
 }
 
 /// Whether running `s` may write local `id` (closure bodies not entered):
-/// an assignment or update in one of its expressions (`writes`), or a
+/// an assignment, an update or a `with` fallback write in one of its
+/// expressions (`writes`), or a
 /// declaration of `id` in it or in a statement nested in it. A function's
 /// `var` is one binding for the whole body (ECMA-262 10.2.11
 /// FunctionDeclarationInstantiation: `undefined` at entry); the HIR
@@ -225,7 +278,7 @@ fn writes(e: &Expr, id: u32) -> bool {
 /// existing binding (14.3.2.1 `VariableDeclaration : BindingIdentifier
 /// Initializer`: PutValue), a write like `x = e`. A `Let` without an
 /// initializer and a `catch` parameter bind the local afresh: counted too.
-fn stmt_writes(s: &Stmt, id: u32) -> bool {
+pub(crate) fn stmt_writes(s: &Stmt, id: u32) -> bool {
     fn declares(s: &Stmt, id: u32) -> bool {
         let own = match s {
             Stmt::Let { id: l, .. } => *l == id,
@@ -239,12 +292,10 @@ fn stmt_writes(s: &Stmt, id: u32) -> bool {
     declares(s, id) || stmt_has(s, &mut |e| writes(e, id))
 }
 
-/// The locals running `s` may write (closure bodies not entered), in every
-/// form a write of a local has in the HIR: `LocalSet` (assignment; the
-/// compound and logical assignments, destructuring targets and `for-in` /
-/// `for-of` heads lower to it), `Update`, a declaration (`stmt_writes`),
-/// and the local a `with` statement's assignment falls back to
-/// (`WithSet`).
+/// The locals running `s` may write (closure bodies not entered): the
+/// ones `stmt_writes` holds of, a write in one of its expressions
+/// (`written_local`) or a declaration in it or in a statement nested in
+/// it.
 pub(crate) fn written_locals(s: &Stmt, out: &mut Vec<u32>) {
     fn declared(s: &Stmt, out: &mut Vec<u32>) {
         match s {
@@ -256,15 +307,7 @@ pub(crate) fn written_locals(s: &Stmt, out: &mut Vec<u32>) {
     }
     declared(s, out);
     stmt_has(s, &mut |e| {
-        match e {
-            Expr::LocalSet(l, _) | Expr::Update { id: l, .. } => out.push(*l),
-            Expr::WithSet {
-                fallback:
-                    perry_hir::WithSetFallback::Local(l) | perry_hir::WithSetFallback::SloppyImplicit(l),
-                ..
-            } => out.push(*l),
-            _ => {}
-        }
+        out.extend(written_local(e));
         false
     });
 }
@@ -967,9 +1010,7 @@ impl<'a> Gen<'a> {
         let m = self.modules[mi as usize].1;
         let mut outside = crate::pts::FxHashSet::default();
         let mut note = |e: &Expr| {
-            if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e {
-                outside.insert(*l);
-            }
+            outside.extend(written_local(e));
         };
         for func in &m.functions {
             perry_hir::tdz_check::for_each_function_expr(func, &mut note);
@@ -1358,6 +1399,21 @@ fn implied<'p>(
     depth: u8,
     out: &mut Vec<Implied>,
 ) {
+    implied_w(c, positive, subst, pred, depth, true, out)
+}
+
+/// `implied`; `arg_writes` off is the negative control of rule ARG-WRITE
+/// (`Gen::arg_write_sabotage`): a predicate call's facts are kept past the
+/// writes of its argument list.
+fn implied_w<'p>(
+    c: &Expr,
+    positive: bool,
+    subst: &dyn Fn(u32) -> Option<Bound>,
+    pred: &dyn Fn(u32) -> Option<Predicate<'p>>,
+    depth: u8,
+    arg_writes: bool,
+    out: &mut Vec<Implied>,
+) {
     use crate::model::range::{CLIP_GE, CLIP_GT, CLIP_LE, CLIP_LT};
     use perry_hir::{LogicalOp, UnaryOp};
     match c {
@@ -1368,9 +1424,9 @@ fn implied<'p>(
             ..
         } if positive => {
             let mut l = Vec::new();
-            implied(left, true, subst, pred, depth, &mut l);
+            implied_w(left, true, subst, pred, depth, arg_writes, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied(right, true, subst, pred, depth, out);
+            implied_w(right, true, subst, pred, depth, arg_writes, out);
         }
         Expr::Logical {
             op: LogicalOp::Or,
@@ -1379,14 +1435,14 @@ fn implied<'p>(
             ..
         } if !positive => {
             let mut l = Vec::new();
-            implied(left, false, subst, pred, depth, &mut l);
+            implied_w(left, false, subst, pred, depth, arg_writes, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied(right, false, subst, pred, depth, out);
+            implied_w(right, false, subst, pred, depth, arg_writes, out);
         }
         Expr::Unary {
             op: UnaryOp::Not,
             operand,
-        } => implied(operand, !positive, subst, pred, depth, out),
+        } => implied_w(operand, !positive, subst, pred, depth, arg_writes, out),
         // A predicate's result is its body's: what the body implies of its
         // parameters, it implies of the arguments that are locals.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } if depth < 2 => {
@@ -1407,8 +1463,21 @@ fn implied<'p>(
                     .and_then(|i| actual[i].clone())
             };
             let mut found = Vec::new();
-            implied(body, positive, &inner, pred, depth + 1, &mut found);
+            implied_w(
+                body,
+                positive,
+                &inner,
+                pred,
+                depth + 1,
+                arg_writes,
+                &mut found,
+            );
             // Only a fact of a parameter that the call binds to a local.
+            // Rule ARG-WRITE: and of a local that still holds the value
+            // the call saw.
+            if arg_writes {
+                found.retain(|f| holds_past_args(f, args));
+            }
             out.extend(found);
         }
         // Rule RP2: `arrayRecordNeedsIterator(t)` decided true, bare or
@@ -1891,7 +1960,8 @@ impl<'a> Gen<'a> {
     /// it, each argument that is a local as `if (C) throw` written here
     /// would, for every leading guard `C` of `f` (`asserts_of`): the code
     /// after the statement runs only when each `C` was false of the
-    /// argument values. How many narrowings to pop after the block.
+    /// argument values. A local the argument list writes is not narrowed
+    /// (rule ARG-WRITE). How many narrowings to pop after the block.
     pub(crate) fn narrow_asserts(&mut self, fx: &Fx, e: &Expr) -> usize {
         if !self.guard_ranges && !self.guard_presence {
             return 0;
@@ -1938,6 +2008,12 @@ impl<'a> Gen<'a> {
                 .iter()
                 .any(|a| matches!(a, Some(Bound::Local(l)) if l == id))
         });
+        // Rule ARG-WRITE: an argument evaluated after the local was passed
+        // may have written it (or a local the bound reads); the guards
+        // held of the values passed.
+        if !self.arg_write_sabotage {
+            facts.retain(|f| holds_past_args(f, args));
+        }
         let webs = self.webs_read_in(fx.module, e);
         self.narrow_facts_apply(fx, facts, None, &webs)
     }
@@ -2040,12 +2116,13 @@ impl<'a> Gen<'a> {
                 .find(|f| f.id == fid)
                 .and_then(predicate_of)
         };
-        implied(
+        implied_w(
             cond,
             positive,
             &|l| Some(Bound::Local(l)),
             &pred,
             0,
+            !self.arg_write_sabotage,
             &mut facts,
         );
         // Rule ALIAS-GUARD (`guard_aliases`): a fact of `v` holds of `x`,

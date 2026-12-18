@@ -98,9 +98,7 @@ pub(super) fn typeof_member_test<'e>(
 pub(super) fn holds_past(f: &Implied, right: &Expr) -> bool {
     match f {
         Implied::Present(id, _) => !expr_has(right, &mut |e| writes(e, *id)),
-        _ => !expr_has(right, &mut |e| {
-            matches!(e, Expr::LocalSet(..) | Expr::Update { .. })
-        }),
+        _ => !expr_has(right, &mut |e| written_local(e).is_some()),
     }
 }
 
@@ -260,10 +258,7 @@ pub(crate) fn predicate_of(f: &perry_hir::Function) -> Option<Predicate<'_>> {
         // no longer the argument.
         [Stmt::Return(Some(e), _)]
             if !expr_has(e, &mut |x| {
-                matches!(
-                    x,
-                    Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
-                )
+                written_local(x).is_some() || matches!(x, Expr::Closure { .. })
             }) =>
         {
             Some((&f.params, e))
@@ -298,10 +293,7 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
             } if always_exits(then_branch)
                 && throws_only(then_branch)
                 && !expr_has(condition, &mut |x| {
-                    matches!(
-                        x,
-                        Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
-                    )
+                    written_local(x).is_some() || matches!(x, Expr::Closure { .. })
                 }) =>
             {
                 guards.push(condition)
@@ -326,10 +318,7 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
 pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
     let writes = |c: &Expr| {
         expr_has(c, &mut |x| {
-            matches!(
-                x,
-                Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
-            )
+            written_local(x).is_some() || matches!(x, Expr::Closure { .. })
         })
     };
     let mut out = Vec::new();
