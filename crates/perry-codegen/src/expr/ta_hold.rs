@@ -123,8 +123,9 @@ pub(crate) fn enabled() -> bool {
     )
 }
 
-/// `PERRY_TA_HOLD_CONST=0`: no `const` local holds and the old serve rule
-/// (every served hold needs two sites per iteration) (A/B arm).
+/// `PERRY_TA_HOLD_CONST=0`: no `const` local holds, no reference-store
+/// (`PutValueSet`) sites and the old serve rule (every served hold needs two
+/// sites per iteration): the admission of main (A/B arm).
 fn const_enabled() -> bool {
     !matches!(
         std::env::var("PERRY_TA_HOLD_CONST").ok().as_deref(),
@@ -144,7 +145,9 @@ pub(crate) fn sabotaged_norefresh() -> bool {
 /// An element site `id[..]` with its element offset.
 fn site(e: &Expr) -> Option<(u32, u32)> {
     // `id[k] = v` spelled as a reference store (an unannotated binding):
-    // the same element site when the receiver is the binding itself.
+    // the same element site when the receiver is the binding itself. Part of
+    // the `const` hold change: `PERRY_TA_HOLD_CONST=0` keeps such a store a
+    // generic `[[Set]]` (a call that refuses the region), as before.
     if let Expr::PutValueSet {
         target,
         receiver,
@@ -152,6 +155,9 @@ fn site(e: &Expr) -> Option<(u32, u32)> {
         ..
     } = e
     {
+        if !const_enabled() {
+            return None;
+        }
         return match (target.as_ref(), receiver.as_ref()) {
             (Expr::LocalGet(id), Expr::LocalGet(r)) if id == r && *element_offset != 0 => {
                 Some((*id, *element_offset))
@@ -220,6 +226,31 @@ fn element_receiver(e: &Expr) -> Option<&Expr> {
         | Expr::PutValueSet { target: object, .. } => Some(object),
         _ => None,
     }
+}
+
+/// A loop statement somewhere in `stmts` (not inside a closure body).
+fn has_loop(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => true,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => has_loop(then_branch) || else_branch.as_ref().is_some_and(|b| has_loop(b)),
+        Stmt::Switch { cases, .. } => cases.iter().any(|c| has_loop(&c.body)),
+        Stmt::Labeled { body, .. } => has_loop(std::slice::from_ref(body.as_ref())),
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+            ..
+        } => {
+            has_loop(body)
+                || catch.as_ref().is_some_and(|c| has_loop(&c.body))
+                || finally.as_ref().is_some_and(|f| has_loop(f))
+        }
+        _ => false,
+    })
 }
 
 fn has_try(stmts: &[Stmt]) -> bool {
@@ -805,6 +836,16 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     if candidates.is_empty() {
         return false;
     }
+    // A loop with a loop inside: a hold reached once per iteration would stay
+    // live (two registers) across the inner loop for one saved header decode
+    // per outer iteration (FLCODE2: insertTreeRange's tree walk, +2.0 G on
+    // oxipng). Such a hold joins the region only on its own two sites.
+    let nested = match stmt {
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
+            has_loop(body)
+        }
+        _ => false,
+    };
     let strong = candidates
         .iter()
         .any(|(id, _)| per_iteration(stmt, *id) >= MIN_SITES_PER_ITERATION);
@@ -812,7 +853,7 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
         .iter()
         .filter(|(id, _)| {
             let n = per_iteration(stmt, *id);
-            n >= MIN_SITES_PER_ITERATION || (strong && n >= 1 && const_enabled())
+            n >= MIN_SITES_PER_ITERATION || (strong && n >= 1 && !nested && const_enabled())
         })
         .map(|(id, _)| *id)
         .collect();
