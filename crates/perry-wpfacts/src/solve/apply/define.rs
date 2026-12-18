@@ -29,7 +29,7 @@ impl Model {
                     } else {
                         // HOSTINDEX: a legacy platform object's named deleter.
                         crate::host::legacy::delete(self, t, Some(key));
-                        self.mark_hard(t, Hard::E7Delete, reason);
+                        self.mark_named_delete(t, key, reason);
                     }
                 }
             }

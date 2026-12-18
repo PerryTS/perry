@@ -137,6 +137,18 @@ impl Model {
         if self.is_iter_key(key) {
             match self.toks[t as usize] {
                 TokKind::Top | TokKind::Builtin(_) | TokKind::NativeProto(..) => {}
+                // JSON records have no internal iteration. Both makers of
+                // #iter follow the iterator protocol separately. Array-like
+                // consumers such as Array.from also issue their own #elem.
+                TokKind::Obj(tm, _)
+                    if !self.is_marker(t)
+                        && matches!(
+                            self.tmpls[tm as usize].kind,
+                            TmplKind::BObj { what: "json", .. }
+                        ) =>
+                {
+                    return;
+                }
                 TokKind::Obj(_, _) if self.is_array_like(t) => {}
                 // A program object/function iterates only through its
                 // protocol, which `Gen::iterate` follows separately. So does
@@ -149,11 +161,11 @@ impl Model {
             // An Array's iteration reads each index below its length: an
             // element, or `undefined` at a hole (`hole`); never past the end.
             if t != TOP && self.is_arr(t) {
-                let all = self.all_fields(t);
-                self.edge(all, dst);
+                let indices = self.num_fields(t);
+                self.edge(indices, dst);
                 let h = self.hole(t);
                 self.edge(h, dst);
-                self.index_accessors(origin, t, ChainAct::Load(dst, self.read_region()));
+                self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
                 return;
             }
             // A Map's iteration yields a fresh `[key, value]` array per entry
@@ -182,6 +194,25 @@ impl Model {
             // An element read is [[Get]] of an index: an accessor under a
             // numeric name runs (an HIR array operation's read, as the
             // native's in `native_index_access`).
+            // Array.from's array-like arm reads the numeric names below
+            // length (23.1.2.1). A JSON record can have such properties,
+            // but its other named data are never array elements.
+            if t != TOP
+                && !self.is_marker(t)
+                && (self.is_arr(t)
+                    || self.tmpl_of(t).is_some_and(|tm| {
+                        matches!(
+                            self.tmpls[tm as usize].kind,
+                            TmplKind::BObj { what: "json", .. }
+                        )
+                    }))
+            {
+                let indices = self.num_fields(t);
+                self.edge(indices, dst);
+                self.add_prim(dst, prim::UNDEF);
+                self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
+                return;
+            }
             if t != TOP && self.is_array_like(t) {
                 let all = self.all_fields(t);
                 self.edge(all, dst);

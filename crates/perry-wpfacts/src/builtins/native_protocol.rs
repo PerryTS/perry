@@ -1257,7 +1257,13 @@ pub fn note_native_set_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str
 /// there is nothing to record, so it is covered. The settle steps that
 /// write (`settle_native_given`) ask this before they report a change;
 /// without it each pass of the fixpoint found the same write new again.
-fn write_covered(m: &Model, t: Tok, k: Option<Atom>, accessor: bool, value: WriteValue) -> bool {
+pub(crate) fn write_covered(
+    m: &Model,
+    t: Tok,
+    k: Option<Atom>,
+    accessor: bool,
+    value: WriteValue,
+) -> bool {
     if (t == TOP && !m.foreign_code()) || !records_native_writes(m, t) {
         return true;
     }
