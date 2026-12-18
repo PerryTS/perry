@@ -1,0 +1,11 @@
+export declare function v(n: number): any;
+export declare function echo(v: any): any;
+export declare function take(f: (e: any) => any): any;
+export declare function keep(v: any): void;
+export declare function kept(): any;
+export declare function h(n: number): Promise<any>;
+export declare function num(n: number): number;
+export declare function arr(n: number): any;
+export declare function err(kind: number): any;
+export declare function pj(n: number): any;
+export declare function fail(kind: number): any;

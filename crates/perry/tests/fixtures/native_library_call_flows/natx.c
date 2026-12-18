@@ -1,0 +1,38 @@
+#include <stdint.h>
+#include <string.h>
+#include <stddef.h>
+/* A library that declares programAccess "handed": it imports only entries
+   that work on what they are handed or on what the library made itself. */
+#define PTR_TAG UINT64_C(0x7FFD000000000000)
+#define LOW48 UINT64_C(0x0000ffffffffffff)
+#define UNDEF UINT64_C(0x7FFC000000000001)
+extern void *js_object_alloc_with_shape(uint32_t shape_id, uint32_t field_count, const uint8_t *packed_keys, uint32_t packed_keys_len);
+extern void *js_array_alloc(uint32_t capacity);
+extern double js_error_value_with_code(const uint8_t *msg, size_t msg_len, const uint8_t *code, size_t code_len, int32_t kind);
+extern void js_throw_error_with_code(const uint8_t *msg, size_t msg_len, const uint8_t *code, size_t code_len, int32_t kind);
+extern double js_closure_call1(const void *closure, uint64_t self, double arg0);
+extern void *perry_ffi_promise_new(void);
+extern void perry_ffi_promise_resolve_bits(void *promise, uint64_t bits);
+static double box(void *p) { uint64_t b = PTR_TAG | ((uint64_t)(uintptr_t)p & LOW48); double d; memcpy(&d, &b, 8); return d; }
+static void *unbox(double d) { uint64_t b; memcpy(&b, &d, 8); return (void *)(uintptr_t)(b & LOW48); }
+static uint64_t bits(double d) { uint64_t b; memcpy(&b, &d, 8); return b; }
+static double kept;
+/* an ordinary object with no key (a shape id of the library's own) */
+static void *object(void) { return js_object_alloc_with_shape(UINT32_C(0x4646E501), 0, 0, 0); }
+/* a fresh object the library makes */
+double js_natx_v(double n) { (void)n; return box(object()); }
+/* what it was handed */
+double js_natx_echo(double v) { return v; }
+/* calls the function it is handed with an object it makes */
+double js_natx_take(double f) { return js_closure_call1(unbox(f), UNDEF, box(object())); }
+void js_natx_keep(double v) { kept = v; }
+double js_natx_kept(void) { return kept; }
+/* a promise fulfilled with an object the library makes */
+void *js_natx_h(double n) { (void)n; void *p = perry_ffi_promise_new(); perry_ffi_promise_resolve_bits(p, bits(box(object()))); return p; }
+double js_natx_num(double n) { return n + 0.5; }
+/* an Array, an Error (1 TypeError, 2 RangeError) and a Promise the library makes */
+double js_natx_arr(double n) { return box(js_array_alloc((uint32_t)n)); }
+double js_natx_err(double kind) { return js_error_value_with_code((const uint8_t *)"native", 6, 0, 0, (int32_t)kind); }
+double js_natx_pj(double n) { void *p = perry_ffi_promise_new(); perry_ffi_promise_resolve_bits(p, bits(n)); return box(p); }
+/* throws an Error it makes */
+double js_natx_fail(double kind) { js_throw_error_with_code((const uint8_t *)"thrown", 6, 0, 0, (int32_t)kind); return 0; }

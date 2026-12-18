@@ -48,6 +48,7 @@ mod build_and_run;
 mod elf_linker;
 mod function_layout;
 mod glibc_version;
+mod handed_imports;
 mod harmonyos_objects;
 mod hot_data_order;
 mod hot_text_order;

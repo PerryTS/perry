@@ -1,0 +1,29 @@
+{
+ "name": "natdead",
+ "version": "1.0.0",
+ "main": "src/index.ts",
+ "types": "src/index.ts",
+ "perry": {
+  "nativeLibrary": {
+   "abiVersion": "0.5",
+   "programAccess": "handed",
+   "functions": [
+    {
+     "name": "js_natdead_same",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "jsvalue"
+    }
+   ],
+   "targets": {
+    "linux": {
+     "prebuilt": "./libnatdead.a"
+    },
+    "macos": {
+     "prebuilt": "./libnatdead.a"
+    }
+   }
+  }
+ }
+}

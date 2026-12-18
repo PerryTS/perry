@@ -1,0 +1,97 @@
+{
+ "name": "natx",
+ "version": "1.0.0",
+ "main": "src/index.ts",
+ "types": "src/index.ts",
+ "perry": {
+  "nativeLibrary": {
+   "abiVersion": "0.5",
+   "programAccess": "handed",
+   "functions": [
+    {
+     "name": "js_natx_v",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_echo",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_take",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_keep",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "void"
+    },
+    {
+     "name": "js_natx_kept",
+     "params": [],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_h",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise"
+    },
+    {
+     "name": "js_natx_num",
+     "params": [
+      "f64"
+     ],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natx_arr",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_err",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_pj",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_fail",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    }
+   ],
+   "targets": {
+    "linux": {
+     "prebuilt": "./libnatx.a"
+    },
+    "macos": {
+     "prebuilt": "./libnatx.a"
+    }
+   }
+  }
+ }
+}
