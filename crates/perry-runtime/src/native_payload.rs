@@ -663,6 +663,17 @@ pub fn alloc_with_state<T: 'static>(
     birth::alloc_born(family, payload, external_bytes, own, state, accessors, memo)
 }
 
+/// [`alloc`] for an instance whose only own key is its payload: born directly
+/// in the shape the site's `memo` recorded, while that record still replays.
+pub fn alloc_memo<T: 'static>(
+    family: &'static NativePayloadFamily,
+    payload: T,
+    external_bytes: usize,
+    memo: &'static BirthMemo,
+) -> f64 {
+    birth::alloc_payload_only(family, payload, external_bytes, memo)
+}
+
 /// Allocate an ordinary instance with its permanent cell but no resource.
 /// The first attach establishes the family's payload layout and drop thunk.
 pub fn alloc_closed(family: &'static NativePayloadFamily, own: &[(&[u8], f64)]) -> f64 {
