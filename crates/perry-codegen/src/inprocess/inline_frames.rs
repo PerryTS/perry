@@ -298,11 +298,38 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
     // that needs a chain, is inlined only where the copy pays.
     let limits = super::inline_pays::Limits::from_env();
     let pays_diag = std::env::var_os("PERRY_INLINE_PAYS_DIAG").is_some();
+    // A copy is judged only when it holds a JS body: the callee owns a frame,
+    // or a body is inlined into it (an entry with its body). A function that
+    // forwards to a body kept out of line holds none: its copy names no chain
+    // element, and refusing it would leave a physical function with no frame
+    // of its own between the caller and the body (two frames for one call).
+    fn holds_body(
+        f: usize,
+        frames: &HashSet<String>,
+        sites: &HashMap<usize, Vec<usize>>,
+        open: &mut HashSet<usize>,
+    ) -> bool {
+        if frames.contains(&name_of(f as LLVMValueRef)) {
+            return true;
+        }
+        if !open.insert(f) {
+            return false;
+        }
+        let held = sites
+            .get(&f)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .any(|&c| holds_body(c, frames, sites, open));
+        open.remove(&f);
+        held
+    }
     let judged = |caller: LLVMValueRef, call: LLVMValueRef, callee: LLVMValueRef| {
         !limits.all
             && chained.contains(&(callee as usize))
             && has_string_attr(call, Some(callee), INLINE_PAYS)
             && has_stack_maps(caller)
+            && holds_body(callee as usize, &frames, &callee_map, &mut HashSet::new())
     };
     let (admitted, verdicts) = {
         let mut judged_sites = Vec::new();
