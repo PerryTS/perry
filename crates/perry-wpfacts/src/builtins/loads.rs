@@ -985,6 +985,12 @@ pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
 
 /// OrdinaryGetOwnProperty inspects only the holder. Its parent's family
 /// and the completeness of the inherited chain do not affect its own keys.
+/// A native prototype token is its realm declaration under the name the
+/// realm gives it: `<name>.prototype`, the declaration a summarized parent
+/// is merged with (`merged_realm_proto`), an intrinsic's own name
+/// (`%GeneratorPrototype%`), or, for the prototype object of a builtin
+/// family itself (`family_prototype_entry`: `Iterator.prototype`), the
+/// declaration every member read of that family resolves in.
 pub(crate) fn descriptor_prototype(
     m: &Model,
     t: Tok,
@@ -995,12 +1001,36 @@ pub(crate) fn descriptor_prototype(
     }
     let entry = match &m.toks[t as usize] {
         TokKind::ObjectProto => members::realm_entry("Object.prototype"),
-        TokKind::NativeProto(name, _) => members::realm_entry(&format!("{name}.prototype"))
+        TokKind::NativeProto(name, ns) => members::realm_entry(&format!("{name}.prototype"))
             .or_else(|| super::merged_realm_proto(name))
-            .or_else(|| members::realm_entry(name)),
+            .or_else(|| members::realm_entry(name))
+            .filter(|e| e.kind == RealmKind::Prototype)
+            .or_else(|| family_prototype_entry(m, name, *ns)),
         _ => None,
     };
     entry.filter(|e| e.kind == RealmKind::Prototype)
+}
+
+/// The realm declaration of the prototype object of builtin family `ns`
+/// itself, when `name` is that builtin's global (`proto_family`: no kind
+/// under the family, so the token is the family's one prototype) and the
+/// realm declares it under an intrinsic name: the declaration the family's
+/// member reads resolve in (`member_native::realm_holder`;
+/// `Iterator.prototype` is the intrinsic `%Iterator.prototype%`, which the
+/// realm declares as `%IteratorPrototype%`).
+fn family_prototype_entry(
+    m: &Model,
+    name: &str,
+    ns: Option<BuiltinNs>,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let (family, None, global) = proto_family(ns?)? else {
+        return None;
+    };
+    if global != name {
+        return None;
+    }
+    let shape = super::intrinsic::member_native::realm_holder(m, family, None)?;
+    members::realm_entry(m.declarations.shape(shape).name)
 }
 
 pub(super) fn descriptor_key_matches(
