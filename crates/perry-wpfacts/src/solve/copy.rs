@@ -151,13 +151,13 @@ impl Model {
                 self.note_nopos(std::panic::Location::caller(), "edge");
                 let s = self.stop_top.as_mut().unwrap();
                 let at = (std::panic::Location::caller(), s.rule, s.phase);
-                s.edge_at.insert((a as u64) << 32 | b as u64, at);
+                s.edge_at.insert((a, b), at);
             } else {
                 self.stop_top
                     .as_mut()
                     .unwrap()
                     .edge_pos
-                    .insert((a as u64) << 32 | b as u64, p);
+                    .insert((a, b), p);
             }
         }
         if let Some(tp) = self.term_preds.as_mut() {
