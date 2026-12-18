@@ -1542,7 +1542,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
         // Spec §25.5.2 step 7a: only first 10 UTF-16 code units of string space are used.
         // A `String` gap cannot hold a lone surrogate; it becomes U+FFFD.
         let full = bytes_from_header(sp_ptr)
-            .map(String::from_utf8_lossy)
+            .map(crate::string::wtf8::to_string_lossy)
             .unwrap_or_default();
         indent_str = truncate_to_10_utf16_units(&full);
     } else if spacer_tag == crate::value::SHORT_STRING_TAG {

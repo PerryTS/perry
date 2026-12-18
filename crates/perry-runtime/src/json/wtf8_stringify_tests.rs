@@ -140,3 +140,24 @@ fn write_escaped_wtf8_bytes_quotes_surrogates_without_the_validated_flag() {
         assert_eq!(out, expected, "bytes={bytes:x?} validated={validated}");
     }
 }
+
+#[test]
+fn lone_surrogate_gap_and_lookup_key_never_become_three_replacements() {
+    let bytes = b"\xed\xa0\x80123456789";
+    let gap = js_string_from_wtf8_bytes(bytes.as_ptr(), bytes.len() as u32);
+    let arr = js_array_push_f64(js_array_alloc(1), 1.0);
+    let arr_val = f64::from_bits(POINTER_TAG | (arr as u64 & POINTER_MASK));
+    let out = unsafe {
+        js_json_stringify_full(
+            arr_val,
+            f64::from_bits(TAG_UNDEFINED),
+            nanbox_string_f64(gap),
+        )
+    };
+    assert_eq!(decode_full_result(out), "[\n\u{FFFD}1234567891\n]");
+
+    let json = "{\"\u{FFFD}\":1}";
+    let json = js_string_from_bytes(json.as_ptr(), json.len() as u32);
+    let key = js_string_from_wtf8_bytes(bytes.as_ptr(), 3);
+    assert!(unsafe { js_json_get_number(json, key) }.is_nan());
+}
