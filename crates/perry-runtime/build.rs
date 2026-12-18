@@ -642,15 +642,12 @@ fn write_family_bits(out: &Path) {
 }
 
 /// The Worker's shape (`messaging/worker_metadata.rs`): its own keys, in
-/// the order perry-stdlib's `worker_object` sets them, and the metadata
-/// getters on `Worker.prototype`, both from the one declaration the compiler
-/// reads (`perry_runtime_manifest::worker_shape`).
+/// the order perry-stdlib's `worker_object` sets them, from the one
+/// declaration the compiler reads (`perry_runtime_manifest::worker_shape`).
+/// The metadata getters of `Worker.prototype` are its realm declaration's.
 fn write_worker_shape(out: &Path) {
-    use perry_runtime_manifest::worker_shape::{WORKER_OWN_KEYS, WORKER_PROTOTYPE_ACCESSORS};
-    let text = format!(
-        "pub const WORKER_OWN_KEYS: &[&str] = &{WORKER_OWN_KEYS:?};\n\
-         const WORKER_PROTOTYPE_ACCESSORS: &[&str] = &{WORKER_PROTOTYPE_ACCESSORS:?};\n"
-    );
+    use perry_runtime_manifest::worker_shape::WORKER_OWN_KEYS;
+    let text = format!("pub const WORKER_OWN_KEYS: &[&str] = &{WORKER_OWN_KEYS:?};\n");
     std::fs::write(out.join("worker_shape.rs"), text).expect("emit worker shape");
 }
 

@@ -99,6 +99,7 @@ accessor	Boolean	caller	Function.prototype.caller.<get>	Function.prototype.calle
 accessor	BroadcastChannel	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	BroadcastChannel	arguments	Function.prototype.arguments.<get>	Function.prototype.arguments.<set>
 accessor	BroadcastChannel	caller	Function.prototype.caller.<get>	Function.prototype.caller.<set>
+accessor	BroadcastChannel.prototype	name	BroadcastChannel.prototype.name.<get>
 accessor	BroadcastChannel.prototype	onmessage	BroadcastChannel.prototype.onmessage.<get>	BroadcastChannel.prototype.onmessage.<set>
 accessor	BroadcastChannel.prototype	onmessageerror	BroadcastChannel.prototype.onmessageerror.<get>	BroadcastChannel.prototype.onmessageerror.<set>
 accessor	Buffer	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -883,6 +884,9 @@ accessor	node:v8.promiseHooks	__proto__	Object.prototype.__proto__.<get>	Object.
 accessor	node:v8.startupSnapshot	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:vm.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:wasi.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:worker_threads.Worker.prototype	resourceLimits	node:worker_threads.Worker.prototype.resourceLimits.<get>
+accessor	node:worker_threads.Worker.prototype	threadId	node:worker_threads.Worker.prototype.threadId.<get>
+accessor	node:worker_threads.Worker.prototype	threadName	node:worker_threads.Worker.prototype.threadName.<get>
 accessor	node:worker_threads.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:worker_threads.default.resourceLimits	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:worker_threads.locks	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
