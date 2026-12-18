@@ -6,4 +6,8 @@ __asm__(".section __DATA,__natdead\n.p2align 3\n_natdead_unused:\n.quad _js_obje
 #else
 __asm__(".pushsection .data.natdead_unused,\"aw\"\n.p2align 3\nnatdead_unused:\n.quad js_object_get_field_by_name\n.popsection\n");
 #endif
-double js_natdead_same(double v) { return v; }
+/* A C math name: on glibc Linux the runtime archives define it, over
+   constants only, so the library still reaches no program state. */
+double acos(double);
+static volatile double natdead_one = 1.0;
+double js_natdead_same(double v) { return v + acos(natdead_one); }
