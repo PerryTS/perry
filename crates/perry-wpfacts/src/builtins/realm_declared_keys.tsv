@@ -4537,10 +4537,14 @@ native	node:crypto.Certificate.prototype	exportPublicKey	node:crypto.Certificate
 native	node:crypto.Certificate.prototype	verifySpkac	node:crypto.Certificate.verifySpkac
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
+native	node:crypto.Hash.prototype	_flush	node:crypto.Hash.prototype._flush
+native	node:crypto.Hash.prototype	_transform	node:crypto.Hash.prototype._transform
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
 native	node:crypto.Hash.prototype	copy	node:crypto.Hash.prototype.copy
 native	node:crypto.Hash.prototype	digest	node:crypto.Hash.prototype.digest
 native	node:crypto.Hash.prototype	update	node:crypto.Hash.prototype.update
+native	node:crypto.Hmac.prototype	_flush	node:crypto.Hash.prototype._flush
+native	node:crypto.Hmac.prototype	_transform	node:crypto.Hash.prototype._transform
 native	node:crypto.Hmac.prototype	constructor	node:crypto.Hmac.prototype.constructor
 native	node:crypto.Hmac.prototype	digest	node:crypto.Hmac.prototype.digest
 native	node:crypto.Hmac.prototype	update	node:crypto.Hmac.prototype.update
@@ -5935,6 +5939,9 @@ native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
 native	node:net.Server.prototype	@@asyncDispose	node:net.Server.prototype["@@asyncDispose"]
+native	node:net.Server.prototype	_emitCloseIfDrained	node:net.Server.prototype._emitCloseIfDrained
+native	node:net.Server.prototype	_listen2	node:net.Server.prototype._listen2
+native	node:net.Server.prototype	_setupWorker	node:net.Server.prototype._setupWorker
 native	node:net.Server.prototype	address	node:net.Server.prototype.address
 native	node:net.Server.prototype	close	node:net.Server.prototype.close
 native	node:net.Server.prototype	constructor	node:net.Server

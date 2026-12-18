@@ -416,18 +416,22 @@ macro_rules! builtin {
 // options.outputLength and keeps the options as `_options`. None of them
 // calls program code beyond that conversion or keeps an argument elsewhere.
 fn install_hash_prototype(proto: &mut PayloadPrototype) {
-    // node's own names on Hash.prototype: copy, update, digest; the stream
-    // methods are Transform's, inherited through LazyTransform.
-    proto.method("copy", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.copy", effects = { reads(field(arg(0), outputLength)); coerce(field(arg(0), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(0)})) })] export crate::crypto::hash_handles::hash_copy_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
-    proto.method("update", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hash_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2);
-    proto.method("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hash_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
+    proto.data("copy", native_payload::ordinary_function("copy", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.copy", effects = { reads(field(arg(0), outputLength)); coerce(field(arg(0), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(0)})) })] export crate::crypto::hash_handles::hash_copy_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
+    proto.data("_transform", native_payload::ordinary_function("_transform", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype._transform")] export crate::crypto::hash_handles::digest_transform, 3; with_declared(3), with_flags(perry_runtime::closure::FN_BUILTIN)), 3), true, true, true);
+    proto.data("_flush", native_payload::ordinary_function("_flush", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype._flush")] export crate::crypto::hash_handles::digest_flush, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
+    proto.data("update", native_payload::ordinary_function("update", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hash_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2), true, true, true);
+    proto.data("digest", native_payload::ordinary_function("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hash_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
 }
 
 // R-TOP-HOLDS: Hmac's `update` and `digest` are Hash's (a finalized Hmac
 // digests to an empty string or Buffer instead of throwing).
 fn install_hmac_prototype(proto: &mut PayloadPrototype) {
-    proto.method("update", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hmac_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2);
-    proto.method("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hmac_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
+    proto.data("update", native_payload::ordinary_function("update", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hmac_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2), true, true, true);
+    proto.data("digest", native_payload::ordinary_function("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hmac_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
+    let hash = native_payload::prototype_value(&HASH_FAMILY);
+    for name in ["_flush", "_transform"] {
+        proto.data(name, digest_member(hash, name), true, true, true);
+    }
 }
 
 fn install_mac_prototype(proto: &mut PayloadPrototype) {
@@ -533,8 +537,10 @@ unsafe fn feed(this: f64, kind: DigestKind, bytes: &[u8]) -> bool {
             Ok(p) => {
                 if let Some(state) = p.state.as_mut() {
                     update_hash_state(state, bytes);
+                    true
+                } else {
+                    false
                 }
-                true
             }
             Err(_) => false,
         },
@@ -542,8 +548,10 @@ unsafe fn feed(this: f64, kind: DigestKind, bytes: &[u8]) -> bool {
             Ok(p) => {
                 if let Some(state) = p.state.as_mut() {
                     update_hmac_state(state, bytes);
+                    true
+                } else {
+                    false
                 }
-                true
             }
             Err(_) => false,
         },
@@ -765,6 +773,83 @@ extern "C" fn hash_copy_thunk(_c: *const ClosureHeader, this: JsThis, options: f
 use perry_runtime::native_payload::{
     StepIn, StepOut, StepStatus, StepTiming, StreamHooks, StreamKind, StreamOp, StreamPayload,
 };
+
+fn digest_member(owner: f64, name: &str) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(owner);
+    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    perry_runtime::object::js_object_get_field_by_name_f64(
+        perry_runtime::value::js_nanbox_get_pointer(owner.get_nanbox_f64()) as *const _,
+        key,
+    )
+}
+
+// A direct call (including super) completes the supplied callback. Only
+// write/end own the stream's pending write and finish bookkeeping.
+extern "C" fn digest_transform(
+    _: *const ClosureHeader,
+    this: JsThis,
+    chunk: f64,
+    encoding: f64,
+    callback: f64,
+) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(this.as_f64());
+    let callback = scope.root_nanbox_f64(callback);
+    let kind = if native_payload::is_instance(this.as_f64(), &HASH_FAMILY) {
+        DigestKind::Hash
+    } else {
+        native_payload::require_brand(this, &HMAC_FAMILY);
+        DigestKind::Hmac
+    };
+    unsafe {
+        let ok = with_hash_update_bytes(passed_args(&[chunk, encoding]), |bytes| {
+            feed(owner.get_nanbox_f64(), kind, bytes)
+        });
+        let error = (!ok).then(|| digest_stream_error(owner.get_nanbox_f64(), UPDATE_FAILED_CODE));
+        let result = perry_runtime::closure::call_value(
+            callback.get_nanbox_f64(),
+            JsThis::from_f64(UNDEFINED),
+            error.as_slice(),
+        );
+        if ok {
+            UNDEFINED
+        } else {
+            result
+        }
+    }
+}
+
+extern "C" fn digest_flush(_: *const ClosureHeader, this: JsThis, callback: f64) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(this.as_f64());
+    let callback = scope.root_nanbox_f64(callback);
+    let digest = unsafe {
+        if let Ok(p) = native_payload::payload_mut::<HashPayload>(this.as_f64(), &HASH_FAMILY) {
+            p.close_digest(None)
+        } else {
+            native_payload::require_brand(this, &HMAC_FAMILY);
+            finish(this.as_f64(), DigestKind::Hmac, None).unwrap_or_default()
+        }
+    };
+    let push = scope.root_nanbox_f64(digest_member(owner.get_nanbox_f64(), "push"));
+    unsafe {
+        let buffer = perry_runtime::value::js_nanbox_pointer(super::util::alloc_buffer_from_slice(
+            &digest,
+        ) as i64);
+        perry_runtime::closure::call_value(
+            push.get_nanbox_f64(),
+            JsThis::from_f64(owner.get_nanbox_f64()),
+            &[buffer],
+        );
+        perry_runtime::closure::call_value(
+            callback.get_nanbox_f64(),
+            JsThis::from_f64(UNDEFINED),
+            &[],
+        );
+    }
+    UNDEFINED
+}
 
 /// node's native update on a finalized Hash / Hmac.
 const UPDATE_FAILED_CODE: u32 = 1;
