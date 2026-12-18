@@ -99,6 +99,34 @@ error: native library `<package>` declares perry-ffi ABI "0.5"
        Update the package or use an older Perry release.
 ```
 
+## `programAccess`
+
+Optional. The one value is `"handed"`: the library reaches program values
+only through what its calls are handed, that is its `jsvalue` arguments and
+the arguments of closures it was handed. It looks up no property by name,
+reads no global and calls nothing it was not handed.
+
+With the declaration the compiler treats what a call returns, settles its
+promise with or throws as a value the library made or was handed. Without
+it the library is unknown code: a call that passes or returns a `jsvalue`
+can reach any object of the program.
+
+The declaration is verified when the library is linked. The compiler follows
+the references from the archive's entry points and checks every runtime
+entry they reach. An entry that runs a property lookup, reads a global or
+calls by name (for example `js_object_get_field_by_name`,
+`js_runtime_state_key_get`, `js_json_stringify`), or one that is no part of
+the `perry-ffi` surface, is a compile error that names the entry and the
+function it is reached from. Any other value of the key is an error too.
+
+A runtime entry here is an import that the runtime archives of the link
+define, or any `js_*` / `perry_*` symbol. The allowed entries make ordinary
+objects, Arrays, Errors, Promises and byte views, each with its intrinsic
+prototype. `js_object_alloc` takes a class id, which can select a class of
+the program, and `js_array_push` runs the `push` of a Proxy or of an Array
+subclass it is given, so neither is allowed; `js_object_alloc_with_shape`
+and `js_array_alloc` are. A shared object cannot be verified and is refused.
+
 ## `functions`
 
 Array of function declarations. Each entry binds a TypeScript-visible

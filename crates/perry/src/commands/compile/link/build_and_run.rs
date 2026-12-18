@@ -1248,6 +1248,13 @@ pub(crate) fn build_and_run_link(
                         prebuilt.display()
                     ));
                 }
+                if native_lib.handed_only {
+                    let stdlib = stdlib_lib.clone().or_else(|| find_stdlib_library(target));
+                    let runtime: Vec<&Path> =
+                        std::iter::once(runtime_lib).chain(stdlib.as_deref()).collect();
+                    handed_imports::verify(&native_lib.module, prebuilt, &runtime)
+                        .map_err(|e| anyhow!(e))?;
+                }
                 cmd.arg(prebuilt);
                 match format {
                     OutputFormat::Text => {
@@ -1411,6 +1418,13 @@ pub(crate) fn build_and_run_link(
 
                     if let Some(lib) = lib_path {
                         let lib = dedup_native_lib_for_tier3(target, lib_name, lib);
+                        if native_lib.handed_only {
+                            let stdlib = stdlib_lib.clone().or_else(|| find_stdlib_library(target));
+                            let runtime: Vec<&Path> =
+                                std::iter::once(runtime_lib).chain(stdlib.as_deref()).collect();
+                            handed_imports::verify(&native_lib.module, &lib, &runtime)
+                                .map_err(|e| anyhow!(e))?;
+                        }
                         // For shared libraries (.so) on Android, use -L/-l so the linker
                         // records just the soname (not the full build path) in DT_NEEDED.
                         if is_android && lib_name.ends_with(".so") {
