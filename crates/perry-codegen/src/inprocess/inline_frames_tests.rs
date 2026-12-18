@@ -1,0 +1,335 @@
+use super::*;
+use inkwell::context::Context;
+use inkwell::passes::PassBuilderOptions;
+use inkwell::targets::{CodeModel, RelocMode, Target, TargetTriple};
+use inkwell::OptimizationLevel;
+
+/// `prepare`, `always-inline`, `stamp` over `ir`: the chain lines and the
+/// module's IR afterwards.
+fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
+    super::super::global_init(&[]);
+    let context = Context::create();
+    let module = super::super::parse_ir_text(&context, ir, module_name)?;
+    let target_name = "x86_64-unknown-linux-gnu";
+    let triple = TargetTriple::create(target_name);
+    let target = Target::from_triple(&triple).map_err(|e| anyhow!("{e}"))?;
+    let tm = target
+        .create_target_machine(
+            &triple,
+            super::super::default_cpu_for_triple(target_name),
+            "",
+            OptimizationLevel::None,
+            RelocMode::PIC,
+            CodeModel::Default,
+        )
+        .ok_or_else(|| anyhow!("no target machine"))?;
+    module.set_triple(&triple);
+    let inline = || {
+        module
+            .run_passes(
+                crate::linker::STATEPOINT_INLINE_PASS,
+                &tm,
+                PassBuilderOptions::create(),
+            )
+            .map_err(|e| anyhow!("{e}"))
+    };
+    inline_forwarders(&module, &inline)?;
+    let prepared = prepare(&module).expect("an inlinable body");
+    inline()?;
+    let lines = stamp(&module, &prepared, true)?;
+    Ok((lines, module.print_to_string().to_string()))
+}
+
+/// Every generated body of `F` whose calls are all inlined is deleted;
+/// the chain names `F`, whatever the suffix (LINKFIX1: `$idx_u31_6` and
+/// `$receiver5$pshape` named the deleted body and the link failed).
+#[test]
+fn a_generated_body_of_any_suffix_is_its_public_function_frame() {
+    for suffix in [
+        "$idx_u31_6",
+        "$idx_u31_6$i32",
+        "$receiver5$pshape",
+        "$pshape",
+        "$sig",
+        "$spec_b_i32",
+        "$generic",
+        "$some_later_kind",
+    ] {
+        let ir = format!(
+            r#"
+declare void @may_collect()
+define double @perry_method_C_put(double %x) gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define internal double @"perry_method_C_put{suffix}"(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @caller(double %x) gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put{suffix}"(double %x)
+  ret double %v
+}}
+"#
+        );
+        let (lines, after) = chains_of(&ir, "generated_body").unwrap();
+        assert_eq!(
+            lines,
+            format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put\n"),
+            "{suffix}"
+        );
+        // The body is gone: a chain naming it would not link.
+        assert!(
+            !after.contains(&format!(
+                "define internal double @\"perry_method_C_put{suffix}\""
+            )),
+            "{suffix}: {after}"
+        );
+    }
+}
+
+/// A body with no function the link keeps is not inlined: neither the
+/// generated name nor a public one can name its frame.
+#[test]
+fn a_body_the_link_may_not_keep_is_refused() {
+    for (name, public) in [
+        ("local_body", ""),
+        ("perry_method_C_put$pshape", ""),
+        (
+            "perry_method_C_put$pshape",
+            "define internal double @perry_method_C_put(double %x) { ret double %x }",
+        ),
+    ] {
+        let ir = format!(
+            r#"
+declare void @may_collect()
+{public}
+define internal double @"{name}"(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @caller(double %x) gc "statepoint-example" {{
+  %v = call double @"{name}"(double %x)
+  ret double %v
+}}
+"#
+        );
+        let (lines, after) = chains_of(&ir, "refused_body").unwrap();
+        assert_eq!(lines, "", "{name}");
+        assert!(
+            after.contains(&format!("call double @\"{name}\"(double %x)"))
+                || after.contains(&format!("call double @{name}(double %x)")),
+            "{name}: {after}"
+        );
+    }
+}
+
+/// The link keeps the generated body itself (external, or declared here
+/// and defined by another unit) and the module has no public one: the
+/// chain names the body.
+#[test]
+fn a_kept_generated_body_without_a_public_function_names_itself() {
+    let ir = r#"
+declare void @may_collect()
+define double @"perry_method_C_put$pshape"(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @caller(double %x) gc "statepoint-example" {
+  %v = call double @"perry_method_C_put$pshape"(double %x)
+  ret double %v
+}
+"#;
+    let (lines, _) = chains_of(ir, "kept_body").unwrap();
+    assert_eq!(
+        lines,
+        format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put$pshape\n")
+    );
+}
+
+/// The seam is strict: a chain through a body no kept function names
+/// fails the compile instead of failing the link.
+#[test]
+fn stamp_fails_on_a_chain_no_kept_function_names() {
+    let ir = r#"
+declare void @may_collect()
+define internal double @local_body(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @kept_body(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @caller(double %x) gc "statepoint-example" {
+  %v = call double @local_body(double %x)
+  %w = call double @kept_body(double %v)
+  ret double %w
+}
+"#;
+    super::super::global_init(&[]);
+    let context = Context::create();
+    let module = super::super::parse_ir_text(&context, ir, "strict_seam").unwrap();
+    let prepared = prepare(&module).unwrap();
+    // Undo the refusal (the caller has its scope through `kept_body`).
+    let caller = module.get_function("caller").unwrap().as_value_ref();
+    let noinline = enum_kind("noinline");
+    for inst in instructions(caller) {
+        if is_call(inst) {
+            unsafe { LLVMRemoveCallSiteEnumAttribute(inst, LLVMAttributeFunctionIndex, noinline) };
+        }
+    }
+    let target_name = "x86_64-unknown-linux-gnu";
+    let triple = TargetTriple::create(target_name);
+    let tm = Target::from_triple(&triple)
+        .unwrap()
+        .create_target_machine(
+            &triple,
+            super::super::default_cpu_for_triple(target_name),
+            "",
+            OptimizationLevel::None,
+            RelocMode::PIC,
+            CodeModel::Default,
+        )
+        .unwrap();
+    module
+        .run_passes(
+            crate::linker::STATEPOINT_INLINE_PASS,
+            &tm,
+            PassBuilderOptions::create(),
+        )
+        .unwrap();
+    let err = stamp(&module, &prepared, true).unwrap_err().to_string();
+    assert!(err.contains("has no function the link keeps"), "{err}");
+}
+
+const FRAME: &str = "\"perry-js-frame\"";
+
+/// DUPFRAME1: the boxed entry `F` forwards to the body `F$sig`. Inlined
+/// into a caller it adds no frame: the body it enters is the call's one
+/// frame, whether physical or the next chain element.
+#[test]
+fn an_inlined_entry_adds_no_frame() {
+    // The body stays a physical frame: nothing to stamp.
+    let ir = format!(
+        r#"
+declare void @may_collect()
+define internal double @"perry_method_C_put$sig"(double %x) noinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @perry_method_C_put(double %x) alwaysinline gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$sig"(double %x)
+  ret double %v
+}}
+define double @caller(double %x) {FRAME} gc "statepoint-example" {{
+  %v = call double @perry_method_C_put(double %x)
+  ret double %v
+}}
+"#
+    );
+    let (lines, after) = chains_of(&ir, "entry_physical_body").unwrap();
+    assert_eq!(lines, "", "{after}");
+    assert!(
+        !after.contains("call double @perry_method_C_put("),
+        "{after}"
+    );
+    // The body is inlined through the entry: one chain element, not two.
+    let ir = ir.replace("noinline", "alwaysinline");
+    let (lines, _) = chains_of(&ir, "entry_inlined_body").unwrap();
+    assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put\n"));
+}
+
+/// DUPFRAME1: the body inlined into its own entry. The entry's physical
+/// frame is named by the entry's record, which is the body's function:
+/// the chain does not list the body again. A body inlined below it still
+/// is listed.
+#[test]
+fn a_body_inlined_into_its_entry_is_the_entry_frame() {
+    let ir = format!(
+        r#"
+declare void @may_collect()
+define double @leaf(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define internal double @"perry_method_C_put$sig"(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  %v = call double @leaf(double %x)
+  ret double %v
+}}
+define double @perry_method_C_put(double %x) gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$sig"(double %x)
+  ret double %v
+}}
+"#
+    );
+    let (lines, after) = chains_of(&ir, "body_in_entry").unwrap();
+    assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tleaf\n"), "{after}");
+}
+
+/// A body calling its own function is a JS call: recursion through the
+/// entry keeps one frame per call (the names are those of a forwarder,
+/// the attribute tells them apart).
+#[test]
+fn a_recursive_call_through_the_entry_keeps_its_frame() {
+    let ir = format!(
+        r#"
+declare void @may_collect()
+define double @"perry_method_C_put$sig"(double %x) noinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @perry_method_C_put(double %x) alwaysinline gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$sig"(double %x)
+  ret double %v
+}}
+define double @"perry_method_C_put$spec_f64"(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  %v = call double @perry_method_C_put(double %x)
+  ret double %v
+}}
+define double @caller(double %x) {FRAME} gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$spec_f64"(double %x)
+  ret double %v
+}}
+"#
+    );
+    let (lines, _) = chains_of(&ir, "recursion").unwrap();
+    assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put\n"));
+}
+
+/// The guard entry of an indexed clone has no stack maps and no frame.
+/// Inlined into a caller with stack maps it takes the body with it, under
+/// a chain; its own physical function, which has no record for a chain,
+/// keeps the call.
+#[test]
+fn a_body_follows_its_forwarder_into_a_caller_with_stack_maps() {
+    let ir = format!(
+        r#"
+declare void @may_collect()
+define internal double @"perry_method_C_at$idx_u31_1$i32"(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @perry_method_C_at(double %x) alwaysinline {{
+  %v = call double @"perry_method_C_at$idx_u31_1$i32"(double %x)
+  ret double %v
+}}
+define double @caller(double %x) {FRAME} gc "statepoint-example" {{
+  %v = call double @perry_method_C_at(double %x)
+  ret double %v
+}}
+"#
+    );
+    let (lines, after) = chains_of(&ir, "forwarder").unwrap();
+    assert_eq!(
+        lines,
+        format!("{INLINE_CHAIN_LINE}1\tperry_method_C_at\n"),
+        "{after}"
+    );
+    // One call of the body is left: the forwarder's own.
+    let body_call = "call double @\"perry_method_C_at$idx_u31_1$i32\"(";
+    assert_eq!(after.matches(body_call).count(), 1, "{after}");
+    let caller = after.split("@caller(").nth(1).unwrap();
+    assert!(!caller.contains("call double @"), "{after}");
+}
