@@ -260,6 +260,11 @@ def main():
         ("typed-array-site-negative", "tasite", "method site"),
         ("array-site-negative", "arraysite", "method site"),
         ("collection-site-negative", "collsite", "method site"),
+        # VFRECV1: a direct method call checks its receiver and callee at
+        # the call: a null, a Number and another class's instance.
+        ("method-call-null-negative", "methodcall-wrong", "proven method call"),
+        ("method-call-number-negative", "methodcall-wrong", "proven method call"),
+        ("method-call-class-negative", "methodcall-wrong", "proven method call"),
         ("number-call-negative", "numbercall", "numeric result"),
         ("number-call-direct-negative", "numbercall", "numeric result"),
         ("field-read-call-negative", "fieldreadcall", "field read call"),

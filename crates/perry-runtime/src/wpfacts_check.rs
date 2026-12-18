@@ -650,3 +650,6 @@ mod reporting_tests;
 // Declared last, so that no line of this file moves in the default build.
 #[cfg(perry_gc_instruments)]
 pub(crate) mod family;
+
+/// VFRECV1: the proven direct method call witness. Declared after every other item.
+mod method;

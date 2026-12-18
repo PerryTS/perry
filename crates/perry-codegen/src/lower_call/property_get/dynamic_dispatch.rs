@@ -203,6 +203,10 @@ pub(crate) fn try_lower_proven_method_call(
             None,
         );
     }
+    if crate::verify_facts::enabled() {
+        let recv_box = roots.reread(ctx, recv_idx)?;
+        witness_proven_method(ctx, &recv_box, property, &fname, nullable);
+    }
     let mut arg_idxs = Vec::with_capacity(args.len());
     for (i, a) in args.iter().enumerate() {
         let collects =
@@ -242,6 +246,44 @@ pub(crate) fn try_lower_proven_method_call(
         );
     }
     Ok(Some(value))
+}
+
+/// VFRECV1: a facts-verification build checks what the direct call relies
+/// on, at the call, after the receiver (and its nullish test) and before the
+/// arguments: the receiver `recv` is an object, has no own `property`, and
+/// its prototype chain resolves `property` to a data property holding a
+/// function object of the body `fname` (its `<fname>__eclo` info). A miss is
+/// a false proof (`perry_verify_facts_method`).
+pub(crate) fn witness_proven_method(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    property: &str,
+    fname: &str,
+    nullable: bool,
+) {
+    crate::verify_facts::covered(crate::verify_facts::Fact::MethodCall, || {
+        serde_json::json!({ "key": property, "callee": fname, "nullable": nullable })
+    });
+    let idx = ctx.strings.intern(property);
+    let key_handle = format!("@{}", ctx.strings.entry(idx).handle_global);
+    let key = ctx.block().load(DOUBLE, &key_handle);
+    let info = ctx.block().fn_info_ref(&format!("{fname}__eclo"));
+    let info = ctx.block().ptrtoint(&info, I64);
+    let what = format!("the receiver of .{property}() is an object whose {property} is {fname}");
+    let site =
+        crate::verify_facts::site_arg(ctx, &what, crate::verify_facts::Fact::MethodCall, &[]);
+    let len = site.len.clone().expect("verification site metadata");
+    ctx.block().call(
+        I32,
+        "perry_verify_facts_method",
+        &[
+            (DOUBLE, recv),
+            (DOUBLE, &key),
+            (I64, &info),
+            (I64, &site.pointer),
+            (I64, &len),
+        ],
+    );
 }
 
 /// Is implementor `class`'s `property` (body `function`) a prototype constant

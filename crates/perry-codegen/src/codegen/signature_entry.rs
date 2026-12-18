@@ -882,6 +882,7 @@ pub(crate) fn try_lower_typed_method_call(
 ) -> anyhow::Result<Option<String>> {
     let Expr::PropertyGet {
         object,
+        property,
         byte_offset,
         ..
     } = callee
@@ -922,6 +923,15 @@ pub(crate) fn try_lower_typed_method_call(
     let mut roots = crate::rooting::open_rooted_group(1 + args.len());
     let recv_collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
     let recv_idx = roots.lower(ctx, object, recv_collects)?;
+    // VFRECV2: the typed entry is a direct call of the one body `M`, as a
+    // proven method call is: a facts-verification build checks the receiver
+    // and the callee it resolves to (`witness_proven_method`).
+    if crate::verify_facts::enabled() {
+        let recv_box = roots.reread(ctx, recv_idx)?;
+        crate::lower_call::property_get::witness_proven_method(
+            ctx, &recv_box, property, &public, false,
+        );
+    }
     let mut arg_idxs = Vec::with_capacity(args.len());
     for (i, a) in args.iter().enumerate() {
         let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
