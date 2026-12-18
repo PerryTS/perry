@@ -6,9 +6,9 @@
 //! carry one transfer where the solver activates twice: a plain call into a
 //! summarized callee (`call` and its `this` binding), a getter under a
 //! constant computed key (`computed` at registration, `accessor` at the
-//! read, and `this` where the read binds the getter's call to its receiver,
-//! rule R-ACC-RECV). Leaving out either alone keeps the body active (a
-//! control).
+//! read, and `call` and `this` where the read is the getter's ordinary call
+//! on its receiver, rule R-ACC-RECV). Leaving out either alone keeps the
+//! body active (a control).
 //! A private method called from the constructor of a class a mixin extends
 //! is the first kind: its call selects the declaring member (CXCHK0 found
 //!  excluded while Node ran it, before private calls were followed).
@@ -78,9 +78,15 @@ const k = "dyn";
 class C { get [k]() { return hit() + 6; } }
 console.log((new C() as any).dyn);
 "#,
-        // Rule R-ACC-RECV: the read is the getter's call on its receiver,
-        // so the binding of that call's `this` activates the body too.
-        "computed+accessor+this",
+        // Rule R-ACC-RECV: the read is the getter's ordinary call on its
+        // receiver, so the call binding (`call` and its `this`) carries the
+        // getter's body, and it also carries `hit()` inside that body. Of
+        // all 64 subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`: no set
+        // without `call` does. The set names every path that carries the
+        // getter: registration (`computed`), the group (`accessor`) and the
+        // read's call binding (`call`, `this`).
+        "computed+accessor+call+this",
         &["computed", "accessor", "this", "call"],
     ),
     (
@@ -129,7 +135,12 @@ function hit() { return 1; }
 class G { static get x() { return hit(); } }
 console.log(G.x);
 "#,
-        "accessor",
+        // Rule R-ACC-RECV: the access is the accessor's ordinary call on
+        // the class object, so the call binding (`call` and its `this`)
+        // carries the accessor's body and `hit()` inside it. Of all 64
+        // subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`.
+        "accessor+call+this",
         &["call", "this", "escape", "computed"],
     ),
     (
@@ -141,7 +152,12 @@ class T extends S {}
 T.c = 1;
 console.log("set");
 "#,
-        "accessor",
+        // Rule R-ACC-RECV: the access is the accessor's ordinary call on
+        // the class object, so the call binding (`call` and its `this`)
+        // carries the accessor's body and `hit()` inside it. Of all 64
+        // subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`.
+        "accessor+call+this",
         &["call", "this", "escape", "computed"],
     ),
 ];
