@@ -2666,6 +2666,9 @@ pub struct Model {
     /// `PERRY_FACTS_SABOTAGE=latesymbol`: R-LATE-SLOTS takes a Symbol key as
     /// a late key (negative control).
     pub late_symbol_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=latedefine`: R-LATE-SLOTS keeps the late keys of
+    /// a literal a data definition names a key of (negative control).
+    pub late_define_sabotage: bool,
     /// Wrong-fact control of rule R-NUM-KEY (`PERRY_FACTS_SABOTAGE=numkey-wrong`,
     /// verify-facts must stop): `defineProperty` under a Number names a
     /// non-numeric key.

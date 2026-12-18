@@ -151,6 +151,26 @@ fn late_slot_named_store_after_birth() {
     all(src, "FOO", false, "T0Mono");
 }
 
+// A key one of the receiver's literals holds from birth and the other never
+// gains (no store names it there, so it is no late key of that family): the
+// read is own data on the one and absent on the other.
+#[test]
+fn own_or_absent_key_of_one_of_two_literals() {
+    let src = "const o: any = process.argv[2] ? { a: 1, b: 2 } : { b: 3 };\nconsole.log(o.a);";
+    all(src, "a", false, "OwnDataOrAbsent");
+}
+
+// R-LATE-SLOTS: a data definition under a key of the literal that is no birth
+// key (it may meet the key present, which takes the object off its family):
+// the literal has no late slots, and the read of its stored key is the own
+// data lookup again.
+#[test]
+fn late_slot_control_data_definition() {
+    let src = "const a: any = {};\nif (process.argv[2]) a.FOO = \"x\";\n\
+        Object.defineProperty(a, \"BAR\", { value: 1, enumerable: false });\nconsole.log(a.FOO);";
+    all(src, "FOO", false, "OwnDataOrAbsent");
+}
+
 #[test]
 fn own_or_absent_control_object_prototype_written() {
     let src = "(Object.prototype as any).FOO = 1;\nconst a: any = {};\n\

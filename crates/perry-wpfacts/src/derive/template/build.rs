@@ -474,6 +474,19 @@ fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Ato
     {
         return Vec::new();
     }
+    // A data definition (`Object.defineProperty` and its kin: rule D2,
+    // `Model::defined_keys`) under a key that is no birth key. The runtime
+    // fills a late key's hole from a definition, or gives the object its
+    // overflow; a definition that meets the key PRESENT ([[DefineOwnProperty]]
+    // of an existing property, 10.1.6.3 step 5 on: the same site run twice on
+    // one object, a definition after the key's store, a second definition)
+    // changes a property whose attributes the family's shape carries, and the
+    // object leaves its family (class id 0). The solve does not order a
+    // definition against the key's presence, so no late slot holds on any
+    // object of the template.
+    if !m.late_define_sabotage && m.defined_keys.get(&tm).is_some_and(|k| !k.is_empty()) {
+        return Vec::new();
+    }
     let mut out: Vec<(SiteId, &str, Atom)> = Vec::new();
     for t in ts {
         let Some(fk) = m.field_keys.get(t) else {
