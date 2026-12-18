@@ -149,8 +149,9 @@ struct ShadowBufferGuard;
 
 impl Drop for ShadowBufferGuard {
     fn drop(&mut self) {
-        // `SHADOW` is drop-free, so it is never itself destroyed and this
-        // access cannot fail regardless of destructor order.
+        // `SHADOW` is drop-free, so it outlives every destructor: std never
+        // destroys it, and Android's pool frees drop-free values only after
+        // its `Drop` values, this guard among them.
         let _ = SHADOW.try_with(|cell| unsafe {
             let s = &mut *cell.get();
             let (ptr, cap) = (s.ptr, s.cap);
@@ -165,7 +166,7 @@ impl Drop for ShadowBufferGuard {
     }
 }
 
-thread_local! {
+crate::perry_thread_local! {
     static SHADOW_BUFFER_GUARD: ShadowBufferGuard = const { ShadowBufferGuard };
 }
 
