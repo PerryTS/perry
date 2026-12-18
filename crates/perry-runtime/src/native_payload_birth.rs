@@ -145,8 +145,7 @@ pub(super) fn alloc_payload_only<T: 'static>(
     external_bytes: usize,
     memo: &'static BirthMemo,
 ) -> f64 {
-    let proto = family_prototype(family);
-    if proto.is_null() {
+    if family_prototype(family).is_null() {
         return undefined();
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -161,6 +160,8 @@ pub(super) fn alloc_payload_only<T: 'static>(
             });
         }
     }
+    // Read after the replay attempt: its allocation can move the prototype.
+    let proto = family_prototype(family);
     let value = scope.root_nanbox_f64(alloc_with_cell(
         family,
         &cell,
