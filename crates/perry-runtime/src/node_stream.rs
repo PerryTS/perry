@@ -946,10 +946,17 @@ extern "C" fn ns_push1(
     chunk: f64,
 ) -> f64 {
     let stream = readable_push_receiver(this, closure);
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
+        return push_chunk(stream, chunk);
+    }
+    // A direct _flush can push the digest before the first read or write.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(chunk);
+    let stream = constructors::ensure_lazy_stream(stream);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         throw_readable_push_invalid_receiver();
     }
-    push_chunk(stream, chunk)
+    push_chunk(stream, chunk.get_nanbox_f64())
 }
 
 fn readable_push_receiver(this: crate::closure::JsThis, closure: *const ClosureHeader) -> f64 {

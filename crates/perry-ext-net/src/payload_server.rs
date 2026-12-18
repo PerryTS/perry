@@ -71,6 +71,13 @@ pub(crate) fn initialize_server(
     });
     let state = scope.root_nanbox(state(owner.get()));
     p::own_set(owner.get(), "_connections", 0.0);
+    p::own_set(
+        owner.get(),
+        "_usingWorkers",
+        f64::from_bits(JsValue::from_bool(false).bits()),
+    );
+    let workers = unsafe { perry_ffi::js_array_alloc(0) };
+    p::own_set(owner.get(), "_workers", p::boxed_addr(workers as i64));
     p::record_set(state.get(), "refed", f64::from_bits(JsValue::TRUE.bits()));
     p::record_set(
         state.get(),
@@ -97,6 +104,54 @@ pub(crate) fn initialize_server(
         }
     }
     owner.get()
+}
+
+fn worker_method(receiver: f64, name: &str, args: &[f64]) -> f64 {
+    let scope = TransientRootScope::enter();
+    let receiver = scope.root_nanbox(receiver);
+    let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox(v)).collect();
+    let key = events::string(name);
+    // SAFETY: the receiver and arguments survive both the property read and call.
+    unsafe {
+        let method = js_reflect_get(receiver.get(), key, receiver.get());
+        let args: Vec<_> = args.iter().map(|v| v.get()).collect();
+        perry_ffi::call_value(method, JsThis::from_f64(receiver.get()), &args)
+    }
+}
+
+unsafe extern "C" fn worker_exit(closure: *const RawClosureHeader, _: JsThis, list: f64) -> f64 {
+    let scope = TransientRootScope::enter();
+    let list = scope.root_nanbox(list);
+    let owner = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+    let workers = scope.root_nanbox(p::own_get(owner, "_workers"));
+    let index = worker_method(workers.get(), "indexOf", &[list.get()]);
+    worker_method(workers.get(), "splice", &[index, 1.0]);
+    p::undefined()
+}
+
+pub(crate) fn setup_worker(owner: f64, list: f64) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let list = scope.root_nanbox(list);
+    p::own_set(
+        owner.get(),
+        "_usingWorkers",
+        f64::from_bits(JsValue::TRUE.bits()),
+    );
+    let workers = p::own_get(owner.get(), "_workers");
+    worker_method(workers, "push", &[list.get()]);
+    let event = scope.root_nanbox(events::string("exit"));
+    let callback = perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(worker_exit, 1; with_flags(perry_ffi::FN_BUILTIN)),
+        1,
+    );
+    // SAFETY: the new closure owns one traced capture for the server.
+    unsafe { perry_ffi::set_closure_capture_f64(callback, 0, owner.get()) };
+    worker_method(
+        list.get(),
+        "once",
+        &[event.get(), p::boxed_addr(callback as i64)],
+    );
 }
 
 fn once(owner: f64, event: &str, callback: f64) {

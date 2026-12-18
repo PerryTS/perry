@@ -147,12 +147,8 @@ pub(crate) fn lower_new_member_native(
 
             let is_net_module =
                 obj_name == "net" || ctx.lookup_builtin_module_alias(obj_name) == Some("net");
-            if is_net_module
-                && matches!(
-                    prop_ident.sym.as_ref(),
-                    "Socket" | "Stream" | "Server" | "BlockList" | "SocketAddress"
-                )
-            {
+            if is_net_module && let Some(method) = net_constructor(prop_ident.sym.as_ref()) {
+                let method = method.to_string();
                 let args = new_expr
                     .args
                     .as_ref()
@@ -163,17 +159,12 @@ pub(crate) fn lower_new_member_native(
                     })
                     .transpose()?
                     .unwrap_or_default();
-                let method = if prop_ident.sym.as_ref() == "Stream" {
-                    "Socket"
-                } else {
-                    prop_ident.sym.as_ref()
-                };
                 return Ok(Some(Expr::NativeMethodCall {
                     byte_offset: new_byte_offset,
                     module: "net".to_string(),
                     class_name: None,
                     object: None,
-                    method: method.to_string(),
+                    method,
                     args,
                 }));
             }

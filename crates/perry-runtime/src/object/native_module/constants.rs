@@ -1219,20 +1219,12 @@ pub(crate) unsafe fn nm_const_inspector(
             "DOMStorage" => Some(cached_inspector_object("DOMStorage", || {
                 create_sub_namespace("inspector.DOMStorage")
             })),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector", "Session");
-                crate::node_inspector::install_session_prototype(value, false);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_session_export(0)),
             _ => None,
         },
         "inspector/promises" => match property {
             "default" if !is_cjs_default_object => cjs_default_export_value("inspector/promises"),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector/promises", "Session");
-                crate::node_inspector::install_session_prototype(value, true);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_promises_session_export(0)),
             // Node's promise entry point spreads the callback namespace and
             // replaces only Session, so read the callback export itself.
             _ => {

@@ -101,6 +101,16 @@ pub(crate) use helpers::{
 pub(crate) use member::lower_new_member_native;
 pub(crate) use non_ident::lower_new_non_ident;
 
+// A named import and the same namespace property must reach the same
+// allocator. Stream aliases Socket in both forms.
+fn net_constructor(export: &str) -> Option<&str> {
+    match export {
+        "Stream" => Some("Socket"),
+        "Socket" | "Server" | "BlockList" | "SocketAddress" => Some(export),
+        _ => None,
+    }
+}
+
 /// Keep the resolved module property as the constructor operand of [[Construct]].
 fn lower_module_export_new(
     ctx: &mut LoweringContext,
@@ -1919,13 +1929,11 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // capitalized class exports on the specialized paths below, except
             // WASI: its registered runtime constructor owns the native context.
             if let Some((module, Some(export))) = ctx.lookup_native_module(&class_name) {
-                // Named imports use the same ordinary Socket allocator as
-                // namespace construction, including Stream and import aliases.
                 // A declared class can fall through to static New below even
                 // while the module-global import registry still has its name.
                 // Class/value owners must win over that stale import entry.
                 if module == "net"
-                    && matches!(export, "Socket" | "Stream")
+                    && let Some(method) = net_constructor(export)
                     && ctx.lookup_class(&class_name).is_none()
                     && !ctx
                         .resolve_class_alias(&class_name)
@@ -1938,7 +1946,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         module: "net".to_string(),
                         class_name: None,
                         object: None,
-                        method: "Socket".to_string(),
+                        method: method.to_string(),
                         args,
                     });
                 }

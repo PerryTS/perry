@@ -456,11 +456,54 @@ unsafe fn install_socket_tls(proto: &mut PayloadPrototype) {
     );
 }
 
+unsafe extern "C" fn setup_listen_handle(
+    _: *const RawClosureHeader,
+    this: JsThis,
+    address: f64,
+    port: f64,
+    _address_type: f64,
+    backlog: f64,
+    _fd: f64,
+    _flags: f64,
+) -> f64 {
+    if port == -1.0 {
+        super::payload_server::listen(this.as_f64(), &[address, backlog]);
+    } else {
+        super::payload_server::listen(this.as_f64(), &[port, address, backlog]);
+    }
+    p::undefined()
+}
+
+unsafe extern "C" fn emit_close_if_drained(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(this.as_f64());
+    if !JsValue::from_bits(super::payload_server::get(owner.get(), "listening").to_bits()).to_bool()
+        && p::own_get(owner.get(), "_connections") == 0.0
+    {
+        super::payload_events::queue_emit(owner.get(), "close", &[]);
+    }
+    p::undefined()
+}
+
+unsafe extern "C" fn setup_worker(_: *const RawClosureHeader, this: JsThis, list: f64) -> f64 {
+    super::payload_server::setup_worker(this.as_f64(), list);
+    p::undefined()
+}
+
 pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
     unsafe {
         let mut proto = PayloadPrototype::from_raw(raw);
-        // net.Server's canonical prototype already inherits EventEmitter.
-        proto.method(
+        let object = p::boxed_addr(raw as i64);
+        // Server's JS methods are assigned to the prototype and enumerable.
+        let mut method = |name: &str, info| {
+            let function = perry_ffi::alloc_closure(info, 0);
+            proto.data(name, p::boxed_addr(function as i64), true, true, true);
+        };
+        method(
+            "_listen2",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype._listen2")] reference export crate::payload_prototype::setup_listen_handle, 6; with_length(6), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
             "listen",
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listen", effects = {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
@@ -472,40 +515,53 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("close")], throws = host);
                 throws(fresh(Error.prototype) | fresh(TypeError.prototype) | fresh(RangeError.prototype));
                 returns(this)
-            })] reference export crate::payload_prototype::listen, 1; with_rest(0), with_flags(perry_ffi::FN_BUILTIN)),
-            0,
+            })] reference export crate::payload_prototype::listen, 1; with_rest(0), with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
         );
-        // Each member is declared on `node:net.Server.prototype`
-        // (prototype_objects.rs): an undeclared one reads absent to wpfacts.
-        proto.method(
-            "close",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.close")] reference export crate::payload_prototype::close_server, 1; with_flags(perry_ffi::FN_BUILTIN)),
-            1,
-        );
-        proto.method(
-            "address",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.address")] reference export crate::payload_prototype::server_address, 0; with_flags(perry_ffi::FN_BUILTIN)),
-            0,
-        );
-        proto.method(
-            "getConnections",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.getConnections")] reference export crate::payload_prototype::connections, 1; with_flags(perry_ffi::FN_BUILTIN)),
-            1,
-        );
-        proto.method(
-            "ref",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.ref")] reference export crate::payload_prototype::server_reference, 0; with_flags(perry_ffi::FN_BUILTIN)),
-            0,
-        );
-        proto.method(
-            "unref",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.unref")] reference export crate::payload_prototype::server_unreference, 0; with_flags(perry_ffi::FN_BUILTIN)),
-            0,
-        );
-        proto.getter(
-            "listening",
+        let getter = perry_ffi::alloc_closure(
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listening.<get>")] reference export crate::payload_prototype::listening, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
         );
-        js_server_install_async_dispose(p::boxed_addr(raw as i64), false);
+        let descriptor = perry_ffi::alloc_null_proto_object(&[
+            ("get", JsValue::from_object_ptr(getter)),
+            ("enumerable", JsValue::TRUE),
+            ("configurable", JsValue::TRUE),
+        ]);
+        unsafe extern "C" {
+            fn js_object_define_property(obj: f64, key: f64, bag: f64) -> f64;
+        }
+        js_object_define_property(
+            object,
+            super::payload_events::string("listening"),
+            f64::from_bits(descriptor.bits()),
+        );
+        method(
+            "address",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.address")] reference export crate::payload_prototype::server_address, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            "getConnections",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.getConnections")] reference export crate::payload_prototype::connections, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            "close",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.close")] reference export crate::payload_prototype::close_server, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            "_emitCloseIfDrained",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype._emitCloseIfDrained")] reference export crate::payload_prototype::emit_close_if_drained, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            "_setupWorker",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype._setupWorker")] reference export crate::payload_prototype::setup_worker, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            "ref",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.ref")] reference export crate::payload_prototype::server_reference, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            "unref",
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.unref")] reference export crate::payload_prototype::server_unreference, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        js_server_install_async_dispose(object, false);
     }
 }
