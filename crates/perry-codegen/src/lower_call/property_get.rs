@@ -429,7 +429,7 @@ fn lower_method_call_chain(
     }
 
     // Number `.toFixed`/`.toPrecision`/`.toExponential`, Buffer/Number
-    // `.toString(encoding|radix)`, and the universal `.toString()` arms.
+    // `.toString(encoding|radix)`, and numeric `.toString()`.
     if let Some(value) =
         number_string::try_lower_number_string_methods(ctx, object, property, args)?
     {
