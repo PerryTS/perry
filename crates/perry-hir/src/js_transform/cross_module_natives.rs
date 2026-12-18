@@ -650,7 +650,14 @@ pub fn scan_expr_for_closure_returns(
                 local_id_native_instances,
             );
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children(expr, &mut |child| {
+            scan_expr_for_closure_returns(
+                child,
+                func_return_instances,
+                local_native_instances,
+                local_id_native_instances,
+            )
+        }),
     }
 }
 
@@ -1032,6 +1039,8 @@ pub fn fix_native_instance_expr(
         }
         // Many more expressions can contain sub-expressions, but for the first pass,
         // we'll focus on the most common patterns
-        _ => {}
+        _ => crate::walker::walk_expr_children_mut(expr, &mut |child| {
+            fix_native_instance_expr(child, native_instances, local_id_instances)
+        }),
     }
 }
