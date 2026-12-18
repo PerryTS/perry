@@ -1582,6 +1582,7 @@ class ProbeRunEnvDeliveryTests(unittest.TestCase):
         self.assertEqual(row["false_root_excess_bytes"], 0)
 
 
+@unittest.skipIf(os.name == "nt", "the stub perry is a shebang script Windows cannot exec")
 class TraceCompileEnvTests(unittest.TestCase):
     """The traced executable must be compiled able to print what it is run for.
 
