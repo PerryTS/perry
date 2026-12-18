@@ -1,10 +1,7 @@
 use super::*;
 
-/// The store probe's add verdicts, as [`super::perry_probe_set`] returns
-/// them: declined (the complete `[[Set]]` decides), admitted, or
-/// intercepted: the desc of the receiver's [[Prototype]] names the key's
-/// nearest holder as an accessor or as non-writable data, so the `[[Set]]`
-/// is that holder's (a setter call or a rejection), not an add.
+/// Only 1 means stored. Code 2 asks the collecting exit to resolve the
+/// chain, including when a family layout cannot take an ordinary edge.
 pub(super) const ADD_DECLINED: i32 = 0;
 pub(super) const ADD_ADMITTED: i32 = 1;
 pub(super) const ADD_INTERCEPTED: i32 = 2;
@@ -101,7 +98,7 @@ pub(super) unsafe fn hole_fill_admitted(
 /// and the canonical key-add edge from its layout is published with an
 /// inline slot for the key (`field_set_by_name::leaf_key_add`): 1. Else,
 /// having changed nothing, the add verdict ([`ADD_DECLINED`]: `[[Set]]`
-/// adds it; [`ADD_INTERCEPTED`]: the chain's holder takes the store;
+/// adds it; [`ADD_INTERCEPTED`]: resolve the chain at the collecting exit;
 /// [`ADD_GROW`]: the edge's slot needs the spill grown).
 ///
 /// GC leaf, like the probe that calls it.
@@ -155,11 +152,11 @@ pub(super) unsafe fn add_verdict(
             | crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO)
         != 0
         || (*obj).class_id == crate::object::NATIVE_MODULE_CLASS_ID
-        // A family object keeps its layout word for life: a key its layout
-        // does not name joins its overflow (`layout_desc::family_store`).
-        || crate::object::layout_desc::is_family_object(obj)
     {
         return ADD_DECLINED;
+    }
+    if crate::object::layout_desc::is_family_object(obj) {
+        return ADD_INTERCEPTED;
     }
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));

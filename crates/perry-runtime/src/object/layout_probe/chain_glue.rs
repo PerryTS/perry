@@ -6,7 +6,7 @@
 //! A node's own keys are listed from its layout record's key list with the
 //! same probe the hop walk used (`list_position`), so a desc entry names the
 //! holder and the slot the walk would have read. A node whose own keys are not
-//! exactly its list (overflow shadow bit, a TEXT key, a record not derived
+//! exactly its list (an overflow table, a TEXT key, a record not derived
 //! yet, a declined probe word, a deferred namespace, an exotic read receiver,
 //! an unlisted builtin kind) is a boundary: a miss at or past it runs the
 //! complete walk from it, which is the existing exact path.
@@ -517,32 +517,50 @@ unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
             return 6;
         };
         match list_position(r, pw, kb, hash) {
-            Ok((pos, load)) => out.push(OwnKey {
-                key_bits: kb,
-                hash,
-                loc: pos,
-                load,
-                act: if load == NO_LOAD && attributed_at(r, pos) {
+            Ok((pos, load)) => {
+                let act = if load == NO_LOAD && attributed_at(r, pos) {
                     act::ACCESSOR
                 } else {
                     act::DATA_INLINE
-                },
-                enumerable: kb & TAG_MASK == STRING_TAG
-                    && ((*r).summary() & crate::object::key_attrs::SUMMARY_NON_ENUMERABLE == 0
-                        || crate::object::key_attrs::keys_entry(
-                            (*r).keys as usize as *const crate::array::ArrayHeader,
-                            pos,
-                        ) & crate::object::key_attrs::ENTRY_NON_ENUMERABLE
-                            == 0),
-                store: if in_keys {
+                };
+                let store = if in_keys {
                     store_byte(
                         attrs.map_or(0, |k| crate::object::key_attrs::keys_entry(k, pos)),
                         frozen,
                     )
                 } else {
                     cd::store::WALK
-                },
-            }),
+                };
+                let load =
+                    if act == act::ACCESSOR && store == cd::store::PAIR && positional_layout(&*r) {
+                        let slot = crate::object::key_attrs::key_storage_slot(
+                            (*r).keys as usize as *const _,
+                            pos,
+                        );
+                        if slot < (*r).live_inline_slot_count && slot < SPILL_LOAD - 1 {
+                            SPILL_LOAD | slot
+                        } else {
+                            NO_LOAD
+                        }
+                    } else {
+                        load
+                    };
+                out.push(OwnKey {
+                    key_bits: kb,
+                    hash,
+                    loc: pos,
+                    load,
+                    act,
+                    enumerable: kb & TAG_MASK == STRING_TAG
+                        && ((*r).summary() & crate::object::key_attrs::SUMMARY_NON_ENUMERABLE == 0
+                            || crate::object::key_attrs::keys_entry(
+                                (*r).keys as usize as *const crate::array::ArrayHeader,
+                                pos,
+                            ) & crate::object::key_attrs::ENTRY_NON_ENUMERABLE
+                                == 0),
+                    store,
+                });
+            }
             Err(_) => {
                 out.truncate(start);
                 return 7;
@@ -555,7 +573,7 @@ unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
 
 /// The checks of [`own_keys_why`] that come before its probe word: the
 /// node's layout record, or the number of the check that gave up (1 a
-/// deferred namespace, 2 the overflow shadow bit, 3 no record, 8 a kind whose
+/// deferred namespace, 2 an overflow table, 3 no record, 8 a kind whose
 /// own keys are not its list, 4 an exotic read receiver). The chain image
 /// test applies the same gate ([`image_desc`]).
 unsafe fn own_keys_gate(n: *mut ChainNode) -> Result<*mut ShapeRecord, u8> {
@@ -565,7 +583,7 @@ unsafe fn own_keys_gate(n: *mut ChainNode) -> Result<*mut ShapeRecord, u8> {
         return Err(1);
     }
     let w = (*o).parent_class_id;
-    if w & crate::object::overflow::SHADOW_BIT != 0 {
+    if crate::object::overflow::has_overflow(o) {
         return Err(2);
     }
     let r = record_of(dir, LayoutWord(w));
@@ -581,6 +599,55 @@ unsafe fn own_keys_gate(n: *mut ChainNode) -> Result<*mut ShapeRecord, u8> {
         return Err(4);
     }
     Ok(r)
+}
+
+/// A pair load shares the high bit with spill data. Dispatch on the
+/// action before decoding it. Private entries never receive a load.
+#[inline(always)]
+unsafe fn pair_bits(
+    h: *const ObjectHeader,
+    r: *const ShapeRecord,
+    loc: u32,
+    load: u32,
+) -> Option<u64> {
+    if load != NO_LOAD {
+        return index_pair_bits(h, u64::from(load & !SPILL_LOAD));
+    }
+    accessor_slot_bits(h, r, loc)
+}
+
+/// Re-enter after migration with a fresh lookup. Err identifies the first
+/// hop still needing the ordinary walk, including a possibly empty slot.
+#[inline(always)]
+pub(super) unsafe fn inherited_pair(
+    dir: *const u8,
+    next: *const ObjectHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Result<Option<u64>, *const ObjectHeader> {
+    let d = desc_of(next);
+    if d.is_null() {
+        return Err(next);
+    }
+    match ChainDesc::lookup(d, key_bits, hash) {
+        Found::Miss(b) if b.is_null() => Ok(None),
+        Found::Miss(b) => Err(obj_of(b)),
+        Found::Text(_) => Err(next),
+        Found::Hit(e) => {
+            let h = obj_of((*e).holder);
+            let r = record_of(dir, LayoutWord((*h).parent_class_id));
+            if r.is_null() {
+                return Err(h);
+            }
+            if (*e).act == act::ACCESSOR {
+                return Ok(pair_bits(h, r, (*e).loc, (*e).load));
+            }
+            if hit_value(h, r, (*e).loc, (*e).load).to_bits() == TAG_HOLE {
+                return Err(h);
+            }
+            Ok(None)
+        }
+    }
 }
 
 /// The store answer (`chain_desc::store`) of an own key whose entry is
@@ -684,15 +751,17 @@ unsafe fn store_rest(
                 StoreAnswer::Reject
             }
         }
-        cd::store::PAIR => match accessor_slot_bits(h, r, loc)
+        cd::store::PAIR => match pair_bits(h, r, loc, load)
             .and_then(|bits| crate::object::accessor_pair::pair_of_value(bits))
         {
-            // A class entry half is invoked by its own protocol: the walk.
-            Some(a) if a.raw_get | a.raw_set | a.static_get | a.static_set == 0 => {
+            // Instance pairs expose the same callable wrapper as OrdinarySet.
+            Some(a) if a.static_get | a.static_set == 0 => {
                 if a.set != 0 {
                     StoreAnswer::Setter(a.set)
-                } else {
+                } else if a.raw_set == 0 {
                     StoreAnswer::Reject
+                } else {
+                    StoreAnswer::Walk(h)
                 }
             }
             _ => StoreAnswer::Walk(h),
@@ -906,14 +975,14 @@ unsafe fn read_hit_rest<const ABSENT: bool>(
     let (holder, loc, load, entry_act) = ((*e).holder, (*e).loc, (*e).load, (*e).act);
     let h = obj_of(holder);
     let r = record_of(dir, LayoutWord((*h).parent_class_id));
+    if entry_act == act::ACCESSOR {
+        return pair_bits(h, r, loc, load).map_or_else(hole, |bits| pair_answer(bits));
+    }
     if load & SPILL_LOAD != 0 {
         let v = hit_value(h, r, loc, load);
         if v.to_bits() != TAG_HOLE {
             return v;
         }
-    }
-    if entry_act == act::ACCESSOR {
-        return accessor_answer_at(h, r, loc);
     }
     read_at::<ABSENT>(dir, cur, node, holder, key_bits, hash)
 }
