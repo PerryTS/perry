@@ -141,12 +141,14 @@ fn dead_control_method_given_to_unknown_code() {
     none(&src, "files", false, "Dead");
 }
 
-// OwnDataOrAbsent: a key stored after birth is not a birth field, but the
-// read is an own data lookup or `undefined`.
+// R-LATE-SLOTS: a key a named store writes after the birth of a literal that
+// is evaluated once is a late key of the literal's family: it has a slot,
+// the hole until the store runs, and the read is that slot's (`undefined`
+// for the hole), not a lookup.
 #[test]
-fn own_or_absent_named_store_after_birth() {
+fn late_slot_named_store_after_birth() {
     let src = "const a: any = {};\nif (process.argv[2]) a.FOO = \"x\";\nconsole.log(a.FOO);";
-    all(src, "FOO", false, "OwnDataOrAbsent");
+    all(src, "FOO", false, "T0Mono");
 }
 
 #[test]
