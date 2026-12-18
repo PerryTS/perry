@@ -2669,6 +2669,9 @@ pub struct Model {
     /// `PERRY_FACTS_SABOTAGE=latedefine`: R-LATE-SLOTS keeps the late keys of
     /// a literal a data definition names a key of (negative control).
     pub late_define_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=delkeydefinite`: R-DEL-HOLE keeps a deleted
+    /// layout key definite (negative control).
+    pub del_definite_sabotage: bool,
     /// Wrong-fact control of rule R-NUM-KEY (`PERRY_FACTS_SABOTAGE=numkey-wrong`,
     /// verify-facts must stop): `defineProperty` under a Number names a
     /// non-numeric key.
@@ -3347,6 +3350,16 @@ pub struct Model {
     /// Fact units whose keys can disappear (delete, defineProperty, with):
     /// no key of theirs is sure.
     pub keys_unsure: crate::pts::FxHashSet<TmplId>,
+    /// R-DEL-HOLE: the keys a named `delete` removes from objects of a
+    /// literal template (`Model::laid_out_delete`). A set: derive lists it
+    /// by key text, so no fact depends on the order the solve met the
+    /// deletes in.
+    pub deleted_keys: crate::pts::FxHashMap<TmplId, std::collections::BTreeSet<Atom>>,
+    /// R-DEL-HOLE: the named deletes `laid_out_delete` took (receiver, key,
+    /// reason) that are not yet known to be of a key outside the layout.
+    /// `settle_deleted_keys` gives each one whose key the layout does not
+    /// hold the HARD mark and removes it here.
+    pub deleted_at: std::collections::BTreeSet<(Tok, Atom, u32)>,
     /// Built-in object templates of a realm prototype that a declared birth
     /// makes (`effects::Run::fresh`, `fresh(PerformanceMark.prototype,
     /// fields = {..})`): their `definite` keys are the own data fields every

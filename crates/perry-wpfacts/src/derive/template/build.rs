@@ -16,6 +16,27 @@ pub(in crate::derive) fn template_facts(
     // R-LATE-SLOTS: the keys named stores write onto the template's objects
     // after birth, in the order of each key's first store site.
     let late_cand = late_candidates(m, tm, &tpl, &ts);
+    // R-DEL-HOLE: a named delete of a key the layout holds (a birth or late
+    // key) is no HARD mark (`Model::laid_out_delete`); of any other key it
+    // is one in `Model::hard` (`Model::settle_deleted_keys`, read below as
+    // any other mark). The list is in key text order (the model's set is
+    // unordered for the facts: atom numbers follow the solve's order).
+    let mut deleted: Vec<Atom> = m
+        .deleted_keys
+        .get(&tm)
+        .map(|ks| ks.iter().copied().collect())
+        .unwrap_or_default();
+    deleted.sort_by(|a, b| m.atoms[*a as usize].cmp(&m.atoms[*b as usize]));
+    // The settle step ran on this very state (`solve_fixpoint` ends on it):
+    // a delete of a key outside the layout has its mark.
+    debug_assert!(
+        ts.iter().any(|t| m.hard.contains_key(t))
+            || deleted
+                .iter()
+                .all(|a| tpl.birth_keys.contains(a) || late_cand.contains(a)),
+        "R-DEL-HOLE: an unsettled delete of a key outside the layout of {}",
+        tpl.display
+    );
     let hard = ts
         .iter()
         .find_map(|t| m.hard.get(t))
@@ -157,6 +178,7 @@ pub(in crate::derive) fn template_facts(
     // key (object model §3.2). Codegen's literal family takes the same list
     // (`TemplateFacts::late_keys`), so the slots agree.
     let late: Vec<Atom> = if prefix_stable { late_cand } else { Vec::new() };
+    let deleted: Vec<Atom> = if prefix_stable { deleted } else { Vec::new() };
     keys.extend(late.iter().copied());
     // Fields written later (non-birth) are reported too.
     for t in &ts {
@@ -168,7 +190,7 @@ pub(in crate::derive) fn template_facts(
             }
         }
     }
-    let mut fixed_layout = prefix_stable && adds == 0 && late.is_empty();
+    let mut fixed_layout = prefix_stable && adds == 0 && late.is_empty() && deleted.is_empty();
     // Who can make each key present: a writer that runs after construction
     // (or one of a computed key, which can be any key), and any writer at
     // all.
@@ -218,10 +240,14 @@ pub(in crate::derive) fn template_facts(
         let declared = owned && tpl.declared.contains(&a);
         let reserved =
             birth && (tpl.per_evaluation || tpl.reserved.contains(&a)) && !definite && !is_accessor;
-        // A late key (R-LATE-SLOTS): its slot is known, its presence is not
-        // (the hole until a store adds it): the reservation meaning.
+        // A late key (R-LATE-SLOTS) or a deleted layout key (R-DEL-HOLE): its
+        // slot is known, its presence is not (the hole until a store adds
+        // it, again after a delete): the reservation meaning.
         let late_key = !birth && i < tpl.birth_keys.len() + late.len();
-        let reserved = reserved || (late_key && !is_accessor);
+        let gone = deleted.contains(&a) && !m.del_definite_sabotage;
+        let definite = definite && !gone;
+        let declared = declared && !gone;
+        let reserved = reserved || ((late_key || gone) && !is_accessor);
         if birth && !definite && !declared && !reserved {
             slot_ok = false;
             fixed_layout = false;
@@ -278,6 +304,7 @@ pub(in crate::derive) fn template_facts(
             .count();
         let readonly = escape.is_none()
             && hard.is_none()
+            && !gone
             && w.post.is_empty()
             && any_post == 0
             && !is_accessor;
@@ -418,6 +445,10 @@ pub(in crate::derive) fn template_facts(
         fixed_layout,
         adds_keys: adds,
         late_keys: late.iter().map(|a| m.atoms[*a as usize].clone()).collect(),
+        deleted: deleted
+            .iter()
+            .map(|a| m.atoms[*a as usize].clone())
+            .collect(),
         birth_keys: tpl
             .birth_keys
             .iter()
@@ -450,7 +481,7 @@ pub(in crate::derive) fn template_facts(
 /// then by spelling. A store under a key the solve proves to be one String
 /// names that key; any other computed store, or a contract's, makes no late
 /// key: the runtime gives such a key the overflow.
-fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Atom> {
+pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Atom> {
     let literal = matches!(
         tpl.kind,
         TmplKind::Lit { .. }
