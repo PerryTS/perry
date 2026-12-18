@@ -13,6 +13,17 @@
 //! a cold per-function table, and `.stack` rendering expands a return address
 //! that has a chain into those frames before the physical one.
 //!
+//! One frame per JS call. A chain lists **bodies** only: the functions that
+//! lower a JS body and so own a frame (`LlFunction::js_frame`, the
+//! `"perry-js-frame"` attribute). Everything else codegen defines for a JS
+//! function (its boxed entry, a guarded trampoline, a forwarder) runs on
+//! behalf of the call that reaches the body and has no frame of its own:
+//! - inlined into a caller, it adds nothing to the chain (the body it enters
+//!   is a frame already, physical or the next chain element);
+//! - as the physical function, with its body inlined into it, its own record
+//!   names that body's function, so the physical frame is the body's and the
+//!   chain does not list the body again.
+//!
 //! Three steps, all in this process (the external `opt` path never inlines
 //! a body that can record frames: admission requires `supported`):
 //! - [`prepare`], before `always-inline`: a line-0 subprogram on every
@@ -46,6 +57,9 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Prepared {
     /// Scope (subprogram or lexical block) -> its function's name.
     scopes: HashMap<usize, String>,
+    /// The functions that own a JS frame ([`owns_frame`]), by name: an
+    /// inlined body may be deleted before [`stamp`] asks.
+    frames: HashSet<String>,
     /// The module had no debug info before [`prepare`].
     strip: bool,
 }
@@ -158,6 +172,20 @@ fn may_record(inst: LLVMValueRef) -> bool {
     !has_string_attr(inst, callee, GC_LEAF)
 }
 
+/// Whether `f` lowers a JS body, and so owns the frame of each call of it.
+fn owns_frame(f: LLVMValueRef) -> bool {
+    let key = crate::function::JS_FRAME_ATTR;
+    unsafe {
+        !LLVMGetStringAttributeAtIndex(
+            f,
+            LLVMAttributeFunctionIndex,
+            key.as_ptr().cast(),
+            key.len() as u32,
+        )
+        .is_null()
+    }
+}
+
 fn has_stack_maps(f: LLVMValueRef) -> bool {
     unsafe {
         let gc = LLVMGetGC(f);
@@ -178,6 +206,12 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
     if inlinable.is_empty() {
         return None;
     }
+    let frames: HashSet<String> = all
+        .iter()
+        .copied()
+        .filter(|&f| is_definition(f) && owns_frame(f))
+        .map(name_of)
+        .collect();
     let ctx = unsafe { LLVMGetModuleContext(module.as_mut_ptr()) };
     let noinline = unsafe { LLVMCreateEnumAttribute(ctx, enum_kind("noinline"), 0) };
     let nomerge = unsafe { LLVMCreateEnumAttribute(ctx, enum_kind("nomerge"), 0) };
@@ -258,11 +292,14 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
             let cost = 1 + bound(callee as usize, &callee_map, &mut memo, &mut HashSet::new());
             // Refused: a caller without stack maps has no record to carry the
             // chain, a function past the chain limit cannot name more, and a
-            // body with no function the link keeps has no frame to name.
+            // body with no function the link keeps has no frame to name (a
+            // function that owns no frame needs none).
+            let callee_name = name_of(callee);
             if records
                 && (!stack_maps
                     || cost > budget
-                    || frame_function(module, &name_of(callee)).is_none())
+                    || (frames.contains(&callee_name)
+                        && frame_function(module, &callee_name).is_none()))
             {
                 unsafe { LLVMAddCallSiteAttribute(call, LLVMAttributeFunctionIndex, noinline) };
                 refused += 1;
@@ -396,6 +433,7 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
     }
     Some(Prepared {
         scopes,
+        frames,
         strip: !had_debug,
     })
 }
@@ -459,6 +497,8 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
     // only the chains its own records name.
     let mut lines = String::new();
     let mut stamped = 0usize;
+    // Inlined functions that own no frame, for the stats line.
+    let mut frameless: std::collections::BTreeSet<String> = Default::default();
     let mut table: Vec<Vec<String>> = Vec::new();
     let mut index: HashMap<Vec<String>, u32> = HashMap::new();
     for f in functions(module) {
@@ -512,8 +552,18 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
                 chain.push(scope_name(unsafe { LLVMDILocationGetScope(at) })?);
                 at = next;
             }
-            let chain: Vec<String> = chain
+            // One frame per JS call: only a body owns one. A function inlined
+            // on the way that owns none (a boxed entry, a trampoline, a
+            // forwarder) enters a body, and that body is the call's frame.
+            frameless.extend(
+                chain
+                    .iter()
+                    .filter(|n| !prepared.frames.contains(*n))
+                    .cloned(),
+            );
+            let mut chain: Vec<String> = chain
                 .iter()
+                .filter(|n| prepared.frames.contains(*n))
                 .map(|n| {
                     frame_function(module, n).ok_or_else(|| {
                         anyhow!(
@@ -523,6 +573,18 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
                     })
                 })
                 .collect::<Result<_>>()?;
+            // The physical function owns no frame and its own record names
+            // the outermost inlined body's function: it is that function's
+            // entry with the body inlined into it, and its physical frame is
+            // the body's. (It cannot be a recursive call: a function that
+            // owns no frame holds no JS call of its own.)
+            if !prepared.frames.contains(&fname) && chain.last() == Some(&fname) {
+                chain.pop();
+            }
+            if chain.is_empty() {
+                // Every frame of this call is physical.
+                continue;
+            }
             if !has_stack_maps(f) || !emit_asm {
                 return Err(anyhow!(
                     "R-INLINE-FRAMES: `{fname}` holds an inlined call that can record frames \
@@ -566,11 +628,24 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
         lines.push_str(INLINE_CHAIN_LINE);
         lines.push_str(&format!("{}\t{}\n", i + 1, chain.join(",")));
     }
-    if std::env::var_os("PERRY_INLINE_FRAMES_STATS").is_some() && stamped > 0 {
-        eprintln!(
-            "[perry] inline frames: {stamped} inlined calls stamped, {} chains",
-            lines.lines().count()
-        );
+    if let Some(stats) = std::env::var_os("PERRY_INLINE_FRAMES_STATS") {
+        if stamped > 0 {
+            eprintln!(
+                "[perry] inline frames: {stamped} inlined calls stamped, {} chains",
+                lines.lines().count()
+            );
+        }
+        if !frameless.is_empty() {
+            eprintln!(
+                "[perry] inline frames: {} inlined functions own no frame{}",
+                frameless.len(),
+                if stats == "names" {
+                    format!(": {}", frameless.into_iter().collect::<Vec<_>>().join(" "))
+                } else {
+                    String::new()
+                }
+            );
+        }
     }
     Ok(lines)
 }
@@ -646,7 +721,7 @@ define double @perry_method_C_put(double %x) gc "statepoint-example" {{
   call void @may_collect()
   ret double %x
 }}
-define internal double @"perry_method_C_put{suffix}"(double %x) alwaysinline gc "statepoint-example" {{
+define internal double @"perry_method_C_put{suffix}"(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {{
   call void @may_collect()
   ret double %x
 }}
@@ -688,7 +763,7 @@ define double @caller(double %x) gc "statepoint-example" {{
                 r#"
 declare void @may_collect()
 {public}
-define internal double @"{name}"(double %x) alwaysinline gc "statepoint-example" {{
+define internal double @"{name}"(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {{
   call void @may_collect()
   ret double %x
 }}
@@ -715,7 +790,7 @@ define double @caller(double %x) gc "statepoint-example" {{
     fn a_kept_generated_body_without_a_public_function_names_itself() {
         let ir = r#"
 declare void @may_collect()
-define double @"perry_method_C_put$pshape"(double %x) alwaysinline gc "statepoint-example" {
+define double @"perry_method_C_put$pshape"(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
   call void @may_collect()
   ret double %x
 }
@@ -737,11 +812,11 @@ define double @caller(double %x) gc "statepoint-example" {
     fn stamp_fails_on_a_chain_no_kept_function_names() {
         let ir = r#"
 declare void @may_collect()
-define internal double @local_body(double %x) alwaysinline gc "statepoint-example" {
+define internal double @local_body(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
   call void @may_collect()
   ret double %x
 }
-define double @kept_body(double %x) alwaysinline gc "statepoint-example" {
+define double @kept_body(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
   call void @may_collect()
   ret double %x
 }
@@ -787,5 +862,100 @@ define double @caller(double %x) gc "statepoint-example" {
             .unwrap();
         let err = stamp(&module, &prepared, true).unwrap_err().to_string();
         assert!(err.contains("has no function the link keeps"), "{err}");
+    }
+
+    const FRAME: &str = "\"perry-js-frame\"";
+
+    /// DUPFRAME1: the boxed entry `F` forwards to the body `F$sig`. Inlined
+    /// into a caller it adds no frame: the body it enters is the call's one
+    /// frame, whether physical or the next chain element.
+    #[test]
+    fn an_inlined_entry_adds_no_frame() {
+        // The body stays a physical frame: nothing to stamp.
+        let ir = format!(
+            r#"
+declare void @may_collect()
+define internal double @"perry_method_C_put$sig"(double %x) noinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @perry_method_C_put(double %x) alwaysinline gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$sig"(double %x)
+  ret double %v
+}}
+define double @caller(double %x) {FRAME} gc "statepoint-example" {{
+  %v = call double @perry_method_C_put(double %x)
+  ret double %v
+}}
+"#
+        );
+        let (lines, after) = chains_of(&ir, "entry_physical_body").unwrap();
+        assert_eq!(lines, "", "{after}");
+        assert!(
+            !after.contains("call double @perry_method_C_put("),
+            "{after}"
+        );
+        // The body is inlined through the entry: one chain element, not two.
+        let ir = ir.replace("noinline", "alwaysinline");
+        let (lines, _) = chains_of(&ir, "entry_inlined_body").unwrap();
+        assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put\n"));
+    }
+
+    /// DUPFRAME1: the body inlined into its own entry. The entry's physical
+    /// frame is named by the entry's record, which is the body's function:
+    /// the chain does not list the body again. A body inlined below it still
+    /// is listed.
+    #[test]
+    fn a_body_inlined_into_its_entry_is_the_entry_frame() {
+        let ir = format!(
+            r#"
+declare void @may_collect()
+define double @leaf(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define internal double @"perry_method_C_put$sig"(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  %v = call double @leaf(double %x)
+  ret double %v
+}}
+define double @perry_method_C_put(double %x) gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$sig"(double %x)
+  ret double %v
+}}
+"#
+        );
+        let (lines, after) = chains_of(&ir, "body_in_entry").unwrap();
+        assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tleaf\n"), "{after}");
+    }
+
+    /// A body calling its own function is a JS call: recursion through the
+    /// entry keeps one frame per call (the names are those of a forwarder,
+    /// the attribute tells them apart).
+    #[test]
+    fn a_recursive_call_through_the_entry_keeps_its_frame() {
+        let ir = format!(
+            r#"
+declare void @may_collect()
+define double @"perry_method_C_put$sig"(double %x) noinline {FRAME} gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @perry_method_C_put(double %x) alwaysinline gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$sig"(double %x)
+  ret double %v
+}}
+define double @"perry_method_C_put$spec_f64"(double %x) alwaysinline {FRAME} gc "statepoint-example" {{
+  %v = call double @perry_method_C_put(double %x)
+  ret double %v
+}}
+define double @caller(double %x) {FRAME} gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put$spec_f64"(double %x)
+  ret double %v
+}}
+"#
+        );
+        let (lines, _) = chains_of(&ir, "recursion").unwrap();
+        assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put\n"));
     }
 }

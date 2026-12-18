@@ -1118,7 +1118,7 @@ pub(super) fn compile_module_entry(
             performance_now_is_clock: cross_module.performance_now_is_clock,
             process_stdio_unlinked: cross_module.process_stdio_unlinked,
             program_has_thread_agents: cross_module.program_has_thread_agents,
-            func: main,
+            func: main.owning_js_frame(),
             module_slug: crate::expr::native_region_slug(strings.module_prefix()),
             source_function: "module_init".to_string(),
             source_function_slug: crate::expr::native_region_slug("module_init"),
