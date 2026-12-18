@@ -63,10 +63,16 @@
 //! from the direct-call, void-call and indirect-call emitters, with the callee
 //! filter `block::ta_hold_call_skips`): the binding is reloaded from its
 //! GC-updated home (parameter or local slot, or module global) and both slots are
-//! recomputed inline (plain loads, no call). Most such calls are slow exits
-//! of fast paths, so the refresh is cold code. (An out-of-line shared helper
-//! pair measured smaller, +66 KB instead of +143 KB of oxipng text, but 0.8%
-//! slower.)
+//! recomputed: an owner hold inline (plain loads, no call), a view hold by
+//! one call of its shape's helper (`publish_view_refresh`: the view
+//! computation out of line, a GC leaf with no call that only reads; the
+//! caller stores the pair it returns, so the region proof sees the stores,
+//! and `block::ta_hold_call_skips` lists the helper). Most such calls are
+//! slow exits of fast paths, so the refresh is cold code. (For owner holds
+//! an out-of-line shared helper pair measured smaller, +66 KB instead of
+//! +143 KB of oxipng text, but 0.8% slower. For view holds the inline
+//! refresh made oxipng filterLine 68 -> 145 KB; with the helper it is
+//! 70 KB, at +0.24% instructions over the inline refresh, VIEWSIZE1.)
 //!
 //! **Proof.** Once the function is lowered, `prove_regions` walks the emitted
 //! IR of each region (from its entry marker, and every block made while it
@@ -901,6 +907,9 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     for hold in &serving {
         ctx.block().emit_raw("; ta.hold.entry");
         emit_compute(ctx.block(), hold);
+        if hold.view {
+            publish_view_refresh(ctx, &hold.brands);
+        }
     }
     // The region starts here; `prove_regions` finds it by this marker.
     let marker = format!("; ta.hold.region {}", ctx.ta_hold_regions.len());
@@ -1222,12 +1231,27 @@ fn emit_compute(blk: &mut crate::block::LlBlock, hold: &TaHold) {
 /// or the zeroed frame cell (a zero link and a zero owner word select the
 /// frame cell again), so nothing dereferences a non-cell.
 fn emit_compute_view(blk: &mut crate::block::LlBlock, hold: &TaHold) {
+    let value = blk.load(DOUBLE, &hold.source);
+    let (len, data) = view_pair(blk, &value, &hold.empty, &hold.brands);
+    blk.store(I32, &len, &hold.len_slot);
+    blk.store(I64, &data, &hold.data_slot);
+}
+
+/// The `(length, element base)` pair of `emit_compute_view` for the binding
+/// value `value` (a double), with `empty` the zeroed cell a non-cell
+/// addresses: the inline entry computation and the body of the shape's
+/// out-of-line refresh helper (`publish_view_refresh`).
+fn view_pair(
+    blk: &mut crate::block::LlBlock,
+    value: &str,
+    empty: &str,
+    brands: &[u8],
+) -> (String, String) {
     use crate::runtime_abi::{BYTES_AUX, BYTES_LINK, BYTES_TYPE_VIEW, BYTES_VIEW_BAG_OWNER};
     let header = crate::target_layout::GC_HEADER_SIZE_BYTES as i64;
-    let value = blk.load(DOUBLE, &hold.source);
-    let bits = blk.bitcast_double_to_i64(&value);
+    let bits = blk.bitcast_double_to_i64(value);
     let receiver = emit_fused_receiver_test(blk, &bits);
-    let empty_addr = blk.ptrtoint(&hold.empty, I64);
+    let empty_addr = blk.ptrtoint(empty, I64);
     let empty_raw = blk.add(I64, &empty_addr, &EMPTY_HANDLE_OFFSET.to_string());
     let empty_biased = blk.sub(I64, &empty_raw, &(HANDLE_FLOOR as i64).to_string());
     let first = blk.select(
@@ -1240,10 +1264,10 @@ fn emit_compute_view(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     let word_ptr = emit_field_ptr(blk, &first, -header);
     let word = blk.load(I64, &word_ptr);
     let type_byte = blk.trunc(I64, &word, I8);
-    let own_hit = brand_hit(blk, &type_byte, &hold.brands);
+    let own_hit = brand_hit(blk, &type_byte, brands);
     let role = blk.and(I64, &word, &(0xffu64 | (1 << 23)).to_string());
     let mut view_hit = "false".to_string();
-    for brand in &hold.brands {
+    for brand in brands {
         let v = blk.icmp_eq(I64, &role, &((*brand | BYTES_TYPE_VIEW) as u64).to_string());
         view_hit = blk.or(I1, &view_hit, &v);
     }
@@ -1297,8 +1321,7 @@ fn emit_compute_view(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     let data = blk.add(I64, &base, &aux);
     let len = blk.select(I1, &view_ok, I32, &vlen, "0");
     let len = blk.select(I1, &own_ok, I32, &own_len, &len);
-    blk.store(I32, &len, &hold.len_slot);
-    blk.store(I64, &data, &hold.data_slot);
+    (len, data)
 }
 
 fn load_type_byte(blk: &mut crate::block::LlBlock, biased: &str) -> String {
@@ -1326,8 +1349,82 @@ fn load_len(blk: &mut crate::block::LlBlock, biased: &str) -> String {
 
 /// The refresh after a call (`LlBlock::refresh_ta_holds_after_call`): the
 /// binding reloaded from its GC-updated home, both slots recomputed. Plain
-/// loads and arithmetic only: no call, nothing that collects.
+/// loads and arithmetic only: nothing that collects. An owner hold
+/// recomputes inline (a short sequence); a view hold calls its shape's
+/// helper (`publish_view_refresh`: the same computation out of line, one
+/// definition per brand set, a GC leaf that only reads) and stores the pair
+/// it returns, so the stores the region proof asks for stay in the caller.
+/// Most refreshes follow slow exits: the view computation inline at each
+/// one made oxipng filterLine 68 -> 145 KB of text (VIEWSIZE1).
 pub(crate) fn emit_refresh(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     blk.emit_raw("; ta.hold.refresh");
-    emit_compute(blk, hold);
+    if !hold.view {
+        return emit_compute(blk, hold);
+    }
+    let value = blk.load(DOUBLE, &hold.source);
+    let pair = blk.next_reg();
+    blk.emit_raw(format!(
+        "{pair} = call preserve_mostcc <2 x i64> @{}(double {value}, ptr {}) nounwind willreturn memory(read) \"gc-leaf-function\"",
+        view_refresh_name(&hold.brands),
+        hold.empty
+    ));
+    let data = blk.next_reg();
+    blk.emit_raw(format!("{data} = extractelement <2 x i64> {pair}, i32 0"));
+    let wide = blk.next_reg();
+    blk.emit_raw(format!("{wide} = extractelement <2 x i64> {pair}, i32 1"));
+    let len = blk.trunc(I64, &wide, I32);
+    blk.store(I32, &len, &hold.len_slot);
+    blk.store(I64, &data, &hold.data_slot);
+}
+
+/// Name prefix of the view refresh helpers (`publish_view_refresh`): the
+/// region proof's skip list (`block::ta_hold_call_skips`) admits it, since
+/// the helper is a GC leaf that reads only and the caller stores its pair.
+pub(crate) const VIEW_REFRESH_PREFIX: &str = "perry_ta_view_hold_";
+
+fn view_refresh_name(brands: &[u8]) -> String {
+    let mut name = VIEW_REFRESH_PREFIX.to_string();
+    for (i, brand) in brands.iter().enumerate() {
+        if i > 0 {
+            name.push('_');
+        }
+        name.push_str(&format!("{brand:02x}"));
+    }
+    name
+}
+
+/// Publish the refresh helper of a view hold's shape (its brand set) once
+/// per function context; the module keeps one definition per name
+/// (`LlModule::add_outlined_helper`, `linkonce_odr` across modules).
+/// `<2 x i64> (double value, ptr empty)`: element 0 the element base,
+/// element 1 the length (zero-extended). No call in it: nothing collects.
+fn publish_view_refresh(ctx: &mut FnCtx<'_>, brands: &[u8]) {
+    let name = view_refresh_name(brands);
+    if ctx.pending_helpers.iter().any(|f| f.name == name) {
+        return;
+    }
+    let mut f = crate::function::LlFunction::new(
+        &name,
+        "<2 x i64>",
+        vec![
+            (DOUBLE, "%value".into()),
+            (crate::types::PTR, "%empty".into()),
+        ],
+    );
+    f.set_gc_effects(ctx.func.gc_effects());
+    f.linkage = "linkonce_odr".into();
+    f.no_inline = true;
+    let b = f.create_block("entry");
+    let (len, data) = view_pair(b, "%value", "%empty", brands);
+    let wide = b.zext(I32, &len, I64);
+    let first = b.next_reg();
+    b.emit_raw(format!(
+        "{first} = insertelement <2 x i64> <i64 0, i64 0>, i64 {data}, i32 0"
+    ));
+    let pair = b.next_reg();
+    b.emit_raw(format!(
+        "{pair} = insertelement <2 x i64> {first}, i64 {wide}, i32 1"
+    ));
+    b.ret("<2 x i64>", &pair);
+    ctx.pending_helpers.push(f);
 }

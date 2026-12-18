@@ -63,6 +63,9 @@ pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
         // (`expr/index_key.rs`): it reads no heap, writes none, never
         // collects and runs no JavaScript.
         || callee == crate::expr::index_key::NORMALIZE
+        // The view hold refresh helper itself (a GC leaf that only reads;
+        // its caller stores the pair it returns: `expr::ta_hold::emit_refresh`).
+        || callee.starts_with(crate::expr::ta_hold::VIEW_REFRESH_PREFIX)
         || (matches!(
             crate::module::helper_memory_effect(callee),
             crate::module::HelperMemoryEffect::None | crate::module::HelperMemoryEffect::ReadOnly
