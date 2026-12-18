@@ -889,6 +889,14 @@ fn lower_plain_call(
         Some((start, end)) => crate::verify_facts::life::watch_call(ctx, start, end, args),
         None => Vec::new(),
     };
+    // HIR omits the text for ExternFuncRef, but an imported variable's
+    // getter can return a non-callable value. Its name is the local alias.
+    let callee_text = callee_text.or_else(|| match callee {
+        Expr::ExternFuncRef { name, .. } if ctx.imported_vars.contains(name) => {
+            Some(name.as_str().into())
+        }
+        _ => None,
+    });
     let enclosing_text = ctx.strings.replace_pending_callee_text(callee_text);
     let value = crate::codegen::signature_entry::with_direct_call(site.map(|(o, _)| o), || {
         lower_call(ctx, callee, args)
