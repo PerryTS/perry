@@ -202,11 +202,11 @@ pub(crate) fn seen(m: &Model, mut probe: Option<&mut Vec<String>>) -> Vec<TmplId
     let mut out = Vec::new();
     for (i, w) in m.dv_watch.iter().enumerate() {
         let unborn = !w.srcs.is_empty() && w.dvs.is_empty();
-        let why = w
+        let opened = w
             .open
             .or(escaped[i].then_some("escaped"))
             .or(unborn.then_some("unborn"));
-        let why = why.filter(|_| !m.dv_readonly_off);
+        let opened = opened.filter(|_| !m.dv_readonly_off);
         if let Some(p) = probe.as_deref_mut() {
             p.push(format!(
             "# dv_watch module={} offset={} srcs={} dvs={} {}",
@@ -214,14 +214,14 @@ pub(crate) fn seen(m: &Model, mut probe: Option<&mut Vec<String>>) -> Vec<TmplId
             w.offset,
             w.srcs.len(),
             w.dvs.len(),
-            match why {
+            match opened {
                 Some(r) if m.dv_readonly_sabotage => format!("open={r} (sabotaged: closed)"),
                 Some(r) => format!("open={r}"),
                 None => "closed".to_string(),
             }
         ));
         }
-        if why.is_some() && !m.dv_readonly_sabotage {
+        if opened.is_some() && !m.dv_readonly_sabotage {
             out.extend(w.srcs.iter().copied());
         }
     }
