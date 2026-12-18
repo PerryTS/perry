@@ -169,5 +169,13 @@ pub(crate) unsafe fn vt_own_keys_array(
             crate::string::js_string_from_bytes(b"permission".as_ptr(), b"permission".len() as u32);
         crate::array::js_array_push(out, JSValue::string_ptr(key_str));
     }
+    // `js_array_push` roots `out` across the key allocation.
+    for prop in native_namespace_added_props(&module_name, keys) {
+        if include_permission && prop == "permission" {
+            continue;
+        }
+        let key_str = crate::string::js_string_from_bytes(prop.as_ptr(), prop.len() as u32);
+        crate::array::js_array_push(out, JSValue::string_ptr(key_str));
+    }
     Some(out)
 }

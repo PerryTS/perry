@@ -2127,6 +2127,8 @@ mod builtin_value_tests;
 #[cfg(test)]
 mod keys_front_offset_tests;
 #[cfg(test)]
+mod native_module_namespace_keys_tests;
+#[cfg(test)]
 mod native_module_namespace_proto_tests;
 #[cfg(test)]
 mod own_key_probe_tests;

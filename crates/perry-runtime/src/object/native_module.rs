@@ -149,6 +149,9 @@ crate::perry_thread_local! {
     /// subsequent property reads instead of throwing read-only.
     static NATIVE_NAMESPACE_PROP_OVERRIDES: RefCell<HashMap<String, u64>> =
         RefCell::new(HashMap::new());
+    /// The keys of `NATIVE_NAMESPACE_PROP_OVERRIDES` in first-store order, the
+    /// order `Object.keys` lists a namespace's added properties in.
+    static NATIVE_NAMESPACE_OVERRIDE_ORDER: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// EventEmitter-compatible listeners for the two built-in global Agent
     /// objects. They live here (rather than in ext-http) because the namespace
     /// objects and their prototype methods are runtime-owned GC objects.
@@ -187,9 +190,14 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
             }
         });
     }
-    NATIVE_NAMESPACE_PROP_OVERRIDES.with(|m| {
-        m.borrow_mut().insert(key, value.to_bits());
+    let first_store = NATIVE_NAMESPACE_PROP_OVERRIDES.with(|m| {
+        m.borrow_mut()
+            .insert(key.clone(), value.to_bits())
+            .is_none()
     });
+    if first_store {
+        NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| order.borrow_mut().push(key));
+    }
     // An override of a `console` member (`console.log = f` through a value,
     // or from interpreted code) replaces a member of the builtin namespace,
     // and no holder write funnel sees this table: report it as a write to
@@ -252,6 +260,27 @@ fn native_namespace_prop_override_bits(module: &str, prop: &str) -> Option<u64> 
             return None;
         }
         m.get(&[module, prop].join("\0")).copied()
+    })
+}
+
+/// Has the program stored `prop` on namespace `module` (and not deleted it)?
+pub(crate) fn native_namespace_prop_stored(module: &str, prop: &str) -> bool {
+    native_namespace_prop_override_bits(module, prop).is_some_and(|bits| bits != DELETED)
+}
+
+/// The properties a program stored on namespace `module` that are not among
+/// its `members` and were not deleted, in first-store order.
+pub(crate) fn native_namespace_added_props(module: &str, members: &[&[u8]]) -> Vec<String> {
+    let prefix = [module, ""].join("\0");
+    NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| {
+        order
+            .borrow()
+            .iter()
+            .filter_map(|key| key.strip_prefix(prefix.as_str()))
+            .filter(|prop| !members.contains(&prop.as_bytes()))
+            .filter(|prop| native_namespace_prop_override_bits(module, prop) != Some(DELETED))
+            .map(str::to_owned)
+            .collect()
     })
 }
 
@@ -409,6 +438,7 @@ pub(crate) fn forget_image_run_values() -> usize {
             m.clear();
         });
     }
+    NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| order.borrow_mut().clear());
     NATIVE_CALLABLE_EXPORTS.with(|m| {
         let mut m = m.borrow_mut();
         forgotten += m.len();

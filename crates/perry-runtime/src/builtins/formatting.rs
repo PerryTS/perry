@@ -1200,6 +1200,44 @@ fn format_weak_wrapper(
     }
 }
 
+/// A null-prototype namespace (`os.constants`, `fs.constants`) has no fields
+/// of its own to list: its module's tables supply its members. It prints as a
+/// null-prototype object holding them, as Node's plain table does.
+unsafe fn format_null_proto_namespace(
+    obj_ptr: *const crate::object::ObjectHeader,
+    depth: usize,
+) -> Option<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ns = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
+    let null = f64::from_bits(crate::value::TAG_NULL);
+    if crate::object::js_object_get_prototype_of(ns.get_nanbox_f64()).to_bits() != null.to_bits() {
+        return None;
+    }
+    let keys = crate::object::js_object_keys_value(ns.get_nanbox_f64());
+    let mut names = Vec::new();
+    let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    for i in 0..crate::array::js_array_length(keys) {
+        let key = crate::array::js_array_get(keys, i);
+        if let Some(bytes) = crate::string::js_string_key_bytes(key, &mut buf) {
+            names.push(bytes.to_vec());
+        }
+    }
+    let copy = scope.root_nanbox_f64(crate::object::js_object_create(null));
+    for name in &names {
+        let value = crate::value::js_get_property(
+            ns.get_nanbox_f64(),
+            name.as_ptr() as i64,
+            name.len() as i64,
+        );
+        let value = scope.root_nanbox_f64(value);
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let copy_ptr = crate::value::js_nanbox_get_pointer(copy.get_nanbox_f64());
+        crate::object::js_object_set_field_by_name(copy_ptr as *mut _, key, value.get_nanbox_f64());
+    }
+    let copy_ptr = crate::value::js_nanbox_get_pointer(copy.get_nanbox_f64());
+    Some(format_object_as_json(copy_ptr as *const _, depth))
+}
+
 /// Format an object as JSON-like string
 /// Reads keys from the keys_array and values from the fields.
 ///
@@ -1214,6 +1252,11 @@ unsafe fn format_object_as_json(
 ) -> String {
     if depth > 10 {
         return "{...}".to_string();
+    }
+    if (*obj_ptr).class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID {
+        if let Some(text) = format_null_proto_namespace(obj_ptr, depth) {
+            return text;
+        }
     }
 
     // `[util.inspect.custom]` hook: when the object carries a symbol-keyed
