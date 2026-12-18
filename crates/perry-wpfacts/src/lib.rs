@@ -676,6 +676,7 @@ fn generate<'a>(
     g.m.late_define_sabotage = cfg.sabotage.as_deref() == Some("latedefine");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.m.accrecv_sabotage = cfg.sabotage.as_deref() == Some("accrecv");
     g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.dv_kind_sabotage = cfg.sabotage.as_deref() == Some("dvkind");
@@ -1411,10 +1412,13 @@ fn compute_act<'a>(
                     model::Key::Named(a) => m.accessors.get(&(*h, *a)).map_or(0, |x| x.0.len()),
                     model::Key::Any(_) => m.accessor_keys.get(h).map_or(0, |x| x.len()),
                 };
+                let sum = |f: &dyn Fn(&model::AccSub) -> usize| -> usize {
+                    gr.subs.values().map(f).sum()
+                };
                 (
-                    m.nodes[gr.ar as usize].pts.len(),
-                    m.nodes[gr.gt as usize].pts.len(),
-                    m.nodes[gr.ar as usize].succ.len(),
+                    sum(&|s| m.nodes[s.ar as usize].pts.len()),
+                    sum(&|s| m.nodes[s.gt as usize].pts.len()),
+                    gr.subs.len(),
                     ng,
                     *h,
                     *k,
@@ -1424,7 +1428,7 @@ fn compute_act<'a>(
         gs.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         for (ar, gt, succ, ng, h, k) in gs.iter().take(12) {
             eprintln!(
-                "perry: wpfacts accgroup {} key={} ar={ar} gt={gt} ar_succ={succ} accessors={ng}",
+                "perry: wpfacts accgroup {} key={} ar={ar} gt={gt} subs={succ} accessors={ng}",
                 m.tok_name(*h),
                 m.key_name(*k)
             );

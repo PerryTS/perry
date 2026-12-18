@@ -2677,6 +2677,8 @@ pub struct Model {
     /// a descriptor map that gained a key after birth defines under a
     /// computed key, as before the rule.
     pub mapkeys_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
+    pub accrecv_sabotage: bool,
     /// Wrong-fact control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys-wrong`,
     /// verify-facts must stop): a map's named keys are not defined.
     pub mapkeys_wrong: bool,
@@ -5017,7 +5019,9 @@ pub enum Effect {
 /// every lookup, and a lookup costs O(1) instead of O(accessors).
 #[derive(Clone, Debug)]
 pub struct AccGroup {
-    pub gt: NodeId,
+    /// Results every receiver's read gets (an accessor whose function value
+    /// is unknown returns ⊤ whatever its receiver): it feeds each
+    /// sub-group's result.
     pub ar: NodeId,
     pub st: NodeId,
     pub sp: NodeId,
@@ -5031,6 +5035,24 @@ pub struct AccGroup {
     pub has_setter: bool,
     /// Store sources waiting for a first setter.
     pub pending: Vec<NodeId>,
+    /// Rule R-ACC-RECV: the group's sub-groups by receiver layout
+    /// (`recv_lay` of the hit's origin), and their keys in creation order.
+    pub subs: FxHashMap<u32, AccSub>,
+    pub lays: Vec<u32>,
+    /// The getter values every sub-group's call is bound to.
+    pub getters: Vec<Tok>,
+}
+
+/// Rule R-ACC-RECV: one receiver layout of an accessor group. A [[Get]]
+/// that finds an accessor runs `Call(getter, Receiver)` (ECMA-262 10.1.8.1
+/// step 7): `getc` is that call for the receivers of this layout, with
+/// `gt` as its `this` operand and `ar` as its result, bound to each getter
+/// of the group as any call is (`call_tok`).
+#[derive(Clone, Copy, Debug)]
+pub struct AccSub {
+    pub gt: NodeId,
+    pub ar: NodeId,
+    pub getc: CallId,
 }
 
 pub const NO_NODE: NodeId = u32::MAX;
