@@ -339,6 +339,41 @@ pub unsafe extern "C-unwind" fn perry_web_ffi_text(bits: u64) -> u64 {
     json(value).unwrap_or_else(|thrown| crate::exception::throw_program_value(thrown))
 }
 
+/// The tape of `bits` ([`crate::json::ffi_tape`]) as `address << 32 | length`, or 0
+/// when it takes [`perry_web_ffi_text`]'s JSON instead.
+///
+/// # Safety
+/// `bits` must be a live value of this program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn perry_web_ffi_tape(bits: u64) -> u64 {
+    let start = FUNCTIONS.with(|functions| functions.borrow().fresh.len());
+    gc::gc_suppress();
+    let written = TEXT.with(|text| {
+        let mut text = text.borrow_mut();
+        text.clear();
+        crate::json::ffi_tape::write_tape(bits, &mut text, &mut hand_out)
+            .then(|| (text.as_ptr() as u64) << 32 | text.len() as u64)
+    });
+    gc::gc_unsuppress();
+    let fresh = FUNCTIONS.with(|functions| functions.borrow_mut().fresh.split_off(start));
+    match written {
+        // The JSON that follows hands the same closures out again.
+        None => {
+            for id in fresh {
+                perry_web_ffi_release(id);
+            }
+            0
+        }
+        Some(packed) => {
+            if !fresh.is_empty() {
+                #[cfg(not(test))]
+                crate::event_pump::js_set_event_loop_host_driven(1);
+            }
+            packed
+        }
+    }
+}
+
 /// The held JSON of `value`, 0 when it has none, or what making it threw.
 fn json(value: f64) -> Result<u64, f64> {
     let start = FUNCTIONS.with(|functions| functions.borrow().fresh.len());

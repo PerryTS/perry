@@ -159,6 +159,52 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
 
     const text = word => at(getGuest().perry_web_ffi_text(word));
 
+    // What `parse` gives for the JSON of the same value, read from the runtime's tape
+    // (`json/ffi_tape.rs`): 0 null, 1 false, 2 true, 3 f64, 4 string, 5 function,
+    // 6 array, 7 object; integers little-endian.
+    function untape(packed) {
+        const buffer = getGuest().memory.buffer;
+        const data = new DataView(buffer), bytes = new Uint8Array(buffer);
+        let p = Number(BigInt.asUintN(32, packed >> 32n));
+        const u32 = () => { const n = data.getUint32(p, true); p += 4; return n; };
+        const string = () => {
+            const n = u32(), start = p;
+            p += n;
+            return decoder.decode(bytes.subarray(start, p));
+        };
+        const item = () => {
+            switch (bytes[p++]) {
+                case 0: return null;
+                case 1: return false;
+                case 2: return true;
+                case 3: { const n = data.getFloat64(p, true); p += 8; return n; }
+                case 4: return string();
+                case 5: { const id = data.getInt32(p, true), length = data.getUint32(p + 4, true); p += 8; return guestFunction(id, length); }
+                case 6: {
+                    const list = [];
+                    for (let i = 0, n = u32(); i < n; i++) own(list, i, item());
+                    return list;
+                }
+                case 7: {
+                    const object = {};
+                    for (let n = u32(); n > 0; n--) {
+                        const key = string();
+                        own(object, key, item());
+                    }
+                    return object;
+                }
+            }
+        };
+        return item();
+    }
+
+    // An own data property, as JSON.parse makes it: plain assignment would run an
+    // inherited setter (`__proto__`, or one the page added) instead.
+    function own(target, key, value) {
+        if (key in target) Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+        else target[key] = value;
+    }
+
     function parse(json) {
         if (!json) return undefined;
         return json.includes(MARK) ? JSON.parse(json, revive) : JSON.parse(json);
@@ -178,8 +224,11 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
             case 0x7FFE: return low | 0;
             case 0x7FF9: case 0x7FFF: return text(word);
             case 0x7FFD: {
-                const id = getGuest().perry_web_ffi_page_id(word) >>> 0;
-                return id ? held.get(id) : parse(text(word));
+                const guest = getGuest();
+                const id = guest.perry_web_ffi_page_id(word) >>> 0;
+                if (id) return held.get(id);
+                const tape = guest.perry_web_ffi_tape(word);
+                return tape ? untape(tape) : parse(text(word));
             }
             case 0x7FFA: throw new TypeError("web-runtime: a declare function cannot take a bigint");
             default: view.setBigUint64(0, word); return view.getFloat64(0);
