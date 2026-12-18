@@ -90,6 +90,9 @@ impl Model {
         )) {
             return;
         }
+        if self.is_native_value(t) {
+            return self.native_value_get(t, key, dst);
+        }
         if let Some(a) = self.internal_read_atom(key, dst) {
             // A missing internal slot contributes no value. A present slot
             // contributes exactly its contents, including a stored undefined.

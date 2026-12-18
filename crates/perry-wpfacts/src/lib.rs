@@ -113,7 +113,7 @@ pub(crate) const PROGRAM_GLOBAL_KEY: &str = "\u{1}prog";
 
 mod native_abi;
 pub use native_abi::NativeExterns;
-pub use perry_api_manifest::{NativeParam, NativeResult, NativeSignature};
+pub use perry_api_manifest::{NativeParam, NativePayload, NativeResult, NativeSignature};
 
 #[derive(Clone, Debug, Default)]
 pub struct FactsConfig {
@@ -619,6 +619,8 @@ fn generate<'a>(
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
+    g.ext_result_sabotage = cfg.sabotage.as_deref() == Some("extresult");
+    g.m.ext_callee_sabotage = cfg.sabotage.as_deref() == Some("extcallee");
     g.sitew_sabotage = cfg.sabotage.as_deref() == Some("sitew-accessor");
     g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
     if let Some(s) = g.m.stop_top.as_mut() {
@@ -1210,6 +1212,7 @@ fn compute_act<'a>(
         }
         (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms)
     };
+    g.m.native_values_unknown_to_verdicts();
     // D2: the set at the fixpoint is final: the walked bodies outside it
     // were inert.
     let mut activation = activation;

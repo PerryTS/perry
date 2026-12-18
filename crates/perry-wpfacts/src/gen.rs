@@ -504,6 +504,13 @@ pub struct Gen<'a> {
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
+    /// Negative control `extresult` (`Gen::native_call`).
+    pub ext_result_sabotage: bool,
+    /// The birth of each manifest extern's function value: one function
+    /// object per link symbol (the linker binds a symbol to one address),
+    /// as a module export has one birth. Its identity, not a memo: two
+    /// reads of one extern are the same value (`Gen::native_fn_value`).
+    pub extern_births: std::collections::BTreeMap<String, Tok>,
     /// Integer intervals are generated (`FactsConfig::no_int_ranges`).
     pub int_ranges: bool,
     /// Array literals record their birth length (`solve::arr_len`;
@@ -1075,6 +1082,8 @@ impl<'a> Gen<'a> {
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             native_export_sabotage: false,
+            ext_result_sabotage: false,
+            extern_births: Default::default(),
             int_ranges: true,
             arr_lengths: true,
             new_array_site: None,

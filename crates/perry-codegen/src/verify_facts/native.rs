@@ -66,7 +66,7 @@ pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
                 blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64)
             }
             R::Undefined => blk.icmp_eq(I64, &bits, TAG_UNDEFINED_I64),
-            R::Promise => {
+            R::Promise(_) => {
                 let brand = blk.call(I32, "js_value_is_promise", &[(DOUBLE, value)]);
                 blk.icmp_ne(I32, &brand, "0")
             }

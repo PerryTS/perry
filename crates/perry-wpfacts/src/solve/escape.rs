@@ -164,6 +164,22 @@ impl Model {
         if self.hands_no_one(reason) {
             return;
         }
+        // R-EXT-CALLEE: a native-born value is no program object, so its
+        // escape hands over nothing; reaching unknown program code (any
+        // reason but a hand to foreign code), ⊤ may be it from then on.
+        if self.is_native_value(t) {
+            if self.foreign_reason != Some(reason) && !self.foreign_call_reasons.contains(&reason)
+            {
+                self.native_value_escapes();
+            }
+            return;
+        }
+        // A resolve or reject function handed to native code (a native
+        // thenable's `then`) is called by it, nothing else
+        // (`Model::foreign_callback`).
+        if self.foreign_reason == Some(reason) && self.is_settle_fn(t) {
+            return;
+        }
         if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {
             crate::builtins::note_foreign_holds(self);
         }

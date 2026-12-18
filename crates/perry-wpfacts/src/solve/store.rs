@@ -715,6 +715,10 @@ impl Model {
     }
 
     pub(crate) fn store_into(&mut self, t: Tok, key: Key, src: NodeId, site: SiteId) {
+        if self.is_native_value(t) {
+            let region = self.store_region.unwrap_or(self.thrown);
+            return self.native_value_set(t, key, src, region);
+        }
         // Rule PXASSIGN: [[Set]] of a Proxy is its own internal method
         // (10.5.9) with the Proxy the Receiver (`proxy_store`).
         if let TokKind::Proxy(p) = self.toks[t as usize] {

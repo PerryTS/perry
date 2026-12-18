@@ -1,0 +1,334 @@
+//! R-EXT-RESULT / R-EXT-CALLEE (owner 2026-12-18): native-born values.
+//!
+//! Premise P-NV (the native-extern assumption of 2026-11-16 applied to
+//! results): a manifest extern receives program references only through
+//! its `jsvalue` parameters. What native code returns, settles a promise
+//! with or throws is therefore native-born or a value it was handed.
+//!
+//! A native-born token is no program object and no intrinsic. A read of
+//! any key gives the token, the primitives and what foreign code holds
+//! (ECMA-262 10.1.8 [[Get]] on an object whose slots native code filled);
+//! a call or `new` of it runs native code; a store into it hands the value
+//! to foreign code.
+use crate::model::*;
+
+impl Model {
+    /// `t` is a native-born value (`Gen::native_value_tok`).
+    #[inline]
+    pub(crate) fn is_native_value(&self, t: Tok) -> bool {
+        marker_top_bit(&self.native_value_bits, t)
+    }
+
+    /// The kind of `t` is not known to the analysis: the unknown value, a
+    /// marker, or a native-born value (which native code made: a plain
+    /// object, an Array, a closure, a Promise, an Error, a buffer). No
+    /// rule may decide what such a value surely is or surely is not.
+    #[inline]
+    pub(crate) fn unknown_kind(&self, t: Tok) -> bool {
+        t == TOP || self.is_marker(t) || self.is_native_value(t)
+    }
+
+    /// The node of what foreign code holds (`Model::foreign_held`).
+    pub(crate) fn foreign_held_node(&mut self) -> NodeId {
+        match self.foreign_held {
+            Some(n) => n,
+            None => {
+                let n = self.node_l("foreign-held");
+                self.foreign_held = Some(n);
+                n
+            }
+        }
+    }
+
+    /// The escape reason of a value handed to foreign code.
+    pub(crate) fn foreign_hand_reason(&mut self) -> u32 {
+        match self.foreign_reason {
+            Some(r) => r,
+            None => {
+                let r = self.reason("passed to foreign code (a declared extern)");
+                self.foreign_reason = Some(r);
+                r
+            }
+        }
+    }
+
+    /// Native code wrote every slot of a native-born value: the program
+    /// knows none of its keys.
+    pub(crate) fn native_value_born(&mut self, t: Tok) {
+        let w = (t >> 6) as usize;
+        if self.native_value_bits.len() <= w {
+            self.native_value_bits.resize(w + 1, 0);
+        }
+        self.native_value_bits[w] |= 1 << (t & 63);
+        let any = self.field_any(t);
+        self.native_value_read(t, any);
+    }
+
+    /// What a native-born value `t` holds under any key, or gives as a
+    /// result: itself, the primitives, and what foreign code was handed.
+    pub(crate) fn native_value_read(&mut self, t: Tok, dst: NodeId) {
+        self.add_tok(dst, t);
+        self.add_prim(dst, prim::ALL);
+        let held = self.foreign_held_node();
+        self.edge(held, dst);
+    }
+
+    /// [[Get]] of `key` on native-born value `t` (ECMA-262 10.1.8): an own
+    /// slot native code filled (`native_value_read`), or a property it
+    /// inherits. Whatever prototype native code gave it, the chain a
+    /// program can have written ends at `%Object.prototype%` (a store
+    /// through any builtin prototype is a store there,
+    /// `Model::native_proto_alias`), read with `t` as the Receiver.
+    pub(crate) fn native_value_get(&mut self, t: Tok, key: Key, dst: NodeId) {
+        self.native_value_read(t, dst);
+        let op = self.tok(TokKind::ObjectProto);
+        self.load_from(t, op, key, dst);
+    }
+
+    /// [[Set]] of `key` on native-born value `t` (ECMA-262 10.1.9
+    /// OrdinarySet with `t` the Receiver): the value becomes a slot of the
+    /// native object (foreign code holds it), unless a setter the object
+    /// inherits takes it. As for `native_value_get`, the chain a program
+    /// can have written is `%Object.prototype%`: an accessor found there
+    /// under `key` runs with `t` as `this` and the value as its argument
+    /// (10.1.9.2 step 7), throwing into the store's region.
+    pub(crate) fn native_value_set(&mut self, t: Tok, key: Key, src: NodeId, region: NodeId) {
+        self.hand_to_foreign(src);
+        let op = self.tok(TokKind::ObjectProto);
+        self.accessor_walk(t, op, key, ChainAct::Store(src, region));
+    }
+
+    /// `v.m( ... )` / `v[k]( ... )` on native-born value `t`: [[Get]], then
+    /// Call( f, v, args ).
+    pub(crate) fn native_value_method(&mut self, t: Tok, key: Key, call: CallId) {
+        let f = self.node_l("native-value-method");
+        self.native_value_get(t, key, f);
+        self.cons(f, Cons::CallThis { call, this: t });
+    }
+
+    /// `t` is a resolve or reject function of the runtime
+    /// (`builtins::resolver`, `builtins::rejecter`): it has no property a
+    /// program reads and no body but its settlement.
+    pub(crate) fn is_settle_fn(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Func(f, _)
+            if self.funcs[f as usize].func_id == u32::MAX)
+            && self
+                .resolvers
+                .values()
+                .chain(self.rejecters.values())
+                .any(|&x| x == t)
+    }
+
+    /// Native code that was handed the arguments of foreign call `call`
+    /// (callee native-born value `t`) may call each function among them:
+    /// with what native code has, a native-born value of `t`, a primitive
+    /// or a value it was handed (P-NV). This is how a native thenable
+    /// settles the promise that awaits it: the resolve or reject function
+    /// it was handed receives that payload, and what the function throws
+    /// completes the foreign call.
+    fn foreign_callback(&mut self, call: CallId, t: Tok) -> CallId {
+        let payload = self.node_l("native-callback-arg");
+        self.native_value_read(t, payload);
+        let ret = self.node_l("native-callback-ret");
+        self.nodes[ret as usize].sink = true;
+        let region = self.calls[call as usize].region;
+        let cb = self.calls.len() as CallId;
+        self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Undef,
+            args: vec![payload; 4],
+            spread: vec![],
+            ret,
+            site: 0,
+            region,
+            fwd_of: None,
+            top_recv: false,
+        });
+        cb
+    }
+
+    /// The values of `src` are handed to foreign code: it holds them and
+    /// what they reach, and may hand them back.
+    pub(crate) fn hand_to_foreign(&mut self, src: NodeId) {
+        let r = self.foreign_hand_reason();
+        self.sink_node(src, r);
+        let held = self.foreign_held_node();
+        self.edge(src, held);
+    }
+
+    /// A call or `new` of native-born value `t`, or a manifest call (whose
+    /// callee is its site's token): native code runs. Arguments, spread and
+    /// receiver are handed to it; the result and the throw are native-born.
+    pub(crate) fn foreign_call(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) {
+        if let Some(x) = this_tok {
+            if self.bind_done.insert((call, t, x)) {
+                let r = self.foreign_hand_reason();
+                self.escape(x, r);
+                let held = self.foreign_held_node();
+                self.add_tok(held, x);
+            }
+        }
+        if !self.bind_done.insert((call, t, u32::MAX - 7)) {
+            return;
+        }
+        // −0 tolerance: foreign code receives the arguments.
+        self.zs_call_args(call);
+        let cb = self.foreign_callback(call, t);
+        let na = self.calls[call as usize].args.len();
+        for i in 0..na {
+            let a = self.calls[call as usize].args[i];
+            self.hand_to_foreign(a);
+            self.cons(a, Cons::Call { call: cb });
+        }
+        let ns = self.calls[call as usize].spread.len();
+        for i in 0..ns {
+            let a = self.calls[call as usize].spread[i];
+            self.hand_to_foreign(a);
+            self.cons(a, Cons::Call { call: cb });
+        }
+        if this_tok.is_none() {
+            if let ThisArg::Node(n) = self.calls[call as usize].this {
+                self.hand_to_foreign(n);
+            }
+        }
+        let ret = self.calls[call as usize].ret;
+        let region = self.calls[call as usize].region;
+        self.native_value_read(t, ret);
+        if region != u32::MAX {
+            self.native_value_read(t, region);
+        }
+    }
+
+    /// R-EXT-CALLEE: a native-born value reached unknown program code, so
+    /// ⊤ may be a native function from now on: every call of ⊤, the ones
+    /// that already ran included, is a foreign call.
+    pub(crate) fn native_value_escapes(&mut self) {
+        if self.foreign_fn_value || self.ext_callee_sabotage {
+            return;
+        }
+        self.foreign_fn_value = true;
+        let calls = std::mem::take(&mut self.top_plain_calls);
+        for (call, sink_this) in calls {
+            let na = self.calls[call as usize].args.len();
+            for i in 0..na {
+                let a = self.calls[call as usize].args[i];
+                self.hand_to_foreign(a);
+            }
+            let ns = self.calls[call as usize].spread.len();
+            for i in 0..ns {
+                let a = self.calls[call as usize].spread[i];
+                self.hand_to_foreign(a);
+            }
+            if sink_this {
+                if let ThisArg::Node(n) = self.calls[call as usize].this {
+                    self.hand_to_foreign(n);
+                }
+            }
+        }
+    }
+
+    /// Every rule on a node reaches a native-born value `t` here and
+    /// nowhere else (as a Proxy reaches `proxy_apply` only): the value has
+    /// no template the program knows, so no rule may read it as the empty
+    /// builtin object its token is made of.
+    ///
+    /// Exact arms: [[Get]] (any key gives `native_value_read`), [[Set]]
+    /// (the value is handed to foreign code), [[Call]] / [[Construct]]
+    /// (native code runs: `foreign_call`), a promise resolved with it (a
+    /// native thenable settles with a native-born or handed value), strict
+    /// identity (it may be any object foreign code holds), a kind test
+    /// (any kind). Rules that carry a value without asking its kind run
+    /// as for any token. Every other rule has no model for a native-born
+    /// operand: the node holds the unknown value from then on, named by
+    /// the rule (a seed `PERRY_FACTS_STOP_AT_UNKNOWN` reports).
+    pub(crate) fn native_value_apply(&mut self, n: NodeId, c: &Cons, t: Tok) {
+        match *c {
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
+                self.native_value_get(t, key, dst)
+            }
+            Cons::IdxLoad { dst, .. } | Cons::IdxOwnLoad { dst, .. } => {
+                self.native_value_get(t, Key::any(), dst)
+            }
+            Cons::MapEntryAt { dst, .. } | Cons::Fulfil { dst } => self.native_value_read(t, dst),
+            Cons::Store {
+                key, src, region, ..
+            } => self.native_value_set(t, key, src, region),
+            Cons::Call { call } | Cons::New { call } => self.foreign_call(call, t, None),
+            Cons::CallThis { call, this } => self.foreign_call(call, t, Some(this)),
+            // `v.m( ... )` / `v[k]( ... )`: [[Get]], then Call( f, v, args ).
+            Cons::MCall { key, call } => self.native_value_method(t, key, call),
+            Cons::IdxMCall { call, .. } => self.native_value_method(t, Key::any(), call),
+            Cons::Guard { from, dst, .. } => self.edge(from, dst),
+            Cons::SameObject { dst, .. } => self.add_prim(dst, prim::TRUE | prim::FALSE),
+            Cons::CallableValues { dst } => self.add_tok(dst, t),
+            // A builtin protocol touch (ToPrimitive, iteration, toJSON,
+            // inspection ...): `Model::implicit_touch` reads and calls the
+            // protocol's keys through the arms above, at a depth no kind
+            // bounds (`unknown_kind`).
+            Cons::Implicit { .. }
+            | Cons::Identity { .. }
+            | Cons::Detached
+            | Cons::TopSink { .. }
+            | Cons::Raise { .. }
+            | Cons::HandRaise { .. }
+            | Cons::TopIfAny { .. }
+            | Cons::TopIfTop { .. }
+            | Cons::WalkLive
+            | Cons::CallArgs { .. }
+            | Cons::RetInto { .. }
+            | Cons::ArgInto { .. }
+            | Cons::Defined { .. }
+            | Cons::NotNullish { .. }
+            | Cons::NotUndefined { .. }
+            | Cons::NotNull { .. }
+            | Cons::Falsy { .. }
+            | Cons::TypeofValue { .. }
+            | Cons::TypeofObject { .. }
+            | Cons::TypeIs { .. }
+            | Cons::Objects { .. }
+            | Cons::PrimEqual { .. }
+            | Cons::IntegerEqual { .. } => self.native_value_carried(n, c, t),
+            _ => {
+                let kind = c.kind_name();
+                self.add_top(n, |_| format!("a native-born value under rule `{kind}`: no model"));
+            }
+        }
+    }
+
+    /// The site verdicts read a node that may hold a native-born value as
+    /// one that holds the unknown value: no fact about what the node's
+    /// value surely is can be given. Run once, at the final fixpoint; the
+    /// solve itself keeps native-born values apart from the unknown value.
+    /// No rule runs on what this adds: the solve is closed from here
+    /// (`Model::verdict_view`; `solve_fixpoint` refuses to run again). An
+    /// explanation or a dump names the origin: "native-born".
+    pub(crate) fn native_values_unknown_to_verdicts(&mut self) {
+        self.verdict_view = true;
+        if self.native_value_bits.is_empty() {
+            return;
+        }
+        const ORIGIN: &str = "native-born: a value native code made (a manifest extern's result, settlement or throw)";
+        let why = match self.explain {
+            true => Some(self.reason(ORIGIN)),
+            false => None,
+        };
+        for n in 0..self.nodes.len() {
+            let pts = &self.nodes[n].pts;
+            if !pts.contains_tok(TOP)
+                && pts.to_sorted().into_iter().any(|t| self.is_native_value(t))
+            {
+                let old = std::mem::take(&mut self.nodes[n].pts);
+                self.nodes[n].pts = self.sets.extend(old, &[TOP]);
+                if let Some(r) = why {
+                    self.top_pred.entry(n as NodeId).or_insert((NO_NODE, r));
+                }
+                if let Some(d) = &mut self.diagnostic {
+                    d.seeds.entry(n as NodeId).or_insert_with(|| ORIGIN.to_string());
+                }
+            }
+        }
+    }
+}

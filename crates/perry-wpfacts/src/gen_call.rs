@@ -200,7 +200,7 @@ impl<'a> Gen<'a> {
                 if spread.is_empty() && args.len() <= sig.params.len() {
                     return self.native_call(fx, args, site.map(|s| s.0), sig);
                 }
-                return self.native_foreign(name, args, spread);
+                return self.native_foreign(fx.module, args, spread);
             }
         }
         if let Expr::PropertyGet {
@@ -597,6 +597,13 @@ impl<'a> Gen<'a> {
             return dst;
         }
         // A declared extern read as a value: a call of ⊤ may call it.
+        // With a manifest signature it is its own token (R-EXT-CALLEE);
+        // without one it stays unknown code.
+        if declared_extern {
+            if let Some(sig) = self.native_signature(mi, name) {
+                return self.native_fn_value(mi, &sig.symbol);
+            }
+        }
         if declared_extern && !name.starts_with("js_") {
             self.m.foreign_fn_value = true;
         }

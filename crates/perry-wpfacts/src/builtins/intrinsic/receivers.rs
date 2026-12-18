@@ -57,7 +57,7 @@ pub(crate) fn native_receiver(m: &Model, fam: Family, what: Option<&'static str>
 /// A `Function.prototype` method called with such a `this` throws a
 /// TypeError before it reads `this` or an argument (`Model::native_call`).
 pub(crate) fn never_callable(m: &Model, r: Tok) -> bool {
-    if m.is_marker(r) {
+    if m.is_marker(r) || m.is_native_value(r) {
         return false;
     }
     match &m.toks[r as usize] {

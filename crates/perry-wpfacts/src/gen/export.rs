@@ -221,11 +221,21 @@ impl<'a> Gen<'a> {
             // An ambient export used as a value is a foreign function.
             // Direct manifest calls consume their binding in native_call.
             if self.declared_native_export(mi, a) && !self.native_export_sabotage {
-                let v = self.m.top_val(&format!(
-                    "native-library export {}",
-                    self.m.atoms[a as usize]
-                ));
-                self.m.foreign_fn_value = true;
+                // With a manifest signature the extern is its own function
+                // value (R-EXT-CALLEE); without one it stays unknown code.
+                let name = self.m.atoms[a as usize].to_string();
+                let symbol = self
+                    .m
+                    .native_externs
+                    .get(&(String::new(), name.clone()))
+                    .map(|s| s.symbol.clone());
+                let v = match symbol {
+                    Some(symbol) => self.native_fn_value(mi, &symbol),
+                    None => {
+                        self.m.foreign_fn_value = true;
+                        self.m.top_val(&format!("native-library export {name}"))
+                    }
+                };
                 self.m.edge(v, en);
                 continue;
             }
