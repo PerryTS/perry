@@ -1077,6 +1077,17 @@ jobs:
           python3 scripts/raw_handle_debt.py --self-test
           python3 scripts/raw_handle_debt.py
 
+      # #10654. A recursive HIR Expr walker whose catch-all skips children
+      # compiles unchanged when a variant is added and then misses it. Lists
+      # the walkers that neither match exhaustively nor delegate to
+      # perry_hir::walker; the list may only shrink.
+      # Baseline: scripts/expr_walker_catchall_baseline.txt.
+      - name: Catch-all Expr walker ratchet
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/expr_walker_catchall.py --self-test
+          python3 scripts/expr_walker_catchall.py
+
       # #11919 L1/L3. Keep the native-handle conversion census exact and
       # monotone: id/address-keyed static tables and every production handle
       # producer are recorded per file, while comments and test-only code are
@@ -1133,6 +1144,15 @@ jobs:
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/raw_handle_debt.py --no-raise-vs "$BASE_SHA"
+
+      - name: Catch-all Expr walker baseline may not rise vs. merge base
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          python3 scripts/expr_walker_catchall.py --no-raise-vs "$BASE_SHA"
 
       # The checked-out native-handle ledger is controlled by the same diff it
       # measures. Compare it with the PR base too, so recording new tables or
