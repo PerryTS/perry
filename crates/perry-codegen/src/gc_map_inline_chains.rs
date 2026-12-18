@@ -117,6 +117,26 @@ pub(super) fn external_spelling(name: &str, format: ObjectFormat) -> String {
     }
 }
 
+/// Mach-O: the line that ends the function defined at line `definition`,
+/// its `.cfi_endproc`. What follows that line and precedes the next symbol
+/// is still the function's atom (`.subsections_via_symbols`) and is after
+/// its last instruction and outside its unwind range. `None` when the
+/// function has no such line before `limit` (a function with stack-map
+/// records is walked by the unwinder, so it has unwind directives).
+pub(super) fn macho_function_end(lines: &[&str], definition: usize, limit: usize) -> Option<usize> {
+    let mut started = false;
+    for (index, line) in lines.iter().enumerate().take(limit).skip(definition + 1) {
+        match line.split_whitespace().next() {
+            Some(".cfi_endproc") => return Some(index),
+            // The next function's: this one had no end of its own.
+            Some(".cfi_startproc") if started => return None,
+            Some(".cfi_startproc") => started = true,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// One function's inline chains, as `.stack` rendering reads them.
 pub(super) struct ColdChains {
     /// `(record ordinal, chain)`, the chain 0-based into `chains`, by ordinal.

@@ -176,7 +176,7 @@ mod inline_chains;
 pub(crate) use inline_chains::INLINE_CHAIN_LINE;
 use inline_chains::{
     cold_chains, cold_len, definitions, emit_cold_chains, external_spelling, llvm_name_of,
-    take_inline_chains, ColdChains, InlineChains,
+    macho_function_end, take_inline_chains, ColdChains, InlineChains,
 };
 
 /// One safepoint: where it is in its function, and which frame slots are live.
@@ -1525,32 +1525,62 @@ fn compact_stack_map_asm_with_chains(
             }
         };
         let cold = cold_chains(&functions, chains, format, &symbol_of)?;
-        // ELF: the chain functions are referenced from the caller's own text
-        // by a no-op relocation, so the link marks them exactly as it marks a
-        // called function. The cold section alone is not enough: it is
-        // SHF_LINK_ORDER, and a function reached only from such a section is
-        // marked after the link-order pass that keeps its name record (GNU
-        // ld), which would drop the frame's name.
-        if matches!(format, ObjectFormat::Elf) {
-            let none = if target.starts_with("x86_64") {
-                "R_X86_64_NONE"
-            } else {
-                "R_AARCH64_NONE"
+        // The chain functions are referenced from the caller's own text, so
+        // the link marks them exactly as it marks a called function. The
+        // cold section alone is not enough, on either format: it is tied to
+        // the caller (`SHF_LINK_ORDER`, `live_support`), and a function
+        // reached only from such a section is marked after the pass that
+        // keeps the tied sections, its own name record among them. The
+        // function stays and its frame loses its name.
+        //
+        // ELF: a no-op relocation at the caller's entry. Mach-O has no such
+        // relocation: a branch after the caller's last instruction, inside
+        // its atom and never reached (`macho_function_end`).
+        for (function, cold) in functions.iter().zip(&cold) {
+            let Some(cold) = cold else { continue };
+            let Some((line, _)) = defined.get(&llvm_name_of(&function.symbol, format)) else {
+                return Err(format!(
+                    "`{}` has inline chains but no definition here",
+                    function.symbol
+                ));
             };
-            for (function, cold) in functions.iter().zip(&cold) {
-                let Some(cold) = cold else { continue };
-                let Some((line, _)) = defined.get(&llvm_name_of(&function.symbol, format)) else {
-                    return Err(format!(
-                        "`{}` has inline chains but no definition here",
-                        function.symbol
-                    ));
-                };
-                let mut seen = std::collections::BTreeSet::new();
-                let text = after_lines.entry(*line).or_default();
-                for symbol in cold.chains.iter().flatten().flatten() {
-                    if seen.insert(symbol.clone()) {
-                        text.push_str(&format!("\t.reloc\t., {none}, {symbol}\n"));
-                    }
+            let (at, reference): (usize, Box<dyn Fn(&str) -> String>) = match format {
+                ObjectFormat::Elf => {
+                    let none = if target.starts_with("x86_64") {
+                        "R_X86_64_NONE"
+                    } else {
+                        "R_AARCH64_NONE"
+                    };
+                    (
+                        *line,
+                        Box::new(move |symbol| format!("\t.reloc\t., {none}, {symbol}\n")),
+                    )
+                }
+                ObjectFormat::MachO => {
+                    let Some(end) = macho_function_end(&lines, *line, block.start_line) else {
+                        return Err(format!(
+                            "`{}` has inline chains but no `.cfi_endproc` to end it",
+                            function.symbol
+                        ));
+                    };
+                    let branch = if target.starts_with("x86_64") {
+                        "jmp"
+                    } else {
+                        "b"
+                    };
+                    (
+                        end,
+                        Box::new(move |symbol| format!("\t{branch}\t{symbol}\n")),
+                    )
+                }
+                // Refused above.
+                ObjectFormat::Coff => continue,
+            };
+            let mut seen = std::collections::BTreeSet::new();
+            let text = after_lines.entry(at).or_default();
+            for symbol in cold.chains.iter().flatten().flatten() {
+                if seen.insert(symbol.clone()) {
+                    text.push_str(&reference(symbol));
                 }
             }
         }
