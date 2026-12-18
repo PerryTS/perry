@@ -1,0 +1,1 @@
+`Uint8Array.from(source, mapFn[, thisArg])` reads the whole source before the first callback, as Node does: a callback that changed the source array changed the result. It now runs the runtime `%TypedArray%.from`, like the other typed-array kinds. `%TypedArray%.of` on a custom constructor also keeps its values rooted while the constructor runs.

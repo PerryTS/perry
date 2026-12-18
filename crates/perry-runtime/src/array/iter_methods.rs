@@ -333,9 +333,10 @@ pub extern "C" fn js_array_map(
         // by a frameless caller (arrow/method — #6081) is reachable ONLY via
         // this raw param + the native stack, which an evacuating minor does NOT
         // scan (copied-minor eligibility requires no conservative stack scan).
-        // Closures are non-movable, so an unrooted one is swept in place mid-
-        // loop → the next dispatch calls freed memory ("object is not a
-        // function" / wild-pointer crash). No configuration makes this rooting optional (gh #6206).
+        // A closure can move, and an unrooted one is swept mid-loop → the next
+        // dispatch calls freed memory ("object is not a function" / wild-pointer
+        // crash), so each call re-reads it through this handle. No configuration
+        // makes this rooting optional (gh #6206).
         let cb_handle = scope.root_raw_const_ptr(callback);
 
         // ECMA-262 §23.1.3.20 step 5: ArraySpeciesCreate(O, len) runs BEFORE
