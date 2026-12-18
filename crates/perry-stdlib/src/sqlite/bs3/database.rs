@@ -57,36 +57,274 @@ pub(super) unsafe fn db<'a>(v: f64) -> &'a mut Db {
 }
 
 pub(super) fn constructor() -> f64 {
-    owner::class_value(&DATABASE, |proto| {
-        let symbol = unsafe { rt::symbol::js_symbol_new_empty() };
-        let error = error::constructor();
-        let mut env = vec![symbol, error];
-        for (i, name) in NAMES.iter().enumerate() {
-            env.push(owner::function_with_captures(
-                name,
-                info!(getter, 0),
-                0,
-                &[symbol, i as f64],
-            ));
-        }
-        let ctor = owner::function_with_captures("Database", info!(new_db, 2), 2, &env);
-        owner::class_prototype(ctor, proto, true);
-        define(ctor, key("SqliteError"), error, true, true);
-        for (name, body, n) in [
-            ("prepare", info!(prepare, 1), 1),
-            ("exec", info!(exec, 1), 1),
-            ("close", info!(close, 0), 0),
-        ] {
-            owner::data(
-                proto,
-                name,
-                owner::function_with_captures(name, body, n, &[symbol]),
+    owner::class_value(
+        &DATABASE,
+        || {
+            perry_runtime::realm_decl! {
+                birth perry_runtime::object::js_object_alloc(0, 1);
+                realm {
+                    "node:better-sqlite3.Database.prototype",
+                    members = {
+                        constructor;
+                        prepare, attrs = writable | enumerable | configurable;
+                        exec, attrs = writable | enumerable | configurable;
+                        close, attrs = writable | enumerable | configurable;
+                    };
+                }
+            }
+        },
+        |proto| {
+            let symbol = unsafe { rt::symbol::js_symbol_new_empty() };
+            let error = error::constructor();
+            let mut env = vec![symbol, error];
+            {
+                perry_runtime::fn_info!(
+                    #[realm(
+                        "node:better-sqlite3.Database.name.<get>",
+                        spec = { name = "name" }, emit = metadata,
+                        kind = function, constructible = true,
+                        effects = {
+                            reads(field(islot(this, core), name));
+                            throws(fresh(TypeError.prototype));
+                            returns(field(islot(this, core), name))
+                        }
+                    )]
+                    export crate::sqlite::bs3::database::get_name, 0;
+                    with_name("name"), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                    bind body, public
+                );
+                env.push(owner::function_with_captures(
+                    public!(name),
+                    body,
+                    0,
+                    &[symbol],
+                ));
+            }
+            {
+                perry_runtime::fn_info!(
+                    #[realm(
+                        "node:better-sqlite3.Database.open.<get>",
+                        spec = { name = "open" }, emit = metadata,
+                        kind = function, constructible = true,
+                        effects = {
+                            reads(field(islot(this, core), open));
+                            throws(fresh(TypeError.prototype));
+                            returns(field(islot(this, core), open))
+                        }
+                    )]
+                    export crate::sqlite::bs3::database::get_open, 0;
+                    with_name("open"), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                    bind body, public
+                );
+                env.push(owner::function_with_captures(
+                    public!(name),
+                    body,
+                    0,
+                    &[symbol],
+                ));
+            }
+            {
+                perry_runtime::fn_info!(
+                    #[realm(
+                        "node:better-sqlite3.Database.inTransaction.<get>",
+                        spec = { name = "inTransaction" }, emit = metadata,
+                        kind = function, constructible = true,
+                        effects = {
+                            reads(field(islot(this, core), inTransaction));
+                            throws(fresh(TypeError.prototype));
+                            returns(field(islot(this, core), inTransaction))
+                        }
+                    )]
+                    export crate::sqlite::bs3::database::get_intransaction, 0;
+                    with_name("inTransaction"), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                    bind body, public
+                );
+                env.push(owner::function_with_captures(
+                    public!(name),
+                    body,
+                    0,
+                    &[symbol],
+                ));
+            }
+            {
+                perry_runtime::fn_info!(
+                    #[realm(
+                        "node:better-sqlite3.Database.readonly.<get>",
+                        spec = { name = "readonly" }, emit = metadata,
+                        kind = function, constructible = true,
+                        effects = {
+                            reads(field(islot(this, core), readonly));
+                            throws(fresh(TypeError.prototype));
+                            returns(field(islot(this, core), readonly))
+                        }
+                    )]
+                    export crate::sqlite::bs3::database::get_readonly, 0;
+                    with_name("readonly"), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                    bind body, public
+                );
+                env.push(owner::function_with_captures(
+                    public!(name),
+                    body,
+                    0,
+                    &[symbol],
+                ));
+            }
+            {
+                perry_runtime::fn_info!(
+                    #[realm(
+                        "node:better-sqlite3.Database.memory.<get>",
+                        spec = { name = "memory" }, emit = metadata,
+                        kind = function, constructible = true,
+                        effects = {
+                            reads(field(islot(this, core), memory));
+                            throws(fresh(TypeError.prototype));
+                            returns(field(islot(this, core), memory))
+                        }
+                    )]
+                    export crate::sqlite::bs3::database::get_memory, 0;
+                    with_name("memory"), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                    bind body, public
+                );
+                env.push(owner::function_with_captures(
+                    public!(name),
+                    body,
+                    0,
+                    &[symbol],
+                ));
+            }
+            let ctor = owner::function_with_captures("Database", perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Database",
+                    kind = constructor,
+                    members = { SqliteError = ref("node:better-sqlite3.SqliteError"), attrs = writable | enumerable | configurable; }, attrs = {prototype = writable},
+                    effects = {
+                        reads(field(arg(1), readOnly), field(arg(1), memory),
+                              field(arg(1), readonly), field(arg(1), fileMustExist),
+                              field(arg(1), timeout), field(arg(1), verbose),
+                              field(arg(1), nativeBinding), field(arg(1), journalFd));
+                        escapes(field(arg(1), verbose));
+                        stores(fresh);
+                        throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)
+                            | fresh("node:better-sqlite3.SqliteError.prototype",
+                            fields = {message: prim(str), code: prim(str)}));
+                        returns(fresh("node:better-sqlite3.Database.prototype",
+                            fields = {
+                                name: accessor(get = "node:better-sqlite3.Database.name.<get>"),
+                                open: accessor(get = "node:better-sqlite3.Database.open.<get>"),
+                                inTransaction: accessor(get = "node:better-sqlite3.Database.inTransaction.<get>"),
+                                readonly: accessor(get = "node:better-sqlite3.Database.readonly.<get>"),
+                                memory: accessor(get = "node:better-sqlite3.Database.memory.<get>")},
+                            slots = {core: fresh("node:better-sqlite3.Core.prototype",
+                            fields = {memory: prim(bool), readonly: prim(bool), name: prim(str),
+                                open: accessor(get = "node:better-sqlite3.Core.open.<get>"),
+                                inTransaction: accessor(get = "node:better-sqlite3.Core.inTransaction.<get>")},
+                            slots = {verbose: field(arg(1), verbose)})}))
+                    }
+                )]
+                export crate::sqlite::bs3::database::new_db, 2;
+                with_declared(2), with_flags(perry_runtime::closure::FN_STRICT)
+            ), 2, &env);
+            owner::class_prototype(ctor, proto, true);
+            define(ctor, key("SqliteError"), error, true, true);
+            for (name, body, n) in [
+                (
+                    "prepare",
+                    perry_runtime::fn_info!(
+                        #[realm(
+                            "node:better-sqlite3.Database.prototype.prepare", constructible = true,
+                            effects = {
+                                calls(field(islot(this, core), prepare), this = islot(this, core),
+                                    args = [arg(0), this, prim(false), prim(false)]);
+                                throws(fresh(TypeError.prototype));
+                                returns(returned(0))
+                            }
+                        )]
+                        export crate::sqlite::bs3::database::prepare, 1;
+                        with_declared(1), with_flags(perry_runtime::closure::FN_STRICT)
+                    ),
+                    1,
+                ),
+                (
+                    "exec",
+                    perry_runtime::fn_info!(
+                        #[realm(
+                            "node:better-sqlite3.Database.prototype.exec", constructible = true,
+                            effects = {
+                                calls(field(islot(this, core), exec), this = islot(this, core),
+                                    args = [arg(0)]);
+                                throws(fresh(TypeError.prototype));
+                                returns(this)
+                            }
+                        )]
+                        export crate::sqlite::bs3::database::exec, 1;
+                        with_declared(1), with_flags(perry_runtime::closure::FN_STRICT)
+                    ),
+                    1,
+                ),
+                (
+                    "close",
+                    perry_runtime::fn_info!(
+                        #[realm(
+                            "node:better-sqlite3.Database.prototype.close", constructible = true,
+                            effects = {
+                                calls(field(islot(this, core), close), this = islot(this, core),
+                                    args = []);
+                                throws(fresh(TypeError.prototype));
+                                returns(this)
+                            }
+                        )]
+                        export crate::sqlite::bs3::database::close, 0;
+                        with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+                    ),
+                    0,
+                ),
+            ] {
+                owner::data(
+                    proto,
+                    name,
+                    owner::function_with_captures(name, body, n, &[symbol]),
+                    true,
+                );
+            }
+            owner::private_class(
+                &CORE,
+                || {
+                    perry_runtime::realm_decl! {
+                        birth perry_runtime::object::js_object_alloc(0, 0);
+                        realm {
+                            "node:better-sqlite3.Core.prototype",
+                            members = {
+                                prepare, attrs = writable | enumerable | configurable;
+                                exec, attrs = writable | enumerable | configurable;
+                                close, attrs = writable | enumerable | configurable;
+                                constructor;
+                            };
+                        }
+                    }
+                },
+                {
+                    perry_runtime::fn_info!(
+                        #[realm(
+                            "node:better-sqlite3.Core",
+                            spec = { name = "Database" }, emit = metadata,
+                            kind = constructor, attrs = {prototype = writable},
+                            effects = {
+                                throws(fresh(TypeError.prototype));
+                                returns(never)
+                            }
+                        )]
+                        export crate::sqlite::bs3::database::core_ctor, 0;
+                        with_name("Database"), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                        bind body, public
+                    );
+                    debug_assert_eq!(public!(name), CORE.name);
+                    body
+                },
                 true,
             );
-        }
-        payload::prototype(&CORE);
-        ctor
-    })
+            ctor
+        },
+    )
 }
 pub(super) fn error_class() -> f64 {
     capture(js(constructor()).as_pointer(), 1)
@@ -96,21 +334,68 @@ fn install_core(p: &mut Proto) {
     let layout = statement::layout();
     p.data(
         "prepare",
-        owner::function_with_captures("prepare", info!(core_prepare, 4), 0, &[layout]),
+        owner::function_with_captures("prepare", perry_runtime::fn_info!(
+            #[realm(
+                "node:better-sqlite3.Core.prototype.prepare", constructible = true,
+                effects = {
+                    throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)
+                        | fresh("node:better-sqlite3.SqliteError.prototype",
+                        fields = {message: prim(str), code: prim(str)}));
+                    returns(fresh("node:better-sqlite3.Statement.prototype",
+                        fields = {reader: prim(bool), readonly: prim(bool), source: arg(0), database: arg(1),
+                            busy: accessor(get = "node:better-sqlite3.Statement.busy.<get>")},
+                        slots = {core: this}))
+                }
+            )]
+            export crate::sqlite::bs3::database::ps_bs3_core_prepare, 4;
+            with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+        ), 0, &[layout]),
         true,
         true,
         true,
     );
     p.data(
         "exec",
-        payload::ordinary_function("exec", info!(core_exec, 1), 0),
+        payload::ordinary_function(
+            "exec",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Core.prototype.exec", constructible = true,
+                    effects = {
+                        calls(islot(this, verbose), this = prim(undefined),
+                            args = [prim(str)]);
+                        throws(fresh(TypeError.prototype)
+                            | fresh("node:better-sqlite3.SqliteError.prototype",
+                            fields = {message: prim(str), code: prim(str)}));
+                        returns(prim(undefined))
+                    }
+                )]
+                export crate::sqlite::bs3::database::core_exec, 1;
+                with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+            0,
+        ),
         true,
         true,
         true,
     );
     p.data(
         "close",
-        payload::ordinary_function("close", info!(core_close, 0), 0),
+        payload::ordinary_function(
+            "close",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Core.prototype.close", constructible = true,
+                    effects = {
+                        throws(fresh(TypeError.prototype));
+                        returns(prim(undefined))
+                    }
+                )]
+                export crate::sqlite::bs3::database::core_close, 0;
+                with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+            0,
+        ),
         true,
         true,
         true,
@@ -119,9 +404,13 @@ fn install_core(p: &mut Proto) {
 fn read(v: f64, k: f64, label: &str) -> f64 {
     if nullish(v) {
         let base = if js(v).is_null() { "null" } else { "undefined" };
-        type_error(&format!(
-            "Cannot read properties of {base} (reading '{label}')"
-        ))
+        type_error(&message(&[
+            "Cannot read properties of ",
+            base,
+            " (reading '",
+            label,
+            "')",
+        ]))
     }
     if !js(v).is_pointer() {
         return undef();
@@ -139,7 +428,11 @@ fn forward(c: *const FnObject, this: JsThis, name: &str, arg: Option<f64>, actio
     let s = Scope::new();
     let this = s.root_nanbox_f64(this.as_f64());
     let arg = arg.map(|v| s.root_nanbox_f64(v));
-    let core = s.root_nanbox_f64(read(this.get_nanbox_f64(), capture(c, 0), "Symbol()"));
+    let core = s.root_nanbox_f64(read(
+        this.get_nanbox_f64(),
+        capture(c, 0),
+        owner_text!("Symbol()"),
+    ));
     let k = key(name);
     let f = read(core.get_nanbox_f64(), k, name);
     if matches!(action, Forward::Read) {
@@ -166,8 +459,20 @@ fn forward(c: *const FnObject, this: JsThis, name: &str, arg: Option<f64>, actio
     // Reread the receiver after a possibly allocating override.
     this.get_nanbox_f64()
 }
-extern "C" fn getter(c: *const FnObject, this: JsThis) -> f64 {
-    forward(c, this, NAMES[capture(c, 1) as usize], None, Forward::Read)
+extern "C" fn get_name(c: *const FnObject, this: JsThis) -> f64 {
+    forward(c, this, "name", None, Forward::Read)
+}
+extern "C" fn get_open(c: *const FnObject, this: JsThis) -> f64 {
+    forward(c, this, "open", None, Forward::Read)
+}
+extern "C" fn get_intransaction(c: *const FnObject, this: JsThis) -> f64 {
+    forward(c, this, "inTransaction", None, Forward::Read)
+}
+extern "C" fn get_readonly(c: *const FnObject, this: JsThis) -> f64 {
+    forward(c, this, "readonly", None, Forward::Read)
+}
+extern "C" fn get_memory(c: *const FnObject, this: JsThis) -> f64 {
+    forward(c, this, "memory", None, Forward::Read)
 }
 extern "C" fn prepare(c: *const FnObject, this: JsThis, sql: f64) -> f64 {
     forward(c, this, "prepare", Some(sql), Forward::Prepare)
@@ -223,7 +528,7 @@ unsafe fn open(file: f64, opts: f64) -> f64 {
         if !descriptor(file) {
             type_error("Expected the file descriptor to be a non-negative 32-bit integer")
         }
-        key(&format!("fd:{}", js(file).as_number() as i32))
+        key(&["fd:", &(js(file).as_number() as i32).to_string()].concat())
     } else if nullish(file) {
         key("")
     } else {
@@ -264,7 +569,11 @@ unsafe fn open(file: f64, opts: f64) -> f64 {
     let flag = |field: &str| {
         let v = js(opt(field, bool_f64(false)));
         if !v.is_bool() {
-            type_error(&format!("Expected the \"{field}\" option to be a boolean"))
+            type_error(&message(&[
+                "Expected the \"",
+                field,
+                "\" option to be a boolean",
+            ]))
         }
         v.as_bool()
     };
@@ -319,7 +628,9 @@ unsafe fn open(file: f64, opts: f64) -> f64 {
         type_error("Cannot open database because the directory does not exist")
     }
     let mut raw = ptr::null_mut();
-    let path = format!("{file}\0");
+    let mut path = String::with_capacity(file.len() + 1);
+    path.push_str(file);
+    path.push('\0');
     let flags = open_flags(
         readonly && !image,
         !readonly || image,
@@ -368,13 +679,45 @@ unsafe fn open(file: f64, opts: f64) -> f64 {
             Prop::Frozen("name", name),
             Prop::Getter {
                 name: "open",
-                get: s.root_nanbox_f64(payload::ordinary_function("", info!(is_open, 0), 0)),
+                get: s.root_nanbox_f64({
+                    perry_runtime::fn_info!(
+                        #[realm(
+                            "node:better-sqlite3.Core.open.<get>",
+                            spec = { name = "" }, emit = metadata,
+                            kind = function, constructible = true,
+                            effects = {
+                                throws(fresh(TypeError.prototype));
+                                returns(prim(bool))
+                            }
+                        )]
+                        export crate::sqlite::bs3::database::is_open, 0;
+                        with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                        bind body, public
+                    );
+                    payload::ordinary_function(public!(name), body, 0)
+                }),
                 enumerable: true,
                 configurable: false,
             },
             Prop::Getter {
                 name: "inTransaction",
-                get: s.root_nanbox_f64(payload::ordinary_function("", info!(in_tx, 0), 0)),
+                get: s.root_nanbox_f64({
+                    perry_runtime::fn_info!(
+                        #[realm(
+                            "node:better-sqlite3.Core.inTransaction.<get>",
+                            spec = { name = "" }, emit = metadata,
+                            kind = function, constructible = true,
+                            effects = {
+                                throws(fresh(TypeError.prototype));
+                                returns(prim(bool))
+                            }
+                        )]
+                        export crate::sqlite::bs3::database::in_tx, 0;
+                        with_declared(0), with_flags(perry_runtime::closure::FN_STRICT);
+                        bind body, public
+                    );
+                    payload::ordinary_function(public!(name), body, 0)
+                }),
                 enumerable: true,
                 configurable: false,
             },
@@ -388,7 +731,8 @@ unsafe fn open(file: f64, opts: f64) -> f64 {
 }
 unsafe fn deserialize(raw: *mut ffi::sqlite3, v: f64, readonly: bool) {
     let rc = rt::buffer::bytes::no_gc(|token| {
-        let bytes = rt::buffer::bytes::bytes(v, token).unwrap();
+        // A branded Buffer detached after the brand check has zero visible bytes.
+        let bytes = rt::buffer::bytes::bytes(v, token).unwrap_or_default();
         let n = bytes.len() as i64;
         let data = ffi::sqlite3_malloc64(n.max(1) as u64).cast::<u8>();
         if data.is_null() {
@@ -424,11 +768,8 @@ extern "C" fn core_close(_: *const FnObject, t: JsThis) -> f64 {
     db.close();
     undef()
 }
-#[cfg_attr(
-    feature = "sqlite-owner-bench",
-    unsafe(export_name = "ps_bs3_core_prepare")
-)]
-extern "C" fn core_prepare(
+#[unsafe(no_mangle)]
+extern "C" fn ps_bs3_core_prepare(
     c: *const FnObject,
     t: JsThis,
     source: f64,
@@ -508,4 +849,8 @@ extern "C" fn core_exec(_: *const FnObject, t: JsThis, source: f64) -> f64 {
         }
         undef()
     }
+}
+
+extern "C" fn core_ctor(_: *const FnObject, _: JsThis) -> f64 {
+    type_error("Illegal constructor")
 }

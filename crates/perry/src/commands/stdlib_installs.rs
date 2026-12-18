@@ -171,6 +171,10 @@ pub fn installer_callees(installs: &FeatureInstalls) -> Vec<String> {
     }
 }
 
+pub(crate) fn install_bs3_owner(callees: &mut Vec<String>) {
+    callees.push("js_stdlib_install_bs3_owner".into());
+}
+
 /// The crypto install: the name routers of `node:crypto` and WebCrypto and
 /// the handle arms of the crypto family.
 pub const CRYPTO_INSTALL_SYMBOL: &str = "js_stdlib_install_crypto";

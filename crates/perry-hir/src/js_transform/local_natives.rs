@@ -677,7 +677,7 @@ pub fn fix_class_field_expr(
 /// produced native class name, or `None` if the chain doesn't propagate.
 pub fn chained_native_class(module: &str, prior_method: &str) -> Option<&'static str> {
     match (module, prior_method) {
-        ("better-sqlite3", "prepare") => Some("Statement"),
+        ("better-sqlite3", "prepare") if !crate::bs3_owner() => Some("Statement"),
         ("mysql2", "getConnection") | ("mysql2/promise", "getConnection") => Some("PoolConnection"),
         ("pg", "connect") => Some("PoolClient"),
         _ => None,
@@ -1322,7 +1322,7 @@ pub fn detect_native_instance_creation_with_context(
                     Some((module.clone(), "PoolConnection".to_string()))
                 }
                 ("pg", "Pool", "connect") => Some((module.clone(), "PoolClient".to_string())),
-                ("better-sqlite3", "Database", "prepare") => {
+                ("better-sqlite3", "Database", "prepare") if !crate::bs3_owner() => {
                     Some((module.clone(), "Statement".to_string()))
                 }
                 ("bun:sqlite", "Database", "query" | "prepare") => {
@@ -1349,7 +1349,7 @@ pub fn detect_native_instance_creation_with_context(
                             ("pg", "Pool", "connect") => {
                                 Some((module.clone(), "PoolClient".to_string()))
                             }
-                            ("better-sqlite3", "Database", "prepare") => {
+                            ("better-sqlite3", "Database", "prepare") if !crate::bs3_owner() => {
                                 Some((module.clone(), "Statement".to_string()))
                             }
                             ("bun:sqlite", "Database", "query" | "prepare") => {
@@ -1366,7 +1366,9 @@ pub fn detect_native_instance_creation_with_context(
             // new Database(...) → better-sqlite3 Database instance. A
             // node:sqlite DatabaseSync is an ordinary object (#11919).
             match class_name.as_str() {
-                "Database" => Some(("better-sqlite3".to_string(), "Database".to_string())),
+                "Database" if !crate::bs3_owner() => {
+                    Some(("better-sqlite3".to_string(), "Database".to_string()))
+                }
                 "BunSqliteDatabase" => Some(("bun:sqlite".to_string(), "Database".to_string())),
                 "Transpiler" => Some(("bun".to_string(), "Transpiler".to_string())),
                 _ => None,

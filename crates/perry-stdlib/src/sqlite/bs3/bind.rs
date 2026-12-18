@@ -22,7 +22,8 @@ unsafe fn value(stmt: *mut ffi::sqlite3_stmt, index: c_int, v: f64) {
         )
     } else if buffer(v) {
         rt::buffer::bytes::no_gc(|token| {
-            let bytes = rt::buffer::bytes::bytes(v, token).unwrap();
+            // A branded Buffer detached after the brand check has zero visible bytes.
+            let bytes = rt::buffer::bytes::bytes(v, token).unwrap_or_default();
             if bytes.is_empty() {
                 ffi::sqlite3_bind_zeroblob(stmt, index, 0)
             } else {
@@ -104,7 +105,7 @@ pub(super) unsafe fn apply(stmt: *mut ffi::sqlite3_stmt, args: &Root<'_>, bound:
                     ))
                     .as_bool()
                     {
-                        range(&format!("Missing named parameter \"{name}\""))
+                        range(&message(&["Missing named parameter \"", &name, "\""]))
                     }
                     value(
                         stmt,

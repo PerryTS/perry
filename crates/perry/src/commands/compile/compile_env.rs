@@ -7,6 +7,7 @@
 /// The object key hashes the tools PATH resolves to instead of PATH itself
 /// (`object_cache::compute_object_cache_key`).
 pub(super) const COMPILE_ENV_VARS: &[&str] = &[
+    "PERRY_BS3_OWNER",
     "ANDROID_NDK_HOME",
     "DYLD_LIBRARY_PATH",
     "HARMONYOS_SDK_HOME",
@@ -452,7 +453,11 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
 /// Some("") denotes a present empty value (var_os presence gates distinguish it).
 pub(super) fn compile_env_value(name: &str) -> Option<String> {
     use std::fmt::Write;
-    std::env::var_os(name).map(|value| {
+    let value = match name {
+        "PERRY_BS3_OWNER" => perry_hir::bs3_owner().then(|| std::ffi::OsString::from("1")),
+        _ => std::env::var_os(name),
+    };
+    value.map(|value| {
         let bytes = value.as_encoded_bytes();
         let mut encoded = String::with_capacity(bytes.len() * 2);
         for byte in bytes {

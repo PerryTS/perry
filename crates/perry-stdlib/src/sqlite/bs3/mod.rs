@@ -1,5 +1,4 @@
-//! Internal better-sqlite3 classes. Only the test and measurement harnesses
-//! acquire the constructor. Module resolution stays with the existing owner.
+//! The ordinary better-sqlite3 classes share a constructor per realm.
 use super::{
     bigint_to_i64, bool_f64, column_metadata, column_text, expanded_sql_of, f64_from_jsvalue,
     finalize_and_close, null_f64, open_flags, sqlite_c_string_value, sqlite_errmsg_raw,
@@ -24,12 +23,25 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(test)]
 macro_rules! info {
  ($body:path,$n:tt)=>{rt::fn_info!($body,$n;with_declared($n),with_flags(closure::FN_STRICT))};
 }
-macro_rules! rest {
- ($body:path)=>{rt::fn_info!($body,1;with_rest(0),with_declared(0),with_flags(closure::FN_STRICT))};
+// Keep the owner's constant strings in individually discardable sections.
+// Anonymous 4/8/16-byte literals otherwise join the same ELF constant pool
+// as unrelated providers in the prebuilt stdlib archive.
+macro_rules! owner_text {
+    ($text:expr) => {{
+        static BYTES: [u8; $text.len()] = *$text.as_bytes().first_chunk().unwrap();
+        const {
+            match std::str::from_utf8(&BYTES) {
+                Ok(s) => s,
+                Err(_) => unreachable!(),
+            }
+        }
+    }};
 }
+
 mod bind;
 mod database;
 mod error;
@@ -71,6 +83,14 @@ fn define(obj: f64, k: f64, v: f64, writable: bool, enumerable: bool) {
     owner::data(d.get_nanbox_f64(), "configurable", bool_f64(writable), true);
     object::js_object_define_property(obj.get_nanbox_f64(), k.get_nanbox_f64(), d.get_nanbox_f64());
 }
+// Keep diagnostic fragments with the reachable owner. Rust format strings
+// share a mergeable section with unrelated stdlib code even after link GC.
+#[cold]
+#[inline(never)]
+fn message(parts: &[&str]) -> String {
+    parts.concat()
+}
+
 fn range(msg: &str) -> ! {
     let text = rt::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     rt::exception::throw_core(rt::error::CoreError::range_error(text))
@@ -104,4 +124,10 @@ fn sql(v: f64) {
 #[unsafe(export_name = "perry_fn_bs3__factory")]
 pub extern "C" fn ps_bs3_test_constructor() -> f64 {
     database::constructor()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stdlib_install_bs3_owner() {
+    let ctor = database::constructor();
+    object::install_bs3_exports(ctor, database::error_class());
 }

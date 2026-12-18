@@ -21,7 +21,6 @@ crate-type = ["rlib"]
 # runtime without a compiled program. Enable ONLY from [dev-dependencies];
 # the realm link-graph gate asserts a release program never carries them.
 test-layout-descriptors = []
-sqlite-owner-test = []
 # Experimental host-owned ordinary-value foundation; explicit install opt-in.
 external-gc = []
 # Explicit renderer native exotic objects on the shared host heap.

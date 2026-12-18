@@ -15,6 +15,7 @@
 //! operand  := value ("|" value)*
 //! value    := slot | array(operand, ...) | prim(kind | kind ...) | str("literal") | native(Realm.path)
 //!           | fresh(Realm.path, elems = [operand, ...], fields = {key: operand, ...})
+//! fresh fields may also hold accessor(get = Path, set = Path) with enumerable, non-configurable attributes.
 //!           | species(slot, [indices,] args = [operand, ...], elems = [slot, ...])
 //!           | interned("family", prefix = "..", suffix = "..", fields = {key: operand, ...})
 //!           | runtime_error   (the runtime-made Error of a failed operation: own errno, code, syscall, path, dest primitives)
@@ -266,6 +267,30 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                             let key = key.text.trim_matches('"').to_string();
                             if keys.contains(&key) {
                                 return Err(format!("fresh {which} `{key}` declared twice"));
+                            }
+                            if which == "fields"
+                                && let [tag, open, inner @ .., close] = value
+                                && tag.text == "accessor"
+                                && open.text == "("
+                                && close.text == ")"
+                            {
+                                let halves = super::birth::accessor_halves(inner)?;
+                                list.push(object(vec![
+                                    ("key", Value::String(key.clone())),
+                                    (
+                                        "accessor",
+                                        Value::Object(
+                                            halves
+                                                .into_iter()
+                                                .map(|(side, name)| (side, Value::String(name)))
+                                                .collect(),
+                                        ),
+                                    ),
+                                    ("enumerable", Value::Bool(true)),
+                                    ("configurable", Value::Bool(false)),
+                                ]));
+                                keys.push(key);
+                                continue;
                             }
                             list.push(object(vec![
                                 ("key", Value::String(key.clone())),

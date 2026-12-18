@@ -27,6 +27,7 @@ pub(super) fn lower_non_class_new<'a>(
         .get(class_name)
         .map(String::as_str)
         == Some("better-sqlite3")
+        && !perry_hir::bs3_owner()
         && ctx
             .imported_class_original_names
             .get(class_name)

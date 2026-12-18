@@ -458,7 +458,7 @@ fn forwarded_owner_survives_collection_and_close() {
     }
     let v = stmt.get_nanbox_f64();
     assert_eq!(get(method(v, "get", &[]), "n"), 7.);
-    let core = payload::js_state(stmt.get_nanbox_f64(), &statement::FAMILY, false);
+    let core = statement::statement_core(stmt.get_nanbox_f64());
     method(core, "close", &[]);
     rt::gc::js_gc_collect();
     ty("The database connection is not open", || {
