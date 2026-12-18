@@ -76,6 +76,7 @@ mod client_abort;
 // #10428: erased-receiver dispatch for client handles without the stdlib pump.
 mod client_dispatch_ext;
 mod client_events;
+mod client_incoming_emitter;
 mod client_incoming_read;
 mod client_surface;
 
