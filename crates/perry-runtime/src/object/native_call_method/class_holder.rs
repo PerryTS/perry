@@ -22,6 +22,7 @@
 //! for the caller's ordinary [[Get]] from that holder.
 
 use super::*;
+use crate::object::native_get::NamedRead;
 
 /// The name being called, with what its call site already proved about it.
 ///
@@ -129,9 +130,23 @@ pub(crate) enum ChainMethod {
     /// `holder` (on the chain, every object before it lacks the name) needs
     /// an ordinary [[Get]] with the original receiver: an accessor, or an
     /// object whose shape alone does not answer.
-    Get { holder: *const ObjectHeader },
+    Get {
+        holder: *const ObjectHeader,
+        /// Only a hit in the holder's key list proves an accessor position.
+        accessor: Option<u32>,
+    },
     /// No object on the chain has the name.
     Absent,
+}
+
+impl ChainMethod {
+    #[inline]
+    fn unresolved(holder: *const ObjectHeader) -> Self {
+        Self::Get {
+            holder,
+            accessor: None,
+        }
+    }
 }
 
 /// Prototype chains are finite and acyclic; this bounds a walk over a
@@ -294,7 +309,7 @@ unsafe fn chain_method_admitting(
     let mut holder = start;
     for _ in 0..MAX_CHAIN_DEPTH {
         if !admit(holder) || !shape_answers(holder as usize) {
-            return ChainMethod::Get { holder };
+            return ChainMethod::unresolved(holder);
         }
         // A family object with no overflow: its layout's index answers, and
         // a slot holding the hole is an absent key.
@@ -324,7 +339,7 @@ unsafe fn chain_method_admitting(
             return data;
         }
         let Some(record) = crate::object::shapes::object_shape_record(holder) else {
-            return ChainMethod::Get { holder };
+            return ChainMethod::unresolved(holder);
         };
         // A class evaluation's copy of a family layout: the record this walk
         // reads anyway names the family (`layout_desc::family_desc_of`).
@@ -354,14 +369,17 @@ unsafe fn chain_method_admitting(
         };
         if shadowed && position.is_none() {
             if in_overflow() {
-                return ChainMethod::Get { holder };
+                return ChainMethod::unresolved(holder);
             }
         } else if let Some(pos) = position {
             // An ordinary object's key list says whether a key is an accessor
             // (its slot holds the pair); the descriptor tables hold nothing
             // more for it.
             if crate::object::key_attrs::key_is_accessor_at(keys, pos) {
-                return ChainMethod::Get { holder };
+                return ChainMethod::Get {
+                    holder,
+                    accessor: Some(pos),
+                };
             }
             let pos = crate::object::key_attrs::key_storage_slot(keys, pos);
             // Below the shape's live inline count the key IS that inline
@@ -380,7 +398,7 @@ unsafe fn chain_method_admitting(
                 // A shadowed holder's layout key redefined after a delete
                 // lives in its overflow.
                 if !shadowed || in_overflow() {
-                    return ChainMethod::Get { holder };
+                    return ChainMethod::unresolved(holder);
                 }
             } else {
                 let body = if record.lane_is_constfn(pos) {
@@ -400,20 +418,27 @@ unsafe fn chain_method_admitting(
         }
         match next_holder(holder) {
             Ok(Some(next)) if next != holder => holder = next,
-            Ok(Some(_)) | Err(()) => return ChainMethod::Get { holder },
+            Ok(Some(_)) | Err(()) => return ChainMethod::unresolved(holder),
             Ok(None) => return ChainMethod::Absent,
         }
     }
-    ChainMethod::Get { holder: start }
+    ChainMethod::unresolved(start)
 }
 
-/// The inherited read of `key` on an instance of a declared class, when the
-/// chain's shapes decide it without the generic read: `Some(undefined)` when
-/// neither the instance nor any holder up to `%Object.prototype%` lists the
-/// name, `Some(value)` when `%Object.prototype%` supplies it as a data
-/// property, `None` when anything else (a class member, an accessor, a link
-/// the declaration does not name, a receiver the class surface does not
-/// decide alone) needs the generic read.
+/// The data-only answer for non-collecting callers such as JSON.
+///
+/// # Safety
+/// `receiver` is a pointer value.
+#[inline]
+pub(crate) unsafe fn class_instance_inherited_read(
+    receiver: crate::JSValue,
+    key: &[u8],
+) -> Option<crate::JSValue> {
+    class_instance_inherited_lookup(receiver, key)?.data()
+}
+
+/// An admitted declared prototype can also supply a location for a collecting
+/// read. The location expires at the first allocation or callback.
 ///
 /// The generic read of such an instance consults, after the own keys, the
 /// class's accessors, its prototype registrations, a per-instance
@@ -431,10 +456,10 @@ unsafe fn chain_method_admitting(
 /// # Safety
 /// `receiver` is a pointer value.
 #[inline]
-pub(crate) unsafe fn class_instance_inherited_read(
+pub(crate) unsafe fn class_instance_inherited_lookup(
     receiver: crate::JSValue,
     key: &[u8],
-) -> Option<crate::JSValue> {
+) -> Option<NamedRead> {
     // `constructor` and `__proto__` are answered by the class and the realm
     // (a prototype's back-edge, an accessor), `#x` and `@@x` by private
     // members and symbol-keyed members.
@@ -453,9 +478,17 @@ pub(crate) unsafe fn class_instance_inherited_read(
         admit.admits(holder)
     });
     match found {
-        ChainMethod::Absent => Some(crate::JSValue::undefined()),
+        ChainMethod::Absent => Some(NamedRead::Value(crate::JSValue::undefined())),
         ChainMethod::Data { value, holder, .. } if holder as usize == chain.object_prototype => {
-            Some(crate::JSValue::from_bits(value))
+            Some(NamedRead::Value(crate::JSValue::from_bits(value)))
+        }
+        ChainMethod::Get {
+            holder,
+            accessor: Some(position),
+        } if holder as usize != chain.object_prototype
+            && !crate::object::overflow::has_overflow(holder) =>
+        {
+            Some(NamedRead::InstanceAccessor { holder, position })
         }
         _ => None,
     }
@@ -899,7 +932,7 @@ pub(crate) unsafe fn class_instance_property_value(
         // own native arms, exactly as before the chain answered.
         ChainMethod::Data { value, .. } => return Some(value),
         ChainMethod::Absent => return Some(crate::value::TAG_UNDEFINED),
-        ChainMethod::Get { holder } => holder,
+        ChainMethod::Get { holder, .. } => holder,
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let holder_h = scope.root_raw_mut_ptr(holder as *mut ObjectHeader);
