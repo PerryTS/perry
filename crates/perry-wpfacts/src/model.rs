@@ -3498,6 +3498,20 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=dvreadonly`): no watch ever
     /// opens.
     pub dv_readonly_sabotage: bool,
+    /// R-TA-SLICE-OWNER (`ta_slice`): the result template of each typed
+    /// array `slice` / `with` site, with its receivers and species nodes.
+    pub ta_slices: FxHashMap<TmplId, crate::ta_slice::TaSlice>,
+    /// R-TA-SLICE-OWNER: the intrinsics whose writes S1/S2 ask about.
+    pub ta_slice_guards: crate::ta_slice::SliceGuards,
+    /// R-TA-SLICE-OWNER: the element kind of a typed-array site template
+    /// the intrinsic constructors made (`construct_named`; `u8::MAX`: two
+    /// kinds), a receiver kind for `ta_slice`.
+    pub ta_site_kind: FxHashMap<TmplId, u8>,
+    /// `PERRY_FACTS_TA_SLICE_OWNER=0`: no slice result is an owner.
+    pub ta_slice_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sliceowner`): no species
+    /// check and no species construct.
+    pub ta_slice_sabotage: bool,
     /// Rule TA-LEN (`Model::ta_fixed_len`): the length a typed-array
     /// template is born with (-1 when its births disagree) and the Array
     /// literal nodes it was constructed from, whose iteration must stay the
