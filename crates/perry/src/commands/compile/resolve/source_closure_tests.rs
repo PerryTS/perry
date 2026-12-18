@@ -151,5 +151,15 @@ fn import_meta_env_in_a_comment_or_string_keeps_the_sources() {
         "mentions-env",
         "// the build replaces import.meta.env.X\nexport const x = ['import.meta.env', import.meta.url];\n",
     );
+    fs::write(
+        dir.join("src/chain.ts"),
+        "const config = { import: { meta: { env: 1 } } };\nexport const y = config.import.meta.env;\n",
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        "export * from './chain.js';\nexport const x = ['import.meta.env', import.meta.url];\n",
+    )
+    .unwrap();
     assert_eq!(resolve_package_source_entry(&dir, None), Some(source));
 }

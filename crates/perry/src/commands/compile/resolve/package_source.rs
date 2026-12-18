@@ -268,11 +268,13 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
 }
 
 /// True when a module's code (not its comments or strings) reads
-/// `import.meta.env`.
+/// `import.meta.env`; a member chain ending in `.import.meta.env` is no
+/// meta-property.
 pub(super) fn reads_import_meta_env(text: &str) -> bool {
     static ENV: OnceLock<Option<perry_perex::tooling::Regex>> = OnceLock::new();
     let env = ENV.get_or_init(|| {
-        perry_perex::tooling::Regex::new(r"\bimport\s*\.\s*meta\s*(?:\?\.|\.)\s*env\b").ok()
+        perry_perex::tooling::Regex::new(r"(?:^|[^.$\w])import\s*\.\s*meta\s*(?:\?\.|\.)\s*env\b")
+            .ok()
     });
     env.as_ref().is_some_and(|re| {
         re.is_match(&super::super::cjs_wrap::detect::strip_comments_and_strings(
