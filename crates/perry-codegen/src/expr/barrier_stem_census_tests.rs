@@ -700,8 +700,29 @@ fn stem_is_init_store(stem: &str) -> bool {
     matches!(stem, "append" | "ctor_prologue" | "l2b" | "idxset.extend")
 }
 
+/// The word `value` copies: follows bitcasts, `add i64 %v, 0` and the pointer
+/// mask back to the instruction that made it. A rooted base (a closure's
+/// captured scope base, R-SCOPE-BASE-ROOT) is reloaded from its frame root at
+/// every use, so the barrier's slot and the store's address are two copies of
+/// one reload, never one SSA name.
+fn word_root(function: &str, value: &str) -> String {
+    let mut v = value.to_string();
+    while let Some(d) = def_of(function, &v) {
+        let copy = d.starts_with("bitcast ")
+            || (d.starts_with("add i64 ") && d.ends_with(", 0"))
+            || (d.starts_with("and i64 ")
+                && d.ends_with(&format!(", {}", crate::nanbox::POINTER_MASK_I64)));
+        match copy.then(|| operand(d, 0)).flatten() {
+            Some(next) => v = next,
+            None => break,
+        }
+    }
+    v
+}
+
 /// The slot address the barrier call in block `barrier` passes (its second
-/// argument), and every `store` in `body` whose pointer is `inttoptr` of it.
+/// argument), and every `store` in `body` whose pointer is `inttoptr` of a
+/// copy of it ([`word_root`]).
 fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<String> {
     let Some(call) = block_body_exact(function, barrier).and_then(|b| {
         b.lines()
@@ -720,7 +741,8 @@ fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<Stri
             l.rsplit("ptr ").next().map(str::trim).is_some_and(|p| {
                 def_of(function, p).is_some_and(|d| {
                     d.starts_with("inttoptr i64 ")
-                        && operand(d, 0).as_deref() == Some(slot.as_str())
+                        && operand(d, 0)
+                            .is_some_and(|p| word_root(function, &p) == word_root(function, &slot))
                 })
             })
         })
