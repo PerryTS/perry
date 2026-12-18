@@ -1470,9 +1470,6 @@ pub(crate) struct FnCtx<'a> {
     /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
     /// path, so that lowering does not take the rule again and recurse.
     pub ta_int_cmp_off: bool,
-    /// INTSUM1: doubles made by `sitofp` of an exact-chain i64, with that i64
-    /// (`i32_fast_path::exact::source_of`).
-    pub exact_i64_doubles: std::collections::HashMap<String, String>,
     /// Array bindings a nopoll fast copy found live (not forwarded) at its
     /// entry, after healing them there (`heal_holder::heal_at_entry`): the
     /// copy's reads of them skip the forwarded test. Set only while that

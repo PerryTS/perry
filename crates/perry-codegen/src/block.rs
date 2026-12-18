@@ -960,6 +960,12 @@ impl LlBlock {
     }
 
     pub fn fptosi(&mut self, from_ty: LlvmType, val: &str, to_ty: LlvmType) -> String {
+        // INTSUM1: a double an exact integer chain made is its i64 exactly.
+        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I64 {
+            if let Some(int) = self.counter.exact_double_source(val) {
+                return int;
+            }
+        }
         let r = self.reg();
         self.push_inst(crate::inst::LlInst::Cast {
             dst: r.clone(),
@@ -1079,6 +1085,18 @@ impl LlBlock {
     /// i32 exactly (the same bits, for `uitofp`), so a conversion of a value
     /// that just left the int32 domain — a `| 0` result entering an i32 slot
     /// — needs no instructions at all.
+    /// INTSUM1: record that `double` is exactly the i64 `int`
+    /// ([`RegCounter::note_exact_double`]).
+    pub(crate) fn note_exact_double(&self, double: &str, int: &str) {
+        self.counter.note_exact_double(double, int);
+    }
+
+    /// The i64 an exact-chain double was made beside, anywhere in this
+    /// function ([`RegCounter::exact_double_source`]).
+    pub(crate) fn exact_double_source(&self, double: &str) -> Option<String> {
+        self.counter.exact_double_source(double)
+    }
+
     pub fn widened_i32_source(&self, val: &str) -> Option<String> {
         use crate::types::{DOUBLE, I32};
         // Only `sitofp`/`uitofp` make such a double, and both name it with

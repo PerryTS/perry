@@ -18,8 +18,9 @@
 //! when `b <= 31`) computes without overflow. The leaves are lowered by
 //! their own lowering, in order, so effects are unchanged.
 //!
-//! Consumers: a double context gets `sitofp` of the integer (exact, and
-//! [`source_of`] gives the integer back to a key normalizer); typed-array
+//! Consumers: a double context gets the exact double sum of the leaves, with
+//! the i64 beside it ([`source_of`] gives the integer back to a key
+//! normalizer or an i32 store; the unused form is dead code); typed-array
 //! keys take the integer directly (`typed_element`); a compare of two exact
 //! chains is one `icmp`.
 //!
@@ -187,17 +188,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
     match kind {
         Leaf::Lit(n) => Ok(n.to_string()),
         Leaf::I32 => {
-            let int = if super::can_lower_expr_as_i32_in_current_region(ctx, e) {
-                super::lower_expr_as_i32(ctx, e)?
-            } else {
-                let d = crate::expr::lower_expr(ctx, e)?;
-                let blk = ctx.block();
-                match blk.widened_i32_source(&d) {
-                    Some(i) => i,
-                    // An exact int32 Number: `fptosi` is exact.
-                    None => blk.fptosi(DOUBLE, &d, I32),
-                }
-            };
+            let int = lower_i32_leaf(ctx, e)?;
             Ok(match width {
                 Width::I32 => int,
                 Width::I64 => ctx.block().sext(I32, &int, I64),
@@ -207,6 +198,84 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
             // A uint32 is 32 bits wide, so its chain is i64.
             let d = crate::expr::lower_expr(ctx, e)?;
             Ok(ctx.block().fptosi(DOUBLE, &d, I64))
+        }
+    }
+}
+
+/// A [`Leaf::I32`] leaf as its i32.
+fn lower_i32_leaf(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
+    if super::can_lower_expr_as_i32_in_current_region(ctx, e) {
+        return super::lower_expr_as_i32(ctx, e);
+    }
+    let d = crate::expr::lower_expr(ctx, e)?;
+    let blk = ctx.block();
+    Ok(match blk.widened_i32_source(&d) {
+        Some(i) => i,
+        // An exact int32 Number: `fptosi` is exact.
+        None => blk.fptosi(DOUBLE, &d, I32),
+    })
+}
+
+/// The leaves of the exact chain `e` that are not literals (each one a
+/// conversion in the double form).
+fn converted_leaves(ctx: &FnCtx<'_>, e: &Expr) -> u32 {
+    match e {
+        Expr::Binary { left, right, .. } if chain_bits(ctx, e).is_some() => {
+            converted_leaves(ctx, left) + converted_leaves(ctx, right)
+        }
+        Expr::Integer(_) => 0,
+        _ => 1,
+    }
+}
+
+/// `e` (an exact chain or leaf) as its i64 and as its double, both from the
+/// same leaves, each lowered once. The double is the sum in doubles over the
+/// leaves' own doubles (`sitofp i32`), as the double lowering makes it: every
+/// intermediate is an integer below 2^53, so each `fadd`/`fsub`/`fmul` is
+/// exact and the double equals `sitofp` of the i64. A double consumer then
+/// costs what it cost before (and shares a leaf's `sitofp` with the leaf's
+/// other double uses); a consumer that takes the integer ([`source_of`]) uses
+/// the i64. The form nobody uses is dead code.
+fn lower_pair(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
+    if let Expr::Binary {
+        op, left, right, ..
+    } = e
+    {
+        if chain_bits(ctx, e).is_some() {
+            let (lk, ld) = lower_pair(ctx, left)?;
+            let (rk, rd) = lower_pair(ctx, right)?;
+            let name = match op {
+                BinaryOp::Add => "add",
+                BinaryOp::Sub => "sub",
+                _ => "mul",
+            };
+            let blk = ctx.block();
+            let k = blk.fresh_reg();
+            blk.emit_raw(format!("{k} = {name} nsw i64 {lk}, {rk}"));
+            let d = match op {
+                BinaryOp::Add => blk.fadd(&ld, &rd),
+                BinaryOp::Sub => blk.fsub(&ld, &rd),
+                _ => blk.fmul(&ld, &rd),
+            };
+            return Ok((k, d));
+        }
+    }
+    let Some((kind, _)) = leaf(ctx, e) else {
+        anyhow::bail!("exact_sum: not an exact leaf");
+    };
+    match kind {
+        Leaf::Lit(n) => Ok((n.to_string(), crate::nanbox::double_literal(n as f64))),
+        Leaf::I32 => {
+            let int = lower_i32_leaf(ctx, e)?;
+            let blk = ctx.block();
+            let k = blk.sext(I32, &int, I64);
+            let d = blk.sitofp(I32, &int, DOUBLE);
+            Ok((k, d))
+        }
+        Leaf::U32 => {
+            let d = crate::expr::lower_expr(ctx, e)?;
+            let k = ctx.block().fptosi(DOUBLE, &d, I64);
+            Ok((k, d))
         }
     }
 }
@@ -284,8 +353,8 @@ fn native_leaves(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 }
 
 /// Double context: an exact chain past int32 (bits 32..=53) that is never
-/// -0, as `sitofp` of its i64. The double is recorded with its i64 source
-/// ([`source_of`]).
+/// -0, as its exact double ([`lower_pair`]). The double is recorded with its
+/// i64 source ([`source_of`]).
 pub(crate) fn try_lower_double(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
     let Some(b) = sum_bits(ctx, e) else {
         if dump_level() >= 2 {
@@ -317,16 +386,27 @@ pub(crate) fn try_lower_double(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<S
         return Ok(None);
     }
     note(ctx, e, b, "dbl", Width::I64);
-    let k = lower(ctx, e, Width::I64)?;
-    let d = ctx.block().sitofp(I64, &k, DOUBLE);
-    ctx.exact_i64_doubles.insert(d.clone(), k);
+    // The double form converts each leaf that is not a literal; the integer
+    // form converts once. With one such leaf the double form costs no more
+    // conversions, needs no `sext`, and shares the leaf's conversion with its
+    // other double uses (`len + 4 <= max` beside `len < max`); with two or
+    // more the integer form converts fewer times.
+    let (k, d) = if converted_leaves(ctx, e) >= 2 {
+        let k = lower(ctx, e, Width::I64)?;
+        let d = ctx.block().sitofp(I64, &k, DOUBLE);
+        (k, d)
+    } else {
+        lower_pair(ctx, e)?
+    };
+    ctx.block().note_exact_double(&d, &k);
     Ok(Some(d))
 }
 
 /// The i64 an exact-chain double was made from ([`try_lower_double`]), when
-/// `d` is that double. The i64 dominates every use of `d` (same block).
-pub(crate) fn source_of(ctx: &FnCtx<'_>, d: &str) -> Option<String> {
-    ctx.exact_i64_doubles.get(d).cloned()
+/// `d` is that double. The i64 is defined beside `d`, so it dominates every
+/// use of `d`. `LlBlock::fptosi` to i64 of `d` gives it too.
+pub(crate) fn source_of(ctx: &mut FnCtx<'_>, d: &str) -> Option<String> {
+    ctx.block().exact_double_source(d)
 }
 
 /// `left <op> right` as one `icmp` of two exact chains, at least one of them
