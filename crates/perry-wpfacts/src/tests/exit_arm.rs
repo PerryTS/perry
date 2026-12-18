@@ -164,3 +164,137 @@ fn sabotage_exitnarrow_claims_the_tests_interval_again() {
         }
     }
 }
+
+/// Whether `written_locals` (the rule's write scan) finds a write of the
+/// parameter `i` in `function f(i, q) { <arm> }`.
+fn scan_finds_write(arm: &str, file: &str) -> bool {
+    let src = format!(
+        "const xs: any = [1000, 2000];\nconst o: any = {{ i: 3000 }};\n\
+         function f(i: any, q: any): any {{ {arm} return i; }}\nconsole.log(f(1, 2));\n"
+    );
+    let module = perry_parser::parse_typescript(&src, file).expect("parses");
+    let hir = foreign_code(perry_hir::lower_module(&module, "t", file).expect("lowers"));
+    let f = hir
+        .functions
+        .iter()
+        .find(|f| f.name == "f")
+        .expect("function f");
+    let i = f.params[0].id;
+    let mut out = Vec::new();
+    for s in &f.body {
+        crate::r#gen::narrow::written_locals(s, &mut out);
+    }
+    out.contains(&i)
+}
+
+/// Every form a write of a local takes in the source.
+const WRITE_FORMS: &[&str] = &[
+    "i = 1000;",
+    "[i] = xs;",
+    "[q, i] = xs;",
+    "[i = 5] = xs;",
+    "[...i] = xs;",
+    "({ i } = o);",
+    "({ i: i } = o);",
+    "({ a: [i] } = o);",
+    "({ ...i } = o);",
+    "[i, q] = [q, i];",
+    "for (i of xs) { q++; }",
+    "for (i in o) { q++; }",
+    "for ([i] of xs) { q++; }",
+    "for (const k in o) { i = k; }",
+    "for (const v of xs) { i = v; }",
+    "i += 1000;",
+    "i -= 1;",
+    "i <<= 2;",
+    "i **= 2;",
+    "i ??= 5;",
+    "i ||= 9;",
+    "i &&= 7;",
+    "i++;",
+    "--i;",
+    "q = i++ + 1;",
+    "q = (q, i = 4, q);",
+    "q = q > 0 ? (i = 4) : 0;",
+    "q = xs[i = 4];",
+    "blk: { if (q > 0) { i = 1; break blk; } q++; }",
+    "outer: for (;;) { for (;;) { i = 1; break outer; } }",
+    "switch (q) { case 1: i = 4096; break; default: break; }",
+    "switch (q) { case (i = 3): break; }",
+    "try { q++; } catch { i = 2; }",
+    "try { q++; } catch (e) { q = e; } finally { i = 2; }",
+    "while (q-- > 0) { i = q; }",
+    "do { i = q; } while (q-- > 0);",
+    "for (i = 0; q < 3; q++) {}",
+    "for (let k = 0; k < 3; k++, i = k) {}",
+    "if (q) { if (q > 1) { i = 1; } else { q = 2; } }",
+    "throw (i = 5);",
+];
+
+#[test]
+fn the_write_scan_sees_every_write_form() {
+    let missed: Vec<&str> = WRITE_FORMS
+        .iter()
+        .copied()
+        .filter(|arm| !scan_finds_write(arm, "t.ts"))
+        .collect();
+    assert!(missed.is_empty(), "writes of `i` not found: {missed:#?}");
+    // Controls: reads, and a write in a closure body (such a local is
+    // outside the narrowing scope, `scope_locals`).
+    for arm in [
+        "q = i + 1;",
+        "q = xs[i];",
+        "const g = () => { i = 5; }; g();",
+    ] {
+        assert!(!scan_finds_write(arm, "t.ts"), "{arm}");
+    }
+}
+
+#[test]
+fn each_written_form_keeps_the_read_after_the_if_wide() {
+    // The same forms as the arm that completes: `t` never claims the
+    // test's `[0, 9]` for a write of 1000 or more.
+    let wrong: Vec<String> = [
+        "[i] = [1000 + q];",
+        "({ i } = { i: 1000 + q });",
+        "for (i of [1000, 2000]) { q++; }",
+        "i += 1000;",
+        "i <<= 10;",
+        "i ||= 1000;",
+        "i &&= 1000;",
+        "blk: { if (q > 0) { i = i + 1000; break blk; } q++; }",
+        "switch (q) { case 1: i = 4096; break; default: break; }",
+        "i++; if (q > 0) { i = i * 1000; }",
+    ]
+    .iter()
+    .filter_map(|arm| {
+        let body = format!("if (i >= 10) {{ return -1; }} else {{ {arm} }}");
+        let r = ranges(&program_of(&body, true), FactsConfig::default());
+        let t = r.get("t").copied().flatten();
+        t.is_some_and(|(_, hi)| hi < 1000)
+            .then(|| format!("{arm}: t {t:?}"))
+    })
+    .collect();
+    assert!(wrong.is_empty(), "`t` claimed below 1000: {wrong:#?}");
+}
+
+#[test]
+fn the_write_scan_sees_a_with_statement_fallback_write() {
+    // Sloppy code: `with (o) { i = 5; }` writes `o.i` or, when `o` has no
+    // such property, the local (`Expr::WithSet`'s fallback).
+    let src =
+        "var o = {};\nfunction f(i, q) { with (o) { i = 5; } return i; }\nconsole.log(f(1, 2));\n";
+    let module = perry_parser::parse_typescript(src, "t.js").expect("parses");
+    let hir = foreign_code(perry_hir::lower_module(&module, "t", "t.js").expect("lowers"));
+    let f = hir
+        .functions
+        .iter()
+        .find(|f| f.name == "f")
+        .expect("function f");
+    let i = f.params[0].id;
+    let mut out = Vec::new();
+    for s in &f.body {
+        crate::r#gen::narrow::written_locals(s, &mut out);
+    }
+    assert!(out.contains(&i), "{:?}", f.body);
+}
