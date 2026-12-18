@@ -659,7 +659,7 @@ fn get_iterator_refreshes_receiver_after_moving_symbol_getter() {
 }
 
 #[test]
-fn get_iterator_fallback_follows_both_moving_symbol_lookups() {
+fn get_iterator_rejects_missing_method_after_moving_symbol_getter() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _age = crate::gc::tenuring::set_survivals_for_test(4);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -688,18 +688,10 @@ fn get_iterator_fallback_follows_both_moving_symbol_lookups() {
         }
         let before = iterator.get_nanbox_f64();
         js_shadow_slot_set(0, before.to_bits());
-        let result = crate::symbol::js_get_iterator(before);
+        let result = crate::exception::catch_js_throw(|| crate::symbol::js_get_iterator(before));
         assert_relocated(crate::value::js_nanbox_get_pointer(before) as usize);
-        assert_eq!(
-            ORDER.with(Cell::get),
-            12,
-            "sync lookup precedes async lookup, once each"
-        );
-        assert_eq!(
-            result.to_bits(),
-            js_shadow_slot_get(0),
-            "fallback must return the current source"
-        );
+        assert_eq!(ORDER.with(Cell::get), 1, "only the sync getter runs");
+        assert!(result.is_err(), "next cannot substitute for @@iterator");
     }
 }
 
