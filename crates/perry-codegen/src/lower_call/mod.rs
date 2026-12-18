@@ -800,6 +800,10 @@ fn lower_call_ordinary(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Res
     {
         return Ok(value);
     }
+    if let Some(value) = crate::expr::method_site::try_lower_proven_blob_method(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
     // HASOWN6: a call the facts prove is `hasOwnProperty.call(a0, a1)`.
     if let Some(value) = crate::expr::method_site::try_lower_proven_has_own_call(ctx, callee, args)?
     {

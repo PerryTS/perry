@@ -1084,12 +1084,15 @@ unsafe fn native_transform_close(
 }
 
 unsafe fn attach_stream_field(object_value: f64, name: &[u8], value: f64) {
-    let ptr = js_nanbox_get_pointer(object_value) as *mut ObjectHeader;
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(object_value);
+    let value = scope.root_nanbox_f64(value);
+    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let ptr = js_nanbox_get_pointer(object.get_nanbox_f64()) as *mut ObjectHeader;
     if ptr.is_null() || (ptr as usize) < 0x10000 {
         return;
     }
-    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    js_object_set_field_by_name(ptr, key, value);
+    js_object_set_field_by_name(ptr, key, value.get_nanbox_f64());
 }
 
 unsafe fn attach_stream_string_field(object_value: f64, name: &[u8], value: &[u8]) {
@@ -1107,11 +1110,6 @@ unsafe fn attach_stream_bool_field(object_value: f64, name: &[u8], value: bool) 
         name,
         f64::from_bits(if value { TAG_TRUE } else { TAG_FALSE }),
     );
-}
-
-unsafe fn attach_transform_endpoints(object_value: f64, readable_id: usize, writable_id: usize) {
-    attach_stream_field(object_value, b"readable", stream_value(readable_id));
-    attach_stream_field(object_value, b"writable", stream_value(writable_id));
 }
 
 unsafe fn bool_option(options: f64, name: &[u8]) -> bool {
@@ -1171,11 +1169,15 @@ unsafe fn parse_web_compression_format(value: f64, constructor_name: &str) -> We
 }
 
 unsafe fn build_native_transform_object(object_value: f64, native: NativeTransformKind) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(object_value);
     let handle = alloc_transform_stream(0, 0, 0, Some(native), 1.0);
-    let readable_id = stream_id(js_transform_stream_readable(handle));
-    let writable_id = stream_id(js_transform_stream_writable(handle));
-    attach_transform_endpoints(object_value, readable_id, writable_id);
-    object_value
+    let handle = scope.root_nanbox_f64(handle);
+    let readable = js_transform_stream_readable(handle.get_nanbox_f64());
+    attach_stream_field(object.get_nanbox_f64(), b"readable", readable);
+    let writable = js_transform_stream_writable(handle.get_nanbox_f64());
+    attach_stream_field(object.get_nanbox_f64(), b"writable", writable);
+    object.get_nanbox_f64()
 }
 
 #[unsafe(no_mangle)]

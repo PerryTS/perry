@@ -3731,7 +3731,7 @@ js_register_stream_handle_kind_probe	void	ptr
 js_register_stream_handle_probe	void	ptr
 js_register_text_id_handler	void	ptr
 js_register_tls_handle_kind_probe	void	ptr
-js_register_web_stream_constructors	void	ptr,ptr,ptr
+js_register_web_stream_constructors	void	ptr,ptr,ptr,ptr,ptr
 js_register_widget_hidden_handler	void	ptr
 js_register_worker_threads_callable_dispatch	void	ptr
 js_register_worker_threads_environment_data	void	ptr,ptr
@@ -5414,6 +5414,7 @@ perry_ffi_promise_resolve_bits	void	ptr,i64
 perry_ffi_promise_resolve_deferred	void	ptr,ptr,ptr
 perry_ffi_run_pending	void	i64
 perry_ffi_spawn_blocking	void	ptr,ptr
+perry_fn_bs3__factory	f64	
 perry_function_definition_copy_v2	i32u	ptr,ptr,ptr,i32u,ptr,i32u
 perry_function_family_symbol_set	f64	ptr,i32u,f64,f64,f64,i32s
 perry_function_run_admits	i32s	ptr,ptr,i64,i32u

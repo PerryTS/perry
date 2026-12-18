@@ -701,10 +701,36 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
 /// prototype owns exactly the realm declaration's string keys.
 #[test]
 fn headers_prototype_holds_the_declared_keys() {
+    assert_eq!(
+        installed_keys(|p| headers::install_headers_prototype(p)),
+        [
+            "append",
+            "delete",
+            "entries",
+            "forEach",
+            "get",
+            "getSetCookie",
+            "has",
+            "keys",
+            "set",
+            "values"
+        ]
+    );
+}
+
+#[test]
+fn blob_prototype_holds_the_declared_operations() {
+    assert_eq!(
+        installed_keys(blob::install_prototype),
+        ["arrayBuffer", "bytes", "slice", "stream", "text"]
+    );
+}
+
+fn installed_keys(install: impl FnOnce(*mut perry_runtime::ObjectHeader)) -> Vec<String> {
     crate::test_runtime::initialize();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let proto = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
-    proto.with_mut_ptr(|p| headers::install_headers_prototype(p));
+    proto.with_mut_ptr(install);
     let value = proto.with_mut_ptr(|p: *mut perry_runtime::ObjectHeader| {
         perry_runtime::js_nanbox_pointer(p as i64)
     });
@@ -722,19 +748,5 @@ fn headers_prototype_holds_the_declared_keys() {
         })
         .collect();
     got.sort();
-    assert_eq!(
-        got,
-        [
-            "append",
-            "delete",
-            "entries",
-            "forEach",
-            "get",
-            "getSetCookie",
-            "has",
-            "keys",
-            "set",
-            "values"
-        ]
-    );
+    got
 }

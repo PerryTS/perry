@@ -197,11 +197,8 @@ unsafe fn blob_string_option(value: f64) -> String {
 }
 
 /// `new Blob(parts, { type })` — allocate a Blob handle from the
-/// flattened bytes of `parts`.  Returns a NaN-boxed POINTER_TAG
-/// handle identical to the one `response.blob()` produces, so all
-/// subsequent `blob.size` / `blob.type` / `blob.text()` /
-/// `blob.arrayBuffer()` / `blob.slice()` dispatch flows through the
-/// existing `module == "blob"` arm in codegen.
+/// flattened bytes of `parts`. Uses the same handle representation and
+/// prototype as `response.blob()`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_blob_new(parts: f64, content_type: f64) -> f64 {
     let mut body: Vec<u8> = Vec::new();
@@ -245,8 +242,8 @@ pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
 /// Blob, with `name` / `last_modified_ms` populated so
 /// `js_file_name` / `js_file_last_modified` can read them back. The
 /// returned handle is both `instanceof File` and `instanceof Blob` (same
-/// registry, distinguished by file metadata); dispatch routes File-specific
-/// property reads via `module == "blob", class_name == "File"` in codegen.
+/// registry, distinguished by file metadata). File.prototype inherits the
+/// operations installed on Blob.prototype.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_file_new(
     parts: f64,

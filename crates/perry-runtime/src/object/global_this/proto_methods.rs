@@ -1777,20 +1777,13 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
         "Blob" | "File" => {
-            install_noop_proto_methods(
-                proto_obj,
-                &[
-                    ("arrayBuffer", realm_noop_arraybuffer_0_metadata!(length)),
-                    ("bytes", realm_noop_bytes_0_metadata!(length)),
-                    ("slice", realm_noop_slice_0_metadata!(length)),
-                    ("stream", realm_noop_stream_0_metadata!(length)),
-                    ("text", realm_noop_text_0_metadata!(length)),
-                ],
-            );
             // A File inherits `size`/`type` from Blob.prototype. These getters
             // are how an instance whose native handle sits in its backing
             // (a subclass, or a custom new.target) reaches that state.
             let accessors: &[&str] = if builtin_name == "Blob" {
+                if let Some(install) = crate::object::global_fetch::BLOB_PROTOTYPE.get() {
+                    install(proto_obj);
+                }
                 &["type", "size"]
             } else {
                 &["name", "lastModified"]

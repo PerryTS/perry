@@ -1,5 +1,5 @@
 //! Web Fetch API family lowering: Response / Headers / Request method
-//! calls + property getters, plus axios / blob / readable_stream.
+//! calls + property getters, plus axios / readable_stream.
 //!
 //! Extracted from `lower_call.rs` (#1099, part of #1097) — pure move,
 //! no behavior change. Called before the generic
@@ -617,105 +617,6 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(double_literal(f64::from_bits(
                     crate::nanbox::TAG_UNDEFINED,
                 ))));
-            }
-            _ => return Ok(None),
-        }
-    }
-
-    // ── Blob instance methods + property getters (issue #234) ──
-    // The receiver is a numeric Blob handle (registry id) carried as f64,
-    // mirroring the Response handle ABI. Locals are tagged blob::Blob via
-    // `register_native_instance` in `destructuring.rs`.
-    if module == "blob" {
-        let recv_handle = lower_expr(ctx, recv)?;
-        match method {
-            "size" => {
-                let blk = ctx.block();
-                let n = blk.call(DOUBLE, "js_blob_size", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(n));
-            }
-            "type" => {
-                let str_ptr = ctx
-                    .block()
-                    .call(I64, "js_blob_type", &[(DOUBLE, &recv_handle)]);
-                let blk = ctx.block();
-                return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
-            }
-            "arrayBuffer" => {
-                let blk = ctx.block();
-                let promise = blk.call(I64, "js_blob_array_buffer", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
-            }
-            "bytes" => {
-                let blk = ctx.block();
-                let promise = blk.call(I64, "js_blob_bytes", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
-            }
-            "text" => {
-                let blk = ctx.block();
-                let promise = blk.call(I64, "js_blob_text", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
-            }
-            "slice" => {
-                // slice(start?, end?, type?) — missing numeric args use
-                // canonical f64::NAN as sentinel; missing type uses null
-                // pointer (0). Runtime `js_blob_slice` checks `is_nan()`
-                // / `type_ptr.is_null()` to apply WHATWG defaults
-                // (start=0, end=len, type="").
-                let (arg_values, arg_group) =
-                    crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
-                let start = if !args.is_empty() {
-                    arg_values[0].clone()
-                } else {
-                    double_literal(f64::NAN)
-                };
-                let end = if args.len() >= 2 {
-                    arg_values[1].clone()
-                } else {
-                    double_literal(f64::NAN)
-                };
-                let type_ptr = if args.len() >= 3 {
-                    crate::lower_call::raw_string_ptr_of(ctx, &arg_values[2])
-                } else {
-                    "0".to_string()
-                };
-                let new_handle = ctx.block().call(
-                    DOUBLE,
-                    "js_blob_slice",
-                    &[
-                        (DOUBLE, &recv_handle),
-                        (DOUBLE, &start),
-                        (DOUBLE, &end),
-                        (I64, &type_ptr),
-                    ],
-                );
-                let result = Some(new_handle);
-                arg_group.release(ctx);
-                return Ok(result);
-            }
-            // Issue #237: blob.stream() — returns ReadableStream over the
-            // blob's bytes. Single-chunk; closes after one read.
-            "stream" => {
-                let h = ctx
-                    .block()
-                    .call(DOUBLE, "js_blob_stream", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(h));
-            }
-            // Issue #1211: File-specific properties.  Plain Blob handles
-            // resolve `name` to the empty string and `lastModified` to 0,
-            // which matches Node's behavior for non-File Blobs (no
-            // ambiguity from sharing the registry).
-            "name" => {
-                let str_ptr = ctx
-                    .block()
-                    .call(I64, "js_file_name", &[(DOUBLE, &recv_handle)]);
-                let blk = ctx.block();
-                return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
-            }
-            "lastModified" => {
-                let blk = ctx.block();
-                let n = blk.call(DOUBLE, "js_file_last_modified", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(n));
             }
             _ => return Ok(None),
         }

@@ -170,12 +170,19 @@ fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
         let Some(proto) = live_declared_prototype(name) else {
             continue;
         };
-        let declared: std::collections::BTreeSet<String> = decl["own_key_order"]
+        let mut declared: std::collections::BTreeSet<String> = decl["own_key_order"]
             .as_array()
             .expect("own_key_order")
             .iter()
             .map(|k| k.as_str().expect("key").to_string())
             .collect();
+        // The stdlib provider checks its methods separately. Keep checking
+        // the intrinsic constructor and accessors even without a provider.
+        if ctor == "Blob" && crate::object::global_fetch::BLOB_PROTOTYPE.get().is_none() {
+            for method in ["arrayBuffer", "bytes", "slice", "stream", "text"] {
+                assert!(declared.remove(method));
+            }
+        }
         let live = own_string_keys(proto);
         checked.push(name.to_string());
         // A node module class's members may be its provider's to install

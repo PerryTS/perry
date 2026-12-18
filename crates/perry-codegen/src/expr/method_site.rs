@@ -537,12 +537,53 @@ pub(crate) fn try_lower_proven_has_own_call(
     Ok(Some(r))
 }
 
+/// NativeMember establishes the property value, while the allocation
+/// proof establishes which native body and receiver ABI it uses. Neither
+/// alone suffices. Leave argument evaluation and conversions to the normal
+/// call site for calls with arguments.
+pub(crate) fn try_lower_proven_blob_method(
+    ctx: &mut FnCtx<'_>,
+    callee: &perry_hir::Expr,
+    args: &[perry_hir::Expr],
+) -> anyhow::Result<Option<String>> {
+    use perry_hir::types::Type;
+    let perry_hir::Expr::PropertyGet {
+        object, property, ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if !args.is_empty() || !crate::builtin_proto::native_member_proven(ctx, callee) {
+        return Ok(None);
+    }
+    let (body, result) = match property.as_str() {
+        "stream" => ("js_blob_stream", DOUBLE),
+        "arrayBuffer" => ("js_blob_array_buffer", I64),
+        "bytes" => ("js_blob_bytes", I64),
+        "text" => ("js_blob_text", I64),
+        _ => return Ok(None),
+    };
+    if !matches!(crate::type_analysis::proven_type_from_init(ctx, object), Some(Type::Named(name))
+        if perry_hir::lower::buffer_constructor_options_index(&name).is_some())
+    {
+        return Ok(None);
+    }
+    crate::facts_consumed::used();
+    let receiver = super::lower_expr(ctx, object)?;
+    let value = ctx.block().call(result, body, &[(DOUBLE, &receiver)]);
+    Ok(Some(if result == I64 {
+        super::nanbox_pointer_inline(ctx.block(), &value)
+    } else {
+        value
+    }))
+}
+
 /// HASOWN7: `e` is a chain of named reads over the global object
 /// (`GlobalGet(0)`: `Object.prototype.hasOwnProperty`), each a pure read
 /// (`ElisionFacts::pure_reads`: an own data property no store reaches, so
 /// no getter or Proxy trap runs and nothing throws). Evaluating it has no
 /// effect.
-fn pure_member_path(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
+pub(super) fn pure_member_path(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
     let perry_hir::Expr::PropertyGet {
         object,
         property,
