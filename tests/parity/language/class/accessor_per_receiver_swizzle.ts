@@ -1,6 +1,6 @@
 // Rule R-ACC-RECV: cached swizzle getters, defined under many names on one prototype, read on 25 receivers.
-class Split { constructor(public node: any, public comps: string) {} }
-class N { _cache: any; constructor(public v: number) {} }
+class Split { node: any; comps: string; constructor(node: any, comps: string) { this.node = node; this.comps = comps; } }
+class N { _cache: any; v: number; constructor(v: number) { this.v = v; } }
 const proto: any = {};
 function setProtoSwizzle(property: string, altA: string) {
   proto[property] = proto[altA] = {
