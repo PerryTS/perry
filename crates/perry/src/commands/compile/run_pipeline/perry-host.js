@@ -12,11 +12,15 @@ async function load() {
     if (!browser) {
         const { readFile, realpath } = await import("node:fs/promises");
         const { dirname, join } = await import("node:path");
-        return readFile(join(dirname(await realpath(process.argv[1])), wasmFile));
+        return WebAssembly.compile(await readFile(join(dirname(await realpath(process.argv[1])), wasmFile)));
     }
+    // The page preloads the module, so this fetch takes the download already under way.
     const response = await fetch("./" + encodeURIComponent(wasmFile));
     if (!response.ok) throw new Error(wasmFile + ": HTTP " + response.status);
-    return response.arrayBuffer();
+    // compileStreaming compiles while the bytes arrive, but rejects any other Content-Type.
+    const type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (type === "application/wasm" && WebAssembly.compileStreaming) return WebAssembly.compileStreaming(response);
+    return WebAssembly.compile(await response.arrayBuffer());
 }
 
 function now(id) {
@@ -335,7 +339,7 @@ async function run() {
         throw new Error("This page needs a newer browser: Chrome or Edge 137 or later, Firefox 153 or later, "
             + "or Safari 27 or later. It relies on WebAssembly JavaScript Promise Integration (JSPI).");
     }
-    const module = await WebAssembly.compile(await load());
+    const module = await load();
     let instance;
     // Memory growth detaches the old buffer, including across suspended calls.
     const memory = () => new DataView(instance.exports.memory.buffer);
