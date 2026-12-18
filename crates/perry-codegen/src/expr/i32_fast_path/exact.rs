@@ -99,7 +99,12 @@ fn leaf(ctx: &FnCtx<'_>, e: &Expr) -> Option<(Leaf, u32)> {
         Expr::Binary {
             op: BinaryOp::UShr, ..
         } => Some((Leaf::U32, I32_CHAIN_LEAF_BITS)),
-        _ if super::temps::exact(ctx, e) => Some((Leaf::I32, I32_CHAIN_LEAF_BITS)),
+        _ if super::temps::exact(ctx, e) => Some((
+            Leaf::I32,
+            // The chain's own bound where it has one (`x & 0xffff`: 16).
+            super::region_i32_chain_bits(ctx, e)
+                .map_or(I32_CHAIN_LEAF_BITS, |b| b.min(I32_CHAIN_LEAF_BITS)),
+        )),
         _ => None,
     }
 }
@@ -256,6 +261,28 @@ fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
 }
 
+/// Every leaf of `e` is an integer already (a literal, an i32-slot local,
+/// a bitwise result the i32 chain lowers natively): the double context then
+/// pays one `sitofp` for the sum and none per leaf. A leaf held as a double
+/// would add an `fptosi` per leaf, more than the double sum it replaces.
+fn native_leaves(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        Expr::Binary {
+            op, left, right, ..
+        } if chain_bits(ctx, e).is_some() && is_sum_op(*op) => {
+            native_leaves(ctx, left) && native_leaves(ctx, right)
+        }
+        Expr::Integer(_) => true,
+        Expr::LocalGet(_) => never_neg_zero(ctx, e),
+        Expr::Binary {
+            op:
+                BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr,
+            ..
+        } => super::can_lower_expr_as_i32_in_current_region(ctx, e),
+        _ => false,
+    }
+}
+
 /// Double context: an exact chain past int32 (bits 32..=53) that is never
 /// -0, as `sitofp` of its i64. The double is recorded with its i64 source
 /// ([`source_of`]).
@@ -266,6 +293,16 @@ pub(crate) fn try_lower_double(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<S
         }
         return Ok(None);
     };
+    if !native_leaves(ctx, e) {
+        if dump_level() >= 2 {
+            eprintln!(
+                "# isum-miss {} {} consumer=dbl leaf=double",
+                ctx.func.name,
+                render(e)
+            );
+        }
+        return Ok(None);
+    }
     if !never_neg_zero(ctx, e) {
         if dump_level() >= 1 {
             eprintln!(

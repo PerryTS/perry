@@ -1720,7 +1720,11 @@ pub(crate) fn bind_lowered_value_to_local(
         // Use fptosi→i64 + trunc→i32 to safely handle unsigned values
         // (e.g. xorshift state `s = ... >>> 0` where double > INT32_MAX).
         if let Some(i32_slot) = ctx.i32_counter_slots.get(&id).cloned() {
-            let v_i64 = ctx.block().fptosi(DOUBLE, v, crate::types::I64);
+            // INTSUM1: the exact i64 a `sitofp` double was made from.
+            let v_i64 = match super::exact_sum::source_of(ctx, v) {
+                Some(k) => k,
+                None => ctx.block().fptosi(DOUBLE, v, crate::types::I64),
+            };
             let v_i32 = ctx.block().trunc(crate::types::I64, &v_i64, I32);
             ctx.block().store(I32, &v_i32, &i32_slot);
         }

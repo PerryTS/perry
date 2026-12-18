@@ -654,6 +654,12 @@ pub(crate) fn store_canonical_local_from_double(
     let Some((slot, _rep)) = canonical_local_i32_slot(ctx, id) else {
         return false;
     };
+    // INTSUM1: `sitofp` of an exact i64 (|k| < 2^53): ToInt32 is `trunc`.
+    if let Some(k) = super::exact_sum::source_of(ctx, value) {
+        let v_i32 = ctx.block().trunc(I64, &k, I32);
+        ctx.block().store(I32, &v_i32, &slot);
+        return true;
+    }
     // An interval-proven int32 local: the value is an exact int32.
     if let Some(v_i32) = crate::codegen::facts_int32_locals::store_from_double(ctx, value, id, rhs)
     {
