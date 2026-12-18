@@ -320,7 +320,11 @@ fn a_plain_tree_crosses_as_a_tape_with_its_closures() {
     let key = |k: &str| string::js_string_from_str(k);
     let obj = value::js_nanbox_get_pointer(props) as *mut crate::ObjectHeader;
     crate::object::js_object_set_field_by_name(obj, key("onTap"), f);
-    crate::object::js_object_set_field_by_name(obj, key("gone"), f64::from_bits(value::TAG_UNDEFINED));
+    crate::object::js_object_set_field_by_name(
+        obj,
+        key("gone"),
+        f64::from_bits(value::TAG_UNDEFINED),
+    );
     let tape = tape_of(props).unwrap();
     let id = FUNCTIONS.with(|functions| functions.borrow().ids[&f.to_bits()]);
     assert_eq!(tape, format!(r#"{{"a":1,"onTap":"fn {id},2"}}"#));

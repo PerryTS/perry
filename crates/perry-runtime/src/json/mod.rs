@@ -23,6 +23,7 @@ use crate::{js_string_from_bytes, JSValue, StringHeader};
 use std::cell::RefCell;
 
 mod construction_array;
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
 pub(crate) mod ffi_tape;
 mod parse_api;
 mod parse_empty;
