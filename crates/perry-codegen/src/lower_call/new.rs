@@ -196,10 +196,16 @@ fn lower_new_birth(
                         ctx.anon_key_adds,
                     );
                 let cid = ctx.class_ids[class_name];
-                if let Some(born) =
-                    crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)
-                {
-                    return born;
+                // A class born on its family layout (case 2c) is born there:
+                // the completed literal's word is an ordinary record word,
+                // which the delete shape steps and key adds treat as no
+                // family, so the family's slot facts would not hold for it.
+                if !super::new_alloc::class_born_on_family(ctx, class, cid) {
+                    if let Some(born) =
+                        crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)
+                    {
+                        return born;
+                    }
                 }
             }
         }
