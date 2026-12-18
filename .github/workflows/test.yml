@@ -6867,8 +6867,8 @@ jobs:
           print('All planned native host platforms passed')
           PY
   # Manual-only Windows gap-suite snapshot generator (#10406). Runs only when
-  # dispatched with `suite=windows-parity-snapshots`; never scheduled on PR,
-  # sweep, or full tiers. It builds the release profile the Linux gap lane
+  # dispatched with `suite=windows-parity-snapshots` or `suite=all`; never on
+  # PR, sweep, or full tiers. It builds the release profile the Linux gap lane
   # links: a dev build's debug assertions and opt-level 0 turn into aborts and
   # timeouts that a release-built gate would never see.
   windows-parity-snapshots__build:
