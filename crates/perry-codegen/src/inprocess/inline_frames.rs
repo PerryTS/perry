@@ -20,9 +20,10 @@
 //!   every instruction of them that has none (the inliner then gives each
 //!   cloned instruction an `inlinedAt` chain), `nomerge` on every call in an
 //!   inlinable body that can record frames, and call-site `noinline` where a
-//!   chain could not be recorded (a caller without stack maps, or a function
-//!   past [`MAX_INLINE_CHAINS`] chains): such a body is refused, never
-//!   inlined without its frames.
+//!   chain could not be recorded (a caller without stack maps, a function
+//!   past [`MAX_INLINE_CHAINS`] chains, or a body with no function the link
+//!   keeps to name its frame, [`frame_function`]): such a body is refused,
+//!   never inlined without its frames.
 //! - [`stamp`], directly before `rewrite-statepoints-for-gc`: the
 //!   `"statepoint-id"` of each inlined call that can record frames. The check
 //!   that makes "can record frames" and "can reach the collector" one thing:
@@ -34,6 +35,7 @@
 use crate::gc_map::{inline_chain_statepoint_id, INLINE_CHAIN_LINE, MAX_INLINE_CHAINS};
 use anyhow::{anyhow, Result};
 use inkwell::module::Module;
+use inkwell::values::AsValueRef;
 use llvm_sys::core::*;
 use llvm_sys::debuginfo::*;
 use llvm_sys::prelude::*;
@@ -255,8 +257,13 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
             let records = recording.contains(&(callee as usize));
             let cost = 1 + bound(callee as usize, &callee_map, &mut memo, &mut HashSet::new());
             // Refused: a caller without stack maps has no record to carry the
-            // chain, and a function past the chain limit cannot name more.
-            if records && (!stack_maps || cost > budget) {
+            // chain, a function past the chain limit cannot name more, and a
+            // body with no function the link keeps has no frame to name.
+            if records
+                && (!stack_maps
+                    || cost > budget
+                    || frame_function(module, &name_of(callee)).is_none())
+            {
                 unsafe { LLVMAddCallSiteAttribute(call, LLVMAttributeFunctionIndex, noinline) };
                 refused += 1;
                 continue;
@@ -267,7 +274,8 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
     }
     if refused > 0 && std::env::var_os("PERRY_INLINE_FRAMES_STATS").is_some() {
         eprintln!(
-            "[perry] inline frames: {refused} inline sites refused (no stack maps or chain limit)"
+            "[perry] inline frames: {refused} inline sites refused (no stack maps, chain limit \
+             or no kept frame function)"
         );
     }
 
@@ -392,21 +400,50 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
     })
 }
 
-/// The function a chain names for inlined body `name`: an ABI clone (`F$sig`,
-/// `F$spec_*`, `F$generic`) runs the same JS function as `F`, so its frame is
-/// `F`'s (`artifact_display_names` names clone frames by the same rule). The
-/// chain references `F`, which the program keeps anyway, rather than the
-/// clone, which inlining may leave dead and a reference would keep in the
-/// binary.
-fn frame_function(module: &Module<'_>, name: &str) -> String {
-    let base = name.strip_suffix("$sig").or_else(|| {
-        let (base, suffix) = name.split_once('$')?;
-        (suffix.starts_with("spec_") || suffix == "generic").then_some(base)
-    });
-    match base {
-        Some(base) if module.get_function(base).is_some() => base.to_string(),
-        _ => name.to_string(),
-    }
+/// Whether the link is certain to have a definition of `f`: it is declared
+/// here (another codegen unit of the program defines it), or defined here
+/// with a linkage the optimizer may not discard. A local or discardable
+/// definition whose every call was inlined is deleted, and a chain naming it
+/// would reference a symbol no object defines.
+fn link_keeps(f: LLVMValueRef) -> bool {
+    use llvm_sys::LLVMLinkage::*;
+    !is_definition(f)
+        || !matches!(
+            unsafe { LLVMGetLinkage(f) },
+            LLVMInternalLinkage
+                | LLVMPrivateLinkage
+                | LLVMLinkerPrivateLinkage
+                | LLVMLinkerPrivateWeakLinkage
+                | LLVMLinkOnceAnyLinkage
+                | LLVMLinkOnceODRLinkage
+                | LLVMLinkOnceODRAutoHideLinkage
+                | LLVMAvailableExternallyLinkage
+        )
+}
+
+/// The function a chain names for inlined body `name`. A generated body
+/// `F$<suffix>` runs the same JS function as its public symbol `F` (`$` is
+/// the reserved generated-suffix namespace: no identifier encoding contains
+/// one, so the text before the first `$` is the public symbol whatever the
+/// suffix says), so its frame is `F`'s. The chain references `F`, which the
+/// program keeps anyway, rather than the generated body, which inlining may
+/// leave dead and a reference would keep in the binary.
+///
+/// One rule for every name: the first of `F` and `name` that the link keeps
+/// ([`link_keeps`]). `None` when it keeps neither: the frame of such a body
+/// cannot be named, so the body is not inlined ([`prepare`] refuses the
+/// site; [`stamp`] fails the compile if one got through).
+fn frame_function(module: &Module<'_>, name: &str) -> Option<String> {
+    let public = name.split_once('$').map(|(public, _)| public);
+    public
+        .into_iter()
+        .chain([name])
+        .find(|candidate| {
+            module
+                .get_function(candidate)
+                .is_some_and(|f| link_keeps(f.as_value_ref()))
+        })
+        .map(str::to_string)
 }
 
 /// Directly before `rewrite-statepoints-for-gc`: stamp each inlined call that
@@ -475,7 +512,17 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
                 chain.push(scope_name(unsafe { LLVMDILocationGetScope(at) })?);
                 at = next;
             }
-            let chain: Vec<String> = chain.iter().map(|n| frame_function(module, n)).collect();
+            let chain: Vec<String> = chain
+                .iter()
+                .map(|n| {
+                    frame_function(module, n).ok_or_else(|| {
+                        anyhow!(
+                            "R-INLINE-FRAMES: `{n}`, inlined into `{fname}`, has no function \
+                             the link keeps to name its frame; such a body must not be inlined"
+                        )
+                    })
+                })
+                .collect::<Result<_>>()?;
             if !has_stack_maps(f) || !emit_asm {
                 return Err(anyhow!(
                     "R-INLINE-FRAMES: `{fname}` holds an inlined call that can record frames \
@@ -534,5 +581,211 @@ pub(super) fn finish(module: &Module<'_>, prepared: Prepared) {
         unsafe {
             LLVMStripModuleDebugInfo(module.as_mut_ptr());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inkwell::context::Context;
+    use inkwell::passes::PassBuilderOptions;
+    use inkwell::targets::{CodeModel, RelocMode, Target, TargetTriple};
+    use inkwell::OptimizationLevel;
+
+    /// `prepare`, `always-inline`, `stamp` over `ir`: the chain lines and the
+    /// module's IR afterwards.
+    fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
+        super::super::global_init(&[]);
+        let context = Context::create();
+        let module = super::super::parse_ir_text(&context, ir, module_name)?;
+        let target_name = "x86_64-unknown-linux-gnu";
+        let triple = TargetTriple::create(target_name);
+        let target = Target::from_triple(&triple).map_err(|e| anyhow!("{e}"))?;
+        let tm = target
+            .create_target_machine(
+                &triple,
+                super::super::default_cpu_for_triple(target_name),
+                "",
+                OptimizationLevel::None,
+                RelocMode::PIC,
+                CodeModel::Default,
+            )
+            .ok_or_else(|| anyhow!("no target machine"))?;
+        module.set_triple(&triple);
+        let prepared = prepare(&module).expect("an inlinable body");
+        module
+            .run_passes(
+                crate::linker::STATEPOINT_INLINE_PASS,
+                &tm,
+                PassBuilderOptions::create(),
+            )
+            .map_err(|e| anyhow!("{e}"))?;
+        let lines = stamp(&module, &prepared, true)?;
+        Ok((lines, module.print_to_string().to_string()))
+    }
+
+    /// Every generated body of `F` whose calls are all inlined is deleted;
+    /// the chain names `F`, whatever the suffix (LINKFIX1: `$idx_u31_6` and
+    /// `$receiver5$pshape` named the deleted body and the link failed).
+    #[test]
+    fn a_generated_body_of_any_suffix_is_its_public_function_frame() {
+        for suffix in [
+            "$idx_u31_6",
+            "$idx_u31_6$i32",
+            "$receiver5$pshape",
+            "$pshape",
+            "$sig",
+            "$spec_b_i32",
+            "$generic",
+            "$some_later_kind",
+        ] {
+            let ir = format!(
+                r#"
+declare void @may_collect()
+define double @perry_method_C_put(double %x) gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define internal double @"perry_method_C_put{suffix}"(double %x) alwaysinline gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @caller(double %x) gc "statepoint-example" {{
+  %v = call double @"perry_method_C_put{suffix}"(double %x)
+  ret double %v
+}}
+"#
+            );
+            let (lines, after) = chains_of(&ir, "generated_body").unwrap();
+            assert_eq!(
+                lines,
+                format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put\n"),
+                "{suffix}"
+            );
+            // The body is gone: a chain naming it would not link.
+            assert!(
+                !after.contains(&format!(
+                    "define internal double @\"perry_method_C_put{suffix}\""
+                )),
+                "{suffix}: {after}"
+            );
+        }
+    }
+
+    /// A body with no function the link keeps is not inlined: neither the
+    /// generated name nor a public one can name its frame.
+    #[test]
+    fn a_body_the_link_may_not_keep_is_refused() {
+        for (name, public) in [
+            ("local_body", ""),
+            ("perry_method_C_put$pshape", ""),
+            (
+                "perry_method_C_put$pshape",
+                "define internal double @perry_method_C_put(double %x) { ret double %x }",
+            ),
+        ] {
+            let ir = format!(
+                r#"
+declare void @may_collect()
+{public}
+define internal double @"{name}"(double %x) alwaysinline gc "statepoint-example" {{
+  call void @may_collect()
+  ret double %x
+}}
+define double @caller(double %x) gc "statepoint-example" {{
+  %v = call double @"{name}"(double %x)
+  ret double %v
+}}
+"#
+            );
+            let (lines, after) = chains_of(&ir, "refused_body").unwrap();
+            assert_eq!(lines, "", "{name}");
+            assert!(
+                after.contains(&format!("call double @\"{name}\"(double %x)"))
+                    || after.contains(&format!("call double @{name}(double %x)")),
+                "{name}: {after}"
+            );
+        }
+    }
+
+    /// The link keeps the generated body itself (external, or declared here
+    /// and defined by another unit) and the module has no public one: the
+    /// chain names the body.
+    #[test]
+    fn a_kept_generated_body_without_a_public_function_names_itself() {
+        let ir = r#"
+declare void @may_collect()
+define double @"perry_method_C_put$pshape"(double %x) alwaysinline gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @caller(double %x) gc "statepoint-example" {
+  %v = call double @"perry_method_C_put$pshape"(double %x)
+  ret double %v
+}
+"#;
+        let (lines, _) = chains_of(ir, "kept_body").unwrap();
+        assert_eq!(
+            lines,
+            format!("{INLINE_CHAIN_LINE}1\tperry_method_C_put$pshape\n")
+        );
+    }
+
+    /// The seam is strict: a chain through a body no kept function names
+    /// fails the compile instead of failing the link.
+    #[test]
+    fn stamp_fails_on_a_chain_no_kept_function_names() {
+        let ir = r#"
+declare void @may_collect()
+define internal double @local_body(double %x) alwaysinline gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @kept_body(double %x) alwaysinline gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @caller(double %x) gc "statepoint-example" {
+  %v = call double @local_body(double %x)
+  %w = call double @kept_body(double %v)
+  ret double %w
+}
+"#;
+        super::super::global_init(&[]);
+        let context = Context::create();
+        let module = super::super::parse_ir_text(&context, ir, "strict_seam").unwrap();
+        let prepared = prepare(&module).unwrap();
+        // Undo the refusal (the caller has its scope through `kept_body`).
+        let caller = module.get_function("caller").unwrap().as_value_ref();
+        let noinline = enum_kind("noinline");
+        for inst in instructions(caller) {
+            if is_call(inst) {
+                unsafe {
+                    LLVMRemoveCallSiteEnumAttribute(inst, LLVMAttributeFunctionIndex, noinline)
+                };
+            }
+        }
+        let target_name = "x86_64-unknown-linux-gnu";
+        let triple = TargetTriple::create(target_name);
+        let tm = Target::from_triple(&triple)
+            .unwrap()
+            .create_target_machine(
+                &triple,
+                super::super::default_cpu_for_triple(target_name),
+                "",
+                OptimizationLevel::None,
+                RelocMode::PIC,
+                CodeModel::Default,
+            )
+            .unwrap();
+        module
+            .run_passes(
+                crate::linker::STATEPOINT_INLINE_PASS,
+                &tm,
+                PassBuilderOptions::create(),
+            )
+            .unwrap();
+        let err = stamp(&module, &prepared, true).unwrap_err().to_string();
+        assert!(err.contains("has no function the link keeps"), "{err}");
     }
 }
