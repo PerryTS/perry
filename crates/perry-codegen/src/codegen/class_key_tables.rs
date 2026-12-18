@@ -26,6 +26,7 @@ pub(super) fn build_class_key_tables(
     module_prefix: &String,
     llmod: &mut LlModule,
     strings: &mut StringPool,
+    class_ids: &HashMap<String, u32>,
     imported_class_stubs: &[perry_hir::Class],
     imported_stub_prefixes: &[String],
     shadowed_parent_stubs: &[(String, String, Option<String>, Vec<perry_hir::ClassField>)],
@@ -276,24 +277,8 @@ pub(super) fn build_class_key_tables(
                 parent_chain.iter().rev().cloned().collect();
             chain.push((c.name.clone(), c.fields.clone()));
             class_init_chains_map.insert(c.name.clone(), chain.clone());
-            for alias in &c.aliases {
-                class_init_chains_map
-                    .entry(alias.clone())
-                    .or_insert_with(|| chain.clone());
-            }
             chain
         };
-        // Refs #486: register self-binding aliases (`_X` from `var X = class _X`)
-        // so the inline-alloc fast path at lower_call.rs:2532 finds the keys
-        // global when the class is referenced by its inner name. Without this,
-        // `new _X()` would fall into the slower `js_object_alloc_class_with_keys`
-        // path that builds packed_keys at the call site — which works but is
-        // unnecessarily slow.
-        for alias in &c.aliases {
-            class_keys_globals_map
-                .entry(alias.clone())
-                .or_insert_with(|| global_name.clone());
-        }
         // Refs #5094: derive the GC raw-f64/pointer masks from the SAME
         // prefix-disambiguated chain that built `packed_keys` above, so mask
         // bits stay aligned with the actual slot layout when same-named
@@ -301,7 +286,21 @@ pub(super) fn build_class_key_tables(
         // walk picks whichever stub won the bare-name race).
         let typed_layout = crate::typed_shape::class_typed_layout_from_chain(&chain);
         class_field_counts_map.insert(c.name.clone(), total_field_count);
-        for alias in &c.aliases {
+        // A self-import can name this class through a namespace or a
+        // renamed binding. Its resolved HIR id, not the stub's spelling,
+        // makes it an alias. Give it the same layout as a self-binding
+        // (#486) so the stub loop below emits no second keys global.
+        let imported_aliases = imported_class_stubs
+            .iter()
+            .map(|stub| &stub.name)
+            .filter(|name| class_ids.get(*name) == Some(&c.id));
+        for alias in c.aliases.iter().chain(imported_aliases) {
+            class_keys_globals_map
+                .entry(alias.clone())
+                .or_insert_with(|| global_name.clone());
+            class_init_chains_map
+                .entry(alias.clone())
+                .or_insert_with(|| chain.clone());
             class_field_counts_map
                 .entry(alias.clone())
                 .or_insert(total_field_count);
