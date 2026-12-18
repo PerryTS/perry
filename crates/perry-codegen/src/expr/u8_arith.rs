@@ -27,6 +27,11 @@
 //! `select` and a `trunc`; the f64 conversions, the exponent test of the
 //! Number lane and its `fptosi` are gone. The store's cold `[[Set]]` exit
 //! and the assignment's own value take the Number `nan ? NaN : sitofp v`.
+//! A value that is a bare read (no operator converted it) is no Number when
+//! the read missed: the exit (an ordinary property under a key that is a
+//! string or a symbol at run time) and the assignment's value take
+//! `nan ? undefined : sitofp v` ([`to_value`]); the stored element is the
+//! same, ToNumber(undefined) being NaN.
 //!
 //! Not a guarded copy: every arm the lane emits is the arm the read emits
 //! anyway (its bounds test and one cold `[[Get]]` exit); the lane only
@@ -245,12 +250,23 @@ pub(crate) fn to_int32(blk: &mut crate::block::LlBlock, v: &str, nan: &str) -> S
     }
 }
 
-/// The Number of a lane value: `nan ? NaN : v`.
-pub(crate) fn to_number(blk: &mut crate::block::LlBlock, v: &str, nan: &str) -> String {
+/// `value` is a bare element read: its lane's `nan` says the read gave
+/// `undefined`, which no operator made a Number.
+pub(crate) fn is_read(value: &Expr) -> bool {
+    read_parts(value).is_some()
+}
+
+/// The JS value of a lane value: the Number `nan ? NaN : v`, or for a bare
+/// read (`read`, [`is_read`]) `nan ? undefined : v`.
+pub(crate) fn to_value(blk: &mut crate::block::LlBlock, v: &str, nan: &str, read: bool) -> String {
     let num = blk.sitofp(I32, v, DOUBLE);
     if nan == "false" {
-        num
-    } else {
-        blk.select(I1, nan, DOUBLE, "0x7FF8000000000000", &num)
+        return num;
     }
+    let miss = if read {
+        crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+    } else {
+        "0x7FF8000000000000".to_owned()
+    };
+    blk.select(I1, nan, DOUBLE, &miss, &num)
 }

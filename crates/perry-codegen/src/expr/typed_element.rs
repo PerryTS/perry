@@ -494,18 +494,20 @@ pub(crate) enum Lane {
     /// INTSUM1 R-EXACT-SUM: an exact integer key past int32 (an i64 of an
     /// exact chain, `|k| < 2^53`); keys only.
     Wide(String),
-    /// R-U8-ARITH (store values only): `(v, nan)`, the Number `nan ? NaN : v`.
-    U8(String, String),
+    /// R-U8-ARITH (store values only): `(v, nan, read)`, the Number
+    /// `nan ? NaN : v`; of a bare read (`read`) the value `nan ? undefined : v`.
+    U8(String, String, bool),
 }
 
 impl Lane {
-    /// The value as a Number, emitted in the current block.
+    /// The value itself (a Number, or `undefined` for a bare lane read that
+    /// missed), emitted in the current block.
     fn number(&self, ctx: &mut FnCtx<'_>) -> String {
         match self {
             Lane::Num(v) => v.clone(),
             Lane::Int(i) => ctx.block().sitofp(I32, i, DOUBLE),
             Lane::Wide(k) => ctx.block().sitofp(I64, k, DOUBLE),
-            Lane::U8(v, nan) => super::u8_arith::to_number(ctx.block(), v, nan),
+            Lane::U8(v, nan, read) => super::u8_arith::to_value(ctx.block(), v, nan, *read),
         }
     }
 }
@@ -814,7 +816,7 @@ pub(crate) fn try_lower_store(
             // assignment get is `sitofp` of it, made only where it is used.
             let stored = if u8_lane {
                 let (v, nan) = super::u8_arith::lower(ctx, value)?;
-                Lane::U8(v, nan)
+                Lane::U8(v, nan, super::u8_arith::is_read(value))
             } else if value_int || lane {
                 Lane::Int(super::lower_expr_as_i32(ctx, value)?)
             } else {
@@ -1510,7 +1512,9 @@ fn emit_store(
         // run user code, which the runtime orders before the index check.
         // An i32 lane (`store_lane_admitted`) is a Number already.
         let (number, clamped) = match value {
-            // R-U8-ARITH: a lane value is a Number by construction.
+            // R-U8-ARITH: a lane value is a Number by construction, or the
+            // `undefined` of a bare read that missed, whose ToNumber (NaN,
+            // stored as 0) runs no code.
             Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) => ("true".to_string(), None),
             // R-TA-STORE-NUMBER: a proven Number converts inline for every
             // value (ToInt32 below), so it never needs the exit.
@@ -1542,7 +1546,7 @@ fn emit_store(
             Lane::Int(int) => emit_int_lane_store(ctx.block(), &ptr, int, kind),
             // ToIntN of the lane value: the low bits of its ToInt32 (a
             // wrapping kind, `u8_arith::store_applies`).
-            Lane::U8(v, nan) => {
+            Lane::U8(v, nan, _) => {
                 let blk = ctx.block();
                 let int = super::u8_arith::to_int32(blk, v, nan);
                 emit_int_lane_store(blk, &ptr, &int, kind);
