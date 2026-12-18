@@ -119,3 +119,18 @@ fn storestab1_a_chain_setter_keeps_refusing() {
         "a setter runs: {v:?}"
     );
 }
+
+/// Soundness, no delete: the map's `{}` template has no `__version` at
+/// birth, so the definition is rule D2 (`defined_keys`), which marks no
+/// HARD. The stores of `__version` stay refused (the one after the
+/// definition throws in strict code: 10.1.9.2 step 2.a, 6.2.5.6 step
+/// 3.h), also through R9STORE1's one-literal arm (`literal_store`).
+#[test]
+fn storestab1_a_data_defined_key_keeps_refusing_without_a_delete() {
+    let src = "function props(): any { return {}; }\nconst p: any = props();\nfunction fill(q: any): void { q.__webglFramebuffer = 1; q.__version = 2; q.__boundDepthTexture = 3; q.__depthDisposeCallback = 4; }\nfill(p);\nObject.defineProperty(p, \"__version\", { value: 9, writable: false });\nfunction again(q: any): void { q.__boundDepthTexture = 5; q.__version = 6; }\nagain(p);\nconsole.log(p.__version);\n";
+    let pf = one(src);
+    let v = stores(&pf, "__version");
+    assert!(refused(&v), "the definition decides writability: {v:?}");
+    let w = stores(&pf, "__webglFramebuffer");
+    assert!(known(&w), "another key: {w:?}");
+}
