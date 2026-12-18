@@ -23,7 +23,8 @@
   },
   "devDependencies": {
     "@socketsecurity/sdk": "4.1.4",
-    "better-sqlite3": "13.0.3",
+    "bcrypt": "6.0.0",
+    "better-sqlite3": "13.2.0",
     "cheerio": "1.2.0",
     "commander": "15.0.0",
     "cron": "^4.4.0",

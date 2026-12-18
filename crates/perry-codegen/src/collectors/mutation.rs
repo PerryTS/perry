@@ -635,7 +635,13 @@ pub fn expr_has_mutation(e: &perry_hir::Expr, id: u32) -> bool {
                     .is_some_and(|d| expr_has_mutation(d, id))
                 || items.iter().any(|it| expr_has_mutation(it, id))
         }
-        _ => false,
+        _ => {
+            let mut found = false;
+            perry_hir::walker::walk_expr_children(e, &mut |child| {
+                found = found || expr_has_mutation(child, id);
+            });
+            found
+        }
     }
 }
 

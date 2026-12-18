@@ -209,6 +209,22 @@
             "qualify"
           ],
           "validation_only_events": []
+        },
+        {
+          "id": "windows-parity-snapshots",
+          "file": "windows-parity-snapshots.yml",
+          "original_events": {
+            "workflow_dispatch": null
+          },
+          "inputs": {},
+          "parent_input_map": {},
+          "required_jobs": [
+            "build",
+            "build-instr",
+            "shard",
+            "accept"
+          ],
+          "validation_only_events": []
         }
       ],
       "dispatch_inputs": {
@@ -238,7 +254,8 @@
             "zizmor",
             "native-result-ledger",
             "npm-launcher",
-            "wasi-hosts"
+            "wasi-hosts",
+            "windows-parity-snapshots"
           ],
           "default": "core"
         }

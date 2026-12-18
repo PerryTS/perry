@@ -111,13 +111,13 @@ fn install_to_string_tag_accessor(proto: *mut ObjectHeader) {
         return;
     }
     let get = native_fn(
-        crate::fn_info!(iterator_to_string_tag_getter_thunk, 0; with_declared(0)),
+        crate::fn_info!(#[realm("%IteratorPrototype%[\"@@toStringTag\"].<get>")] export crate::object::iterator_ctor::iterator_to_string_tag_getter_thunk, 0; with_name("get [Symbol.toStringTag]"), with_declared(0)),
         "get [Symbol.toStringTag]",
         0,
         None,
     );
     let set = native_fn(
-        crate::fn_info!(iterator_to_string_tag_setter_thunk, 1; with_declared(1)),
+        crate::fn_info!(#[realm("%IteratorPrototype%[\"@@toStringTag\"].<set>")] export crate::object::iterator_ctor::iterator_to_string_tag_setter_thunk, 1; with_name("set [Symbol.toStringTag]"), with_declared(1)),
         "set [Symbol.toStringTag]",
         1,
         None,

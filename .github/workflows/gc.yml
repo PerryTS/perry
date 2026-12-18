@@ -747,7 +747,11 @@ jobs:
             # Windows too. Actual funclet IR remains refused by linker.rs's
             # rs4gc_funclet_refusal and its unit test (#7354).
             node --expose-gc --experimental-strip-types "$probe" > "/tmp/rs4gc-$name.oracle"
-            ./target/perry-dev/perry "$probe" -o "/tmp/rs4gc-$name"
+            # PERRY_GC_DIAG=1 while compiling installs the diagnostic collector
+            # body: without it the binary prints no `[gc-…]` line and skips the
+            # evacuation verifier, whatever the run sets (#11638). These
+            # binaries are also the walker step's.
+            PERRY_GC_DIAG=1 ./target/perry-dev/perry "$probe" -o "/tmp/rs4gc-$name"
             # perry appends the platform default extension to an -o with none.
             out="/tmp/rs4gc-$name$exe"
             if [ "$RUNNER_OS" = "macOS" ]; then
@@ -949,7 +953,8 @@ jobs:
           # Probe 09 is the whole point: it carries `try`, so every call in it
           # is an `invoke`, which the explicit bridge refuses outright (#7330).
           probe=benchmarks/gc_ratchet/probes/09_try_catch_roots.ts
-          PERRY_LLVM_INPROCESS=1 \
+          # PERRY_GC_DIAG=1 at compile time too, as in the probe matrix (#11638).
+          PERRY_LLVM_INPROCESS=1 PERRY_GC_DIAG=1 \
             ./target/perry-dev/perry "$probe" -o /tmp/inproc-09
 
           otool -l /tmp/inproc-09 | grep -q "sectname __perry_gcmap" \

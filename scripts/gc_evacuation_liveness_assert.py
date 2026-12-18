@@ -53,7 +53,8 @@ def check(text: str, probe: str, min_copied: int) -> tuple[int, list[str]]:
 
     # ── Instrument off, or subject dead? ───────────────────────────────────
     # These are DIFFERENT failures and must not share a message. A trace with
-    # no `[gc-…]` marker at all was produced without `PERRY_GC_DIAG=1`, so it
+    # no `[gc-…]` marker at all was produced without `PERRY_GC_DIAG=1` on the
+    # run or on the `perry` compile that built the binary, so it
     # carries no evidence either way — blaming the collector there sends the
     # reader to debug a GC that may well have been evacuating the whole time.
     #
@@ -66,12 +67,14 @@ def check(text: str, probe: str, min_copied: int) -> tuple[int, list[str]]:
         msgs = [
             f"::error::{probe}: this trace contains no `[gc-...]` diagnostic line at "
             f"all, so it cannot answer whether evacuation happened. "
-            f"`PERRY_GC_DIAG=1` was NOT set on the run that produced it — that flag "
-            f"is what emits `[gc-copy-minor]`, and this assert reads nothing else "
-            f"(#7970).",
+            f"`PERRY_GC_DIAG=1` was NOT set on the run that produced it, or not "
+            f"while compiling its binary — the binary emits `[gc-copy-minor]` only "
+            f"when the flag is on at both, and this assert reads nothing else "
+            f"(#7970, #11638).",
             "::error::Fix the RUN, not the collector: add `PERRY_GC_DIAG=1` to the "
-            "command whose stderr is captured here. Only if the markers are present "
-            "and still show zero copying minors is this a statement about the GC.",
+            "command whose stderr is captured here and to the `perry` compile that "
+            "built it. Only if the markers are present and still show zero copying "
+            "minors is this a statement about the GC.",
         ]
         if not text.strip():
             msgs.append(

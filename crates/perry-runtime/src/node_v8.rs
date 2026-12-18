@@ -637,21 +637,29 @@ pub(crate) fn v8_deserializer_read_double(recv: f64) -> f64 {
         .unwrap_or_else(|| read_failed("ReadDouble() failed"))
 }
 
-pub(crate) fn v8_deserializer_read_raw_bytes(recv: f64, len: f64) -> f64 {
-    // Node reads `ToNumber(length)` bytes; a negative length, or one past the
-    // end of the buffer, fails.
-    let n = crate::builtins::js_number_coerce(len);
-    let n = if n.is_nan() { 0.0 } else { n.trunc() };
-    let bytes = (n >= 0.0)
-        .then(|| {
-            crate::child_process::v8_class_deserializer_read_raw_bytes(
-                v8_instance_id_from_value(recv),
-                n as usize,
-            )
-        })
+fn read_raw<T>(recv: f64, len: f64, read: fn(usize, usize) -> Option<T>) -> T {
+    let id = v8_instance_id_from_value(recv);
+    let len = crate::builtins::js_to_integer_or_infinity(len);
+    (len >= 0.0)
+        .then(|| read(id, len as usize))
         .flatten()
-        .unwrap_or_else(|| read_failed("ReadRawBytes() failed"));
-    bytes_to_buffer(&bytes)
+        .unwrap_or_else(|| read_failed("ReadRawBytes() failed"))
+}
+
+pub(crate) fn v8_deserializer_read_raw_bytes(recv: f64, len: f64) -> f64 {
+    bytes_to_buffer(&read_raw(
+        recv,
+        len,
+        crate::child_process::v8_class_deserializer_read_raw_bytes,
+    ))
+}
+
+pub(crate) fn v8_deserializer_read_offset(recv: f64, len: f64) -> f64 {
+    read_raw(
+        recv,
+        len,
+        crate::child_process::v8_class_deserializer_read_offset,
+    ) as f64
 }
 
 /// The plain `Error` (no `code`) Node's Deserializer throws when a read fails:

@@ -960,6 +960,9 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
 
     // Cross-module function call via ExternFuncRef.
     if let Some(v) = extern_func::try_lower_extern_func_call(ctx, callee, args)? {
+        if crate::verify_facts::enabled() {
+            crate::verify_facts::native_return(ctx, callee, &v);
+        }
         return Ok(v);
     }
 

@@ -1715,6 +1715,41 @@ impl Model {
     /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
     /// a for-in or `Object.keys` walk of `t` yields (B-del below).
     pub fn mark_hard_walk(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool, walk_key: bool) {
+        self.mark_hard_effects(t, kind, reason, seed, walk_key, None)
+    }
+
+    /// DeletePropertyOrThrow and delete remove only the named own key
+    /// (10.1.10). Keep every layout and enumeration effect of E7.
+    pub(super) fn mark_named_delete(&mut self, t: Tok, key: Atom, reason: u32) {
+        self.mark_hard_effects(t, Hard::E7Delete, reason, true, true, Some(Key::Named(key)));
+        // Solver consistency check. A read of the deleted member must
+        // account for its possible absence, including a covering write
+        // already recorded for the receiver.
+        if self.verify_named_delete
+            && !crate::builtins::write_covered(
+                self,
+                t,
+                Some(key),
+                false,
+                crate::builtins::WriteValue::Absent,
+            )
+        {
+            eprintln!(
+                r#"{{"marker":"PERRY_FALSE_PROOF","predicate":"named delete covers absence","phase":"solve","receiver":{t},"atom":{key}}}"#
+            );
+            std::process::exit(86);
+        }
+    }
+
+    fn mark_hard_effects(
+        &mut self,
+        t: Tok,
+        kind: Hard,
+        reason: u32,
+        seed: bool,
+        walk_key: bool,
+        deleted: Option<Key>,
+    ) {
         // R-EXPORTS-KEY: after a freeze, seal or preventExtensions a later
         // store may create no key (`exports_sure`).
         if matches!(
@@ -1840,13 +1875,15 @@ impl Model {
             // (`Cons::DeleteKey`). A lookup the write may reach finds the
             // key missing there: `undefined` beside what the chain holds.
             if kind == Hard::E7Delete {
-                crate::builtins::note_native_data_write(
-                    self,
-                    t,
-                    None,
-                    &what,
-                    crate::builtins::WriteValue::Absent,
-                );
+                if !(self.named_delete_sabotage && deleted.is_some()) {
+                    crate::builtins::note_native_data_write(
+                        self,
+                        t,
+                        deleted,
+                        &what,
+                        crate::builtins::WriteValue::Absent,
+                    );
+                }
             } else if kind != Hard::E6SetPrototypeOf || self.shared_replay {
                 crate::builtins::note_native_write(self, t, None, &what);
             }

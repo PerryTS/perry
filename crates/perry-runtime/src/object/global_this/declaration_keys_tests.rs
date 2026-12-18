@@ -245,7 +245,11 @@ fn live_declared_object(name: &str) -> Option<f64> {
         let ns = unsafe {
             crate::node_submodules::js_node_submodule_namespace(key.as_ptr(), key.len() as u32)
         };
-        if default { field(ns, "default") } else { ns }
+        if default {
+            field(ns, "default")
+        } else {
+            ns
+        }
     };
     crate::value::JSValue::from_bits(v.to_bits())
         .is_pointer()
@@ -268,7 +272,11 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
     let mut mismatches = Vec::new();
     let strs = |v: &serde_json::Value| -> std::collections::BTreeSet<String> {
         v.as_array()
-            .map(|a| a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|k| k.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default()
     };
     for decl in realm["declarations"].as_array().expect("declarations") {
@@ -293,8 +301,10 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
             Some(k) => format!("@@{k}"),
             None => key,
         };
-        let mut declared_syms: std::collections::BTreeSet<String> =
-            strs(&decl["own_symbol_order"]).into_iter().map(sym_key).collect();
+        let mut declared_syms: std::collections::BTreeSet<String> = strs(&decl["own_symbol_order"])
+            .into_iter()
+            .map(sym_key)
+            .collect();
         for p in &props {
             let key = p["key"].as_str().unwrap_or_default().to_string();
             if p["symbol"].as_bool() == Some(true) {
@@ -365,7 +375,8 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
             if !ok {
                 mismatches.push(format!(
                     "{name}.{key}: declared {}, live value bits {:#x}",
-                    p["value"]["kind"], v.to_bits()
+                    p["value"]["kind"],
+                    v.to_bits()
                 ));
             }
         }
@@ -381,4 +392,156 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
         checked.len(),
         mismatches.join("\n")
     );
+}
+
+#[test]
+fn live_iterator_realm_declarations_match_runtime() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let realm: serde_json::Value =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/realm-v1.json")))
+            .expect("realm-v1.json");
+    let decls: std::collections::BTreeMap<&str, &serde_json::Value> = realm["declarations"]
+        .as_array()
+        .expect("declarations")
+        .iter()
+        .map(|d| (d["name"].as_str().expect("name"), d))
+        .collect();
+
+    let own_keys_of = |decl: &serde_json::Value| -> std::collections::BTreeSet<String> {
+        decl["own_key_order"]
+            .as_array()
+            .expect("own_key_order")
+            .iter()
+            .map(|k| k.as_str().expect("key").to_string())
+            .collect()
+    };
+
+    // Materialize the global Iterator constructor and the iterator prototype tower.
+    let iter_ctor = field(crate::object::js_get_global_this(), "Iterator");
+    assert!(
+        crate::value::JSValue::from_bits(iter_ctor.to_bits()).is_pointer(),
+        "globalThis.Iterator must be materialized"
+    );
+    crate::object::iterator_prototypes::ensure_iterator_prototypes();
+    let iter_proto = crate::value::js_nanbox_pointer(
+        crate::object::iterator_prototypes::ITERATOR_PROTOTYPE_PTR
+            .load(std::sync::atomic::Ordering::Acquire),
+    );
+    let helper_proto = crate::value::js_nanbox_pointer(
+        crate::object::iterator_prototypes::ITERATOR_HELPER_PROTOTYPE_PTR
+            .load(std::sync::atomic::Ordering::Acquire),
+    );
+    let wrap_proto = crate::value::js_nanbox_pointer(
+        crate::object::iterator_prototypes::WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR
+            .load(std::sync::atomic::Ordering::Acquire),
+    );
+
+    // 1. %Global% exposes Iterator; Iterator constructor declares prototype -> %IteratorPrototype%
+    //    and static methods from and concat.
+    let global_decl = decls.get("%Global%").expect("%Global% declared");
+    assert!(
+        global_decl["properties"]
+            .as_array()
+            .expect("global properties")
+            .iter()
+            .any(|p| p["key"] == "Iterator"
+                && p["value"]["kind"] == "reference"
+                && p["value"]["value"] == "Iterator"),
+        "%Global% must declare Iterator = ref(Iterator)"
+    );
+    let iter_ctor_decl = decls
+        .get("Iterator")
+        .expect("Iterator constructor must be declared in realm-v1.json");
+    assert_eq!(iter_ctor_decl["kind"], "constructor");
+    assert_eq!(own_string_keys(iter_ctor), own_keys_of(iter_ctor_decl));
+    assert!(
+        iter_ctor_decl["properties"]
+            .as_array()
+            .expect("Iterator properties")
+            .iter()
+            .any(|p| p["key"] == "prototype"
+                && p["value"]["kind"] == "reference"
+                && p["value"]["value"] == "%IteratorPrototype%"),
+        "Iterator.prototype must reference %IteratorPrototype%"
+    );
+    for method in ["Iterator.from", "Iterator.concat"] {
+        assert_eq!(
+            decls.get(method).and_then(|d| d["kind"].as_str()),
+            Some("method"),
+            "{method} must be declared as a method"
+        );
+    }
+
+    // 2. %IteratorPrototype%: own string keys match live, and @@toStringTag is an accessor.
+    let iter_proto_decl = decls
+        .get("%IteratorPrototype%")
+        .expect("%IteratorPrototype% declared");
+    assert_eq!(own_string_keys(iter_proto), own_keys_of(iter_proto_decl));
+    let tag_prop = iter_proto_decl["properties"]
+        .as_array()
+        .expect("%IteratorPrototype% properties")
+        .iter()
+        .find(|p| p["symbol"] == true && p["key"] == "@@toStringTag")
+        .expect("%IteratorPrototype%[@@toStringTag] declared");
+    assert_eq!(
+        tag_prop["get"].as_str(),
+        Some("%IteratorPrototype%[\"@@toStringTag\"].<get>"),
+        "%IteratorPrototype%[@@toStringTag] must declare its getter"
+    );
+    assert_eq!(
+        tag_prop["set"].as_str(),
+        Some("%IteratorPrototype%[\"@@toStringTag\"].<set>"),
+        "%IteratorPrototype%[@@toStringTag] must declare its setter"
+    );
+    assert_eq!(
+        decls
+            .get("%IteratorPrototype%[\"@@toStringTag\"].<get>")
+            .and_then(|d| d["kind"].as_str()),
+        Some("getter")
+    );
+    assert_eq!(
+        decls
+            .get("%IteratorPrototype%[\"@@toStringTag\"].<set>")
+            .and_then(|d| d["kind"].as_str()),
+        Some("setter")
+    );
+
+    // 3. %IteratorHelperPrototype%: extends %IteratorPrototype%, own string keys = {next, return}
+    //    (no throw), and both methods are declared.
+    let helper_decl = decls
+        .get("%IteratorHelperPrototype%")
+        .expect("%IteratorHelperPrototype% must be declared in realm-v1.json");
+    assert_eq!(helper_decl["kind"], "prototype");
+    assert_eq!(helper_decl["prototype"], "%IteratorPrototype%");
+    assert_eq!(own_string_keys(helper_proto), own_keys_of(helper_decl));
+    assert!(!own_keys_of(helper_decl).contains("throw"));
+    for method in [
+        "%IteratorHelperPrototype%.next",
+        "%IteratorHelperPrototype%.return",
+    ] {
+        assert_eq!(
+            decls.get(method).and_then(|d| d["kind"].as_str()),
+            Some("method"),
+            "{method} must be declared as a method"
+        );
+    }
+
+    // 4. %WrapForValidIteratorPrototype%: extends %IteratorPrototype%, own string keys = {next, return},
+    //    and both methods are declared.
+    let wrap_decl = decls
+        .get("%WrapForValidIteratorPrototype%")
+        .expect("%WrapForValidIteratorPrototype% must be declared in realm-v1.json");
+    assert_eq!(wrap_decl["kind"], "prototype");
+    assert_eq!(wrap_decl["prototype"], "%IteratorPrototype%");
+    assert_eq!(own_string_keys(wrap_proto), own_keys_of(wrap_decl));
+    for method in [
+        "%WrapForValidIteratorPrototype%.next",
+        "%WrapForValidIteratorPrototype%.return",
+    ] {
+        assert_eq!(
+            decls.get(method).and_then(|d| d["kind"].as_str()),
+            Some("method"),
+            "{method} must be declared as a method"
+        );
+    }
 }

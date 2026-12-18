@@ -50,7 +50,10 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         }
     } else {
         let vals = all_arg_values(m, call);
-        let items = iterate(m, call, vals);
+        // 27.2.4.1 step 7 IfAbruptRejectPromise: what the iterator protocol
+        // throws rejects the result promise, for every combinator.
+        let r = promise_reason(m, p);
+        let items = collections::iterate_in(m, call, vals, r);
         adopt_r(m, call, items, settled, item_rej);
         m.edge(settled, fa);
     }

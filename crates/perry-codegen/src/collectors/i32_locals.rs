@@ -986,12 +986,11 @@ pub fn collect_integer_let_ids(
     }
 }
 
-/// Exhaustive walker mirroring `collect_ref_ids_in_expr` but only recording
-/// targets of `LocalSet`. Update (++/--) and LocalGet are intentionally NOT
-/// recorded — they preserve integer-ness. Keep this in sync with
-/// `collect_ref_ids_in_expr`: any new HIR Expr variant must recurse into its
-/// sub-expressions here, or the walker may miss a LocalSet hidden inside it
-/// and wrongly mark its target as integer-valued.
+/// Every `LocalSet` target in `stmts`, closure bodies included. Update
+/// (++/--) and LocalGet are intentionally NOT recorded — they preserve
+/// integer-ness. A variant without its own arm descends through
+/// `perry_hir::walker`, so no `LocalSet` hides under it: a missed one would
+/// leave its target wrongly integer-valued.
 pub fn collect_localset_ids_in_stmts(stmts: &[perry_hir::Stmt], out: &mut HashSet<u32>) {
     let empty = HashSet::new();
     collect_localset_ids_in_stmts_filtered(stmts, out, None, &empty, &empty, &empty);
@@ -1772,7 +1771,7 @@ pub fn collect_localset_ids_in_expr_filtered(
             walk(token, out);
         }
         Expr::StaticFieldSet { value, .. } => walk(value, out),
-        _ => {}
+        _ => perry_hir::walker::walk_expr_children(e, &mut |child| walk(child, out)),
     }
 }
 

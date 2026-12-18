@@ -110,7 +110,7 @@ pub(crate) use simd::find_string_terminator;
 pub(crate) use stringify::{
     arm_to_json_result_guard, check_stringify_nesting_depth, estimate_json_size, is_closure_value,
     is_object_pointer, is_symbol_value, object_get_to_json, stringify_value, write_escaped_string,
-    write_heap_string, write_number, write_short_string,
+    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string,
 };
 pub(crate) use stringify_api::try_stringify_lazy_array;
 pub(crate) use stringify_buffer::{
@@ -938,14 +938,23 @@ pub(crate) fn test_parse_roots_snapshot() -> (u64, usize) {
 // ─── Zero-copy string access + tag/pointer helpers ───────────────────────────
 
 #[inline]
-pub(crate) unsafe fn str_from_header<'a>(ptr: *const StringHeader) -> Option<&'a str> {
+pub(crate) unsafe fn bytes_from_header<'a>(ptr: *const StringHeader) -> Option<&'a [u8]> {
     if ptr.is_null() || (ptr as usize) < 0x1000 {
         return None;
     }
     let len = (*ptr).byte_len as usize;
     let data_ptr = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data_ptr, len);
-    Some(std::str::from_utf8_unchecked(bytes))
+    Some(std::slice::from_raw_parts(data_ptr, len))
+}
+
+#[inline]
+pub(crate) unsafe fn str_from_header<'a>(ptr: *const StringHeader) -> Option<&'a str> {
+    let bytes = bytes_from_header(ptr)?;
+    if crate::string::header_proves_utf8(ptr) {
+        Some(std::str::from_utf8_unchecked(bytes))
+    } else {
+        std::str::from_utf8(bytes).ok()
+    }
 }
 
 #[inline]
@@ -1863,3 +1872,6 @@ mod escaped_integration_tests;
 
 #[cfg(test)]
 mod parse_key_table_tests;
+
+#[cfg(test)]
+mod wtf8_stringify_tests;

@@ -1,0 +1,1 @@
+Native library facts account for JSON serialization, raw value and pointer arguments, and promise results. Only the serialized text crosses a JSON slot. Verify-facts checks the returned promise brand. Fulfillment and rejection values remain unrestricted.

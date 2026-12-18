@@ -316,9 +316,7 @@ unsafe fn emit_primitive(bits: u64, buf: &mut String) {
         _ => match bits & crate::value::TAG_MASK {
             STRING_TAG => {
                 let ptr = (bits & POINTER_MASK) as *const StringHeader;
-                if let Some(text) = str_from_header(ptr) {
-                    write_escaped_string(buf, text);
-                } else {
+                if !write_heap_string(buf, ptr) {
                     buf.push_str("null");
                 }
             }

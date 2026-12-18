@@ -17,7 +17,7 @@ pub(super) unsafe fn to_json(value: f64) -> Option<f64> {
 pub(super) enum Replacer<'a> {
     None,
     Function(*const crate::ClosureHeader),
-    Keys(&'a [String]),
+    Keys(&'a [Vec<u8>]),
 }
 
 /// Dispatch a proxy before the native-handle rejection in the ordinary walks.

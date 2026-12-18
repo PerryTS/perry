@@ -395,7 +395,7 @@ pub(crate) fn builtin_member_name(name: &str) -> bool {
 }
 
 /// The families of a primitive mask (`null`/`undefined` have none).
-pub(super) fn prim_families(p: u16) -> impl Iterator<Item = Family> {
+pub(crate) fn prim_families(p: u16) -> impl Iterator<Item = Family> {
     [
         (prim::STR, Family::Str),
         (prim::NUM, Family::Num),
@@ -1982,7 +1982,7 @@ pub(super) fn described(fam: Family) -> bool {
 /// The names on family `fam`'s intrinsic chain: its own prototype's, then
 /// the `Object.prototype` ones it does not shadow (`member`'s order).
 /// `None`: the family has no member table.
-pub(super) fn chain_names(fam: Family) -> Option<impl Iterator<Item = &'static str>> {
+pub(crate) fn chain_names(fam: Family) -> Option<impl Iterator<Item = &'static str>> {
     let own = own_table(fam)?;
     let object = OBJECT.iter().filter(move |(n, _)| find(own, n).is_none());
     Some(own.iter().chain(object).map(|(n, _)| *n))

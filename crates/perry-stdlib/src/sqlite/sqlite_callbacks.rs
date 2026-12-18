@@ -13,7 +13,7 @@
 
 use super::*;
 use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
-use perry_runtime::native_payload::{self, CallbackSite, OwnerLink};
+use perry_runtime::native_payload::{self, CallbackSite};
 use perry_runtime::{
     buffer::bytes::{from_slice, Brand},
     js_array_get, js_array_length, js_string_from_bytes, ArrayHeader, JSValue,
@@ -30,60 +30,6 @@ pub(crate) const AGG_STEP: u32 = 1;
 pub(crate) const AGG_RESULT: u32 = 2;
 pub(crate) const AGG_INVERSE: u32 = 3;
 pub(crate) const AGG_SLOTS: u32 = 4;
-/// Set in a site's index when the registration asked for
-/// `useBigIntArguments` (the site's plain data; the array index is below it).
-pub(crate) const SITE_BIGINT_ARGS: u32 = 1 << 31;
-
-/// A userdata site whose owner is open on this thread.
-#[derive(Clone, Copy)]
-struct Target {
-    link: OwnerLink,
-    index: u32,
-    use_bigints: bool,
-}
-
-impl Target {
-    /// The site's link and decoded index, unchecked.
-    #[inline]
-    fn of(site: &CallbackSite) -> Self {
-        Target {
-            link: site.link,
-            index: site.index & !SITE_BIGINT_ARGS,
-            use_bigints: site.index & SITE_BIGINT_ARGS != 0,
-        }
-    }
-
-    /// The owner now (the GC may have moved it since the last look);
-    /// `None` once a callback closed the database.
-    unsafe fn owner(self) -> Option<f64> {
-        native_payload::link_owner(self.link)
-    }
-
-    /// The callback at `index + offset`, read now.
-    #[inline]
-    unsafe fn callback(self, offset: u32) -> f64 {
-        native_payload::callback_from_link(self.link, self.index + offset)
-    }
-
-    /// Park `error` on the owner (the first pending exception wins).
-    unsafe fn park(self, error: f64) {
-        if let Some(owner) = self.owner() {
-            let _ = native_payload::set_pending_exception(owner, error);
-        }
-    }
-}
-
-/// The site a userdata pointer names; `None` once the database is closing,
-/// closed or finalizing, or on a foreign thread.
-unsafe fn site_target(user_data: *mut c_void) -> Option<Target> {
-    if user_data.is_null() {
-        return None;
-    }
-    let site = &*(user_data as *const CallbackSite);
-    native_payload::link_owner(site.link)?;
-    Some(Target::of(site))
-}
-
 unsafe fn array_element(array: f64, index: u32) -> f64 {
     if !value_from_f64(array).is_pointer() {
         return undefined_f64();
@@ -93,12 +39,6 @@ unsafe fn array_element(array: f64, index: u32) -> f64 {
         return undefined_f64();
     }
     f64_from_jsvalue(js_array_get(arr, index))
-}
-
-unsafe fn result_error_pending(ctx: *mut ffi::sqlite3_context) {
-    // The message never reaches JS: the parked exception is what the entry
-    // throws.
-    ffi::sqlite3_result_error(ctx, c"JavaScript callback threw".as_ptr(), -1);
 }
 
 fn range_error_value(message: &str) -> perry_runtime::error::CoreError {
@@ -180,14 +120,9 @@ unsafe fn value_arg_checked(
         ffi::SQLITE_INTEGER => integer_value_checked(ffi::sqlite3_value_int64(value), use_bigints)
             .map_err(|error| error.value()),
         ffi::SQLITE_FLOAT => Ok(JSValue::number(ffi::sqlite3_value_double(value))),
-        ffi::SQLITE_TEXT => {
-            let ptr = ffi::sqlite3_value_text(value);
-            if ptr.is_null() {
-                return Ok(JSValue::null());
-            }
-            let len = ffi::sqlite3_value_bytes(value) as usize;
-            Ok(JSValue::string_ptr(js_string_from_bytes(ptr, len as u32)))
-        }
+        ffi::SQLITE_TEXT => Ok(sqlite_text(ffi::sqlite3_value_text(value), || {
+            ffi::sqlite3_value_bytes(value)
+        })),
         ffi::SQLITE_BLOB => {
             let len = ffi::sqlite3_value_bytes(value) as usize;
             let ptr = ffi::sqlite3_value_blob(value) as *const u8;

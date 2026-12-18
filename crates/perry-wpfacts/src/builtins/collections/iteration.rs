@@ -7,6 +7,19 @@ use crate::builtins::*;
 /// compiled code: array-like elements, then the protocol
 /// `v[Symbol.iterator]().next().value` (and `v.next().value`).
 pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> NodeId {
+    let region = m.calls[call as usize].region;
+    iterate_in(m, call, v, region)
+}
+
+/// [`iterate`], with what the protocol calls (`[Symbol.iterator]()`,
+/// `next()`, `return()`) throw going to `region`: a consumer that catches
+/// them, as a Promise combinator turns them into its rejection.
+pub(in crate::builtins) fn iterate_in(
+    m: &mut Model,
+    call: CallId,
+    v: NodeId,
+    region: NodeId,
+) -> NodeId {
     let site = m.calls[call as usize].site;
     let out = m.node_l("b-iterated");
     m.set_native_frame(out, m.call_run(call));
@@ -36,7 +49,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
                 spread: vec![],
                 ret,
                 site,
-                region: m.calls[call as usize].region,
+                region,
                 fwd_of: None,
                 top_recv: false,
             },
