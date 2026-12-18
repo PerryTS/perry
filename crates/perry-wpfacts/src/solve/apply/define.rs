@@ -421,10 +421,13 @@ impl Model {
             }
             Cons::Implicit {
                 reason,
-                proto,
+                proto: asked,
                 region,
             } => {
                 for &t in toks {
+                    // R-BYTES-OPERAND: `Any` on every value that is no
+                    // typed array, Buffer or DataView.
+                    let proto = self.bytes_operand_on(t, asked);
                     // The uncaught report of a native Error (perry-runtime
                     // exception.rs `print_uncaught`: `ptr_is_native_error`,
                     // then `uncaught_native_error_report`) reads the stored

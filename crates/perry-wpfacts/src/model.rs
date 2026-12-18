@@ -1396,6 +1396,19 @@ pub enum Protocol {
     /// [[Get]] of every own value (own getters run), each serialized in
     /// turn; it calls nothing else (a function or a Proxy throws).
     Clone,
+    /// R-BYTES-OPERAND: the data operand of `fs.writeFileSync` /
+    /// `fs.appendFileSync`. The runtime (fs/stream/write_file_input.rs
+    /// `write_file_sync_result`; node `validateStringAfterArrayBufferView`,
+    /// then `binding.writeBuffer`) takes a String or an ArrayBufferView and
+    /// copies its bytes natively: on a typed array, Buffer or DataView
+    /// (`TmplKind::BObj`) it runs no [[Get]] (an integer-indexed exotic
+    /// object has no index accessors, 10.4.5, and no named accessor is
+    /// read), calls nothing, and never writes, detaches, transfers or
+    /// wraps the buffer, so the buffer is not observed. It reads the
+    /// elements (a DataView: nothing). Every other value (⊤, a marker, a
+    /// Proxy, a subclass instance, any other object or function) is
+    /// touched exactly as `Any`: the TypeError path may format it.
+    BytesOperand,
     /// A runtime helper that reflects over the value or mixes protocols
     /// (a builtin method's argument, a typed-array source, a native
     /// parent constructor's argument): runtime code, which looks up by name
@@ -1416,8 +1429,36 @@ pub enum Protocol {
     Callback,
 }
 
+impl Model {
+    /// R-BYTES-OPERAND: the protocol a `BytesOperand` touch runs on token
+    /// `t`: itself on a typed array, Buffer or DataView the program made
+    /// (`TmplKind::BObj`), `Any` on every other value (the sabotage keeps
+    /// it on every value).
+    pub fn bytes_operand_on(&self, t: Tok, proto: Protocol) -> Protocol {
+        if proto != Protocol::BytesOperand || self.bytes_operand_sabotage {
+            return proto;
+        }
+        match self.toks[t as usize] {
+            TokKind::Obj(tm, _)
+                if t != TOP
+                    && !self.is_marker(t)
+                    && matches!(
+                        self.tmpls[tm as usize].kind,
+                        TmplKind::BObj {
+                            what: "TypedArray" | "Buffer" | "DataView",
+                            ..
+                        }
+                    ) =>
+            {
+                proto
+            }
+            _ => Protocol::Any,
+        }
+    }
+}
+
 impl Protocol {
-    pub const ALL: [Protocol; 18] = [
+    pub const ALL: [Protocol; 19] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -1434,6 +1475,7 @@ impl Protocol {
         Protocol::InspectTarget(InspectAt::DEFAULT_ARG),
         Protocol::ShallowInspect,
         Protocol::Clone,
+        Protocol::BytesOperand,
         Protocol::Any,
         Protocol::Callback,
     ];
@@ -1479,7 +1521,8 @@ impl Protocol {
             | Protocol::AsyncIterResult
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
-            | Protocol::Clone => &[],
+            | Protocol::Clone
+            | Protocol::BytesOperand => &[],
             Protocol::Any | Protocol::Callback => return None,
         })
     }
@@ -1565,6 +1608,7 @@ impl Protocol {
             | Protocol::AsyncIterNext
             | Protocol::AsyncIterResult
             | Protocol::BufferFrom
+            | Protocol::BytesOperand
             | Protocol::Any
             | Protocol::Callback => MARK_TOUCH,
         }
@@ -1604,7 +1648,8 @@ impl Protocol {
             | Protocol::HasInstance
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
-            | Protocol::Clone => None,
+            | Protocol::Clone
+            | Protocol::BytesOperand => None,
         }
     }
 
@@ -1642,6 +1687,7 @@ impl Protocol {
             Protocol::InspectTarget(_) => "inspecttarget",
             Protocol::ShallowInspect => "shallowinspect",
             Protocol::Clone => "clone",
+            Protocol::BytesOperand => "bytesoperand",
             Protocol::Any => "any",
             Protocol::Callback => "callback",
         }
@@ -3535,6 +3581,13 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=sliceowner`): no species
     /// check and no species construct.
     pub ta_slice_sabotage: bool,
+    /// `PERRY_FACTS_BYTES_OPERAND=0`: the fs write data operand is `Any`
+    /// (R-BYTES-OPERAND off).
+    pub bytes_operand_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=bytesoperand`): every
+    /// primitive builtin operand (`Gen::prim_op` under `Any`) is a
+    /// `BytesOperand`, whatever value it holds.
+    pub bytes_operand_sabotage: bool,
     /// Rule TA-LEN (`Model::ta_fixed_len`): the length a typed-array
     /// template is born with (-1 when its births disagree) and the Array
     /// literal nodes it was constructed from, whose iteration must stay the
