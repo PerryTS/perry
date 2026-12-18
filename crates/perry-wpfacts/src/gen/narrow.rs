@@ -239,8 +239,13 @@ fn stmt_writes(s: &Stmt, id: u32) -> bool {
     declares(s, id) || stmt_has(s, &mut |e| writes(e, id))
 }
 
-/// The locals running `s` may write, as `stmt_writes` judges one local.
-fn written_locals(s: &Stmt, out: &mut Vec<u32>) {
+/// The locals running `s` may write (closure bodies not entered), in every
+/// form a write of a local has in the HIR: `LocalSet` (assignment; the
+/// compound and logical assignments, destructuring targets and `for-in` /
+/// `for-of` heads lower to it), `Update`, a declaration (`stmt_writes`),
+/// and the local a `with` statement's assignment falls back to
+/// (`WithSet`).
+pub(crate) fn written_locals(s: &Stmt, out: &mut Vec<u32>) {
     fn declared(s: &Stmt, out: &mut Vec<u32>) {
         match s {
             Stmt::Let { id, .. } => out.push(*id),
@@ -251,8 +256,14 @@ fn written_locals(s: &Stmt, out: &mut Vec<u32>) {
     }
     declared(s, out);
     stmt_has(s, &mut |e| {
-        if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e {
-            out.push(*l);
+        match e {
+            Expr::LocalSet(l, _) | Expr::Update { id: l, .. } => out.push(*l),
+            Expr::WithSet {
+                fallback:
+                    perry_hir::WithSetFallback::Local(l) | perry_hir::WithSetFallback::SloppyImplicit(l),
+                ..
+            } => out.push(*l),
+            _ => {}
         }
         false
     });
