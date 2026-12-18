@@ -648,6 +648,7 @@ fn lower_module(
         &module_prefix,
         &mut llmod,
         &mut strings,
+        &class_ids,
         &imported_class_stubs,
         &imported_stub_prefixes,
         &shadowed_parent_stubs,
