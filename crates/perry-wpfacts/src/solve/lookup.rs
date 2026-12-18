@@ -512,9 +512,12 @@ impl Model {
                 // the solve (`accessor_installed` replays `visits`).
                 // `tok_load` no longer counts it as an unmodeled write
                 // (`global_value_stored`).
+                // GLOBGET: the accessor is the global object's, whichever
+                // token the read was made on (`global_holder`).
+                let (origin, holder) = (self.global_holder(origin), self.global_holder(t));
                 let act = ChainAct::Load(dst, self.read_region());
-                self.visit_insert(t, (origin, key, act));
-                self.accessor_hit(origin, t, key, act);
+                self.visit_insert(holder, (origin, key, act));
+                self.accessor_hit(origin, holder, key, act);
             }
             if builtins::namespace_owns(self, t, a) || realm {
                 return;
@@ -701,10 +704,41 @@ impl Model {
         );
     }
 
+    /// Rule GLOBGET: the token whose accessors a lookup on `t` finds and
+    /// whose value a getter or setter it runs receives as `this`. The HIR
+    /// global sentinel (`BuiltinNs::Other`, the receiver a bare global name
+    /// is read, called or stored on) is no object of its own: a bare name
+    /// resolves in the global environment's object record, whose binding
+    /// object is the global object (ECMA-262 9.1.1.4.6 GetBindingValue ->
+    /// 9.1.1.2.6 -> [[Get]](globalObject, N, globalObject); a store:
+    /// 9.1.1.2.5 SetMutableBinding -> [[Set]]). An accessor the program
+    /// defines on the global object (`Object.defineProperty(globalThis,
+    /// "Map", { get })`, 10.1.6.3) is installed on the global object's token
+    /// (`Cons::AccessorInstall`, `Model::accessors`), so a lookup made on the
+    /// sentinel visits that token and runs the accessor with the global
+    /// object as receiver (10.1.8.1 OrdinaryGet step 7, 10.1.9.2 step 6).
+    /// Keyed on the sentinel, the lookup found no accessor: the getter's
+    /// body stayed inactive and the read kept the realm's declared value
+    /// alone. Whole program only: a unit sees no other unit's defines.
+    /// `PERRY_FACTS_SABOTAGE=globget`: the sentinel keeps its own table.
+    pub(crate) fn global_holder(&mut self, t: Tok) -> Tok {
+        if t == TOP
+            || self.unit_mode
+            || self.globget_sabotage
+            || !matches!(self.toks[t as usize], TokKind::Builtin(BuiltinNs::Other))
+        {
+            return t;
+        }
+        self.tok(TokKind::Builtin(BuiltinNs::GlobalThis))
+    }
+
     /// Accessors run with the receiver as `this`. Named keys an accessor
     /// may be defined under walk the chain per receiver; computed keys
     /// visit, through the prototype closure, only holders with accessors.
     pub(crate) fn accessor_walk(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
+        // GLOBGET: a walk that starts at the global sentinel starts at the
+        // global object, which is also its receiver (`global_holder`).
+        let (origin, t) = (self.global_holder(origin), self.global_holder(t));
         self.symbol_access(origin, t, key, act);
         if !self.symbol_descriptors.is_empty() {
             if let Key::Named(a) = key {

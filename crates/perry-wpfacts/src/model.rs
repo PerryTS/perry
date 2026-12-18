@@ -2594,6 +2594,11 @@ pub struct Model {
     /// Number key of `defineProperty`, `in` and `delete` is an unknown key and
     /// a digit-string store is an element store, as before the rule.
     pub numkey_sabotage: bool,
+    /// Negative control of rule GLOBGET (`PERRY_FACTS_SABOTAGE=globget`,
+    /// verify-facts must stop): an accessor lookup made on the global
+    /// sentinel visits the sentinel's own token, as before the rule
+    /// (`Model::global_holder`).
+    pub globget_sabotage: bool,
     /// Wrong-fact control of rule R-NUM-KEY (`PERRY_FACTS_SABOTAGE=numkey-wrong`,
     /// verify-facts must stop): `defineProperty` under a Number names a
     /// non-numeric key.
