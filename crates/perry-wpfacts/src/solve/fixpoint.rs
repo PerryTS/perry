@@ -223,6 +223,10 @@ impl Model {
     }
 
     pub(super) fn solve_fixpoint(&mut self) {
+        assert!(
+            !self.verdict_view,
+            "wpfacts: a solve after the verdict view (native_values_unknown_to_verdicts)"
+        );
         self.rel_phase = b'S';
         if self.spelled_atoms.is_none() {
             // A Number key's names that are no digit string are spelled

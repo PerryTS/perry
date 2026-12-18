@@ -22,10 +22,28 @@ pub enum NativeResult {
     Boolean,
     /// Void call.
     Undefined,
-    /// Promise handle with unrestricted settlement.
-    Promise,
+    /// Promise handle; the payload is what it is fulfilled with.
+    Promise(NativePayload),
     /// Unconverted JS value.
     Foreign,
+}
+
+/// What a native promise is fulfilled with (`promise<T>`, manifest ABI 0.6).
+/// A rejection is not described: it is a native-born value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePayload {
+    /// Unconverted JS value (`promise`, `promise<jsvalue>`).
+    Foreign,
+    /// Numeric scalar.
+    Number,
+    /// String.
+    String,
+    /// Boolean.
+    Boolean,
+    /// `promise<void>`.
+    Undefined,
+    /// Fresh plain data, as a `JSON.parse` result (`promise<json>`).
+    Json,
 }
 
 /// The claim made at one direct call of a manifest symbol.

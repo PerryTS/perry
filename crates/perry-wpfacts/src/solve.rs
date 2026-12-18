@@ -9,6 +9,7 @@
 //! design section 3.2; `scripts/wpfacts_recompute.py` re-implements them.
 
 mod accessor_lookup;
+mod native_born;
 mod accessors;
 mod copy;
 mod define;
@@ -1655,6 +1656,22 @@ impl Model {
         Some(v)
     }
     fn apply_tokens(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        // R-EXT-RESULT: a native-born token reaches `native_value_apply`
+        // only.
+        if !self.native_value_bits.is_empty() && toks.iter().any(|&t| self.is_native_value(t)) {
+            let mut rest: Vec<Tok> = Vec::new();
+            for &t in toks.iter() {
+                if self.is_native_value(t) {
+                    self.native_value_apply(n, c, t);
+                } else {
+                    rest.push(t);
+                }
+            }
+            if rest.is_empty() && prim == 0 {
+                return;
+            }
+            return self.apply_tokens(n, c, Tokens::Slice(&rest), prim);
+        }
         // PROXY2: a Proxy token reaches `proxy_apply` only.
         if toks
             .iter()
@@ -1693,6 +1710,14 @@ impl Model {
         }
         self.objproto_alias = false;
         self.apply_tokens_on(n, c, toks, prim);
+        self.objproto_alias = saved;
+    }
+    /// A rule that carries its node's values without asking their kind,
+    /// run for native-born token `t` as for any token.
+    pub(crate) fn native_value_carried(&mut self, n: NodeId, c: &Cons, t: Tok) {
+        let saved = self.objproto_alias;
+        self.objproto_alias = false;
+        self.apply_tokens_on(n, c, Tokens::Slice(&[t]), 0);
         self.objproto_alias = saved;
     }
     fn apply_tokens_on(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {

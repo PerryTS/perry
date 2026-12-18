@@ -1849,6 +1849,7 @@ mod top_store_handed_builtins;
 mod typed_array_methods;
 mod typed_locale_args;
 mod vbuf_red;
+mod extres;
 mod w3e;
 mod w3g;
 mod web_timer_methods;

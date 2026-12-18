@@ -1,0 +1,1 @@
+wpfacts: what a native library call returns, settles its promise with or throws is a native-born value (or a primitive, or a value the library was handed), no longer the unknown value; a call is foreign by its callee, not by a program-wide flag. A manifest promise can declare its payload kind (`promise<i64>`, `promise<void>`, `promise<json>`).

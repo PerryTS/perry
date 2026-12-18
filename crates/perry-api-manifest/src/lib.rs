@@ -23,7 +23,7 @@ mod emit;
 mod entries;
 mod native_abi;
 mod native_signature;
-pub use native_signature::{NativeParam, NativeResult, NativeSignature};
+pub use native_signature::{NativeParam, NativePayload, NativeResult, NativeSignature};
 
 pub use emit::{emit_dts, emit_markdown};
 pub use entries::{API_MANIFEST, NATIVE_MODULES, NODE_SUBMODULES, RUNTIME_ONLY_MODULES};

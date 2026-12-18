@@ -4200,6 +4200,24 @@ pub struct Model {
     pub foreign_call_reasons: crate::pts::FxHashSet<u32>,
     /// Foreign code was handed a value: it holds ⊤ (`note_foreign_holds`).
     pub foreign_holds: bool,
+    /// R-EXT-RESULT: the values handed to foreign code (the `jsvalue`
+    /// arguments of every manifest call, the arguments and receivers of a
+    /// call of a native-born value, what is stored into one). Native code
+    /// reaches a program object only through them (P-NV), so every
+    /// native-born value may be one of them.
+    pub foreign_held: Option<NodeId>,
+    /// One bit per token: the token is native-born (`is_native_value`).
+    pub native_value_bits: Vec<u64>,
+    /// Calls of ⊤ that ran while no native-born value had reached unknown
+    /// code (`sink_this`): once one does (`native_value_escapes`), each is
+    /// a foreign call too.
+    pub top_plain_calls: Vec<(CallId, bool)>,
+    /// The final fixpoint was read as the verdicts read it
+    /// (`native_values_unknown_to_verdicts`): no solve runs after it.
+    pub verdict_view: bool,
+    /// Negative control `extcallee`: a native-born value that reaches
+    /// unknown code does not make a call of ⊤ foreign.
+    pub ext_callee_sabotage: bool,
     /// Per module: a Worker of the program may run it (`Gen::worker_side`):
     /// it is reachable from a Worker entry module, or some Worker's entry
     /// is not named. A module past the end counts as one (unknown).

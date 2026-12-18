@@ -63,6 +63,7 @@ impl Model {
     /// (`host::instance_own`); any other keeps the any-key read.
     pub(super) fn json_reads_own(&self, t: Tok) -> bool {
         t != TOP
+            && !self.is_native_value(t)
             && (self.is_callable_tok(t)
                 || self.own_props_modelled(t)
                 || crate::host::instance_own::host_instance(self, t))
@@ -312,7 +313,7 @@ impl Model {
                 if at.depth > INSPECT_HARD_CAP {
                     return;
                 }
-                let next = if t == TOP || self.is_marker(t) {
+                let next = if self.unknown_kind(t) {
                     at.member()
                 } else {
                     match self.inspect_shape(t) {

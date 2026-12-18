@@ -4,7 +4,10 @@ use crate::r#gen::{Fx, Gen};
 use perry_hir::{Export, Import, ImportSpecifier};
 use std::collections::BTreeMap;
 
-use crate::{NativeParam, NativeResult, NativeSignature};
+use crate::{NativeParam, NativePayload, NativeResult, NativeSignature};
+
+/// The birth-template name of a native-born value (R-EXT-RESULT).
+pub(crate) const NATIVE_VALUE: &str = "native value";
 
 /// (package, export), or ("", symbol) for the unaliased link symbol.
 pub type NativeExterns = BTreeMap<(String, String), NativeSignature>;
@@ -67,16 +70,44 @@ impl Gen<'_> {
         None
     }
 
+    /// R-EXT-RESULT: a fresh native-born token (`Model::is_native_value`),
+    /// one per manifest call site or per extern read as a value.
+    pub(crate) fn native_value_tok(&mut self, mi: u32) -> Tok {
+        let tm = self.new_bobj_template(mi, NATIVE_VALUE);
+        let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
+        self.m.native_value_born(t);
+        t
+    }
+
+    /// A manifest extern read as a value: the function value born for its
+    /// link symbol (`Gen::extern_births`). A call of it is a foreign call
+    /// (R-EXT-CALLEE).
+    pub(crate) fn native_fn_value(&mut self, mi: u32, symbol: &str) -> NodeId {
+        let t = match self.extern_births.get(symbol) {
+            Some(&t) => t,
+            None => {
+                let t = self.native_value_tok(mi);
+                self.extern_births.insert(symbol.to_owned(), t);
+                t
+            }
+        };
+        self.tok_node(t)
+    }
+
+    /// A manifest call: its callee is the site's native-born token, so the
+    /// call is foreign by its callee and by `foreign_calls`; the result and
+    /// the throw are that token, the primitives and what foreign code was
+    /// handed (`Model::foreign_call`).
     pub(crate) fn native_foreign(
         &mut self,
-        symbol: &str,
+        mi: u32,
         args: Vec<NodeId>,
         spread: Vec<NodeId>,
     ) -> NodeId {
-        let callee = self.m.top_val(&format!("runtime extern value {symbol}"));
+        let t = self.native_value_tok(mi);
+        let callee = self.tok_node(t);
         let (call, ret) = self.new_call(ThisArg::Undef, args, spread);
         self.m.foreign_calls.insert(call);
-        self.m.foreign_fn_value = true;
         self.m.cons(callee, Cons::Call { call });
         ret
     }
@@ -111,27 +142,42 @@ impl Gen<'_> {
         // Only raw slots can carry references. Keep the foreign callback,
         // mutation and exception effects even when the return is scalar.
         let foreign = if !exposed.is_empty()
-            || matches!(sig.result, NativeResult::Foreign | NativeResult::Promise)
+            || matches!(sig.result, NativeResult::Foreign | NativeResult::Promise(_))
         {
-            Some(self.native_foreign(&sig.symbol, exposed, vec![]))
+            Some(self.native_foreign(fx.module, exposed, vec![]))
         } else {
             None
         };
+        // Negative control `extresult`: an unconverted result is claimed a
+        // number (the verifier's result check then stops the program).
+        let mut sig = sig;
+        if self.ext_result_sabotage && sig.result == NativeResult::Foreign {
+            sig.result = NativeResult::Number;
+        }
         let result = sig.result;
         self.m.native_extern_fired.push((fx.module, offset, sig));
         match result {
             NativeResult::Foreign => foreign.unwrap(),
-            NativeResult::Promise => {
-                // The runtime stores the completion JSValue verbatim.
-                // Both fulfillment and rejection may carry foreign values.
-                let value = foreign.unwrap();
+            NativeResult::Promise(payload) => {
+                // The runtime stores the completion JSValue verbatim. A
+                // rejection is a native-born value; the fulfillment is the
+                // declared payload (`promise<T>`).
+                let rejection = foreign.unwrap();
+                let value = match payload {
+                    NativePayload::Foreign => rejection,
+                    NativePayload::Number => self.prim_node(prim::NUM),
+                    NativePayload::String => self.prim_node(prim::STR),
+                    NativePayload::Boolean => self.prim_node(prim::BOOL),
+                    NativePayload::Undefined => self.prim_node(prim::UNDEF),
+                    NativePayload::Json => self.json_value(fx.module, false, false),
+                };
                 let tm = self.new_bobj_template(fx.module, "Promise");
                 let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
                 let key = crate::builtins::promise_result_atom(&mut self.m);
                 let fulfilled = self.m.field(t, key);
                 let rejected = crate::builtins::promise_reason(&mut self.m, t);
                 self.m.edge(value, fulfilled);
-                self.m.edge(value, rejected);
+                self.m.edge(rejection, rejected);
                 self.tok_node(t)
             }
             NativeResult::Number => self.prim_node(prim::NUM),
