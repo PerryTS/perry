@@ -56,8 +56,7 @@ pub(super) fn alloc_born<T: 'static>(
     accessors: &[OwnAccessor],
     memo: &'static BirthMemo,
 ) -> f64 {
-    let proto = family_prototype(family);
-    if proto.is_null() {
+    if family_prototype(family).is_null() {
         return undefined();
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -108,6 +107,8 @@ pub(super) fn alloc_born<T: 'static>(
         .collect();
     all.push((JS_STATE_KEY, state_value));
     let slots = all.len() + accessors.len();
+    // Read after the replay attempt and the state record: both allocate and can move it.
+    let proto = family_prototype(family);
     let value = scope.root_nanbox_f64(alloc_with_cell(
         family,
         &cell,
