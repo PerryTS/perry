@@ -682,9 +682,14 @@ impl LlModule {
                 function.js_text = false;
             }
         }
-        if !publishes_callables {
-            // Stack-only records are read through static image bounds on demand;
-            // they do not create a startup registration for an empty owner.
+        let format = crate::fn_record::RecordFormat::of(&self.target_triple);
+        // Stack-only records are read through static image bounds on demand;
+        // they do not create a startup registration for an empty owner. The
+        // runtime cannot bind those bounds on Mach-O (`static_record_bounds`),
+        // so there the registration is the only way a module frame is named.
+        let registers_frames =
+            format == crate::fn_record::RecordFormat::MachO && !bodies.is_empty();
+        if !publishes_callables && !registers_frames {
             for function in &mut self.functions {
                 for block in function.blocks_mut() {
                     block.insts_mut().retain(|inst| !matches!(inst, crate::inst::LlInst::Call { callee, .. } if callee == "js_register_function_metadata"));
@@ -694,7 +699,6 @@ impl LlModule {
         // One record per body, tied to the body's own section: the link keeps
         // it exactly when it keeps the body (`fn_record_line`). No table names
         // the bodies, so nothing here roots a function.
-        let format = crate::fn_record::RecordFormat::of(&self.target_triple);
         for (ordinal, body) in bodies.iter().enumerate() {
             self.note_fn_info(body, |f| f.metadata = Some((owner.clone(), ordinal as u32)));
             self.add_raw_global(crate::fn_record::record_line(format, body));
