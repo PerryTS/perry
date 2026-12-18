@@ -28,8 +28,8 @@ pub enum JavaScriptPlatform {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum FactsMode {
     /// The default: the analysis runs within its work budget
-    /// (`--facts-budget`); past it the program is compiled without
-    /// whole-program optimization and the build still finishes.
+    /// (`--facts-budget`, default none); past it the program is compiled
+    /// without whole-program optimization and the build still finishes.
     Production,
     /// No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
     Off,
@@ -478,7 +478,7 @@ pub struct CompileArgs {
     pub fast_math: bool,
 
     /// How the whole-program analysis is used. `production` (the default):
-    /// it runs within its work budget (`--facts-budget`); past the budget the
+    /// it runs within its work budget (`--facts-budget`, default none); past the budget the
     /// program is compiled without whole-program optimization (correct,
     /// slower) and the build still finishes. `off`: no whole-program
     /// analysis. `dev` runs without limits and stops at the first unknown value. See
@@ -486,9 +486,8 @@ pub struct CompileArgs {
     #[arg(long, value_enum, value_name = "MODE")]
     pub facts: Option<FactsMode>,
 
-    /// The whole-program analysis's work budget, in work units (default
-    /// 1000000000, about three minutes on a typical build machine), or
-    /// `unlimited`. Counted in work, not seconds, so a build gives the same
+    /// The whole-program analysis's work budget, in work units, or
+    /// `unlimited` (the default for now). Counted in work, not seconds, so a build gives the same
     /// binary on every machine. Also `PERRY_FACTS_MAX_WORK` (0 = unlimited).
     #[arg(long, value_name = "UNITS|unlimited")]
     pub facts_budget: Option<String>,
