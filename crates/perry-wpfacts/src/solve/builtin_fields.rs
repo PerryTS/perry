@@ -462,6 +462,14 @@ impl Model {
             self.why_hold("interp", u32::MAX, None);
             self.why_realm("interp");
         }
+        // Interpreted code can be the first holder even when no global
+        // field has escaped yet. Apply the same whole-program restart as
+        // hold_realm. The seeded solve still runs the interpreter sinks.
+        if !self.realm_held && self.restart_on_hold {
+            let r = self.reason("interpreted code runs");
+            self.hold_realm(r);
+            return;
+        }
         self.realm_held = true;
         if self.stop_top.is_some() {
             self.seed_realm("interpreted code runs");

@@ -1,0 +1,1 @@
+Whole-program analysis now restarts with the realm held from the start when interpreted code first gains access to the intrinsics. This keeps property proofs independent of whether a global field has already delivered a value to the interpreter.
