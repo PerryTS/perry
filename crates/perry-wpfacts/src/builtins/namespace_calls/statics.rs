@@ -1091,6 +1091,17 @@ pub(in crate::builtins) fn ns_method_inner(
         // is the [[Get]] of the key first (the arm below), which reads this
         // value or what the program stored there.
         (BuiltinNs::Process, "nextTick") if identified => timer_call(m, call, "nextTick"),
+        // R-NS-PRIM-CALL: a member the namespace description declares as a
+        // primitive (`Mem::Prim`: `Object.name`, `Object.length`, a stdio
+        // stream's `columns`), called as a method (a program call, or a
+        // protocol's call of a runtime key such as the formatter's `name`):
+        // EvaluateCall (ECMA-262 13.3.6.2 step 4) finds no [[Call]] on the
+        // realm's value and throws a TypeError before any argument is handed
+        // anywhere; the call has no result. What a program stored under the
+        // key is bound by the method lookup itself (`method_on`: the own
+        // field), and a write unknown code may have made is the replaced arm
+        // above.
+        (_, n) if !m.ns_prim_call_sabotage && ns_prim_member(ns, n) => {}
         // A host object no namespace model describes (`ns_statics` lists no
         // members: the global object, `process`, `require`, a host namespace
         // or node module object such as `Atomics`, `Intl`, `node:fs`), under

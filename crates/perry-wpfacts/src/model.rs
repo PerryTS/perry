@@ -2630,6 +2630,15 @@ pub struct Model {
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
     pub symfor_sabotage: bool,
+    /// Negative control of rule R-NS-PRIM-CALL
+    /// (`PERRY_FACTS_SABOTAGE=nsprimcall`): a method call of a namespace member
+    /// declared as a primitive is the generic unknown static again.
+    pub ns_prim_call_sabotage: bool,
+    /// Wrong-fact control of rule R-NS-PRIM-CALL
+    /// (`PERRY_FACTS_SABOTAGE=nsprimcall-wrong`): a method call of a namespace
+    /// member declared as a primitive binds no stored value either (a
+    /// redefined `Object.name` function is never called): VF must trap.
+    pub ns_prim_call_wrong: bool,
     /// Negative control of rule SPREAD-KEY (`PERRY_FACTS_SABOTAGE=spreadkey`):
     /// a computed member of an object literal with a spread stores under the
     /// Any key whatever its key names.
