@@ -44,8 +44,8 @@ struct SearchDir {
 }
 
 /// Every library `entry` loads, directly or transitively, that resolves inside
-/// the outermost `node_modules` above `package_dir`. Unreadable or non-ELF /
-/// non-Mach-O objects contribute nothing.
+/// the outermost `node_modules` above `package_dir`, including after symlinks
+/// resolve. Unreadable or non-ELF / non-Mach-O files are never shipped.
 pub(super) fn node_modules_dependencies(
     entry: &Path,
     package_dir: &Path,
@@ -60,17 +60,22 @@ pub(super) fn node_modules_dependencies(
     let Some(project) = node_modules.parent() else {
         return Vec::new();
     };
+    let Ok(canonical_node_modules) = node_modules.canonicalize() else {
+        return Vec::new();
+    };
     let mut found: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
-    let mut loaded_names = BTreeSet::new();
-    let mut queue = VecDeque::from([(entry.to_path_buf(), Vec::<SearchDir>::new())]);
+    let mut queue = VecDeque::from([(entry.to_path_buf(), Vec::<SearchDir>::new(), None)]);
     let mut visited = BTreeSet::new();
-    while let Some((object, inherited)) = queue.pop_front() {
+    while let Some((object, inherited, floor)) = queue.pop_front() {
         if !visited.insert(object.clone()) {
             continue;
         }
         let Some(linkage) = std::fs::read(&object).ok().and_then(|data| linkage(&data)) else {
             continue;
         };
+        if let Some(floor) = floor {
+            found.entry(object.clone()).or_insert(floor);
+        }
         let Some(origin) = object.parent() else {
             continue;
         };
@@ -96,15 +101,21 @@ pub(super) fn node_modules_dependencies(
             search.extend(runpath);
         }
         for name in &linkage.needed {
-            if !loaded_names.insert(name.clone()) {
-                continue;
-            }
             let candidates: Vec<(PathBuf, PathBuf)> = match linkage.format {
                 Format::Elf if !name.contains('/') => search
                     .iter()
                     .map(|dir| (dir.dir.join(name), dir.floor.clone()))
                     .collect(),
                 Format::MachO => match name.strip_prefix("@rpath/") {
+                    // The suffix is joined verbatim, so `..` would escape the
+                    // search directory and the staged tree.
+                    Some(rest)
+                        if Path::new(rest)
+                            .components()
+                            .any(|part| !matches!(part, Component::Normal(_))) =>
+                    {
+                        Vec::new()
+                    }
                     Some(rest) => search
                         .iter()
                         .map(|dir| (dir.dir.join(rest), dir.floor.clone()))
@@ -119,11 +130,15 @@ pub(super) fn node_modules_dependencies(
             else {
                 continue;
             };
-            if !path.starts_with(node_modules) || !floor.starts_with(project) {
+            if !path.starts_with(node_modules)
+                || !floor.starts_with(project)
+                || !path
+                    .canonicalize()
+                    .is_ok_and(|real| real.starts_with(&canonical_node_modules))
+            {
                 continue;
             }
-            found.entry(path.clone()).or_insert(floor);
-            queue.push_back((path, inherit.clone()));
+            queue.push_back((path, inherit.clone(), Some(floor)));
         }
     }
     found

@@ -518,8 +518,9 @@ entries and resolves each through the `$ORIGIN`/`${ORIGIN}`-relative
 `DT_RPATH`/`DT_RUNPATH` or `@loader_path`-relative `LC_RPATH` entries the
 dynamic loader would search, in the loader's order (`DT_RUNPATH` hides the
 `DT_RPATH` of the object and its loaders; `@rpath` searches every loader's
-`LC_RPATH`), then follows each match the same way. A match inside the project's
-`node_modules` is shipped, and the addon's payload is staged relative to the
+`LC_RPATH`), then follows each match the same way. A match is shipped when it is an ELF or
+Mach-O object whose path, with symlinks resolved, stays inside the project's
+`node_modules`, and the addon's payload is staged relative to the
 common ancestor of its package and every directory those search paths climb
 to, so the unchanged search path finds the library inside the sidecar. sharp's
 `@img/sharp-linux-x64` therefore ships with `@img/sharp-libvips-linux-x64/lib`

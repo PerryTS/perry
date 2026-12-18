@@ -941,6 +941,39 @@ mod tests {
         assert!(resolved_from_origin.starts_with(root.canonicalize().unwrap()));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn dependency_discovery_ships_only_objects_that_stay_in_node_modules() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("node_modules/addon");
+        let libs = dir.path().join("node_modules/libs");
+        fs::create_dir_all(&package).unwrap();
+        fs::create_dir_all(&libs).unwrap();
+        let entry = package.join("addon.node");
+        fs::write(
+            &entry,
+            synthetic_elf64_shared_object(
+                &["libok.so.1", "libtext.so.1", "libout.so.1"],
+                Some("$ORIGIN/../libs"),
+                None,
+            ),
+        )
+        .unwrap();
+        let elf = synthetic_elf64_shared_object(&[], None, None);
+        fs::write(libs.join("libok.so.1"), &elf).unwrap();
+        fs::write(libs.join("libtext.so.1"), b"SECRET=1").unwrap();
+        fs::write(dir.path().join("outside.so"), &elf).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("outside.so"), libs.join("libout.so.1"))
+            .unwrap();
+
+        let shipped: Vec<PathBuf> =
+            super::super::native_addon_deps::node_modules_dependencies(&entry, &package)
+                .into_iter()
+                .map(|dependency| dependency.path)
+                .collect();
+        assert_eq!(shipped, vec![libs.join("libok.so.1")]);
+    }
+
     #[test]
     fn stage_native_addon_sidecar_honors_runpath_origin_braces_and_boundary() {
         let dir = tempfile::tempdir().unwrap();
