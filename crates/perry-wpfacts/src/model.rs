@@ -862,6 +862,17 @@ pub enum ThisArg {
     Tok(Tok),
 }
 
+/// The inputs of a spread projection belong to the caller. A summary
+/// binding can change the destinations without changing these inputs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum SpreadProjection {
+    Builtin(NodeId),
+    Elements(NodeId, NodeId),
+    Foreign(NodeId, TmplId, NodeId),
+    Suffix(CallId, usize),
+    Argument(CallId, usize),
+}
+
 /// Rule SPREAD-POS (ECMA-262 13.3.8.1 ArgumentListEvaluation, 23.1.5.1):
 /// a call whose one spread is its last argument, after `fixed` plain ones.
 /// The call itself carries what it reads by position (`Gen::call_args`):
@@ -3647,9 +3658,7 @@ pub struct Model {
     /// Emitter -> the one map that stands for every `_events` the runtime
     /// makes for it (`builtins::program_events`, `fresh_events`).
     pub fresh_events: FxHashMap<Tok, Tok>,
-    /// A spread source node -> the one node holding its elements
-    /// (`Model::spread_elems_of`).
-    pub spread_elems: FxHashMap<NodeId, NodeId>,
+    pub(crate) spread_elems: FxHashMap<SpreadProjection, NodeId>,
     /// An Annex B define call (`annexb_define`) -> its holder node per
     /// (own receiver, setter): every receiver of the call that defines the
     /// same way is a token of that one node.
