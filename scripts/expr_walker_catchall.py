@@ -35,7 +35,7 @@ BASELINE = "scripts/expr_walker_catchall_baseline.txt"
 CRATES = ["crates/perry-hir/src", "crates/perry-transform/src", "crates/perry-codegen/src"]
 SKIP_DIRS = ("/walker/", "/stable_hash/", "/tests/")
 DELEGATES = re.compile(
-    r"\b(walk_expr_children(_mut)?|for_each_expr_in|for_each_expr_stmt_deep|stmt_any_expr)\b"
+    r"\b(walk_expr_children(_mut)?|map_expr_children|for_each_expr_in|for_each_expr_stmt_deep|stmt_any_expr)\b"
 )
 TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 HIR_VARIANT = re.compile(r"(?<![\w:])(?:perry_hir::|crate::ir::)?Expr::([A-Z]\w*)")
@@ -178,7 +178,7 @@ def check(root):
         print(
             "A recursive Expr walker must not end in a catch-all that skips children: "
             "make the match exhaustive or delegate the catch-all to "
-            "perry_hir::walker::walk_expr_children(_mut).",
+            "perry_hir::walker::walk_expr_children(_mut) or map_expr_children.",
             file=sys.stderr,
         )
         return 1
@@ -244,6 +244,7 @@ def self_test():
         (src / "a.rs").write_text(
             WALKER.format(name="skips", tail="{}")
             + WALKER.format(name="delegates", tail="walk_expr_children(e, &mut |c| delegates(c, out))")
+            + WALKER.format(name="maps", tail="map_expr_children(e, &mut |c| maps(c, out))")
             + WALKER.format(name="skips", tail="{}").replace("fn skips", "fn not_recursive").replace("skips(", "other(")
             + "fn swc(e: &ast::Expr) { match e { Expr::A => swc(e), Expr::B => {} Expr::C => {} Expr::D => {} _ => {} } }\n"
             + "// fn commented(e: &Expr) { match e { Expr::A => commented(e), _ => {} } }\n"
