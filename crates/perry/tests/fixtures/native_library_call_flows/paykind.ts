@@ -27,3 +27,19 @@ try {
 } catch (e: any) {
   console.log("opt", e instanceof TypeError);
 }
+// The boundary check is a throw path of the call: with the call as the try
+// body's only operation, the catch runs and its store reaches the read.
+let r: any = 0;
+try {
+  r = opt("4" as any);
+} catch {
+  r = "caught";
+}
+console.log("only", typeof r, r);
+let s: any = 0;
+try {
+  s = sum(7 as any);
+} catch {
+  s = "caught";
+}
+console.log("only", typeof s, s);
