@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2932 entries across 107 modules.
+Total: 2937 entries across 107 modules.
 
 ## Modules
 
@@ -2612,6 +2612,8 @@ Total: 2932 entries across 107 modules.
 - `onFrame` — module
 - `onKeyDown` — module
 - `onKeyUp` — module
+- `onPointerDelta` — module
+- `onPointerLockLost` — module
 - `onTerminate` — module
 - `openFileDialog` — module
 - `openFileDialogData` — module
@@ -2733,6 +2735,7 @@ Total: 2932 entries across 107 modules.
 - `treeViewCollapseAll` — module
 - `treeViewExpandAll` — module
 - `treeViewGetSelectedId` — module
+- `unlockPointer` — module
 - `webviewCanGoBack` — module
 - `webviewClearCookies` — module
 - `webviewCreate` — module
@@ -2756,6 +2759,7 @@ Total: 2932 entries across 107 modules.
 - `widgetAnimateOpacity` — module
 - `widgetAnimatePosition` — module
 - `widgetClearChildren` — module
+- `widgetLockPointer` — module
 - `widgetMatchParentHeight` — module
 - `widgetMatchParentWidth` — module
 - `widgetOnDrop` — module
@@ -2790,6 +2794,7 @@ Total: 2932 entries across 107 modules.
 - `widgetSetOnMouseDown` — module
 - `widgetSetOnMouseMove` — module
 - `widgetSetOnMouseUp` — module
+- `widgetSetOnWheel` — module
 - `widgetSetOpacity` — module
 - `widgetSetOverlayFrame` — module
 - `widgetSetRichTooltip` — module

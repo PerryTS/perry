@@ -1,7 +1,7 @@
 //! What a program listens to of the pointer, by widget. A backend finds where the pointer is and
 //! tells it here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use crate::callback::Callback;
@@ -19,6 +19,10 @@ pub enum Event {
     Move,
     /// The pointer enters or leaves. The callback gets a boolean.
     Hover,
+    /// A scroll wheel or trackpad scroll. The callback gets `(dx, dy, x, y)`: the scroll in
+    /// points as the web's `deltaX`/`deltaY` give it (positive is right and down), and where the
+    /// pointer is in the widget.
+    Wheel,
 }
 
 /// The numbers are those of `POINTER_TYPE_*` in the runtime's `pointer_event`.
@@ -48,12 +52,78 @@ impl Pointer {
 
 #[derive(Default)]
 struct Listeners {
-    callbacks: [Option<Callback>; 4],
+    callbacks: [Option<Callback>; 5],
     inside: bool,
 }
 
 thread_local! {
     static WIDGETS: RefCell<BTreeMap<i64, Listeners>> = const { RefCell::new(BTreeMap::new()) };
+    /// The widget a button went down on: moves and the release go to it until the release, even
+    /// outside it (as a browser captures a drag).
+    static CAPTURED: Cell<Option<i64>> = const { Cell::new(None) };
+    /// The widget that holds the pointer locked, if any.
+    static LOCKED: Cell<Option<i64>> = const { Cell::new(None) };
+    /// The program's `onPointerDelta` and `onPointerLockLost`.
+    static ON_DELTA: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    static ON_LOCK_LOST: RefCell<Option<Callback>> = const { RefCell::new(None) };
+}
+
+/// A button went down on `widget`: it has the pointer until the button goes up.
+pub fn capture(widget: i64) {
+    CAPTURED.set(Some(widget));
+}
+
+/// The widget that has the pointer while a button is held.
+pub fn captured() -> Option<i64> {
+    CAPTURED.get()
+}
+
+/// The button went up.
+pub fn end_capture() {
+    CAPTURED.set(None);
+}
+
+/// Say that `widget` locked the pointer (`None`: nothing does).
+pub fn set_locked(widget: Option<i64>) {
+    LOCKED.set(widget);
+}
+
+/// The widget that holds the pointer locked.
+pub fn locked() -> Option<i64> {
+    LOCKED.get()
+}
+
+/// `onPointerDelta`: replaces the callback before it.
+pub fn set_on_delta(callback: f64) {
+    ON_DELTA.set(Some(Callback::new(callback)));
+}
+
+pub fn has_delta_listener() -> bool {
+    ON_DELTA.with_borrow(Option::is_some)
+}
+
+/// The pointer moved by `(dx, dy)` points (right and down are positive), locked or not.
+pub fn fire_delta(dx: f64, dy: f64) {
+    let callback = ON_DELTA.with_borrow(Clone::clone);
+    if let Some(callback) = callback {
+        callback.call_with(|| [dx, dy]);
+    }
+}
+
+/// `onPointerLockLost`: replaces the callback before it.
+pub fn set_on_lock_lost(callback: f64) {
+    ON_LOCK_LOST.set(Some(Callback::new(callback)));
+}
+
+/// The lock ended without `unlockPointer` (the window lost the focus): say so once.
+pub fn lock_lost() {
+    if LOCKED.replace(None).is_none() {
+        return;
+    }
+    let callback = ON_LOCK_LOST.with_borrow(Clone::clone);
+    if let Some(callback) = callback {
+        callback.run();
+    }
 }
 
 /// Set the callback of an event. `true` when the widget had none of any event, so that the
@@ -70,6 +140,9 @@ pub fn listen(widget: i64, event: Event, callback: f64) -> bool {
 
 pub(crate) fn release(widget: i64) {
     WIDGETS.with_borrow_mut(|widgets| widgets.remove(&widget));
+    if CAPTURED.get() == Some(widget) {
+        CAPTURED.set(None);
+    }
 }
 
 pub fn has_listeners() -> bool {
@@ -93,6 +166,13 @@ fn callback(widget: i64, event: Event) -> Option<Callback> {
 pub fn fire(widget: i64, event: Event, pointer: Pointer) {
     if let Some(callback) = callback(widget, event) {
         callback.call(|| pointer.to_js());
+    }
+}
+
+/// A wheel scroll over `widget`: `(dx, dy)` as the web's `deltaX`/`deltaY`, at `(x, y)` in it.
+pub fn fire_wheel(widget: i64, dx: f64, dy: f64, x: f64, y: f64) {
+    if let Some(callback) = callback(widget, Event::Wheel) {
+        callback.call_with(|| [dx, dy, x, y]);
     }
 }
 
@@ -123,7 +203,32 @@ mod tests {
         assert_eq!(widgets(Event::Down), [3, 7]);
         assert_eq!(widgets(Event::Hover), [7]);
         assert!(widgets(Event::Move).is_empty());
+        assert!(widgets(Event::Wheel).is_empty());
+        assert!(listen(9, Event::Wheel, 0.0));
+        assert_eq!(widgets(Event::Wheel), [9]);
         assert!(has_listeners());
+    }
+
+    #[test]
+    fn a_released_widget_loses_the_capture() {
+        listen(4, Event::Down, 0.0);
+        capture(4);
+        assert_eq!(captured(), Some(4));
+        crate::widget::release(4);
+        assert_eq!(captured(), None);
+        capture(5);
+        end_capture();
+        assert_eq!(captured(), None);
+    }
+
+    #[test]
+    fn a_lost_lock_is_said_once() {
+        set_locked(Some(3));
+        lock_lost();
+        assert_eq!(locked(), None);
+        // nothing is locked now: no second call
+        lock_lost();
+        assert_eq!(locked(), None);
     }
 
     #[test]
