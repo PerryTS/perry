@@ -125,7 +125,9 @@ fn views_of_a_closed_owner_are_proven() {
 fn an_observed_buffer_opens_the_whole_family() {
     let pf = solve();
     assert_eq!(line(&pf, "pv[0]"), "refused=receiver:view-open");
-    assert_eq!(line(&pf, "qv[1]"), "refused=receiver:view-open");
+    // A named `byteOffset` read is a Number from an internal slot: it keeps
+    // no memory (R-DV-READONLY's `tok_read`), so `qv` stays a proven view.
+    assert_eq!(line(&pf, "qv[1]"), "kind=1 view");
 }
 
 #[test]
