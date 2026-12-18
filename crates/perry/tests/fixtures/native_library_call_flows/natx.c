@@ -7,6 +7,7 @@
 #define LOW48 UINT64_C(0x0000ffffffffffff)
 #define UNDEF UINT64_C(0x7FFC000000000001)
 extern void *js_object_alloc_with_shape(uint32_t shape_id, uint32_t field_count, const uint8_t *packed_keys, uint32_t packed_keys_len);
+extern void js_object_set_field(void *obj, uint32_t field_index, uint64_t value);
 extern void *js_array_alloc(uint32_t capacity);
 extern double js_error_value_with_code(const uint8_t *msg, size_t msg_len, const uint8_t *code, size_t code_len, int32_t kind);
 extern void js_throw_error_with_code(const uint8_t *msg, size_t msg_len, const uint8_t *code, size_t code_len, int32_t kind);
@@ -36,3 +37,11 @@ double js_natx_err(double kind) { return js_error_value_with_code((const uint8_t
 double js_natx_pj(double n) { void *p = perry_ffi_promise_new(); perry_ffi_promise_resolve_bits(p, bits(n)); return box(p); }
 /* throws an Error it makes */
 double js_natx_fail(double kind) { js_throw_error_with_code((const uint8_t *)"thrown", 6, 0, 0, (int32_t)kind); return 0; }
+/* a record with the keys the library names: `flag` holds 1 (kind 1) or 0 (kind 2), `n` holds 7; kind 0 has no key */
+double js_natx_rec(double kind) {
+  if (kind == 0) return box(object());
+  void *o = js_object_alloc_with_shape(UINT32_C(0x4646E502), 2, (const uint8_t *)"flag\0n", 6);
+  js_object_set_field(o, 0, bits(kind == 1 ? 1.0 : 0.0));
+  js_object_set_field(o, 1, bits(7.0));
+  return box(o);
+}

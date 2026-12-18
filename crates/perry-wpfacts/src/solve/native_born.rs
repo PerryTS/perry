@@ -246,7 +246,8 @@ impl Model {
     /// (native code runs: `foreign_call`), a promise resolved with it (a
     /// native thenable settles with a native-born or handed value), strict
     /// identity (it may be any object foreign code holds), a kind test
-    /// (any kind). Rules that carry a value without asking its kind run
+    /// (any kind), a test of one of its fields (decided by its [[Get]]).
+    /// Rules that carry a value without asking its kind run
     /// as for any token. Every other rule has no model for a native-born
     /// operand: the node holds the unknown value from then on, named by
     /// the rule (a seed `PERRY_FACTS_STOP_AT_UNKNOWN` reports).
@@ -306,6 +307,23 @@ impl Model {
             // (ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator). The
             // calls of ToPrimitive are the `Implicit` rule's, above.
             Cons::Plus { .. } | Cons::Arith { .. } => self.native_value_carried(n, c, t),
+            // `x` where a test of `x.key` was decided (rule G2/G1): the
+            // filter asks the token its own [[Get]] of `key` and nothing
+            // else, and that read has the arm above (`native_value_get`:
+            // an own slot native code filled, or an inherited property).
+            // An allowed entry makes a record with the key names the
+            // library passes (`js_object_alloc_with_shape`) and stores into
+            // it by slot index (`js_object_set_field`) any value the
+            // library holds, so no key is surely absent and no slot value
+            // is surely truthy or surely falsy: the value passes each test
+            // through the filter's own per-token read and guard.
+            Cons::FieldTruthy { .. } => {
+                // Negative control `nbtruthy`: the value is claimed to
+                // pass no test of its field.
+                if !self.nb_truthy_sabotage {
+                    self.native_value_carried(n, c, t)
+                }
+            }
             _ => {
                 let kind = c.kind_name();
                 self.add_top(n, |_| format!("a native-born value under rule `{kind}`: no model"));

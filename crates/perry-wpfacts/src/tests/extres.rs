@@ -162,8 +162,9 @@ struct Run {
     /// `Model::foreign_fn_value`: a call of the unknown value is foreign.
     flag: bool,
     /// Per function: (holds the unknown value, holds a native-born value,
-    /// primitives, holds any token) of its first parameter.
-    params: Vec<(String, bool, bool, u16, bool)>,
+    /// primitives, holds any token, holds a token that is neither) of its
+    /// first parameter.
+    params: Vec<(String, bool, bool, u16, bool, bool)>,
 }
 
 impl Run {
@@ -197,6 +198,7 @@ fn run_as(body: &str, sabotage: Option<&str>, handed: bool) -> Run {
     g.m.max_work = 50_000_000;
     g.ext_result_sabotage = sabotage == Some("extresult");
     g.m.ext_callee_sabotage = sabotage == Some("extcallee");
+    g.m.nb_truthy_sabotage = sabotage == Some("nbtruthy");
     g.m.native_externs = MANIFEST
         .iter()
         .map(|(n, p, r)| {
@@ -233,6 +235,8 @@ fn run_as(body: &str, sabotage: Option<&str>, handed: bool) -> Run {
                 toks.iter().any(|&t| m.is_native_value(t)),
                 n.prim,
                 !toks.is_empty(),
+                toks.iter()
+                    .any(|&t| t != crate::model::TOP && !m.is_native_value(t)),
             )
         })
         .collect();
@@ -559,4 +563,38 @@ mul(v * 2);
     let (top, nv, p) = r.param("mul");
     assert!(!top && !nv && p & prim::NUM != 0 && p & prim::STR == 0, "{p:#x}");
     assert!(!r.flag);
+}
+
+/// A test of a field of a native-born value (`x && x.key`) narrows by the
+/// value's own read of the key: native code may have stored a truthy or a
+/// falsy value there or left the key out, so the value passes the test and
+/// its negation, and stays a native-born value, not the unknown value
+/// (three.core.js: `stackTrace && stackTrace.isStackTrace`). A program
+/// object beside it is still decided by its own field.
+#[test]
+fn a_field_test_on_a_native_value_keeps_it_native_born() {
+    let body = r#"function yes(a: any) { return a; }
+function no(a: any) { return a; }
+function lit(a: any) { return a; }
+const v: any = nx_v(1);
+if (v && v.flag) { yes(v); } else { no(v); }
+const o: any = nx_num(1) > 1 ? v : { flag: false, own: 1 };
+if (o.flag) { lit(o); }
+"#;
+    let r = run(body, None);
+    let (top, nv, _) = r.param("yes");
+    assert!(!top && nv, "the value passes the test");
+    let (top, nv, _) = r.param("no");
+    assert!(!top && nv, "the value passes the negation");
+    let (top, nv, _) = r.param("lit");
+    assert!(!top && nv, "the native value passes beside a program object");
+    assert!(
+        !r.params.iter().any(|p| p.0 == "lit" && p.5),
+        "the object whose field is false does not pass"
+    );
+    assert!(!r.flag);
+    // Negative control: the value is claimed to pass no test.
+    let r = run(body, Some("nbtruthy"));
+    let (_, nv, _) = r.param("yes");
+    assert!(!nv);
 }
