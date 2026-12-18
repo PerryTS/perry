@@ -159,8 +159,6 @@ pub struct TemplateFacts {
     /// R-LATE-SLOTS: the keys after the birth keys in the literal's layout,
     /// in slot order (codegen's literal family takes this list).
     pub late_keys: Vec<String>,
-    /// DEL-KEY: the layout keys a named delete removes.
-    pub deleted: Vec<String>,
     pub birth_keys: Vec<String>,
     pub fields: Vec<FieldFacts>,
     /// A class's own statics that hold their definition for the program's
@@ -286,11 +284,6 @@ impl TemplateFacts {
         for k in &o.late_keys {
             if !self.late_keys.contains(k) {
                 self.late_keys.push(k.clone());
-            }
-        }
-        for k in &o.deleted {
-            if !self.deleted.contains(k) {
-                self.deleted.push(k.clone());
             }
         }
         common_prefix(&mut self.ancestors, &o.ancestors);

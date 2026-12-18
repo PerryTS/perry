@@ -119,15 +119,6 @@ unsafe fn values(t: *const Table) -> *mut u64 {
 
 /// Entry `i`'s value (or, with `SLOT_REF`, its fixed slot number).
 #[inline(always)]
-/// The entry of `key` in `t`: `Some(Some(slot))` for a reference to fixed
-/// slot `slot`, `Some(None)` for an entry that holds its own value (an
-/// accessor pair or an overflow-only data key), `None` for no live entry.
-/// For debug checks (`layout_desc::debug_assert_family_slots`).
-pub(crate) unsafe fn entry_fixed_slot(t: *const Table, key: u64) -> Option<Option<u32>> {
-    let i = find(t, key)?;
-    Some((*attrs_at(t, i) & SLOT_REF != 0).then(|| *value_at(t, i) as u32))
-}
-
 pub(crate) unsafe fn value_at(t: *const Table, i: u32) -> *mut u64 {
     values(t).add(i as usize)
 }

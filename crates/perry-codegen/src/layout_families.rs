@@ -2222,8 +2222,8 @@ pub fn compute_image<'a>(
 
 /// [`compute_image`] where the whole-program facts name literal classes'
 /// late keys (R-LATE-SLOTS, LAYOUT2's one layout authority): such a literal
-/// family's late keys are the facts' list, in its order, and a literal the
-/// facts saw a delete on keeps its family ([`FactsLate`]).
+/// family's late keys are the facts' list, in its order
+/// ([`FactsLate`]).
 pub fn compute_image_with_facts<'a>(
     modules: impl IntoIterator<Item = (&'a str, &'a HirModule)>,
     families: bool,
@@ -2258,7 +2258,6 @@ pub fn compute_image_with_facts<'a>(
         .take_while(|f| !literal_ids.contains(&f.class_id))
         .count();
     let mut owns: Vec<usize> = fams.iter().map(|f| f.keys.len()).collect();
-    let mut kept = BTreeSet::new();
     let late = if fams.is_empty() || late_budget() == 0 {
         0
     } else {
@@ -2276,7 +2275,7 @@ pub fn compute_image_with_facts<'a>(
             .cloned()
             .collect();
         add_late_keys(literals, &creations);
-        kept = literal::facts_late(literals, &owns[nominal_count..], facts_late);
+        literal::facts_late(literals, &owns[nominal_count..], facts_late);
         fams.iter().map(|f| f.keys.len()).sum::<usize>() - before
     };
     // A family that neither stores nor receives a key has the empty layout:
@@ -2287,7 +2286,7 @@ pub fn compute_image_with_facts<'a>(
     // `symbolLinks[id] ?? (symbolLinks[id] = new SymbolLinks())`) gets its
     // keys through loads no census here follows, so its class keeps the
     // runtime birth that learns them.
-    literal::retain_late(&mut fams, &mut owns, &literal_ids, &kept);
+    literal::retain_late(&mut fams, &mut owns, &literal_ids);
     let filled = filled_records(&modules);
     let names: HashMap<u32, &str> = modules
         .iter()
