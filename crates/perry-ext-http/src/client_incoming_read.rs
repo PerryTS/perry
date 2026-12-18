@@ -137,8 +137,12 @@ fn listener_needs_drain(im: &mut IncomingMessageHandle, event: &str) -> bool {
     }
 }
 
-/// `res.pipe(dest)` registered a destination.
+/// `res.pipe(dest)` registered a destination. Like Node's `pipe`, it resumes a
+/// paused source, so piping again after the last `unpipe` restarts the flow.
 pub(crate) fn on_pipe_added(incoming: Handle) {
+    with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+        im.read.paused = false;
+    });
     on_listener_added(incoming, "data");
 }
 
@@ -628,11 +632,12 @@ pub(crate) unsafe fn emit(handle: Handle, event: &str, args: &[f64]) -> f64 {
             let closure = JsClosure::from_raw(callback.get() as *const RawClosureHeader);
             let _ = closure.call_slice(this, &values);
         }
-        let chunk = args
-            .first()
-            .map_or(f64::from_bits(TAG_UNDEFINED), |arg| arg.get());
         for dest in pipes {
             delivered = true;
+            // Reloaded per write: an earlier destination's `write` can move the chunk.
+            let chunk = args
+                .first()
+                .map_or(f64::from_bits(TAG_UNDEFINED), |arg| arg.get());
             crate::client_events::forward_pipe_write_value(dest.get(), chunk);
         }
         bool_value(delivered)

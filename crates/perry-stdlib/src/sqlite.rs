@@ -24,6 +24,8 @@ mod dispatch;
 mod node_db;
 mod options;
 mod session;
+mod shared;
+use shared::*;
 mod sqlite_callbacks;
 mod statement_sync;
 mod tag_store;

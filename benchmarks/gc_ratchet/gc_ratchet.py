@@ -643,6 +643,12 @@ def compile_probe(
     env = dict(os.environ)
     if instruments:
         env["PERRY_GC_INSTRUMENTS"] = "1"
+        # The traced executable is run under PERRY_GC_DIAG=1, and its
+        # `[gc-…]` lines come from the diagnostic collector body, which a
+        # binary installs from its first collection only when PERRY_GC_DIAG is
+        # also set while compiling (`gc_collector_diagnostics_requested`).
+        # Without it every GC counter reads zero.
+        env["PERRY_GC_DIAG"] = "1"
     completed = subprocess.run(
         [str(perry), source.name, "-o", str(binary)],
         cwd=str(source.parent),

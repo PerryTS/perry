@@ -46,7 +46,7 @@ def make_repo(tmp: Path) -> Path:
 
 def write(path: Path, text: str = "") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -872,6 +872,56 @@ class ReviewFixes(Repo):
             caps = [int(re.search(r"ulimit -u (\d+)", parity.process_budget(jobs)[2]).group(1))
                     for jobs in (1, 4)]
         self.assertEqual(caps, [10 + 50, 10 + 200])
+
+    def test_snapshot_and_report_always_write_lf_and_utf8_expected(self):
+        snap = self.root / "tests/parity/snapshots/windows-fast/test-files.json"
+        parity.write_snapshot(snap, {"test_a": {"status": "parity_fail", "issue": None,
+                                                "added": "2026-12-10", "category": "untriaged", "reason": ""}})
+        self.assertNotIn(b"\r\n", snap.read_bytes())
+        report = self.root / "report.json"
+        parity.write_report(report, "windows", "fast", "v1.0.0", False, {"test_a": "parity_fail"})
+        self.assertNotIn(b"\r\n", report.read_bytes())
+        write(self.root / "tests/fixtures/programs/test_utf8.ts", "// perry-out: ✔ ok → done\n")
+        (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected/test_utf8.txt").write_text("✔ ok → done\n", encoding="utf-8")
+        code, data = self.run_cli("test-files")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(data), {"test_utf8": "pass"})
+
+    def test_every_text_read_and_write_names_utf8_and_lf(self):
+        # The host's locale encoding and os.linesep decide any unnamed choice,
+        # which on Windows is cp1252 and CRLF; asserting the arguments holds on every host.
+        write(self.root / "tests/fixtures/programs/test_a.ts", "// perry-out: ok\n")
+        (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected/test_a.txt").write_text("ok\n", encoding="utf-8")
+        (self.root / "tests/parity/expected-exit").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected-exit/test_a.txt").write_text("0\n", encoding="utf-8")
+        calls = []
+        real_read, real_write = Path.read_text, Path.write_text
+
+        def read_text(path, *args, **kwargs):
+            calls.append(("read", path.name, kwargs))
+            return real_read(path, *args, **kwargs)
+
+        def write_text(path, *args, **kwargs):
+            calls.append(("write", path.name, kwargs))
+            return real_write(path, *args, **kwargs)
+
+        report = self.root / "report.json"
+        with mock.patch.object(Path, "read_text", read_text), \
+                mock.patch.object(Path, "write_text", write_text), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            code = parity.main(["run", "--mode", "fast", "--jobs", "1", "--update",
+                                "--report", str(report), "test-files"], root=self.root)
+            parity.write_snapshot(self.root / "snap.json", {})
+        self.assertEqual(code, 0)
+        names = {name for _, name, _ in calls}
+        self.assertEqual(sum(1 for _, name, _ in calls if name == "test_a.txt"), 2)
+        self.assertTrue({".node-version", "report.json", "snap.json"} <= names, names)
+        for op, name, kwargs in calls:
+            self.assertEqual(kwargs.get("encoding"), "utf-8", (op, name))
+            if op == "write":
+                self.assertEqual(kwargs.get("newline"), "\n", (op, name))
 
 
 class UnifiedProfile(unittest.TestCase):

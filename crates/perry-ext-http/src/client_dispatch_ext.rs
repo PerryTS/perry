@@ -626,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn unpipe_drops_one_destination_or_all_and_pauses_when_none_remain() {
+    fn unpipe_pauses_when_none_remain_and_pipe_resumes() {
         perry_ffi::initialize_runtime_fixture();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
@@ -648,6 +648,8 @@ mod tests {
         assert_eq!(pipes_and_paused(), (vec![b.get().to_bits()], false));
         call(handle, "unpipe", &[]).unwrap();
         assert_eq!(pipes_and_paused(), (Vec::new(), true));
+        call(handle, "pipe", &[a.get()]).unwrap();
+        assert_eq!(pipes_and_paused(), (vec![a.get().to_bits()], false));
         perry_ffi::drop_handle(handle);
     }
 

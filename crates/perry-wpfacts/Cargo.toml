@@ -14,6 +14,7 @@ native-frontend-host = ["perry-hir/native-frontend-host"]
 
 [dependencies]
 perry-abi.workspace = true
+perry-api-manifest.workspace = true
 perry-dispatch.workspace = true
 perry-hir.workspace = true
 perry-realm-table.workspace = true

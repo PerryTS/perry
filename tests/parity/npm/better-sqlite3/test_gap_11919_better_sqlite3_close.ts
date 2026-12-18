@@ -1,3 +1,4 @@
+// parity-node-argv: --expose-gc
 // Refs #11919 item 7 — better-sqlite3 close() must eagerly release SQLite.
 import Database from "better-sqlite3";
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";

@@ -64,7 +64,7 @@ on:
       suite:
         description: 'Core CI or one auxiliary check.'
         type: choice
-        options: [core, all, coverage, security-audit, zizmor, native-result-ledger, npm-launcher, wasi-hosts]
+        options: [core, all, coverage, security-audit, zizmor, native-result-ledger, npm-launcher, wasi-hosts, windows-parity-snapshots]
         default: core
       tier:
         description: 'Which tier to run (release-packages.yml dispatches `full`)'
@@ -1077,6 +1077,17 @@ jobs:
           python3 scripts/raw_handle_debt.py --self-test
           python3 scripts/raw_handle_debt.py
 
+      # #10654. A recursive HIR Expr walker whose catch-all skips children
+      # compiles unchanged when a variant is added and then misses it. Lists
+      # the walkers that neither match exhaustively nor delegate to
+      # perry_hir::walker; the list may only shrink.
+      # Baseline: scripts/expr_walker_catchall_baseline.txt.
+      - name: Catch-all Expr walker ratchet
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/expr_walker_catchall.py --self-test
+          python3 scripts/expr_walker_catchall.py
+
       # #11919 L1/L3. Keep the native-handle conversion census exact and
       # monotone: id/address-keyed static tables and every production handle
       # producer are recorded per file, while comments and test-only code are
@@ -1133,6 +1144,15 @@ jobs:
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/raw_handle_debt.py --no-raise-vs "$BASE_SHA"
+
+      - name: Catch-all Expr walker baseline may not rise vs. merge base
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+            || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          python3 scripts/expr_walker_catchall.py --no-raise-vs "$BASE_SHA"
 
       # The checked-out native-handle ledger is controlled by the same diff it
       # measures. Compare it with the PR base too, so recording new tables or
@@ -6865,4 +6885,298 @@ jobs:
               print('Host qualification failed:', json.dumps(bad, sort_keys=True), file=sys.stderr)
               raise SystemExit(1)
           print('All planned native host platforms passed')
+          PY
+  # Manual-only Windows gap-suite snapshot generator (#10406). Runs only when
+  # dispatched with `suite=windows-parity-snapshots` or `suite=all`; never on
+  # PR, sweep, or full tiers. It builds the release profile the Linux gap lane
+  # links: a dev build's debug assertions and opt-level 0 turn into aborts and
+  # timeouts that a release-built gate would never see.
+  windows-parity-snapshots__build:
+    name: windows-parity-snapshots / build
+    needs:
+      - route
+    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "false"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+      - name: Install Rust toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
+      - uses: ./.github/actions/setup-llvm22
+      - name: Build compiler + runtime archives (release, fast mode)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Match windows-build: Git Bash's stripped Perl lacks modules
+          # required by vendored OpenSSL. Use an installed complete Perl.
+          OPENSSL_SRC_PERL=
+          while IFS= read -r perl_exe; do
+            perl_exe=${perl_exe%$'\r'}
+            [ -n "$perl_exe" ] || continue
+            if "$(cygpath -u "$perl_exe")" -MIPC::Cmd -MPod::Usage -MLocale::Maketext::Simple -e1 2>/dev/null; then
+              OPENSSL_SRC_PERL=$perl_exe
+              break
+            fi
+          done < <(where.exe perl 2>/dev/null; echo 'C:\Strawberry\perl\bin\perl.exe')
+          if [ -z "$OPENSSL_SRC_PERL" ]; then
+            echo "::error::no complete Windows Perl for vendored OpenSSL Configure"
+            exit 1
+          fi
+          export OPENSSL_SRC_PERL
+          printf 'OPENSSL_SRC_PERL=%s\n' "$OPENSSL_SRC_PERL" >> "$GITHUB_ENV"
+          cargo build-perry --release
+          scripts/gc_call_effects/sidecars.sh target/release
+      - name: Upload Windows fast-mode build
+        uses: ./.github/actions/perry/actions/upload-artifact # v7
+        with:
+          name: windows-parity-fast-build
+          path: |
+            target/release/perry.exe
+            target/release/perry_runtime.lib
+            target/release/perry_stdlib.lib
+            target/release/perry_runtime.lib.gc-effects
+            target/release/perry_wasm_host.lib
+            target/release/perry_ext_*.lib
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-parity-snapshots__build-instr:
+    name: windows-parity-snapshots / build-instr
+    needs:
+      - route
+    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "false"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+      - name: Install Rust toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
+      - uses: ./.github/actions/setup-llvm22
+      - name: Build instrumented runtime archives (release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OPENSSL_SRC_PERL=
+          while IFS= read -r perl_exe; do
+            perl_exe=${perl_exe%$'\r'}
+            [ -n "$perl_exe" ] || continue
+            if "$(cygpath -u "$perl_exe")" -MIPC::Cmd -MPod::Usage -MLocale::Maketext::Simple -e1 2>/dev/null; then
+              OPENSSL_SRC_PERL=$perl_exe
+              break
+            fi
+          done < <(where.exe perl 2>/dev/null; echo 'C:\Strawberry\perl\bin\perl.exe')
+          if [ -z "$OPENSSL_SRC_PERL" ]; then
+            echo "::error::no complete Windows Perl for vendored OpenSSL Configure"
+            exit 1
+          fi
+          export OPENSSL_SRC_PERL
+          printf 'OPENSSL_SRC_PERL=%s\n' "$OPENSSL_SRC_PERL" >> "$GITHUB_ENV"
+          scripts/build_instr_runtime.sh
+      - name: Upload Windows instrumented build
+        uses: ./.github/actions/perry/actions/upload-artifact # v7
+        with:
+          name: windows-parity-instr-build
+          path: |
+            target/release/perry_runtime_instr.lib
+            target/release/perry_stdlib_instr.lib
+            target/release/perry_runtime_instr.lib.gc-effects
+            target/release/perry_ext_*_instr.lib
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-parity-snapshots__shard:
+    name: windows-parity-snapshots / shard ${{ matrix.shard }}/6
+    needs:
+      - route
+      - windows-parity-snapshots__build
+      - windows-parity-snapshots__build-instr
+    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "false"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+      - name: Install Rust toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
+      - uses: ./.github/actions/setup-llvm22
+      - name: Setup Node.js
+        uses: ./.github/actions/perry/actions/setup-node # v7
+        with:
+          node-version-file: .node-version
+      - name: Install the npm packages the parity oracle imports
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Download Windows fast-mode build
+        uses: ./.github/actions/perry/actions/download-artifact # v8
+        with:
+          name: windows-parity-fast-build
+          path: target/release
+      - name: Download Windows instrumented build
+        uses: ./.github/actions/perry/actions/download-artifact # v8
+        with:
+          name: windows-parity-instr-build
+          path: target/release
+      - name: Run Windows gap suite shard ${{ matrix.shard }}/6
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          # Relative paths: native Python does not read Git Bash's /d/... form.
+          export PERRY_BIN=target/release/perry.exe
+          export PERRY_RUNTIME_DIR=target/release
+          report="tests/parity/reports/windows-fast-shard-${SHARD}.json"
+          set +e
+          python scripts/parity.py run --suite all --filter test_gap_ --mode fast \
+            --shard "${SHARD}/6" --report "$report"
+          rc=$?
+          set -e
+          # Exit 0 (matches) or 1 (diverges — expected before a windows-fast
+          # baseline exists) both write a complete report for `parity.py accept`.
+          if [ "$rc" -eq 2 ] || [ ! -f "$report" ]; then
+            echo "::error::parity.py harness error on shard ${SHARD}/6 (exit $rc)"
+            exit 2
+          fi
+      - name: Upload shard report
+        if: always()
+        uses: ./.github/actions/perry/actions/upload-artifact # v7
+        with:
+          name: windows-parity-report-shard-${{ matrix.shard }}
+          path: tests/parity/reports/windows-fast-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-parity-snapshots__accept:
+    name: windows-parity-snapshots / accept
+    needs:
+      - route
+      - windows-parity-snapshots__shard
+    if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots'] }}
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "false"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+      - name: Download all Windows shard reports
+        uses: ./.github/actions/perry/actions/download-artifact # v8
+        with:
+          pattern: windows-parity-report-shard-*
+          merge-multiple: true
+          path: tests/parity/reports/shards
+      - name: Accept Windows parity snapshots
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          reports=(tests/parity/reports/shards/windows-fast-shard-*.json)
+          if [ "${#reports[@]}" -ne 6 ]; then
+            echo "::error::expected 6 shard reports, found ${#reports[@]}"
+            exit 2
+          fi
+          python scripts/parity.py accept "${reports[@]}" \
+            --platform windows --mode fast
+      # Upload even if parity.py exited 1 due to unparkable crashes (#7526), so
+      # a maintainer gets both the folded non-crash snapshots and the crash log.
+      - name: Upload Windows parity snapshots
+        if: always()
+        uses: ./.github/actions/perry/actions/upload-artifact # v7
+        with:
+          name: windows-parity-snapshots
+          path: tests/parity/snapshots/windows*
+          if-no-files-found: warn
+          retention-days: 7
+
+  windows-parity-snapshots:
+    name: windows-parity-snapshots / suite result
+    needs:
+      - route
+      - windows-parity-snapshots__build
+      - windows-parity-snapshots__build-instr
+      - windows-parity-snapshots__shard
+      - windows-parity-snapshots__accept
+    if: ${{ always() && (needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['windows-parity-snapshots']) }}
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CHILD_JOB_IDS: '["windows-parity-snapshots__build","windows-parity-snapshots__build-instr","windows-parity-snapshots__shard","windows-parity-snapshots__accept"]'
+      JOB_RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Require all Windows snapshot jobs to pass
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          ids = json.loads(os.environ['CHILD_JOB_IDS'])
+          results = json.loads(os.environ['JOB_RESULTS'])
+          bad = {job: results.get(job, {}).get('result', 'missing') for job in ids
+                 if results.get(job, {}).get('result') != 'success'}
+          if bad:
+              print('Windows parity snapshot generation failed:', json.dumps(bad, sort_keys=True), file=sys.stderr)
+              raise SystemExit(1)
+          print('All Windows parity snapshot jobs passed')
           PY

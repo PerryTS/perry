@@ -429,11 +429,24 @@ pub(crate) unsafe fn function_to_string_method_result(value: f64) -> Option<f64>
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
-    let result = match call_function_method(&scope, &value_handle, b"toString") {
+    match call_function_method(&scope, &value_handle, b"toString") {
         FunctionMethodOutcome::Value(result) => Some(result),
-        FunctionMethodOutcome::NonCallable | FunctionMethodOutcome::Absent => None,
-    };
-    result
+        // Only an inherited Function.prototype.toString can supply the
+        // default source text. A detached constructor has no such method.
+        FunctionMethodOutcome::Absent
+            if function_chain_reaches_function_prototype(value_handle.get_nanbox_f64()) =>
+        {
+            None
+        }
+        FunctionMethodOutcome::Absent | FunctionMethodOutcome::NonCallable => {
+            crate::error::js_throw_type_error_not_a_function(
+                std::ptr::null(),
+                0,
+                b"toString".as_ptr(),
+                8,
+            )
+        }
+    }
 }
 
 enum FunctionMethodOutcome {

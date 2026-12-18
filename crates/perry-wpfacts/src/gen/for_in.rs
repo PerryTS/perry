@@ -887,7 +887,7 @@ impl<'a> Gen<'a> {
         fx: &Fx,
         key: &Expr,
         value: &Expr,
-    ) -> Option<NodeId> {
+    ) -> Option<(NodeId, Option<(NodeId, NodeId)>)> {
         let Expr::LocalGet(k) = key else { return None };
         self.for_in_key_of(fx.module, key)?;
         let subj = match value {
@@ -925,7 +925,8 @@ impl<'a> Gen<'a> {
                     dst,
                 },
             );
-            if let Some(g) = self.enum_gate(fx.module, &subj, key) {
+            let gate = self.enum_gate(fx.module, &subj, key);
+            if let Some(g) = gate {
                 self.m.cons(
                     g,
                     Cons::Load {
@@ -935,9 +936,9 @@ impl<'a> Gen<'a> {
                     },
                 );
             }
-            return Some(dst);
+            return Some((dst, gate.map(|g| (s, g))));
         }
-        Some(self.load(s, Key::Named(a)))
+        Some((self.load(s, Key::Named(a)), None))
     }
 
     /// Rule FORIN-SAMEKEY: `D[k] = S[k]` with `k` the innermost for-in's
@@ -950,7 +951,14 @@ impl<'a> Gen<'a> {
     /// read's key shape and kind go with the store (`Model::forin_copy_store`).
     /// `PERRY_FACTS_FORIN_SAMEKEY=0` keeps the store of the read's value
     /// under every key.
-    pub(crate) fn same_key_copy(&mut self, fx: &Fx, key: &Expr, value: &Expr) -> Option<SameKey> {
+    pub(crate) fn same_key_copy(
+        &mut self,
+        fx: &Fx,
+        key: &Expr,
+        value: &Expr,
+        named: Option<(NodeId, Option<(NodeId, NodeId)>)>,
+        subject: &mut NodeId,
+    ) -> Option<SameKey> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*ON
             .get_or_init(|| std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY").is_none_or(|v| v != "0"))
@@ -963,6 +971,16 @@ impl<'a> Gen<'a> {
         else {
             return None;
         };
+        if let Some((_, Some((source, gate)))) = named {
+            // The RHS reads the current path, even if a previous iteration
+            // replaced a link. The head's saved object supplies only the key.
+            *subject = source;
+            return Some(SameKey {
+                path_gate: Some(gate),
+                shape: self.key_shape(fx.module, index),
+                enumerable: true,
+            });
+        }
         let (Expr::LocalGet(s), Expr::LocalGet(k2)) = (object.as_ref(), index.as_ref()) else {
             return None;
         };
@@ -980,6 +998,7 @@ impl<'a> Gen<'a> {
             std::env::var_os("PERRY_FACTS_FORIN_SAMEKEY_ENUM").is_none_or(|v| v != "0")
         }) || self.enum_read(fx.module, object, index);
         Some(SameKey {
+            path_gate: None,
             shape: self.key_shape(fx.module, index),
             enumerable,
         })
