@@ -494,6 +494,9 @@ pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<Combin
                 iter_fn.to_bits() != crate::value::TAG_UNDEFINED
             }
         };
+        if has_iterator && step_protocol {
+            return Ok(CombinatorItems::Stepped);
+        }
         let has_next_field = {
             let next_key = crate::string::js_string_from_bytes(b"next".as_ptr(), 4);
             let next_val = crate::object::js_object_get_field_by_name(
@@ -504,9 +507,6 @@ pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<Combin
             let next_ptr = crate::value::js_nanbox_get_pointer(f64::from_bits(next_val.bits()));
             !next_val.is_undefined() && crate::closure::is_closure_ptr(next_ptr as usize)
         };
-        if has_iterator && step_protocol {
-            return Ok(CombinatorItems::Stepped);
-        }
         if has_iterator || has_next_field {
             return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
                 crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())

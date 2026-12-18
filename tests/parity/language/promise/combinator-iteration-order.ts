@@ -80,3 +80,16 @@ function* throwsAfterOne() {
   throw new Error("from next");
 }
 Promise.all(throwsAfterOne()).then(null, (e: Error) => console.log("next threw", e.message));
+
+const ownNext = {
+  get next(): never {
+    throw new Error("own next read");
+  },
+  *[Symbol.iterator]() {
+    yield 5;
+  },
+};
+Promise.all(ownNext).then(
+  (v) => console.log("own next ignored", JSON.stringify(v)),
+  (e: Error) => console.log(e.message),
+);
