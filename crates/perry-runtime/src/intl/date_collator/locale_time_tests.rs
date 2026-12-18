@@ -549,7 +549,9 @@ fn numbering_system_option_reaches_a_range() {
     for &(options, end, text, parts) in cases {
         let got = range_and_parts("en-US", options, end);
         if got != (text.to_string(), parts.to_string()) {
-            failures.push(format!("{options}\n  node  {text:?} {parts:?}\n  perry {got:?}"));
+            failures.push(format!(
+                "{options}\n  node  {text:?} {parts:?}\n  perry {got:?}"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -769,7 +769,11 @@ fn gmt_offset_name(offset_secs: i64, long: bool) -> String {
     let sign = if offset_secs < 0 { '-' } else { '+' };
     let abs = offset_secs.unsigned_abs();
     let (h, m, s) = (abs / 3600, abs / 60 % 60, abs % 60);
-    let secs = if s == 0 { String::new() } else { format!(":{s:02}") };
+    let secs = if s == 0 {
+        String::new()
+    } else {
+        format!(":{s:02}")
+    };
     if long {
         format!("GMT{sign}{h:02}:{m:02}{secs}")
     } else if m == 0 && s == 0 {
