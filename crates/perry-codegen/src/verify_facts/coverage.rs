@@ -84,6 +84,9 @@ pub(crate) enum Fact {
     /// LIFE G1: no pointer to a claimed birth exists after its death point
     /// (`verify_facts::life`).
     Lifetime,
+    /// R-TA-HOLD / R-TA-VIEW-HOLD: a held typed-array length and element
+    /// base equal the live value's (`expr::held_extent`).
+    HeldExtent,
 }
 impl Fact {
     pub(super) fn name(self) -> &'static str {
@@ -147,6 +150,7 @@ impl Fact {
             Self::MethodSite => "method site",
             Self::LoopTrip => "loop trip bound",
             Self::Lifetime => "lifetime",
+            Self::HeldExtent => "held extent",
         }
     }
 }

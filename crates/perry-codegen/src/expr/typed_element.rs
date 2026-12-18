@@ -1365,6 +1365,7 @@ fn emit_admitted_address(
             (index, None)
         }
         None if admit.held.is_some() && admit.in_bounds => {
+            super::held_extent::verify(ctx, boxed, kind, admit.proven, admit.held.as_ref());
             let (len_slot, _) = admit.held.as_ref().expect("held");
             let len = crate::verify_facts::enabled().then(|| ctx.block().load(I32, len_slot));
             let index = emit_inbounds_index(ctx, key, len.as_deref());
@@ -1372,6 +1373,7 @@ fn emit_admitted_address(
             (index, None)
         }
         None if admit.held.is_some() => {
+            super::held_extent::verify(ctx, boxed, kind, admit.proven, admit.held.as_ref());
             let (len_slot, _) = admit.held.as_ref().expect("held");
             let len = ctx.block().load(I32, len_slot);
             let (index, ok) = emit_index_below(ctx, &len, key, admit.integer_index);
@@ -1379,6 +1381,7 @@ fn emit_admitted_address(
             (index, None)
         }
         None => {
+            super::held_extent::verify(ctx, boxed, kind, admit.proven, None);
             let biased = emit_owner_proof(ctx, boxed, kind, miss, admit.proven);
             if admit.in_bounds {
                 let len = crate::verify_facts::enabled().then(|| emit_live_len(ctx, &biased));
@@ -1473,22 +1476,26 @@ fn emit_store(
         let store_l = ctx.block_label(store);
         let (biased, (index, ok)) = match &held {
             // R-TA-INBOUNDS (`fixed_in_bounds`).
-            Some((len_slot, _)) if in_bounds => {
-                let len = crate::verify_facts::enabled().then(|| ctx.block().load(I32, len_slot));
+            Some(h) if in_bounds => {
+                super::held_extent::verify(ctx, boxed, kind, proven, Some(h));
+                let len = crate::verify_facts::enabled().then(|| ctx.block().load(I32, &h.0));
                 let index = emit_inbounds_index(ctx, key, len.as_deref());
                 (None, (index, "true".to_string()))
             }
             None if in_bounds => {
+                super::held_extent::verify(ctx, boxed, kind, proven, None);
                 let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
                 let len = crate::verify_facts::enabled().then(|| emit_live_len(ctx, &biased));
                 let index = emit_inbounds_index(ctx, key, len.as_deref());
                 (Some(biased), (index, "true".to_string()))
             }
-            Some((len_slot, _)) => {
-                let len = ctx.block().load(I32, len_slot);
+            Some(h) => {
+                super::held_extent::verify(ctx, boxed, kind, proven, Some(h));
+                let len = ctx.block().load(I32, &h.0);
                 (None, emit_index_below(ctx, &len, key, integer_index))
             }
             None => {
+                super::held_extent::verify(ctx, boxed, kind, proven, None);
                 let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
                 let admitted = emit_index(ctx, &biased, key, integer_index);
                 (Some(biased), admitted)
