@@ -171,17 +171,11 @@ pub(crate) fn entries_array_for_small_handle_id(id: i64) -> Option<*mut ArrayHea
     if id <= 0 || !crate::value::addr_class::is_small_handle(id as usize) {
         return None;
     }
-    let dispatch = crate::object::handle_method_dispatch()?;
-    let prop = b"entries";
-    let entries = unsafe { dispatch(id, prop.as_ptr(), prop.len(), std::ptr::null(), 0) };
-    if entries.to_bits() == crate::value::TAG_UNDEFINED {
-        return None;
-    }
-    if js_array_is_array(entries).to_bits() != crate::value::TAG_TRUE {
-        return None;
-    }
-    let ptr = crate::value::js_nanbox_get_pointer(entries) as *mut ArrayHeader;
-    (!ptr.is_null()).then_some(ptr)
+    let dispatch = crate::object::handle_property_dispatch()?;
+    let prop = b"@@iterator";
+    let method = unsafe { dispatch(id, prop.as_ptr(), prop.len()) };
+    let iter = crate::symbol::iterator_from_method(crate::value::js_nanbox_handle(id), method)?;
+    Some(js_iterator_to_array(iter))
 }
 
 /// Thin wrappers so this module can reach the Map/Set materializers
@@ -878,11 +872,6 @@ fn throw_iterator_method_not_callable() -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg_str));
 }
 
-fn object_like_iterator_result(value: f64) -> bool {
-    let raw = crate::value::js_nanbox_get_pointer(value) as usize;
-    raw >= 0x10000
-}
-
 /// Is the builtin `%ArrayIteratorPrototype%` walk of an arguments object,
 /// typed array or byte view unobservable? The program's array-iteration
 /// facts prove no `Symbol.iterator` member was written and the iterator
@@ -1324,31 +1313,8 @@ fn spread_through_iterator_method(
             crate::exception::rethrow_caught(exc)
         }
     };
-    let iter_h = scope.root_nanbox_f64(iter);
-    if crate::array::js_array_is_array(iter_h.get_nanbox_f64()).to_bits() == crate::value::TAG_TRUE
-    {
-        return (
-            js_iterator_to_array(crate::array::array_values_iter(iter_h.get_nanbox_f64())),
-            false,
-        );
-    }
-    if !object_like_iterator_result(iter_h.get_nanbox_f64()) {
-        let msg = b"Result of the Symbol.iterator method is not an object";
-        let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-        crate::exception::throw_core(crate::error::CoreError::type_error(msg_str));
-    }
-    // The operand's own protocol: drained onto the spread's array
-    // when there is one (no second array to copy from).
-    if let Some(dest) = dest {
-        return (
-            drain_iterator_into(
-                dest.get_raw_mut_ptr::<ArrayHeader>(),
-                iter_h.get_nanbox_f64(),
-            ),
-            true,
-        );
-    }
-    (js_iterator_to_array(iter_h.get_nanbox_f64()), false)
+    let array = dest.map_or(std::ptr::null_mut(), |d| d.get_raw_mut_ptr::<ArrayHeader>());
+    (spread_append_iterator(array, iter), dest.is_some())
 }
 
 crate::cteval!(pure);
@@ -1635,7 +1601,7 @@ pub extern "C-unwind" fn js_array_spread_append_iterator(
 }
 
 fn spread_append_iterator(dest: *mut ArrayHeader, iter: f64) -> *mut ArrayHeader {
-    if !object_like_iterator_result(iter) {
+    if !is_object_like_value(iter) {
         let msg = b"Result of the Symbol.iterator method is not an object";
         let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
         crate::exception::throw_core(crate::error::CoreError::type_error(msg_str));

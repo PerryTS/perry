@@ -690,7 +690,9 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
             "get" => Some(js_form_data_get(form_f64, str_arg(0))),
             "getAll" => Some(js_form_data_get_all(form_f64, str_arg(0))),
             "has" => Some(js_form_data_has(form_f64, str_arg(0))),
-            "entries" | "Symbol.iterator" | "@@iterator" => Some(js_form_data_entries(form_f64)),
+            "entries" | "Symbol.iterator" | "@@iterator" => Some(
+                perry_runtime::array::array_values_iter(js_form_data_entries(form_f64)),
+            ),
             "keys" => Some(js_form_data_keys(form_f64)),
             "values" => Some(js_form_data_values(form_f64)),
             "forEach" => {
