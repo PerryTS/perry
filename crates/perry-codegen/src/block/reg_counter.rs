@@ -104,6 +104,11 @@ pub struct RegCounter {
     /// path. A conditional branch with exactly one such successor carries
     /// [`crate::inst::COLD_ARM_WEIGHTS`] (`LlBlock::cond_br`).
     cold_arm_labels: RefCell<HashSet<String>>,
+    /// INTSUM1 R-EXACT-SUM: each double an exact integer chain made, with
+    /// the i64 of the same value (defined beside it, so it dominates every
+    /// use of the double). `LlBlock::fptosi` to i64 of such a double is that
+    /// i64.
+    exact_i64_doubles: RefCell<HashMap<String, String>>,
 }
 
 impl RegCounter {
@@ -118,6 +123,7 @@ impl RegCounter {
         *self.ta_holds.borrow_mut() = Vec::new();
         *self.guard_memo_slots.borrow_mut() = Vec::new();
         *self.cold_arm_labels.borrow_mut() = HashSet::new();
+        *self.exact_i64_doubles.borrow_mut() = HashMap::new();
     }
 
     pub fn new() -> Self {
@@ -139,6 +145,7 @@ impl RegCounter {
             map_entry_slots: RefCell::new(Vec::new()),
             gc_effects: RefCell::new(None),
             cold_arm_labels: RefCell::new(HashSet::new()),
+            exact_i64_doubles: RefCell::new(HashMap::new()),
         }
     }
 
@@ -149,6 +156,19 @@ impl RegCounter {
 
     pub(crate) fn is_cold_arm(&self, label: &str) -> bool {
         self.cold_arm_labels.borrow().contains(label)
+    }
+
+    /// INTSUM1: `double` holds exactly the integer `int` (an i64 with
+    /// |v| < 2^53, defined beside `double`).
+    pub(crate) fn note_exact_double(&self, double: &str, int: &str) {
+        self.exact_i64_doubles
+            .borrow_mut()
+            .insert(double.to_string(), int.to_string());
+    }
+
+    /// The i64 [`Self::note_exact_double`] recorded for `double`.
+    pub(crate) fn exact_double_source(&self, double: &str) -> Option<String> {
+        self.exact_i64_doubles.borrow().get(double).cloned()
     }
 
     /// Install the compilation's call-effect table on this function.
