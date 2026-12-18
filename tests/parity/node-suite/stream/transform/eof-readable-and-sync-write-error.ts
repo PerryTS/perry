@@ -20,6 +20,20 @@ console.log("passthrough end returned");
 
 await new Promise<void>((resolve) => setImmediate(resolve));
 
+// The writable side has ended before that 'readable' fires, and end()
+// flushes the readable decoder's partial base64 group.
+const late = new PassThrough();
+let lateError = "";
+late.on("error", (error: any) => (lateError = error.code));
+late.once("readable", () => console.log("late write returns:", late.write("x")));
+late.end();
+const encoded = new PassThrough().setEncoding("base64");
+encoded.end(Buffer.from("abcde"));
+console.log("base64 read:", encoded.read());
+
+await new Promise<void>((resolve) => setImmediate(resolve));
+console.log("late write error:", lateError);
+
 const failing = new Transform({
   transform(_chunk, _enc, cb) { cb(new Error("bad chunk")); },
 });

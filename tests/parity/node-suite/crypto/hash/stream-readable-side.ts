@@ -38,6 +38,9 @@ await tick();
   const hash = createHash("md5").setEncoding("hex");
   hash.end("abc");
   console.log("encoded read:", hash.read());
+  const base64 = createHash("sha256").setEncoding("base64");
+  base64.end("abc");
+  console.log("base64 read:", base64.read());
 }
 await tick();
 

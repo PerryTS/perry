@@ -1439,13 +1439,18 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
     // A Duplex with its own sink (`write` option, `fromWeb`) or a pair peer
     // ends its readable side when that side pushes EOF, as node does.
     if pair_peer.is_none() && !has_truthy_hidden(stream, Slot::WritableCustomSink) {
-        let newly_ended = !has_truthy_hidden(stream, hidden_ended_key());
-        mark_stream_ended(stream);
-        refresh_readable_aborted_flag(stream);
-        if newly_ended {
+        if !has_truthy_hidden(stream, hidden_ended_key()) {
             let scope = crate::gc::RuntimeHandleScope::new();
             let rooted = scope.root_nanbox_f64(stream);
             let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
+            // This EOF is node's `push(null)`, which ends the decoder first.
+            flush_readable_decoder(rooted.get_nanbox_f64());
+            let stream = rooted.get_nanbox_f64();
+            mark_stream_ended(stream);
+            refresh_readable_aborted_flag(stream);
+            // node set `ending` before `final` ran, so a write from this
+            // 'readable' listener is a write after end.
+            mark_writable_ended(stream);
             emit_transform_eof_readable(stream);
             finish_stream_after_eof(
                 rooted.get_nanbox_f64(),
@@ -1454,6 +1459,8 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
             );
             return;
         }
+        mark_stream_ended(stream);
+        refresh_readable_aborted_flag(stream);
     }
     finish_stream_after_eof(stream, pair_peer.is_none(), callback);
 }
