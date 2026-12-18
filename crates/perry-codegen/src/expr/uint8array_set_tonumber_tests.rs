@@ -59,3 +59,16 @@ fn a_store_of_an_unproven_value_takes_the_byte_store_for_a_number() {
     assert_eq!(calls.len(), 1, "{blocks:?}");
     assert!(calls[0].starts_with("u8d.set.slow"), "{calls:?}");
 }
+
+#[test]
+fn an_unproven_receiver_keeps_its_tag_on_the_byte_store_miss() {
+    let ir = ir(r#"
+function put(b: Uint8Array): void { b[1] = 7; }
+const receivers: any[] = [new Uint8Array(4), undefined, null];
+for (const b of receivers) put(b);
+"#);
+    let blocks = blocks(&ir, "__put");
+    assert!(blocks.iter().any(|(label, body)| {
+        label.starts_with("u8d.set.slow") && body.contains("@js_dyn_index_set_strict(double ")
+    }));
+}

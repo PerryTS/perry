@@ -802,10 +802,9 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     let raw_ptr = if jsval.is_pointer() {
         (bits & POINTER_MASK) as usize
     } else {
-        // A primitive receiver: the store has no effect. A word whose top
-        // 16 bits are clear is a Number (a denormal, or +0), never a raw
-        // object pointer, whether or not its bits equal a live address.
-        return value;
+        // PutValue owns ToObject for nullish bases and assignment
+        // strictness for other primitives, including +0 and denormals.
+        return crate::proxy::js_put_value_set(obj, index, value, obj, strict);
     };
     if raw_ptr < crate::gc::GC_HEADER_SIZE + 0x1000 {
         return value;
