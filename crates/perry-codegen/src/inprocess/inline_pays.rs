@@ -190,18 +190,27 @@ impl Shape {
             .collect();
         let mut loop_size: HashMap<usize, usize> = HashMap::new();
         let all: Vec<usize> = (0..n).collect();
-        let mut work: Vec<Vec<usize>> = vec![all];
-        while let Some(set) = work.pop() {
+        // (blocks, is a cycle found by an earlier step). Every step below the
+        // first removes the edges into the set's headers, so each component it
+        // finds lacks at least the headers: the sets shrink and the walk ends.
+        let mut work: Vec<(Vec<usize>, bool)> = vec![(all, false)];
+        while let Some((set, cycle)) = work.pop() {
             let inside: HashSet<usize> = set.iter().copied().collect();
             // Headers: entered from outside the set (or the function entry).
-            let headers: HashSet<usize> = if set.len() == n {
-                HashSet::new()
-            } else {
+            let headers: HashSet<usize> = if cycle {
                 set.iter()
                     .copied()
                     .filter(|&b| b == 0 || preds[b].iter().any(|p| !inside.contains(p)))
                     .collect()
+            } else {
+                HashSet::new()
             };
+            // A cycle nothing enters is not reachable from the entry: no
+            // execution runs it, and with no header there is no edge to
+            // remove, so it is not split further (it would come back whole).
+            if cycle && headers.is_empty() {
+                continue;
+            }
             let edges = |v: usize| -> Vec<usize> {
                 succ[v]
                     .iter()
@@ -218,7 +227,7 @@ impl Shape {
                 for &b in &comp {
                     loop_size.insert(bs[b] as usize, size);
                 }
-                work.push(comp);
+                work.push((comp, true));
             }
         }
         Shape {
@@ -542,6 +551,39 @@ fast:
 }
 !0 = !{!"branch_weights", i32 1, i32 2000}
 "#;
+
+    // A cycle no block outside it enters (dead code left behind a trap) has
+    // no header: the nest walk must end on it.
+    #[test]
+    fn a_cycle_nothing_enters_ends_the_nest_walk() {
+        let ir = r#"
+declare void @g()
+define void @f(i1 %c) {
+entry:
+  br label %live
+live:
+  call void @g()
+  br i1 %c, label %live, label %done
+done:
+  ret void
+dead_a:
+  call void @g()
+  br label %dead_b
+dead_b:
+  br i1 %c, label %dead_a, label %dead_b
+}
+"#;
+        let context = Context::create();
+        let module = parse_ir_text(&context, ir, "m").expect("parse");
+        let f = module.get_function("f").expect("f").as_value_ref();
+        let prof = unsafe {
+            LLVMGetMDKindIDInContext(LLVMGetTypeContext(LLVMTypeOf(f)), c"prof".as_ptr(), 4)
+        };
+        let shape = Shape::of(f, prof);
+        let sites = calls(f);
+        assert_eq!(shape.site(sites[0]).0, Some(2), "the live loop is sized");
+        assert!(shape.site(sites[1]).0.is_some(), "the dead cycle keeps its one size");
+    }
 
     fn calls(f: LLVMValueRef) -> Vec<LLVMValueRef> {
         let mut out = Vec::new();
