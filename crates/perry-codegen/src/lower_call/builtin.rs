@@ -758,7 +758,9 @@ pub(super) fn lower_builtin_new<'a>(
                 blk, &handle,
             )))
         }
-        "Database" => lower_sqlite_database_ctor(ctx, args, group).map(Some),
+        "Database" if !perry_hir::bs3_owner() => {
+            lower_sqlite_database_ctor(ctx, args, group).map(Some)
+        }
         // node:sqlite DatabaseSync — keep full NaN-boxed values for path and
         // options so the runtime can preserve Node-shaped validation errors.
         // The result is an ordinary object (#11919).

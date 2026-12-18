@@ -2,9 +2,35 @@ use super::*;
 
 pub(super) fn constructor() -> f64 {
     let base = object::builtin_constructor_value("Error");
-    let proto = record(2);
+    let proto = boxed(perry_runtime::realm_decl! {
+        birth perry_runtime::object::js_object_alloc(0, 2);
+        realm {
+            "node:better-sqlite3.SqliteError.prototype", extends = Error.prototype,
+            members = {
+                constructor;
+                name = "SqliteError", attrs = writable | configurable;
+            };
+        }
+    });
     object::js_object_set_prototype_of(proto, get(base, "prototype"));
-    let ctor = payload::ordinary_function("SqliteError", info!(new_error, 2), 2);
+    let ctor = payload::ordinary_function(
+        "SqliteError",
+        perry_runtime::fn_info!(
+            #[realm(
+                "node:better-sqlite3.SqliteError",
+                kind = constructor, extends = Error,
+                effects = {
+                    coerce(arg(0), ToPrimitive);
+                    throws(fresh(TypeError.prototype));
+                    returns(fresh("node:better-sqlite3.SqliteError.prototype",
+                        fields = {message: prim(str), code: arg(1)}))
+                }
+            )]
+            export crate::sqlite::bs3::error::new_error, 2;
+            with_declared(2), with_flags(perry_runtime::closure::FN_STRICT)
+        ),
+        2,
+    );
     owner::class_prototype(ctor, proto, false);
     object::js_object_set_prototype_of(ctor, base);
     owner::data(proto, "name", key("SqliteError"), false);
@@ -41,13 +67,16 @@ pub(super) fn fail(msg: &str, code: c_int) -> ! {
     let err = construct(ctor.get_nanbox_f64(), &[msg.get_nanbox_f64(), code]);
     rt::exception::throw_open(err)
 }
-fn symbolic(code: c_int) -> String {
+fn symbolic(code: c_int) -> std::borrow::Cow<'static, str> {
+    use std::borrow::Cow;
     macro_rules! codes {
-  ($($code:ident),*)=>{match code{
-   $(ffi::$code=>stringify!($code).into(),)*
-   _=>format!("UNKNOWN_SQLITE_ERROR_{code}")
-  }}
- }
+        ($($code:ident),*) => {
+            match code {
+                $(ffi::$code => Cow::Borrowed(owner_text!(stringify!($code))),)*
+                _ => Cow::Owned(message(&["UNKNOWN_SQLITE_ERROR_", &code.to_string()])),
+            }
+        };
+    }
     codes!(
         SQLITE_OK,
         SQLITE_ERROR,

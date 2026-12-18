@@ -397,7 +397,9 @@ pub(super) fn birth_at(
     {
         return super::record::birth(&super::tokens(&format!("builder,{layout}"))?, entry);
     }
-    if expression == "super::layout_desc::perry_alloc_layout(desc)" {
+    if expression == "super::layout_desc::perry_alloc_layout(desc)"
+        || expression.starts_with("super::namespace_create::build_namespace_object(")
+    {
         return super::module_namespace::birth(entry);
     }
     if expression.starts_with(

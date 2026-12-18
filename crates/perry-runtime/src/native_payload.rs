@@ -2023,6 +2023,5 @@ pub(crate) fn lifecycle_sabotage(fault: &str) -> bool {
     }
 }
 
-#[cfg(feature = "sqlite-owner-test")]
 #[path = "native_payload_owner.rs"]
 pub mod owner;

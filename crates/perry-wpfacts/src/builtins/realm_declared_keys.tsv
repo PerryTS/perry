@@ -4223,6 +4223,25 @@ native	node:async_hooks.default	toLocaleString	Object.prototype.toLocaleString
 native	node:async_hooks.default	toString	Object.prototype.toString
 native	node:async_hooks.default	triggerAsyncId	node:async_hooks.triggerAsyncId
 native	node:async_hooks.default	valueOf	Object.prototype.valueOf
+native	node:better-sqlite3	SqliteError	node:better-sqlite3.SqliteError
+native	node:better-sqlite3	default	node:better-sqlite3.Database
+native	node:better-sqlite3	module.exports	node:better-sqlite3.Database
+native	node:better-sqlite3.Core.prototype	close	node:better-sqlite3.Core.prototype.close
+native	node:better-sqlite3.Core.prototype	constructor	node:better-sqlite3.Core
+native	node:better-sqlite3.Core.prototype	exec	node:better-sqlite3.Core.prototype.exec
+native	node:better-sqlite3.Core.prototype	prepare	node:better-sqlite3.Core.prototype.prepare
+native	node:better-sqlite3.Database.prototype	close	node:better-sqlite3.Database.prototype.close
+native	node:better-sqlite3.Database.prototype	constructor	node:better-sqlite3.Database
+native	node:better-sqlite3.Database.prototype	exec	node:better-sqlite3.Database.prototype.exec
+native	node:better-sqlite3.Database.prototype	prepare	node:better-sqlite3.Database.prototype.prepare
+native	node:better-sqlite3.SqliteError.prototype	constructor	node:better-sqlite3.SqliteError
+native	node:better-sqlite3.Statement.prototype	all	node:better-sqlite3.Statement.prototype.all
+native	node:better-sqlite3.Statement.prototype	columns	node:better-sqlite3.Statement.prototype.columns
+native	node:better-sqlite3.Statement.prototype	constructor	node:better-sqlite3.Statement
+native	node:better-sqlite3.Statement.prototype	get	node:better-sqlite3.Statement.prototype.get
+native	node:better-sqlite3.Statement.prototype	raw	node:better-sqlite3.Statement.prototype.raw
+native	node:better-sqlite3.Statement.prototype	run	node:better-sqlite3.Statement.prototype.run
+native	node:better-sqlite3.Statement.prototype	safeIntegers	node:better-sqlite3.Statement.prototype.safeIntegers
 native	node:buffer	Blob	Blob
 native	node:buffer	Buffer	Buffer
 native	node:buffer	File	File
@@ -11491,6 +11510,13 @@ ns	node:async_hooks.executionAsyncResource	length
 ns	node:async_hooks.executionAsyncResource	name
 ns	node:async_hooks.triggerAsyncId	length
 ns	node:async_hooks.triggerAsyncId	name
+ns	node:better-sqlite3.Database	SqliteError
+ns	node:better-sqlite3.Database	length
+ns	node:better-sqlite3.Database	name
+ns	node:better-sqlite3.Database	prototype
+ns	node:better-sqlite3.SqliteError	length
+ns	node:better-sqlite3.SqliteError	name
+ns	node:better-sqlite3.SqliteError	prototype
 ns	node:buffer.atob	length
 ns	node:buffer.atob	name
 ns	node:buffer.btoa	length

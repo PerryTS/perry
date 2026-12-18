@@ -17,8 +17,7 @@ use std::sync::Mutex;
 mod backup;
 mod better;
 mod bind;
-#[cfg(any(test, feature = "sqlite-owner-bench"))]
-mod bs3;
+pub(crate) mod bs3;
 mod bun;
 mod connection;
 mod database_sync;

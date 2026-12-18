@@ -250,7 +250,9 @@ pub(crate) fn register_native_from_new_and_calls(
                                     ("mysql2" | "mysql2/promise", "getConnection") => {
                                         Some("PoolConnection")
                                     }
-                                    ("better-sqlite3", "prepare") => Some("Statement"),
+                                    ("better-sqlite3", "prepare") if !crate::bs3_owner() => {
+                                        Some("Statement")
+                                    }
                                     _ => None,
                                 };
                                 if let Some(class_name) = returns_handle {

@@ -11,12 +11,107 @@ pub(super) static FAMILY: Family = Family {
 };
 fn install(p: &mut Proto) {
     for (name, body) in [
-        ("run", rest!(run)),
-        ("get", rest!(first)),
-        ("all", rest!(all)),
-        ("raw", rest!(raw)),
-        ("safeIntegers", rest!(safe)),
-        ("columns", info!(columns, 0)),
+        (
+            "run",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Statement.prototype.run", constructible = true,
+                    effects = {
+                        coerce(rest(0), OwnKeys);
+                        reads(values(rest(0)), strkey(rest(0)), elems(rest(0)));
+                        calls(islot(islot(this, core), verbose), this = prim(undefined),
+                            args = [prim(str)]);
+                        throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)
+                            | fresh("node:better-sqlite3.SqliteError.prototype",
+                            fields = {message: prim(str), code: prim(str)}));
+                        returns(fresh(Object.prototype,
+                            fields = {changes: prim(num), lastInsertRowid: prim(num | bigint)}))
+                    }
+                )]
+                export crate::sqlite::bs3::statement::ps_bs3_run, 1;
+                with_rest(0), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+        ),
+        (
+            "get",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Statement.prototype.get", constructible = true,
+                    effects = {
+                        coerce(rest(0), OwnKeys);
+                        reads(values(rest(0)), strkey(rest(0)), elems(rest(0)));
+                        calls(islot(islot(this, core), verbose), this = prim(undefined),
+                            args = [prim(str)]);
+                        throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)
+                            | fresh("node:better-sqlite3.SqliteError.prototype",
+                            fields = {message: prim(str), code: prim(str)}));
+                        returns(unknown)
+                    }
+                )]
+                export crate::sqlite::bs3::statement::ps_bs3_get, 1;
+                with_rest(0), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+        ),
+        (
+            "all",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Statement.prototype.all", constructible = true,
+                    effects = {
+                        coerce(rest(0), OwnKeys);
+                        reads(values(rest(0)), strkey(rest(0)), elems(rest(0)));
+                        calls(islot(islot(this, core), verbose), this = prim(undefined),
+                            args = [prim(str)]);
+                        throws(fresh(TypeError.prototype) | fresh(RangeError.prototype)
+                            | fresh("node:better-sqlite3.SqliteError.prototype",
+                            fields = {message: prim(str), code: prim(str)}));
+                        returns(array(unknown))
+                    }
+                )]
+                export crate::sqlite::bs3::statement::all, 1;
+                with_rest(0), with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+        ),
+        (
+            "raw",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Statement.prototype.raw", constructible = true,
+                    effects = {
+                        throws(fresh(TypeError.prototype));
+                        returns(this)
+                    }
+                )]
+                export native_args crate::sqlite::bs3::statement::raw, 0; with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+        ),
+        (
+            "safeIntegers",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Statement.prototype.safeIntegers", constructible = true,
+                    effects = {
+                        throws(fresh(TypeError.prototype));
+                        returns(this)
+                    }
+                )]
+                export native_args crate::sqlite::bs3::statement::safe_integers, 0; with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+        ),
+        (
+            "columns",
+            perry_runtime::fn_info!(
+                #[realm(
+                    "node:better-sqlite3.Statement.prototype.columns", constructible = true,
+                    effects = {
+                        throws(fresh(TypeError.prototype));
+                        returns(array(unknown))
+                    }
+                )]
+                export crate::sqlite::bs3::statement::columns, 0;
+                with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+            ),
+        ),
     ] {
         p.data(
             name,
@@ -28,18 +123,44 @@ fn install(p: &mut Proto) {
     }
 }
 fn getter() -> f64 {
-    let info = rt::fn_info!(busy,0;with_declared(0),with_flags(closure::FN_STRICT));
+    let info = perry_runtime::fn_info!(
+        #[realm(
+            "node:better-sqlite3.Statement.busy.<get>", provider = closure,
+            kind = function,
+            effects = {
+                throws(fresh(TypeError.prototype));
+                returns(prim(bool))
+            }
+        )]
+        export crate::sqlite::bs3::statement::busy, 0;
+        with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+    );
     boxed(closure::js_closure_alloc(info, 0))
 }
+const DATABASE_KEY: &str = owner_text!("database");
+
 pub(super) fn layout() -> f64 {
-    payload::private_prototype(
+    owner::private_class(
         &FAMILY,
-        "Statements can only be constructed by the db.prepare() method",
+        || perry_runtime::realm_decl! { birth perry_runtime::object::js_object_alloc(0, 0); realm { "node:better-sqlite3.Statement.prototype", members = { run, attrs = writable | enumerable | configurable; get, attrs = writable | enumerable | configurable; all, attrs = writable | enumerable | configurable; raw, attrs = writable | enumerable | configurable; safeIntegers, attrs = writable | enumerable | configurable; columns, attrs = writable | enumerable | configurable; constructor; }; } },
+        perry_runtime::fn_info!(
+            #[realm(
+                "node:better-sqlite3.Statement",
+                kind = constructor, attrs = {prototype = writable},
+                effects = {
+                    throws(fresh(TypeError.prototype));
+                    returns(never)
+                }
+            )]
+            export crate::sqlite::bs3::statement::private_ctor, 0;
+            with_declared(0), with_flags(perry_runtime::closure::FN_STRICT)
+        ),
+        true,
     );
     owner::owned_layout(
         &FAMILY,
-        &["reader", "readonly", "source", "database"],
-        "busy",
+        &["reader", "readonly", "source", DATABASE_KEY],
+        owner_text!("busy"),
         getter(),
     )
 }
@@ -72,9 +193,11 @@ impl Statement {
             if method.is_empty() {
                 type_error("This statement does not return data. Use run() instead")
             }
-            type_error(&format!(
-                "The {method}() method is only for statements that return data"
-            ))
+            type_error(&message(&[
+                owner_text!("The "),
+                method,
+                "() method is only for statements that return data",
+            ]))
         }
     }
 }
@@ -175,33 +298,55 @@ pub(super) unsafe fn compile(
 unsafe fn statement<'a>(v: f64) -> &'a mut Statement {
     payload::payload_mut(v, &FAMILY).unwrap_or_else(|_| type_error("Illegal invocation"))
 }
+unsafe fn owned<'a>(v: f64) -> (&'a mut Statement, f64) {
+    owner::borrow_owned(v, &FAMILY).unwrap_or_else(|_| type_error("Illegal invocation"))
+}
+#[cfg(test)]
+pub(super) fn statement_core(value: f64) -> f64 {
+    unsafe { owned(value).1 }
+}
 extern "C" fn busy(_: *const FnObject, this: JsThis) -> f64 {
     let stmt = unsafe { statement(this.as_f64()) };
     bool_f64(stmt.live.get() && stmt.locked)
 }
-extern "C" fn raw(_: *const FnObject, this: JsThis, args: f64) -> f64 {
-    toggle(this.as_f64(), args, true)
+unsafe extern "C" fn raw(_: *const FnObject, this: JsThis, args: *const f64, len: usize) -> f64 {
+    toggle(this.as_f64(), (len != 0).then(|| *args), true)
 }
-#[cfg_attr(feature = "sqlite-owner-bench", unsafe(export_name = "ps_bs3_safe"))]
-extern "C" fn safe(_: *const FnObject, this: JsThis, args: f64) -> f64 {
-    toggle(this.as_f64(), args, false)
+// Retained A1 benchmark objects call the synthetic entry with a rest array.
+// Real imports use the ordinary argument-slice ABI below.
+#[cfg(feature = "sqlite-owner-bench")]
+#[unsafe(no_mangle)]
+extern "C" fn ps_bs3_safe(_: *const FnObject, this: JsThis, args: f64) -> f64 {
+    toggle(
+        this.as_f64(),
+        (length(args) != 0).then(|| at(args, 0)),
+        false,
+    )
 }
-fn toggle(this: f64, args: f64, raw: bool) -> f64 {
+unsafe extern "C" fn safe_integers(
+    _: *const FnObject,
+    this: JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    toggle(this.as_f64(), (len != 0).then(|| *args), false)
+}
+fn toggle(this: f64, arg: Option<f64>, raw: bool) -> f64 {
     unsafe {
-        let stmt = statement(this);
+        let (stmt, core) = owned(this);
         if raw {
             stmt.reader("raw")
         }
-        db(payload::js_state(this, &FAMILY, false)).idle(false);
+        db(core).idle(false);
         stmt.unlocked();
-        let flag = if length(args) == 0 {
-            true
-        } else {
-            let arg = js(at(args, 0));
+        let flag = if let Some(value) = arg {
+            let arg = js(value);
             if !arg.is_bool() {
                 type_error("Expected first argument to be a boolean")
             }
             arg.as_bool()
+        } else {
+            true
         };
         if raw {
             stmt.raw = flag
@@ -215,9 +360,9 @@ extern "C" fn columns(_: *const FnObject, this: JsThis) -> f64 {
     unsafe {
         let s = Scope::new();
         let this = s.root_nanbox_f64(this.as_f64());
-        let stmt = statement(this.get_nanbox_f64());
+        let (stmt, core) = owned(this.get_nanbox_f64());
         stmt.reader("columns");
-        db(payload::js_state(this.get_nanbox_f64(), &FAMILY, false)).available(false);
+        db(core).available(false);
         let vm = stmt.vm;
         let count = ffi::sqlite3_column_count(vm);
         let result = s.root_nanbox_f64(boxed(rt::js_array_alloc(count as u32)));
@@ -229,7 +374,7 @@ extern "C" fn columns(_: *const FnObject, this: JsThis) -> f64 {
                 ("name", m.name),
                 ("column", m.column),
                 ("table", m.table),
-                ("database", m.database),
+                (DATABASE_KEY, m.database),
                 ("type", m.declared_type),
             ] {
                 let v = f64_from_jsvalue(sqlite_c_string_value(ptr));
@@ -246,12 +391,12 @@ enum Mode {
     First,
     All,
 }
-#[cfg_attr(feature = "sqlite-owner-bench", unsafe(export_name = "ps_bs3_run"))]
-extern "C" fn run(_: *const FnObject, this: JsThis, args: f64) -> f64 {
+#[unsafe(no_mangle)]
+extern "C" fn ps_bs3_run(_: *const FnObject, this: JsThis, args: f64) -> f64 {
     unsafe { execute(this.as_f64(), args, Mode::Run) }
 }
-#[cfg_attr(feature = "sqlite-owner-bench", unsafe(export_name = "ps_bs3_get"))]
-extern "C" fn first(_: *const FnObject, this: JsThis, args: f64) -> f64 {
+#[unsafe(no_mangle)]
+extern "C" fn ps_bs3_get(_: *const FnObject, this: JsThis, args: f64) -> f64 {
     unsafe { execute(this.as_f64(), args, Mode::First) }
 }
 extern "C" fn all(_: *const FnObject, this: JsThis, args: f64) -> f64 {
@@ -262,14 +407,14 @@ unsafe fn execute(this: f64, args: f64, mode: Mode) -> f64 {
     let s = Scope::new();
     let this = s.root_nanbox_f64(this);
     let args = s.root_nanbox_f64(args);
-    let stmt = statement(this.get_nanbox_f64());
+    let (stmt, core) = owned(this.get_nanbox_f64());
     if mode != Mode::Run {
         stmt.reader("")
     }
     if !stmt.live.get() {
         closed()
     }
-    let core = s.root_nanbox_f64(payload::js_state(this.get_nanbox_f64(), &FAMILY, false));
+    let core = s.root_nanbox_f64(core);
     let conn = db(core.get_nanbox_f64());
     conn.available(false);
     stmt.unlocked();
@@ -324,11 +469,12 @@ unsafe fn execute(this: f64, args: f64, mode: Mode) -> f64 {
         ffi::sqlite3_changes(handle)
     };
     let id = ffi::sqlite3_last_insert_rowid(handle);
-    let out = s.root_nanbox_f64(record(2));
-    owner::data(out.get_nanbox_f64(), "changes", changes as f64, true);
+    // Convert first. build_record roots both physical slots across allocation.
     let id = integer(id, safe);
-    owner::data(out.get_nanbox_f64(), "lastInsertRowid", id, true);
-    out.get_nanbox_f64()
+    boxed(object::runtime_layouts::RECORD_F0_0::build_record(&mut [
+        changes as f64,
+        id,
+    ]))
 }
 fn integer(n: i64, safe: bool) -> f64 {
     if safe {
@@ -362,6 +508,12 @@ unsafe fn row(vm: *mut ffi::sqlite3_stmt, raw: bool, safe: bool) -> f64 {
     } else {
         record(n as u32)
     });
+    // Upstream rowFactory switches the entire row to strict assignment
+    // when any label is __proto__. The prototype can then intercept later
+    // keys. Inspect the current labels after step (SQLite can reprepare).
+    let assign = !raw
+        && (0..n)
+            .any(|i| CStr::from_ptr(ffi::sqlite3_column_name(vm, i)).to_bytes() == b"__proto__");
     for i in 0..n {
         let v = column(vm, i, safe);
         if raw {
@@ -369,12 +521,13 @@ unsafe fn row(vm: *mut ffi::sqlite3_stmt, raw: bool, safe: bool) -> f64 {
             continue;
         }
         let name = CStr::from_ptr(ffi::sqlite3_column_name(vm, i)).to_string_lossy();
-        if name == "__proto__" {
-            let v = scope.root_nanbox_f64(v);
-            let k = key(&name);
-            object::js_object_set_property_key(row.get_nanbox_f64(), k, v.get_nanbox_f64());
+        let v = scope.root_nanbox_f64(v);
+        let k = key(&name);
+        if assign {
+            let target = row.get_nanbox_f64();
+            rt::proxy::js_put_value_set(target, k, v.get_nanbox_f64(), target, 1);
         } else {
-            owner::data(row.get_nanbox_f64(), &name, v, true)
+            object::js_object_literal_define(row.get_nanbox_f64(), k, v.get_nanbox_f64());
         }
     }
     row.get_nanbox_f64()
@@ -390,11 +543,11 @@ pub(super) unsafe fn set_locked(this: f64, locked: bool) {
 pub(super) unsafe fn bind_once(this: f64, args: &Root<'_>) {
     let scope = Scope::new();
     let this = scope.root_nanbox_f64(this);
-    let stmt = statement(this.get_nanbox_f64());
+    let (stmt, core) = owned(this.get_nanbox_f64());
     if stmt.bound {
         type_error("The bind() method can only be invoked once per statement object")
     }
-    let core = scope.root_nanbox_f64(payload::js_state(this.get_nanbox_f64(), &FAMILY, false));
+    let core = scope.root_nanbox_f64(core);
     let conn = db(core.get_nanbox_f64());
     conn.available(false);
     stmt.unlocked();
@@ -411,4 +564,11 @@ pub(super) unsafe fn bind_once(this: f64, args: &Root<'_>) {
     database::finish(&core, guard);
     outcome.unwrap_or_else(|err| rt::exception::rethrow_caught(err));
     statement(this.get_nanbox_f64()).bound = true;
+}
+
+extern "C" fn private_ctor(c: *const FnObject, _: JsThis) -> f64 {
+    if !owner::constructing(c) {
+        type_error("Class constructors cannot be invoked without 'new'")
+    }
+    type_error("Statements can only be constructed by the db.prepare() method")
 }

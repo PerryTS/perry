@@ -111,6 +111,10 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
     let mut out = String::new();
     out.push_str("# wpfacts v1\n");
     out.push_str(&format!(
+        "# PERRY_BS3_OWNER={}\n",
+        u8::from(perry_hir::bs3_owner())
+    ));
+    out.push_str(&format!(
         "# dynamic_code_reach {:?}\n",
         pf.dynamic_code_reach
     ));

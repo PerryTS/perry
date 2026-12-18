@@ -755,6 +755,7 @@ pub(crate) fn lower_member_tail(
             _ => false,
         };
         if !obj_is_named_import
+            && !crate::is_bs3_owner(module)
             && perry_api_manifest::module_lacks_member(module, prop)
             // #wall4: a method that is unmistakably a `String.prototype` member
             // (`endsWith`, `startsWith`, `slice`, …) called on an identifier that

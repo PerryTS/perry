@@ -1526,7 +1526,6 @@ pub(crate) fn alloc_runtime_string(s: &str) -> *mut crate::StringHeader {
 ///
 /// # Safety
 /// The input is a live JS value.
-#[cfg(feature = "sqlite-owner-test")]
 pub unsafe fn stable_utf8_z(value: f64) -> Option<std::borrow::Cow<'static, [u8]>> {
     let js = crate::JSValue::from_bits(value.to_bits());
     if js.is_string() {
