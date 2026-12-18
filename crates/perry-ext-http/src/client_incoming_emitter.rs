@@ -15,6 +15,7 @@ const DEFAULT_MAX_LISTENERS: f64 = 10.0;
 
 unsafe extern "C" {
     fn js_runtime_describe_received(value: f64) -> f64;
+    fn js_value_typeof_tag(value: f64) -> u32;
 }
 
 /// Give a response the internal `'end'` listener Node's client installs.
@@ -86,6 +87,19 @@ fn callback_arg(args: &[f64], index: usize) -> i64 {
 
 /// `res.prependListener(event, cb)` / `res.prependOnceListener(event, cb)`.
 pub(crate) unsafe fn prepend(handle: Handle, args: &[f64], once: bool) -> f64 {
+    let listener = args
+        .get(1)
+        .copied()
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    // ValueTypeofTag::Function: Node's `checkListener` runs before registration.
+    if unsafe { js_value_typeof_tag(listener) } != 5 {
+        let received = describe_received(listener);
+        perry_ffi::throw_with_code(
+            &format!("The \"listener\" argument must be of type function. Received {received}"),
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
     let (Some(event), callback) = (event_arg(args), callback_arg(args, 1)) else {
         return self_value(handle);
     };
@@ -141,7 +155,9 @@ pub(crate) fn listener_count(handle: Handle, args: &[f64]) -> f64 {
         let user = im.listeners.get(&event).map_or(0, |entries| {
             entries
                 .iter()
-                .filter(|entry| listener == 0 || original_of(im, **entry) == listener)
+                .filter(|entry| {
+                    listener == 0 || **entry == listener || original_of(im, **entry) == listener
+                })
                 .count()
         });
         let implicit = usize::from(
@@ -222,7 +238,13 @@ pub(crate) fn event_names(handle: Handle) -> f64 {
 /// `res.removeAllListeners([event])`. Dropping every `'readable'` listener
 /// leaves paused mode, as `removeListener` does.
 pub(crate) fn remove_all(handle: Handle, args: &[f64]) -> f64 {
+    // Only an omitted argument clears every event; an explicit non-string
+    // names a key no listener here can have.
+    let all = args.is_empty();
     let event = event_arg(args);
+    if !all && event.is_none() {
+        return self_value(handle);
+    }
     let left_readable = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
         match &event {
             Some(event) => {

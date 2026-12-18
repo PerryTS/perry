@@ -475,6 +475,9 @@ mod tests {
     fn every_callable_readable_method_reads_as_a_bound_method() {
         perry_ffi::initialize_runtime_fixture();
         let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let event = roots.root_nanbox(string("x"));
+        let cb = roots.root_nanbox(listener(&roots, 1));
         for name in [
             "on",
             "once",
@@ -509,13 +512,13 @@ mod tests {
                 "res.{name} must read as a function, got {:#x}",
                 value.to_bits()
             );
-            let args: &[f64] = if name == "setMaxListeners" {
-                &[10.0]
-            } else {
-                &[]
+            let args: Vec<f64> = match name {
+                "setMaxListeners" => vec![10.0],
+                "prependListener" | "prependOnceListener" => vec![event.get(), cb.get()],
+                _ => Vec::new(),
             };
             assert!(
-                call(handle, name, args).is_some(),
+                call(handle, name, &args).is_some(),
                 "res.{name}() must be claimed by the method dispatch"
             );
         }
@@ -855,6 +858,25 @@ mod tests {
         );
         assert_eq!(&raw[1..], &[b.get().to_bits(), a.get().to_bits()]);
         assert_eq!(
+            call(handle, "listenerCount", &[x.get(), f64::from_bits(raw[0])]),
+            Some(1.0),
+            "the once wrapper counts as its own listener"
+        );
+        let not_callable = thrown_by(|| {
+            call(handle, "prependListener", &[x.get(), 42.0]);
+        })
+        .expect("a non-function listener is refused at registration");
+        assert_eq!(
+            perry_ffi::object_field_by_name(
+                perry_ffi::JsValue::from_bits(not_callable.to_bits()),
+                "code"
+            )
+            .to_owned_string()
+            .as_deref(),
+            Some("ERR_INVALID_ARG_TYPE")
+        );
+        assert_eq!(call(handle, "listenerCount", &[x.get()]), Some(3.0));
+        assert_eq!(
             array_strings(call(handle, "eventNames", &[]).unwrap()),
             vec!["x", "y"]
         );
@@ -871,6 +893,17 @@ mod tests {
             vec!["x"]
         );
         call(handle, "on", &[y.get(), a.get()]).unwrap();
+        call(
+            handle,
+            "removeAllListeners",
+            &[f64::from_bits(TAG_UNDEFINED)],
+        )
+        .unwrap();
+        assert_eq!(
+            array_strings(call(handle, "eventNames", &[]).unwrap()),
+            vec!["x", "y"],
+            "an explicit undefined names one key, not every event"
+        );
         call(handle, "removeAllListeners", &[]).unwrap();
         assert!(array_strings(call(handle, "eventNames", &[]).unwrap()).is_empty());
         perry_ffi::drop_handle(handle);
@@ -963,6 +996,8 @@ mod tests {
         let a = roots.root_nanbox(string("a"));
         let hex = roots.root_nanbox(string("6869"));
         let hex_name = roots.root_nanbox(string("hex"));
+        let base64 = roots.root_nanbox(string("YR"));
+        let base64_name = roots.root_nanbox(string("base64"));
         assert_eq!(
             call(handle, "unshift", &[a.get()]).unwrap().to_bits(),
             TAG_TRUE
@@ -973,9 +1008,11 @@ mod tests {
                 .to_bits(),
             TAG_TRUE
         );
+        call(handle, "unshift", &[base64.get(), base64_name.get()]).unwrap();
         assert_eq!(
             with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.body.clone()).unwrap(),
-            b"hiabody".to_vec()
+            b"ahiabody".to_vec(),
+            "base64 decodes as Buffer.from does, trailing bits included"
         );
 
         with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.read.ended = true);

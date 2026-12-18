@@ -261,9 +261,6 @@ unsafe fn emit_end(incoming: Handle) {
             return;
         }
         crate::client_events::fire_incoming_event(incoming, "end", None);
-        let destroyed_by_listener =
-            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.close_pending)
-                .unwrap_or(false);
         let pipes = get_handle_mut::<IncomingMessageHandle>(incoming)
             .map(|r| r.pipes.clone())
             .unwrap_or_default();
@@ -275,6 +272,10 @@ unsafe fn emit_end(incoming: Handle) {
         for dest in pipes {
             crate::client_events::forward_pipe_end(dest.get().to_bits());
         }
+        // Read after the pipe loop: a destination's `end()` can destroy us too.
+        let destroyed_by_listener =
+            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.close_pending)
+                .unwrap_or(false);
         if destroyed_by_listener {
             // `destroy()` queued its own `'error'`/`'close'`.
             return;
@@ -657,42 +658,23 @@ pub(crate) fn is_paused(handle: Handle) -> f64 {
 /// The bytes `res.unshift(chunk, encoding)` puts back, as Node's
 /// `Buffer.from(chunk, encoding)`; `None` for a value that is neither a string
 /// nor bytes.
-fn unshift_bytes(chunk: f64, encoding: Option<String>) -> Option<Vec<u8>> {
+fn unshift_bytes(chunk: f64, encoding: f64) -> Option<Vec<u8>> {
+    unsafe extern "C" {
+        fn js_encoding_tag_from_value(value: f64) -> i32;
+        fn js_buffer_from_value(value: i64, encoding: i32) -> *mut perry_ffi::BufferHeader;
+    }
     let value = perry_ffi::JsValue::from_bits(chunk.to_bits());
-    if let Some(text) = value.to_owned_string() {
-        let encoding = encoding
-            .unwrap_or_else(|| "utf8".to_string())
-            .to_ascii_lowercase()
-            .replace(['-', '_'], "");
-        return Some(match encoding.as_str() {
-            "hex" => text
-                .as_bytes()
-                .chunks_exact(2)
-                .map_while(|pair| {
-                    std::str::from_utf8(pair)
-                        .ok()
-                        .and_then(|digits| u8::from_str_radix(digits, 16).ok())
-                })
-                .collect(),
-            "base64" | "base64url" => {
-                use perry_base64::Engine as _;
-                let cleaned: String = text
-                    .chars()
-                    .filter(|c| !c.is_whitespace() && *c != '=')
-                    .map(|c| match c {
-                        '-' => '+',
-                        '_' => '/',
-                        c => c,
-                    })
-                    .collect();
-                perry_base64::engine::general_purpose::STANDARD_NO_PAD
-                    .decode(cleaned)
-                    .unwrap_or_default()
-            }
-            "latin1" | "binary" | "ascii" => text.chars().map(|c| c as u32 as u8).collect(),
-            "utf16le" | "ucs2" => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-            _ => text.into_bytes(),
-        });
+    if value.is_any_string() {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let chunk = scope.root_nanbox(chunk);
+        let tag = unsafe { js_encoding_tag_from_value(encoding) };
+        let buffer = scope
+            .root_addr(unsafe { js_buffer_from_value(chunk.get().to_bits() as i64, tag) } as i64);
+        return Some(perry_ffi::bytes::no_gc(|guard| {
+            perry_ffi::read_buffer_bytes(buffer.get() as *const perry_ffi::BufferHeader, guard)
+                .unwrap_or(&[])
+                .to_vec()
+        }));
     }
     perry_ffi::bytes::no_gc(|scope| perry_ffi::bytes::borrow(value, scope).map(<[u8]>::to_vec))
 }
@@ -726,7 +708,8 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
     }
     let encoding = args
         .get(1)
-        .and_then(|value| perry_ffi::JsValue::from_bits(value.to_bits()).to_owned_string());
+        .copied()
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
     let Some(bytes) = unshift_bytes(chunk, encoding) else {
         let received = crate::client_incoming_emitter::describe_received(chunk);
         let error = perry_ffi::error_value_with_code(
