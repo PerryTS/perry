@@ -3511,6 +3511,7 @@ pub(crate) mod booleans;
 #[cfg(test)]
 mod const_read_binding_tests;
 pub(crate) mod heal_holder;
+pub(crate) mod held_extent;
 pub(crate) mod held_len;
 #[cfg(test)]
 mod index_get_claim_tests;
