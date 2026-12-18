@@ -36,7 +36,13 @@ pub(crate) fn source(m: &mut Model, call: CallId, src: NodeId) -> NodeId {
 /// SpeciesConstructor reads constructor and @@species. Construct the
 /// returned constructor with the algorithm's exact argument list, with
 /// the intrinsic result alongside it for the default/nullish case.
-fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>, arg_list: ArgList) {
+fn species(
+    m: &mut Model,
+    t: Tok,
+    call: CallId,
+    args: Vec<NodeId>,
+    arg_list: ArgList,
+) -> (NodeId, NodeId) {
     let recv = m.node_l("typed-exemplar");
     m.add_tok(recv, t);
     let ca = m.atom("constructor");
@@ -65,6 +71,7 @@ fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>, arg_list: Arg
         },
     );
     m.cons(sp, Cons::New { call: made });
+    (ctor, sp)
 }
 
 /// `ArrayBuffer.prototype.slice` / `SharedArrayBuffer.prototype.slice`
@@ -191,11 +198,18 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 "at" => ret_prim(m, call, prim::NUM | prim::BIGINT | prim::UNDEF),
                 "copyWithin" | "fill" => ret_tok(m, call, t),
                 "with" => {
-                    fresh(m, call);
-                } // SameType, no species.
+                    // SameType, no species (R-TA-SLICE-OWNER).
+                    let out = fresh(m, call);
+                    crate::ta_slice::record(m, out, t, None);
+                }
                 "slice" => {
-                    fresh(m, call);
-                    species(m, t, call, vec![num], ArgList::Complete);
+                    let out = fresh(m, call);
+                    let sp = if m.ta_slice_sabotage {
+                        None
+                    } else {
+                        Some(species(m, t, call, vec![num], ArgList::Complete))
+                    };
+                    crate::ta_slice::record(m, out, t, sp);
                 }
                 _ => {
                     let out = same_memory(m, call, recv);

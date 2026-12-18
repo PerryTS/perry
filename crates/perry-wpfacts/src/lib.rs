@@ -72,6 +72,7 @@ mod site_reps;
 mod dv_watch;
 mod ta_elements;
 mod typeof_kinds;
+mod ta_slice;
 pub use shadow_writes::{ShadowLists, ShadowWrites};
 pub mod signatures;
 mod solve;
@@ -710,6 +711,8 @@ fn generate<'a>(
     g.m.const_number_sabotage = cfg.sabotage.as_deref() == Some("constnum");
     g.m.dv_readonly_off = !dv_watch::enabled();
     g.m.dv_readonly_sabotage = cfg.sabotage.as_deref() == Some("dvreadonly");
+    g.m.ta_slice_off = !ta_slice::enabled();
+    g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
     g.m.arr_cap_sabotage = matches!(cfg.sabotage.as_deref(), Some("arrcap" | "densebirth"));
     g.m.arr_floor_sabotage = cfg.sabotage.as_deref() == Some("arrfloor");
     g.m.arr_append_sabotage = cfg.sabotage.as_deref() == Some("arrappend");

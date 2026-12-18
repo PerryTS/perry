@@ -136,9 +136,83 @@ fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     (admitted && !m.foreign.contains_key(&tm)).then_some(kind)
 }
 
+/// The owner kind of template `tm`: a program birth (`owner_kind`) or a
+/// `slice` / `with` result (R-TA-SLICE-OWNER, `slices`).
+fn owner(m: &Model, slices: &HashMap<u32, u8>, tm: u32) -> Option<u8> {
+    owner_kind(m, tm).or_else(|| slices.get(&tm).copied())
+}
+
+/// The kind of view template `tm`, or `None`. `depth` bounds the
+/// recursion through views of views (a cycle is refused).
+fn view_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Option<u8> {
+    let (keeps, srcs) = m.ta_views.get(&tm)?;
+    if !keeps || depth > 8 || srcs.is_empty() {
+        return None;
+    }
+    let mut kind = None;
+    for &t in srcs {
+        let TokKind::Obj(stm, _) = m.toks[t as usize] else {
+            return None;
+        };
+        if t == TOP || m.is_marker(t) {
+            return None;
+        }
+        let k = owner(m, slices, stm).or_else(|| view_kind(m, slices, stm, depth + 1))?;
+        match kind {
+            None => kind = Some(k),
+            Some(j) if j == k => {}
+            Some(_) => return None,
+        }
+    }
+    kind
+}
+
+use std::collections::HashMap;
+
+/// R-TA-SLICE-OWNER: the element kind of a `slice` / `with` receiver
+/// template, owner or not: a program `new K(..)` birth (`ta_elem`, or
+/// `ta_site_kind` whatever its argument), an intrinsic construct of one
+/// kind (`ta_site_kind`), a slice owner, or a `subarray` view of such
+/// (its sources' kind). Only the kind matters: the result is a copy.
+fn elem_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Option<u8> {
+    if let Some(&k) = m.ta_elem.get(&tm) {
+        return Some(k);
+    }
+    if let Some(&k) = m.ta_site_kind.get(&tm) {
+        if k != crate::ta_slice::TA_SITE_KIND_MIXED {
+            return Some(k);
+        }
+    }
+    if let Some(&k) = slices.get(&tm) {
+        return Some(k);
+    }
+    let (keeps, srcs) = m.ta_views.get(&tm)?;
+    if !keeps || depth > 8 || srcs.is_empty() {
+        return None;
+    }
+    let mut kind = None;
+    for &t in srcs {
+        let TokKind::Obj(stm, _) = m.toks[t as usize] else {
+            return None;
+        };
+        if t == TOP || m.is_marker(t) {
+            return None;
+        }
+        let k = elem_kind(m, slices, stm, depth + 1)?;
+        match kind {
+            None => kind = Some(k),
+            Some(j) if j == k => {}
+            Some(_) => return None,
+        }
+    }
+    kind
+}
+
 /// R-TA-VIEW: what the views of the program give the element sites.
 #[derive(Default)]
 struct Views {
+    /// R-TA-SLICE-OWNER: the slice / with result templates that are owners.
+    slices: HashMap<u32, u8>,
     /// The roots whose buffer may be observed.
     exposed: std::collections::HashSet<u32>,
     /// An exposed template has unknown roots: every view is open.
@@ -161,8 +235,13 @@ fn roots(m: &Model, tm: u32, depth: u32, out: &mut std::collections::HashSet<u32
 }
 
 impl Views {
-    fn new(m: &Model, probe: Option<&mut Vec<String>>) -> Views {
+    fn new(m: &Model, mut probe: Option<&mut Vec<String>>) -> Views {
         let mut v = Views::default();
+        v.slices = crate::ta_slice::kinds(
+            m,
+            &|slices, tm| elem_kind(m, slices, tm, 0),
+            probe.as_deref_mut(),
+        );
         let mut seen: std::collections::HashSet<u32> = m.ta_buffer_seen.iter().copied().collect();
         // R-DV-READONLY: the sources of an open watch are seen.
         seen.extend(crate::dv_watch::seen(m, probe));
@@ -189,32 +268,13 @@ impl Views {
             || !roots(m, tm, 0, &mut rs)
             || rs
                 .iter()
-                .any(|r| self.exposed.contains(r) || owner_kind(m, *r).is_none())
+                .any(|r| self.exposed.contains(r) || owner(m, &self.slices, *r).is_none())
     }
 
     /// The kind of view template `tm`, or `None`. `depth` bounds the
     /// recursion through views of views (a cycle is refused).
     fn kind(&self, m: &Model, tm: u32, depth: u32) -> Option<u8> {
-        let (keeps, srcs) = m.ta_views.get(&tm)?;
-        if !keeps || depth > 8 || srcs.is_empty() {
-            return None;
-        }
-        let mut kind = None;
-        for &t in srcs {
-            let TokKind::Obj(stm, _) = m.toks[t as usize] else {
-                return None;
-            };
-            if t == TOP || m.is_marker(t) {
-                return None;
-            }
-            let k = owner_kind(m, stm).or_else(|| self.kind(m, stm, depth + 1))?;
-            match kind {
-                None => kind = Some(k),
-                Some(j) if j == k => {}
-                Some(_) => return None,
-            }
-        }
-        kind
+        view_kind(m, &self.slices, tm, depth)
     }
 }
 
@@ -247,7 +307,7 @@ fn node_kind(m: &Model, views: &Views, n: NodeId) -> Result<(u8, bool, bool), &'
         if m.is_marker(t) {
             return Err("receiver:marker");
         }
-        let k = match owner_kind(m, tm) {
+        let k = match owner(m, &views.slices, tm) {
             Some(k) => k,
             None if m.ta_views.contains_key(&tm) && views.open(m, tm) => {
                 return Err("receiver:view-open");
