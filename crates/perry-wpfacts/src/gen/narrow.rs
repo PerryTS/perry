@@ -69,6 +69,23 @@
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
 //!
+//! ## The arm that completes (rule EXIT-ARM)
+//!
+//! After `if (c) A else B` with exactly one arm that always leaves, the
+//! statements that follow run when the test selected the other arm, after
+//! that arm ran (ECMA-262 14.6.2: the test is evaluated once, then the
+//! selected arm; 14.2.2: the next statement of the list runs when it
+//! completes normally). A local that arm does not write still holds the
+//! value the test saw: the early-exit narrowing's start. A local it may
+//! write holds that value or a value one of its writes produced: its
+//! narrowing is pushed already written, so every read after the `if` sees
+//! the end node, the clipped value joined with the writes the `if` made (a
+//! collector registered before the `if` is walked, as rule DA's;
+//! `Gen::exit_arm_begin`). The test's bound says nothing of a written
+//! value, so such a narrowing carries no `below_length`/`below_local`
+//! use (`Narrow::unwritten`). `PERRY_FACTS_SABOTAGE=exitnarrow` pushes the
+//! narrowing unwritten again (the negative control).
+//!
 //! ## Writes on a leaving path
 //!
 //! A write ends the start reads for the code it can reach, not for the
@@ -220,6 +237,25 @@ fn stmt_writes(s: &Stmt, id: u32) -> bool {
         hit
     }
     declares(s, id) || stmt_has(s, &mut |e| writes(e, id))
+}
+
+/// The locals running `s` may write, as `stmt_writes` judges one local.
+fn written_locals(s: &Stmt, out: &mut Vec<u32>) {
+    fn declared(s: &Stmt, out: &mut Vec<u32>) {
+        match s {
+            Stmt::Let { id, .. } => out.push(*id),
+            Stmt::Try { catch: Some(c), .. } => out.extend(c.param.as_ref().map(|(l, _)| *l)),
+            _ => {}
+        }
+        perry_hir::walker::stmt_for_each_child(s, &mut |c| declared(c, out));
+    }
+    declared(s, out);
+    stmt_has(s, &mut |e| {
+        if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e {
+            out.push(*l);
+        }
+        false
+    });
 }
 
 /// Rule FOR-ASSIGN on (`PERRY_FACTS_FOR_ASSIGN=0`: a counter its `for` init
@@ -563,6 +599,68 @@ impl<'a> Gen<'a> {
             return true;
         }
         !self.leaving_write_sabotage && !(always_exits(branch) && jumps_leave(branch))
+    }
+
+    /// Rule EXIT-ARM (module docs, "The arm that completes"). Before the
+    /// statement `s` of a list is walked: when `s` is an `if` with exactly
+    /// one arm that always leaves, one collector per local of the body
+    /// (`scope_locals`) that the other arm may write (`stmt_writes`: an
+    /// assignment, an update or a `var` declarator anywhere in it, nested
+    /// statements and loops included; no closure writes such a local).
+    /// Every write of the local while the `if` is walked reaches its
+    /// collector (`narrowed_write`); the test's and the leaving arm's
+    /// writes reach it too, which only widens it. How many it pushed
+    /// (`exit_arm_end`).
+    pub(crate) fn exit_arm_begin(&mut self, fx: &Fx, s: &Stmt) -> usize {
+        let Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } = s
+        else {
+            return 0;
+        };
+        if self.exit_narrow_sabotage || !self.narrow_scope_covers(fx.f) {
+            return 0;
+        }
+        let then_exits = always_exits(then_branch);
+        let else_exits = else_branch.as_deref().is_some_and(always_exits);
+        let arm: &[Stmt] = match (then_exits, else_exits) {
+            (true, false) => else_branch.as_deref().unwrap_or(&[]),
+            (false, true) => then_branch,
+            _ => return 0,
+        };
+        let Some((_, scope)) = self.narrow_scope.as_ref() else {
+            return 0;
+        };
+        let mut ids: Vec<u32> = Vec::new();
+        for a in arm {
+            written_locals(a, &mut ids);
+        }
+        ids.retain(|x| scope.contains(x));
+        ids.sort_unstable();
+        ids.dedup();
+        let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
+        for &x in &ids {
+            let c = self.tmp("exit-arm");
+            self.zs_carrier(c);
+            self.def_collect.push((fx.module, x, fx.f, c));
+            self.def_collect_web.push(None);
+        }
+        self.m.cur_fn = prev;
+        ids.len()
+    }
+
+    /// After the `if` (`exit_arm_begin` pushed `k`): the written locals
+    /// and their collectors, for the early-exit guard's narrowings
+    /// (`Gen::exit_arm_written`, `narrow_guard_facts`).
+    pub(crate) fn exit_arm_end(&mut self, k: usize) -> Vec<(u32, NodeId)> {
+        let at = self.def_collect.len() - k;
+        self.def_collect_web.truncate(at);
+        self.def_collect
+            .drain(at..)
+            .map(|(_, id, _, c)| (id, c))
+            .collect()
     }
 
     /// Before walking a loop: a narrowed local it writes is read through the
@@ -2221,6 +2319,17 @@ impl<'a> Gen<'a> {
             let end = self.tmp("guard-end");
             self.zs_carrier(end);
             self.m.edge(start, end);
+            // Rule EXIT-ARM: the arm that completed may have written the
+            // local since the test: the reads see the end, which holds the
+            // writes the `if` made.
+            let arm_writes = self
+                .exit_arm_written
+                .iter()
+                .find(|w| w.0 == id)
+                .map(|w| w.1);
+            if let Some(c) = arm_writes {
+                self.m.edge(c, end);
+            }
             if self.m.named_lengths {
                 let local = self.local(mi, id);
                 self.named_reads(local, &[start, end]);
@@ -2231,7 +2340,7 @@ impl<'a> Gen<'a> {
                 f,
                 start,
                 end,
-                written: false,
+                written: arm_writes.is_some(),
                 in_update: false,
                 jumps: self.jumps,
                 tries: self.tries,

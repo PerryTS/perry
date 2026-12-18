@@ -526,6 +526,14 @@ pub struct Gen<'a> {
     /// Rule ALIAS-GUARD: the `(v, x)` pairs of `let v = x` right before
     /// the early-exit guard being narrowed (`narrow::guard_aliases`).
     pub(crate) guard_aliases: Vec<(u32, u32)>,
+    /// Rule EXIT-ARM (`Gen::exit_arm_begin`): while the early-exit guard
+    /// after an `if` is narrowed, the locals the arm that completes may
+    /// write, each with the collector of the writes the `if` made.
+    pub(crate) exit_arm_written: Vec<(u32, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=exitnarrow`): the early-exit
+    /// guard narrows a local the completing arm wrote as if the arm had not
+    /// run.
+    pub exit_narrow_sabotage: bool,
     /// A name-keyed fold (`Expr::WeakRefDeref`, the FinalizationRegistry
     /// pair) is also the ordinary method call its helper makes on a
     /// receiver of another kind (`reach::name_folds`).
@@ -1075,6 +1083,8 @@ impl<'a> Gen<'a> {
             guard_ranges: true,
             guard_presence: true,
             guard_aliases: Vec::new(),
+            exit_arm_written: Vec::new(),
+            exit_narrow_sabotage: false,
             name_folds: true,
             leaving_writes: true,
             zs_ok: false,
