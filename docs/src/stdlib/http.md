@@ -218,6 +218,8 @@ change the constructor inherited by existing instances.
 
 `Headers` and `FormData` are iterable and can be passed to
 `Object.fromEntries`, which respects an own `Symbol.iterator` override.
+Their default `[Symbol.iterator]()` methods return iterators whose `next()`
+yields one `[name, value]` pair at a time.
 Symbol presence checks (`Symbol.iterator in headers`) do not invoke property getters.
 
 ## Axios

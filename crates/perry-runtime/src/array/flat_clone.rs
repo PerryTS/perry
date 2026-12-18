@@ -474,31 +474,8 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
         return unsafe { js_array_from_string_codepoints(s_ptr) };
     }
 
-    // Small native handles (Fetch Headers, streams, timers, etc.) are NaN-boxed
-    // as pointer-shaped ids. `Array.from(handle)` / `[...handle]` reach this
-    // helper after codegen strips the tag, so ask the generic iterator resolver
-    // before treating the id as a non-array and returning [].
+    // The handle iterator was tried above. A remaining id has no heap header.
     if crate::value::addr_class::is_small_handle(raw_addr) {
-        if let Some(dispatch) = crate::object::handle_property_dispatch() {
-            let method = b"@@iterator";
-            let iter_fn = unsafe { dispatch(raw_addr as i64, method.as_ptr(), method.len()) };
-            let fn_raw = crate::value::js_nanbox_get_pointer(iter_fn) as usize;
-            if iter_fn.to_bits() != crate::value::TAG_UNDEFINED
-                && fn_raw >= 0x10000
-                && crate::closure::is_closure_ptr(fn_raw)
-            {
-                let fn_ptr = fn_raw as *const crate::closure::ClosureHeader;
-                let iter =
-                    crate::closure::js_closure_call0(fn_ptr, crate::closure::plain_call_receiver());
-                if js_array_is_array(iter).to_bits() == crate::value::TAG_TRUE {
-                    let ptr = crate::value::js_nanbox_get_pointer(iter) as *mut ArrayHeader;
-                    if !ptr.is_null() {
-                        return ptr;
-                    }
-                }
-                return js_iterator_to_array(iter);
-            }
-        }
         return js_array_alloc(0);
     }
 

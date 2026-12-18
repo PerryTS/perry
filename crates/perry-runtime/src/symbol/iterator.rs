@@ -603,10 +603,7 @@ pub(crate) fn iterator_from_method(value: f64, method: f64) -> Option<f64> {
         fn_ptr,
         crate::closure::JsThis::from_f64(value.get_nanbox_f64()),
     );
-    // Host-backed entries methods return arrays; protocol consumers require next().
-    if crate::array::js_array_is_array(iter).to_bits() == crate::value::TAG_TRUE {
-        return Some(crate::array::array_values_iter(iter));
-    }
+    // The returned object supplies [[NextMethod]] even when it is itself an Array.
     if !is_object_value(iter) {
         throw_iterator_result_not_object();
     }
