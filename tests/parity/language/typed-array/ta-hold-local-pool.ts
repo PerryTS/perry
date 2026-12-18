@@ -13,6 +13,9 @@ function fill(b: any, n: number): number {
 function local(kind: number, n: number): string {
   var b: any = kind === 0 ? Buffer.allocUnsafe(16) : kind === 1 ? Buffer.from("abcdefghij")
     : kind === 2 ? Buffer.alloc(32) : Buffer.allocUnsafe(9000).fill(3);
+  // allocUnsafe bytes are whatever the pool held: give them a value before the
+  // checksum reads them (a call on the view, not a write of the local).
+  if (kind === 0) b.fill(9);
   var s = 0;
   for (var i = 0; i < n; i++) {
     b[i % b.length] = (i * 13) & 255;
