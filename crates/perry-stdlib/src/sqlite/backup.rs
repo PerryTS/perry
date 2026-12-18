@@ -1,7 +1,7 @@
 use super::*;
 use perry_runtime::{
-    buffer::is_registered_buffer, js_get_string_pointer_unified, js_object_alloc,
-    js_object_set_field_by_name, js_string_from_bytes, JSValue, ObjectHeader, StringHeader,
+    buffer::is_registered_buffer, js_get_string_pointer_unified, js_object_set_field_by_name,
+    js_string_from_bytes, JSValue, ObjectHeader, StringHeader,
 };
 use rusqlite::{ffi, Connection, OpenFlags};
 use std::ffi::{CStr, CString};
@@ -28,14 +28,6 @@ pub(crate) struct NodeSqliteBackupError {
     pub(crate) message: String,
     pub(crate) errcode: Option<i32>,
     pub(crate) errstr: Option<String>,
-}
-
-pub(crate) fn sqlite_errstr(code: i32) -> String {
-    unsafe {
-        CStr::from_ptr(ffi::sqlite3_errstr(code))
-            .to_string_lossy()
-            .into_owned()
-    }
 }
 
 pub(crate) unsafe fn sqlite_error_from_db(db: *mut ffi::sqlite3) -> NodeSqliteBackupError {
@@ -294,26 +286,6 @@ pub(crate) unsafe fn parse_node_sqlite_backup_options(
     options
 }
 
-/// The `{ totalPages, remainingPages }` argument of a backup progress call.
-pub(crate) unsafe fn backup_progress_info(total_pages: i32, remaining_pages: i32) -> f64 {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let info = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
-    let total_key = js_string_from_bytes(b"totalPages".as_ptr(), "totalPages".len() as u32);
-    js_object_set_field_by_name(
-        info.get_raw_mut_ptr::<ObjectHeader>(),
-        total_key,
-        f64::from_bits(JSValue::number(total_pages as f64).bits()),
-    );
-    let remaining_key =
-        js_string_from_bytes(b"remainingPages".as_ptr(), "remainingPages".len() as u32);
-    js_object_set_field_by_name(
-        info.get_raw_mut_ptr::<ObjectHeader>(),
-        remaining_key,
-        f64::from_bits(JSValue::number(remaining_pages as f64).bits()),
-    );
-    f64::from_bits(JSValue::object_ptr(info.get_raw_mut_ptr::<ObjectHeader>() as *mut u8).bits())
-}
-
 /// Copy `source` into the database at `path`. `progress(total, remaining)`
 /// runs between steps; returning `false` stops the copy (its exception is
 /// pending on the source database).
@@ -358,10 +330,8 @@ pub(crate) unsafe fn perform_node_sqlite_backup(
     let mut result = Ok(());
 
     loop {
-        let rc = ffi::sqlite3_backup_step(backup, step_pages);
-        total_pages = ffi::sqlite3_backup_pagecount(backup);
-        let remaining_pages = ffi::sqlite3_backup_remaining(backup);
-
+        let (rc, total, remaining_pages) = backup_step(backup, step_pages);
+        total_pages = total;
         if remaining_pages != 0
             && options.progress.is_some()
             && !progress(total_pages, remaining_pages)
