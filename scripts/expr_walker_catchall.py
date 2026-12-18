@@ -101,9 +101,9 @@ def body_end(s, b):
 def scan_text(text):
     """Yield (fn_name, line) for each catch-all walker in one file's text."""
     s = strip(text)
-    test_mod = TEST_MOD.search(s)
-    if test_mod:
-        s = s[: test_mod.start()]
+    for test_mod in TEST_MOD.finditer(s):
+        end = body_end(s, test_mod.end() - 1)
+        s = s[: test_mod.start()] + re.sub(r"[^\n]", " ", s[test_mod.start(): end + 1]) + s[end + 1:]
     for m in re.finditer(r"\bfn\s+(\w+)\s*(<[^{;]*?>)?\s*\(", s):
         name = m.group(1)
         b = s.find("{", m.end())
@@ -115,7 +115,8 @@ def scan_text(text):
             continue
         if len(set(HIR_VARIANT.findall(body))) < 4:
             continue
-        if not re.search(r"\b" + re.escape(name) + r"\s*\(", body):
+        # A direct call `name(` or the fn passed as a callback, `.all(name)`.
+        if not re.search(r"\b" + re.escape(name) + r"\s*\(|\.\w+\(\s*" + re.escape(name) + r"\s*\)", body):
             continue
         if not CATCH_ALL.search(body) or DELEGATES.search(body):
             continue
@@ -249,8 +250,10 @@ def self_test():
             + "fn swc(e: &ast::Expr) { match e { Expr::A => swc(e), Expr::B => {} Expr::C => {} Expr::D => {} _ => {} } }\n"
             + "// fn commented(e: &Expr) { match e { Expr::A => commented(e), _ => {} } }\n"
             + "#[cfg(test)]\nmod tests {\n" + WALKER.format(name="in_tests", tail="{}") + "}\n"
+            + "fn after_tests(e: &Expr) -> bool { match e { Expr::A(v) => v.iter().all(after_tests), "
+            + "Expr::B => true, Expr::C => true, Expr::D => true,\n_ => false } }\n"
         )
-        assert dict(scan(root)) == {"skips": ["crates/perry-hir/src/a.rs:2"]}, dict(scan(root))
+        assert dict(scan(root)) == {"skips": ["crates/perry-hir/src/a.rs:2"], "after_tests": ["crates/perry-hir/src/a.rs:56"]}, dict(scan(root))
         assert check(root) == 1, "a walker missing from the baseline must fail"
         assert update(root) == 0 and check(root) == 0
         (src / "b.rs").write_text(WALKER.format(name="skips", tail="false"))
