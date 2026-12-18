@@ -881,7 +881,14 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
                 let attached = ctx.block().icmp_uge(I32, &live, &min_len.to_string());
                 let next = ctx.new_block("indexed.owner.attached");
                 let next_l = ctx.block_label(next);
-                ctx.block().cond_br(&attached, &next_l, slow);
+                // The miss goes through its own block: a proof-only region
+                // (R-REGION-ASSIGN) keeps this one test while no fact proves
+                // the owner never detached (`lower`, `entry_checked`).
+                let detached = ctx.new_cold_block("indexed.owner.detached");
+                let detached_l = ctx.block_label(detached);
+                ctx.block().cond_br(&attached, &next_l, &detached_l);
+                ctx.current_block = detached;
+                ctx.block().br(slow);
                 ctx.current_block = next;
             }
             exact_len.map(|n| n.to_string()).unwrap_or(live)
@@ -1694,7 +1701,9 @@ fn emit_body(
 /// R-REGION-ASSIGN: true when every entry check `lower` would emit folds at
 /// compile time, so the region has no reachable original copy: the number
 /// inputs, owner kinds, separation, metadata, start, extent and index windows
-/// are all proven. `lower` re-checks the emitted entry block by block.
+/// are all proven. `lower` re-checks the emitted entry block by block. The
+/// live-length test of a proven owner (`admit_owner`) is the one entry check
+/// that stays: no fact proves an owner never detached.
 fn proof_only(
     ctx: &FnCtx<'_>,
     p: &Plan,
@@ -2090,8 +2099,12 @@ pub(super) fn lower(
     let scan_start = ctx.func.num_blocks();
     // R-REGION-ASSIGN: the emitted entry must have no branch to the original
     // copy (`proof_only` predicted that); otherwise only the original runs.
+    // The one exception is the live-length test of a proven owner
+    // (`admit_owner`, #17162: the facts do not see every detach route); no
+    // fact proves an owner never detached, so a proof-only region keeps it.
     let entry_checked = std::iter::once(entry_block)
         .chain(entry_blocks_start..scan_start)
+        .filter(|i| !ctx.func.blocks()[*i].label.starts_with("indexed.owner.detached"))
         .any(|i| ctx.func.blocks()[i].branches_to(&slow_l));
     debug_assert!(!(assigned && entry_checked), "proof_only mispredicted");
     ctx.current_block = fast_idx;
