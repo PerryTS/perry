@@ -276,22 +276,19 @@ pub(crate) unsafe fn selected_normalized_constant(
         module_name
     };
 
-    // #3906/#3679: node:v8 lifecycle namespaces. `v8.startupSnapshot` /
-    // `v8.promiseHooks` are object-valued exports; resolve them to dedicated
-    // native-module namespace objects so `typeof === "object"` and their
-    // methods dispatch through `dispatch_native_module_method`. Handled here
-    // (rather than only in the codegen `js_native_module_property_by_name`
-    // path) so dynamic reads — `v8["promiseHooks"]`, `const { promiseHooks } =
-    // v8` — resolve to the same object instead of `undefined`.
+    // Default and named reads share the export's existing live binding,
+    // whichever form initializes the namespace first.
     if module_name == "v8" && matches!(property, "startupSnapshot" | "promiseHooks") {
-        let submodule = if property == "startupSnapshot" {
-            "v8.startupSnapshot"
+        let (member, namespace) = if property == "startupSnapshot" {
+            ("startupSnapshot", "v8.startupSnapshot")
         } else {
-            "v8.promiseHooks"
+            ("promiseHooks", "v8.promiseHooks")
         };
-        return Some(js_create_native_module_namespace(
-            submodule.as_ptr(),
-            submodule.len(),
+        return Some(super::selected_native_export_value(
+            "v8",
+            member,
+            false,
+            || js_create_native_module_namespace(namespace.as_ptr(), namespace.len()),
         ));
     }
 

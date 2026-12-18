@@ -639,6 +639,7 @@ unsafe fn node_sqlite_path_bytes(value: f64) -> Option<Vec<u8>> {
 // ---- prototype -----------------------------------------------------------
 
 fn install_db_prototype(proto: &mut PayloadPrototype) {
+    proto.writable_prototype();
     proto.method_enumerable("open", builtin!(db_open_thunk, 0));
     proto.method_enumerable("close", builtin!(db_close_thunk, 0));
     proto.method_enumerable("prepare", builtin!(db_prepare_thunk, 2));

@@ -34,6 +34,8 @@ pub(crate) use static_exports::{
     call_minted as call_minted_native_export,
     js_native_export_617373657274_417373657274 as assert_assert_export,
     js_native_export_617373657274_417373657274696f6e4572726f72 as assert_assertion_error_export,
+    js_native_export_646e732f70726f6d69736573_5265736f6c766572 as dns_promises_resolver_export,
+    js_native_export_646e73_5265736f6c766572 as dns_resolver_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
     stream_export_value,

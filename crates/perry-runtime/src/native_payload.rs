@@ -87,12 +87,21 @@ pub struct NativePayloadFamily {
 /// [`NativePayloadFamily::install_prototype`].
 pub struct PayloadPrototype {
     proto: *mut ObjectHeader,
+    writable_prototype: bool,
 }
 
 impl PayloadPrototype {
     /// A builder over a prototype handed to a binding's installer.
     pub(crate) fn from_raw(proto: *mut ObjectHeader) -> Self {
-        Self { proto }
+        Self {
+            proto,
+            writable_prototype: false,
+        }
+    }
+
+    /// The constructor exposes a writable `prototype` data property.
+    pub fn writable_prototype(&mut self) {
+        self.writable_prototype = true;
     }
     /// LazyTransform's inherited state getters (first state read initializes).
     pub fn lazy_stream_state_getters(&mut self) {
@@ -199,7 +208,7 @@ pub fn install_on_prototype(proto: *mut ObjectHeader, install: fn(&mut PayloadPr
         // Its caller hands us a raw prototype pointer, so keep the heap fixed
         // until every method has been attached.
         let _no_move = crate::gc::GcSuppressScope::new();
-        install(&mut PayloadPrototype { proto });
+        install(&mut PayloadPrototype::from_raw(proto));
     }
 }
 
@@ -373,7 +382,7 @@ fn family_prototype(family: &NativePayloadFamily) -> *mut ObjectHeader {
     if proto.is_null() {
         return proto;
     }
-    let mut builder = PayloadPrototype { proto };
+    let mut builder = PayloadPrototype::from_raw(proto);
     (family.install_prototype)(&mut builder);
     if crate::value::JSValue::from_bits(constructor.to_bits()).is_pointer() {
         let constructor_ptr = crate::value::js_nanbox_get_pointer(constructor) as usize;
@@ -385,7 +394,7 @@ fn family_prototype(family: &NativePayloadFamily) -> *mut ObjectHeader {
         crate::object::set_builtin_property_attrs(
             constructor_ptr,
             "prototype".to_string(),
-            crate::object::PropertyAttrs::new(false, false, false),
+            crate::object::PropertyAttrs::new(builder.writable_prototype, false, false),
         );
         let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
         // Spec shape for `constructor`: writable, NOT enumerable, configurable.

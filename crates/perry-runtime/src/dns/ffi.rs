@@ -258,12 +258,20 @@ pub extern "C" fn js_dns_get_default_result_order(_args: i64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dns_resolver_new(args: i64) -> f64 {
-    boxed_pointer(resolver_object(stored_servers(), first_arg(args)) as *const u8)
+    boxed_pointer(resolver_object(
+        stored_servers(),
+        first_arg(args),
+        crate::object::native_module::dns_resolver_export,
+    ) as *const u8)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dns_promises_resolver_new(args: i64) -> f64 {
-    boxed_pointer(resolver_object(stored_promise_servers(), first_arg(args)) as *const u8)
+    boxed_pointer(resolver_object(
+        stored_promise_servers(),
+        first_arg(args),
+        crate::object::native_module::dns_promises_resolver_export,
+    ) as *const u8)
 }
 
 #[unsafe(no_mangle)]
