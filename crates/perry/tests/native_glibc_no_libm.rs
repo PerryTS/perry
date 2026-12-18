@@ -28,7 +28,9 @@ const NODE_OUTPUT: &str = concat!(
 const LIBM_NAMES: &[&str] = &[
     "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cos", "cosh", "exp", "expm1",
     "hypot", "log", "log10", "log1p", "log2", "pow", "sin", "sincos", "sinh", "tan", "tanh",
-    "atan2f", "expf", "logf", "log2f", "powf", "sinf", "sincosf",
+    "atan2f", "expf", "logf", "log2f", "powf", "sinf", "sincosf", "exp2", "acosf", "acoshf",
+    "asinf", "asinhf", "atanf", "atanhf", "cosf", "coshf", "exp2f", "expm1f", "hypotf", "log10f",
+    "log1pf", "sinhf", "tanf", "tanhf",
 ];
 
 fn tool(binary: &Path, program: &str, args: &[&str]) -> String {
