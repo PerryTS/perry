@@ -410,6 +410,8 @@ pub(super) fn cic_pat(p: &ast::Pat, out: &mut HashSet<String>) {
         in_cl: false,
         targets: false,
         hidden_members: false,
+        own: Vec::new(),
+        shadowing: true,
         out,
     });
 }
