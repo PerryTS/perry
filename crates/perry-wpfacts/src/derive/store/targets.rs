@@ -8,7 +8,8 @@ use super::*;
 /// property)? The literal is born by OrdinaryObjectCreate(%Object.prototype%)
 /// (13.2.5.5) with writable data properties (CreateDataPropertyOrThrow),
 /// and its own accessors only from `get` / `set` entries. Own: no accessor
-/// of the key and no accessor definition under it, no computed store onto
+/// of the key and no accessor definition under it, no data definition of
+/// the key (rule D2 marks no HARD), no computed store onto
 /// it (a computed `__proto__` [[Set]] relinks it, B.3.1), never HARD (no
 /// freeze / seal / preventExtensions, defineProperty, delete, relink or
 /// Proxy target: E5-E9), not escaped (no unknown code holds it) and no
@@ -45,6 +46,14 @@ pub(in crate::derive) fn literal_store(
     if m.accessors.contains_key(&(t, a)) || m.accessor_keys.get(&t).is_some_and(|k| k.contains(&a))
     {
         return Err("an accessor of the key on the known object".into());
+    }
+    // A key a data descriptor defines, at birth (BD-A, `birth_attrs`) or
+    // later (rule D2, `defined_keys`: no HARD mark, key-scoped), may be
+    // non-writable: 10.1.9.2 step 2.a returns false and PutValue throws in
+    // strict code (6.2.5.6 step 3.h). Its attributes decide, not the
+    // literal's birth.
+    if m.birth_defined(tm, a) || m.defined_keys.get(&tm).is_some_and(|ks| ks.contains(&a)) {
+        return Err("the key was defined by a data descriptor".into());
     }
     if m.field_any.get(&t).is_some_and(|&n| {
         let nd = &m.nodes[n as usize];
