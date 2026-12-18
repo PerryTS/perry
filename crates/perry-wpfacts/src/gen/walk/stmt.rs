@@ -54,12 +54,14 @@ impl<'a> Gen<'a> {
             }
             self.last_local_set = None;
             let da = self.def_assign_begin(&cur, &ss[i]);
+            let exit_arm = self.exit_arm_begin(&cur, &ss[i]);
             // Rule STMT-COMMA: the narrowings of a statement-level comma
             // expression's leading writes outlive the statement.
             let seq = std::mem::replace(&mut self.stmt_seq, stmt_comma(&ss[i]));
             let kept = std::mem::take(&mut self.stmt_seq_kept);
             self.last_if_test = None;
             self.stmt(&cur, &ss[i]);
+            let exit_arm = self.exit_arm_end(exit_arm);
             pushed += std::mem::replace(&mut self.stmt_seq_kept, kept);
             self.stmt_seq = seq;
             pushed += self.narrow_assigned(&cur, &ss[i]);
@@ -81,11 +83,16 @@ impl<'a> Gen<'a> {
                 // Rule ALIAS-GUARD: what the test implies of `v` it implies
                 // of `x` for a `let v = x` right before it.
                 self.guard_aliases = narrow::guard_aliases(ss, i);
+                // Rule EXIT-ARM: the arm that does not leave has run by
+                // now; a local it may write holds the test's value or one
+                // of its writes (`exit_arm_begin`).
+                self.exit_arm_written = exit_arm;
                 if narrow::always_exits(then_branch) && !else_exits {
                     pushed += self.narrow_guard(&cur, condition, false);
                 } else if else_exits && !narrow::always_exits(then_branch) {
                     pushed += self.narrow_guard(&cur, condition, true);
                 }
+                self.exit_arm_written.clear();
                 self.guard_aliases.clear();
                 // Rule R-DEAD-REGION (B): a list is entered only at its start
                 // (labels jump to enclosing statements; switch cases and the
