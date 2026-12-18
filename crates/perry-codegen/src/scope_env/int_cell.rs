@@ -548,6 +548,9 @@ pub(crate) fn lower_update(
     prefix: bool,
 ) -> Result<String> {
     crate::expr::invalidate_local_write_facts(ctx, id);
+    // R-TOINT-USES admits no updated binding: `undefined++` is NaN, which the
+    // toint cell would have entered as 0.
+    debug_assert!(!is_toint(ctx, id), "update of toint cell {id}");
     let old = load_i32(ctx, id)?;
     let new = match op {
         UpdateOp::Increment => ctx.block().add(I32, &old, "1"),
