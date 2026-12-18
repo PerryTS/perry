@@ -38,6 +38,7 @@ pub fn class_prototype(ctor: f64, prototype: f64, writable: bool) {
     );
     PayloadPrototype {
         proto: any_object(prototype).unwrap(),
+        writable_prototype: false,
     }
     .data("constructor", ctor, true, false, true);
 }
@@ -71,6 +72,7 @@ pub fn data(value: f64, key: &str, v: f64, enumerable: bool) {
     let _stable = crate::gc::GcSuppressScope::new();
     PayloadPrototype {
         proto: any_object(value).unwrap(),
+        writable_prototype: false,
     }
     .data(key, v, true, enumerable, true);
 }
