@@ -440,10 +440,14 @@ fn facts_do_not_depend_on_the_worklist_order() {
 }
 
 /// The field `a` of `cloneU`'s `dst` (no birth keys, written by the keyed
-/// store): what its F line says.
+/// store): what its F line says. `a` is a late key of `dst`'s literal
+/// (R-LATE-SLOTS), so the line names its late slot; it is the `a` that is
+/// not definite (the argument literal `{ a: {} }` is born with its `a`).
 fn dst_a(dump: &str) -> String {
     dump.lines()
-        .find(|l| l.starts_with("F@") && l.contains(" F a slot=- "))
+        .find(|l| {
+            l.starts_with("F@") && l.contains(" F a slot=") && l.contains(" definite=0 ")
+        })
         .unwrap_or("")
         .to_string()
 }

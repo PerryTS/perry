@@ -462,6 +462,18 @@ fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Ato
     if !literal || tpl.per_evaluation {
         return Vec::new();
     }
+    // An object an accessor is defined on carries descriptors: the runtime
+    // adds a key to it off the family layout (the descriptor lane, class id 0,
+    // the family word gone), so no late slot holds on any object of the
+    // template. A late key's slot is the family's only while every add of it
+    // is a family add.
+    if !m.late_accessor_sabotage
+        && ts
+            .iter()
+            .any(|t| m.accessor_keys.get(t).is_some_and(|k| !k.is_empty()))
+    {
+        return Vec::new();
+    }
     let mut out: Vec<(SiteId, &str, Atom)> = Vec::new();
     for t in ts {
         let Some(fk) = m.field_keys.get(t) else {
@@ -480,6 +492,7 @@ fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Ato
                 || k == crate::model::NUM_KEY
                 || k == crate::model::ELEM
                 || crate::solve::numeric_key(k)
+                || (symbol_spelled(k) && !m.late_symbol_sabotage)
             {
                 continue;
             }
@@ -495,6 +508,19 @@ fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Ato
     }
     out.sort();
     out.into_iter().map(|(_, _, a)| a).collect()
+}
+
+/// The spelling of a Symbol key: a well-known symbol, a `Symbol.for` key, the
+/// Symbols of one `Symbol(desc)` site, or the any-Symbol shape. A late key is
+/// a String key (R-LATE-SLOTS): the family's sibling key lists, by which the
+/// runtime fills a late slot out of order, are lists of String keys, so a
+/// String key added while a Symbol's slot before it is still the hole takes
+/// the object off its family.
+fn symbol_spelled(k: &str) -> bool {
+    k == crate::model::SYM_ANY
+        || k.starts_with(crate::builtins::WK_PREFIX)
+        || k.starts_with(crate::model::SF_PREFIX)
+        || k.starts_with(crate::model::SY_PREFIX)
 }
 
 /// An accessor defined on a key the object's layout holds leaves the layout.
