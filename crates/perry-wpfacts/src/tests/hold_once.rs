@@ -60,3 +60,33 @@ fn late_hold_still_holds() {
     let pf = facts(&program("", "go(items, m);"));
     assert!(matches!(site(&pf, "()").verdict, Verdict::No(_)));
 }
+
+#[test]
+fn interpreter_as_first_holder_requests_restart() {
+    let mut m = crate::r#gen::Gen::new(vec![], false, false).m;
+    m.restart_on_hold = true;
+    m.interp_linked = true;
+    crate::builtins::interpreted_code_runs(&mut m);
+    assert!(m.hold_restart && m.aborted);
+    assert!(!m.realm_held);
+}
+
+#[test]
+fn seeded_realm_still_runs_interpreter_sinks() {
+    let mut m = crate::r#gen::Gen::new(vec![], false, false).m;
+    let r = m.reason("held from the seed");
+    m.hold_realm(r);
+    m.interp_linked = true;
+    crate::builtins::interpreted_code_runs(&mut m);
+    assert!(m.realm_held && m.interp_runs && m.global_in_top);
+    assert!(m.thrown_reason.is_some());
+    assert!(!m.hold_restart && !m.aborted);
+}
+
+#[test]
+fn activation_pass_holds_interpreted_realm_in_place() {
+    let mut m = crate::r#gen::Gen::new(vec![], false, false).m;
+    m.interp_linked = true;
+    crate::builtins::interpreted_code_runs(&mut m);
+    assert!(m.realm_held && !m.hold_restart && !m.aborted);
+}
