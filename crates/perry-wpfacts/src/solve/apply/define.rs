@@ -26,8 +26,6 @@ impl Model {
                         self.note_shared(SharedWrite::Removed(Some(k)));
                     } else if builtins::global_object(self, t) && !self.unit_mode {
                         self.delete_global_key(t, key);
-                    } else if self.laid_out_delete(t, key) {
-                        // DEL-KEY: one key of a laid-out literal.
                     } else {
                         // HOSTINDEX: a legacy platform object's named deleter.
                         crate::host::legacy::delete(self, t, Some(key));
@@ -538,74 +536,5 @@ impl Model {
         if !seen {
             self.cons(target, Cons::BoundCall { reason, bound });
         }
-    }
-}
-
-impl Model {
-    /// DEL-KEY on laid-out literals: a named `delete o.k` on an object of a
-    /// literal template removes that one own property (OrdinaryDelete,
-    /// ECMA-262 10.1.10) and nothing else: the runtime writes the hole into
-    /// the key's fixed slot and keeps every slot number
-    /// (`overflow::delete_untabled`, `delete_present_key_bits_in`). So it is
-    /// no HARD mark on the template. It records `(template, key)`
-    /// (`Model::deleted_keys`: derive makes the key's row present-unknown, or
-    /// the template HARD when its layout does not hold the key), makes the
-    /// template's keys unsure for the solve's own presence reads
-    /// (`keys_unsure`), gives the key's field `undefined`, makes the object's
-    /// enumerable reads ordinary reads (B-del) and its instances' keys
-    /// losable (`note_inst`). Anything else (a receiver marker, a shared or
-    /// contract receiver, a unit-mode run, an index key, a non-literal) is
-    /// the HARD mark as before.
-    pub(super) fn laid_out_delete(&mut self, t: Tok, key: Atom) -> bool {
-        let Some(tm) = self.tmpl_of(t) else {
-            return false;
-        };
-        if !matches!(self.toks[t as usize], TokKind::Obj(..))
-            || self.unit_mode
-            || self.is_marker(t)
-            || self.contract_recv.contains_key(&t)
-            || self.shared_of(t).is_some()
-            || self.is_internal_atom(key)
-            || crate::solve::numeric_key(&self.atoms[key as usize])
-        {
-            return false;
-        }
-        let tpl = &self.tmpls[tm as usize];
-        if tpl.per_evaluation
-            || !matches!(
-                tpl.kind,
-                TmplKind::Lit { .. }
-                    | TmplKind::Class {
-                        literal_shape: true,
-                        ..
-                    }
-            )
-        {
-            return false;
-        }
-        let keys = self.deleted_keys.entry(tm).or_default();
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-        let mut ts = vec![t];
-        ts.extend(self.wide_sites(t));
-        for s in ts {
-            crate::builtins::note_native_data_write(
-                self,
-                s,
-                Some(Key::Named(key)),
-                "E7 delete",
-                crate::builtins::WriteValue::Absent,
-            );
-            self.virt_revoke(s, Some(key));
-            self.enum_lose(s);
-            self.note_inst(s, true);
-            let f = self.field(s, key);
-            self.add_prim(f, prim::UNDEF);
-        }
-        if self.keys_unsure.insert(tm) {
-            self.flush_present_reads(tm);
-        }
-        true
     }
 }

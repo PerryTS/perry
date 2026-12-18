@@ -277,7 +277,6 @@ mod list_caps;
 mod lit_accessor;
 mod lit_pos;
 mod locked_builtins;
-mod late_slots;
 mod locked_delete;
 mod locked_store;
 mod locked_top_define;
