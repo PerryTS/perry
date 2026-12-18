@@ -57,6 +57,16 @@ impl Model {
                 j => self.sum.ctx_nodes[ctx as usize][j as usize],
             })
             .collect();
+        // R-DV-READONLY (`dv_watch`): an instance's copy of a watched
+        // `.buffer` read node belongs to the same watch, so the copy's
+        // construct registers its DataView births with it.
+        if !self.dv_buf_reads.is_empty() {
+            for (j, o) in s.orig.iter().enumerate() {
+                if let Some(&id) = self.dv_buf_reads.get(o) {
+                    self.dv_buf_reads.insert(base[j], id);
+                }
+            }
+        }
         // A for-in body's run for one key (FVA 4.3b): its copy of the key
         // variable holds that key.
         if key.0 == 6 {
