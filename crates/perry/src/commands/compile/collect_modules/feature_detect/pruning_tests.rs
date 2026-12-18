@@ -242,6 +242,9 @@ fn computed_prototype_reads_in_callback_positions_keep_the_engine() {
         r#"const f = (String.prototype as any)[process.argv[2]]; const g = f; console.log(["a"].filter(g, "xa"));"#,
         r#"const S: any = String; console.log(["a"].map(S.prototype[process.argv[2]], "xa"));"#,
         r#"function pick(k: string) { return (String.prototype as any)[k]; } console.log(["a"].map(pick(process.argv[2]), "xa"));"#,
+        r#"function pick(k: string) { let f: any; return f = (String.prototype as any)[k]; } console.log(["a"].map(pick(process.argv[2]), "xa"));"#,
+        r#"let f: any; console.log(["a"].map(f = (String.prototype as any)[process.argv[2]], "xa"));"#,
+        r#"let f: any; const g = f = (String.prototype as any)[process.argv[2]]; console.log(["a"].map(g, "xa"));"#,
     ] {
         assert!(detect_for_source(source).uses_regex, "{source}");
     }

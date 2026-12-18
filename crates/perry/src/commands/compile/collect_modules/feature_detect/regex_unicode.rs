@@ -274,8 +274,17 @@ fn prototype_key_read(expr: &Expr) -> bool {
         if open_key(index) && prototype(object))
 }
 
+/// The value an assignment chain (`f = g = value`) evaluates to.
+fn assigned_value(mut expr: &Expr) -> &Expr {
+    while let Expr::LocalSet(_, value) = expr {
+        expr = value;
+    }
+    expr
+}
+
 /// A run-time-key `prototype` read, or a local that may hold one.
 fn prototype_read(cx: &Cx, expr: &Expr) -> bool {
+    let expr = assigned_value(expr);
     prototype_key_read(expr)
         || matches!(expr, Expr::LocalGet(id) if cx.prototype_read_locals.contains(id))
 }
@@ -312,6 +321,7 @@ type Defs = Vec<(LocalId, Option<LocalId>, bool)>;
 fn local_facts(module: &Module) -> LocalFacts {
     use perry_hir::tdz_check::{for_each_expr_stmt_deep, for_each_stmt_deep};
     fn followed(id: LocalId, value: &Expr, defs: &mut Defs) {
+        let value = assigned_value(value);
         match value {
             Expr::LocalGet(source) => defs.push((id, Some(*source), false)),
             _ if runtime_key_read(value) => defs.push((id, None, prototype_key_read(value))),
@@ -340,12 +350,13 @@ fn local_facts(module: &Module) -> LocalFacts {
     let (mut fresh, mut open, mut defs) = (HashSet::new(), HashSet::new(), Defs::new());
     let (mut returns_prototype_read, mut returned) = (false, HashSet::new());
     let mut visit = |stmt: &Stmt| {
-        match stmt {
-            Stmt::Return(Some(Expr::LocalGet(id)), _) => {
-                returned.insert(*id);
+        if let Stmt::Return(Some(e), _) = stmt {
+            match assigned_value(e) {
+                Expr::LocalGet(id) => {
+                    returned.insert(*id);
+                }
+                e => returns_prototype_read |= prototype_key_read(e),
             }
-            Stmt::Return(Some(e), _) => returns_prototype_read |= prototype_key_read(e),
-            _ => {}
         }
         if let Stmt::Let { id, init, .. } = stmt {
             if let Some(init) = init {
