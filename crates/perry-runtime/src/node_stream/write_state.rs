@@ -105,6 +105,17 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
     let chunk = scope.root_nanbox_f64(chunk);
     let enc = scope.root_nanbox_f64(enc);
     let callback = scope.root_nanbox_f64(callback);
+    if stream_destroyed(s.get_nanbox_f64()) {
+        // node's `_write`: a write after `destroy()` reaches no `_write`; its
+        // callback gets `ERR_STREAM_DESTROYED` on the next tick, and the
+        // stream (already destroyed) emits nothing more. Without a callback
+        // nothing can observe the error, so none is built.
+        if is_callable_value(callback.get_nanbox_f64()) {
+            let err = scope.root_nanbox_f64(writable_destroyed_error());
+            queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
+        }
+        return f64::from_bits(TAG_FALSE);
+    }
     let len = writable_chunk_len(s.get_nanbox_f64(), chunk.get_nanbox_f64());
     add_writable_length(s.get_nanbox_f64(), len);
     write_or_buffer(
@@ -122,6 +133,39 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
         return f64::from_bits(TAG_FALSE);
     }
     ret
+}
+
+/// node's `new ERR_STREAM_DESTROYED('write')`.
+fn writable_destroyed_error() -> f64 {
+    let msg = b"Cannot call write after a stream was destroyed";
+    let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+    crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_DESTROYED");
+    let err = crate::error::js_error_new_with_message(s);
+    crate::value::js_nanbox_pointer(err as i64)
+}
+
+/// `process.nextTick(cb, err)` for a write that never started.
+fn queue_write_error_callback(callback: f64, err: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let err = scope.root_nanbox_f64(err);
+    let closure = js_closure_alloc(crate::fn_info!(ns_write_error_tick, 0), 2);
+    js_closure_set_capture_f64(closure, 0, callback.get_nanbox_f64());
+    js_closure_set_capture_f64(closure, 1, err.get_nanbox_f64());
+    crate::builtins::js_queue_next_tick(closure as i64);
+}
+
+extern "C" fn ns_write_error_tick(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    if closure.is_null() {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    let callback = js_closure_get_capture_f64(closure, 0);
+    let err = js_closure_get_capture_f64(closure, 1);
+    call_write_callback(callback, err);
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 /// A runtime-built write record (a native stream's `.flush(kind)`): length
