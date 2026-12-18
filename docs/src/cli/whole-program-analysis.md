@@ -8,19 +8,21 @@ the compiler can replace a property lookup with a direct load.
 
 | Compile option | What happens |
 | --- | --- |
-| `--facts production` (default) | Perry uses the analysis only if it finishes within the budget. |
+| `--facts production` (default) | Perry uses the analysis only if it finishes within the budget (default: no budget). |
 | `--facts dev` | Run without a budget and stop at the first unknown value. |
 | `--facts off` | Skip analysis entirely. You can also set `PERRY_PROGRAM_FACTS=0`. |
 
 ## Setting the budget
 
-Generation, activation, restarts and every solve round share a budget of
-**1,000,000,000 work units** by default. Allow roughly three minutes as a
-starting estimate. Actual time depends on the program, machine and load.
-The compiler checks the work count at intervals, so the final count can
-slightly exceed the budget.
+By default the analysis has **no budget**: it always runs to its end. You can
+set one with `--facts-budget <UNITS>` (or `PERRY_FACTS_MAX_WORK`).
+Generation, activation, restarts and every solve round share that budget.
+As a starting estimate, 1,000,000,000 work units take roughly three minutes;
+actual time depends on the program, machine and load. The compiler checks
+the work count at intervals, so the final count can slightly exceed the
+budget.
 
-In production mode, an unfinished analysis leaves some assumptions unchecked.
+With a budget, an unfinished analysis leaves some assumptions unchecked.
 Perry discards its results and continues compiling. The build succeeds and
 the program may run more slowly. Here is an example of the warning on stderr.
 
@@ -64,4 +66,7 @@ the build cache and run without work, size or time limits. Omit
 `--facts-budget` in dev mode.
 
 The environment equivalents are `PERRY_FACTS_MODE=dev`,
-`PERRY_FACTS_STOP_AT_UNKNOWN=3` and `PERRY_FACTS_UNKNOWN_SEEDS=1`.
+`PERRY_FACTS_STOP_AT_UNKNOWN=3` and `PERRY_FACTS_UNKNOWN_SEEDS=1`. They are
+one mechanism: `--facts dev` sets `PERRY_FACTS_STOP_AT_UNKNOWN` (or
+`PERRY_FACTS_UNKNOWN_SEEDS`), and setting either variable alone also removes
+the budget and bypasses the cache, exactly like dev mode.

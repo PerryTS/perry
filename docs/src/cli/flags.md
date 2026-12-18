@@ -565,8 +565,8 @@ silently regressing to zero.
 | `--features <LIST>` | Define comma-separated compile-time `__feature_NAME__` constants for dead-code elimination. |
 | `--no-auto-optimize` | Use the prebuilt full runtime/stdlib instead of rebuilding the smallest reachable feature set. |
 | `--fast-math` | Permit floating-point reassociation; see [Fast-math](fast-math.md). |
-| `--facts production\|off\|dev` | Choose budgeted analysis (default), skip analysis or stop at the first unknown value. See [Whole-program analysis](whole-program-analysis.md). |
-| `--facts-budget <UNITS\|unlimited>` | Set the work budget (default 1,000,000,000). Zero also means unlimited. |
+| `--facts production\|off\|dev` | Choose the normal analysis (default), skip analysis or stop at the first unknown value. See [Whole-program analysis](whole-program-analysis.md). |
+| `--facts-budget <UNITS\|unlimited>` | Set a work budget (default: unlimited). Zero also means unlimited. |
 | `--facts-stop-at <N>` | In dev mode, stop at unknown number N (default 1). |
 | `--facts-list-unknown` | In dev mode, list all unknown values and continue. |
 | `--fp-contract off\|on\|fast` | Control fused multiply-add contraction separately from reassociation. |

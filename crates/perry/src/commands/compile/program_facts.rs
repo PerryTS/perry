@@ -13,7 +13,7 @@
 //!   runtime (feature `contract-checks`) checks every dynamic operation
 //!   against them;
 //! - `PERRY_FACTS_REPORT=1` prints the pass statistics and wall time;
-//! - `PERRY_FACTS_MAX_WORK` (default [`DEFAULT_WORK_BUDGET`], 0 = none;
+//! - `PERRY_FACTS_MAX_WORK` (default [`DEFAULT_WORK_BUDGET`]: none; 0 = none;
 //!   `--facts-budget <n|unlimited>` sets it): the facts phase's work budget,
 //!   counted in generation and solve work (token propagations and the solver's other
 //!   steps) over the whole phase (the activation pass, every round, a
@@ -272,10 +272,14 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
     Ok(())
 }
 
-/// The facts phase's default work budget (owner 2026-12-17: about three
-/// minutes of analysis on a build machine). Work units, not seconds, so the
-/// same source gives the same binary on every machine.
-pub(crate) const DEFAULT_WORK_BUDGET: u64 = 1_000_000_000;
+/// The facts phase's default work budget, in work units (0 = none). It is
+/// none for now: a plain compile solves to its end, as before production
+/// mode. The production default value is a later decision (owner
+/// 2026-12-18: dev mode now, the budget later, set from measurements); it
+/// is this one constant. Work units, not seconds, so the same source gives
+/// the same binary on every machine. `--facts-budget` /
+/// `PERRY_FACTS_MAX_WORK` set an explicit budget.
+pub(crate) const DEFAULT_WORK_BUDGET: u64 = 0;
 
 /// The facts phase's work budget: `PERRY_FACTS_MAX_WORK` (0 = none), else
 /// [`DEFAULT_WORK_BUDGET`].

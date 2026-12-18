@@ -11,6 +11,13 @@ fn budget_value_is_a_count_or_unlimited() {
     assert_eq!(parse_budget("-1"), None);
 }
 
+/// Until the production default is decided (owner 2026-12-18), a plain
+/// compile has no budget: it behaves as before production mode.
+#[test]
+fn default_budget_is_none() {
+    assert_eq!(DEFAULT_WORK_BUDGET, 0);
+}
+
 #[test]
 fn counts_print_with_separators() {
     assert_eq!(grouped(0), "0");
@@ -25,7 +32,7 @@ fn counts_print_with_separators() {
 /// analysis got, in plain words.
 #[test]
 fn budget_warning_says_what_happened_in_plain_words() {
-    let m = budget_warning(DEFAULT_WORK_BUDGET, 1_000_000_123, 190.4, false);
+    let m = budget_warning(1_000_000_000, 1_000_000_123, 190.4, false);
     for want in [
         "stopped the whole-program analysis",
         "1,000,000,123 units of work in 190 s",
@@ -40,6 +47,6 @@ fn budget_warning_says_what_happened_in_plain_words() {
     for jargon in ["fixpoint", "points-to", "wpfacts", "solve", "⊤", "token"] {
         assert!(!m.contains(jargon), "jargon {jargon:?} in\n{m}");
     }
-    let p = budget_warning(DEFAULT_WORK_BUDGET, 5, 1.0, true);
+    let p = budget_warning(1_000_000_000, 5, 1.0, true);
     assert!(p.contains("PERRY_FACTS_MAX_PTS"), "{p}");
 }
