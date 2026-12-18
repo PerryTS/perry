@@ -3,13 +3,12 @@ use perry_runtime::{
     buffer::{is_any_array_buffer, is_data_view, is_registered_buffer},
     js_array_alloc, js_array_get, js_array_length, js_array_push, js_get_string_pointer_unified,
     js_object_alloc_null_proto_ordinary, js_object_get_field_by_name, js_object_set_field,
-    js_object_set_keys, js_string_from_bytes, ArrayHeader, BigIntHeader, JSValue, ObjectHeader,
-    StringHeader,
+    js_object_set_keys, js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
 };
 use rusqlite::{ffi, types::Value as SqliteValue, Connection};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_int, c_void};
 
 /// Convert SQLite value to JSValue
 pub(crate) unsafe fn sqlite_value_to_jsvalue(value: &SqliteValue) -> JSValue {
@@ -63,22 +62,8 @@ pub(crate) fn string_value(value: &str) -> JSValue {
     JSValue::string_ptr(ptr)
 }
 
-pub(crate) unsafe fn sqlite_c_string_value(ptr: *const c_char) -> JSValue {
-    if ptr.is_null() {
-        return JSValue::null();
-    }
-    let value = CStr::from_ptr(ptr).to_string_lossy();
-    string_value(&value)
-}
-
 pub(crate) unsafe fn sqlite_error_message(conn: &Connection) -> String {
     sqlite_errmsg_raw(conn.handle())
-}
-
-pub(crate) unsafe fn sqlite_errmsg_raw(db: *mut ffi::sqlite3) -> String {
-    CStr::from_ptr(ffi::sqlite3_errmsg(db))
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// Throw `ERR_SQLITE_ERROR` for a raw connection's current error state.
@@ -103,32 +88,6 @@ pub(crate) unsafe fn prepare_node_raw_statement(conn: &Connection, sql: &str) ->
         throw_sqlite_error_from_conn(conn);
     }
     RawNodeStatement { ptr: raw }
-}
-
-/// `sqlite3_expanded_sql` as an owned string (empty when unavailable).
-pub(crate) unsafe fn expanded_sql_of(raw_stmt: *mut ffi::sqlite3_stmt) -> String {
-    let expanded = ffi::sqlite3_expanded_sql(raw_stmt);
-    if expanded.is_null() {
-        String::new()
-    } else {
-        let text = CStr::from_ptr(expanded).to_string_lossy().into_owned();
-        ffi::sqlite3_free(expanded.cast::<c_void>());
-        text
-    }
-}
-
-pub(crate) fn bigint_to_i64(ptr: *const BigIntHeader) -> Option<i64> {
-    if ptr.is_null() {
-        return None;
-    }
-    let limbs = unsafe { BigIntHeader::all_limbs(ptr) };
-    let lo = limbs[0];
-    let fill = if (lo >> 63) == 0 { 0 } else { u64::MAX };
-    if limbs[1..].iter().all(|limb| *limb == fill) {
-        Some(lo as i64)
-    } else {
-        None
-    }
 }
 
 /// Why a parameter could not be bound, as plain data: the caller finalizes
@@ -178,14 +137,11 @@ pub(crate) unsafe fn bind_node_sqlite_value(
         // node 26.12 binds booleans as INTEGER 1 / 0.
         ffi::sqlite3_bind_int64(raw_stmt, index, js.as_bool() as i64)
     } else if js.is_any_string() {
-        let ptr = js_get_string_pointer_unified(value) as *const StringHeader;
-        if ptr.is_null() {
-            ffi::sqlite3_bind_null(raw_stmt, index)
-        } else {
-            let len = (*ptr).byte_len as c_int;
-            let data_ptr =
-                (ptr as *const u8).add(std::mem::size_of::<StringHeader>()) as *const c_char;
-            ffi::sqlite3_bind_text(raw_stmt, index, data_ptr, len, ffi::SQLITE_TRANSIENT())
+        match utf8_parts(value) {
+            Some((data, len)) => {
+                ffi::sqlite3_bind_text(raw_stmt, index, data, len, ffi::SQLITE_TRANSIENT())
+            }
+            None => ffi::sqlite3_bind_null(raw_stmt, index),
         }
     } else if js.is_bigint() {
         let Some(value) = bigint_to_i64(js.as_bigint_ptr()) else {
@@ -417,16 +373,7 @@ pub(crate) unsafe fn node_sqlite_column_value(
             node_sqlite_integer_value(ffi::sqlite3_column_int64(raw_stmt, index), read_bigints)
         }
         ffi::SQLITE_FLOAT => JSValue::number(ffi::sqlite3_column_double(raw_stmt, index)),
-        ffi::SQLITE_TEXT => {
-            let ptr = ffi::sqlite3_column_text(raw_stmt, index);
-            if ptr.is_null() {
-                return JSValue::null();
-            }
-            let len = ffi::sqlite3_column_bytes(raw_stmt, index) as usize;
-            let bytes = std::slice::from_raw_parts(ptr, len);
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-            JSValue::string_ptr(str_ptr)
-        }
+        ffi::SQLITE_TEXT => column_text(raw_stmt, index),
         ffi::SQLITE_BLOB => {
             let len = ffi::sqlite3_column_bytes(raw_stmt, index) as usize;
             let ptr = ffi::sqlite3_column_blob(raw_stmt, index);
@@ -529,14 +476,10 @@ pub(crate) unsafe fn node_sqlite_result_value(ctx: *mut ffi::sqlite3_context, va
     } else if js.is_number() {
         ffi::sqlite3_result_double(ctx, js.as_number());
     } else if js.is_any_string() {
-        let ptr = js_get_string_pointer_unified(value) as *const StringHeader;
-        if ptr.is_null() {
-            ffi::sqlite3_result_null(ctx);
-            return;
+        match utf8_parts(value) {
+            Some((data, len)) => ffi::sqlite3_result_text(ctx, data, len, ffi::SQLITE_TRANSIENT()),
+            None => ffi::sqlite3_result_null(ctx),
         }
-        let len = (*ptr).byte_len as c_int;
-        let data_ptr = (ptr as *const u8).add(std::mem::size_of::<StringHeader>()) as *const c_char;
-        ffi::sqlite3_result_text(ctx, data_ptr, len, ffi::SQLITE_TRANSIENT());
     } else if js.is_bigint() {
         let Some(value) = bigint_to_i64(js.as_bigint_ptr()) else {
             sqlite_result_error(ctx, "BigInt value is too large for SQLite");
