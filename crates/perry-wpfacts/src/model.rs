@@ -1404,8 +1404,9 @@ pub enum Protocol {
     /// (`TmplKind::BObj`) it runs no [[Get]] (an integer-indexed exotic
     /// object has no index accessors, 10.4.5, and no named accessor is
     /// read), calls nothing, and never writes, detaches, transfers or
-    /// wraps the buffer, so the buffer is not observed. It reads the
-    /// elements (a DataView: nothing). Every other value (⊤, a marker, a
+    /// wraps the buffer, so the buffer is not observed. It reads
+    /// `byteLength` (node's [[Get]] of `data.byteLength`: an accessor there
+    /// runs) and the elements (a DataView: none). Every other value (⊤, a marker, a
     /// Proxy, a subclass instance, any other object or function) is
     /// touched exactly as `Any`: the TypeError path may format it.
     BytesOperand,

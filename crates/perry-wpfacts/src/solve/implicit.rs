@@ -387,9 +387,15 @@ impl Model {
         if proto == Protocol::Any {
             reads.push(Key::any());
         }
-        // R-BYTES-OPERAND: the native copy reads the elements of a typed
-        // array or Buffer (a DataView's bytes are no elements: nothing).
+        // R-BYTES-OPERAND: node reads `data.byteLength` with a [[Get]]
+        // (writeFileSync `length = data.byteLength`, then writeSync's
+        // validateOffsetLengthWrite): an accessor there runs. The native
+        // copy reads the elements of a typed array or Buffer (a DataView's
+        // bytes are no elements). `byteLength` is a DataView `READS` key
+        // and names no buffer key, so the read observes nothing else.
         if proto == Protocol::BytesOperand {
+            let bl = Key::Named(self.atom("byteLength"));
+            reads.push(bl);
             let dv = matches!(
                 self.toks[t as usize],
                 TokKind::Obj(tm, _) if matches!(
@@ -397,9 +403,6 @@ impl Model {
                     TmplKind::BObj { what: "DataView", .. }
                 )
             );
-            if dv || self.bytes_operand_sabotage {
-                self.mark_use(t, proto.touch_bit());
-            }
             if !dv {
                 let ek = self.elem_key();
                 reads.push(ek);
