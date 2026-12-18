@@ -2150,6 +2150,7 @@ mod super_ctor;
 mod sym_define;
 mod sym_id;
 mod symfor_call;
+mod ns_prim_call;
 mod symglob1;
 mod symkey1;
 mod synth1;

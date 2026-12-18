@@ -2184,6 +2184,13 @@ impl Model {
                 }
             }
         }
+        if self.ns_prim_call_wrong {
+            if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key) {
+                if builtins::ns_prim_member(*ns, &self.atoms[a as usize]) {
+                    return;
+                }
+            }
+        }
         // The formatter's `[util.inspect.custom]` hook on a realm object
         // (`format_jsvalue`, perry-runtime builtins/formatting.rs): an own
         // entry under the `Symbol.for("nodejs.util.inspect.custom")` key, or

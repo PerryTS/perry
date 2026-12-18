@@ -262,3 +262,9 @@ pub(crate) fn protocol_native_call(
 /// The template kind of a CreateAsyncFromSyncIterator wrapper
 /// (`%AsyncFromSyncIteratorPrototype%`).
 pub(crate) const ASYNC_FROM_SYNC_ITERATOR_KIND: &str = members::ASYNC_FROM_SYNC_ITERATOR;
+
+/// R-NS-PRIM-CALL: namespace `ns` declares member `name` as a primitive
+/// (`Mem::Prim`): a call of it throws a TypeError unless a store replaced it.
+pub(crate) fn ns_prim_member(ns: BuiltinNs, name: &str) -> bool {
+    matches!(members::ns_member(ns, name), Some(Some(members::Mem::Prim(_))))
+}

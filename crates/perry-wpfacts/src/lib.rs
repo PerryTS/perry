@@ -648,6 +648,8 @@ fn generate<'a>(
     g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
+    g.m.ns_prim_call_sabotage = cfg.sabotage.as_deref() == Some("nsprimcall");
+    g.m.ns_prim_call_wrong = cfg.sabotage.as_deref() == Some("nsprimcall-wrong");
     g.m.spread_key_sabotage = cfg.sabotage.as_deref() == Some("spreadkey");
     g.m.rfam_off = cfg.sabotage.as_deref() == Some("fam")
         || std::env::var("PERRY_FACTS_RFAM").is_ok_and(|v| v == "0");
