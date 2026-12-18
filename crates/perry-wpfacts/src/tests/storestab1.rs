@@ -134,3 +134,15 @@ fn storestab1_a_data_defined_key_keeps_refusing_without_a_delete() {
     let w = stores(&pf, "__webglFramebuffer");
     assert!(known(&w), "another key: {w:?}");
 }
+
+/// R-DEL-HOLE: a store of a deleted layout key claims no slot (the key is
+/// present-unknown: the runtime fill decides in place, fill-last or the
+/// overflow append), on a literal with birth keys too.
+#[test]
+fn a_store_of_a_deleted_layout_key_claims_no_slot() {
+    let src = "function mk(i: number): any { return { a: i, b: i + 1 }; }\nconst o: any = mk(1);\nfunction drop(q: any): void { delete q.b; }\nfunction put(q: any): void { q.b = 5; q.a = 6; }\nput(o); drop(o); put(o);\nconsole.log(o.a, o.b);\n";
+    let pf = one(src);
+    assert!(known(&stores(&pf, "b")), "{}", pf.dump_text());
+    let a = stores(&pf, "a");
+    assert!(a.iter().all(|v| v.starts_with("T0")), "{a:?}\n{}", pf.dump_text());
+}
