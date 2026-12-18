@@ -4937,6 +4937,10 @@ pub struct AccGroup {
     /// to.
     pub getters: Vec<Tok>,
     pub setters: Vec<Tok>,
+    /// An Any group: the keys of the named groups linked under it
+    /// (`group_link`), in link order. Each of its sub-groups runs the
+    /// same layout's sub-group of each of them, and of no other group.
+    pub linked: Vec<Atom>,
 }
 
 /// Rule R-ACC-RECV: one receiver layout of an accessor group. A [[Get]]
