@@ -48,8 +48,12 @@ const MAIN: &str = "import { bytes, call, js_lib_num, js_lib_obj } from \"./lib\
     obj(js_lib_obj({ k: 1 }));\n";
 
 fn solve(externs: &[(&str, NativeResult)]) -> Solved {
+    solve_imports(externs, MAIN)
+}
+
+fn solve_imports(externs: &[(&str, NativeResult)], main: &str) -> Solved {
     let mut hirs = Vec::new();
-    for (name, src) in [("lib", LIB), ("main", MAIN)] {
+    for (name, src) in [("lib", LIB), ("main", main)] {
         let path = format!("{name}.ts");
         let ast = Box::leak(Box::new(
             perry_parser::parse_typescript(src, &path).unwrap(),
@@ -58,6 +62,7 @@ fn solve(externs: &[(&str, NativeResult)]) -> Solved {
         for imp in &mut hir.imports {
             if let Some(n) = imp.source.strip_prefix("./") {
                 imp.resolved_path = Some(format!("{n}.ts"));
+                imp.module_kind = perry_hir::ModuleKind::NativeCompiled;
             }
         }
         hirs.push((
@@ -67,7 +72,25 @@ fn solve(externs: &[(&str, NativeResult)]) -> Solved {
     }
     let mut g = crate::r#gen::Gen::new(hirs, false, true);
     g.m.max_work = 50_000_000;
-    g.m.native_externs = externs.iter().map(|(n, r)| (n.to_string(), *r)).collect();
+    g.m.native_externs = externs
+        .iter()
+        .map(|(n, r)| {
+            let symbol = n.to_string();
+            let key = if let Some(alias) = symbol.strip_prefix("js_lib_alias_") {
+                ("./lib".to_owned(), alias.to_owned())
+            } else {
+                (String::new(), symbol.clone())
+            };
+            (
+                key,
+                crate::NativeSignature {
+                    symbol,
+                    params: vec![crate::NativeParam::Checked],
+                    result: *r,
+                },
+            )
+        })
+        .collect();
     g.register_all();
     g.link_exports();
     g.walk_all();
@@ -147,5 +170,22 @@ fn natret1_all_primitive_symbol_import_keeps_its_kind() {
     assert_eq!(s.native_extern_sites, 1);
     assert!(s.param("obj").toks.iter().any(|t| t == "TOP"));
     // The camelCase import is not resolved to a symbol: still unknown.
+    assert!(s.param("ret").toks.iter().any(|t| t == "TOP"));
+}
+
+#[test]
+fn nativeabi_alias_is_precise_only_at_a_direct_call() {
+    let main = MAIN
+        .replace("bytes,", "bytes as send,")
+        .replace("ret(bytes(", "ret(send(");
+    let list = [("js_lib_alias_bytes", NativeResult::String)];
+    let s = solve_imports(&list, &main);
+    assert_eq!(s.native_extern_sites, 1);
+    assert_eq!(s.param("ret").prim, prim::STR);
+    assert!(s.param("ret").toks.is_empty());
+    let s = solve_imports(
+        &list,
+        &main.replace("ret(send(8))", "const f = send; ret(f(8))"),
+    );
     assert!(s.param("ret").toks.iter().any(|t| t == "TOP"));
 }

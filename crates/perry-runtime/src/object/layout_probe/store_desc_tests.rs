@@ -289,3 +289,129 @@ fn a_spilled_holder_slot_answers_store_and_read() {
         }
     });
 }
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn family_absence_requests_chain_resolution() {
+    use crate::object::layout_desc;
+    on_a_fresh_thread(|| unsafe {
+        crate::gc::initialize_runtime_fixture();
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let desc = layout_desc::image_layouts()
+            .find(|&d| (*d).class_id == 60895)
+            .expect("CLASS_HOLEY test family");
+        let o = layout_desc::perry_alloc_layout(desc);
+        assert!(layout_desc::is_family_object(o));
+        let word = (*o).parent_class_id;
+        let key = atom("outside_family");
+        let hash = crate::string::property_atom_hash((key & POINTER_MASK) as *const _);
+        let dir = super::super::test_dir();
+        let receiver = boxed(o as usize).to_bits();
+        assert_eq!(perry_probe_set(dir, receiver, key, hash, 7.0), 2);
+        assert_eq!((*o).parent_class_id, word);
+        assert!(!crate::object::overflow::has_overflow(o));
+        assert_eq!(perry_store_or_put(dir, receiver, key, hash, 7.0, 1), 7.0);
+        assert!(crate::object::overflow::has_overflow(o));
+        assert_eq!(
+            (*o).parent_class_id,
+            word | crate::object::overflow::SHADOW_BIT
+        );
+    });
+}
+
+#[test]
+fn live_class_pair_and_first_overflow_republish() {
+    use crate::object::{accessor_pair, overflow};
+    on_a_fresh_thread(|| unsafe {
+        let _ = crate::object::js_get_global_this();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let g = crate::object::js_object_alloc(0, 4);
+        let key = atom("setter");
+        let setter = a_function();
+        crate::object::js_object_define_setter(boxed(g as usize), f64::from_bits(key), setter);
+        (*g).parent_class_id |= overflow::SHADOW_BIT;
+        let p = create(g as usize);
+        let o = create(p);
+        assert!(!overflow::has_overflow(g));
+        assert_eq!(
+            answer(o, "setter"),
+            Some(StoreAnswer::Setter(setter.to_bits()))
+        );
+        let mut acc = accessor_pair::own_accessor(g as usize, b"setter").unwrap();
+        acc.raw_set = 1;
+        accessor_pair::store_own_accessor_bytes(g as usize, b"setter", Some(acc));
+        assert_eq!(
+            answer(o, "setter"),
+            Some(StoreAnswer::Setter(setter.to_bits()))
+        );
+        acc.set = 0;
+        accessor_pair::store_own_accessor_bytes(g as usize, b"setter", Some(acc));
+        assert_eq!(answer(o, "setter"), Some(StoreAnswer::Walk(g)));
+        acc.raw_set = 0;
+        accessor_pair::store_own_accessor_bytes(g as usize, b"setter", Some(acc));
+        assert_eq!(answer(o, "setter"), Some(StoreAnswer::Reject));
+        let word = (*g).parent_class_id;
+        assert!(overflow::shadowed(g) && !overflow::has_overflow(g));
+        overflow::ensure(g);
+        assert!(overflow::has_overflow(g));
+        assert_eq!((*g).parent_class_id, word);
+        assert_eq!(answer(o, "setter"), Some(StoreAnswer::Walk(g)));
+    });
+}
+
+#[test]
+fn inline_and_spilled_pair_locations() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = crate::object::js_get_global_this();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let g = crate::object::js_object_alloc(0, 2);
+        crate::object::mark_object_plain_ordinary(g);
+        let setter = a_function();
+        let names = ["pair_a", "pair_b", "pair_c", "pair_d", "pair_e", "pair_f"];
+        for name in names {
+            crate::object::js_object_define_setter(
+                boxed(g as usize),
+                f64::from_bits(atom(name)),
+                setter,
+            );
+        }
+        let p = create(g as usize);
+        let o = create(p);
+        let d = desc_of(p as *const ObjectHeader);
+        assert!(!d.is_null());
+        let dir = super::super::test_dir();
+        let r = record_of(dir, LayoutWord((*g).parent_class_id));
+        let mut inline = 0;
+        for name in names {
+            let key = atom(name);
+            let hash = crate::string::property_atom_hash((key & POINTER_MASK) as *const _);
+            let Found::Hit(e) = ChainDesc::lookup(d, key, hash) else {
+                panic!("{name} absent")
+            };
+            let (pos, pair) = own_entry(r, key, hash).unwrap();
+            assert_ne!(pair, NO_PAIR);
+            assert_eq!(
+                ((*e).loc, (*e).act, (*e).store),
+                (pos, act::ACCESSOR, cd::store::PAIR)
+            );
+            if pair & PAIR_SPILLED == 0 {
+                assert_eq!((*e).load, SPILL_LOAD | pair as u32);
+                inline += 1;
+            } else {
+                assert_eq!((*e).load, NO_LOAD);
+            }
+            assert_eq!(
+                probe_accessor_slot(o as *const _, key, hash),
+                index_pair_bits(g, pair)
+            );
+            assert_eq!(answer(o, name), Some(StoreAnswer::Setter(setter.to_bits())));
+            let biased = o.wrapping_sub(perry_abi::RECEIVER_HANDLE_FLOOR) as i64;
+            assert_eq!(
+                perry_probe_get(dir, biased, key, hash).to_bits(),
+                crate::value::TAG_UNDEFINED
+            );
+        }
+        assert!(inline > 0 && inline < names.len());
+    });
+}

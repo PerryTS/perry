@@ -270,7 +270,7 @@ crate::perry_thread_local! {
 }
 
 const _: () = assert!(
-    crate::native_class_ids::PAGE_OBJECT - crate::native_class_ids::WEB_BUILTIN_BLOCK_START
+    crate::native_class_ids::NATIVE_BACKED_LAST - crate::native_class_ids::WEB_BUILTIN_BLOCK_START
         < (PROTOTYPE_SLOTS - 2) as u32,
     "a native-payload family id outgrew the prototype slot array"
 );
@@ -635,6 +635,13 @@ pub fn prototype_value(family: &'static NativePayloadFamily) -> f64 {
     }
     crate::value::js_nanbox_pointer(proto as i64)
 }
+
+#[path = "native_payload_class.rs"]
+mod class;
+pub use class::{
+    alloc_with_descriptors, define_birth_properties, ordinary_function, private_prototype,
+    require_brand, BirthProperty,
+};
 
 /// [`alloc`] with the instance's JS state built at birth: `state` lists its
 /// fields in order, and `accessors` the own accessors the instance is born

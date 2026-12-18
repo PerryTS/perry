@@ -1,0 +1,94 @@
+//! Verify the resolved ABI against the call that actually ran.
+use super::{raw_site, FnCtx, MODULE, SITE};
+use crate::nanbox::*;
+use crate::types::{DOUBLE, I1, I32, I64};
+use perry_api_manifest::{NativeAbiType as T, NativeParam as P, NativeResult as R};
+use perry_hir::Expr;
+
+fn slot(p: P, t: &T) -> bool {
+    match p {
+        P::Json => matches!(t, T::Json),
+        P::Foreign => matches!(t, T::JsValue | T::Ptr | T::Promise(_)),
+        P::Checked => matches!(
+            t,
+            T::String
+                | T::Bool
+                | T::I64String
+                | T::F64
+                | T::F32
+                | T::I8
+                | T::I16
+                | T::I32
+                | T::I64
+                | T::U8
+                | T::U16
+                | T::U32
+                | T::U64
+                | T::USize
+                | T::ISize
+        ),
+    }
+}
+
+pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
+    let Expr::ExternFuncRef { name, .. } = callee else {
+        return;
+    };
+    let Some((offset, "call")) = SITE.with(|s| s.get()) else {
+        return;
+    };
+    let Some(sig) = MODULE.with(|m| m.borrow().as_ref()?.native.get(&offset).cloned()) else {
+        return;
+    };
+    let actual = ctx.ffi_aliases.get(name).unwrap_or(name);
+    let params_match = actual == &sig.symbol
+        && ctx.ffi_signatures.get(actual).is_some_and(|(params, _)| {
+            params.len() == sig.params.len()
+                && sig.params.iter().zip(params).all(|(p, t)| slot(*p, t))
+        });
+    let ok = if !params_match {
+        "false".to_owned()
+    } else {
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(value);
+        match sig.result {
+            R::Number => {
+                let mag = blk.and(I64, &bits, "9223372036854775807");
+                blk.icmp_ult(I64, &mag, &SHORT_STRING_TAG.to_string())
+            }
+            R::Boolean => {
+                let f = blk.icmp_eq(I64, &bits, TAG_FALSE_I64);
+                let t = blk.icmp_eq(I64, &bits, TAG_TRUE_I64);
+                blk.or(I1, &f, &t)
+            }
+            R::String => {
+                let tag = blk.lshr(I64, &bits, "48");
+                blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64)
+            }
+            R::Undefined => blk.icmp_eq(I64, &bits, TAG_UNDEFINED_I64),
+            R::Promise => {
+                let brand = blk.call(I32, "js_value_is_promise", &[(DOUBLE, value)]);
+                blk.icmp_ne(I32, &brand, "0")
+            }
+            R::Foreign => return,
+        }
+    };
+    let site = raw_site(
+        ctx,
+        "NativeAbi",
+        Some(&sig.symbol),
+        &[],
+        &format!("{:?} -> {:?}", sig.params, sig.result),
+    );
+    let pass = ctx.new_block("nativeabi.pass");
+    let fail = ctx.new_cold_block("nativeabi.fail");
+    let (a, b) = (ctx.block_label(pass), ctx.block_label(fail));
+    ctx.block().cond_br(&ok, &a, &b);
+    ctx.current_block = fail;
+    ctx.block().call_void(
+        "perry_verify_facts_entry",
+        &[(I64, &site.pointer), (I64, site.len.as_deref().unwrap())],
+    );
+    ctx.block().unreachable();
+    ctx.current_block = pass;
+}

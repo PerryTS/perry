@@ -69,6 +69,7 @@ mod expr_clone;
 mod expr_mut;
 mod expr_ref;
 
+pub(crate) use expr_clone::map_expr_children;
 pub use expr_mut::walk_expr_children_mut;
 pub use expr_ref::walk_expr_children;
 

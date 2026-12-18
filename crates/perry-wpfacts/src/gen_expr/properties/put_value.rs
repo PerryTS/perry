@@ -72,12 +72,12 @@ impl<'a> Gen<'a> {
                 let owner = self.phase_owner(fx, e, target);
                 if let Some(kp) = self.for_in_key_of(fx.module, key) {
                     // A for-in run's key decides the stored key (FVA 4.3b).
-                    let subj = self.enum_key_subject(fx, key);
+                    let mut subj = self.enum_key_subject(fx, key);
                     let named = self.same_key_proto_src(fx, key, value);
-                    let copy = self.same_key_copy(fx, key, value);
+                    let copy = self.same_key_copy(fx, key, value, named, &mut subj);
                     for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
                         let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
-                        if let Some(nm) = named {
+                        if let Some((nm, _)) = named {
                             self.m.stores[site as usize].proto_named = true;
                             let ps = self.store_site(
                                 fx.module,

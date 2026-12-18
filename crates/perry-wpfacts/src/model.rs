@@ -862,6 +862,17 @@ pub enum ThisArg {
     Tok(Tok),
 }
 
+/// The inputs of a spread projection belong to the caller. A summary
+/// binding can change the destinations without changing these inputs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum SpreadProjection {
+    Builtin(NodeId),
+    Elements(NodeId, NodeId),
+    Foreign(NodeId, TmplId, NodeId),
+    Suffix(CallId, usize),
+    Argument(CallId, usize),
+}
+
 /// Rule SPREAD-POS (ECMA-262 13.3.8.1 ArgumentListEvaluation, 23.1.5.1):
 /// a call whose one spread is its last argument, after `fixed` plain ones.
 /// The call itself carries what it reads by position (`Gen::call_args`):
@@ -2098,11 +2109,11 @@ pub struct Model {
     /// solve profile.
     pub json_key_fired: Vec<(bool, NodeId)>,
     /// `FactsConfig::native_externs` (ASSUMED, owner 2026-11-16).
-    pub native_externs: std::collections::BTreeMap<String, crate::NativeResult>,
+    pub native_externs: crate::NativeExterns,
     /// The extern calls the native-extern assumption modeled: (module,
     /// the call's site; `None`: a spread call, which has none), reported as
     /// `ProgramFacts::native_extern_sites`.
-    pub native_extern_fired: Vec<(u32, Option<u32>)>,
+    pub native_extern_fired: Vec<(u32, Option<u32>, crate::NativeSignature)>,
     /// −0 tolerance (`internals/representation.md` §3, PR D; `zero_sign`): the interval
     /// rules give `0 * negative`, `-x` and `%` their integer hull with the
     /// `-0` bit, and a node may keep an integer interval while it may hold
@@ -2779,6 +2790,14 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Verify that every named delete on an intrinsic records absence.
+    pub verify_named_delete: bool,
+    /// Negative control: omit the named absence effect.
+    pub named_delete_sabotage: bool,
+    /// Negative control: omit the stores of a path copy.
+    pub path_copy_sabotage: bool,
+    /// Negative control: skip the iterator protocol call.
+    pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=declined`): a settled
     /// resume's result is the settled value alone, without the decline
     /// sentinel (`prim::DECLINED`), the false rule before AWAITSENT1.
@@ -3647,9 +3666,7 @@ pub struct Model {
     /// Emitter -> the one map that stands for every `_events` the runtime
     /// makes for it (`builtins::program_events`, `fresh_events`).
     pub fresh_events: FxHashMap<Tok, Tok>,
-    /// A spread source node -> the one node holding its elements
-    /// (`Model::spread_elems_of`).
-    pub spread_elems: FxHashMap<NodeId, NodeId>,
+    pub(crate) spread_elems: FxHashMap<SpreadProjection, NodeId>,
     /// An Annex B define call (`annexb_define`) -> its holder node per
     /// (own receiver, setter): every receiver of the call that defines the
     /// same way is a token of that one node.

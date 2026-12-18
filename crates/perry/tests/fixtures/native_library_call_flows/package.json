@@ -7,6 +7,8 @@
   "nativeLibrary": {
    "abiVersion": "0.5",
    "functions": [
+    { "name": "js_natfix_read_json", "params": ["json"], "returns": "i64_str" },
+    { "name": "js_natfix_done", "params": ["f64"], "returns": "promise" },
     {
      "name": "js_natfix_bytes",
      "params": [
