@@ -343,3 +343,255 @@ fn a_view_or_nullish_site_tests_the_receiver_and_selects_the_base() {
         );
     }
 }
+
+/// The HIR's declared byte spellings of an element site, array and buffer.
+#[derive(Clone, Copy)]
+enum Spelling {
+    Uint8Array,
+    Buffer,
+}
+
+impl Spelling {
+    fn ty(self) -> Type {
+        Type::Named(
+            match self {
+                Spelling::Uint8Array => "Uint8Array",
+                Spelling::Buffer => "Buffer",
+            }
+            .to_string(),
+        )
+    }
+    fn get(self, site: u32, index: Expr) -> Expr {
+        let (recv, index) = (Box::new(Expr::LocalGet(1)), Box::new(index));
+        match self {
+            Spelling::Uint8Array => Expr::Uint8ArrayGet {
+                array: recv,
+                index,
+                element_offset: site,
+            },
+            Spelling::Buffer => Expr::BufferIndexGet {
+                buffer: recv,
+                index,
+                element_offset: site,
+            },
+        }
+    }
+    fn set(self, site: u32, value: Expr) -> Expr {
+        let (recv, index) = (Box::new(Expr::LocalGet(1)), Box::new(Expr::LocalGet(2)));
+        let value = Box::new(value);
+        match self {
+            Spelling::Uint8Array => Expr::Uint8ArraySet {
+                array: recv,
+                index,
+                value,
+                element_offset: site,
+            },
+            Spelling::Buffer => Expr::BufferIndexSet {
+                buffer: recv,
+                index,
+                value,
+                element_offset: site,
+            },
+        }
+    }
+}
+
+fn number(id: u32, name: &str) -> Stmt {
+    Stmt::Let {
+        lexical: true,
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Number,
+        mutable: true,
+        init: Some(Expr::Integer(0)),
+    }
+}
+
+fn bit(op: perry_hir::BinaryOp, left: Expr, right: Expr) -> Expr {
+    Expr::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+        byte_offset: 0,
+    }
+}
+
+/// One function per tier a proven site is taken from (R-TA-SITE-DECL), on a
+/// binding declared with `spelling`'s type:
+/// `store(b, j, v) { b[j] = v }`, `read(b, j) { return b[j] }`,
+/// `int(b, j) { return (b[j] | 0) ^ (b[j] << 8) }`,
+/// `chain(b, j, v) { b[j] = (b[j] & 255) + 1 }` and
+/// `sum(b) { let s = 0; for (let i = 0; i < b.length; i++) s = (s + b[i]) | 0; return s }`
+/// (the loop bound proves the read in range: an int32 leaf).
+fn spelled_module(spelling: Spelling) -> (Module, Vec<(&'static str, Vec<u32>)>) {
+    use perry_hir::BinaryOp::{Add, BitAnd, BitOr, BitXor, Shl};
+    let params = |n: u32| {
+        let mut p = vec![param(1, "b", spelling.ty()), param(2, "j", Type::Number)];
+        if n == 3 {
+            p.push(param(3, "v", Type::Number));
+        }
+        p
+    };
+    let j = || Expr::LocalGet(2);
+    let mut m = Module::new("ta_site_spelled.ts");
+    m.functions = vec![
+        function(
+            10,
+            "store",
+            params(3),
+            vec![Stmt::Expr(spelling.set(21, Expr::LocalGet(3)))],
+        ),
+        function(
+            11,
+            "read",
+            params(2),
+            vec![Stmt::Return(Some(spelling.get(22, j())), 0)],
+        ),
+        function(
+            12,
+            "int",
+            params(2),
+            vec![Stmt::Return(
+                Some(bit(
+                    BitXor,
+                    bit(BitOr, spelling.get(23, j()), Expr::Integer(0)),
+                    bit(Shl, spelling.get(24, j()), Expr::Integer(8)),
+                )),
+                0,
+            )],
+        ),
+        function(
+            13,
+            "chain",
+            params(3),
+            vec![Stmt::Expr(spelling.set(
+                25,
+                bit(
+                    Add,
+                    bit(BitAnd, spelling.get(26, j()), Expr::Integer(255)),
+                    Expr::Integer(1),
+                ),
+            ))],
+        ),
+        function(
+            14,
+            "sum",
+            params(2),
+            vec![
+                number(5, "s"),
+                Stmt::For {
+                    init: Some(Box::new(number(4, "i"))),
+                    condition: Some(Expr::Compare {
+                        op: perry_hir::CompareOp::Lt,
+                        left: Box::new(Expr::LocalGet(4)),
+                        right: Box::new(Expr::PropertyGet {
+                            object: Box::new(Expr::LocalGet(1)),
+                            property: "length".to_string(),
+                            byte_offset: 0,
+                            byte_end: 0,
+                        }),
+                        byte_offset: 0,
+                    }),
+                    update: Some(Expr::Update {
+                        id: 4,
+                        op: perry_hir::UpdateOp::Increment,
+                        prefix: false,
+                    }),
+                    body: vec![Stmt::Expr(Expr::LocalSet(
+                        5,
+                        Box::new(bit(
+                            BitOr,
+                            bit(Add, Expr::LocalGet(5), spelling.get(27, Expr::LocalGet(4))),
+                            Expr::Integer(0),
+                        )),
+                    ))],
+                },
+                Stmt::Return(Some(Expr::LocalGet(5)), 0),
+            ],
+        ),
+    ];
+    m.init_kind = ModuleInitKind::Eager;
+    let sites = vec![
+        ("store", vec![21]),
+        ("read", vec![22]),
+        ("int", vec![23, 24]),
+        ("chain", vec![25, 26]),
+        ("sum", vec![27]),
+    ];
+    (m, sites)
+}
+
+/// R-TA-SITE-NULLISH-VIEW at every tier a proven site is taken from: the
+/// declared byte store (`Uint8ArraySet`, `BufferIndexSet`), the declared
+/// read (`ta_element_read`) and the int32 reads (`Uint8ArrayGet`,
+/// `BufferIndexGet` in an int32 expression). No source lowering spells
+/// `BufferIndexGet` / `BufferIndexSet` today (a binding declared `Buffer`
+/// lowers to the `Uint8Array` spellings), so the buffer arms are reached
+/// here alone. Each access runs the receiver test, selects its element base
+/// by representation (the held loop: through the view hold) and keeps its
+/// runtime exit; without the facts the declaration-selected tier has no
+/// view base.
+#[test]
+fn every_taken_tier_admits_a_view_or_nullish_site() {
+    for spelling in [Spelling::Uint8Array, Spelling::Buffer] {
+        let (module, sites) = spelled_module(spelling);
+        let compile = |facts: bool| {
+            let mut elision = ElisionFacts::default();
+            if facts {
+                for site in sites.iter().flat_map(|(_, s)| s) {
+                    elision.ta_elements.insert(*site, 1 | 0x80);
+                    elision.ta_view_elements.insert(*site);
+                }
+            }
+            let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+            opts.program_facts = ProgramFactsView {
+                elision: std::sync::Arc::new(elision),
+                ..Default::default()
+            };
+            String::from_utf8(compile_module(&module, opts).expect("module compiles"))
+                .expect("LLVM IR should be UTF-8")
+        };
+        let (with, without) = (compile(true), compile(false));
+        let what = spelling.ty();
+        for (name, accesses) in &sites {
+            let f = body(&with, name);
+            if *name == "sum" {
+                // The loop holds the binding (R-TA-VIEW-HOLD): base and
+                // length come from the view hold, a nullish receiver's hold
+                // is length 0, and the read keeps its exit.
+                assert!(
+                    f.contains("; ta.hold.entry") && f.contains("@perry_ta_view_hold_"),
+                    "{what:?} {name}: the view binding is not held:\n{f}"
+                );
+                assert!(
+                    f.contains("\ntael.i32.slow."),
+                    "{what:?} {name}: no int32 element read:\n{f}"
+                );
+            } else {
+                assert_eq!(
+                    f.matches("\ntael.cell.view.").count(),
+                    accesses.len(),
+                    "{what:?} {name}: each access selects its element base by representation:\n{f}"
+                );
+                assert!(
+                    f.contains("tael.owner"),
+                    "{what:?} {name}: no receiver test:\n{f}"
+                );
+            }
+            assert!(
+                !f.contains("tael.header"),
+                "{what:?} {name}: the receiver test alone admits the site:\n{f}"
+            );
+            assert!(
+                f.contains("@js_dyn_index_get(") || f.contains("@js_dyn_index_set_strict("),
+                "{what:?} {name}: the arm lost its runtime exit:\n{f}"
+            );
+            let f = body(&without, name);
+            assert!(
+                !f.contains("tael.cell.view") && !f.contains("@perry_ta_view_hold_"),
+                "{what:?} {name}: a view base without the fact:\n{f}"
+            );
+        }
+    }
+}
