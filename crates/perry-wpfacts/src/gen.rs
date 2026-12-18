@@ -593,6 +593,10 @@ pub struct Gen<'a> {
     /// `var` declarators are not writes of the local
     /// (`Gen::narrow_enter_loop`).
     pub var_decl_write_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assertw`): an asserting or
+    /// predicate call narrows a local its own argument list wrote (rule
+    /// ARG-WRITE, `narrow::holds_past_args`).
+    pub arg_write_sabotage: bool,
     /// The loops and `switch`es (`jumps`) and `try` statements (`tries`)
     /// the walk is inside: where an unlabeled `break`/`continue` lands, and
     /// whether a `throw` or a `finally` stays inside a narrowing's code.
@@ -1106,6 +1110,7 @@ impl<'a> Gen<'a> {
             compound_get: None,
             leaving_write_sabotage: false,
             var_decl_write_sabotage: false,
+            arg_write_sabotage: false,
             jumps: 0,
             tries: 0,
             dynimport_seen: Default::default(),
