@@ -120,63 +120,71 @@ fn every_guarded_verdict_is_not_bare() {
     }
 }
 
-/// A literal family's object names class 0 and carries the family layout
-/// word at byte 4: the slot arm must test that word, or the object falls to
-/// the default arm and reads the wrong slot.
+/// R-WORD-UNSTABLE: a selector arm is a class-id compare and nothing else.
+/// No layout word is loaded: a literal family's object (class 0) is told by
+/// no arm and reads the default arm's slot, which `selector_order` makes its
+/// own.
 #[test]
-fn a_literal_family_class_is_selected_by_its_layout_word() {
+fn a_selector_arm_is_a_class_id_compare_only() {
     use crate::block::{LlBlock, RegCounter};
     use std::rc::Rc;
     let mut blk = LlBlock::new("entry", Rc::new(RegCounter::new()));
-    let slot = super::select_arms(
-        &mut blk,
-        "%biased",
-        &[10, 11],
-        &[1, 0],
-        &[Some("%fam".to_string()), None],
-        |s| s.to_string(),
-    );
+    let slot = super::select_arms(&mut blk, "%biased", &[10, 11, 12], &[1, 2, 0], |s| {
+        s.to_string()
+    });
     let ir = blk.to_ir();
     assert!(!slot.is_empty());
-    let defs = |op: &str| -> Vec<&str> { ir.lines().filter(|l| l.contains(op)).collect() };
-    // The class-id compare is kept: class 10 against the header word.
-    let by_class = defs("icmp eq i32")
-        .into_iter()
-        .find(|l| l.trim_end().ends_with(", 10"))
-        .unwrap_or_else(|| panic!("no class-id compare\n{ir}"));
-    let by_class = by_class.trim().split(" = ").next().unwrap();
-    let by_word = defs("icmp eq i32")
-        .into_iter()
-        .find(|l| l.contains("%fam"))
-        .unwrap_or_else(|| panic!("no layout-word compare\n{ir}"));
-    let by_word = by_word.trim().split(" = ").next().unwrap();
-    // The family word is gated on a registered layout (id 0 never matches).
-    assert!(ir.contains("icmp ne i32 %fam, 0"), "{ir}");
-    let or = defs(" or i1");
-    assert_eq!(or.len(), 1, "{ir}");
-    let or_reg = or[0].trim().split(" = ").next().unwrap();
-    assert!(or[0].contains(by_class), "class id feeds the or\n{ir}");
-    // The select tests the combined condition, so a class-0 receiver with a
-    // nonmatching word cannot take slot 1; the default arm stays slot 0.
-    let sel = defs("select i1");
-    assert_eq!(sel.len(), 1, "{ir}");
-    assert!(
-        sel[0].contains(&format!("select i1 {or_reg}, i32 1, i32 0")),
-        "{ir}"
-    );
-    assert!(
-        !sel[0].contains(by_class) && !sel[0].contains(by_word),
-        "{ir}"
-    );
+    let count = |op: &str| ir.lines().filter(|l| l.contains(op)).count();
+    assert_eq!(count("icmp eq i32"), 2, "{ir}");
+    assert_eq!(count("select i1"), 2, "{ir}");
+    assert_eq!(count("load i32"), 1, "only the class id is loaded\n{ir}");
+    assert_eq!(count(" or i1"), 0, "{ir}");
+    assert!(!ir.lines().any(|l| l.trim_end().ends_with(", 12")), "{ir}");
+}
 
-    let mut plain = LlBlock::new("entry", Rc::new(RegCounter::new()));
-    super::select_arms(
-        &mut plain,
-        "%biased",
-        &[10, 11],
-        &[1, 0],
-        &[None, None],
-        |s| s.to_string(),
+/// The word-unstable classes go last, where the default arm is; the classes
+/// told by their class id keep their order in front.
+#[test]
+fn word_unstable_classes_take_the_default_arm() {
+    use super::selector_order as order;
+    // s2: the late-key literal first of three, three slots.
+    assert_eq!(
+        order(&[2, 1, 3], &[true, false, false], false),
+        Some(vec![1, 2, 0])
     );
-    assert!(!plain.to_ir().contains("%fam"));
+    // Already last, and no word-unstable class at all: unchanged.
+    assert_eq!(
+        order(&[1, 3, 2], &[false, false, true], false),
+        Some(vec![0, 1, 2])
+    );
+    assert_eq!(
+        order(&[1, 3, 2], &[false, false, false], false),
+        Some(vec![0, 1, 2])
+    );
+    // Two word-unstable classes at one slot share the default arm.
+    assert_eq!(
+        order(&[2, 1, 2], &[true, false, true], false),
+        Some(vec![1, 0, 2])
+    );
+    assert_eq!(order(&[4, 4], &[true, true], false), Some(vec![0, 1]));
+}
+
+/// Two word-unstable classes at different slots have no selector: nothing
+/// constant tells one's objects from the other's.
+#[test]
+fn two_word_unstable_classes_at_different_slots_are_refused() {
+    use super::selector_order as order;
+    assert_eq!(order(&[2, 3], &[true, true], false), None);
+    assert_eq!(order(&[2, 1, 3], &[true, false, true], false), None);
+}
+
+/// The negative control puts the word-unstable class on a tested position.
+#[test]
+fn the_wordsel_sabotage_takes_the_default_arm_away() {
+    use super::selector_order as order;
+    assert_eq!(
+        order(&[1, 3, 2], &[false, false, true], true),
+        Some(vec![2, 0, 1])
+    );
+    assert_eq!(order(&[2, 3], &[true, true], true), Some(vec![0, 1]));
 }

@@ -289,6 +289,20 @@ pub struct ProgramLayouts {
 }
 
 impl ProgramLayouts {
+    /// R-WORD-UNSTABLE: an object of this class cannot be told by a constant
+    /// of the compile for its whole life. A literal family's objects name
+    /// class 0, so their only identity is the layout word, and that word is
+    /// the family's only until a mutation the layout admits: a late key
+    /// filled out of order moves the object to the fill-last sibling word
+    /// (`shapes_fill_last`: same slots, another key order), an overflow
+    /// install shadows the word. Every key keeps its slot through both, so a
+    /// slot proof holds; "the receiver is of this class" is not a word
+    /// compare. Every other class is told by its class id, which no store
+    /// changes.
+    pub fn word_unstable(&self, class_id: u32) -> bool {
+        self.literal_families.contains(&class_id)
+    }
+
     /// Without a program-wide owner, preserve module-local descriptor emission.
     pub fn owns_family(&self, class_id: u32, module: &str) -> bool {
         self.family_owner
