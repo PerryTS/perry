@@ -1583,7 +1583,15 @@ impl Model {
                                     let pts = &self.nodes[pv as usize].pts;
                                     pts.len() == 1 && pts.contains_tok(pt)
                                 })
-                        })) => {}
+                        })) =>
+            {
+                // The constructor runs no program code, but its instance is
+                // still the capability's promise the static returns.
+                let ctx = self.birth_ctx(call);
+                let inst = self.site_tok(tm, ctx);
+                let ret = self.calls[call as usize].ret;
+                self.add_tok(ret, inst);
+            }
             TokKind::ClassObj(_) | TokKind::Func(_, _) => self.construct(call, t),
             TokKind::Bound(b) => {
                 if !self.construct_done.insert((call, t)) {

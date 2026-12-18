@@ -571,3 +571,31 @@ r.m();\n";
         "C.prototype.m runs on the result"
     );
 }
+
+/// ECMA-262 27.2.4.7.1: a Promise subclass whose constructor runs no program
+/// code still makes the capability's promise, an instance of the subclass,
+/// so a method of the subclass called on the static's result runs.
+#[test]
+fn promise_static_with_a_fieldless_subclass_returns_its_instance() {
+    for call in [
+        "Promise.resolve.call(C, 1)",
+        "Promise.reject.call(C, 1)",
+        "C.resolve(1)",
+        "C.all([])",
+    ] {
+        let src = format!(
+            "function mark() {{ return 0; }}\n\
+class C extends Promise<any> {{\n\
+  m() {{ mark(); }}\n\
+}}\n\
+const r: any = {call};\n\
+r.m();\n"
+        );
+        let pf = facts(&src);
+        assert!(pf.body_reach.complete, "{call}: solve completes");
+        assert!(
+            !pf.body_reach.inactive(&ident(id_of(&src, "mark"))),
+            "{call}: C.prototype.m runs on the result"
+        );
+    }
+}
