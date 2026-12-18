@@ -9,6 +9,8 @@ accessor	%Global%	navigator	navigator.<get>
 accessor	%Global%	performance	performance.<get>	performance.<set>
 accessor	%Global%	sessionStorage	sessionStorage.<get>	sessionStorage.<set>
 accessor	%IteratorPrototype%	constructor	%IteratorPrototype%.constructor.<get>	%IteratorPrototype%.constructor.<set>
+accessor	%NodeEnvironmentFlagEntries%	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	%NodeEnvironmentFlagEntries%	size	Set.prototype.size.<get>
 accessor	%ReadableStatePrototype%	autoDestroy	%ReadableStatePrototype%.autoDestroy.<get>	%ReadableStatePrototype%.autoDestroy.<set>
 accessor	%ReadableStatePrototype%	closeEmitted	%ReadableStatePrototype%.closeEmitted.<get>	%ReadableStatePrototype%.closeEmitted.<set>
 accessor	%ReadableStatePrototype%	closed	%ReadableStatePrototype%.closed.<get>	%ReadableStatePrototype%.closed.<set>
@@ -745,10 +747,11 @@ accessor	node:path.default	__proto__	Object.prototype.__proto__.<get>	Object.pro
 accessor	node:path.posix	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:path.win32	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:perf_hooks.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:process.NodeEnvironmentFlagsSet.prototype	size	node:process.NodeEnvironmentFlagsSet.prototype.size.<get>
 accessor	node:process._events	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process._preload_modules	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.allowedNodeEnvironmentFlags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	node:process.allowedNodeEnvironmentFlags	size	Set.prototype.size.<get>
+accessor	node:process.allowedNodeEnvironmentFlags	size	node:process.NodeEnvironmentFlagsSet.prototype.size.<get>
 accessor	node:process.config	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.config.target_defaults	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:process.config.target_defaults.cflags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -897,7 +900,7 @@ accessor	process	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__p
 accessor	process._events	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process._preload_modules	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.allowedNodeEnvironmentFlags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
-accessor	process.allowedNodeEnvironmentFlags	size	Set.prototype.size.<get>
+accessor	process.allowedNodeEnvironmentFlags	size	node:process.NodeEnvironmentFlagsSet.prototype.size.<get>
 accessor	process.config	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.config.target_defaults	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.config.target_defaults.cflags	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -1350,6 +1353,33 @@ native	%IteratorPrototype%	some	%IteratorPrototype%.some
 native	%IteratorPrototype%	take	%IteratorPrototype%.take
 native	%IteratorPrototype%	toArray	%IteratorPrototype%.toArray
 native	%MapIteratorPrototype%	next	%MapIteratorPrototype%.next
+native	%NodeEnvironmentFlagEntries%	@@iterator	Set.prototype.keys
+native	%NodeEnvironmentFlagEntries%	__defineGetter__	Object.prototype.__defineGetter__
+native	%NodeEnvironmentFlagEntries%	__defineSetter__	Object.prototype.__defineSetter__
+native	%NodeEnvironmentFlagEntries%	__lookupGetter__	Object.prototype.__lookupGetter__
+native	%NodeEnvironmentFlagEntries%	__lookupSetter__	Object.prototype.__lookupSetter__
+native	%NodeEnvironmentFlagEntries%	add	Set.prototype.add
+native	%NodeEnvironmentFlagEntries%	clear	Set.prototype.clear
+native	%NodeEnvironmentFlagEntries%	constructor	Set
+native	%NodeEnvironmentFlagEntries%	delete	Set.prototype.delete
+native	%NodeEnvironmentFlagEntries%	difference	Set.prototype.difference
+native	%NodeEnvironmentFlagEntries%	entries	Set.prototype.entries
+native	%NodeEnvironmentFlagEntries%	forEach	Set.prototype.forEach
+native	%NodeEnvironmentFlagEntries%	has	Set.prototype.has
+native	%NodeEnvironmentFlagEntries%	hasOwnProperty	Object.prototype.hasOwnProperty
+native	%NodeEnvironmentFlagEntries%	intersection	Set.prototype.intersection
+native	%NodeEnvironmentFlagEntries%	isDisjointFrom	Set.prototype.isDisjointFrom
+native	%NodeEnvironmentFlagEntries%	isPrototypeOf	Object.prototype.isPrototypeOf
+native	%NodeEnvironmentFlagEntries%	isSubsetOf	Set.prototype.isSubsetOf
+native	%NodeEnvironmentFlagEntries%	isSupersetOf	Set.prototype.isSupersetOf
+native	%NodeEnvironmentFlagEntries%	keys	Set.prototype.keys
+native	%NodeEnvironmentFlagEntries%	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	%NodeEnvironmentFlagEntries%	symmetricDifference	Set.prototype.symmetricDifference
+native	%NodeEnvironmentFlagEntries%	toLocaleString	Object.prototype.toLocaleString
+native	%NodeEnvironmentFlagEntries%	toString	Object.prototype.toString
+native	%NodeEnvironmentFlagEntries%	union	Set.prototype.union
+native	%NodeEnvironmentFlagEntries%	valueOf	Object.prototype.valueOf
+native	%NodeEnvironmentFlagEntries%	values	Set.prototype.keys
 native	%NodeEventTarget.prototype%	addListener	%NodeEventTarget.prototype%.addListener
 native	%NodeEventTarget.prototype%	emit	%NodeEventTarget.prototype%.emit
 native	%NodeEventTarget.prototype%	eventNames	%NodeEventTarget.prototype%.eventNames
@@ -6170,7 +6200,16 @@ native	node:process	threadCpuUsage	node:process.threadCpuUsage
 native	node:process	umask	node:process.umask
 native	node:process	unref	process.unref
 native	node:process	uptime	process.uptime
+native	node:process.NodeEnvironmentFlagsSet.prototype	@@iterator	node:process.NodeEnvironmentFlagsSet.prototype.values
+native	node:process.NodeEnvironmentFlagsSet.prototype	add	node:process.NodeEnvironmentFlagsSet.prototype.add
+native	node:process.NodeEnvironmentFlagsSet.prototype	clear	node:process.NodeEnvironmentFlagsSet.prototype.clear
+native	node:process.NodeEnvironmentFlagsSet.prototype	constructor	node:process.NodeEnvironmentFlagsSet
+native	node:process.NodeEnvironmentFlagsSet.prototype	delete	node:process.NodeEnvironmentFlagsSet.prototype.delete
+native	node:process.NodeEnvironmentFlagsSet.prototype	entries	node:process.NodeEnvironmentFlagsSet.prototype.entries
+native	node:process.NodeEnvironmentFlagsSet.prototype	forEach	node:process.NodeEnvironmentFlagsSet.prototype.forEach
 native	node:process.NodeEnvironmentFlagsSet.prototype	has	node:process.NodeEnvironmentFlagsSet.prototype.has
+native	node:process.NodeEnvironmentFlagsSet.prototype	keys	node:process.NodeEnvironmentFlagsSet.prototype.values
+native	node:process.NodeEnvironmentFlagsSet.prototype	values	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process._events	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process._events	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process._events	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -6230,18 +6269,18 @@ native	node:process._preload_modules	unshift	Array.prototype.unshift
 native	node:process._preload_modules	valueOf	Object.prototype.valueOf
 native	node:process._preload_modules	values	Array.prototype.values
 native	node:process._preload_modules	with	Array.prototype.with
-native	node:process.allowedNodeEnvironmentFlags	@@iterator	Set.prototype.keys
+native	node:process.allowedNodeEnvironmentFlags	@@iterator	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process.allowedNodeEnvironmentFlags	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process.allowedNodeEnvironmentFlags	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process.allowedNodeEnvironmentFlags	__lookupGetter__	Object.prototype.__lookupGetter__
 native	node:process.allowedNodeEnvironmentFlags	__lookupSetter__	Object.prototype.__lookupSetter__
-native	node:process.allowedNodeEnvironmentFlags	add	Set.prototype.add
-native	node:process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
-native	node:process.allowedNodeEnvironmentFlags	constructor	Set
-native	node:process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	node:process.allowedNodeEnvironmentFlags	add	node:process.NodeEnvironmentFlagsSet.prototype.add
+native	node:process.allowedNodeEnvironmentFlags	clear	node:process.NodeEnvironmentFlagsSet.prototype.clear
+native	node:process.allowedNodeEnvironmentFlags	constructor	node:process.NodeEnvironmentFlagsSet
+native	node:process.allowedNodeEnvironmentFlags	delete	node:process.NodeEnvironmentFlagsSet.prototype.delete
 native	node:process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
-native	node:process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
-native	node:process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
+native	node:process.allowedNodeEnvironmentFlags	entries	node:process.NodeEnvironmentFlagsSet.prototype.entries
+native	node:process.allowedNodeEnvironmentFlags	forEach	node:process.NodeEnvironmentFlagsSet.prototype.forEach
 native	node:process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	node:process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
@@ -6249,14 +6288,14 @@ native	node:process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isD
 native	node:process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
 native	node:process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
 native	node:process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
-native	node:process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
+native	node:process.allowedNodeEnvironmentFlags	keys	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	node:process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	node:process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	node:process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
 native	node:process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	node:process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
-native	node:process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
+native	node:process.allowedNodeEnvironmentFlags	values	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	node:process.config	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process.config	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process.config	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -10138,18 +10177,18 @@ native	process._preload_modules	unshift	Array.prototype.unshift
 native	process._preload_modules	valueOf	Object.prototype.valueOf
 native	process._preload_modules	values	Array.prototype.values
 native	process._preload_modules	with	Array.prototype.with
-native	process.allowedNodeEnvironmentFlags	@@iterator	Set.prototype.keys
+native	process.allowedNodeEnvironmentFlags	@@iterator	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	process.allowedNodeEnvironmentFlags	__defineGetter__	Object.prototype.__defineGetter__
 native	process.allowedNodeEnvironmentFlags	__defineSetter__	Object.prototype.__defineSetter__
 native	process.allowedNodeEnvironmentFlags	__lookupGetter__	Object.prototype.__lookupGetter__
 native	process.allowedNodeEnvironmentFlags	__lookupSetter__	Object.prototype.__lookupSetter__
-native	process.allowedNodeEnvironmentFlags	add	Set.prototype.add
-native	process.allowedNodeEnvironmentFlags	clear	Set.prototype.clear
-native	process.allowedNodeEnvironmentFlags	constructor	Set
-native	process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
+native	process.allowedNodeEnvironmentFlags	add	node:process.NodeEnvironmentFlagsSet.prototype.add
+native	process.allowedNodeEnvironmentFlags	clear	node:process.NodeEnvironmentFlagsSet.prototype.clear
+native	process.allowedNodeEnvironmentFlags	constructor	node:process.NodeEnvironmentFlagsSet
+native	process.allowedNodeEnvironmentFlags	delete	node:process.NodeEnvironmentFlagsSet.prototype.delete
 native	process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
-native	process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
-native	process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
+native	process.allowedNodeEnvironmentFlags	entries	node:process.NodeEnvironmentFlagsSet.prototype.entries
+native	process.allowedNodeEnvironmentFlags	forEach	node:process.NodeEnvironmentFlagsSet.prototype.forEach
 native	process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
@@ -10157,14 +10196,14 @@ native	process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjoi
 native	process.allowedNodeEnvironmentFlags	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process.allowedNodeEnvironmentFlags	isSubsetOf	Set.prototype.isSubsetOf
 native	process.allowedNodeEnvironmentFlags	isSupersetOf	Set.prototype.isSupersetOf
-native	process.allowedNodeEnvironmentFlags	keys	Set.prototype.keys
+native	process.allowedNodeEnvironmentFlags	keys	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	process.allowedNodeEnvironmentFlags	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	process.allowedNodeEnvironmentFlags	symmetricDifference	Set.prototype.symmetricDifference
 native	process.allowedNodeEnvironmentFlags	toLocaleString	Object.prototype.toLocaleString
 native	process.allowedNodeEnvironmentFlags	toString	Object.prototype.toString
 native	process.allowedNodeEnvironmentFlags	union	Set.prototype.union
 native	process.allowedNodeEnvironmentFlags	valueOf	Object.prototype.valueOf
-native	process.allowedNodeEnvironmentFlags	values	Set.prototype.keys
+native	process.allowedNodeEnvironmentFlags	values	node:process.NodeEnvironmentFlagsSet.prototype.values
 native	process.config	__defineGetter__	Object.prototype.__defineGetter__
 native	process.config	__defineSetter__	Object.prototype.__defineSetter__
 native	process.config	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -12441,6 +12480,9 @@ ns	node:path/win32.relative	length
 ns	node:path/win32.relative	name
 ns	node:path/win32.resolve	length
 ns	node:path/win32.resolve	name
+ns	node:process.NodeEnvironmentFlagsSet	length
+ns	node:process.NodeEnvironmentFlagsSet	name
+ns	node:process.NodeEnvironmentFlagsSet	prototype
 ns	node:process.availableMemory	length
 ns	node:process.availableMemory	name
 ns	node:process.constrainedMemory	length

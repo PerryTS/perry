@@ -223,10 +223,13 @@ pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
         if module == "path" && matches!(property, "posix" | "win32") {
             child_modules.push("path".to_string());
         }
-        // WebCrypto owns SubtleCrypto; the latter's declaration uses the
-        // canonical crypto.subtle name, also exposed directly by node:crypto.
+        // Initialize the child through its own declaration. Prebinding its
+        // methods directly would create a plain namespace before the owner
+        // can give the instance its SubtleCrypto prototype.
         if (module, property) == ("crypto", "webcrypto") {
-            child_modules.push("crypto.subtle".to_string());
+            let child =
+                perry_dispatch::native_callable_exports::constant_value_symbol(module, "subtle");
+            writeln!(children, "{child}(0);").unwrap();
         }
         for candidate in child_modules {
             if let Some((_, properties)) = CALLABLE_EXPORT_TABLE

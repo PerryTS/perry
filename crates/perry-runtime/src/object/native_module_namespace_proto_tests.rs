@@ -216,6 +216,7 @@ fn default_import_member_read_reaches_object_prototype() {
         get(proto, "hasOwnProperty").to_bits()
     );
     assert_eq!(read("constructor").to_bits(), object_ctor().to_bits());
+    assert_eq!(read("__proto__").to_bits(), proto.to_bits());
     assert_eq!(
         read("noSuchExport13963").to_bits(),
         crate::value::TAG_UNDEFINED,

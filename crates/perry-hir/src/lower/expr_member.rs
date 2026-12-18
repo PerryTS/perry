@@ -44,7 +44,7 @@ pub(crate) use private_guard::{
     is_class_expr_self_binding, private_storage_property, wrap_private_guard, PRIV_OP_READ,
     PRIV_OP_WRITE,
 };
-pub(crate) use process_literals::{process_allowed_node_flags_literal, process_features_literal};
+pub(crate) use process_literals::process_features_literal;
 pub(crate) use process_props::{
     is_ws_ready_state_receiver, lower_process_named_property, process_metadata_native_property,
     process_native_property, ws_ready_state_value,
@@ -538,17 +538,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             ("target_defaults".to_string(), Expr::Object(Vec::new())),
                         ]));
                     }
-                    // #1380 / #2589: process.allowedNodeEnvironmentFlags —
-                    // the Set of NODE_OPTIONS / V8 flags Node accepts from
-                    // the environment. Perry binaries are AOT and don't
-                    // honour NODE_OPTIONS-style runtime flags, but consumers
-                    // feature-detect on this being a real, non-empty `Set`
-                    // (`instanceof Set`, `.size > 0`, `.has("--no-warnings")`,
-                    // iteration), so materialise it with a Node-compatible
-                    // flag list rather than the previously-empty Set.
-                    "allowedNodeEnvironmentFlags" => {
-                        return Ok(process_allowed_node_flags_literal())
-                    }
                     "report" => {
                         return Ok(process_native_property(
                             "report",
@@ -715,9 +704,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             ("variables".to_string(), Expr::Object(Vec::new())),
                             ("target_defaults".to_string(), Expr::Object(Vec::new())),
                         ]));
-                    }
-                    "allowedNodeEnvironmentFlags" => {
-                        return Ok(process_allowed_node_flags_literal())
                     }
                     "report" => {
                         return Ok(process_native_property(

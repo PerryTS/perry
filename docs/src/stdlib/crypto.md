@@ -26,6 +26,11 @@ Perry natively implements password hashing, JWT tokens, and Ethereum cryptograph
 {{#include ../../examples/stdlib/crypto/snippets.ts:crypto-node}}
 ```
 
+The `node:crypto` default export inherits from `Object.prototype`. Its
+`webcrypto` object inherits the `subtle` getter and the `getRandomValues` and
+`randomUUID` methods from `Crypto.prototype`, so `"subtle" in webcrypto`
+works without calling the getter.
+
 ### Argon2 parameters
 
 `crypto.argon2Sync` and callback-based `crypto.argon2` include optional `secret`

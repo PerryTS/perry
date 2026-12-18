@@ -87,7 +87,7 @@ fn write_set_storage(declarations: &[Value], out: &Path) -> Result<(), String> {
         "node:process.allowedNodeEnvironmentFlags",
     ];
     let mut expected = None;
-    for name in names {
+    for name in names.into_iter().chain(["%NodeEnvironmentFlagEntries%"]) {
         let declaration = declarations
             .iter()
             .find(|d| d.get("name").and_then(Value::string) == Some(name))
@@ -114,9 +114,9 @@ fn write_set_storage(declarations: &[Value], out: &Path) -> Result<(), String> {
                     .ok_or("missing flag value")
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(previous) = &expected {
-            if previous != &strings {
-                return Err("process flag declarations disagree".into());
+        if names.contains(&name) {
+            if !strings.is_empty() {
+                return Err(format!("{name}: public Set slots must be empty"));
             }
         } else {
             expected = Some(strings);
@@ -213,6 +213,9 @@ fn manifest_set_entries_match_the_owning_runtime_birth() {{
     crate::gc::initialize_runtime_fixture();
     let scope = crate::gc::RuntimeHandleScope::new();
     let set = scope.root_nanbox_f64(super::process_allowed_flags_value());
+    let public = crate::value::js_nanbox_get_pointer(set.get_nanbox_f64()) as *const crate::set::SetHeader;
+    assert_eq!(crate::set::js_set_size(public), 0);
+    let set = scope.root_nanbox_f64(super::flags_entries(crate::closure::JsThis::from_f64(set.get_nanbox_f64())));
     let expected: &[&str] = &{expected:?};
     let set_ptr = crate::value::js_nanbox_get_pointer(set.get_nanbox_f64()) as *const crate::set::SetHeader;
     assert_eq!(crate::set::js_set_size(set_ptr) as usize, expected.len());

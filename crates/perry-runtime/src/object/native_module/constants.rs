@@ -708,15 +708,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "subtle" => Some(subtle_crypto_namespace()),
             _ => None,
         },
-        "crypto.webcrypto" => match property {
-            "subtle" => Some(subtle_crypto_namespace()),
-            "constructor" => Some(crate::object::builtin_constructor_value("Crypto")),
-            _ => None,
-        },
-        "crypto.subtle" => match property {
-            "constructor" => Some(crate::object::builtin_constructor_value("SubtleCrypto")),
-            _ => None,
-        },
+        // WebCrypto instance members (including the subtle accessor)
+        // are inherited from their actual prototypes.
         "crypto.constants" => crypto_const(property).or_else(|| {
             matches!(property, "defaultCoreCipherList" | "defaultCipherList")
                 .then(|| str_val(DEFAULT_CORE_CIPHER_LIST))

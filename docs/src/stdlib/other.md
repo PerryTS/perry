@@ -268,6 +268,14 @@ Worker is constructed. The original filename expression still runs at runtime.
 Static `file:` URLs are decoded before file lookup, including Bun embedded paths
 such as `file:///$bunfs/root/worker.js` mapped through `--bunfs-root`.
 
+## Node environment flags
+
+`process.allowedNodeEnvironmentFlags` exposes the Node 26.8.1 option list for
+feature detection. Its `has()` method accepts spellings such as `trace_warnings`
+and `--inspect=9229`. The set ignores `add()`, `delete()` and `clear()`.
+Like Node, `size` and `forEach()` count repeated aliases, while iteration yields
+each flag once. Membership does not enable Node runtime options in a Perry binary.
+
 ## child_process
 
 ```typescript,no-test
