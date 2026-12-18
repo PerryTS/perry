@@ -115,8 +115,13 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
         callback.get_nanbox_f64(),
     );
     // node computes the return after `_write`: a write that completed
-    // synchronously has already given its length back.
-    writable_backpressure_return(s.get_nanbox_f64())
+    // synchronously has already given its length back, and one that failed
+    // synchronously left the stream errored or destroyed.
+    let ret = writable_backpressure_return(s.get_nanbox_f64());
+    if stream_destroyed(s.get_nanbox_f64()) || readable_hidden_error(s.get_nanbox_f64()).is_some() {
+        return f64::from_bits(TAG_FALSE);
+    }
+    ret
 }
 
 /// A runtime-built write record (a native stream's `.flush(kind)`): length
