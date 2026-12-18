@@ -85,8 +85,8 @@ pub(super) fn compute(
     })
 }
 
-/// R-LATE-SLOTS: the literal classes whose layout the facts own
-/// (`TemplateFacts::late_keys`). A class two templates describe
+/// R-LATE-SLOTS / DEL-KEY: the literal classes whose layout the facts own
+/// (`TemplateFacts::late_keys`, `deleted`). A class two templates describe
 /// differently gets no entry (its family keeps the census's late keys).
 fn facts_late(
     facts: Option<&perry_wpfacts::ProgramFacts>,
@@ -103,12 +103,13 @@ fn facts_late(
         else {
             continue;
         };
-        if t.late_keys.is_empty() {
+        if t.late_keys.is_empty() && t.deleted.is_empty() {
             continue;
         }
         let f = FactsLate {
             birth: t.birth_keys.clone(),
             late: t.late_keys.clone(),
+            deleted: !t.deleted.is_empty(),
         };
         out.entry(cid)
             .and_modify(|e| {
