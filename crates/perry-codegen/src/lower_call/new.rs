@@ -200,7 +200,9 @@ fn lower_new_birth(
                 // the completed literal's word is an ordinary record word,
                 // which the delete shape steps and key adds treat as no
                 // family, so the family's slot facts would not hold for it.
-                if !super::new_alloc::class_born_on_family(ctx, class, cid) {
+                if !super::new_alloc::class_born_on_family(ctx, class, cid)
+                    || off_family_sabotage()
+                {
                     if let Some(born) =
                         crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)
                     {
@@ -2100,4 +2102,13 @@ fn lower_new_impl_inner<'a>(
     ctx.class_stack.pop();
     ctx.inline_new_leaf.pop();
     Ok(final_box)
+}
+
+/// Negative control (`PERRY_FACTS_SABOTAGE=offfamily`): a literal of a
+/// family class takes the completed-literal birth, an ordinary record off
+/// its family (what 904ba3858e fixed). The runtime fact check's F4 refuses
+/// such a receiver at the first proven site (exit 86).
+fn off_family_sabotage() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("offfamily"))
 }
