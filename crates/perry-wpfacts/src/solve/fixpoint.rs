@@ -272,6 +272,7 @@ impl Model {
                     && !self.settle_ta_len()
                     && !self.settle_has_prop()
                     && !crate::builtins::settle_native_given(self)
+                    && !self.settle_deleted_keys()
                 {
                     break;
                 }
