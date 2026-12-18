@@ -957,7 +957,6 @@ enum	%Global%	clearTimeout
 enum	%Global%	crypto
 enum	%Global%	fetch
 enum	%Global%	global
-enum	%Global%	localStorage
 enum	%Global%	navigator
 enum	%Global%	performance
 enum	%Global%	queueMicrotask

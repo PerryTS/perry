@@ -256,6 +256,7 @@ mod internal_slot_no_property;
 mod interp_from_facts;
 mod iter_close;
 mod iter_realm_value;
+mod iterator_global;
 mod iterator_join_includes;
 mod iterator_result_validate;
 mod iterproto_absent;

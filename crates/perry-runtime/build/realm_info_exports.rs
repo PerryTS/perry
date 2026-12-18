@@ -42,7 +42,7 @@ pub fn write(manifest: &Value, out: &Path) -> Result<(), String> {
     if infos.is_empty() {
         return Err("realm has no runtime info exports".into());
     }
-    let mut source = String::from("#[test]\nfn every_runtime_realm_info_export_links_with_declared_abi() {\nunsafe extern \"C\" {\n");
+    let mut source = String::from("unsafe extern \"C\" {\n");
     for (i, symbol) in infos.keys().enumerate() {
         writeln!(
             source,
@@ -50,7 +50,9 @@ pub fn write(manifest: &Value, out: &Path) -> Result<(), String> {
         )
         .unwrap();
     }
-    source.push_str("}\nlet infos: &[(&str, &crate::closure::JsFunctionInfo, [u64; 6])] = &[\n");
+    // The declaration guard (`declaration_keys_tests`) reads the same list:
+    // the info a declared function names is the one its live object carries.
+    source.push_str("}\n/// Every realm function info this crate exports: its link symbol (a declaration's `info_symbol`), the info, its declared ABI facts.\npub(crate) fn realm_info_exports() -> Vec<(&'static str, &'static crate::closure::JsFunctionInfo, [u64; 6])> {\nvec![\n");
     for (i, (symbol, info)) in infos.iter().enumerate() {
         let facts = [
             "params",
@@ -74,7 +76,7 @@ pub fn write(manifest: &Value, out: &Path) -> Result<(), String> {
         )
         .unwrap();
     }
-    source.push_str("] ;\nfor (symbol, info, expected) in infos {\nlet actual = [u64::from(info.params), u64::from(info.rest_fixed), u64::from(info.flags & !crate::codegen_abi::FN_HAS_METADATA), u64::from(info.length), u64::from(info.declared), u64::from(info.plain_params().wrapping_add(1))];\nassert_eq!(actual, *expected, \"{symbol}\");\nassert!(!info.code.is_null(), \"{symbol}\");\n}\n}\n");
+    source.push_str("]\n}\n#[test]\nfn every_runtime_realm_info_export_links_with_declared_abi() {\nfor (symbol, info, expected) in realm_info_exports() {\nlet actual = [u64::from(info.params), u64::from(info.rest_fixed), u64::from(info.flags & !crate::codegen_abi::FN_HAS_METADATA), u64::from(info.length), u64::from(info.declared), u64::from(info.plain_params().wrapping_add(1))];\nassert_eq!(actual, expected, \"{symbol}\");\nassert!(!info.code.is_null(), \"{symbol}\");\n}\n}\n");
     std::fs::write(out.join("realm_info_exports_test.rs"), source).map_err(|e| e.to_string())?;
     realm_layout_facts::write(declarations, out)?;
     write_set_storage(declarations, out)?;
