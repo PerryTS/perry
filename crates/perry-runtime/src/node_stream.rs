@@ -1445,13 +1445,12 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
             let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
             // This EOF is node's `push(null)`, which ends the decoder first.
             flush_readable_decoder(rooted.get_nanbox_f64());
-            let stream = rooted.get_nanbox_f64();
-            mark_stream_ended(stream);
-            refresh_readable_aborted_flag(stream);
+            mark_stream_ended(rooted.get_nanbox_f64());
+            refresh_readable_aborted_flag(rooted.get_nanbox_f64());
             // node set `ending` before `final` ran, so a write from this
             // 'readable' listener is a write after end.
-            mark_writable_ended(stream);
-            emit_transform_eof_readable(stream);
+            mark_writable_ended(rooted.get_nanbox_f64());
+            emit_transform_eof_readable(rooted.get_nanbox_f64());
             finish_stream_after_eof(
                 rooted.get_nanbox_f64(),
                 pair_peer.is_none(),
