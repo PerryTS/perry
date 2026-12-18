@@ -1,5 +1,5 @@
 "use strict";
-// R-TA-SITE-NULLISH-VIEW (F6): stores through a view-or-`undefined` receiver
+// R-TA-SITE-NULLISH-VIEW (F6): stores through a view, `undefined` or `null` receiver
 // in strict code. A Number is stored inline (every kind's conversion); a
 // String or an object goes through ToNumber in the runtime exit; a nullish
 // receiver throws before the value is converted.
@@ -40,11 +40,11 @@ function attempt(name: string, f: () => unknown): void {
     console.log(name, err instanceof TypeError, err.constructor.name, err.message, log.join(""));
   }
 }
-const u8s: (Uint8Array | undefined)[] = [a, undefined];
-const i16s: (Int16Array | undefined)[] = [b, undefined];
-const f64s: (Float64Array | undefined)[] = [c, undefined];
-const c8s: (Uint8ClampedArray | undefined)[] = [e, undefined];
-for (let r = 0; r < 2; r++) {
+const u8s: (Uint8Array | undefined | null)[] = [a, undefined, null];
+const i16s: (Int16Array | undefined | null)[] = [b, undefined, null];
+const f64s: (Float64Array | undefined | null)[] = [c, undefined, null];
+const c8s: (Uint8ClampedArray | undefined | null)[] = [e, undefined, null];
+for (let r = 0; r < 3; r++) {
   attempt("stU8." + r, () => { stU8(u8s[r]!, 0, 300); stU8(u8s[r]!, 1, -1.5); stU8(u8s[r]!, 2, NaN); stU8(u8s[r]!, 9, 4); });
   attempt("stI16." + r, () => { stI16(i16s[r]!, 0, 70000); stI16(i16s[r]!, 1, -1.5); stI16(i16s[r]!, -1, 4); });
   attempt("stF64." + r, () => { stF64(f64s[r]!, 0, 0.1); stF64(f64s[r]!, 1, -0); stF64(f64s[r]!, 2, Infinity); });
@@ -53,7 +53,7 @@ for (let r = 0; r < 2; r++) {
   attempt("stAny.obj." + r, () => stAny(u8s[r]!, 4, obj));
   attempt("stAny.undef." + r, () => stAny(u8s[r]!, 5, undefined));
   attempt("stVal." + r, () => stVal(u8s[r]!, 5, 513) + "/" + stVal(u8s[r]!, 5, "7"));
-  attempt("stUnion." + r, () => stUnion(u8s[r], 2, 259) + "/" + stUnion(u8s[r], 77, 1));
+  attempt("stUnion." + r, () => stUnion(u8s[r] as any, 2, 259) + "/" + stUnion(u8s[r] as any, 77, 1));
   attempt("stLoop." + r, () => stLoop(u8s[r]!, 8, 250));
   attempt("stLane." + r, () => stLane(u8s[r]!, 5));
 }
