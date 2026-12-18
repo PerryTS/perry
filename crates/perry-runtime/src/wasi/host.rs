@@ -92,9 +92,9 @@ pub(super) fn new(options: &ValidatedOptions) -> f64 {
     .expect("WASI configuration is JSON strings");
     let stdio = options.stdio.map(|fd| {
         // An omitted descriptor inherits the process's own. An explicit one
-        // is a Perry fs ID (fs.openSync) cloned through fs, or the program's
-        // stdin/stdout/stderr (0/1/2, Node's defaults), which no fs ID names:
-        // the agent's descriptor in an embedded agent, the process's otherwise.
+        // is cloned through the fs table; 0/1/2 (Node's defaults), absent
+        // from a stock program's table or closed there, are the program's
+        // stdin/stdout/stderr: the agent's in an embedded agent, the process's otherwise.
         fd.map(|fd| {
             crate::fs_hook_slots::try_clone_registered_fd(fd)
                 .or_else(|| crate::agent_state::stdio::clone_std_fd(fd))
