@@ -39,6 +39,7 @@ method!(write_uint32, v8_serializer_write_uint32, true, value);
 method!(write_uint64, v8_serializer_write_uint64, true, hi, lo);
 method!(write_double, v8_serializer_write_double, true, value);
 method!(write_raw_bytes, v8_serializer_write_raw_bytes, true, value);
+method!(read_offset, v8_deserializer_read_offset, false, length);
 method!(read_header, v8_deserializer_read_header, false);
 method!(read_value, v8_deserializer_read_value, false);
 method!(read_uint32, v8_deserializer_read_uint32, false);
@@ -143,6 +144,11 @@ pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
                 0,
             ),
             (
+                "_readRawBytes",
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype._readRawBytes")] export unwind crate::node_v8::serde_prototypes::read_offset, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                0,
+            ),
+            (
                 "readRawBytes",
                 crate::fn_info!(#[realm("node:v8.Deserializer.prototype.readRawBytes")] export unwind crate::node_v8::serde_prototypes::read_raw_bytes, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
@@ -191,10 +197,15 @@ pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
                 )
             })
         });
-        crate::object::set_builtin_property_attrs(
-            crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as usize,
-            name.to_string(),
-            crate::object::PropertyAttrs::new(true, false, true),
+    }
+    if name == "Serializer" {
+        let error = scope.root_nanbox_f64(crate::object::builtin_constructor_value("Error"));
+        let key = b"_getDataCloneError";
+        let key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
+        crate::object::js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as *mut ObjectHeader,
+            key,
+            error.get_nanbox_f64(),
         );
     }
     constructor.get_nanbox_f64()

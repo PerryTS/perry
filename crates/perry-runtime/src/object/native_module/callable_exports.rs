@@ -1874,15 +1874,56 @@ pub(crate) unsafe fn nm_attach_crypto(
         attach_crypto_x509_certificate_shape(closure_addr, value);
     }
     if property_name == "Certificate" {
-        for method in ["verifySpkac", "exportPublicKey", "exportChallenge"] {
-            let method_value = bound_native_callable_export_value("crypto.Certificate", method);
-            crate::closure::closure_set_dynamic_prop(closure_addr, method, method_value);
-            super::set_builtin_property_attrs(
-                closure_addr,
-                method.to_string(),
-                super::PropertyAttrs::new(true, false, true),
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let ctor = scope.root_nanbox_f64(value);
+        let proto =
+            scope.root_nanbox_f64(crate::object::js_function_prototype_value_for_read(value));
+        // Static and prototype members share the same callable, including
+        // when no dynamic crypto dispatch bucket has been installed.
+        let verify = scope.root_nanbox_f64(super::static_exports::js_native_export_63727970746f2e4365727469666963617465_76657269667953706b6163(0));
+        let public = scope.root_nanbox_f64(super::static_exports::js_native_export_63727970746f2e4365727469666963617465_6578706f72745075626c69634b6579(0));
+        let challenge = scope.root_nanbox_f64(super::static_exports::js_native_export_63727970746f2e4365727469666963617465_6578706f72744368616c6c656e6765(0));
+        let on_prototype = |name: &str, method: f64, length: u32| {
+            let method = scope.root_nanbox_f64(method);
+            set_builtin_closure_length(
+                crate::value::js_nanbox_get_pointer(method.get_nanbox_f64()) as usize,
+                length,
             );
-        }
+            let name_key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            crate::object::js_object_set_field_by_name(
+                crate::value::js_nanbox_get_pointer(proto.get_nanbox_f64())
+                    as *mut crate::ObjectHeader,
+                name_key,
+                method.get_nanbox_f64(),
+            );
+        };
+        on_prototype(
+            "verifySpkac",
+            verify.get_nanbox_f64(),
+            realm_native_crypto_Certificate_verifySpkac_metadata!(length),
+        );
+        on_prototype(
+            "exportPublicKey",
+            public.get_nanbox_f64(),
+            realm_native_crypto_Certificate_exportPublicKey_metadata!(length),
+        );
+        on_prototype(
+            "exportChallenge",
+            challenge.get_nanbox_f64(),
+            realm_native_crypto_Certificate_exportChallenge_metadata!(length),
+        );
+        let on_constructor = |name: &str, method: f64| {
+            crate::closure::closure_define_data_with_attrs(
+                crate::value::js_nanbox_get_pointer(ctor.get_nanbox_f64()) as usize,
+                name,
+                method,
+                super::PropertyAttrs::new(true, true, true),
+            );
+        };
+        on_constructor("exportChallenge", challenge.get_nanbox_f64());
+        on_constructor("exportPublicKey", public.get_nanbox_f64());
+        on_constructor("verifySpkac", verify.get_nanbox_f64());
+        return ctor.get_nanbox_f64();
     }
     value
 }

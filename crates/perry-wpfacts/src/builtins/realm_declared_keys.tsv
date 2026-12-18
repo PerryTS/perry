@@ -4484,6 +4484,10 @@ native	node:crypto	setFips	node:crypto.setFips
 native	node:crypto	sign	node:crypto.sign
 native	node:crypto	timingSafeEqual	node:crypto.timingSafeEqual
 native	node:crypto	verify	node:crypto.verify
+native	node:crypto.Certificate.prototype	constructor	node:crypto.Certificate
+native	node:crypto.Certificate.prototype	exportChallenge	node:crypto.Certificate.exportChallenge
+native	node:crypto.Certificate.prototype	exportPublicKey	node:crypto.Certificate.exportPublicKey
+native	node:crypto.Certificate.prototype	verifySpkac	node:crypto.Certificate.verifySpkac
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
@@ -4706,6 +4710,21 @@ native	node:dns	reverse	node:dns.reverse
 native	node:dns	setDefaultResultOrder	node:dns.setDefaultResultOrder
 native	node:dns	setServers	node:dns.setServers
 native	node:dns.Resolver.prototype	constructor	node:dns.Resolver
+native	node:dns.Resolver.prototype	resolve	node:dns.Resolver.prototype.resolve
+native	node:dns.Resolver.prototype	resolve4	node:dns.Resolver.prototype.queryA
+native	node:dns.Resolver.prototype	resolve6	node:dns.Resolver.prototype.queryAaaa
+native	node:dns.Resolver.prototype	resolveAny	node:dns.Resolver.prototype.queryAny
+native	node:dns.Resolver.prototype	resolveCaa	node:dns.Resolver.prototype.queryCaa
+native	node:dns.Resolver.prototype	resolveCname	node:dns.Resolver.prototype.queryCname
+native	node:dns.Resolver.prototype	resolveMx	node:dns.Resolver.prototype.queryMx
+native	node:dns.Resolver.prototype	resolveNaptr	node:dns.Resolver.prototype.queryNaptr
+native	node:dns.Resolver.prototype	resolveNs	node:dns.Resolver.prototype.queryNs
+native	node:dns.Resolver.prototype	resolvePtr	node:dns.Resolver.prototype.queryPtr
+native	node:dns.Resolver.prototype	resolveSoa	node:dns.Resolver.prototype.querySoa
+native	node:dns.Resolver.prototype	resolveSrv	node:dns.Resolver.prototype.querySrv
+native	node:dns.Resolver.prototype	resolveTlsa	node:dns.Resolver.prototype.queryTlsa
+native	node:dns.Resolver.prototype	resolveTxt	node:dns.Resolver.prototype.queryTxt
+native	node:dns.Resolver.prototype	reverse	node:dns.Resolver.prototype.getHostByAddr
 native	node:dns.default	Resolver	node:dns.Resolver
 native	node:dns.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:dns.default	__defineSetter__	Object.prototype.__defineSetter__
@@ -4795,6 +4814,21 @@ native	node:dns/promises	reverse	node:dns/promises.reverse
 native	node:dns/promises	setDefaultResultOrder	node:dns/promises.setDefaultResultOrder
 native	node:dns/promises	setServers	node:dns/promises.setServers
 native	node:dns/promises.Resolver.prototype	constructor	node:dns/promises.Resolver
+native	node:dns/promises.Resolver.prototype	resolve	node:dns/promises.Resolver.prototype.resolve
+native	node:dns/promises.Resolver.prototype	resolve4	node:dns/promises.Resolver.prototype.queryA
+native	node:dns/promises.Resolver.prototype	resolve6	node:dns/promises.Resolver.prototype.queryAaaa
+native	node:dns/promises.Resolver.prototype	resolveAny	node:dns/promises.Resolver.prototype.queryAny
+native	node:dns/promises.Resolver.prototype	resolveCaa	node:dns/promises.Resolver.prototype.queryCaa
+native	node:dns/promises.Resolver.prototype	resolveCname	node:dns/promises.Resolver.prototype.queryCname
+native	node:dns/promises.Resolver.prototype	resolveMx	node:dns/promises.Resolver.prototype.queryMx
+native	node:dns/promises.Resolver.prototype	resolveNaptr	node:dns/promises.Resolver.prototype.queryNaptr
+native	node:dns/promises.Resolver.prototype	resolveNs	node:dns/promises.Resolver.prototype.queryNs
+native	node:dns/promises.Resolver.prototype	resolvePtr	node:dns/promises.Resolver.prototype.queryPtr
+native	node:dns/promises.Resolver.prototype	resolveSoa	node:dns/promises.Resolver.prototype.querySoa
+native	node:dns/promises.Resolver.prototype	resolveSrv	node:dns/promises.Resolver.prototype.querySrv
+native	node:dns/promises.Resolver.prototype	resolveTlsa	node:dns/promises.Resolver.prototype.queryTlsa
+native	node:dns/promises.Resolver.prototype	resolveTxt	node:dns/promises.Resolver.prototype.queryTxt
+native	node:dns/promises.Resolver.prototype	reverse	node:dns/promises.Resolver.prototype.getHostByAddr
 native	node:domain	Domain	node:domain.Domain
 native	node:domain	create	node:domain.create
 native	node:domain	createDomain	node:domain.create
@@ -9541,6 +9575,7 @@ native	node:v8	takeCoverage	node:v8.takeCoverage
 native	node:v8	writeHeapSnapshot	node:v8.writeHeapSnapshot
 native	node:v8.DefaultDeserializer.prototype	constructor	node:v8.DefaultDeserializer
 native	node:v8.DefaultSerializer.prototype	constructor	node:v8.DefaultSerializer
+native	node:v8.Deserializer.prototype	_readRawBytes	node:v8.Deserializer.prototype._readRawBytes
 native	node:v8.Deserializer.prototype	constructor	node:v8.Deserializer
 native	node:v8.Deserializer.prototype	getWireFormatVersion	node:v8.Deserializer.prototype.getWireFormatVersion
 native	node:v8.Deserializer.prototype	readDouble	node:v8.Deserializer.prototype.readDouble
@@ -9552,6 +9587,7 @@ native	node:v8.Deserializer.prototype	readValue	node:v8.Deserializer.prototype.r
 native	node:v8.Deserializer.prototype	transferArrayBuffer	node:v8.Deserializer.prototype.transferArrayBuffer
 native	node:v8.GCProfiler.prototype	@@dispose	node:v8.GCProfiler.prototype["@@dispose"]
 native	node:v8.GCProfiler.prototype	constructor	node:v8.GCProfiler
+native	node:v8.Serializer.prototype	_getDataCloneError	Error
 native	node:v8.Serializer.prototype	constructor	node:v8.Serializer
 native	node:v8.Serializer.prototype	releaseBuffer	node:v8.Serializer.prototype.releaseBuffer
 native	node:v8.Serializer.prototype	transferArrayBuffer	node:v8.Serializer.prototype.transferArrayBuffer
@@ -11454,6 +11490,7 @@ ns	node:crypto.Certificate	exportChallenge
 ns	node:crypto.Certificate	exportPublicKey
 ns	node:crypto.Certificate	length
 ns	node:crypto.Certificate	name
+ns	node:crypto.Certificate	prototype
 ns	node:crypto.Certificate	verifySpkac
 ns	node:crypto.Cipheriv	length
 ns	node:crypto.Cipheriv	name
