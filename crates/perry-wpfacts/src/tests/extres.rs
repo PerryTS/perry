@@ -12,6 +12,8 @@ const MANIFEST: &[(&str, &[P], R)] = &[
     ("nx_v", &[P::Checked], R::Foreign),
     ("nx_take", &[P::Foreign], R::Undefined),
     ("nx_num", &[P::Checked], R::Number),
+    ("nx_bytes", &[P::Bytes], R::Number),
+    ("nx_ptr", &[P::Foreign], R::Undefined),
 ];
 
 const DECLS: &str = r#"
@@ -21,6 +23,8 @@ declare function nx_hj(x: number): Promise<any>;
 declare function nx_v(x: number): any;
 declare function nx_take(x: any): void;
 declare function nx_num(x: number): number;
+declare function nx_bytes(x: Uint8Array): number;
+declare function nx_ptr(x: Uint8Array): void;
 "#;
 
 fn solve(body: &str, sabotage: Option<&str>) -> (ProgramFacts, String) {
@@ -597,4 +601,26 @@ if (o.flag) { lit(o); }
     let r = run(body, Some("nbtruthy"));
     let (_, nv, _) = r.param("yes");
     assert!(!nv);
+}
+
+/// ABI 0.6 `bytes` (PAYKIND1): a read-only span hands nothing, so the
+/// view's facts survive the call; the same view passed as `ptr` is handed.
+const BYTES: &str = r#"class B { data = new Uint8Array(4) }
+const b = new B();
+CALL(b.data);
+/*M*/ console.log(b.data.subarray(1).length);
+"#;
+
+#[test]
+fn a_bytes_argument_keeps_its_facts() {
+    let (pf, src) = solve(&BYTES.replace("CALL", "nx_bytes"), None);
+    assert!(proven(&pf, &src, "data", "/*M*/"));
+    assert!(proven(&pf, &src, "subarray", "/*M*/"));
+    assert!(proven(&pf, &src, "length", "/*M*/"));
+}
+
+#[test]
+fn a_ptr_argument_is_handed() {
+    let (pf, src) = solve(&BYTES.replace("CALL", "nx_ptr"), None);
+    assert!(!proven(&pf, &src, "subarray", "/*M*/"));
 }

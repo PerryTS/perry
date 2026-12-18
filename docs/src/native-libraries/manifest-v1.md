@@ -102,8 +102,12 @@ error: native library `<package>` declares perry-ffi ABI "0.5"
 ## `programAccess`
 
 Optional. The one value is `"handed"`: the library reaches program values
-only through what its calls are handed, that is its `jsvalue` arguments and
-the arguments of closures it was handed. It looks up no property by name,
+only through what its calls are handed, that is its `jsvalue`, `ptr` and
+`promise` arguments and the arguments of closures it was handed. A `bytes` or
+`f64?` argument hands nothing: the library gets the bytes or the number, never
+the value they came from, so the compiler keeps every fact about that value
+across the call. Declare a byte argument the library only reads as `bytes` and
+an optional number as `f64?`, not as `ptr` or `jsvalue`. It looks up no property by name,
 reads no global and calls nothing it was not handed.
 
 With the declaration the compiler treats what a call returns, settles its
@@ -162,12 +166,12 @@ vocabulary is:
 
 ```text
 jsvalue, string, json, bool, i8, i16, i32, i64, i64_str,
-u8, byte, u16, u32, u64, isize, usize, f32, f64, number,
-ptr, buffer_len, buffer+len, handle<T>,
+u8, byte, u16, u32, u64, isize, usize, f32, f64, number, f64?, number?,
+ptr, buffer_len, buffer+len, bytes, handle<T>,
 promise<T>, pod, void
 ```
 
-`number` is a compatibility alias for `f64`; `js_value` and `boolean`
+`number` is a compatibility alias for `f64` and `number?` for `f64?`; `js_value` and `boolean`
 are compatibility aliases for `jsvalue` and `bool`. Bare `handle` is
 the same as an untyped `handle<T>`. Bare `promise` is the same as
 `promise<jsvalue>`. Unlike handles and promises, `pod` has no
@@ -276,10 +280,12 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 | `"usize"` | `usize` | checked pointer-sized unsigned safe-integer `number` |
 | `"f32"` | `f32` | `number` narrowed to 32-bit float |
 | `"f64"` / `"number"` | `f64` | `number` |
+| `"f64?"` / `"number?"` | `f64` | `number` or `undefined` (ABI 0.6): a number arrives as its `f64` value, `undefined` (and an omitted argument) as the bits `0x7FFC_0000_0000_0001` (`perry_ffi::optional_number` reads it as `Option<f64>`); anything else throws a `TypeError` |
 | `"ptr"` | `i64` raw boxed pointer payload | raw pointer escape hatch |
 | `"buffer_len"` | `u32` byte length | `number` |
 | `"buffer+len"` | `(*const u8, usize)` | one `ArrayBuffer` or `ArrayBufferView` (every typed array, `DataView`, `Buffer`, subarrays): pointer = the view's first byte (`byteOffset` applied), length = `byteLength`, no copy |
 | `{ "kind": "buffer+len", "nullable": true }` | `(*const u8, usize)` | the same, and `null`/`undefined`/an omitted argument pass `(NULL, 0)`; without `nullable` they throw a `TypeError` |
+| `"bytes"` | `(*const u8, usize)` | a read-only byte span (ABI 0.6): the window of the strict `"buffer+len"`, anything else (`null`, `undefined`, an omitted argument included) throws a `TypeError`. The native code reads the bytes before it returns (`perry_ffi::bytes::param` lends them for a `no_gc` scope); it writes no byte and keeps neither the bytes nor their address |
 | `"handle"` / `"handle<T>"` | `i64` unwrapped resource pointer | opaque native handle |
 | `"promise"` / `"promise<T>"` | `i64` promise handle | `Promise` handle metadata |
 | `{ "kind": "pod", ... }` | pointer to C-layout record storage | one object-shaped argument |
@@ -321,8 +327,9 @@ safe-integer range throws a `RangeError`; Perry never silently rounds it.
 > it's `-> i64` and the value happens to be a `StringHeader` address
 > (closes [#222]).
 
-`"void"` is valid only as a return descriptor. `"buffer+len"`, `"json"`,
-and `{ "kind": "pod", ... }` are valid only as parameter descriptors:
+`"void"` is valid only as a return descriptor. `"buffer+len"`, `"bytes"`,
+`"f64?"`, `"json"` and `{ "kind": "pod", ... }` are valid only as parameter
+descriptors:
 `"buffer+len"` expands one JavaScript argument into two native ABI
 slots, while `pod` lowers one object-shaped argument to a pointer to
 verifier-backed C-layout storage.
@@ -579,6 +586,8 @@ version of `perry-ffi` is the major version of this manifest spec —
 they move in lockstep:
 
 - **0.5.x** — current; `abiVersion` is recommended but optional.
+- **ABI 0.6 descriptors** (parsed by this release): `promise<T>`, the
+  read-only byte span `bytes` and the optional number `f64?` / `number?`.
 - **0.6.0** — `abiVersion` becomes required; missing field is a
   hard resolution error.
 - **1.0.0** — first stable release; backwards-compat guarantees

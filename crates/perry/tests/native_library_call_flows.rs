@@ -162,6 +162,25 @@ fn extresult_wrong_result_kind_stops_at_the_boundary() {
     }
 }
 
+/// ABI 0.6 `bytes` and `number?` hand nothing: plain == VF, TypeErrors at
+/// the boundary, `undefined` and an omitted argument for `number?`.
+#[test]
+fn bytes_and_optional_number_hand_nothing() {
+    check(
+        include_str!("fixtures/native_library_call_flows/paykind.ts"),
+        include_str!("fixtures/native_library_call_flows/paykind.expected"),
+    );
+}
+
+/// Negative control: a `jsvalue` claimed a read-only span stops at the
+/// verifier's boundary check.
+#[test]
+fn paykind_raw_slot_claimed_bytes_stops_at_the_boundary() {
+    if let Some(rc) = born_sabotage("paykind") {
+        assert_eq!(rc, 86);
+    }
+}
+
 /// `natfix` writes a buffer and sets a property by name: its declaration of
 /// the premise is refused at the link, naming an entry.
 #[test]

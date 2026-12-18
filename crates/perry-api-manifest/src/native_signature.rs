@@ -9,6 +9,9 @@ pub enum NativeParam {
     Json,
     /// Native code can retain the value or its pointer.
     Foreign,
+    /// `bytes`: native code reads the bytes during the call; it writes none
+    /// and keeps nothing. Nothing is handed.
+    Bytes,
 }
 
 /// The value that the caller receives after ABI conversion.

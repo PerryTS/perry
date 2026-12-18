@@ -31,8 +31,12 @@ pub(crate) fn validate_native_abi_type_record(
                     prefix()
                 ));
             }
-            if abi.canonical_kind == "buffer+len" {
-                errors.push(format!("{} buffer+len cannot be a return type", prefix()));
+            if matches!(abi.canonical_kind.as_str(), "buffer+len" | "bytes" | "f64?") {
+                errors.push(format!(
+                    "{} {} cannot be a return type",
+                    prefix(),
+                    abi.canonical_kind
+                ));
             }
             if abi.canonical_kind == "pod" {
                 errors.push(format!("{} pod cannot be a return type", prefix()));
@@ -169,9 +173,9 @@ pub(crate) fn validate_native_abi_type_record(
         "usize" => matches!(&record.native_rep, NativeRep::USize),
         "isize" => matches!(&record.native_rep, NativeRep::ISize),
         "f32" => matches!(&record.native_rep, NativeRep::F32),
-        "f64" => matches!(&record.native_rep, NativeRep::F64 | NativeRep::JsValue),
+        "f64" | "f64?" => matches!(&record.native_rep, NativeRep::F64 | NativeRep::JsValue),
         "buffer_len" => matches!(&record.native_rep, NativeRep::BufferLen),
-        "buffer+len" => matches!(
+        "buffer+len" | "bytes" => matches!(
             &record.native_rep,
             NativeRep::BufferView(_) | NativeRep::USize | NativeRep::BufferLen
         ),
@@ -273,8 +277,11 @@ pub(crate) fn valid_runtime_guard_helper(kind: &str, helper: &str) -> bool {
         "isize" => helper == "js_native_abi_check_isize",
         "f32" => helper == "js_native_abi_check_f32",
         "f64" => helper == "js_native_abi_check_f64",
+        "f64?" => helper == "js_native_abi_check_optional_f64",
         "ptr" => helper == "js_native_abi_check_ptr",
         "buffer+len" => buffer_span_partner(helper).is_some(),
+        // A `bytes` span is lowered by the strict guard pair only.
+        "bytes" => buffer_span_partner(helper).is_some() && !helper.contains("nullable"),
         "pod+count" => {
             matches!(
                 helper,
@@ -312,7 +319,9 @@ pub(crate) fn validate_buffer_span_pairs(records: &[NativeRepRecord], errors: &m
         let Some(abi) = record.native_abi_type.as_ref() else {
             continue;
         };
-        if abi.direction != NativeAbiDirection::Param || abi.canonical_kind != "buffer+len" {
+        if abi.direction != NativeAbiDirection::Param
+            || !matches!(abi.canonical_kind.as_str(), "buffer+len" | "bytes")
+        {
             continue;
         }
         let Some(js_arg) = abi.js_argument_index else {
@@ -351,7 +360,7 @@ pub(crate) fn validate_buffer_span_pairs(records: &[NativeRepRecord], errors: &m
             other.function == record.function
                 && other.block_label == record.block_label
                 && other_abi.direction == NativeAbiDirection::Param
-                && other_abi.canonical_kind == "buffer+len"
+                && other_abi.canonical_kind == abi.canonical_kind
                 && other_abi.js_argument_index == Some(js_arg)
                 && other_abi.abi_slot_index == expected_partner_slot
                 && other_abi.abi_slot_count == 2

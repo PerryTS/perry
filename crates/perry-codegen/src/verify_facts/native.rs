@@ -9,9 +9,11 @@ fn slot(p: P, t: &T) -> bool {
     match p {
         P::Json => matches!(t, T::Json),
         P::Foreign => matches!(t, T::JsValue | T::Ptr | T::Promise(_)),
+        P::Bytes => matches!(t, T::Bytes),
         P::Checked => matches!(
             t,
             T::String
+                | T::OptionalF64
                 | T::Bool
                 | T::I64String
                 | T::F64

@@ -776,6 +776,17 @@ fn generate<'a>(
             };
         }
     }
+    // Negative control `paykind`: a raw slot claimed a read-only span (no
+    // escape); the verifier's boundary check stops the call (exit 86).
+    if cfg.verify_facts && cfg.sabotage.as_deref() == Some("paykind") {
+        for sig in g.m.native_externs.values_mut() {
+            for p in &mut sig.params {
+                if *p == NativeParam::Foreign {
+                    *p = NativeParam::Bytes;
+                }
+            }
+        }
+    }
     g.m.json_positions = cfg.json_positions;
     g.m.node_addons = cfg.node_addons;
     g.name_folds = reach::name_folds() && cfg.sabotage.as_deref() != Some("noreachfolds");

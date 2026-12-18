@@ -90,6 +90,17 @@ pub extern "C" fn js_native_abi_check_f64(value: f64) -> f64 {
     strict_number(value, "Expected number for native f64 parameter")
 }
 
+/// Validate a manifest `number?` parameter: a number passes as an `f64`
+/// (an int32-boxed number widened), `undefined` passes as its own bits,
+/// anything else is a `TypeError` (no ToNumber runs).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_abi_check_optional_f64(value: f64) -> f64 {
+    if value.to_bits() == crate::value::TAG_UNDEFINED {
+        return value;
+    }
+    strict_number(value, "Expected number or undefined for native number? parameter")
+}
+
 /// Guard for internal typed-f64 Perry function clones.
 ///
 /// Unlike `js_native_abi_check_f64`, this does not throw. A failed guard means

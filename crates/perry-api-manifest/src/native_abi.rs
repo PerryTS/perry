@@ -275,6 +275,16 @@ pub enum NativeAbiType {
         /// `null`/`undefined` lower to `(NULL, 0)` instead of throwing.
         nullable: bool,
     },
+    /// `bytes` (ABI 0.6): a read-only byte span. Lowered as the strict
+    /// `buffer+len` window, `(ptr, usize)`, borrowed for the call only: the
+    /// native code reads the bytes before it returns, writes none and keeps
+    /// neither the bytes nor their address. Anything but a byte cell throws
+    /// a `TypeError`.
+    Bytes,
+    /// `number?` / `f64?` (ABI 0.6): a number or `undefined`, in one `f64`
+    /// slot: the number, or the `undefined` bits. Anything else throws a
+    /// `TypeError` (no ToNumber).
+    OptionalF64,
     /// Opaque native handle with runtime ownership, nullability, and thread
     /// validation metadata.
     Handle(NativeHandleAbi),
@@ -316,6 +326,8 @@ impl NativeAbiType {
             "buffer_len" => Ok(Self::BufferLen),
             "handle_id" => Ok(Self::HandleId),
             "buffer+len" => Ok(Self::BufferAndLen { nullable: false }),
+            "bytes" => Ok(Self::Bytes),
+            "number?" | "f64?" => Ok(Self::OptionalF64),
             "handle" => Ok(Self::Handle(NativeHandleAbi::borrowed(None))),
             "promise" => Ok(Self::Promise(NativePromiseAbi::direct(Self::JsValue))),
             "void" => Ok(Self::Void),
@@ -379,6 +391,8 @@ impl NativeAbiType {
             Self::BufferLen => "buffer_len",
             Self::HandleId => "handle_id",
             Self::BufferAndLen { .. } => "buffer+len",
+            Self::Bytes => "bytes",
+            Self::OptionalF64 => "f64?",
             Self::Handle(_) => "handle",
             Self::Promise(_) => "promise",
             Self::Pod(_) => "pod",
@@ -391,7 +405,7 @@ impl NativeAbiType {
     pub fn abi_slot_count(&self) -> usize {
         match self {
             Self::Void => 0,
-            Self::BufferAndLen { .. } | Self::PodAndCount(_) => 2,
+            Self::BufferAndLen { .. } | Self::Bytes | Self::PodAndCount(_) => 2,
             _ => 1,
         }
     }
@@ -483,6 +497,8 @@ impl NativeAbiType {
         !matches!(
             self,
             Self::BufferAndLen { .. }
+                | Self::Bytes
+                | Self::OptionalF64
                 | Self::Pod(_)
                 | Self::PodAndCount(_)
                 | Self::HandleId
@@ -503,6 +519,8 @@ impl NativeAbiType {
             Self::PodAndCount(_) => "PerryPodView<any>",
             Self::BufferAndLen { nullable: false } => "ArrayBuffer | ArrayBufferView",
             Self::BufferAndLen { nullable: true } => "ArrayBuffer | ArrayBufferView | null",
+            Self::Bytes => "ArrayBuffer | ArrayBufferView",
+            Self::OptionalF64 => "number | undefined",
             Self::I8
             | Self::I16
             | Self::I32
@@ -622,6 +640,28 @@ mod tests {
         assert!(!json.is_valid_return());
         // Not a scalar POD field.
         assert!(!json.is_valid_pod_field());
+    }
+
+    #[test]
+    fn bytes_and_optional_number_are_param_only() {
+        // ABI 0.6: a read-only byte span in two slots, an optional number in one.
+        let bytes = NativeAbiType::parse_str("bytes").expect("bytes must parse");
+        assert_eq!(bytes, NativeAbiType::Bytes);
+        assert_eq!(bytes.to_string(), "bytes");
+        assert_eq!(bytes.abi_slot_count(), 2);
+        assert_eq!(bytes.js_type_name(), "ArrayBuffer | ArrayBufferView");
+        for spelling in ["number?", "f64?", " Number? "] {
+            let n = NativeAbiType::parse_str(spelling).expect("number? must parse");
+            assert_eq!(n, NativeAbiType::OptionalF64);
+            assert_eq!(n.to_string(), "f64?");
+            assert_eq!(n.abi_slot_count(), 1);
+            assert_eq!(n.js_type_name(), "number | undefined");
+        }
+        for t in [bytes, NativeAbiType::OptionalF64] {
+            assert!(t.is_valid_param());
+            assert!(!t.is_valid_return());
+            assert!(!t.is_valid_pod_field());
+        }
     }
 
     #[test]

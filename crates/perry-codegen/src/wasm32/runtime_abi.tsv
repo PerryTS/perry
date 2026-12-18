@@ -2247,6 +2247,7 @@ js_native_abi_check_buffer_byte_len	usize	f64
 js_native_abi_check_buffer_data_ptr	ptr	f64
 js_native_abi_check_f32	f32	f64
 js_native_abi_check_f64	f64	f64
+js_native_abi_check_optional_f64	f64	f64
 js_native_abi_check_i16	i16s	f64
 js_native_abi_check_i32	i32s	f64
 js_native_abi_check_i64	i64	f64

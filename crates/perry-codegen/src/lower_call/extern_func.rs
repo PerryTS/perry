@@ -290,7 +290,7 @@ pub(super) fn lower_manifest_param(
     arg_types: &mut Vec<crate::types::LlvmType>,
 ) {
     match descriptor {
-        NativeAbiType::JsValue | NativeAbiType::F64 => {
+        NativeAbiType::JsValue | NativeAbiType::F64 | NativeAbiType::OptionalF64 => {
             let (raw, native, guard, note) = match descriptor {
                 NativeAbiType::JsValue => (
                     val.to_string(),
@@ -298,6 +298,20 @@ pub(super) fn lower_manifest_param(
                     None,
                     "direct.double",
                 ),
+                // `number?`: the number, or the `undefined` bits.
+                NativeAbiType::OptionalF64 => {
+                    let raw = ctx.block().call(
+                        DOUBLE,
+                        "js_native_abi_check_optional_f64",
+                        &[(DOUBLE, val)],
+                    );
+                    (
+                        raw.clone(),
+                        LoweredValue::f64(raw),
+                        Some(("js_native_abi_check_optional_f64", "number_or_undefined")),
+                        "f64.checked_optional_number",
+                    )
+                }
                 _ => {
                     let raw = ctx
                         .block()
@@ -611,7 +625,9 @@ pub(super) fn lower_manifest_param(
             lowered.push(raw);
             arg_types.push(I64);
         }
-        NativeAbiType::BufferAndLen { .. } => {
+        // `bytes` passes the strict `buffer+len` window; it differs in what
+        // the callee may do with it (read only), not in the lowering.
+        NativeAbiType::BufferAndLen { .. } | NativeAbiType::Bytes => {
             lower_buffer_and_len_param(
                 ctx,
                 descriptor,

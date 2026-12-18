@@ -45,3 +45,7 @@ double js_natx_rec(double kind) {
   js_object_set_field(o, 1, bits(7.0));
   return box(o);
 }
+/* ABI 0.6 `bytes`: reads the span during the call, writes and keeps nothing */
+double js_natx_sum(const uint8_t *p, size_t n) { double t = 0; for (size_t i = 0; i < n; i++) t += p[i]; return t; }
+/* ABI 0.6 `number?`: a number, or the undefined bits */
+double js_natx_opt(double v) { return bits(v) == UNDEF ? -1 : v * 2; }
