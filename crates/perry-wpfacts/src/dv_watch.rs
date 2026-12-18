@@ -24,7 +24,12 @@
 //! - (c) a native runs with `this` = such a DataView under another member
 //!   (`DataView.prototype.setUint8.call(dv, ..)`, the `buffer` getter's
 //!   `.call(dv)`: `method`);
-//! - (d) such a DataView reached unknown code (escaped; post-solve, `seen`).
+//! - (d) such a DataView reached unknown code (escaped; post-solve, `seen`);
+//! - (e) a source was recorded but no DataView birth was (`unborn`): the
+//!   construct ran where its birth was not tied to the watch.
+//!
+//! A summary instance's copy of the read node is the same watch
+//! (`summary/bind.rs`), so every copy of the construct ties its births.
 //!
 //! While the watch is closed only GetViewValue (25.3.1.5: reads, never writes,
 //! detaches, transfers or resizes) and the two Number getters run on the
@@ -196,7 +201,11 @@ pub(crate) fn seen(m: &Model, mut probe: Option<&mut Vec<String>>) -> Vec<TmplId
     }
     let mut out = Vec::new();
     for (i, w) in m.dv_watch.iter().enumerate() {
-        let why = w.open.or(escaped[i].then_some("escaped"));
+        let unborn = !w.srcs.is_empty() && w.dvs.is_empty();
+        let why = w
+            .open
+            .or(escaped[i].then_some("escaped"))
+            .or(unborn.then_some("unborn"));
         let why = why.filter(|_| !m.dv_readonly_off);
         if let Some(p) = probe.as_deref_mut() {
             p.push(format!(
