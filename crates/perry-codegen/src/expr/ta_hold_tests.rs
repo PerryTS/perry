@@ -181,9 +181,12 @@ fn a_raw_call_in_a_live_region_fails_the_region_proof() {
 }
 
 /// A binding with a proven VIEW site (R-TA-VIEW: the receiver may be a
-/// `subarray` view) is not held: the owner compute gives a view length 0.
+/// `subarray` view) is held as a view hold (R-TA-VIEW-HOLD): the entry
+/// computation is inline, and every refresh after a collecting call is one
+/// call of the shape's out-of-line helper (a GC leaf with no call in it)
+/// whose pair the caller stores (the region proof accepted the function).
 #[test]
-fn a_binding_with_a_proven_view_site_is_not_held() {
+fn a_view_hold_refreshes_through_its_shape_helper() {
     let module = scan(Vec::new(), &[READ_A, READ_B], params(), |_| {});
     let mut elision = ElisionFacts::default();
     elision.ta_elements.insert(READ_A, 1);
@@ -198,8 +201,41 @@ fn a_binding_with_a_proven_view_site_is_not_held() {
         .expect("LLVM IR should be UTF-8");
     let f = body(&ir, "scan");
     assert!(
-        !f.contains("; ta.hold.entry"),
-        "a view binding is held:\n{f}"
+        f.contains("; ta.hold.entry"),
+        "a view binding is not held:\n{f}"
+    );
+    let lines: Vec<&str> = f.lines().collect();
+    let mut refreshes = 0;
+    for (i, line) in lines.iter().enumerate() {
+        if !line.contains("; ta.hold.refresh") {
+            continue;
+        }
+        refreshes += 1;
+        let call = lines[i + 1..]
+            .iter()
+            .take(6)
+            .find(|l| l.contains("call ") && !l.contains(" asm "))
+            .unwrap_or_else(|| panic!("a view refresh without its helper call:\n{f}"));
+        assert!(
+            call.contains("call preserve_mostcc <2 x i64> @perry_ta_view_hold_")
+                && call.contains("\"gc-leaf-function\""),
+            "a view refresh is not the leaf helper call: {call}\n{f}"
+        );
+    }
+    assert!(
+        refreshes >= 2,
+        "expected the poll and the slow exits refreshed:\n{f}"
+    );
+    let defs: Vec<&str> = ir
+        .lines()
+        .filter(|l| l.starts_with("define") && l.contains("@perry_ta_view_hold_"))
+        .collect();
+    assert_eq!(defs.len(), 1, "one helper per shape:\n{defs:?}");
+    let helper = &ir[ir.find(defs[0]).expect("helper")..];
+    let helper = &helper[..helper.find("\n}").expect("helper end")];
+    assert!(
+        !helper.contains("call "),
+        "the refresh helper calls:\n{helper}"
     );
 }
 
