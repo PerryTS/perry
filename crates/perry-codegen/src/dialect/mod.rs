@@ -1007,6 +1007,10 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         }
         // Pure numeric helpers use the same callsite effects on the text
         // and native construction paths, including in split codegen units.
+        // `memory(read)`: LLVM 22's MemoryEffects holds two bits per
+        // location (argument, inaccessible, errno, other and the two target
+        // memories), `Ref` = 1 in each.
+        const MEMORY_EFFECTS_READ: u64 = 0b0101_0101_0101;
         let mut trailing_attr = trailing_attr;
         loop {
             let (attr, rest) = trailing_attr
@@ -1015,6 +1019,9 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
             let (kind, value) = match attr {
                 "nounwind" | "willreturn" | "noinline" => (attr, 0),
                 "memory(none)" => ("memory", 0),
+                // The view hold refresh helper (`expr/ta_hold.rs`
+                // `emit_refresh`) only reads.
+                "memory(read)" => ("memory", MEMORY_EFFECTS_READ),
                 _ => break,
             };
             let id = inkwell::attributes::Attribute::get_named_enum_kind_id(kind);
