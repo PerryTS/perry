@@ -908,7 +908,7 @@ impl Model {
             }
             Cons::Implicit {
                 reason,
-                proto: Protocol::Any | Protocol::Callback,
+                proto: Protocol::Any | Protocol::Callback | Protocol::BytesOperand,
                 ..
             } => {
                 let t = self.tok(TokKind::Proxy(p));

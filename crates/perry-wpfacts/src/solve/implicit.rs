@@ -288,6 +288,8 @@ impl Model {
 
     #[track_caller]
     pub(super) fn implicit_touch(&mut self, t: Tok, reason: u32, proto: Protocol, region: NodeId) {
+        // R-BYTES-OPERAND: `Any` on a value that is no byte view.
+        let proto = self.bytes_operand_on(t, proto);
         // A Proxy's ToPrimitive runs its [[Get]]s (`proxy_to_primitive`),
         // the formatter shows it running no trap (`proxy_inspect_shown`),
         // JSON serializes it through its internal methods (`proxy_json`).
@@ -384,6 +386,24 @@ impl Model {
         let mut json_own = false;
         if proto == Protocol::Any {
             reads.push(Key::any());
+        }
+        // R-BYTES-OPERAND: the native copy reads the elements of a typed
+        // array or Buffer (a DataView's bytes are no elements: nothing).
+        if proto == Protocol::BytesOperand {
+            let dv = matches!(
+                self.toks[t as usize],
+                TokKind::Obj(tm, _) if matches!(
+                    self.tmpls[tm as usize].kind,
+                    TmplKind::BObj { what: "DataView", .. }
+                )
+            );
+            if dv || self.bytes_operand_sabotage {
+                self.mark_use(t, proto.touch_bit());
+            }
+            if !dv {
+                let ek = self.elem_key();
+                reads.push(ek);
+            }
         }
         if proto.reads_all() {
             if proto == Protocol::Json && self.json_reads_own(t) {

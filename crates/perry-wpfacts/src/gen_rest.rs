@@ -851,6 +851,21 @@ impl<'a> Gen<'a> {
                 self.m.add_prim(out, prim::STR);
                 out
             }
+            // R-BYTES-OPERAND: the path is `Any`'s; the data is a
+            // `BytesOperand` (a byte view's bytes copied natively).
+            Expr::FsWriteFileSync(path, data) | Expr::FsAppendFileSync(path, data) => {
+                let data_proto = if self.m.bytes_operand_off {
+                    Protocol::Any
+                } else {
+                    Protocol::BytesOperand
+                };
+                self.prim_op_each(
+                    fx,
+                    &[(&**path, Protocol::Any), (&**data, data_proto)],
+                    prim::ALL,
+                    "primitive builtin operand",
+                )
+            }
             // A spread `fromCharCode` iterates its operand: a String.
             Expr::StringFromCharCodeSpread(..) => {
                 self.prim_kids(fx, e, prim::STR, "primitive builtin operand", Protocol::Any)
@@ -858,8 +873,6 @@ impl<'a> Gen<'a> {
             Expr::PathFormat(..)
             | Expr::PathWin32 { .. }
             | Expr::FsReadFileSync(..)
-            | Expr::FsWriteFileSync(..)
-            | Expr::FsAppendFileSync(..)
             | Expr::FileURLToPath(..)
             | Expr::BufferIsBuffer(..)
             | Expr::BufferByteLength { .. }
