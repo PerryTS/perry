@@ -181,6 +181,7 @@ pub use native_protocol::sentinel_user_global;
 pub(crate) use native_protocol::{anon_tmpl, ee_store, unresolved_namespace};
 pub(crate) use native_protocol::{
     array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
+    write_covered,
 };
 pub use native_protocol::{
     canonical_native_proto, cjs_linked, global_any_field, global_any_names, global_any_new,

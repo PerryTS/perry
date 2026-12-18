@@ -662,7 +662,9 @@ pub fn fix_class_field_expr(
                 fix_class_field_expr(arg, class_field_natives, user_classes, current_class);
             }
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children_mut(expr, &mut |child| {
+            fix_class_field_expr(child, class_field_natives, user_classes, current_class)
+        }),
     }
 }
 
@@ -1249,7 +1251,9 @@ pub fn fix_native_instance_expr_with_locals(
                 fix_native_instance_expr_with_locals(arg, native_instances, local_id_instances);
             }
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children_mut(expr, &mut |child| {
+            fix_native_instance_expr_with_locals(child, native_instances, local_id_instances)
+        }),
     }
 }
 

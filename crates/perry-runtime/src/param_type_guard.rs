@@ -1006,6 +1006,92 @@ mod tests {
         assert_eq!(guard(value(), &structural), 0);
     }
 
+    /// #12240: a subclass instance reaches its ancestor through holders that
+    /// are declared but not built yet. The guard answers from the declared
+    /// heritage and builds nothing; a live holder further up still decides.
+    #[test]
+    fn subclass_param_guards_cross_unbuilt_holders_without_building_them() {
+        use crate::object::instanceof::shape_ancestry::UNBUILT_HOLDER_DECLINES;
+        use crate::object::shapes::{identity_prototype_word, PROTO_ID_CLASS};
+        let _lock = crate::gc::global_side_table_test_lock();
+        const BASE: u32 = 0x6D81;
+        const MID: u32 = 0x6D82;
+        const LEAF: u32 = 0x6D83;
+        const OTHER: u32 = 0x6D84;
+        for (id, name) in [
+            (BASE, b"UnbuiltBase".as_slice()),
+            (MID, b"UnbuiltMid"),
+            (LEAF, b"UnbuiltLeaf"),
+            (OTHER, b"UnbuiltOther"),
+        ] {
+            unsafe {
+                crate::object::js_register_class_name(id, name.as_ptr(), name.len() as u32);
+            }
+        }
+        crate::object::js_register_class_parent(MID, BASE);
+        crate::object::js_register_class_parent(LEAF, MID);
+        let word = |id: u32| identity_prototype_word(PROTO_ID_CLASS | u64::from(id));
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_mut_ptr(crate::object::js_object_alloc(LEAF, 0));
+        let value = || {
+            receiver.with_const_ptr(|p: *const crate::object::ObjectHeader| {
+                JSValue::from_bits(crate::value::js_nanbox_pointer(p as i64).to_bits())
+            })
+        };
+        for id in [LEAF, MID] {
+            assert_eq!(
+                word(id),
+                crate::value::TAG_UNDEFINED,
+                "fixture: holder {id:#x} is declared but unbuilt"
+            );
+        }
+        let nodes = |id: u32| {
+            [
+                one_node(&class_nominal_node_with_fields(id, 0)),
+                one_node(&object_node(id, &[])),
+            ]
+        };
+        UNBUILT_HOLDER_DECLINES.with(|n| n.set(0));
+        let mut accepted = 0;
+        for id in [BASE, MID] {
+            for node in nodes(id) {
+                accepted += guard(value(), &node);
+            }
+        }
+        let declines = UNBUILT_HOLDER_DECLINES.with(|n| n.get());
+        assert_eq!(
+            (accepted, declines),
+            (4, 0),
+            "(guards accepted, declines at an unbuilt holder) for 4 ancestor guards"
+        );
+        for node in nodes(OTHER) {
+            assert_eq!(guard(value(), &node), 0, "an unrelated class");
+        }
+        for id in [LEAF, MID] {
+            assert_eq!(
+                word(id),
+                crate::value::TAG_UNDEFINED,
+                "the guard builds no holder"
+            );
+        }
+        let mid = scope.root_nanbox_f64(crate::object::class_decl_prototype_value(MID));
+        assert_eq!(word(LEAF), crate::value::TAG_UNDEFINED);
+        crate::object::js_object_set_prototype_of(
+            mid.get_nanbox_f64(),
+            f64::from_bits(crate::value::TAG_NULL),
+        );
+        for node in nodes(MID) {
+            assert_eq!(guard(value(), &node), 1, "MID's live holder");
+        }
+        for node in nodes(BASE) {
+            assert_eq!(
+                guard(value(), &node),
+                0,
+                "MID's holder no longer reaches BASE"
+            );
+        }
+    }
+
     /// Class id 0 means "structural" for `OP_OBJECT`, where it is a legal
     /// wildcard. A nominal node has nothing BUT identity, so a 0 there would
     /// be a node that accepts every object with an intact layout. Fail closed.

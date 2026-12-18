@@ -135,6 +135,7 @@ pub(super) fn prune(
         &ctx.patched_builtins.dynamic_code_reach,
         roots.iter().map(|p| p.display().to_string()).collect(),
         !ctx.native_addons.is_empty(),
+        super::program_facts::native_externs(&ctx.native_libraries),
     ) else {
         return Ok(None);
     };

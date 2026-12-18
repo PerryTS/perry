@@ -162,6 +162,46 @@ pub(crate) fn clone_fd(fd: i32) -> Option<File> {
         .ok()
 }
 
+/// A duplicate of the program's stdin (0), stdout (1) or stderr (2): the
+/// agent's descriptor in an embedded agent, the process's otherwise. `None`
+/// for any other descriptor.
+pub(crate) fn clone_std_fd(fd: i32) -> Option<File> {
+    if !(0..=2).contains(&fd) {
+        return None;
+    }
+    if is_agent() {
+        return clone_fd(fd);
+    }
+    clone_process_std_fd(fd)
+}
+
+#[cfg(unix)]
+fn clone_process_std_fd(fd: i32) -> Option<File> {
+    use std::os::fd::AsFd;
+    let owned = match fd {
+        0 => io::stdin().as_fd().try_clone_to_owned(),
+        1 => io::stdout().as_fd().try_clone_to_owned(),
+        _ => io::stderr().as_fd().try_clone_to_owned(),
+    };
+    owned.ok().map(File::from)
+}
+
+#[cfg(windows)]
+fn clone_process_std_fd(fd: i32) -> Option<File> {
+    use std::os::windows::io::AsHandle;
+    let owned = match fd {
+        0 => io::stdin().as_handle().try_clone_to_owned(),
+        1 => io::stdout().as_handle().try_clone_to_owned(),
+        _ => io::stderr().as_handle().try_clone_to_owned(),
+    };
+    owned.ok().map(File::from)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn clone_process_std_fd(_fd: i32) -> Option<File> {
+    None
+}
+
 /// A standard output stream: the process's or the agent's.
 pub enum StdStream {
     Out,

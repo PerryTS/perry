@@ -41,3 +41,69 @@ fn native_library_call_flows_reach_the_program() {
 fn all_primitive_symbol_import_runs_kept_callbacks() {
     check(EXACT, EXACT_EXPECTED);
 }
+
+#[test]
+fn nativeabi_wrong_primitive_result_stops_at_the_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    if package(root).is_none() {
+        return;
+    }
+    std::fs::write(
+        root.join("main.ts"),
+        r#"
+import {num as read} from "natfix";
+console.log(read());
+"#,
+    )
+    .unwrap();
+    let (rc, _) = compile_run(
+        root,
+        &[
+            ("PERRY_VERIFY_FACTS", "1"),
+            ("PERRY_FACTS_SABOTAGE", "nativeabi"),
+        ],
+        "bad",
+    );
+    assert_eq!(rc, Some(86));
+}
+
+#[test]
+fn nativeabi_json_hooks_and_promise() {
+    check(
+        r#"
+import {readJson as encode, done} from "natfix";
+const item = { get n() { console.log("getter"); return 17; } };
+const outer = { toJSON() { console.log("toJSON"); return item; } };
+console.log(encode(outer));
+done(23).then((n:number) => console.log(n));
+"#,
+        "toJSON\ngetter\n{\"n\":17}\n23\n",
+    );
+}
+
+#[test]
+fn nativeabi_wrong_result_stops_at_the_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    if package(root).is_none() {
+        return;
+    }
+    std::fs::write(
+        root.join("main.ts"),
+        r#"
+import {readJson as encode} from "natfix";
+console.log(encode({ n: 17 }));
+"#,
+    )
+    .unwrap();
+    let (rc, _) = compile_run(
+        root,
+        &[
+            ("PERRY_VERIFY_FACTS", "1"),
+            ("PERRY_FACTS_SABOTAGE", "nativeabi"),
+        ],
+        "bad",
+    );
+    assert_eq!(rc, Some(86));
+}

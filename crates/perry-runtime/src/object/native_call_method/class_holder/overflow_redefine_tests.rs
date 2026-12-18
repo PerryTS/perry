@@ -49,7 +49,7 @@ fn an_accessor_redefined_after_a_delete_is_answered_by_its_holder() {
 
     let found = unsafe { chain_method(holder, &MethodKey::bytes(b"m")) };
     assert!(
-        matches!(found, ChainMethod::Get { holder: h } if h == holder.cast_const()),
+        matches!(found, ChainMethod::Get { holder: h, .. } if h == holder.cast_const()),
         "the accessor's holder must answer, not the parent's data `m`"
     );
 }

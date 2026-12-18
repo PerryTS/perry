@@ -6114,6 +6114,7 @@ name = "perry-wpfacts"
 version = "0.5.1663"
 dependencies = [
  "perry-abi",
+ "perry-api-manifest",
  "perry-dispatch",
  "perry-hir",
  "perry-parser",

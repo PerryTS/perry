@@ -152,25 +152,9 @@ pub extern "C" fn js_for_of_to_array(val_f64: f64) -> f64 {
             let arr = js_set_to_array_for_for_of(raw_ptr);
             js_nanbox_pointer(arr as i64)
         }
-        // Generic objects / generator objects / anything carrying a
-        // custom `[Symbol.iterator]` or a `.next()`: walk the synchronous
-        // iterator protocol. `js_get_iterator` returns the operand's
-        // `Symbol.iterator()` result when iterable, or the operand unchanged
-        // when it already is an iterator (perry generators). Plain `for...of`
-        // must not fall back to `Symbol.asyncIterator`; async-only stream
-        // values belong to the dedicated `for await...of` lowering.
         _ => {
             let iter = crate::symbol::js_get_iterator(val_f64);
-            let arr = if iter.to_bits() != val_f64.to_bits() {
-                js_iterator_to_array(iter)
-            } else if is_builtin_iterator_class_id(raw_ptr as usize) {
-                js_iterator_to_array(iter)
-            } else if has_named_next(iter) {
-                js_iterator_to_array(iter)
-            } else {
-                throw_not_iterable(val_f64);
-            };
-            js_nanbox_pointer(arr as i64)
+            js_nanbox_pointer(js_iterator_to_array(iter) as i64)
         }
     }
 }
@@ -861,16 +845,7 @@ pub extern "C" fn js_get_async_iterator(value: f64) -> f64 {
         return iterator;
     }
 
-    let iter = crate::symbol::js_get_iterator(value);
-    let raw = crate::value::js_nanbox_get_pointer(iter) as usize;
-    if iter.to_bits() == value.to_bits()
-        && !is_builtin_iterator_class_id(raw)
-        && !has_named_next(iter)
-    {
-        throw_not_iterable(value);
-    }
-
-    async_from_sync_wrap_iterator(iter)
+    async_from_sync_wrap_iterator(crate::symbol::js_get_iterator(value))
 }
 
 /// `Type(x) is Object` for the GetIterator(async) result check: heap
@@ -1297,9 +1272,6 @@ fn spread_values_into(
             js_iterator_to_array(crate::array::array_values_iter(value.get_nanbox_f64())),
             false,
         );
-    }
-    if has_named_next(value.get_nanbox_f64()) {
-        return (js_iterator_to_array(value.get_nanbox_f64()), false);
     }
     throw_not_iterable(value.get_nanbox_f64());
 }
