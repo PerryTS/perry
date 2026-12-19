@@ -1271,6 +1271,27 @@ fn bobj_declared_getter(
     super::locked_chain_read(m, t, a).then_some(e)
 }
 
+/// Rule R-ISET: the native function `ns_load` reads under static `name` of
+/// namespace `t` when that read is exactly one `BuiltinFn` value of the
+/// realm: no receiver getter (`namespace_getter_load`), no stdio layout
+/// union, a declared native (`namespace_native`) whose value token is that
+/// native itself (`canonical_native`). `None` for every other static (data,
+/// a constructor, an accessor), which stays exact.
+fn ns_static_native(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> Option<Native> {
+    if m.unit_mode
+        || ns == BuiltinNs::GlobalThis
+        || members::stdio_layouts(ns, name).is_some()
+        || namespace_receiver_getter(m, t, name)
+    {
+        return None;
+    }
+    let n = namespace_native(m, t, ns, name)?;
+    match canonical_native(TokKind::BuiltinFn(n), true) {
+        TokKind::BuiltinFn(Native::Member { .. }) => Some(n),
+        _ => None,
+    }
+}
+
 pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId) {
     m.census_native_read(t, a, NativeMiss::Load(dst));
     let name = m.atoms[a as usize].clone();
@@ -2323,11 +2344,36 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // its named read finds it, then its chain's members. Not
             // `prototype` (`Model::proto_link`, DECISIONS 217).
             None if members::ns_static_names(ns).is_some() => {
+                // Rule R-ISET (R-FAM's shape on a namespace): under a key with
+                // no finite name set the static functions are one summary
+                // value (`Native::Family`), not one token each; each name's
+                // own write check stays, as its named read has it.
+                let summary = !m.rfam_off && !m.iset_off && m.finite_key_names(key).is_none();
+                let mut summarized: Vec<Native> = Vec::new();
                 for n in members::ns_static_names(ns).unwrap() {
                     if !Model::proto_link(&n) && m.key_may_name_str(key, &n) {
                         let a = m.atom(&n);
+                        if let Some(native) = summary
+                            .then(|| ns_static_native(m, t, ns, &n))
+                            .flatten()
+                        {
+                            m.census_native_read(t, a, NativeMiss::Load(dst));
+                            if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                                opaque_member(m, dst);
+                            } else if !summarized.contains(&native) {
+                                summarized.push(native);
+                            }
+                            continue;
+                        }
                         ns_load(m, t, ns, a, dst);
                     }
+                }
+                if !summarized.is_empty() {
+                    if m.explain {
+                        *m.bf_mints.entry("namespace summary (R-ISET)").or_insert(0) += 1;
+                    }
+                    let f = super::proto_chain::family_any::family_summary(m, summarized);
+                    m.add_tok(dst, f);
                 }
                 let star = m.atom(crate::STAR_KEY);
                 if opaque_written(m, t, star, NativeMiss::Load(dst)) {
