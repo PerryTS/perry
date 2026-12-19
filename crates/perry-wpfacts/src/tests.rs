@@ -88,6 +88,7 @@ mod call_kinds;
 mod call_shadow;
 mod callback_origin;
 mod called_param_runs;
+mod callee_effect_reads;
 mod captured;
 mod chw2_date_statics;
 mod chw4_has_instance;
