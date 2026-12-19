@@ -112,8 +112,11 @@ unsafe extern "C" {
         node: *mut c_void,
     ) -> MaResult;
     fn perry_ma_lowpass_set(engine: *mut c_void, node: *mut c_void, cutoff: f64) -> MaResult;
-    fn perry_ma_lowpass_bypass(engine: *mut c_void, sound: *mut c_void, group: *mut c_void)
-        -> MaResult;
+    fn perry_ma_lowpass_bypass(
+        engine: *mut c_void,
+        sound: *mut c_void,
+        group: *mut c_void,
+    ) -> MaResult;
     fn perry_ma_lowpass_route(sound: *mut c_void, node: *mut c_void) -> MaResult;
     fn perry_ma_lpf_node_uninit(node: *mut c_void);
 }
@@ -563,11 +566,15 @@ pub extern "C" fn perry_audio_load_sound_pcm(
         return 0;
     }
     if !(3_000.0..=384_000.0).contains(&sample_rate) {
-        eprintln!("[perry/audio] loadSoundPcm: sampleRate must be 3000 to 384000, got {sample_rate}");
+        eprintln!(
+            "[perry/audio] loadSoundPcm: sampleRate must be 3000 to 384000, got {sample_rate}"
+        );
         return 0;
     }
     let Some(frames) = pcm_frames(samples, channels as usize) else {
-        eprintln!("[perry/audio] loadSoundPcm: samples must be a non-empty Float32Array of whole frames");
+        eprintln!(
+            "[perry/audio] loadSoundPcm: samples must be a non-empty Float32Array of whole frames"
+        );
         return 0;
     };
     if !ensure_engine() {

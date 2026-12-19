@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2190 entries across 105 modules
+// Coverage: 2192 entries across 105 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -2366,6 +2366,8 @@ declare module "perry/audio" {
   /** stdlib */
   export function loadSound(...args: any[]): any;
   /** stdlib */
+  export function loadSoundPcm(...args: any[]): any;
+  /** stdlib */
   export function muteBus(...args: any[]): any;
   /** stdlib */
   export function onEnded(...args: any[]): any;
@@ -2379,6 +2381,8 @@ declare module "perry/audio" {
   export function resume(...args: any[]): any;
   /** stdlib */
   export function resumeAll(...args: any[]): any;
+  /** stdlib */
+  export function setLowpass(...args: any[]): any;
   /** stdlib */
   export function setMasterVolume(...args: any[]): any;
   /** stdlib */

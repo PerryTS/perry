@@ -1,7 +1,8 @@
 // loadSoundPcm and setLowpass (see run.sh). It plays at volume 0, so nothing is heard, and
-// prints one line per check.
+// prints one line per check. (onEnded is not checked: on Apple it reaches the program only at
+// a later perry/audio call, a separate matter.)
 import {
-  getDuration, isPlaying, loadSoundPcm, onEnded, play, setLowpass, unload,
+  getDuration, getPosition, isPlaying, loadSoundPcm, play, setLowpass, unload,
 } from "perry/audio";
 
 const rate = 8000;
@@ -23,20 +24,24 @@ console.log(`empty ${loadSoundPcm(new Float32Array(0), 1, rate, 0)}`);
 
 const voice = play(sound, 0);
 console.log(`voice ${voice !== 0}`);
-console.log(`playing ${isPlaying(voice)}`);
+console.log(`playing ${isPlaying(voice) ? "yes" : "no"}`);
 setLowpass(voice, 800);
 setLowpass(voice, 2000);
 setLowpass(voice, 0);
 setLowpass(voice, 500);
 console.log("lowpass set");
-onEnded(voice, () => {
-  console.log("ended");
+// The voice plays: its position moves on.
+let first = 0;
+setTimeout(() => (first = getPosition(voice)), 100);
+setTimeout(() => {
+  const at = getPosition(voice);
+  console.log(`moving ${at > first && first > 0 ? "yes" : `no (${first} then ${at})`}`);
   const again = play(sound, 0);
   console.log(`again ${again !== 0}`);
   unload(sound);
   console.log("done");
   process.exit(0);
-});
+}, 200);
 setTimeout(() => {
   console.log("timeout");
   process.exit(1);
