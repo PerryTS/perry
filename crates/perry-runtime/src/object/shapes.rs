@@ -153,6 +153,8 @@ pub(crate) use shapes_store::ConstFnSlotInfo;
 ))]
 use shapes_store::DYNAMIC_BASE_ROWS;
 pub(crate) use shapes_store::PERRY_EMPTY_SHAPE_DIR;
+pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr};
+pub(crate) use shapes_prototype::agent_word_dir_hot_addr;
 use shapes_store::{
     IdList, ShapeRecord, ShapeSlab, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER,
     RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,

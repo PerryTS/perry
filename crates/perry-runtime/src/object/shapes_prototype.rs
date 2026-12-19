@@ -117,7 +117,7 @@ fn word_key(proto_id: u64) -> Option<(usize, usize)> {
 }
 
 /// The agent's published page directory, one per band: read with no
-/// `state()` fetch, as `shapes_store::AGENT_SHAPE_DIR` is.
+/// `state()` fetch, as `shapes_store::AGENT_SHAPE_DIR_TLS` is.
 struct WordDir {
     pages: Cell<*mut Option<Page>>,
     len: Cell<usize>,
@@ -132,8 +132,25 @@ impl WordDir {
     }
 }
 
+///
+/// Named only by [`agent_word_dir`] and [`agent_word_dir_hot_addr`].
 #[thread_local]
-static AGENT_WORD_DIR: [WordDir; 6] = [const { WordDir::empty() }; 6];
+static AGENT_WORD_DIR_TLS: [WordDir; 6] = [const { WordDir::empty() }; 6];
+
+/// THIS thread's identity-word directory ([`AGENT_WORD_DIR_TLS`]), without a
+/// TLV call on Darwin ([`crate::native_tls_addr`]).
+#[inline(always)]
+fn agent_word_dir() -> &'static [WordDir; 6] {
+    let addr = crate::native_tls_addr!(AGENT_WORD_DIR_TLS, [WordDir; 6], |hot| hot.agent_word_dir);
+    // SAFETY: this thread's const-initialised, non-dropping static (or the
+    // cache's copy of its address), valid for the thread's life.
+    unsafe { &*addr }
+}
+
+/// [`AGENT_WORD_DIR_TLS`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn agent_word_dir_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(AGENT_WORD_DIR_TLS) as *mut u8
+}
 
 /// The current full trace, counted from 1 (`note_full_trace_begin`). A word
 /// whose edge was emitted in this trace is not emitted again: the first
@@ -194,7 +211,7 @@ impl ProtoWords {
         if !self.agent {
             return;
         }
-        for (band, dir) in AGENT_WORD_DIR.iter().enumerate() {
+        for (band, dir) in agent_word_dir().iter().enumerate() {
             dir.pages.set(self.bands[band].as_mut_ptr());
             dir.len.set(self.bands[band].len());
         }
@@ -204,7 +221,7 @@ impl ProtoWords {
         if !self.agent {
             return;
         }
-        for dir in &AGENT_WORD_DIR {
+        for dir in agent_word_dir() {
             dir.pages.set(std::ptr::null_mut());
             dir.len.set(0);
         }
@@ -315,7 +332,7 @@ pub(crate) fn clear_class_identity_words() {
 /// [`identity_word_slot_in`] (the unknown-receiver probe reads it through
 /// the agent's shape directory instead of a thread-local access).
 pub(crate) fn agent_word_dir_addr() -> *const u8 {
-    AGENT_WORD_DIR.as_ptr() as *const u8
+    agent_word_dir().as_ptr() as *const u8
 }
 
 /// [`identity_word_slot`] through the directory at `word_dir`
@@ -341,7 +358,7 @@ pub(crate) unsafe fn identity_word_slot_in(word_dir: *const u8, proto_id: u64) -
 #[inline]
 pub(crate) fn identity_word_slot(proto_id: u64) -> Option<*mut u64> {
     let (band, index) = word_key(proto_id)?;
-    let dir = &AGENT_WORD_DIR[band];
+    let dir = &agent_word_dir()[band];
     let page = index >> PAGE_SHIFT;
     if page >= dir.len.get() {
         return None;
@@ -364,7 +381,7 @@ pub(crate) fn identity_word_slot(proto_id: u64) -> Option<*mut u64> {
 #[inline]
 pub(crate) fn identity_edge_slot(proto_id: u64, dedupe: bool) -> Option<*mut u64> {
     let (band, index) = word_key(proto_id)?;
-    let dir = &AGENT_WORD_DIR[band];
+    let dir = &agent_word_dir()[band];
     let page = index >> PAGE_SHIFT;
     if page >= dir.len.get() {
         return None;

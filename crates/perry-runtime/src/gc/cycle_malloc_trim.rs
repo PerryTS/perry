@@ -344,7 +344,7 @@ pub(crate) fn purge_allocator_on_region_growth() {
     // key's accessor, which the gc-effects analyzer cannot resolve, so every
     // allocating runtime entry becomes Reenters. This one is valid from the
     // thread's first instruction (one thread-pointer-relative access), like
-    // `object/shapes_store.rs` AGENT_SHAPE_DIR.
+    // `object/shapes_store.rs` AGENT_SHAPE_DIR_TLS.
     #[thread_local]
     static LAST_REGION_GROWTH_PURGE: Cell<Option<Instant>> = Cell::new(None);
     #[cfg(test)]
