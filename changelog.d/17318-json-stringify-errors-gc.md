@@ -1,0 +1,1 @@
+- JSON.stringify serializes Error objects (fs, net, plain) in every mode like Node, structuredClone called as a value honours its options, and an allocating toJSON or property getter no longer leaves JSON.stringify on a moved object (crash with indent or a replacer) (#17318).
