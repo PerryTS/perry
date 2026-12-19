@@ -2010,6 +2010,12 @@ pub(super) fn emit_string_pool(
     init_fn.create_block("entry");
     let blk = init_fn.block_mut(0).unwrap();
     blk.call_void(&prepare_name, &[]);
+    // CALLLOC1: a `--debug-symbols` build reads `.stack` source lines from
+    // its DWARF line table; installing the reader here is what links it, so a
+    // default build carries none of it.
+    if strings.debug_locations_enabled() && super::helpers::error_frames_walked() {
+        blk.call_void("js_debug_lines_install", &[]);
+    }
     for cname in &class_chunks {
         blk.call_void(cname, &[]);
     }
