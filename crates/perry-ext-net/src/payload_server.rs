@@ -106,15 +106,15 @@ pub(crate) fn initialize_server(
     owner.get()
 }
 
-fn worker_method(receiver: f64, name: &str, args: &[f64]) -> f64 {
+fn call_method<const N: usize>(receiver: f64, name: &str, args: &[f64; N]) -> f64 {
     let scope = TransientRootScope::enter();
     let receiver = scope.root_nanbox(receiver);
-    let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox(v)).collect();
+    let args = args.map(|v| scope.root_nanbox(v));
     let key = events::string(name);
     // SAFETY: the receiver and arguments survive both the property read and call.
     unsafe {
         let method = js_reflect_get(receiver.get(), key, receiver.get());
-        let args: Vec<_> = args.iter().map(|v| v.get()).collect();
+        let args = args.map(|v| v.get());
         perry_ffi::call_value(method, JsThis::from_f64(receiver.get()), &args)
     }
 }
@@ -124,8 +124,8 @@ unsafe extern "C" fn worker_exit(closure: *const RawClosureHeader, _: JsThis, li
     let list = scope.root_nanbox(list);
     let owner = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
     let workers = scope.root_nanbox(p::own_get(owner, "_workers"));
-    let index = worker_method(workers.get(), "indexOf", &[list.get()]);
-    worker_method(workers.get(), "splice", &[index, 1.0]);
+    let index = call_method(workers.get(), "indexOf", &[list.get()]);
+    call_method(workers.get(), "splice", &[index, 1.0]);
     p::undefined()
 }
 
@@ -139,7 +139,7 @@ pub(crate) fn setup_worker(owner: f64, list: f64) {
         f64::from_bits(JsValue::TRUE.bits()),
     );
     let workers = p::own_get(owner.get(), "_workers");
-    worker_method(workers, "push", &[list.get()]);
+    call_method(workers, "push", &[list.get()]);
     let event = scope.root_nanbox(events::string("exit"));
     let callback = perry_ffi::alloc_closure(
         perry_ffi::js_function_info!(worker_exit, 1; with_flags(perry_ffi::FN_BUILTIN)),
@@ -147,7 +147,7 @@ pub(crate) fn setup_worker(owner: f64, list: f64) {
     );
     // SAFETY: the new closure owns one traced capture for the server.
     unsafe { perry_ffi::set_closure_capture_f64(callback, 0, owner.get()) };
-    worker_method(
+    call_method(
         list.get(),
         "once",
         &[event.get(), p::boxed_addr(callback as i64)],
@@ -181,7 +181,6 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     let third = at(2);
     let callback = scope.root_nanbox(args.last().copied().unwrap_or_else(p::undefined));
     let server = link(owner.get());
-    let _account = p::AccountServer(server);
     // Node rejects an active listener before registering the new callback.
     // SAFETY: the rooted owner retains the link. The borrow ends before any JS call.
     if unsafe { p::server_ptr(server).is_ok_and(|payload| (*payload).ext.listening) } {
@@ -195,17 +194,8 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     // including callable proxies. Registration can re-enter or throw before
     // backlog coercion or port validation.
     if unsafe { js_value_typeof_tag(callback.get()) } == 5 {
-        let key = events::string("once");
-        let method = scope.root_nanbox(unsafe { js_reflect_get(owner.get(), key, owner.get()) });
         let event = events::string("listening");
-        // SAFETY: the receiver, callee and callback are rooted through the call.
-        unsafe {
-            perry_ffi::call_value(
-                method.get(),
-                JsThis::from_f64(owner.get()),
-                &[event, callback.get()],
-            );
-        }
+        call_method(owner.get(), "once", &[event, callback.get()]);
     }
     // Node accepts backlog after a path, port or host. Its first nonzero
     // numeric candidate wins, including a numeric string.
@@ -213,16 +203,23 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
         let n = js_number_from_value(second.get());
         if n > 0.0 {
             n
+        } else if args.len() < 3 {
+            0.0
         } else {
-            js_number_from_value(third.get())
+            let n = js_number_from_value(third.get());
+            if n >= 0.0 {
+                n
+            } else {
+                f64::from_bits(JsValue::FALSE.bits())
+            }
         }
     };
-    let (path, requested_host, port, backlog, exclusive) = unsafe {
+    let (path, requested_host, port, backlog, exclusive, flags) = unsafe {
         let value = JsValue::from_bits(first.get().to_bits());
         let path = crate::jsvalue_to_owned_string(first.get())
             .filter(|_| !(js_number_from_value(first.get()) >= 0.0));
         if let Some(path) = path {
-            (Some(path), None, 0.0, backlog_arg(), false)
+            (Some(path), None, -1.0, backlog_arg(), false, 0)
         } else if value.is_pointer() && !socket::is_callback(first.get()) {
             let path = crate::get_object_string_field(first.get(), "path");
             let host = crate::get_object_string_field(first.get(), "host");
@@ -232,7 +229,14 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
                 .unwrap_or_else(backlog_arg);
             let exclusive = crate::get_object_value_field(first.get(), "exclusive")
                 .is_some_and(|v| js_is_truthy(v) != 0);
-            (path, host, port, backlog, exclusive)
+            let flag = |name| {
+                crate::get_object_value_field(first.get(), name)
+                    .is_some_and(|v| v.to_bits() == JsValue::TRUE.bits())
+            };
+            let ipv6_only = flag("ipv6Only");
+            let reuse = flag("reusePort");
+            let flags = i32::from(ipv6_only) | (i32::from(reuse) << 1);
+            (path, host, port, backlog, exclusive || reuse, flags)
         } else {
             let host = crate::jsvalue_to_owned_string(second.get());
             let port = if args.is_empty() || socket::is_callback(first.get()) {
@@ -240,11 +244,9 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             } else {
                 js_number_from_value(first.get())
             };
-            (None, host, port, backlog_arg(), false)
+            (None, host, port, backlog_arg(), false, 0)
         }
     };
-    let host = requested_host.as_deref().unwrap_or("::");
-    let backlog = if backlog > 0.0 { backlog as u32 } else { 511 };
     if path.is_none() {
         // SAFETY: The validator consumes scalar arguments on this agent; no payload borrow is held
         // when it throws.
@@ -252,11 +254,73 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             js_net_validate_listen_port(port);
         }
     }
+    #[cfg(unix)]
+    if !exclusive && path.is_none() && unsafe { perry_cluster_is_worker() } != 0 {
+        // The primary supplies a handle before the worker calls _listen2.
+        let _account = p::AccountServer(server);
+        reopen(owner.get(), server);
+        let host = requested_host.as_deref().unwrap_or("");
+        let result = unsafe {
+            let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
+            tl::link_cluster_listen(
+                &mut *core,
+                server,
+                host,
+                port as u16,
+                listen_backlog(backlog),
+            )
+        };
+        match result {
+            Ok(registration) => unsafe {
+                let payload =
+                    p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss);
+                (*payload).ext.cluster = Some(registration);
+            },
+            Err(failure) => {
+                listen_error(owner.get(), host, port as i32, failure);
+                return owner.get();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = exclusive;
+    let (address, port, family, flags) = if let Some(path) = path {
+        (events::string(&path), -1.0, -1.0, p::undefined())
+    } else {
+        let address = requested_host
+            .as_deref()
+            .map_or(f64::from_bits(JsValue::NULL.bits()), events::string);
+        let family =
+            if requested_host.is_some_and(|host| host.parse::<std::net::Ipv6Addr>().is_ok()) {
+                6.0
+            } else {
+                4.0
+            };
+        (address, port, family, f64::from(flags))
+    };
+    call_method(
+        owner.get(),
+        "_listen2",
+        &[address, port, family, backlog, p::undefined(), flags],
+    );
+    owner.get()
+}
+
+fn listen_backlog(value: f64) -> u32 {
+    if value > 0.0 {
+        value as u32
+    } else {
+        511
+    }
+}
+
+fn reopen(owner: f64, server: OwnerLink) {
+    let scope = TransientRootScope::enter();
     // SAFETY: This owner retains a stable cell on its agent; lifecycle lookup validates the family
     // without dereferencing a disposed payload.
     unsafe {
         if np::link_lifecycle(server, &SERVER) == Ok(np::Lifecycle::Closed) {
-            let state = scope.root_nanbox(state(owner.get()));
+            let state = scope.root_nanbox(state(owner));
             let allow_half_open =
                 JsValue::from_bits(p::record_get(state.get(), "allowHalfOpen").to_bits()).to_bool();
             let pause_on_connect =
@@ -274,50 +338,63 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             .unwrap_or_else(|_| super::payload_prototype::throw_miss::<()>(PayloadMiss::Closed));
         }
     }
-    // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
-    // field/core access ends before allocation or JS.
+}
+
+fn listen_error(owner: f64, address: &str, port: i32, failure: tl::NetError) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let errno = if failure.errno != 0 {
+        failure.errno
+    } else {
+        tl::errno_for_code(&failure.code)
+    };
+    let error =
+        super::payload_io::listen_error_value(&failure.code, errno, "listen", address, port);
+    events::queue_emit(owner.get(), "error", &[error]);
+    close(owner.get(), p::undefined());
+}
+
+/// _listen2 consumes the normalized endpoint. A wrapper can call the saved
+/// method without re-registering callbacks or looking up the override again.
+pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: f64, flags: f64) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let server = link(owner.get());
+    let _account = p::AccountServer(server);
+    let address = unsafe { crate::jsvalue_to_owned_string(address) }.unwrap_or_else(|| "::".into());
+    let backlog = listen_backlog(backlog);
+    if port != -1.0 {
+        // A direct call or a forwarding wrapper can supply its own port.
+        unsafe { js_net_validate_listen_port(port) };
+    }
+    reopen(owner.get(), server);
     #[cfg(unix)]
-    let shared = !exclusive && path.is_none() && unsafe { perry_cluster_is_worker() } != 0;
+    let shared = unsafe { p::server_ptr(server).is_ok_and(|p| (*p).ext.cluster.is_some()) };
     #[cfg(not(unix))]
-    let _ = exclusive;
+    let shared = false;
+    // The cluster registration already owns the worker's bound listener.
     let result = unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
-        let result = match &path {
-            #[cfg(unix)]
-            None if shared => tl::link_cluster_listen(
+        let result = if shared {
+            Ok(())
+        } else if port == -1.0 {
+            tl::link_pipe_listen(&mut *core, server, &address, backlog)
+        } else {
+            tl::link_tcp_listen(
                 &mut *core,
                 server,
-                requested_host.as_deref().unwrap_or(""),
+                &address,
                 port as u16,
                 backlog,
+                flags as i32 & 2 != 0,
+                true,
             )
-            .map(|registration| {
-                let payload =
-                    p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss);
-                (*payload).ext.cluster = Some(registration);
-            }),
-            Some(path) => tl::link_pipe_listen(&mut *core, server, path, backlog),
-            None => {
-                tl::link_tcp_listen(&mut *core, server, host, port as u16, backlog, false, true)
-            }
         };
         result.and_then(|_| tl::link_accept_start(&mut *core, server))
     };
     if let Err(failure) = result {
-        let (address, port) = match &path {
-            Some(path) => (path.as_str(), -1),
-            None => (host, port as i32),
-        };
-        let errno = if failure.errno != 0 {
-            failure.errno
-        } else {
-            tl::errno_for_code(&failure.code)
-        };
-        let error =
-            super::payload_io::listen_error_value(&failure.code, errno, "listen", address, port);
-        events::queue_emit(owner.get(), "error", &[error]);
-        close(owner.get(), p::undefined());
-        return owner.get();
+        listen_error(owner.get(), &address, port as i32, failure);
+        return;
     }
     #[cfg(unix)]
     if shared {
@@ -337,8 +414,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             }
         }
     }
-    finish_listen(owner.get(), path);
-    owner.get()
+    finish_listen(owner.get(), (port == -1.0).then_some(address));
 }
 
 /// The HTTP listener uses the same Server acceptance and child ownership,
@@ -357,28 +433,8 @@ pub(crate) fn listen_tcp(
     let owner = scope.root_nanbox(owner);
     let server = link(owner.get());
     let _account = p::AccountServer(server);
-    // SAFETY: This owner retains a stable cell on its agent; lifecycle lookup validates the family
-    // without dereferencing a disposed payload.
+    reopen(owner.get(), server);
     unsafe {
-        if np::link_lifecycle(server, &SERVER) == Ok(np::Lifecycle::Closed) {
-            let state = scope.root_nanbox(state(owner.get()));
-            p::reopen_server(
-                server,
-                super::payload_io::ROUTE,
-                ServerFields {
-                    allow_half_open: JsValue::from_bits(
-                        p::record_get(state.get(), "allowHalfOpen").to_bits(),
-                    )
-                    .to_bool(),
-                    pause_on_connect: JsValue::from_bits(
-                        p::record_get(state.get(), "pauseOnConnect").to_bits(),
-                    )
-                    .to_bool(),
-                    ..ServerFields::default()
-                },
-            )
-            .unwrap_or_else(|_| super::payload_prototype::throw_miss::<()>(PayloadMiss::Closed));
-        }
         (*p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss))
             .ext
             .tls_config = tls_config.map(|config| {
