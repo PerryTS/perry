@@ -336,17 +336,33 @@ pub(crate) fn emit_u8_cached_dyn_set(
     ctx.current_block = merge_idx;
 }
 
+/// What the miss arm of [`emit_u8_cached_set_i32`] runs.
+pub(crate) enum ByteSetMiss<'a> {
+    /// `helper(handle, idx, value)` (`js_uint8array_set` / `js_buffer_set`):
+    /// only for a receiver proven a byte view
+    /// (`ta_element_read::byte_receiver_is_proven`), whose handle is its value.
+    Helper(&'a str),
+    /// The complete dynamic `[[Set]]` with the boxed receiver and the key and
+    /// value as Numbers: a byte declaration alone does not prove the receiver
+    /// (`null`, `undefined`, another object), so the miss keeps its tag and a
+    /// nullish base throws.
+    Dynamic {
+        idx_d: &'a str,
+        val_d: &'a str,
+        strict: bool,
+    },
+}
+
 /// Guarded inline byte WRITE in the runtime helper's i32 ABI: `val_i32` is
 /// already ToInt32'd by the caller, and the store keeps its low byte exactly
-/// as `js_buffer_set` does (`value & 0xFF`). Misses call
-/// `slow_fn(handle, idx, value)` (`js_uint8array_set` / `js_buffer_set`).
+/// as `js_buffer_set` does (`value & 0xFF`). Misses run `miss`.
 pub(crate) fn emit_u8_cached_set_i32(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     obj_box: &str,
     idx_i32: &str,
     val_i32: &str,
-    slow_fn: &str,
+    miss: ByteSetMiss<'_>,
 ) {
     let chk_idx = ctx.new_block("u8c.set.chk");
     let store_idx = ctx.new_block("u8c.set.store");
@@ -356,7 +372,6 @@ pub(crate) fn emit_u8_cached_set_i32(
     let store_label = ctx.block_label(store_idx);
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
-    let raw = super::unbox_to_i64(ctx.block(), obj_box);
     let access = super::byte_cell::resolve_indexed_write(
         ctx,
         object,
@@ -384,11 +399,21 @@ pub(crate) fn emit_u8_cached_set_i32(
     }
 
     ctx.current_block = slow_idx;
-    {
-        let blk = ctx.block();
-        blk.call_void(slow_fn, &[(I64, &raw), (I32, idx_i32), (I32, val_i32)]);
-        ctx.block().br(&merge_label);
+    match miss {
+        ByteSetMiss::Helper(slow_fn) => {
+            let blk = ctx.block();
+            let raw = super::unbox_to_i64(blk, obj_box);
+            blk.call_void(slow_fn, &[(I64, &raw), (I32, idx_i32), (I32, val_i32)]);
+        }
+        ByteSetMiss::Dynamic {
+            idx_d,
+            val_d,
+            strict,
+        } => super::index_set_typed_array::emit_dyn_index_set_full(
+            ctx, obj_box, idx_d, val_d, strict,
+        ),
     }
+    ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;
 }
 

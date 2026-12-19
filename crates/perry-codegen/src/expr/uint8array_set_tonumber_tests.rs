@@ -68,7 +68,19 @@ const receivers: any[] = [new Uint8Array(4), undefined, null];
 for (const b of receivers) put(b);
 "#);
     let blocks = blocks(&ir, "__put");
-    assert!(blocks.iter().any(|(label, body)| {
-        label.starts_with("u8d.set.slow") && body.contains("@js_dyn_index_set_strict(double ")
-    }));
+    // The declared receiver keeps its guarded byte store (and the hoisted
+    // proof); the miss hands the boxed receiver to the dynamic `[[Set]]`.
+    assert!(
+        blocks.iter().any(|(label, body)| {
+            label.starts_with("u8c.set.slow") && body.contains("@js_dyn_index_set_strict(double ")
+        }),
+        "{blocks:?}"
+    );
+    // No miss passes the untagged handle to an element helper.
+    assert!(
+        blocks
+            .iter()
+            .all(|(_, body)| !body.contains("@js_uint8array_set(")),
+        "{blocks:?}"
+    );
 }
