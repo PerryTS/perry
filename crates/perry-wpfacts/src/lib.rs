@@ -729,6 +729,7 @@ fn generate<'a>(
     g.m.dv_readonly_sabotage = cfg.sabotage.as_deref() == Some("dvreadonly");
     g.m.ta_slice_off = !ta_slice::enabled();
     g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
+    g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = matches!(
         std::env::var("PERRY_FACTS_BYTES_OPERAND").as_deref(),
         Ok("0") | Ok("off") | Ok("false")

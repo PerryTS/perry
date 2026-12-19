@@ -3614,6 +3614,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=sliceowner`): no species
     /// check and no species construct.
     pub ta_slice_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=tafrom`): `%TypedArray%.from`
+    /// with the realm constructor calls no map function and converts no element.
+    pub ta_from_sabotage: bool,
     /// `PERRY_FACTS_BYTES_OPERAND=0`: the fs write data operand is `Any`
     /// (R-BYTES-OPERAND off).
     pub bytes_operand_off: bool,

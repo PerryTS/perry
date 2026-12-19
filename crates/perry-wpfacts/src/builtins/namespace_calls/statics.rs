@@ -7,10 +7,12 @@ mod array_from;
 mod json;
 mod promise_combinators;
 mod timers;
+mod typed_array_from;
 use array_from::array_from;
 use json::{json_parse, json_stringify};
 use promise_combinators::promise_combinator;
 use timers::{clear_timer, timer_call};
+use typed_array_from::{this_kind, typed_array_from};
 
 /// %Promise%.resolve / %Promise%.reject with this = %Promise% (ECMA-262
 /// 27.2.4.7 PromiseResolve, 27.2.4.6 NewPromiseCapability and its reject
@@ -1084,6 +1086,13 @@ pub(in crate::builtins) fn ns_method_inner(
         // runs, nothing is handed on, the realm is not held.
         (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
             if this_no_constructor(m, call) => {}
+        // The realm's own concrete constructor as `this` (`Float32Array.from`).
+        (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
+            if m.calls[call as usize].spread.is_empty() && this_kind(m, call).is_some() =>
+        {
+            let k = this_kind(m, call).unwrap();
+            typed_array_from(m, call, k, name == "of")
+        }
         // `process.nextTick` called as its function value (`const nt =
         // process.nextTick; nt(cb, x)`, a member call the HIR does not lower
         // to `Expr::ProcessNextTick`): the native's contract, the job
