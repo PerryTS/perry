@@ -523,6 +523,9 @@ pub struct Gen<'a> {
     pub native_export_sabotage: bool,
     /// Negative control `extresult` (`Gen::native_call`).
     pub ext_result_sabotage: bool,
+    /// Negative control `uirow`: a perry/ui callback is called with no
+    /// arguments (R-UI-ROW).
+    pub ui_row_sabotage: bool,
     /// The birth of each manifest extern's function value: one function
     /// object per link symbol (the linker binds a symbol to one address),
     /// as a module export has one birth. Its identity, not a memo: two
@@ -1142,6 +1145,7 @@ impl<'a> Gen<'a> {
             chain_call_sabotage: false,
             native_export_sabotage: false,
             ext_result_sabotage: false,
+            ui_row_sabotage: false,
             extern_births: Default::default(),
             int_ranges: true,
             arr_lengths: true,

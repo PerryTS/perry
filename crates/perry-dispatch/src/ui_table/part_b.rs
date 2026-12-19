@@ -1,7 +1,7 @@
 //! `PERRY_UI_TABLE` rows, part B. Split out of ui_table.rs to satisfy the
 //! 2000-line file-size gate; concatenated at compile time in the parent.
 
-use crate::{ArgKind, MethodRow, ReturnKind};
+use crate::{ArgKind, Callback, CbArg, CbResult, MethodRow, ReturnKind};
 
 pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     // ---- Chart (issue #474) ----
@@ -39,7 +39,12 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "commandPaletteRegister",
         runtime: "perry_ui_command_palette_register",
-        args: &[ArgKind::Str, ArgKind::Str, ArgKind::Str, ArgKind::Closure],
+        args: &[
+            ArgKind::Str,
+            ArgKind::Str,
+            ArgKind::Str,
+            Callback::with(&[]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -144,7 +149,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "RichTextEditor",
         runtime: "perry_ui_rich_text_create",
-        args: &[ArgKind::F64, ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, ArgKind::F64, Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -198,19 +203,22 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "widgetSetOnClick",
         runtime: "perry_ui_widget_set_on_click",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "widgetSetOnHover",
         runtime: "perry_ui_widget_set_on_hover",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Either(&[CbArg::Bool, CbArg::Undef])]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "widgetSetOnDoubleClick",
         runtime: "perry_ui_widget_set_on_double_click",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     // Continuous pointer events (issue #1868). Callbacks receive a
@@ -222,33 +230,63 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "widgetSetOnMouseDown",
         runtime: "perry_ui_widget_set_on_mouse_down",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Record(&[
+                ("x", CbArg::Num),
+                ("y", CbArg::Num),
+                ("button", CbArg::Num),
+                ("pointerType", CbArg::Str),
+            ])]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "widgetSetOnMouseUp",
         runtime: "perry_ui_widget_set_on_mouse_up",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Record(&[
+                ("x", CbArg::Num),
+                ("y", CbArg::Num),
+                ("button", CbArg::Num),
+                ("pointerType", CbArg::Str),
+            ])]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "widgetSetOnMouseMove",
         runtime: "perry_ui_widget_set_on_mouse_move",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Record(&[
+                ("x", CbArg::Num),
+                ("y", CbArg::Num),
+                ("button", CbArg::Num),
+                ("pointerType", CbArg::Str),
+            ])]),
+        ],
         ret: ReturnKind::Void,
     },
     // The wheel: the closure is kept and called with four numbers (dx, dy, x, y).
     MethodRow {
         method: "widgetSetOnWheel",
         runtime: "perry_ui_widget_set_on_wheel",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Num, CbArg::Num, CbArg::Num, CbArg::Num]),
+        ],
         ret: ReturnKind::Void,
     },
     // (width, height) in points: once with the current size, then on each change.
     MethodRow {
         method: "widgetSetOnResize",
         runtime: "perry_ui_widget_set_on_resize",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Num, CbArg::Num]),
+        ],
         ret: ReturnKind::Void,
     },
     // Pointer lock: true when the pointer is locked.
@@ -268,14 +306,14 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "onPointerDelta",
         runtime: "perry_ui_app_set_on_pointer_delta",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     // The closure is kept and called without arguments when a lock is lost.
     MethodRow {
         method: "onPointerLockLost",
         runtime: "perry_ui_app_set_on_pointer_lock_lost",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -349,7 +387,10 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "Toggle",
         runtime: "perry_ui_toggle_create",
-        args: &[ArgKind::Str, ArgKind::Closure],
+        args: &[
+            ArgKind::Str,
+            Callback::with(&[CbArg::Either(&[CbArg::Bool, CbArg::Undef])]),
+        ],
         ret: ReturnKind::Widget,
     },
     // Programmatically set a Toggle's on/off state (issue #5076). `on`
@@ -365,13 +406,20 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "Slider",
         runtime: "perry_ui_slider_create",
-        args: &[ArgKind::F64, ArgKind::F64, ArgKind::Closure],
+        args: &[
+            ArgKind::F64,
+            ArgKind::F64,
+            Callback::with(&[CbArg::Either(&[CbArg::Num, CbArg::Undef])]),
+        ],
         ret: ReturnKind::Widget,
     },
     MethodRow {
         method: "SecureField",
         runtime: "perry_ui_securefield_create",
-        args: &[ArgKind::Str, ArgKind::Closure],
+        args: &[
+            ArgKind::Str,
+            Callback::with(&[CbArg::Either(&[CbArg::Str, CbArg::Undef])]),
+        ],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -409,7 +457,10 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "Picker",
         runtime: "perry_ui_picker_create",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Either(&[
+            CbArg::Num,
+            CbArg::Undef,
+        ])])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -434,7 +485,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "WheelPicker",
         runtime: "perry_ui_wheel_picker_create",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -458,7 +509,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "RadioGroup",
         runtime: "perry_ui_radio_group_create",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -513,7 +564,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "routerOnChange",
         runtime: "perry_ui_router_on_change",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -526,7 +577,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "TabBar",
         runtime: "perry_ui_tabbar_create",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num])],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -561,7 +612,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
             ArgKind::Widget,
             ArgKind::Str,
             ArgKind::Str,
-            ArgKind::Closure,
+            Callback::with(&[]),
         ],
         ret: ReturnKind::Void,
     },
@@ -626,7 +677,12 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "alertWithButtons",
         runtime: "perry_ui_alert",
-        args: &[ArgKind::Str, ArgKind::Str, ArgKind::F64, ArgKind::Closure],
+        args: &[
+            ArgKind::Str,
+            ArgKind::Str,
+            ArgKind::TextItems,
+            Callback::with(&[CbArg::Num]),
+        ],
         ret: ReturnKind::Void,
     },
     // ---- Window (constructor — receiver-less) ----
@@ -672,25 +728,25 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "openFileDialog",
         runtime: "perry_ui_open_file_dialog",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "openFileDialogData",
         runtime: "perry_ui_open_file_dialog_data",
-        args: &[ArgKind::Str, ArgKind::Closure],
+        args: &[ArgKind::Str, Callback::with(&[CbArg::Str, CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "openFolderDialog",
         runtime: "perry_ui_open_folder_dialog",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "saveFileDialog",
         runtime: "perry_ui_save_file_dialog",
-        args: &[ArgKind::Closure, ArgKind::Str, ArgKind::Str],
+        args: &[Callback::with(&[CbArg::Str]), ArgKind::Str, ArgKind::Str],
         ret: ReturnKind::Void,
     },
     // ---- Widget overlay frame ----
@@ -720,7 +776,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
             ArgKind::Widget,
             ArgKind::Str,
             ArgKind::Str,
-            ArgKind::Closure,
+            Callback::with(&[]),
         ],
         ret: ReturnKind::Void,
     },
@@ -787,7 +843,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "addKeyboardShortcut",
         runtime: "perry_ui_add_keyboard_shortcut",
-        args: &[ArgKind::Str, ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::Str, ArgKind::F64, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     // System-wide hotkey — fires even when the app is backgrounded.
@@ -795,7 +851,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "registerGlobalHotkey",
         runtime: "perry_ui_register_global_hotkey",
-        args: &[ArgKind::Str, ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::Str, ArgKind::F64, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     // ---- Continuous keyboard events (issue #1864) ----
@@ -803,26 +859,29 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "onKeyDown",
         runtime: "perry_ui_widget_set_on_key_down",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Num, CbArg::Num, CbArg::Num]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "onKeyUp",
         runtime: "perry_ui_widget_set_on_key_up",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     // App-level fallback: fires when no widget currently owns focus.
     MethodRow {
         method: "onAppKeyDown",
         runtime: "perry_ui_app_set_on_key_down",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num, CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "onAppKeyUp",
         runtime: "perry_ui_app_set_on_key_up",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     // System Back (Android button/gesture); the handler returns true when it
@@ -830,7 +889,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "onBackPressed",
         runtime: "perry_ui_app_set_on_back",
-        args: &[ArgKind::Closure],
+        args: &[Callback::returning(&[], CbResult::Bits)],
         ret: ReturnKind::Void,
     },
     // Programmatic focus management (paired with `style: { focusable: true }`
@@ -867,13 +926,19 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "onTerminate",
         runtime: "perry_ui_app_on_terminate",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Either(&[
+            CbArg::Num,
+            CbArg::Undef,
+        ])])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "onActivate",
         runtime: "perry_ui_app_on_activate",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Either(&[
+            CbArg::Num,
+            CbArg::Undef,
+        ])])],
         ret: ReturnKind::Void,
     },
     // ---- App extras ----
@@ -887,7 +952,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "appSetTimer",
         runtime: "perry_ui_app_set_timer",
-        args: &[ArgKind::Widget, ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::Widget, ArgKind::F64, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -928,7 +993,11 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "Table",
         runtime: "perry_ui_table_create",
-        args: &[ArgKind::F64, ArgKind::F64, ArgKind::Closure],
+        args: &[
+            ArgKind::F64,
+            ArgKind::F64,
+            Callback::returning(&[CbArg::Num, CbArg::Num], CbResult::Bits),
+        ],
         ret: ReturnKind::Widget,
     },
     MethodRow {
@@ -952,7 +1021,10 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "tableSetOnRowSelect",
         runtime: "perry_ui_table_set_on_row_select",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Either(&[CbArg::Num, CbArg::Undef])]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -965,7 +1037,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "tableSetOnSortChange",
         runtime: "perry_ui_table_set_on_sort_change",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -1044,13 +1116,16 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "cameraSetOnTap",
         runtime: "perry_ui_camera_set_on_tap",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "cameraRegisterFrameCallback",
         runtime: "perry_ui_camera_register_frame_callback",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[
+            ArgKind::Widget,
+            Callback::with(&[CbArg::Native, CbArg::Num, CbArg::Num]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -1105,25 +1180,25 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "widgetOnDrop",
         runtime: "perry_ui_widget_on_drop",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Native])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "widgetSetDragText",
         runtime: "perry_ui_widget_set_drag_text",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::returning(&[], CbResult::Text)],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "widgetSetDragFile",
         runtime: "perry_ui_widget_set_drag_file",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::returning(&[], CbResult::Text)],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "widgetSetDragUrl",
         runtime: "perry_ui_widget_set_drag_url",
-        args: &[ArgKind::Widget, ArgKind::Closure],
+        args: &[ArgKind::Widget, Callback::returning(&[], CbResult::Text)],
         ret: ReturnKind::Void,
     },
 ];

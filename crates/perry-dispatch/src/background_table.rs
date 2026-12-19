@@ -13,7 +13,7 @@ pub static PERRY_BACKGROUND_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "registerTask",
         runtime: "perry_background_register_task",
-        args: &[ArgKind::Str, ArgKind::Closure],
+        args: &[ArgKind::Str, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {

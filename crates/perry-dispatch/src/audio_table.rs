@@ -209,7 +209,7 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
         // naturally (loop=false). Cleared when the voice is recycled.
         method: "onEnded",
         runtime: "perry_audio_on_ended",
-        args: &[ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -217,7 +217,7 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
         // sound is already loaded, fires on the next microtask tick.
         method: "onLoaded",
         runtime: "perry_audio_on_loaded",
-        args: &[ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
 ];

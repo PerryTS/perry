@@ -4367,6 +4367,12 @@ pub struct Model {
     /// reaches a program object only through them (P-NV), so every
     /// native-born value may be one of them.
     pub foreign_held: Option<NodeId>,
+    /// R-UI-ROW: the program values the perry/ui runtime keeps (`Held`
+    /// arguments) and hands back to callbacks (`Model::ui_held_node`).
+    pub ui_held: Option<NodeId>,
+    /// R-UI-ROW: what a perry/ui callback whose throw the runtime does not
+    /// trap throws (`Model::ui_loop_region`).
+    pub ui_loop: Option<NodeId>,
     /// One bit per token: the token is native-born (`is_native_value`).
     pub native_value_bits: Vec<u64>,
     /// Calls of ⊤ that ran while no native-born value had reached unknown
