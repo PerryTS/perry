@@ -7,9 +7,14 @@ use std::collections::HashMap;
 /// `name -> int_range` for every `let`/parameter of `t.ts` (the first binding
 /// of a name wins; test programs use distinct names).
 pub(super) fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_with(src, &Default::default())
+}
+
+/// [`ranges`] under `cfg`.
+fn ranges_with(src: &str, cfg: &crate::FactsConfig) -> HashMap<String, Option<(i64, i64)>> {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
-    let pf = crate::compute(&[("t.ts".to_string(), &hir)], &Default::default());
+    let pf = crate::compute(&[("t.ts".to_string(), &hir)], cfg);
     let mb = pf.bindings_for("t.ts").expect("module bindings");
     let text = format!("{hir:?}");
     let mut names: HashMap<u32, String> = HashMap::new();
@@ -729,4 +734,69 @@ fn a_position_plus_a_step_stops_at_a_wide_rung() {
     for x in ["pos", "knownLength"] {
         assert!(!unbounded(&r, x), "{x}: {:?}", r[x]);
     }
+}
+
+/// The loops of R-END-RELAY's tests over an Array of unknown length (`mk`:
+/// its `length` is `[0, 2^32 - 1]`, rule R-LEN).
+const END_RELAY_SRC: &str = "\
+function mk(n: number): number[] { const a = new Array(n); for (let q = 0; q < n; q += 1) a[q] = q; return a; }\n\
+function inc(a: number[]): number { let s = 0; for (let ix = 0; ix < a.length; ix++) s += a[ix]; return s; }\n\
+function add(a: number[]): number { let s = 0; for (let iy = 0; iy < a.length; iy += 1) s += a[iy]; return s; }\n\
+function typed(u: Uint8Array): number { let s = 0; for (let it = 0; it < u.length; it++) s += u[it]; return s; }\n\
+function grow(a: number[]): number { let s = 0; for (let ip = 0; ip < a.length; ip++) { if (ip < 5) a.push(ip); else if (ip === 8) a.pop(); s += 1; } return s; }\n\
+function int32(n: number): number { let s = 0; for (let ib = 0; ib < n; ib++) s = (s + ib) | 0; return s; }\n\
+function skip(a: number[]): number { let s = 0; for (let iw = 0; iw < a.length; iw++) { for (let j = 0; j < 2; j++) iw++; s += 1; } return s; }\n\
+function upto(a: number[]): number { let s = 0; let il = 0; for (il = 0; il <= a.length; il++) s += 1; return s + il; }\n\
+function back(a: number[]): number { let s = 0; for (let ir = 0; ir < a.length; ir++) { if (a[ir] === 7 && s < 9) ir = 0; s += 1; } return s; }\n\
+const k = 9 + (Date.now() % 3);\n\
+console.log(inc(mk(k)), add(mk(k)), typed(new Uint8Array(k)), grow(mk(k)), int32(Date.now() | 0), skip(mk(k)), upto(mk(k)), back(mk(k)));";
+
+#[test]
+fn a_counter_below_a_length_stops_at_the_uint32_maximum() {
+    // Rule R-END-RELAY: `i < a.length` leaves `[0, 2^32 - 2]`, the update
+    // `[0, 2^32 - 1]`. Each counter reaches its length (9..11) at the exit.
+    let r = ranges(END_RELAY_SRC);
+    for x in ["ix", "iy", "it", "ip"] {
+        assert!(within(&r, x, 0, U32_MAX), "{x}: {:?}", r[x]);
+        assert!(covers(&r, x, 0, 16), "{x}: {:?}", r[x]);
+    }
+    // Below an int32 bound the counter is an int32.
+    assert!(within(&r, "ib", 0, i32::MAX as i64), "ib: {:?}", r["ib"]);
+    // Off: the end node widens to the rung at its bound and the update
+    // steps past it.
+    let off = ranges_with(
+        END_RELAY_SRC,
+        &crate::FactsConfig {
+            no_end_relay: true,
+            ..Default::default()
+        },
+    );
+    for x in ["ix", "iy", "it", "ip", "ib"] {
+        let (lo, hi) = r[x].unwrap();
+        assert!(covers(&off, x, lo, hi), "{x}: {:?}", off[x]);
+    }
+    assert!(!within(&off, "ix", 0, U32_MAX), "ix: {:?}", off["ix"]);
+    assert!(!within(&off, "ib", 0, i32::MAX as i64), "ib: {:?}", off["ib"]);
+}
+
+#[test]
+fn a_write_in_the_body_ends_the_end_relay() {
+    // `iw++` in a loop of the body (its reads and the update see the end
+    // node): from index 2^32 - 2 the body gives 2^32 and the update
+    // 2^32 + 1. `il <= a.length` leaves at 2^32. `ir = 0` joins the end;
+    // the counter still leaves at the length.
+    let r = ranges(END_RELAY_SRC);
+    assert!(covers(&r, "iw", 0, U32_MAX + 2), "iw: {:?}", r["iw"]);
+    assert!(covers(&r, "il", 0, U32_MAX + 1), "il: {:?}", r["il"]);
+    assert!(covers(&r, "ir", 0, U32_MAX), "ir: {:?}", r["ir"]);
+    // The negative control keeps the body write out of the end: the update
+    // steps from the clipped start alone and misses 2^32 + 1.
+    let bad = ranges_with(
+        END_RELAY_SRC,
+        &crate::FactsConfig {
+            sabotage: Some("endrelay".to_string()),
+            ..Default::default()
+        },
+    );
+    assert!(!covers(&bad, "iw", 0, U32_MAX + 2), "iw: {:?}", bad["iw"]);
 }

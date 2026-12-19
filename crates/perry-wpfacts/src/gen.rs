@@ -570,6 +570,12 @@ pub struct Gen<'a> {
     /// R-WEB-DERIVED: the start of a version (`narrow::push_version`) is a
     /// relay (`FactsConfig::no_version_relay`).
     pub version_relay: bool,
+    /// R-END-RELAY: a narrowing's end no write reaches is a relay of its
+    /// start (`narrow::end_relay_of`; `FactsConfig::no_end_relay`).
+    pub end_relay: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=endrelay`): a write of a
+    /// narrowed local does not reach the narrowing's end.
+    pub end_relay_sabotage: bool,
     /// R-TRIP-BOUND on (`FactsConfig::no_trip_bound`).
     pub trip_bound: bool,
     /// R-TRIP-BOUND: the capped increments of the walked body
@@ -1145,6 +1151,8 @@ impl<'a> Gen<'a> {
             name_folds: true,
             leaving_writes: true,
             version_relay: true,
+            end_relay: true,
+            end_relay_sabotage: false,
             trip_bound: true,
             trip_caps: Default::default(),
             zs_ok: false,
