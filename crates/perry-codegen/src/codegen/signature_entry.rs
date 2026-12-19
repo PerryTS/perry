@@ -212,7 +212,15 @@ fn typed_plan_or(
     // VR-3b: not for a record function. Without its `$sig` the
     // record crosses boxed (a birth at each call and key reads in the
     // body), which no subsumed tier's precision pays for.
-    let all = |want: FactsRep| sig.params.iter().all(|r| at_least(*r, want));
+    // A parameter the facts prove an int32 Number is that precise whatever
+    // its slot: its web (wpfacts `int_webs`) may carry it as a double, which
+    // is a choice of representation, not a weaker proof.
+    let proves = |i: usize, want: FactsRep| {
+        at_least(sig.params[i], want)
+            || (sig.params[i].encoding() == FactsEnc::F64
+                && cm.wpfacts.int32_inputs.contains(&f.params[i].id))
+    };
+    let all = |want: FactsRep| (0..sig.params.len()).all(|i| proves(i, want));
     if !record_fn
         && (cm.typed_i32_functions.contains(&f.id) && !all(FactsRep::I32)
             || cm.typed_f64_functions.contains(&f.id) && !all(FactsRep::F64))
@@ -228,11 +236,11 @@ fn typed_plan_or(
             return Err("a spec tuple with a typed-array or number-array slot");
         }
         if !record_fn
-            && !sig
-                .params
+            && !plan
+                .reps
                 .iter()
-                .zip(plan.reps.iter())
-                .all(|(have, clone)| at_least(*have, spec_rep(*clone)))
+                .enumerate()
+                .all(|(i, clone)| i >= sig.params.len() || proves(i, spec_rep(*clone)))
         {
             return Err("a spec tuple more precise than the signature");
         }
@@ -719,7 +727,12 @@ pub(crate) fn select_methods(
             // clones, the index clone's non-negative int32 indices, the
             // proven-`this` layout, and the proven-argument clone's proven argument shapes
             // (which no representation carries).
-            let all = |want: FactsRep| sig.params.iter().all(|r| at_least(*r, want));
+            let all = |want: FactsRep| {
+                sig.params.iter().zip(m.params.iter()).all(|(r, p)| {
+                    at_least(*r, want)
+                        || (r.encoding() == FactsEnc::F64 && facts.int32_inputs.contains(&p.id))
+                })
+            };
             let signed_index = signed_index_params();
             let number_index = number_index_params();
             let index_ok = cm.nonnegative_index_methods.get(&key).is_none_or(|ids| {
@@ -729,6 +742,10 @@ pub(crate) fn select_methods(
                     .all(|(p, (rep, range))| {
                         !ids.contains(&p.id)
                             || index_param_covered(*rep, *range, signed_index, number_index)
+                            // A proven non-negative int32 its web carries as
+                            // a double (`typed_plan_or`).
+                            || (rep.encoding() == FactsEnc::F64
+                                && facts.nonneg_int32_inputs.contains(&p.id))
                     })
             });
             let less_precise = if cm.typed_i32_methods.contains(&key) && !all(FactsRep::I32)

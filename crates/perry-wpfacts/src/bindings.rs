@@ -1039,6 +1039,11 @@ pub(crate) fn rep_of_node(g: &Gen, n: u32) -> Rep {
     facts_of(g, &[n]).rep
 }
 
+/// The integral interval the values of `nodes` share, when they have one.
+pub(crate) fn int_range_of_nodes(g: &Gen, nodes: &[NodeId]) -> Option<(i64, i64)> {
+    facts_of(g, nodes).int_range
+}
+
 /// The facts of the binding whose shared node is `n`: `facts_of` over its
 /// nodes (`BindingNodes::of`).
 pub(crate) fn facts_of_binding(g: &Gen, nodes: &BindingNodes<'_>, n: NodeId) -> BindingFacts {

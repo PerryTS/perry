@@ -197,6 +197,7 @@ pub(super) fn run(
         // file, for a program with an approved native addon.
         !ctx.native_addons.is_empty(),
         host,
+        args.target.as_deref(),
     );
     // A facts phase that claims nothing (production mode past its budget,
     // owner 2026-12-17) leaves the program as the pass off has it: each
