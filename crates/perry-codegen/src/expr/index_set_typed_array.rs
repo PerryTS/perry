@@ -150,7 +150,7 @@ fn emit_dyn_index_set_runtime(
 }
 
 /// The runtime's complete dynamic `[[Set]]`.
-fn emit_dyn_index_set_full(
+pub(super) fn emit_dyn_index_set_full(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
     idx_d: &str,

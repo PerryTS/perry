@@ -145,10 +145,14 @@ fn admitted_byte_loop_has_no_runtime_arm() {
     );
     // The refused receiver keeps the runtime accessors. Its read feeds `+`
     // with no bounds proof, so it is the value read (`undefined` out of
-    // range), not the i32 byte accessor.
+    // range), not the i32 byte accessor. Its declaration does not prove the
+    // receiver, so the guarded store's miss is the complete dynamic `[[Set]]`
+    // with the boxed receiver (a nullish receiver throws).
     assert!(
         (slow.contains("@js_uint8array_get") || slow.contains("@js_uint8array_index_get_value"))
-            && slow.contains("@js_uint8array_set"),
+            && slow.contains("u8c.set.store")
+            && slow.contains("@js_dyn_index_set_strict(double ")
+            && !slow.contains("@js_uint8array_set("),
         "{slow}"
     );
     // One admission: the receiver proof and the named-length flag, before
