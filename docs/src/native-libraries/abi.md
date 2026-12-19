@@ -56,8 +56,10 @@ A wrapper's `package.json` declares the ABI range it was built against:
 ```
 
 Perry validates this range when it resolves the package. An invalid
-range or a range that excludes Perry's bundled `perry-ffi` version is
-a compilation error. During the `0.5.x` cycle only, omitting
+range, or a range that admits no manifest ABI this Perry implements (today
+0.6, and 0.5 still loads), is a compilation error; so is a descriptor newer
+than the declared ABI. See the
+[manifest spec](manifest-v1.md#abiversion). During the `0.5.x` cycle only, omitting
 `abiVersion` emits a warning and continues; from `0.6.0`, omission is
 also an error. A backwards-incompatible change to this ABI requires a
 major `perry-ffi` version change, independently of `perry-runtime`.

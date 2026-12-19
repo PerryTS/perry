@@ -172,6 +172,53 @@ fn bytes_and_optional_number_hand_nothing() {
     );
 }
 
+/// `natx` declaring another `abiVersion`: what the compile says. `None`
+/// when the fixture packages could not be built here.
+fn natx_declaring(abi: &str) -> Option<String> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    package(root)?;
+    let manifest = root.join("node_modules/natx/package.json");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let declared = text.replace(
+        r#""abiVersion": "0.6","#,
+        &format!(r#""abiVersion": "{abi}","#),
+    );
+    assert_ne!(text, declared);
+    std::fs::write(&manifest, declared).unwrap();
+    std::fs::write(
+        root.join("main.ts"),
+        "import { sum } from \"natx\";\nconsole.log(sum(new Uint8Array([1, 2])));\n",
+    )
+    .unwrap();
+    Some(compile_fails(root))
+}
+
+/// `bytes` and `number?` are ABI 0.6 kinds: a package declaring ABI 0.5 may
+/// not use them.
+#[test]
+fn an_abi_0_6_kind_in_a_0_5_package_is_a_compile_error() {
+    if let Some(out) = natx_declaring("0.5") {
+        assert!(
+            out.contains("native library `natx` function `js_natx_sum` uses `bytes`")
+                && out.contains("declares ABI 0.5"),
+            "{out}"
+        );
+    }
+}
+
+/// A package declaring an ABI newer than this build implements is refused.
+#[test]
+fn a_package_declaring_a_newer_abi_is_a_compile_error() {
+    if let Some(out) = natx_declaring("0.7") {
+        assert!(
+            out.contains("native library `natx` declares native ABI \"0.7\"")
+                && out.contains("implements native ABI 0.6"),
+            "{out}"
+        );
+    }
+}
+
 /// Negative control: a `jsvalue` claimed a read-only span stops at the
 /// verifier's boundary check.
 #[test]

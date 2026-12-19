@@ -1889,77 +1889,101 @@ fn snake_to_camel(snake: &str) -> String {
     out
 }
 
-/// The ABI version the bundled `perry-ffi` ships. External wrappers
-/// declare an `abiVersion` semver range that must include this exact
-/// version to be allowed to load. Tracked alongside the workspace
-/// version — `perry-ffi` ships in lockstep with `perry` itself for
-/// the v0.5.x cycle.
-pub const PERRY_FFI_ABI_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Validate a wrapper's declared `abiVersion` against the bundled
-/// `perry-ffi` version (#466 Phase 2).
+/// Validate a wrapper's declared `abiVersion` against the manifest ABIs this
+/// build implements (#466 Phase 2), then check that every descriptor the
+/// wrapper uses exists in the ABI it declares.
 ///
-/// Behavior on this branch (v0.5.x cycle):
-/// - `None` (no field) → warning to stderr, compilation continues.
-/// - Valid range that includes the bundled version → silent OK.
-/// - Valid range that excludes the bundled version → error result.
-/// - Unparseable string → error result.
+/// The declared string is a semver range; a bare version gets a caret, as in
+/// Cargo. It is accepted iff it admits some `major.minor.x` of an ABI in
+/// [`NativeAbiVersion::supported`]: the current ABI, or an older one this
+/// build still loads. The wrapper then gets the newest such ABI, and a
+/// descriptor newer than that ABI (`bytes` in a `"0.5"` wrapper) is an error.
 ///
-/// From v0.6.0 the `None` arm flips to an error too.
+/// A missing field warns and stands for [`NativeAbiVersion::OLDEST_SUPPORTED`].
 pub(crate) fn validate_abi_version(manifest: &NativeLibraryManifest) -> Result<(), String> {
-    use semver::{Version, VersionReq};
+    use perry_api_manifest::NativeAbiVersion;
 
-    let bundled = Version::parse(PERRY_FFI_ABI_VERSION).map_err(|e| {
-        format!(
-            "internal error: bundled perry-ffi version `{}` is not valid semver: {}",
-            PERRY_FFI_ABI_VERSION, e
-        )
-    })?;
-
-    let Some(declared) = manifest.abi_version.as_deref() else {
-        eprintln!(
-            "[perry] warning: native library `{}` does not declare \
-             `perry.nativeLibrary.abiVersion`. Add it to package.json \
-             to assert ABI compatibility — see \
-             docs/native-libraries/manifest-v1.md. (v0.5.x cycle: \
-             missing field is allowed; from v0.6.0 it will be a hard error.)",
-            manifest.module
-        );
-        return Ok(());
+    let abi = match manifest.abi_version.as_deref() {
+        None => {
+            eprintln!(
+                "[perry] warning: native library `{}` does not declare \
+                 `perry.nativeLibrary.abiVersion`. Add it to package.json \
+                 to assert ABI compatibility — see \
+                 docs/native-libraries/manifest-v1.md. A missing field \
+                 is read as ABI {}.",
+                manifest.module,
+                NativeAbiVersion::OLDEST_SUPPORTED
+            );
+            NativeAbiVersion::OLDEST_SUPPORTED
+        }
+        Some(declared) => {
+            let req = parse_abi_range(declared).map_err(|e| {
+                format!(
+                    "native library `{}` declares an unparseable `abiVersion: \"{}\"`: {}",
+                    manifest.module, declared, e
+                )
+            })?;
+            NativeAbiVersion::supported()
+                .find(|abi| range_admits_abi(&req, *abi))
+                .ok_or_else(|| {
+                    format!(
+                        "native library `{}` declares native ABI \"{}\", but this Perry \
+                         build implements native ABI {} and loads packages declaring \
+                         ABI {} through {}. Update Perry or the package.",
+                        manifest.module,
+                        declared,
+                        NativeAbiVersion::CURRENT,
+                        NativeAbiVersion::OLDEST_SUPPORTED,
+                        NativeAbiVersion::CURRENT
+                    )
+                })?
+        }
     };
 
-    // Accept bare-major (`"0.5"`) and bare-minor (`"0.5.3"`) by
-    // pre-pending a caret if the user didn't supply an operator.
-    // Same pragma cargo's manifest parser uses for `^x.y.z` defaults.
-    let req_str = if declared
-        .chars()
-        .next()
-        .map(|c| c.is_ascii_digit())
-        .unwrap_or(false)
-    {
-        format!("^{}", declared)
-    } else {
-        declared.to_string()
-    };
+    for func in &manifest.functions {
+        for kind in func.params.iter().chain(std::iter::once(&func.returns)) {
+            let since = kind.since_abi();
+            if since > abi {
+                return Err(format!(
+                    "native library `{}` function `{}` uses `{}`, a native ABI {} \
+                     descriptor, but the package declares ABI {}. Declare \
+                     `\"abiVersion\": \"{}\"`.",
+                    manifest.module, func.name, kind, since, abi, since
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 
-    let req = VersionReq::parse(&req_str).map_err(|e| {
-        format!(
-            "native library `{}` declares an unparseable `abiVersion: \"{}\"`: {}",
-            manifest.module, declared, e
-        )
-    })?;
-
-    if req.matches(&bundled) {
-        Ok(())
+/// A declared `abiVersion` as a semver range: a bare version (`"0.5"`,
+/// `"0.5.3"`) gets a caret, the default of Cargo's manifest parser.
+fn parse_abi_range(declared: &str) -> Result<semver::VersionReq, semver::Error> {
+    let declared = declared.trim();
+    if declared.starts_with(|c: char| c.is_ascii_digit()) {
+        semver::VersionReq::parse(&format!("^{declared}"))
     } else {
-        Err(format!(
-            "native library `{}` declares perry-ffi ABI \"{}\" but this Perry \
-             build ships perry-ffi {}. Update the package or use a Perry \
-             release whose perry-ffi version matches the declared range.",
-            manifest.module, declared, PERRY_FFI_ABI_VERSION
-        ))
+        semver::VersionReq::parse(declared)
     }
 }
+
+/// Whether `req` admits some `abi.major.abi.minor.x`. The patch carries no
+/// ABI meaning, so any patch will do. The versions on one minor line that a
+/// range admits form an interval; a non-empty one holds the line's first or
+/// last patch or one of the range's own bounds, so those are the candidates.
+fn range_admits_abi(req: &semver::VersionReq, abi: perry_api_manifest::NativeAbiVersion) -> bool {
+    let bounds = req
+        .comparators
+        .iter()
+        .filter(|c| c.major == abi.major && c.minor == Some(abi.minor))
+        .filter_map(|c| c.patch)
+        .flat_map(|p| [p, p.saturating_add(1)]);
+    [0, u64::MAX]
+        .into_iter()
+        .chain(bounds)
+        .any(|patch| req.matches(&semver::Version::new(abi.major, abi.minor, patch)))
+}
+
 #[cfg(test)]
 mod ergonomic_alias_tests {
     use super::ergonomic_export_alias;

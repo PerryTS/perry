@@ -62,6 +62,7 @@ mod workspace_root_symlink_tests {
 #[cfg(test)]
 mod abi_validation_tests {
     use super::*;
+    use crate::commands::compile::NativeFunctionDecl;
 
     fn manifest_with_abi(abi: Option<&str>) -> NativeLibraryManifest {
         NativeLibraryManifest {
@@ -79,30 +80,95 @@ mod abi_validation_tests {
         assert!(validate_abi_version(&m).is_ok());
     }
 
+    fn decl(name: &str, params: &[&str]) -> NativeFunctionDecl {
+        NativeFunctionDecl {
+            name: name.to_string(),
+            params: params
+                .iter()
+                .map(|p| perry_api_manifest::NativeAbiType::parse_str(p).unwrap())
+                .collect(),
+            returns: perry_api_manifest::NativeAbiType::Void,
+        }
+    }
+
+    fn manifest_using(abi: Option<&str>, params: &[&str]) -> NativeLibraryManifest {
+        let mut m = manifest_with_abi(abi);
+        m.functions = vec![decl("js_test_f", params)];
+        m
+    }
+
     #[test]
-    fn matching_caret_range_passes() {
-        // The bundled version is whatever this build is compiled
-        // against — by definition the same major.minor as itself.
-        let v = PERRY_FFI_ABI_VERSION;
-        let major_minor = v.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
-        let m = manifest_with_abi(Some(&major_minor));
-        assert!(
-            validate_abi_version(&m).is_ok(),
-            "wrapper declaring `{}` should validate against bundled `{}`",
-            major_minor,
-            v
-        );
+    fn current_and_older_supported_abis_pass() {
+        // ABI 0.6 is current; 0.5 packages keep loading.
+        for declared in [
+            "0.5", "0.5.3", "^0.5", "~0.5", "=0.5.0", "0.6", "0.6.0", "^0.6", ">=0.5",
+        ] {
+            let m = manifest_with_abi(Some(declared));
+            assert!(
+                validate_abi_version(&m).is_ok(),
+                "`{declared}` should validate: {:?}",
+                validate_abi_version(&m)
+            );
+        }
+    }
+
+    #[test]
+    fn the_check_is_not_the_compiler_version() {
+        // The compiler's own package version (0.5.x) is not the manifest
+        // ABI: a 0.6 package loads although the compiler is 0.5.x.
+        assert!(env!("CARGO_PKG_VERSION").starts_with("0.5."));
+        assert!(validate_abi_version(&manifest_with_abi(Some("0.6"))).is_ok());
+    }
+
+    #[test]
+    fn newer_abi_is_refused_with_a_clear_message() {
+        let err = validate_abi_version(&manifest_with_abi(Some("0.7")))
+            .expect_err("0.7 is newer than this build");
+        assert!(err.contains("`test`"), "got: {err}");
+        assert!(err.contains("\"0.7\""), "got: {err}");
+        assert!(err.contains("implements native ABI 0.6"), "got: {err}");
+        assert!(err.contains("ABI 0.5 through 0.6"), "got: {err}");
+    }
+
+    #[test]
+    fn older_unsupported_abi_is_refused() {
+        assert!(validate_abi_version(&manifest_with_abi(Some("0.4"))).is_err());
     }
 
     #[test]
     fn future_major_fails() {
-        // `^99.0` rejects every actual perry-ffi version that ships
-        // this decade. Use `^99` so we don't need to bump the test
-        // when the runtime hits a multi-digit minor.
         let m = manifest_with_abi(Some("99"));
         let err = validate_abi_version(&m).expect_err("99 must reject current ABI");
-        assert!(err.contains("perry-ffi"), "got: {}", err);
+        assert!(err.contains("native ABI"), "got: {}", err);
         assert!(err.contains("test"), "got: {}", err);
+    }
+
+    #[test]
+    fn abi_0_6_kinds_pass_in_a_0_6_package() {
+        for declared in ["0.6", "^0.6", ">=0.5"] {
+            let m = manifest_using(Some(declared), &["bytes", "number?", "f64"]);
+            assert!(
+                validate_abi_version(&m).is_ok(),
+                "`{declared}`: {:?}",
+                validate_abi_version(&m)
+            );
+        }
+    }
+
+    #[test]
+    fn abi_0_6_kinds_are_refused_in_a_0_5_package() {
+        for kind in ["bytes", "number?", "f64?"] {
+            let m = manifest_using(Some("0.5"), &["f64", kind]);
+            let err = validate_abi_version(&m).expect_err("0.6 kind in a 0.5 package");
+            assert!(err.contains("`js_test_f`"), "got: {err}");
+            assert!(err.contains("native ABI 0.6 descriptor"), "got: {err}");
+            assert!(err.contains("declares ABI 0.5"), "got: {err}");
+        }
+        // A missing abiVersion reads as the oldest supported ABI.
+        assert!(validate_abi_version(&manifest_using(None, &["bytes"])).is_err());
+        // ABI 0.5 kinds stay fine in a 0.5 package.
+        let m = manifest_using(Some("0.5"), &["buffer+len", "jsvalue", "f64"]);
+        assert!(validate_abi_version(&m).is_ok());
     }
 
     #[test]

@@ -5,7 +5,7 @@
  "types": "src/index.ts",
  "perry": {
   "nativeLibrary": {
-   "abiVersion": "0.5",
+   "abiVersion": "0.6",
    "programAccess": "handed",
    "functions": [
     {

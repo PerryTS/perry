@@ -38,7 +38,8 @@ declares which `perry-ffi` ABI it was built against:
 ```
 
 The `perry` binary refuses to load a wrapper whose declared
-`abiVersion` doesn't satisfy the bundled `perry-ffi`'s semver range.
+`abiVersion` admits no manifest ABI that build implements (see
+[`abiVersion`](#abiversion) below).
 
 **Transitional rule for the v0.5.x cycle**: missing `abiVersion`
 is allowed but emits a warning naming the package and pointing at
@@ -84,19 +85,32 @@ ABI surface actually contains.
 
 ## `abiVersion`
 
-Semver string (e.g. `"0.5"`, `"0.5.3"`, `"^0.5"`).
+Semver string (e.g. `"0.6"`, `"0.5"`, `"^0.5"`).
 
-The compiler interprets this as a range. The range must include the
-bundled `perry-ffi`'s exact version. A wrapper declaring `"0.5"`
-loads under any `0.5.x` Perry; one declaring `"0.5.3"` loads only
-when the runtime is exactly `0.5.3`.
+The manifest ABI is a `major.minor` version: the parameter and return
+descriptors this page lists, with the `perry-ffi` major.minor of the same
+number. It is not the version of the `perry` compiler. Each Perry build
+implements one current ABI and still loads a range of older ones:
 
-When the runtime fails the range check, compilation aborts with:
+| ABI | Adds |
+|---|---|
+| 0.5 | every descriptor not listed below |
+| 0.6 | `bytes`, `number?` / `f64?` (current) |
+
+The compiler reads `abiVersion` as a range; a bare version gets a caret, as
+in Cargo, so under major 0 `"0.5"` means `0.5.x` and `"0.6"` means `0.6.x`.
+The patch carries no ABI meaning. The range must admit an ABI this build
+loads (today 0.5 and 0.6); the wrapper then gets the newest one it admits.
+A descriptor newer than that ABI is an error, so a wrapper that uses
+`bytes` declares `"0.6"`. A missing `abiVersion` is read as the oldest ABI
+the build loads.
+
+A range that admits none aborts compilation with:
 
 ```
-error: native library `<package>` declares perry-ffi ABI "0.5"
-         but this Perry build ships perry-ffi 0.6.1.
-       Update the package or use an older Perry release.
+error: native library `<package>` declares native ABI "0.7", but this Perry
+       build implements native ABI 0.6 and loads packages declaring ABI 0.5
+       through 0.6. Update Perry or the package.
 ```
 
 ## `programAccess`
@@ -586,8 +600,8 @@ version of `perry-ffi` is the major version of this manifest spec —
 they move in lockstep:
 
 - **0.5.x** — current; `abiVersion` is recommended but optional.
-- **ABI 0.6 descriptors** (parsed by this release): `promise<T>`, the
-  read-only byte span `bytes` and the optional number `f64?` / `number?`.
+- **ABI 0.6** (current): the read-only byte span `bytes` and the optional
+  number `f64?` / `number?`. 0.5 wrappers keep loading.
 - **0.6.0** — `abiVersion` becomes required; missing field is a
   hard resolution error.
 - **1.0.0** — first stable release; backwards-compat guarantees
