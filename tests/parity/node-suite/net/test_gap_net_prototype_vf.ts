@@ -9,6 +9,7 @@ console.log(Object.getOwnPropertyNames(Hash.prototype).join(","));
 console.log(Object.getOwnPropertyNames(Hmac.prototype).join(","));
 console.log(typeof Hash.prototype._transform, typeof Hash.prototype._flush);
 console.log(Hmac.prototype._transform === Hash.prototype._transform);
+console.log(Hmac.prototype._flush === Hash.prototype._flush);
 
 const transform = Hash.prototype._transform;
 let transformCalls = 0;

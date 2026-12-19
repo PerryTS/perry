@@ -4543,7 +4543,7 @@ native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constru
 native	node:crypto.Hash.prototype	copy	node:crypto.Hash.prototype.copy
 native	node:crypto.Hash.prototype	digest	node:crypto.Hash.prototype.digest
 native	node:crypto.Hash.prototype	update	node:crypto.Hash.prototype.update
-native	node:crypto.Hmac.prototype	_flush	node:crypto.Hash.prototype._flush
+native	node:crypto.Hmac.prototype	_flush	node:crypto.Hmac.prototype._flush
 native	node:crypto.Hmac.prototype	_transform	node:crypto.Hash.prototype._transform
 native	node:crypto.Hmac.prototype	constructor	node:crypto.Hmac.prototype.constructor
 native	node:crypto.Hmac.prototype	digest	node:crypto.Hmac.prototype.digest
