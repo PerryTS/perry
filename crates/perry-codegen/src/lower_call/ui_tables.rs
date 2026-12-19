@@ -250,7 +250,13 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "registerHook",
         runtime: "perry_plugin_register_hook",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.registerHookEx(hookName, handler, priority, mode) -> undefined
@@ -259,7 +265,10 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
         runtime: "perry_plugin_register_hook_ex",
         args: &[
             UiArgKind::F64,
-            UiArgKind::Closure,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
             UiArgKind::I64Raw,
             UiArgKind::I64Raw,
         ],
@@ -269,21 +278,38 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "registerTool",
         runtime: "perry_plugin_register_tool",
-        args: &[UiArgKind::F64, UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            UiArgKind::F64,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.registerService(name, startFn, stopFn) -> undefined
     UiSig {
         method: "registerService",
         runtime: "perry_plugin_register_service",
-        args: &[UiArgKind::F64, UiArgKind::Closure, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::with(&[]),
+            perry_dispatch::Callback::with(&[]),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.registerRoute(path, handler) -> undefined
     UiSig {
         method: "registerRoute",
         runtime: "perry_plugin_register_route",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.getConfig(key) -> any
@@ -311,7 +337,10 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "on",
         runtime: "perry_plugin_on",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::with(&[perry_dispatch::CbArg::Held]),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.emit(event, data) -> undefined
@@ -328,7 +357,7 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "unregisterHook",
         runtime: "perry_plugin_unregister_hook",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[UiArgKind::F64, perry_dispatch::Callback::with(&[])],
         ret: UiReturnKind::F64,
     },
     // api.unregisterTool(name) -> undefined
@@ -359,7 +388,7 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "off",
         runtime: "perry_plugin_off",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[UiArgKind::F64, perry_dispatch::Callback::with(&[])],
         ret: UiReturnKind::F64,
     },
 ];
@@ -653,7 +682,7 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                 ctx,
                 pairs[i + 1..].iter().map(|(_, later)| *later),
             );
-        match kind {
+        match kind.lowering() {
             UiArgKind::Widget => {
                 // Widgets are NaN-boxed handles. Lower as JSValue, strip the
                 // POINTER_TAG bits to get the raw 1-based handle as i64.
@@ -677,8 +706,18 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                 };
                 slots.push(Slot::Ready(I64, i));
             }
-            UiArgKind::Str | UiArgKind::F64 | UiArgKind::Closure | UiArgKind::Bytes => {
-                slots.push(Slot::Rooted(**kind, group.lower(ctx, arg, collects)?, None));
+            lowered @ (UiArgKind::Str | UiArgKind::F64 | UiArgKind::Callback(_) | UiArgKind::Bytes) => {
+                slots.push(Slot::Rooted(
+                    lowered,
+                    group.lower(ctx, arg, collects)?,
+                    None,
+                ));
+            }
+            UiArgKind::Held | UiArgKind::Text | UiArgKind::TextItems => {
+                unreachable!("lowered as F64")
+            }
+            UiArgKind::Config(_) => {
+                anyhow::bail!("perry/ui: a config-literal argument is lowered by its own branch")
             }
         }
     }

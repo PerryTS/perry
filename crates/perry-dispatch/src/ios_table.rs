@@ -15,7 +15,7 @@ pub static PERRY_IOS_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "onLayoutChange",
         runtime: "perry_ios_on_layout_change",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Native])],
         ret: ReturnKind::I64AsF64,
     },
     MethodRow {

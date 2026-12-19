@@ -49,8 +49,10 @@ pub enum ArgKind {
     F64,
     /// Closure handle: lower the JSValue (a `js_closure_alloc` pointer
     /// NaN-boxed as POINTER) and pass it as a raw f64. Runtime extracts
-    /// the closure pointer via the same NaN-boxing convention.
-    Closure,
+    /// the closure pointer via the same NaN-boxing convention. The
+    /// [`Callback`] says what the runtime does with it: the values it calls
+    /// it with and what it does with the result.
+    Callback(Callback),
     /// Raw i64 (rare; some setters take an enum tag as i64).
     I64Raw,
     /// A read-only byte span: an `ArrayBuffer`, any typed array (`Float32Array`, …), a
@@ -60,6 +62,104 @@ pub enum ArgKind {
     /// at the call; a detached view is the empty span. The same meaning as the native-library
     /// manifest's `bytes` kind.
     Bytes,
+    /// A program value the runtime keeps as it is (lowered as `F64`) and
+    /// hands back to callbacks ([`CbArg::Held`]), e.g. a State value.
+    Held,
+    /// A value the runtime converts with ToString (`js_jsvalue_to_string`)
+    /// during the call (lowered as `F64`).
+    Text,
+    /// An array whose items the runtime converts with ToString during the
+    /// call (lowered as `F64`).
+    TextItems,
+    /// An object literal codegen destructures by key at compile time (the
+    /// object never exists at run time): each listed key's value is passed
+    /// as its kind; an unlisted key's value is evaluated and dropped.
+    Config(&'static [(&'static str, ArgKind)]),
+}
+
+impl ArgKind {
+    /// The kind codegen lowers the argument as: `Held` and `Text` are
+    /// NaN-boxed values like `F64`.
+    pub const fn lowering(self) -> ArgKind {
+        match self {
+            ArgKind::Held | ArgKind::Text | ArgKind::TextItems => ArgKind::F64,
+            k => k,
+        }
+    }
+}
+
+/// What the runtime does with a callback a row hands it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Callback {
+    /// The values of each call, in order, with `this` undefined. A
+    /// callback may be called any number of times, during the call that
+    /// hands it or after it returns.
+    pub params: &'static [CbArg],
+    /// What the runtime does with what the callback returns.
+    pub result: CbResult,
+    /// The runtime traps a throw and reports it as uncaught
+    /// (`with_uncaught_trap`). Otherwise a throw unwinds into the code that
+    /// runs the callback: the call that hands it, a run loop (App's, a modal
+    /// one) or the top of the event loop.
+    pub reported: bool,
+}
+
+/// One argument the runtime passes a callback.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CbArg {
+    Num,
+    Str,
+    Bool,
+    Undef,
+    /// One of these.
+    Either(&'static [CbArg]),
+    /// A fresh plain object (`%Object.prototype%`) whose own data keys are
+    /// these, each holding its kind (`js_pointer_event_new`, `js::object`).
+    Record(&'static [(&'static str, CbArg)]),
+    /// A value native code made whose layout the program is not told (an
+    /// array the runtime fills, a parsed JSON value, a buffer address).
+    Native,
+    /// A value the program handed the module as a [`ArgKind::Held`]
+    /// argument.
+    Held,
+}
+
+/// What the runtime does with a callback's result.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CbResult {
+    /// Dropped.
+    Ignored,
+    /// Read as its bits (truthiness, a number, a widget handle): no program
+    /// code runs on it.
+    Bits,
+    /// Converted with ToString (`js_jsvalue_to_string`).
+    Text,
+    /// Kept as it is and handed back to the program, as a `Held` argument.
+    Held,
+    /// Tested for a promise (`js_value_is_promise`) and, if one, chained
+    /// with `then`.
+    Promise,
+}
+
+impl Callback {
+    /// A callback called with `params`, its result dropped, a throw not
+    /// trapped.
+    pub const fn with(params: &'static [CbArg]) -> ArgKind {
+        ArgKind::Callback(Callback {
+            params,
+            result: CbResult::Ignored,
+            reported: false,
+        })
+    }
+
+    /// As [`Callback::with`], with `result`.
+    pub const fn returning(params: &'static [CbArg], result: CbResult) -> ArgKind {
+        ArgKind::Callback(Callback {
+            params,
+            result,
+            reported: false,
+        })
+    }
 }
 
 /// What the perry/ui FFI function returns and how to box it.
@@ -105,6 +205,7 @@ mod i18n_table;
 mod ios_table;
 mod media_table;
 mod system_table;
+mod ui_hand_table;
 mod ui_instance_table;
 mod ui_table;
 mod updater_table;
@@ -119,6 +220,7 @@ pub use i18n_table::PERRY_I18N_TABLE;
 pub use ios_table::PERRY_IOS_TABLE;
 pub use media_table::PERRY_MEDIA_TABLE;
 pub use system_table::PERRY_SYSTEM_TABLE;
+pub use ui_hand_table::PERRY_UI_HAND_TABLE;
 pub use ui_instance_table::PERRY_UI_INSTANCE_TABLE;
 pub use ui_table::PERRY_UI_TABLE;
 pub use updater_table::PERRY_UPDATER_TABLE;
@@ -128,6 +230,13 @@ pub use updater_table::PERRY_UPDATER_TABLE;
 /// Look up a TS method name in the receiver-less perry/ui table.
 pub fn perry_ui_lookup(method: &str) -> Option<&'static MethodRow> {
     PERRY_UI_TABLE.iter().find(|s| s.method == method)
+}
+
+/// Look up a TS method name among the perry/ui calls codegen lowers by hand
+/// (`PERRY_UI_HAND_TABLE`). Consulted before `perry_ui_lookup`, as codegen's
+/// hand-written arms run before its table lookup.
+pub fn perry_ui_hand_lookup(method: &str) -> Option<&'static MethodRow> {
+    PERRY_UI_HAND_TABLE.iter().find(|s| s.method == method)
 }
 
 /// Look up a TS method name in the receiver-based perry/ui instance table.

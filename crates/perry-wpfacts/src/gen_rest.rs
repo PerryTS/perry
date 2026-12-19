@@ -20,6 +20,7 @@ mod builtin_objects;
 mod collections;
 mod nodes;
 mod reflection;
+mod ui_row;
 mod web;
 
 /// `PERRY_PUSH_METHOD_TIERS=0` (`off`, `false`): the native array push
@@ -407,6 +408,11 @@ impl<'a> Gen<'a> {
                 } else {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
+                    }
+                    if module == "perry/ui" {
+                        if let Some(r) = self.ui_row_call(fx, o, method, args, &a) {
+                            return r;
+                        }
                     }
                     let why = format!("argument of native module {module}.{method}");
                     for n in o.into_iter().chain(a.iter().copied()) {
