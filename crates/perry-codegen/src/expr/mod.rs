@@ -4481,6 +4481,12 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
         ));
     }
 
+    // R-DV-LANE: a facts-proven DataView integer read, and a conditional of
+    // operands, are the operator's i32 without a Number in between.
+    if let Some(value) = i32_fast_path::try_lower_toint32_only_operand(ctx, expr)? {
+        return Ok(Some(value));
+    }
+
     let lowered = match crate::try_lower!(ctx, lower_numeric_operand_value(ctx, expr))? {
         Some(lowered) => lowered,
         // Mutable numeric accumulators do not have a stable plain-f64 slot
