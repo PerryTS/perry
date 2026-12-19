@@ -1298,7 +1298,12 @@ impl LlFunction {
             Some(p) => format!(" personality ptr @{}", p),
             None => String::new(),
         };
-        let tail_calls = if self.disable_tail_calls {
+        // CALLLOC1: a `--debug-symbols` build reads an `Error`'s source line
+        // from the innermost JS frame's return address, so no JS frame may
+        // leave the stack by a sibling call before the callee throws (a
+        // getter whose last act is a throwing read would vanish, and the
+        // caller's line would print instead).
+        let tail_calls = if self.disable_tail_calls || crate::codegen::helpers::debug_frames_kept() {
             " \"disable-tail-calls\"=\"true\""
         } else {
             ""

@@ -141,6 +141,53 @@ pub(crate) fn set_native_roots_for_target(triple: &str) {
 }
 
 thread_local! {
+    static ERROR_FRAMES_TARGET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// CALLLOC1: record, per module, whether the runtime's `Error` capture walks
+/// native return addresses on this target (`error_stack_frames.rs`: the
+/// frame-pointer walk on Apple and the unwind walk on Linux, arm64/x86-64
+/// only). There a `--debug-symbols` build reads an error's source line from
+/// its innermost frame's return address through the DWARF line table, so
+/// codegen stores nothing per call; elsewhere (Windows, Android, 32-bit) the
+/// capture records no frames and the call site is still stored before the
+/// dispatch (`js_set_call_location`).
+pub(crate) fn set_error_frames_for_target(triple: &str) {
+    let arch_ok = (triple.starts_with("aarch64")
+        || triple.starts_with("arm64")
+        || triple.starts_with("x86_64"))
+        && !triple.starts_with("arm64_32");
+    let os_ok = matches!(
+        target_os_of(triple),
+        Some("macos" | "ios" | "tvos" | "watchos" | "visionos" | "linux")
+    );
+    ERROR_FRAMES_TARGET.with(|c| c.set(arch_ok && os_ok));
+}
+
+/// See [`set_error_frames_for_target`].
+pub(crate) fn error_frames_walked() -> bool {
+    ERROR_FRAMES_TARGET.with(|c| c.get())
+}
+
+thread_local! {
+    static DEBUG_FRAMES_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// CALLLOC1: record, per module, whether every generated function keeps its
+/// frame until its callees return (`"disable-tail-calls"`): a `--debug-symbols`
+/// build on a target whose `Error` capture walks native frames
+/// ([`set_error_frames_for_target`]), where the innermost JS frame's return
+/// address is how `.stack` finds the throwing call's line.
+pub(crate) fn set_debug_frames_kept(on: bool) {
+    DEBUG_FRAMES_KEPT.with(|c| c.set(on));
+}
+
+/// See [`set_debug_frames_kept`].
+pub(crate) fn debug_frames_kept() -> bool {
+    DEBUG_FRAMES_KEPT.with(|c| c.get())
+}
+
+thread_local! {
     static ILP32_TARGET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1865,6 +1912,8 @@ pub(crate) struct CallableTargetState {
     ilp32: bool,
     outline: bool,
     jscvt: bool,
+    error_frames: bool,
+    debug_frames_kept: bool,
     #[cfg(any(test, feature = "testing"))]
     pinned: Option<bool>,
 }
@@ -1874,6 +1923,8 @@ pub(crate) fn callable_target_state() -> CallableTargetState {
         ilp32: ILP32_TARGET.with(|s| s.get()),
         outline: FULL_OUTLINE_IC.with(|s| s.get()),
         jscvt: JSCVT.with(|s| s.get()),
+        error_frames: ERROR_FRAMES_TARGET.with(|s| s.get()),
+        debug_frames_kept: DEBUG_FRAMES_KEPT.with(|s| s.get()),
         #[cfg(any(test, feature = "testing"))]
         pinned: NATIVE_ROOTS_OVERRIDE.with(|s| s.get()),
     }
@@ -1884,6 +1935,8 @@ impl CallableTargetState {
         ILP32_TARGET.with(|s| s.set(self.ilp32));
         FULL_OUTLINE_IC.with(|s| s.set(self.outline));
         JSCVT.with(|s| s.set(self.jscvt));
+        ERROR_FRAMES_TARGET.with(|s| s.set(self.error_frames));
+        DEBUG_FRAMES_KEPT.with(|s| s.set(self.debug_frames_kept));
         #[cfg(any(test, feature = "testing"))]
         NATIVE_ROOTS_OVERRIDE.with(|s| s.set(self.pinned));
     }

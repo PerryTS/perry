@@ -60,9 +60,19 @@ pub(crate) fn mark_expr_location(ctx: &mut FnCtx<'_>, expr: &Expr) {
         | Expr::NewDynamicSpread { byte_offset, .. } => *byte_offset,
         _ => return,
     };
-    let Some((file, line)) = ctx.strings.call_location_for(byte_offset) else {
+    let Some((file, line)) = ctx
+        .strings
+        .call_location_for(byte_offset)
+        .map(|(f, l)| (f.to_string(), l))
+    else {
         return;
     };
+    mark_location(ctx, &file, line);
+}
+
+/// Emit a line marker for `file:line` into the current block: every
+/// instruction after it, up to the next marker, carries that line.
+pub(crate) fn mark_location(ctx: &mut FnCtx<'_>, file: &str, line: u32) {
     if file.contains('\n') {
         return;
     }
@@ -136,26 +146,27 @@ fn is_call(inst: &str) -> bool {
 /// Split an absolute-or-relative source path into LLVM's `(filename,
 /// directory)`. Relative paths are resolved against the compiler's working
 /// directory, which is where the driver read them from.
+/// The `DIFile` of a marker's file: the file name exactly as the marker
+/// spells it (the module label `.stack` frames print), in the compiler's
+/// working directory, against which a relative label resolves.
+///
+/// The name is kept verbatim, not split into a directory and a base name,
+/// because the runtime prints it back from the line table (CALLLOC1,
+/// `perry-runtime/src/error_debug_lines.rs`): with the directory equal to the
+/// compile unit's `comp_dir`, the line table stores the label itself as the
+/// file name (directory index 0), and a debugger joins it to `comp_dir` (or
+/// takes it as is when absolute) to find the same file it did before.
 fn split_path(file: &str) -> (String, String) {
-    let path = std::path::Path::new(file);
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::fs::canonicalize(path).unwrap_or_else(|_| {
-            std::env::current_dir()
-                .map(|d| d.join(path))
-                .unwrap_or_else(|_| path.to_path_buf())
-        })
-    };
-    let name = abs
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| file.to_string());
-    let dir = abs
-        .parent()
+    (file.to_string(), compile_dir())
+}
+
+/// The canonical working directory of the compile (the compile unit's
+/// `comp_dir`).
+fn compile_dir() -> String {
+    std::env::current_dir()
+        .map(|d| std::fs::canonicalize(&d).unwrap_or(d))
         .map(|d| d.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    (name, dir)
+        .unwrap_or_default()
 }
 
 /// Rewrite module text carrying `; perrydbg` markers into text carrying real
@@ -285,6 +296,11 @@ pub fn attach_line_tables(ll: &str) -> Option<String> {
         }
 
         let mut current = first_line;
+        // Scope of `current`: the subprogram for its own file's lines, a
+        // `DILexicalBlockFile` for a line of another file (code inlined from
+        // another module at HIR level), one per (function, file).
+        let mut current_scope = sp_id;
+        let mut block_files: Vec<(&str, u64)> = Vec::new();
         let mut fallback: Option<(u64, u64, String)> = None;
         let mut probe_index = 0u32;
         let mut in_bracket = false;
@@ -304,9 +320,33 @@ pub fn attach_line_tables(ll: &str) -> Option<String> {
                 continue;
             }
             if let Some((n, f)) = parse_marker(l) {
-                if f == file {
-                    current = n;
-                }
+                current = n;
+                current_scope = if f == file {
+                    sp_id
+                } else if let Some((_, scope)) = block_files.iter().find(|(bf, _)| *bf == f) {
+                    *scope
+                } else {
+                    let other_file_id = match file_ids.iter().find(|(known, _)| known == f) {
+                        Some((_, id)) => *id,
+                        None => {
+                            let id = fresh();
+                            let (name, dir) = split_path(f);
+                            metadata.push(format!(
+                                "!{id} = !DIFile(filename: {}, directory: {})",
+                                llvm_quote(&name),
+                                llvm_quote(&dir)
+                            ));
+                            file_ids.push((f.to_string(), id));
+                            id
+                        }
+                    };
+                    let scope = fresh();
+                    metadata.push(format!(
+                        "!{scope} = !DILexicalBlockFile(scope: !{sp_id}, file: !{other_file_id}, discriminator: 0)"
+                    ));
+                    block_files.push((f, scope));
+                    scope
+                };
                 continue;
             }
             let trimmed = l.trim();
@@ -345,7 +385,7 @@ pub fn attach_line_tables(ll: &str) -> Option<String> {
                 out.push('\n');
                 continue;
             }
-            let mut scope = sp_id;
+            let mut scope = current_scope;
             let mut call_text = None;
             if let Some((guid, index, helper)) = &fallback {
                 if is_call(trimmed) && symbol_after_at(trimmed) == Some(helper.as_str()) {
@@ -477,7 +517,12 @@ define void @nodebug() {\n  %x = fadd double 1.0, 2.0\n  %y = tail call double @
         assert!(out.contains("  %x = fadd double 1.0, 2.0\n"));
         assert!(out.contains("  ret void\n"));
         assert!(out.contains("DISPFlagLocalToUnit"));
-        assert!(out.contains("!DIFile(filename: \"app.ts\", directory: \"/src\")"));
+        // CALLLOC1: the file name is the marker's label verbatim (`.stack`
+        // prints it back from the line table), in the compile directory.
+        assert!(out.contains(&format!(
+            "!DIFile(filename: \"/src/app.ts\", directory: {})",
+            llvm_quote(&compile_dir())
+        )));
         assert!(out.contains("!llvm.dbg.cu"));
         assert!(out.contains("!\"Dwarf Version\", i32 4"));
     }
@@ -502,6 +547,27 @@ define void @nodebug() {\n  %x = fadd double 1.0, 2.0\n  %y = tail call double @
         assert!(out.contains("call void @helper() nomerge"));
         assert!(out.contains("!llvm.pseudo_probe_desc ="));
         assert!(!out.contains("call void @rooting() nomerge"));
+    }
+
+    /// CALLLOC1: a marker of another file (code inlined from another module
+    /// at HIR level) keeps its own file through a `DILexicalBlockFile`, so the
+    /// line table names that file and line, and the function's own lines
+    /// resume after it.
+    #[test]
+    fn a_marker_of_another_file_gets_a_lexical_block_file() {
+        let module = "declare void @f()\ndefine void @g() {\n  ; perrydbg 3 main.ts\n  call void @f()\n  ; perrydbg 9 lib/other.ts\n  call void @f()\n  ; perrydbg 4 main.ts\n  ret void\n}\n";
+        let out = attach_line_tables(module).unwrap();
+        assert!(out.contains("!DIFile(filename: \"lib/other.ts\", directory: "));
+        let block = out
+            .lines()
+            .find(|l| l.contains("!DILexicalBlockFile("))
+            .expect("a lexical block file for lib/other.ts");
+        let block_id = block.split(" = ").next().unwrap();
+        let calls: Vec<_> = out.lines().filter(|l| l.contains("call void @f()")).collect();
+        assert!(calls[0].contains("line: 3,") && !calls[0].contains(&format!("scope: {block_id})")));
+        assert!(calls[1].contains(&format!("line: 9, scope: {block_id})")));
+        let ret = out.lines().find(|l| l.contains("ret void")).unwrap();
+        assert!(ret.contains("line: 4,") && !ret.contains(&format!("scope: {block_id})")));
     }
 
     #[test]
