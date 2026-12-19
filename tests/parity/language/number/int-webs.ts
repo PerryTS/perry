@@ -1,4 +1,4 @@
-// Integer webs (INT64D phase 1): the integer-valued locals of one body that meet in copies, integer
+// Integer webs (INT64D phases 1 and 2): the integer-valued locals of one body that meet in copies, integer
 // operations and compares are carried as integers together or as doubles together. Every line must
 // print what node prints whichever way each web is decided.
 function show(name: string, ...v: unknown[]): void {
@@ -135,5 +135,91 @@ function minmax(a: number, b: number): string { let o = ""; for (let i = 0; i < 
 show("border.minmax", minmax(3, 5), minmax(2147483646, -2147483648), minmax(0, -0));
 function rem(a: number, b: number): string { let o = ""; for (let i = 0; i < 3; i++) { const r = (a + i) % b, m = (a + i) * b; o += r + "/" + (r & 3) + "/" + m + " "; } return o; }
 show("border.rem", rem(7, 3), rem(-7, 3), rem(-3, 3), rem(5, 0), rem(65536, 65536));
+
+// --- int64 webs (INT64D phase 2): a member past int32 is carried as an i64; inside ±(2^53 - 1) only.
+function cross31(): string {
+  const u = new Uint8Array(4), a = [1, 2, 3]; let o = "";
+  for (let p = 2147483643; p < 2147483653; p++) { const k = p - 2147483643; u[k & 3] = p & 255; o += p + ":" + u[p] + ":" + a[p] + ":" + a[k] + ":" + u[k & 3] + " "; }
+  return o;
+}
+show("wide.cross31", cross31());
+function cross32(n: number): string {
+  let o = "", s = 0;
+  for (let p = 4294967290; p < 4294967290 + n; p++) { s += p & 255; o += p + "/" + (p | 0) + "/" + (p >>> 0) + "/" + (p - 4294967296) + " "; }
+  return o + s;
+}
+show("wide.cross32", cross32(12));
+function near53(start: number, n: number): string { let s = start, o = "", k = 0; for (let i = 0; i < n; i++) { s += 1; k += s & 7; o += s + " "; } return o + k; }
+show("wide.near53", near53(9007199254740985, 6), near53(9007199254740988, 6), near53(-9007199254740988, 6));
+function down53(n: number): string { let s = -9007199254740986, o = "", k = 0; for (let i = 0; i < n; i++) { s -= 1; k += s & 7; o += s + " "; } return o + k; }
+show("wide.down53", down53(8));
+function wideProd53(n: number): string { let o = "", k = 0; for (let i = 0; i < n; i++) { const m = 94906263 + i, sq = m * m, t = sq - 9007199254740000; k += (m & 7) + (t & 7); o += sq + "/" + t + " "; } return o + k; }
+show("wide.prod53", wideProd53(4));
+function wideZero(n: number): string {
+  let x = 4294967296, o = "";
+  for (let i = 0; i < n; i++) { const d = x - 4294967296 - i, z = d * -1, y = (x & 15) + (d & 3); o += Object.is(z, -0) + "/" + 1 / z + "/" + Object.is(d, -0) + "/" + y + " "; x += 1; }
+  return o;
+}
+show("wide.zero", wideZero(3));
+function wideNaN(t: Int32Array, f: Float64Array): string {
+  let o = "";
+  for (let p = 4294967294; p < 4294967298; p++) {
+    const q = t[p & 7], r = t[p], h = f[p & 3];
+    o += (p < h) + "," + (p >= h) + "," + (p === r) + "," + (p + r) + "," + (p > q) + "," + (p - 4294967295 === q) + "," + (p < 4294967295.5) + "," + (p == 4294967296) + " ";
+  }
+  return o;
+}
+show("wide.nan", wideNaN(new Int32Array([0, 1, 2, 3, 4, 5, 6, 7]), new Float64Array([NaN, 4294967296.5, Infinity, -0])));
+function wideKeys(): string {
+  const a: any = [10, 20, 30]; a[-1] = "neg"; a[4294967295] = "max"; a[4294967296] = "over";
+  const u = new Uint8Array([7, 8, 9]); let o = "";
+  for (let p = 4294967293; p < 4294967299; p++) { const k = p - 4294967296; o += a[k] + ":" + u[k] + ":" + a[p] + ":" + u[p] + ":" + (p & 3) + " "; }
+  return o + a.length;
+}
+show("wide.keys", wideKeys());
+function wideUshr(n: number): string {
+  const a: any = [1, 2, 3]; a[4294967295] = "top"; let o = "";
+  for (let i = 0; i < n; i++) { const v = (i - 1) >>> 0, w = v + v, c = v > 2147483647; o += v + "/" + w + "/" + c + "/" + a[v] + "/" + (w & 7) + " "; }
+  return o;
+}
+show("wide.ushr", wideUshr(3));
+function wideMinMax(a: number, b: number): string {
+  let o = "";
+  for (let i = 0; i < 3; i++) { const lo = Math.min(a + i, b), hi = Math.max(a, b - i), m = Math.min(lo, hi, 4294967297); o += lo + "/" + hi + "/" + m + "/" + ((lo & 7) + (hi & 7) + (m & 7)) + " "; }
+  return o;
+}
+show("wide.minmax", wideMinMax(4294967295, 4294967297), wideMinMax(-4294967297, 3), wideMinMax(4294967296, NaN), wideMinMax(0, -0));
+function wideParam(base: number, n: number, t: Int32Array): string { let o = "", s = 0; for (let i = 0; i < n; i++) { const p = base + i; s += t[p & 3] + (base & 1); o += p + "/" + (p & 1023) + " "; } return o + s; }
+{ const t = new Int32Array([1, 2, 3, 4]); show("wide.param", wideParam(4294967295, 3, t), wideParam(-4294967298, 3, t), wideParam(9007199254740989, 4, t), wideParam(2.5, 2, t), wideParam(NaN, 1, t), wideParam(-0, 1, t)); }
+function wideUpdate(): string { let x = 4294967295, o = ""; for (let i = 0; i < 3; i++) { const a = x++, b = ++x, c = x--, d = --x; o += a + "/" + b + "/" + c + "/" + d + "/" + (x & 7) + " "; x += 3; } return o; }
+show("wide.update", wideUpdate());
+function wideView(v: DataView, n: number): string {
+  let o = "";
+  for (let p = 4294967296; p < 4294967296 + n; p++) {
+    const k = p - 4294967296;
+    try { o += v.getUint8(k) + "/" + v.getUint16(p - 4294967295, true) + " "; } catch (e) { o += (e as Error).name + " "; }
+    try { o += v.getUint8(p) + " "; } catch (e) { o += (e as Error).name + " "; }
+  }
+  return o;
+}
+show("wide.view", wideView(new DataView(new Uint8Array([1, 2, 3, 4]).buffer), 5));
+function wideVar(n: number): string { var v = 4294967296; let o = ""; for (let i = 0; i < n; i++) { var v = v + (i & 1) + 1; o += v + "/" + (v & 3) + " "; } return o; }
+show("wide.var", wideVar(4));
+function wideCmp(n: number): string {
+  let lo = 4294967296, hi = 4294967296 + n, small = 3, o = "";
+  while (lo + 2 <= hi) { const mid = lo + ((hi - lo) >> 1); o += (mid > small) + "/" + (small - mid < 0) + "/" + (mid & 3) + " "; if ((mid & 1) === 0) lo = mid + 1; else hi = mid - 1; small++; }
+  return o + lo + "/" + hi;
+}
+show("wide.cmp", wideCmp(40));
+function wideTree(data: Uint8Array, base: number, n: number): number {
+  let h = 0;
+  for (let pos = base; pos < base + n; pos++) {
+    let cand = pos - (pos & 7) - 1, len = 0; const max = Math.min(8, base + n - pos), key = pos + 4294967296;
+    while (pos - cand <= 16 && cand >= base) { while (len < max && data[cand - base + len] === data[pos - base + len]) len++; if (len >= max) break; cand -= 3; }
+    h = (h * 31 + len + (key & 255) + (cand & 15)) | 0;
+  }
+  return h;
+}
+{ const d = new Uint8Array(64); for (let i = 0; i < 64; i++) d[i] = (i * 7) & 3; show("wide.tree", wideTree(d, 0, 40), wideTree(d, 4294967290, 40)); }
 
 asyncBody(4).then((s) => show("border.async", s));

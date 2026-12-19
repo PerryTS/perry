@@ -419,14 +419,26 @@ fn emit_inline(
     let blk = ctx.block();
     // Step 3: an exact integer offset in [0, 2^31) with offset + width <= length.
     let key = &lowered[0];
-    let converted = blk.fptosi(DOUBLE, key, I32);
-    // Out of range or NaN, `fptosi` is poison; frozen, it is some i32 that
-    // cannot convert back to the key, so the round trip rejects it.
-    let index = blk.freeze(I32, &converted);
-    let back = blk.sitofp(I32, &index, DOUBLE);
-    let exact = blk.fcmp("oeq", &back, key);
-    let non_negative = blk.icmp_sge(I32, &index, "0");
-    let index = blk.zext(I32, &index, I64);
+    let (exact, non_negative, index) = match blk.exact_double_source(key) {
+        // The key is `sitofp` of an exact i64 (an integer chain, an
+        // i64-slot local): an offset iff `0 <= k < 2^31`, one unsigned
+        // compare, and no conversion back.
+        Some(k) => {
+            let in_range = blk.icmp_ult(I64, &k, "2147483648");
+            (String::from("true"), in_range, k)
+        }
+        None => {
+            let converted = blk.fptosi(DOUBLE, key, I32);
+            // Out of range or NaN, `fptosi` is poison; frozen, it is some
+            // i32 that cannot convert back to the key, so the round trip
+            // rejects it.
+            let index = blk.freeze(I32, &converted);
+            let back = blk.sitofp(I32, &index, DOUBLE);
+            let exact = blk.fcmp("oeq", &back, key);
+            let non_negative = blk.icmp_sge(I32, &index, "0");
+            (exact, non_negative, blk.zext(I32, &index, I64))
+        }
+    };
     let end = blk.add(I64, &index, &width.to_string());
     let len = blk.zext(I32, &cell.len, I64);
     let in_bounds = blk.icmp_ule(I64, &end, &len);

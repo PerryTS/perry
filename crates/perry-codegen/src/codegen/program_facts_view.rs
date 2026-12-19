@@ -213,6 +213,9 @@ pub enum FactsRep {
     Boxed,
     F64,
     I32,
+    /// wpfacts `Rep::I64`: a local of integers inside ±(2^53 - 1) that its
+    /// body holds as an i64 (`expr::int64_local`). Its encoding is `F64`.
+    I64,
     /// Only plain program Arrays (wpfacts `Rep::Arr`, DESIGN-p4l1 §2.1):
     /// the slot holds the NaN-boxed pointer word, as a Boxed one does.
     Arr(FactsArrRep),
@@ -344,7 +347,7 @@ impl FactsRep {
     pub fn encoding(self) -> FactsEnc {
         match self {
             FactsRep::Boxed | FactsRep::Arr(_) => FactsEnc::Boxed,
-            FactsRep::F64 => FactsEnc::F64,
+            FactsRep::F64 | FactsRep::I64 => FactsEnc::F64,
             FactsRep::I32 => FactsEnc::I32,
         }
     }
@@ -460,6 +463,9 @@ pub struct ElisionFacts {
     /// in it. Codegen's range proofs read it for a proven int32 `let`
     /// (`expr::range_facts::facts_local_range`).
     pub int32_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    /// The interval of each local the facts give `I64` (wpfacts
+    /// `BindingFacts::int_range`, inside ±(2^53 - 1)).
+    pub int64_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
     /// Local id → it holds only strings and ordinary Arrays: `x.length` is a
     /// Number.
     pub length_number_inputs: std::collections::BTreeSet<u32>,

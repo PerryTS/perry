@@ -274,6 +274,11 @@ pub enum Rep {
     F64,
     /// Only int32 Numbers (never `-0`) with int demand (`demand`).
     I32,
+    /// Only integer Numbers inside ±(2^53 - 1), not all of them int32, that
+    /// the body's integer web holds as integers (`int_webs`). A local's
+    /// representation only: across a border (a parameter, a result, a field,
+    /// an element) the value is its double, so the encoding is `F64`.
+    I64,
     /// Only plain program Arrays (DESIGN-p4l1 §2.1-2.2, `arr_rep`).
     Arr(ArrRep),
     /// Only instances of one admitted value-record template, or (`opt`)
@@ -391,11 +396,16 @@ impl Rep {
     /// and an Array have no common representation but Boxed.
     pub fn join(a: Rep, b: Rep) -> Rep {
         match (a, b) {
-            (Rep::Boxed, Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_)) => Rep::Boxed,
-            (Rep::F64 | Rep::I32 | Rep::Arr(_), Rep::Boxed) => Rep::Boxed,
-            (Rep::F64, Rep::F64 | Rep::I32) | (Rep::I32, Rep::F64) => Rep::F64,
+            (Rep::Boxed, Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_)) => Rep::Boxed,
+            (Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_), Rep::Boxed) => Rep::Boxed,
+            // I32 ⊑ I64 ⊑ F64.
+            (Rep::F64, Rep::F64 | Rep::I64 | Rep::I32) | (Rep::I64 | Rep::I32, Rep::F64) => {
+                Rep::F64
+            }
+            (Rep::I64, Rep::I64 | Rep::I32) | (Rep::I32, Rep::I64) => Rep::I64,
             (Rep::I32, Rep::I32) => Rep::I32,
-            (Rep::F64 | Rep::I32, Rep::Arr(_)) | (Rep::Arr(_), Rep::F64 | Rep::I32) => Rep::Boxed,
+            (Rep::F64 | Rep::I64 | Rep::I32, Rep::Arr(_))
+            | (Rep::Arr(_), Rep::F64 | Rep::I64 | Rep::I32) => Rep::Boxed,
             (Rep::Arr(x), Rep::Arr(y)) => Rep::Arr(ArrRep::join(x, y)),
             // A Record joins: one template joins with itself (`opt` OR'd).
             (Rep::Record(x), Rep::Record(y)) if x.tmpl == y.tmpl => Rep::Record(RecRep {
@@ -407,8 +417,10 @@ impl Rep {
             // else; over several nodes (a signature slot's copies) the
             // join is Boxed, a slot the typed signature does not carry.
             (Rep::Record(_), Rep::Record(_))
-            | (Rep::Record(_), Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_))
-            | (Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_), Rep::Record(_)) => Rep::Boxed,
+            | (Rep::Record(_), Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_))
+            | (Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_), Rep::Record(_)) => {
+                Rep::Boxed
+            }
         }
     }
 
@@ -417,7 +429,8 @@ impl Rep {
         match self {
             Rep::Boxed | Rep::Arr(_) => Enc::Boxed,
             Rep::Record(_) => Enc::Record,
-            Rep::F64 => Enc::F64,
+            // An I64 local crosses every border as its double.
+            Rep::F64 | Rep::I64 => Enc::F64,
             Rep::I32 => Enc::I32,
         }
     }
@@ -430,6 +443,7 @@ impl Rep {
             Rep::Boxed => "boxed".into(),
             Rep::F64 => "f64".into(),
             Rep::I32 => "i32".into(),
+            Rep::I64 => "i64".into(),
             Rep::Arr(r) => format!(
                 "arr<{},{}{}{}{}{}{}>",
                 r.elem.name(),

@@ -1099,6 +1099,12 @@ pub(crate) fn lower_let(
     // the ordinary `ctx.locals` double slot, so a re-declaration must take
     // exactly the pre-phase plain path below (`local_rep_is_canonical_i32`
     // is false for `SlotRep::Str`).
+    // INT64D: a local the facts give `I64` lives in an i64 slot, its only
+    // storage (`expr::int64_local`); a re-declaration stores into the same.
+    if crate::expr::int64_local::lower_let(ctx, id, init)? {
+        ctx.local_types.insert(id, refined_ty.clone());
+        return Ok(());
+    }
     if crate::expr::local_rep_is_canonical_i32(ctx, id) {
         if let Some(init_expr) = init {
             let i32_slots = ctx.i32_counter_slots.clone();

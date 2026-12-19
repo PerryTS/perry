@@ -969,6 +969,14 @@ impl LlBlock {
                 return int;
             }
         }
+        // Where the conversion to i32 is defined (the double is an int32)
+        // it is the low half of that i64. LLVM does not fold
+        // `fptosi (sitofp i64)`.
+        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I32 {
+            if let Some(int) = self.counter.exact_double_source(val) {
+                return self.trunc(crate::types::I64, &int, crate::types::I32);
+            }
+        }
         let r = self.reg();
         self.push_inst(crate::inst::LlInst::Cast {
             dst: r.clone(),

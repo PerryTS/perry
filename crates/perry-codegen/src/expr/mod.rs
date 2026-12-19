@@ -1510,6 +1510,11 @@ pub(crate) struct FnCtx<'a> {
     /// genuinely-boxed use sites. See `expr/slot_rep.rs` for the mechanism,
     /// eligibility, and the range-soundness audit.
     pub local_slot_reps: std::collections::HashMap<u32, SlotRep>,
+    /// INT64D: LocalId -> the `i64` alloca of a local the facts give `I64`
+    /// (`int64_local`), its only storage. Its `local_slot_reps` entry is
+    /// `SlotRep::I64`; it is never in `i32_counter_slots` or `locals` (a
+    /// bound parameter keeps its unwritten entry slot in `locals`).
+    pub i64_local_slots: std::collections::HashMap<u32, String>,
 
     /// Whether this function context permits canonical-i32 storage selection.
     /// False for async / generator / `was_plain_async` bodies — the async-to-
@@ -3517,6 +3522,7 @@ pub(crate) mod held_len;
 mod index_get_claim_tests;
 pub(crate) mod index_key;
 pub(crate) mod int32_key;
+pub(crate) mod int64_local;
 pub(crate) mod int32_operand;
 pub(crate) mod int32_shadow;
 pub(crate) mod int_product;

@@ -269,6 +269,9 @@ pub(crate) fn collect(
                         .get(f.module as usize)
                         .and_then(|mb| mb.locals.iter().find(|(id, _)| *id == p.id))
                         .map(|(_, b)| b.rep)
+                        // An I64 member arrives as its double (the body
+                        // converts it once at entry).
+                        .map(|r| if r == Rep::I64 { Rep::F64 } else { r })
                         .filter(|r| matches!(r, Rep::F64 | Rep::I32))
                         .unwrap_or(own),
                     own => own,

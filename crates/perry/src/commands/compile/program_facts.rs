@@ -1515,6 +1515,16 @@ fn elision_for(
                 }
             }
         }
+        // An integer web's wide member: its interval is the proof the i64
+        // slot rests on (`perry_codegen` `expr::int64_local`).
+        if b.rep == perry_wpfacts::Rep::I64 {
+            if let Some(range) = b.int_range {
+                out.int64_ranges.insert(*id, range);
+            }
+            if b.zero_tol {
+                out.zero_tolerant_locals.insert(*id);
+            }
+        }
         out.local_reps.insert(*id, facts_rep(b.rep));
         // VR-3a: a binding of one admitted value record is
         // its fields by value (`perry_codegen::value_records`). The
@@ -2407,6 +2417,7 @@ fn facts_rep(r: perry_wpfacts::Rep) -> perry_codegen::FactsRep {
         Rep::Boxed => FactsRep::Boxed,
         Rep::F64 => FactsRep::F64,
         Rep::I32 => FactsRep::I32,
+        Rep::I64 => FactsRep::I64,
         Rep::Arr(a) => FactsRep::Arr(FactsArrRep {
             elem: match a.elem {
                 ElemRep::Boxed => FactsElemRep::Boxed,

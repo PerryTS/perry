@@ -783,6 +783,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         Expr::LocalSet(id, value) => {
             super::invalidate_local_write_facts(ctx, *id);
             super::record_local_value_alias_for_write(ctx, *id, value.as_ref());
+            // INT64D: an i64-slot local takes the integer, or one exact
+            // conversion of the double (`int64_local`).
+            if let Some(v) = super::int64_local::lower_set(ctx, *id, value)? {
+                super::record_int_facts_for_local_set(ctx, *id, value);
+                return Ok(v);
+            }
             // Unboxed accumulator redirect (packed fast clones): the matcher
             // proved every in-clone write numeric-preserving, so the store is
             // a bare F64 alloca store — no shadow bookkeeping (the real slot
@@ -983,6 +989,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         }
         Expr::Update { id, op, prefix } => {
             super::invalidate_local_write_facts(ctx, *id);
+            // INT64D: one integer step in the i64 slot (`int64_local`).
+            if let Some(v) = super::int64_local::lower_update(ctx, *id, *op, *prefix) {
+                super::record_int_facts_for_update(ctx, *id, *op);
+                return Ok(v);
+            }
             // Spec ToNumeric: `x++`/`++x` coerce the operand (ToNumber on
             // bool/null/string/object-with-valueOf, or BigInt passthrough)
             // before the add/sub, and the *returned* value (postfix) is the

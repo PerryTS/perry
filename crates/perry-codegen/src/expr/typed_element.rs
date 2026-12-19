@@ -611,7 +611,7 @@ fn never_negative_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 fn wide_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     int_lane_enabled()
         && !int_key(ctx, index)
-        && super::i32_fast_path::exact::sum_bits(ctx, index).is_some()
+        && super::i32_fast_path::exact::wide_bits(ctx, index).is_some()
 }
 
 /// Whether `index` is lowered as an integer ([`int_key`] or [`wide_key`]).
