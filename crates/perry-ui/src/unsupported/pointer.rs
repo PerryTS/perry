@@ -29,5 +29,8 @@ macro_rules! export_unsupported_pointer {
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_app_set_on_pointer_lock_lost(_cb: f64) {}
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_widget_set_on_resize(_h: i64, _cb: f64) {}
     };
 }

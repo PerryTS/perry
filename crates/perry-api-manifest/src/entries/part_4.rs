@@ -583,6 +583,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "widgetSetOnMouseUp", false, None),
     method("perry/ui", "widgetSetOnMouseMove", false, None),
     method("perry/ui", "widgetSetOnWheel", false, None),
+    method("perry/ui", "widgetSetOnResize", false, None),
     method("perry/ui", "widgetLockPointer", false, None),
     method("perry/ui", "unlockPointer", false, None),
     method("perry/ui", "onPointerDelta", false, None),

@@ -182,6 +182,17 @@ pub(crate) const ROWS: &[Feature] = &[
         web_name: None,
     },
     Feature {
+        name: "perry_ui_widget_set_on_resize",
+        category: Events,
+        macos: S,
+        ios: Stub,
+        android: Stub,
+        gtk4: Stub,
+        windows: Stub,
+        web: U,
+        web_name: None,
+    },
+    Feature {
         name: "perry_ui_widget_lock_pointer",
         category: Events,
         macos: S,

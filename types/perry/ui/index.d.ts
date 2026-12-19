@@ -1298,6 +1298,18 @@ export function widgetSetOnMouseMove(widget: Widget, callback: (e: PointerEvent)
 export function widgetSetOnWheel(widget: Widget, callback: (dx: number, dy: number, x: number, y: number) => void): void;
 
 /**
+ * Fire with the widget's size in points: once with the size it has
+ * (after the current event, when the layout has run), then each time the
+ * size changes, as a `ResizeObserver` does. A move that keeps the size
+ * does not fire. Setting it again replaces the callback, and the new one
+ * hears the current size too. The size is in points: multiply by the
+ * screen's scale for pixels.
+ *
+ * macOS. On the other platforms the callback is kept but not called yet.
+ */
+export function widgetSetOnResize(widget: Widget, callback: (width: number, height: number) => void): void;
+
+/**
  * Lock the pointer to the widget, as the web's `requestPointerLock`:
  * the cursor is hidden and held in the middle of the widget, and moves
  * arrive through `onPointerDelta`. Returns `true` when the pointer is

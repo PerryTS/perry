@@ -28,6 +28,7 @@ pub mod navigation;
 pub mod pointer;
 pub mod pump;
 pub mod reactive;
+pub mod resize;
 pub mod rich_text;
 pub mod screenshot;
 pub mod scroll_view;

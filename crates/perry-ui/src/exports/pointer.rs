@@ -49,5 +49,13 @@ macro_rules! export_pointer {
         pub extern "C" fn perry_ui_app_set_on_pointer_lock_lost(callback: f64) {
             $crate::pointer::set_on_lock_lost(callback);
         }
+
+        /// `callback` gets `(width, height)` in points: once with the size the widget has, then
+        /// each time it changes. Not a pointer event; it lives here because every backend has
+        /// this module.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn perry_ui_widget_set_on_resize(handle: i64, callback: f64) {
+            $($module)::+::set_on_resize(handle, callback);
+        }
     };
 }
