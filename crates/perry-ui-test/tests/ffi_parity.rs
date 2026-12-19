@@ -246,10 +246,14 @@ fn codegen_signature(row: &perry_dispatch::MethodRow, has_receiver: bool) -> Abi
     if has_receiver {
         args.push(AbiType::I64);
     }
-    args.extend(row.args.iter().map(|kind| match kind {
-        ArgKind::Widget | ArgKind::Str | ArgKind::I64Raw => AbiType::I64,
-        ArgKind::F64 | ArgKind::Closure => AbiType::F64,
-    }));
+    for kind in row.args {
+        match kind {
+            ArgKind::Widget | ArgKind::Str | ArgKind::I64Raw => args.push(AbiType::I64),
+            ArgKind::F64 | ArgKind::Closure => args.push(AbiType::F64),
+            // `(data: *const u8, byte_len: usize)`.
+            ArgKind::Bytes => args.extend([parse_abi_type("*const u8"), parse_abi_type("usize")]),
+        }
+    }
     let ret = match row.ret {
         ReturnKind::Widget
         | ReturnKind::Promise

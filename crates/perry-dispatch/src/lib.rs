@@ -53,6 +53,13 @@ pub enum ArgKind {
     Closure,
     /// Raw i64 (rare; some setters take an enum tag as i64).
     I64Raw,
+    /// A read-only byte span: an `ArrayBuffer`, any typed array (`Float32Array`, …), a
+    /// `DataView` or a `Buffer`. The runtime gets two arguments, `(data: *const u8, byte_len:
+    /// usize)`, the view's own bytes (no copy). It reads them during the call, copies what it
+    /// keeps, never writes them and never keeps the pointer. Anything else throws a `TypeError`
+    /// at the call; a detached view is the empty span. The same meaning as the native-library
+    /// manifest's `bytes` kind.
+    Bytes,
 }
 
 /// What the perry/ui FFI function returns and how to box it.

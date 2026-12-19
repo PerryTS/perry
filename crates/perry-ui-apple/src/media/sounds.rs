@@ -84,6 +84,8 @@ struct SoundEntry {
 struct VoiceEntry {
     player_node: Retained<AnyObject>,       // AVAudioPlayerNode
     varispeed: Option<Retained<AnyObject>>, // AVAudioUnitVarispeed (None if fallback)
+    /// AVAudioUnitEQ with one low-pass band, bypassed until `setLowpass` gives a cutoff.
+    lowpass: Option<Retained<AnyObject>>,
     sound_idx: usize,
     #[allow(dead_code)]
     // carries the sound's bus handle (read from SoundEntry.bus_handle) into the voice; kept so the value chain stays intact
@@ -338,6 +340,105 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
     }
 }
 
+/// The samples of `loadSoundPcm`: interleaved 32-bit floats, `channels` to a frame. `None` if
+/// there are none or they are not whole frames.
+///
+/// # Safety
+/// `data` is null or points to `len` readable bytes (a dispatch `Bytes` span).
+unsafe fn pcm_frames(data: *const u8, len: usize, channels: usize) -> Option<Vec<f32>> {
+    if data.is_null() || len == 0 || len % 4 != 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    let floats: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    (floats.len() % channels == 0).then_some(floats)
+}
+
+/// `loadSoundPcm(samples, channels, sampleRate, bus)`: a sound from interleaved float samples
+/// in memory, `samples` being a dispatch `Bytes` span. 0 when the arguments are not a sound
+/// (see the .d.ts).
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_audio_load_sound_pcm(
+    samples: *const u8,
+    samples_len: usize,
+    channels: f64,
+    sample_rate: f64,
+    bus: f64,
+) -> i64 {
+    if !(channels.fract() == 0.0 && (1.0..=8.0).contains(&channels)) {
+        eprintln!("[perry/audio] loadSoundPcm: channels must be 1 to 8, got {channels}");
+        return 0;
+    }
+    if !(3_000.0..=384_000.0).contains(&sample_rate) {
+        eprintln!(
+            "[perry/audio] loadSoundPcm: sampleRate must be 3000 to 384000, got {sample_rate}"
+        );
+        return 0;
+    }
+    let channels = channels as usize;
+    let Some(floats) = (unsafe { pcm_frames(samples, samples_len, channels) }) else {
+        eprintln!(
+            "[perry/audio] loadSoundPcm: samples must be a non-empty Float32Array of whole frames"
+        );
+        return 0;
+    };
+    if !ensure_engine() {
+        return 0;
+    }
+    let frames = floats.len() / channels;
+    unsafe {
+        let Some(format_cls) = AnyClass::get(c"AVAudioFormat") else {
+            return 0;
+        };
+        let alloc: *mut AnyObject = msg_send![format_cls, alloc];
+        let format: *mut AnyObject = msg_send![
+            alloc,
+            initStandardFormatWithSampleRate: sample_rate,
+            channels: channels as u32
+        ];
+        let Some(format) = Retained::from_raw(format) else {
+            return 0;
+        };
+        let Some(buffer_cls) = AnyClass::get(c"AVAudioPCMBuffer") else {
+            return 0;
+        };
+        let alloc: *mut AnyObject = msg_send![buffer_cls, alloc];
+        let buffer: *mut AnyObject =
+            msg_send![alloc, initWithPCMFormat: &*format, frameCapacity: frames as u32];
+        let Some(buffer) = Retained::from_raw(buffer) else {
+            return 0;
+        };
+        let _: () = msg_send![&*buffer, setFrameLength: frames as u32];
+        // The standard format is deinterleaved: one array of floats per channel.
+        let data: *const *mut f32 = msg_send![&*buffer, floatChannelData];
+        if data.is_null() {
+            return 0;
+        }
+        for channel in 0..channels {
+            let out = std::slice::from_raw_parts_mut(*data.add(channel), frames);
+            for (frame, sample) in out.iter_mut().enumerate() {
+                *sample = floats[frame * channels + channel];
+            }
+        }
+        let entry = SoundEntry {
+            buffer: Some(buffer),
+            file: None,
+            format,
+            sample_rate,
+            frame_length: frames as u32,
+            default_volume: 1.0,
+            bus_handle: bus,
+            is_streaming: false,
+            on_loaded: None,
+        };
+        let idx = SOUNDS.with(|s| slot_insert(&mut s.borrow_mut(), entry));
+        sound_handle_id(idx)
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_unload(sound: f64) {
     let idx = match classify(sound) {
@@ -459,40 +560,34 @@ pub extern "C" fn perry_audio_play(
                 None => None,
             };
 
+        if varispeed_opt.is_none() {
+            WARNED_VARISPEED_FALLBACK.with(|w| {
+                if !*w.borrow() {
+                    eprintln!(
+                        "[perry/audio] AVAudioUnitVarispeed unavailable; setRate will be a no-op"
+                    );
+                    *w.borrow_mut() = true;
+                }
+            });
+        }
+        let lowpass_opt = new_lowpass();
+
+        // player -> [varispeed] -> [low-pass] -> bus mixer
         ENGINE.with(|e| {
             let b = e.borrow();
             if let Some(engine) = b.as_ref() {
-                let _: () = msg_send![&**engine, attachNode: &*player_node];
-                if let Some(vs) = varispeed_opt.as_ref() {
-                    let _: () = msg_send![&**engine, attachNode: &**vs];
-                    let _: () = msg_send![
-                        &**engine,
-                        connect: &*player_node,
-                        to: &**vs,
-                        format: buf_format
-                    ];
-                    let _: () = msg_send![
-                        &**engine,
-                        connect: &**vs,
-                        to: bus_node,
-                        format: buf_format
-                    ];
-                } else {
-                    WARNED_VARISPEED_FALLBACK.with(|w| {
-                        if !*w.borrow() {
-                            eprintln!(
-                                "[perry/audio] AVAudioUnitVarispeed unavailable; setRate will be a no-op"
-                            );
-                            *w.borrow_mut() = true;
-                        }
-                    });
-                    let _: () = msg_send![
-                        &**engine,
-                        connect: &*player_node,
-                        to: bus_node,
-                        format: buf_format
-                    ];
+                let mut chain: Vec<&AnyObject> = vec![&*player_node];
+                chain.extend(varispeed_opt.as_deref());
+                chain.extend(lowpass_opt.as_deref());
+                for node in &chain {
+                    let _: () = msg_send![&**engine, attachNode: *node];
                 }
+                for pair in chain.windows(2) {
+                    let _: () =
+                        msg_send![&**engine, connect: pair[0], to: pair[1], format: buf_format];
+                }
+                let last = chain[chain.len() - 1];
+                let _: () = msg_send![&**engine, connect: last, to: bus_node, format: buf_format];
             }
         });
 
@@ -503,6 +598,7 @@ pub extern "C" fn perry_audio_play(
         let entry = VoiceEntry {
             player_node: player_node.clone(),
             varispeed: varispeed_opt,
+            lowpass: lowpass_opt,
             sound_idx,
             bus_handle: bus_h,
             is_playing: true,
@@ -681,6 +777,9 @@ fn drain_pending_callbacks() {
                     ENGINE.with(|e| {
                         if let Some(engine) = e.borrow().as_ref() {
                             let _: () = msg_send![&**engine, detachNode: &*entry.player_node];
+                            if let Some(eq) = entry.lowpass.as_ref() {
+                                let _: () = msg_send![&**engine, detachNode: &**eq];
+                            }
                             if let Some(vs) = entry.varispeed.as_ref() {
                                 let _: () = msg_send![&**engine, detachNode: &**vs];
                             }
@@ -747,6 +846,9 @@ fn stop_voice(voice_idx: usize, fade_out_ms: f64) {
             ENGINE.with(|e| {
                 if let Some(engine) = e.borrow().as_ref() {
                     let _: () = msg_send![&**engine, detachNode: &*entry.player_node];
+                    if let Some(eq) = entry.lowpass.as_ref() {
+                        let _: () = msg_send![&**engine, detachNode: &**eq];
+                    }
                     if let Some(vs) = entry.varispeed.as_ref() {
                         let _: () = msg_send![&**engine, detachNode: &**vs];
                     }
@@ -937,6 +1039,56 @@ pub extern "C" fn perry_audio_set_pan(playback: f64, pan: f64) {
         if let Some(Some(entry)) = voices.get(idx) {
             unsafe {
                 let _: () = msg_send![&*entry.player_node, setPan: pan_f];
+            }
+        }
+    });
+}
+
+/// An AVAudioUnitEQ with one low-pass band (12 dB per octave), bypassed.
+fn new_lowpass() -> Option<Retained<AnyObject>> {
+    let cls = AnyClass::get(c"AVAudioUnitEQ")?;
+    unsafe {
+        let alloc: *mut AnyObject = msg_send![cls, alloc];
+        let eq: *mut AnyObject = msg_send![alloc, initWithNumberOfBands: 1usize];
+        let eq = Retained::from_raw(eq)?;
+        let bands: *mut AnyObject = msg_send![&*eq, bands];
+        let band: *mut AnyObject = msg_send![bands, objectAtIndex: 0usize];
+        let _: () = msg_send![band, setFilterType: 1isize /* AVAudioUnitEQFilterTypeLowPass */];
+        let _: () = msg_send![band, setBypass: false];
+        let _: () = msg_send![&*eq, setBypass: true];
+        Some(eq)
+    }
+}
+
+/// The highest cutoff `setLowpass` sets, in Hz (the EQ's band tops out below Nyquist).
+const LOWPASS_MAX_HZ: f32 = 20_000.0;
+const LOWPASS_MIN_HZ: f32 = 10.0;
+
+/// `setLowpass(playback, cutoffHz)`: a low-pass filter on one voice. `cutoffHz <= 0` (or not a
+/// number) turns it off.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_audio_set_lowpass(playback: f64, cutoff_hz: f64) {
+    let idx = match classify(playback) {
+        HandleKind::Playback(i) => i,
+        _ => return,
+    };
+    VOICES.with(|v| {
+        let voices = v.borrow();
+        let Some(Some(entry)) = voices.get(idx) else {
+            return;
+        };
+        let Some(eq) = entry.lowpass.as_ref() else {
+            return;
+        };
+        unsafe {
+            if cutoff_hz.is_finite() && cutoff_hz > 0.0 {
+                let hz = (cutoff_hz as f32).clamp(LOWPASS_MIN_HZ, LOWPASS_MAX_HZ);
+                let bands: *mut AnyObject = msg_send![&**eq, bands];
+                let band: *mut AnyObject = msg_send![bands, objectAtIndex: 0usize];
+                let _: () = msg_send![band, setFrequency: hz];
+                let _: () = msg_send![&**eq, setBypass: false];
+            } else {
+                let _: () = msg_send![&**eq, setBypass: true];
             }
         }
     });

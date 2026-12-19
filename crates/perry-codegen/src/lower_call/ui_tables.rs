@@ -16,7 +16,7 @@ use crate::expr::{
 };
 use crate::nanbox::double_literal;
 use crate::native_value::NativeRep;
-use crate::types::{DOUBLE, I1, I64};
+use crate::types::{DOUBLE, I1, I64, PTR};
 
 use perry_dispatch::{
     ArgKind as UiArgKind, MethodRow as UiSig, ReturnKind as UiReturnKind, PERRY_AUDIO_TABLE,
@@ -677,7 +677,7 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                 };
                 slots.push(Slot::Ready(I64, i));
             }
-            UiArgKind::Str | UiArgKind::F64 | UiArgKind::Closure => {
+            UiArgKind::Str | UiArgKind::F64 | UiArgKind::Closure | UiArgKind::Bytes => {
                 slots.push(Slot::Rooted(**kind, group.lower(ctx, arg, collects)?, None));
             }
         }
@@ -711,6 +711,19 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                         }
                     };
                     llvm_args.push((I64, h));
+                    runtime_param_types.push(I64);
+                } else if matches!(kind, UiArgKind::Bytes) {
+                    // The span is taken last, after every argument that could move the view,
+                    // and the two guards neither allocate nor run JS: the pointer holds until
+                    // the call. A value with no bytes throws a TypeError here.
+                    let v = group.reread(ctx, root)?;
+                    let blk = ctx.block();
+                    let data =
+                        blk.call(PTR, "js_native_abi_check_buffer_data_ptr", &[(DOUBLE, &v)]);
+                    let len = blk.call(I64, "js_native_abi_check_buffer_byte_len", &[(DOUBLE, &v)]);
+                    llvm_args.push((PTR, data));
+                    runtime_param_types.push(PTR);
+                    llvm_args.push((I64, len));
                     runtime_param_types.push(I64);
                 } else {
                     // `F64` is a number; `Closure` a NaN-boxed pointer passed

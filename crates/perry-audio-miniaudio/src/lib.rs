@@ -1,7 +1,7 @@
 //! perry/audio backend for Linux / Windows / Android, backed by miniaudio
 //! v0.11.22 (mackron/miniaudio, MIT, single-header). See issue #1867.
 //!
-//! This crate exports the same 24 `perry_audio_*` C symbols listed in
+//! This crate exports the same 26 `perry_audio_*` C symbols listed in
 //! `crates/perry-dispatch/src/audio_table.rs`. Each platform UI crate
 //! (perry-ui-gtk4 / perry-ui-windows / perry-ui-android) drags the rlib
 //! into its staticlib so user binaries resolve the dispatch table at
@@ -91,7 +91,38 @@ unsafe extern "C" {
     ) -> MaResult;
     fn ma_sound_group_uninit(group: *mut c_void);
     fn ma_sound_group_set_volume(group: *mut c_void, volume: c_float);
+
+    // vendor/miniaudio_impl.c
+    fn perry_ma_pcm_voice_size() -> usize;
+    fn perry_ma_pcm_voice_init(
+        engine: *mut c_void,
+        frames: *const c_float,
+        channels: c_uint,
+        sample_rate: c_uint,
+        frame_count: u64,
+        group: *mut c_void,
+        voice: *mut c_void,
+    ) -> MaResult;
+    fn perry_ma_lpf_node_size() -> usize;
+    fn perry_ma_lowpass_insert(
+        engine: *mut c_void,
+        sound: *mut c_void,
+        group: *mut c_void,
+        cutoff: f64,
+        node: *mut c_void,
+    ) -> MaResult;
+    fn perry_ma_lowpass_set(engine: *mut c_void, node: *mut c_void, cutoff: f64) -> MaResult;
+    fn perry_ma_lowpass_bypass(
+        engine: *mut c_void,
+        sound: *mut c_void,
+        group: *mut c_void,
+    ) -> MaResult;
+    fn perry_ma_lowpass_route(sound: *mut c_void, node: *mut c_void) -> MaResult;
+    fn perry_ma_lpf_node_uninit(node: *mut c_void);
 }
+
+/// Room for an `ma_lpf_node` (a few hundred bytes on v0.11.22).
+const MA_LPF_SIZE: usize = 4 * 1024;
 
 // =============================================================================
 // Closure / pump helpers provided by perry-runtime / perry-stdlib. Imported
@@ -184,6 +215,36 @@ struct SoundEntry {
     path: CString,
     streaming: bool,
     on_loaded: Option<f64>,
+    /// `loadSoundPcm`'s samples; `template` and every voice read them in place.
+    pcm: Option<Pcm>,
+}
+
+/// Interleaved f32 frames in memory.
+struct Pcm {
+    frames: Vec<f32>,
+    channels: u32,
+    sample_rate: u32,
+}
+
+impl Pcm {
+    /// Make `voice` a sound that plays these frames from the start.
+    fn init_voice(&self, voice: &mut MaBox<MA_SOUND_SIZE>, group: *mut c_void) -> Option<MaResult> {
+        if unsafe { perry_ma_pcm_voice_size() } > MA_SOUND_SIZE {
+            eprintln!("[perry/audio] a PCM voice does not fit its buffer");
+            return None;
+        }
+        with_engine_ptr(|engine| unsafe {
+            perry_ma_pcm_voice_init(
+                engine,
+                self.frames.as_ptr(),
+                self.channels,
+                self.sample_rate,
+                (self.frames.len() / self.channels as usize) as u64,
+                group,
+                ma_ptr(voice),
+            )
+        })
+    }
 }
 
 struct VoiceEntry {
@@ -195,6 +256,21 @@ struct VoiceEntry {
     volume: f32,
     on_ended: Option<f64>,
     manually_stopped: bool,
+    /// `setLowpass`'s filter, made on first use, and whether the voice goes through it.
+    lowpass: Option<MaBox<MA_LPF_SIZE>>,
+    lowpass_on: bool,
+}
+
+impl VoiceEntry {
+    /// Stop and free the voice's miniaudio objects.
+    fn uninit(&mut self) {
+        unsafe {
+            ma_sound_uninit(ma_ptr(&mut self.sound));
+            if let Some(node) = self.lowpass.as_mut() {
+                perry_ma_lpf_node_uninit(ma_ptr(node));
+            }
+        }
+    }
 }
 
 struct BusEntry {
@@ -395,7 +471,7 @@ fn drain_pending_callbacks() {
                 voices.get_mut(idx).and_then(|slot| slot.take())
             });
             if let Some(mut entry) = taken {
-                unsafe { ma_sound_uninit(ma_ptr(&mut entry.sound)) };
+                entry.uninit();
             }
         }
     }
@@ -455,6 +531,83 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
         path: c_path,
         streaming: is_streaming,
         on_loaded: None,
+        pcm: None,
+    };
+    let idx = SOUNDS.with(|s| slot_insert(&mut s.borrow_mut(), entry));
+    sound_handle_id(idx)
+}
+
+/// The samples of `loadSoundPcm`: interleaved 32-bit floats, `channels` to a frame. `None` if
+/// there are none or they are not whole frames.
+///
+/// # Safety
+/// `data` is null or points to `len` readable bytes (a dispatch `Bytes` span).
+unsafe fn pcm_frames(data: *const u8, len: usize, channels: usize) -> Option<Vec<f32>> {
+    if data.is_null() || len == 0 || len % 4 != 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    let floats: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    (floats.len() % channels == 0).then_some(floats)
+}
+
+/// `loadSoundPcm(samples, channels, sampleRate, bus)`: a sound from interleaved float samples
+/// in memory, `samples` being a dispatch `Bytes` span. 0 when the arguments are not a sound
+/// (see the .d.ts).
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_audio_load_sound_pcm(
+    samples: *const u8,
+    samples_len: usize,
+    channels: f64,
+    sample_rate: f64,
+    bus: f64,
+) -> i64 {
+    if !(channels.fract() == 0.0 && (1.0..=8.0).contains(&channels)) {
+        eprintln!("[perry/audio] loadSoundPcm: channels must be 1 to 8, got {channels}");
+        return 0;
+    }
+    if !(3_000.0..=384_000.0).contains(&sample_rate) {
+        eprintln!(
+            "[perry/audio] loadSoundPcm: sampleRate must be 3000 to 384000, got {sample_rate}"
+        );
+        return 0;
+    }
+    let Some(frames) = (unsafe { pcm_frames(samples, samples_len, channels as usize) }) else {
+        eprintln!(
+            "[perry/audio] loadSoundPcm: samples must be a non-empty Float32Array of whole frames"
+        );
+        return 0;
+    };
+    if !ensure_engine() {
+        return 0;
+    }
+    let Some(group_ptr) = resolve_bus_group(bus) else {
+        return 0;
+    };
+    let pcm = Pcm {
+        frames,
+        channels: channels as u32,
+        sample_rate: sample_rate.round() as u32,
+    };
+    let mut template = ma_zeroed::<MA_SOUND_SIZE>();
+    match pcm.init_voice(&mut template, group_ptr) {
+        Some(MA_SUCCESS) => {}
+        rc => {
+            eprintln!("[perry/audio] loadSoundPcm failed: {rc:?}");
+            return 0;
+        }
+    }
+    let entry = SoundEntry {
+        template,
+        bus_handle: bus,
+        default_volume: 1.0,
+        path: CString::default(),
+        streaming: false,
+        on_loaded: None,
+        pcm: Some(pcm),
     };
     let idx = SOUNDS.with(|s| slot_insert(&mut s.borrow_mut(), entry));
     sound_handle_id(idx)
@@ -559,6 +712,9 @@ pub extern "C" fn perry_audio_play(
         if entry.streaming {
             flags |= MA_SOUND_FLAG_STREAM;
         }
+        if let Some(pcm) = entry.pcm.as_ref() {
+            return pcm.init_voice(&mut voice_sound, group_ptr);
+        }
         with_engine_ptr(|engine_ptr| unsafe {
             if streaming {
                 ma_sound_init_from_file(
@@ -605,6 +761,8 @@ pub extern "C" fn perry_audio_play(
         volume: initial_vol,
         on_ended: None,
         manually_stopped: false,
+        lowpass: None,
+        lowpass_on: false,
     };
     let voice_idx = VOICES.with(|v| slot_insert(&mut v.borrow_mut(), entry));
 
@@ -688,8 +846,8 @@ fn stop_voice(voice_idx: usize, fade_out_ms: f64) {
     if let Some(mut entry) = taken {
         unsafe {
             ma_sound_stop(ma_ptr(&mut entry.sound));
-            ma_sound_uninit(ma_ptr(&mut entry.sound));
         }
+        entry.uninit();
     }
 }
 
@@ -876,6 +1034,65 @@ pub extern "C" fn perry_audio_set_pan(playback: f64, pan: f64) {
 // =============================================================================
 // fadeIn / fadeOut / crossfade
 // =============================================================================
+
+const LOWPASS_MAX_HZ: f64 = 20_000.0;
+const LOWPASS_MIN_HZ: f64 = 10.0;
+
+/// `setLowpass(playback, cutoffHz)`: a 12 dB-per-octave low-pass filter on one voice.
+/// `cutoffHz <= 0` (or not a number) turns it off.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_audio_set_lowpass(playback: f64, cutoff_hz: f64) {
+    let HandleKind::Playback(idx) = classify(playback) else {
+        return;
+    };
+    let Some(sound_idx) = VOICES.with(|v| v.borrow().get(idx)?.as_ref().map(|e| e.sound_idx))
+    else {
+        return;
+    };
+    let bus = SOUNDS.with(|s| s.borrow().get(sound_idx)?.as_ref().map(|e| e.bus_handle));
+    let Some(group) = bus.and_then(resolve_bus_group) else {
+        return;
+    };
+    let on = cutoff_hz.is_finite() && cutoff_hz > 0.0;
+    let hz = cutoff_hz.clamp(LOWPASS_MIN_HZ, LOWPASS_MAX_HZ);
+    if unsafe { perry_ma_lpf_node_size() } > MA_LPF_SIZE {
+        eprintln!("[perry/audio] setLowpass: the filter does not fit its buffer");
+        return;
+    }
+    VOICES.with(|v| {
+        let mut voices = v.borrow_mut();
+        let Some(Some(voice)) = voices.get_mut(idx) else {
+            return;
+        };
+        let sound = ma_ptr(&mut voice.sound);
+        let rc = with_engine_ptr(|engine| unsafe {
+            match (voice.lowpass.as_mut(), on) {
+                (None, false) => MA_SUCCESS,
+                (None, true) => {
+                    let mut node = ma_zeroed::<MA_LPF_SIZE>();
+                    let rc = perry_ma_lowpass_insert(engine, sound, group, hz, ma_ptr(&mut node));
+                    if rc == MA_SUCCESS {
+                        voice.lowpass = Some(node);
+                    }
+                    rc
+                }
+                (Some(node), true) => {
+                    let rc = perry_ma_lowpass_set(engine, ma_ptr(node), hz);
+                    if rc == MA_SUCCESS && !voice.lowpass_on {
+                        perry_ma_lowpass_route(sound, ma_ptr(node))
+                    } else {
+                        rc
+                    }
+                }
+                (Some(_), false) => perry_ma_lowpass_bypass(engine, sound, group),
+            }
+        });
+        match rc {
+            Some(MA_SUCCESS) => voice.lowpass_on = on && voice.lowpass.is_some(),
+            rc => eprintln!("[perry/audio] setLowpass failed: {rc:?}"),
+        }
+    });
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_fade_in(playback: f64, duration_ms: f64, to_vol: f64) {

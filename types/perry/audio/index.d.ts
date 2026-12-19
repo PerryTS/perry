@@ -56,6 +56,33 @@ export function loadSound(
   stream?: boolean,
 ): Sound;
 
+/**
+ * Make a sound from samples in memory, e.g. ones a program decoded or
+ * synthesised itself. It plays like a `loadSound` sound: `play()` it as
+ * often as you like; the voices share the samples.
+ *
+ * @param samples     32-bit float samples, interleaved: `channels` samples
+ *                    to a frame (L R L R … for stereo), nominally -1 to 1.
+ *                    Copied: the array can be reused afterwards.
+ * @param channels    1 to 8.
+ * @param sampleRate  Frames per second, 3000 to 384000. The sound is
+ *                    resampled to the output's rate.
+ * @param bus         Bus to route playback through. `0` = master.
+ *
+ * Returns `0` (and prints why) when the arguments are not a sound: an empty
+ * array, a length that is not a whole number of frames, or a channel count
+ * or rate out of range. `samples` that is not a typed array, `DataView`,
+ * `Buffer` or `ArrayBuffer` throws a `TypeError`.
+ *
+ * macOS, iOS, Linux, Windows and Android. Not on the web targets yet.
+ */
+export function loadSoundPcm(
+  samples: Float32Array,
+  channels: number,
+  sampleRate: number,
+  bus?: Bus,
+): Sound;
+
 /** Free a sound's PCM buffer / stream decoder. The handle becomes invalid. */
 export function unload(sound: Sound): void;
 
@@ -125,6 +152,17 @@ export function setRate(playback: PlaybackId, rate: number): void;
 
 /** Set stereo pan on a live voice. `-1` left ↔ `+1` right. */
 export function setPan(playback: PlaybackId, pan: number): void;
+
+/**
+ * Put a low-pass filter on a live voice: frequencies above `cutoffHz` fall
+ * off at 12 dB per octave (like a Web Audio `BiquadFilterNode` of type
+ * `"lowpass"`, without its resonance). Use it for muffled sound: behind a
+ * wall, under water, a paused game. Call it again to move the cutoff; `0`
+ * turns the filter off. The cutoff is held to 10–20000 Hz.
+ *
+ * macOS, iOS, Linux, Windows and Android. Not on the web targets yet.
+ */
+export function setLowpass(playback: PlaybackId, cutoffHz: number): void;
 
 /**
  * Linearly fade a voice's gain up to `toVolume` (default `1.0`) over

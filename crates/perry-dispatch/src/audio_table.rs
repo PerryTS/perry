@@ -39,6 +39,14 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
         ret: ReturnKind::I64AsF64,
     },
     MethodRow {
+        // loadSoundPcm(samples: Float32Array, channels, sampleRate, bus) → soundHandle.
+        // Interleaved f32 frames, read (and copied) during the call.
+        method: "loadSoundPcm",
+        runtime: "perry_audio_load_sound_pcm",
+        args: &[ArgKind::Bytes, ArgKind::F64, ArgKind::F64, ArgKind::F64],
+        ret: ReturnKind::I64AsF64,
+    },
+    MethodRow {
         method: "unload",
         runtime: "perry_audio_unload",
         args: &[ArgKind::F64],
@@ -95,6 +103,13 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "setPan",
         runtime: "perry_audio_set_pan",
+        args: &[ArgKind::F64, ArgKind::F64],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
+        // setLowpass(playback, cutoffHz); 0 turns the filter off.
+        method: "setLowpass",
+        runtime: "perry_audio_set_lowpass",
         args: &[ArgKind::F64, ArgKind::F64],
         ret: ReturnKind::Void,
     },
