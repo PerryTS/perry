@@ -554,6 +554,11 @@ pub struct Gen<'a> {
     /// after an `if` is narrowed, the locals the arm that completes may
     /// write, each with the collector of the writes the `if` made.
     pub(crate) exit_arm_written: Vec<(u32, NodeId)>,
+    /// Rule EXIT-ARM for cells (`narrow::arm_cells_kept`): while the
+    /// early-exit guard after an `if` is narrowed, `Some(kept)` when the
+    /// completing arm may run code outside the body's text; a cell of the
+    /// body not in `kept` is then not narrowed (that code may write it).
+    pub(crate) exit_arm_cells: Option<Vec<u32>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=exitnarrow`): the early-exit
     /// guard narrows a local the completing arm wrote as if the arm had not
     /// run.
@@ -1147,6 +1152,7 @@ impl<'a> Gen<'a> {
             guard_presence: true,
             guard_aliases: Vec::new(),
             exit_arm_written: Vec::new(),
+            exit_arm_cells: None,
             exit_narrow_sabotage: false,
             name_folds: true,
             leaving_writes: true,
