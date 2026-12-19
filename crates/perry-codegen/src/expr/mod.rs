@@ -933,6 +933,10 @@ pub(crate) struct FnCtx<'a> {
     /// (`collectors::contents_stable_bindings`): the only bindings that may
     /// keep a proof about their object's contents (`admits_contents_proof`).
     pub contents_stable_bindings: &'a std::collections::HashSet<u32>,
+    /// Module-wide option-stable bindings
+    /// (`collectors::option_stable_bindings`): a bound option literal is read
+    /// at compile time only for these (`option_object_locals`).
+    pub option_stable_bindings: &'a std::collections::HashSet<u32>,
     /// Empty-literal bindings a later loop pushes into
     /// (`collectors::loop_pushed_arrays`): their `[]` is born with the larger
     /// append reserve.
@@ -1013,7 +1017,10 @@ pub(crate) struct FnCtx<'a> {
     /// initialized from object literals / anonymous-shape literals. This lets
     /// native constructor lowering read `const init = {...}; new Request(url,
     /// init)` with the same field extractor used for inline object literals.
-    pub option_object_locals: std::collections::HashMap<u32, Vec<(String, Expr)>>,
+    /// `None`: a bound option literal code may write before a call reads it
+    /// (not option-stable): a call reads it from the object at run time, and
+    /// a call that only reads a literal refuses it.
+    pub option_object_locals: std::collections::HashMap<u32, Option<Vec<(String, Expr)>>>,
     /// Immutable locals initialized directly by an ordinary object allocation
     /// (literal, spread, or a completely proven literal constructor). This
     /// structural provenance excludes factory return

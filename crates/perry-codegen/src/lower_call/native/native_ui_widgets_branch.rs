@@ -9,7 +9,7 @@
         && method == "Text"
         && object.is_none()
         && args.len() == 2
-        && extract_options_fields(ctx, &args[1]).is_none()
+        && extract_literal_options(ctx, &args[1], "perry/ui Text")?.is_none()
     {
         let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
         let text_ptr = super::raw_string_ptr_of(ctx, &arg_values[0]);

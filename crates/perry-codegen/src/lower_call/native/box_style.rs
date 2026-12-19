@@ -22,7 +22,7 @@ pub(super) fn apply_box_style(
     parent_slot: &str,
     style_arg: &Expr,
 ) -> anyhow::Result<()> {
-    let Some(props) = extract_options_fields(ctx, style_arg) else {
+    let Some(props) = extract_literal_options(ctx, style_arg, "perry/tui Box style")? else {
         return Ok(());
     };
     for (key, val) in &props {
@@ -91,7 +91,7 @@ pub(super) fn apply_box_style(
                 // nested object literal lands as `Expr::New { class_name:
                 // __AnonShape_… }` after HIR lowering, so use
                 // `extract_options_fields` (which handles both shapes).
-                if let Some(fields) = extract_options_fields(ctx, val) {
+                if let Some(fields) = extract_literal_options(ctx, val, "perry/tui Box style")? {
                     let pad_side = |key: &str| -> Expr {
                         fields
                             .iter()

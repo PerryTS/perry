@@ -18,7 +18,7 @@
     // literals reach this point as `Expr::New { class_name: __AnonShape_… }`
     // — use `extract_options_fields` to pull the fields out either way.
     if module == "perry/tui" && method == "Text" && object.is_none() && args.len() >= 2 {
-        if let Some(props) = extract_options_fields(ctx, &args[1]) {
+        if let Some(props) = extract_literal_options(ctx, &args[1], "perry/tui Text")? {
             let mut fg_str = Expr::String(String::new());
             let mut bg_str = Expr::String(String::new());
             let mut style_bits: u8 = 0;
@@ -122,7 +122,7 @@
         let mut interval_expr: Expr = Expr::Number(0.0);
         let mut frames_expr: Option<Expr> = None;
         if let Some(first) = args.first() {
-            if let Some(props) = extract_options_fields(ctx, first) {
+            if let Some(props) = extract_literal_options(ctx, first, "perry/tui Spinner")? {
                 for (k, v) in &props {
                     match k.as_str() {
                         "interval" => interval_expr = v.clone(),
@@ -156,7 +156,7 @@
     // selected_idx)`. The 2D `rows` array is passed through unchanged;
     // the runtime walks it via `read_string_2d_array`. (#402.)
     if module == "perry/tui" && method == "Table" && object.is_none() && !args.is_empty() {
-        if let Some(props) = extract_options_fields(ctx, &args[0]) {
+        if let Some(props) = extract_literal_options(ctx, &args[0], "perry/tui Table")? {
             let mut headers_expr: Option<Expr> = None;
             let mut rows_expr: Option<Expr> = None;
             let mut selected_expr: Expr = Expr::Number(-1.0);
@@ -219,7 +219,7 @@
     // body_ptr)`. `body` is an array of widget handles; only the
     // active tab's body is mounted. (#402.)
     if module == "perry/tui" && method == "Tabs" && object.is_none() && !args.is_empty() {
-        if let Some(props) = extract_options_fields(ctx, &args[0]) {
+        if let Some(props) = extract_literal_options(ctx, &args[0], "perry/tui")? {
             let mut tabs_expr: Option<Expr> = None;
             let mut active_expr: Expr = Expr::Number(0.0);
             let mut body_expr: Option<Expr> = None;

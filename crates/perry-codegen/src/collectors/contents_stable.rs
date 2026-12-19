@@ -46,7 +46,54 @@ use super::mutation::body_contains_call;
 
 /// Every contents-stable binding id of `hir` (lets and parameters).
 pub(crate) fn contents_stable_bindings(hir: &Module) -> HashSet<u32> {
-    let mut scan = Scan::default();
+    scan_module(hir, Scan::default())
+}
+
+/// The bindings no code writes before a call reads them as options: the
+/// contents-stable bindings when an argument a call reads as an options
+/// object is no escape. Such a call never hands that object to code that
+/// can write it: the options calls of the native modules (`perry/ui`,
+/// `perry/tui`, `perry/system`, `fetch`), the constructors of the fetch and
+/// stream builtins, and `super(...)` of a class extending a stream. Codegen
+/// reads an option literal bound to a const local at compile time only
+/// when the binding is in this set (`stmt::let_stmt`); any other bound
+/// literal is read from its object by the call.
+pub(crate) fn option_stable_bindings(hir: &Module) -> HashSet<u32> {
+    let user_classes = hir.classes.iter().map(|c| c.name.clone()).collect();
+    scan_module(
+        hir,
+        Scan {
+            options: Some(OptionReads {
+                user_classes,
+                super_of_stream: false,
+            }),
+            ..Scan::default()
+        },
+    )
+}
+
+/// The calls whose arguments are read as options (`option_stable_bindings`).
+struct OptionReads {
+    /// Class names the module declares: a `new` of one runs program code.
+    user_classes: HashSet<String>,
+    /// The constructor being walked is one of a class extending a stream.
+    super_of_stream: bool,
+}
+
+const OPTION_MODULES: [&str; 4] = ["perry/ui", "perry/tui", "perry/system", "fetch"];
+const OPTION_CTORS: [&str; 8] = [
+    "Response",
+    "Request",
+    "Headers",
+    "Blob",
+    "File",
+    "ReadableStream",
+    "WritableStream",
+    "TransformStream",
+];
+const STREAM_CLASSES: [&str; 3] = ["ReadableStream", "WritableStream", "TransformStream"];
+
+fn scan_module(hir: &Module, mut scan: Scan) -> HashSet<u32> {
     scan.body(&[], &hir.init);
     for f in &hir.functions {
         scan.body(&f.params, &f.body);
@@ -57,7 +104,17 @@ pub(crate) fn contents_stable_bindings(hir: &Module) -> HashSet<u32> {
         let fields: Vec<String> = c.fields.iter().map(|f| f.name.clone()).collect();
         scan.class_fields.insert(c.name.clone(), fields);
         if let Some(ctor) = &c.constructor {
+            let stream = c
+                .extends_name
+                .as_deref()
+                .is_some_and(|p| STREAM_CLASSES.contains(&p));
+            if let Some(o) = scan.options.as_mut() {
+                o.super_of_stream = stream;
+            }
             scan.body(&ctor.params, &ctor.body);
+            if let Some(o) = scan.options.as_mut() {
+                o.super_of_stream = false;
+            }
         }
         for f in c
             .methods
@@ -137,6 +194,9 @@ struct Scan {
     /// Per body: the roots of its stores (`None`: not a local).
     store_roots: Vec<Vec<Option<u32>>>,
     current: usize,
+    /// `Some` for `option_stable_bindings`: an argument a call reads as
+    /// options is no escape.
+    options: Option<OptionReads>,
     /// Bindings of the innermost function frame (for `return`).
     frames: Vec<HashSet<u32>>,
 }
@@ -295,7 +355,13 @@ impl Scan {
             Some(Expr::LocalGet(other)) => self.union(id, *other),
             Some(e) if is_literal_construction(e) => {
                 self.fresh_inits.entry(id).or_default().push(e.clone());
-                if contains_closure(e) {
+                // An arrow cannot write the literal through `this`; a store
+                // through a capture of the binding is a store this walk sees.
+                let this_closure = match self.options {
+                    Some(_) => contains_this_closure(e),
+                    None => contains_closure(e),
+                };
+                if this_closure {
                     // A method or accessor of the literal runs with the
                     // object as `this`.
                     self.entry_aliased.insert(id);
@@ -465,6 +531,30 @@ impl Scan {
                 self.store_roots[self.current].push(Some(*set_id));
                 self.expr_children(e, Use::Value);
             }
+            Expr::NativeMethodCall {
+                module,
+                object,
+                args,
+                ..
+            } if self.options.is_some() && OPTION_MODULES.contains(&module.as_str()) => {
+                if let Some(o) = object {
+                    self.expr(o, Use::Value);
+                }
+                self.option_args(args);
+            }
+            Expr::New {
+                class_name, args, ..
+            } if self.options.as_ref().is_some_and(|o| {
+                OPTION_CTORS.contains(&class_name.as_str()) && !o.user_classes.contains(class_name)
+            }) =>
+            {
+                self.option_args(args)
+            }
+            Expr::SuperCall(args, _)
+                if self.options.as_ref().is_some_and(|o| o.super_of_stream) =>
+            {
+                self.option_args(args)
+            }
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
                 match callee.as_ref() {
                     // A method call hands the receiver over as `this`.
@@ -526,6 +616,17 @@ impl Scan {
                 self.frames.pop();
             }
             _ => self.expr_children(e, Use::Value),
+        }
+    }
+
+    /// The arguments of a call that reads them as options: a binding passed
+    /// as one is read, not handed over.
+    fn option_args(&mut self, args: &[Expr]) {
+        for a in args {
+            match a {
+                Expr::LocalGet(_) => {}
+                other => self.expr(other, Use::Value),
+            }
         }
     }
 
@@ -689,6 +790,23 @@ fn contains_closure(e: &Expr) -> bool {
     }
     let mut found = false;
     perry_hir::walker::walk_expr_children(e, &mut |c| found = found || contains_closure(c));
+    found
+}
+
+/// A function value that has its own `this` (no arrow): called as a method
+/// of the literal, it can write the literal through `this`.
+fn contains_this_closure(e: &Expr) -> bool {
+    if matches!(
+        e,
+        Expr::Closure {
+            is_arrow: false,
+            ..
+        }
+    ) {
+        return true;
+    }
+    let mut found = false;
+    perry_hir::walker::walk_expr_children(e, &mut |c| found = found || contains_this_closure(c));
     found
 }
 

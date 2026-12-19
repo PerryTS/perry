@@ -1393,12 +1393,14 @@ pub(crate) fn lower_stream_super_init(
     let undef_lit = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
 
     // Pre-extract field exprs so we don't hold a borrow across `lower_expr`.
-    let opts_props: Option<Vec<(String, Expr)>> = super_args
-        .first()
-        .and_then(|first| crate::lower_call::extract_options_fields(ctx, first));
-    let qstrat_props: Option<Vec<(String, Expr)>> = super_args
-        .get(1)
-        .and_then(|second| crate::lower_call::extract_options_fields(ctx, second));
+    let opts_props: Option<Vec<(String, Expr)>> = match super_args.first() {
+        Some(first) => crate::lower_call::extract_literal_options(ctx, first, "stream super")?,
+        None => None,
+    };
+    let qstrat_props: Option<Vec<(String, Expr)>> = match super_args.get(1) {
+        Some(second) => crate::lower_call::extract_literal_options(ctx, second, "stream super")?,
+        None => None,
+    };
 
     // Lower the canonical callback set per stream kind. Fields not
     // present (or callable arg shape that isn't an inline literal) fall

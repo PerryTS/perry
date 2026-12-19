@@ -24,7 +24,7 @@ use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};
 use crate::types::{DOUBLE, I32, I64};
 
-use super::extract_options_fields;
+use super::{extract_literal_options, extract_options_fields};
 
 /// Lower `args[idx]` into `group`, rooted across everything from
 /// `args[idx + 1..]` — the same #6969/#6986 discipline `new.rs`'s
@@ -1012,7 +1012,7 @@ pub(super) fn lower_builtin_new<'a>(
             // the last. The options literal is only ANALYSED here, so it can be
             // destructured before anything is lowered.
             let props_opt = if args.len() >= 2 {
-                extract_options_fields(ctx, &args[1])
+                extract_literal_options(ctx, &args[1], "Blob")?
             } else {
                 None
             };
@@ -1060,7 +1060,7 @@ pub(super) fn lower_builtin_new<'a>(
             // #11789 sweep: as for `Blob` above, with the `name` argument and
             // the `lastModified` option in the same window.
             let props_opt = if args.len() >= 3 {
-                extract_options_fields(ctx, &args[2])
+                extract_literal_options(ctx, &args[2], "File")?
             } else {
                 None
             };

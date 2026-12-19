@@ -20,14 +20,14 @@ use crate::types::{DOUBLE, I1, I32, I64, VOID};
 // `extract_options_fields` and `get_raw_string_ptr` stay in
 // `lower_call.rs` (the parent module) — they're used by other parts
 // of native-method dispatch too.
-use super::{extract_options_fields, get_raw_string_ptr};
+use super::{extract_literal_options, get_raw_string_ptr};
 
 pub(super) fn apply_inline_style(
     ctx: &mut FnCtx<'_>,
     handle: &str,
     style_arg: &Expr,
 ) -> Result<()> {
-    let Some(props) = extract_options_fields(ctx, style_arg) else {
+    let Some(props) = extract_literal_options(ctx, style_arg, "perry/ui style")? else {
         // Not an object literal — silently skip rather than bail, so a
         // user passing `undefined` (no style) just gets the bare widget.
         return Ok(());
@@ -349,7 +349,7 @@ fn extract_perry_color(
         return Ok(None);
     }
 
-    let Some(props) = extract_options_fields(ctx, val) else {
+    let Some(props) = extract_literal_options(ctx, val, "perry/ui style color")? else {
         return Ok(None);
     };
     let mut r = "0.0".to_string();
@@ -495,7 +495,7 @@ fn extract_padding_sides(
     ctx: &mut FnCtx<'_>,
     val: &Expr,
 ) -> Result<Option<(String, String, String, String)>> {
-    let Some(props) = extract_options_fields(ctx, val) else {
+    let Some(props) = extract_literal_options(ctx, val, "perry/ui style padding")? else {
         return Ok(None);
     };
     let mut top = "0.0".to_string();
@@ -522,7 +522,7 @@ fn extract_shadow_obj(
     ctx: &mut FnCtx<'_>,
     val: &Expr,
 ) -> Result<Option<(String, String, String, String, String, String, String)>> {
-    let Some(props) = extract_options_fields(ctx, val) else {
+    let Some(props) = extract_literal_options(ctx, val, "perry/ui style shadow")? else {
         return Ok(None);
     };
     let mut cr = "0.0".to_string();
@@ -565,7 +565,7 @@ fn extract_gradient_obj(
         (String, String, String, String),
     )>,
 > {
-    let Some(props) = extract_options_fields(ctx, val) else {
+    let Some(props) = extract_literal_options(ctx, val, "perry/ui style gradient")? else {
         return Ok(None);
     };
     let mut angle = "0.0".to_string();
