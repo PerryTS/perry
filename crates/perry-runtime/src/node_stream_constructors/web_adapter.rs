@@ -55,19 +55,29 @@ static WEB_DECOMPRESS: crate::feature_hooks::Hook<WebCodecFn> = crate::feature_h
 static WEB_TRANSFORM_FROM_TRANSFORMER_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 /// By-value construction needs the same provider as direct construction.
-/// A compression stream needs the codec and both live transform endpoints.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_web_stream_constructors(
     readable_from_source: WebReadableFromSourceFn,
     writable_from_sink: WebWritableFromSinkFn,
     transform_from_transformer: WebTransformFromTransformerFn,
-    compress: WebCodecFn,
-    decompress: WebCodecFn,
 ) {
     WEB_READABLE_FROM_SOURCE_PTR.store(readable_from_source as *mut (), Ordering::Release);
     WEB_WRITABLE_FROM_SINK_PTR.store(writable_from_sink as *mut (), Ordering::Release);
     WEB_TRANSFORM_FROM_TRANSFORMER_PTR
         .store(transform_from_transformer as *mut (), Ordering::Release);
+}
+
+/// By-value `CompressionStream` / `DecompressionStream` construction. A
+/// compression stream needs the codec and both live transform endpoints.
+/// Registered by its own stdlib install (`streams-compression`), not with the
+/// other Web stream constructors: the constructors reach every codec,
+/// including the ~820 KB Brotli encoder, so only a program that can name
+/// these classes may link them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_register_web_compression_stream_constructors(
+    compress: WebCodecFn,
+    decompress: WebCodecFn,
+) {
     WEB_COMPRESS.set(compress);
     WEB_DECOMPRESS.set(decompress);
 }

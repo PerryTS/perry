@@ -57,6 +57,11 @@ pub(crate) fn install_streams() {
     unsafe { init::install_streams_registrations() };
 }
 
+#[cfg(feature = "streams-compression")]
+pub(crate) fn install_stream_compression() {
+    unsafe { init::install_stream_compression_registrations() };
+}
+
 #[cfg(feature = "bundled-events")]
 pub(crate) fn install_events() {
     unsafe { init::install_events_registrations() };

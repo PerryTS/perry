@@ -1,5 +1,5 @@
 // HWS companion: bundled_web_streams
-// HWS hook: js_stdlib_install_bundled_streams
+// HWS hook: js_stdlib_install_streams_compression
 // HWS prefixes: brotli::|brotli_decompressor::|Brotli
 async function main() {
   const compressed = new CompressionStream("brotli");

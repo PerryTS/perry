@@ -3731,7 +3731,8 @@ js_register_stream_handle_kind_probe	void	ptr
 js_register_stream_handle_probe	void	ptr
 js_register_text_id_handler	void	ptr
 js_register_tls_handle_kind_probe	void	ptr
-js_register_web_stream_constructors	void	ptr,ptr,ptr,ptr,ptr
+js_register_web_compression_stream_constructors	void	ptr,ptr
+js_register_web_stream_constructors	void	ptr,ptr,ptr
 js_register_widget_hidden_handler	void	ptr
 js_register_worker_threads_callable_dispatch	void	ptr
 js_register_worker_threads_environment_data	void	ptr,ptr
@@ -4061,6 +4062,7 @@ js_stdlib_install_external_net_pump	void
 js_stdlib_install_external_net_tls	void	
 js_stdlib_install_external_tls_server	void	
 js_stdlib_install_external_zlib_pump	void	
+js_stdlib_install_streams_compression	void	
 js_stdlib_install_tls_runtime	void	
 js_stdlib_install_turnloop_http_client	void	
 js_stdlib_install_web_fetch	void	
