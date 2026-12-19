@@ -635,7 +635,12 @@ pub(super) fn run_block(
                     (RealmSlotRoot::This, [RealmSlotStep::Elems], Some(t)) => {
                         Some(m.array_like_put(t))
                     }
-                    _ => run.node(m, dst),
+                    _ => {
+                        let writing = std::mem::replace(&mut run.writing, true);
+                        let d = run.node(m, dst);
+                        run.writing = writing;
+                        d
+                    }
                 };
                 held(m, run, dst, &v);
                 if let Some(d) = d {

@@ -2690,6 +2690,9 @@ pub struct Model {
     /// (`Model::this_acts_on`) and the method node lists none
     /// (`Model::this_callable`): a method's `this` holds no receiver.
     pub thiscallable_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=effectread`: a declared
+    /// effect's read of one key on a node gets the read node of another.
+    pub effectread_sabotage: bool,
     /// Wrong-fact control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys-wrong`,
     /// verify-facts must stop): a map's named keys are not defined.
     pub mapkeys_wrong: bool,
@@ -3170,6 +3173,9 @@ pub struct Model {
     /// The replay for a new call binds those still in the set, the only
     /// values the instance half acts on (`Model::this_calls`).
     pub this_callable: FxHashMap<NodeId, Vec<Tok>>,
+    /// Rule R-EFFECT-READ: the read node of a declared effect's [[Get]] per
+    /// (operand node, key, region) (`builtins::effects::effect_read`).
+    pub effect_reads: FxHashMap<(NodeId, Option<Key>, NodeId), NodeId>,
     /// FB-RECV-BIND: the receivers the method lookups found each function
     /// value on (`Model::fb_bind`).
     pub fb_lookup_this: FxHashMap<Tok, NodeId>,
