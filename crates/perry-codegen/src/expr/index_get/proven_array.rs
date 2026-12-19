@@ -794,7 +794,7 @@ fn lower_rep(
     let cold = if r.at_rest {
         rest_cold(ctx, arr_box, idx_i32, numeric)
     } else {
-        let idx_box = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+        let idx_box = ctx.block().index_key_double(idx_i32);
         // Mode 2: the exact arguments, no absence proof (`emit_read_cold`).
         super::guarded_array::emit_read_cold(
             ctx, arr_box, "2", &idx_box, "0", numeric, numeric, None,
@@ -833,7 +833,7 @@ fn rest_cold(ctx: &mut FnCtx<'_>, arr_box: &str, idx_i32: &str, numeric: bool) -
     let acc_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = miss;
-    let idx_box = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+    let idx_box = ctx.block().index_key_double(idx_i32);
     let absent = super::guarded_array::emit_read_cold(
         ctx, arr_box, "2", &idx_box, "0", numeric, numeric, None,
     );
@@ -897,7 +897,7 @@ fn lower_fixed(
 
     ctx.current_block = cold_idx;
     super::guarded_array::emit_negative_exit(ctx, idx_i32, negative_exit);
-    let idx_box = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+    let idx_box = ctx.block().index_key_double(idx_i32);
     // Mode 2: the exact arguments, no absence proof (`emit_read_cold`).
     let cold = super::guarded_array::emit_read_cold(
         ctx, arr_box, "2", &idx_box, "0", numeric, numeric, None,

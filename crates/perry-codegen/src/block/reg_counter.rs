@@ -109,6 +109,10 @@ pub struct RegCounter {
     /// use of the double). `LlBlock::fptosi` to i64 of such a double is that
     /// i64.
     exact_i64_doubles: RefCell<HashMap<String, String>>,
+    /// Each `i32` that is an array index read unsigned: the `i32` of a wide
+    /// key proven below 2^32 - 1 (`index_key::wide_i32`). Its Number is its
+    /// `uitofp`.
+    unsigned_index_i32s: RefCell<HashSet<String>>,
 }
 
 impl RegCounter {
@@ -124,6 +128,7 @@ impl RegCounter {
         *self.guard_memo_slots.borrow_mut() = Vec::new();
         *self.cold_arm_labels.borrow_mut() = HashSet::new();
         *self.exact_i64_doubles.borrow_mut() = HashMap::new();
+        *self.unsigned_index_i32s.borrow_mut() = HashSet::new();
     }
 
     pub fn new() -> Self {
@@ -146,6 +151,7 @@ impl RegCounter {
             gc_effects: RefCell::new(None),
             cold_arm_labels: RefCell::new(HashSet::new()),
             exact_i64_doubles: RefCell::new(HashMap::new()),
+            unsigned_index_i32s: RefCell::new(HashSet::new()),
         }
     }
 
@@ -164,6 +170,16 @@ impl RegCounter {
         self.exact_i64_doubles
             .borrow_mut()
             .insert(double.to_string(), int.to_string());
+    }
+
+    /// Record that the `i32` `index` is an array index read unsigned.
+    pub(crate) fn note_unsigned_index(&self, index: &str) {
+        self.unsigned_index_i32s.borrow_mut().insert(index.to_string());
+    }
+
+    /// `index` was recorded by [`Self::note_unsigned_index`].
+    pub(crate) fn is_unsigned_index(&self, index: &str) -> bool {
+        self.unsigned_index_i32s.borrow().contains(index)
     }
 
     /// The i64 [`Self::note_exact_double`] recorded for `double`.

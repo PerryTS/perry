@@ -67,8 +67,12 @@ pub(super) fn lower_array_index_get_via_canonical_i32_split(
     // Key signs: a key the facts prove a non-negative int32 is an array
     // index at every evaluation. It takes the element tier with no
     // normalizer and no sign test, the tier's own cold read serves every
-    // miss, and the property-key arm does not exist.
-    if let Some(fact) = key.filter(|k| k.nonneg) {
+    // miss, and the property-key arm does not exist. A wide array index
+    // (below 2^32 - 1, `index_key::KeyFact`) is read unsigned: it takes this
+    // form where every element arm of the tier is behind `idx <u n`.
+    if let Some(fact) = key.filter(|k| {
+        k.nonneg && (!k.wide || super::guarded_array::unsigned_bound_covers(proven))
+    }) {
         let idx_i32 = crate::expr::index_key::exact_i32(ctx, idx_double, fact);
         return match proven {
             Some(proven) => Ok(super::proven_array::lower_bounded(

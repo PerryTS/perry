@@ -1102,6 +1102,23 @@ impl LlBlock {
         self.counter.note_exact_double(double, int);
     }
 
+    /// The `i32` `index` is an array index read unsigned
+    /// ([`RegCounter::note_unsigned_index`]).
+    pub(crate) fn note_unsigned_index(&self, index: &str) {
+        self.counter.note_unsigned_index(index);
+    }
+
+    /// The Number of the element key `index` (an `i32`): `uitofp` of an
+    /// unsigned index ([`Self::note_unsigned_index`]), else `sitofp`.
+    pub(crate) fn index_key_double(&mut self, index: &str) -> String {
+        use crate::types::{DOUBLE, I32};
+        if self.counter.is_unsigned_index(index) {
+            self.uitofp(I32, index, DOUBLE)
+        } else {
+            self.sitofp(I32, index, DOUBLE)
+        }
+    }
+
     /// The i64 an exact-chain double was made beside, anywhere in this
     /// function ([`RegCounter::exact_double_source`]).
     pub(crate) fn exact_double_source(&self, double: &str) -> Option<String> {
