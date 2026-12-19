@@ -81,6 +81,8 @@ mod summary;
 mod tests;
 pub mod topstop;
 mod toint_uses;
+mod int_webs;
+pub use int_webs::IntCosts;
 mod trunc_locals;
 mod units;
 pub mod unknown_seeds;
@@ -132,6 +134,8 @@ pub struct FactsConfig {
     pub roots: Vec<String>,
     /// Capture observational site data for the existing facts dump only.
     pub diagnostics: bool,
+    /// The target processor's costs for the integer webs (`int_webs`).
+    pub int_costs: IntCosts,
     /// Record the constraint relations for the independent recomputation.
     pub relations: bool,
     /// No integer intervals (`model::range`): every Number is ⊤
@@ -1575,6 +1579,19 @@ fn compute_act<'a>(
     if !g.m.aborted && g.int_ranges {
         let sabotage = cfg.sabotage.as_deref() == Some("toint");
         toint_uses::collect(&g.modules, &mut bindings, sabotage);
+    }
+    // INT64D: the integer webs decide which admissible locals are carried as
+    // integers; after every pass that changes a local's representation,
+    // before every pass that reads one (`signatures`).
+    if !g.m.aborted && g.int_ranges && int_webs::enabled() {
+        let borders = signatures::call_borders(&g, &sites);
+        int_webs::collect(
+            &g.modules,
+            &mut bindings,
+            cfg.int_costs,
+            &borders,
+            cfg.diagnostics.then_some(&mut trunc_probe),
+        );
     }
     rest_elems::export(&g, &mut bindings);
     records::export(&g, &mut bindings);

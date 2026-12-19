@@ -262,7 +262,17 @@ pub(crate) fn collect(
                     earlier_nonliteral |= !is_literal(d);
                     Rep::Boxed
                 }
-                _ => local.as_ref().map_or(Rep::Boxed, |b| b.rep),
+                // A Number parameter is an integer exactly when its web is
+                // (`int_webs`): the body and its typed entry share one answer.
+                _ => match local.as_ref().map_or(Rep::Boxed, |b| b.rep) {
+                    own @ (Rep::F64 | Rep::I32) => bindings
+                        .get(f.module as usize)
+                        .and_then(|mb| mb.locals.iter().find(|(id, _)| *id == p.id))
+                        .map(|(_, b)| b.rep)
+                        .filter(|r| matches!(r, Rep::F64 | Rep::I32))
+                        .unwrap_or(own),
+                    own => own,
+                },
             };
             ranges.push(match (rep, &local) {
                 (Rep::I32, Some(b)) => b.int_range,
@@ -450,6 +460,51 @@ pub(crate) fn collect(
         mb.signatures.sort_by_key(|(id, _)| *id);
         mb.typed_calls.sort_by_key(|(o, _)| *o);
     }
+}
+
+/// What the integer webs (`int_webs`) know of a call before any signature
+/// exists: per source call `(module, offset)`, its one body
+/// (`call_targets`), and the interval of that body's result when a signature
+/// would return it as an int32 (`collect`'s `ret`: the result node, its
+/// copies and the instances' results).
+pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs::Borders {
+    let m = &g.m;
+    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
+    for inst in 0..m.sum.insts.len() as u32 {
+        m.inst_copies(inst, |orig, copy| {
+            copies.entry(orig).or_default().push(copy)
+        });
+    }
+    let live = |n: NodeId| (n as usize) < m.nodes.len();
+    let mut ret: std::collections::HashMap<(u32, u32), Option<(i64, i64)>> = Default::default();
+    for (fx, f) in m.funcs.iter().enumerate() {
+        if f.func_id == u32::MAX {
+            continue;
+        }
+        let Some(hir) = sig_body(g, f.module, f.func_id) else {
+            continue;
+        };
+        if excluded(hir) || f.has_arguments {
+            continue;
+        }
+        let nodes: Vec<NodeId> = std::iter::once(f.ret)
+            .chain(copies.get(&f.ret).into_iter().flatten().copied())
+            .chain(m.sum.insts.iter().filter(|it| it.f as usize == fx).map(|it| it.ret))
+            .collect();
+        if !nodes.iter().all(|&n| live(n)) {
+            continue;
+        }
+        if nodes.iter().map(|&n| crate::bindings::rep_of_node(g, n)).reduce(Rep::join) != Some(Rep::I32) {
+            continue;
+        }
+        let range = crate::bindings::int_range_of_nodes(g, &nodes)
+            .unwrap_or((i64::from(i32::MIN), i64::from(i32::MAX)));
+        ret.insert((f.module, f.func_id), Some(range));
+    }
+    call_targets(g, sites)
+        .into_iter()
+        .map(|(key, (t, _))| (key, (t, ret.get(&t).copied().flatten())))
+        .collect()
 }
 
 /// The call sites a typed entry can serve before any signature is known

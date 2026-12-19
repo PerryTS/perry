@@ -448,6 +448,7 @@ pub(crate) fn run(
     native_externs: perry_wpfacts::NativeExterns,
     node_addons: bool,
     host: Option<&'static perry_wpfacts::host::HostTable>,
+    target: Option<&str>,
 ) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
     if !perry_wpfacts::enabled_from_env() {
         return None;
@@ -476,6 +477,13 @@ pub(crate) fn run(
         dce_bodies: perry_codegen::verify_facts::dce_enabled(),
         roots,
         diagnostics: dump.is_some(),
+        // The integer webs are priced with the costs of the processor the
+        // program is compiled for.
+        int_costs: target
+            .and_then(perry_codegen::resolve_target_triple)
+            .map_or_else(perry_wpfacts::IntCosts::host, |t| {
+                perry_wpfacts::IntCosts::of_triple(&t)
+            }),
         birth_census: std::env::var_os("PERRY_FACTS_BIRTH_CENSUS").is_some(),
         relations,
         no_int_ranges: matches!(
