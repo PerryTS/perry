@@ -222,4 +222,59 @@ function wideTree(data: Uint8Array, base: number, n: number): number {
 }
 { const d = new Uint8Array(64); for (let i = 0; i < 64; i++) d[i] = (i * 7) & 3; show("wide.tree", wideTree(d, 0, 40), wideTree(d, 4294967290, 40)); }
 
+// --- INT64D4 (CWN conditions): `=== undefined` / `== null` of an i64 member is decided by its type
+function wideUndef(n: number): string {
+  let x = 4294967296, o = "", k = 0;
+  for (let i = 0; i < n; i++) { x += i + 1; k += x & 7; o += (x === undefined) + "/" + (x !== undefined) + "/" + (x == null) + "/" + (x != null) + "/" + (undefined === x) + "/" + (null != x) + "/" + (x === null) + "/" + (x !== null) + " "; }
+  return o + k;
+}
+show("wide.undef", wideUndef(3));
+function wideDefault(base: number, step = 4294967296, flags = 0): string { let p = step, o = ""; for (let i = 0; i < 3; i++) { p += base + (flags & 1); o += p + "/" + (p & 7) + " "; } return o + (step === undefined) + (flags !== undefined); }
+show("wide.default", wideDefault(1), wideDefault(2, undefined, 3), wideDefault(3, 5), wideDefault(4, 4294967297, undefined));
+// --- a member that may be -0 where an observer sees it: 1/x, Object.is, Math.sign, String, and past a border
+function wideNz(n: number, k: number): string {
+  let x = 4294967296, o = "";
+  for (let i = 0; i < n; i++) {
+    const d = x - 4294967296 - i, z = d * -k, m = -0 * k, w = z + m;
+    o += 1 / z + "/" + Object.is(z, -0) + "/" + Math.sign(z) + "/" + Object.is(Math.sign(z), -0) + "/" + String(m) + "/" + Object.is(m, -0) + "/" + Object.is(w, -0) + "/" + ((x & 3) + (d & 1)) + " ";
+    x += 1;
+  }
+  return o;
+}
+show("wide.nz", wideNz(3, 5), wideNz(2, -5), wideNz(2, 0));
+function nzSeen(v: number): string { return Object.is(v, -0) + "/" + 1 / v + "/" + Math.sign(v) + "/" + String(v); }
+function nzMake(x: number, k: number): number { const d = x - 4294967296; return d * k; }
+class NzBox { f = 0; set(x: number, k: number): void { const d = (x - 4294967296) * k; this.f = d; } }
+function wideNzBorder(n: number): string {
+  let x = 4294967296, o = ""; const b = new NzBox();
+  for (let i = 0; i < n; i++) { const d = (x - 4294967296 - i) * -1; b.set(x - i, -1); const r = nzMake(x - i, -3); o += nzSeen(d) + "," + nzSeen(r) + "," + nzSeen(b.f) + "," + Object.is(b.f, -0) + "," + (x & 7) + " "; x += 1; }
+  b.set(4294967299, -2);
+  return o + nzSeen(b.f) + "," + nzSeen(nzMake(4294967295, 4));
+}
+show("wide.nzborder", wideNzBorder(3));
+// --- an exact result that leaves ±(2^53 - 1) rounds as a double does
+function edge53(n: number): string {
+  let a = 4503599627370495, b = 4503599627370490, o = "", k = 0;
+  for (let i = 0; i < n; i++) { const s = a + b, d = a * 2, e = s + s, g = -a - b - 3; k += (s & 7) + (d & 7) + (a & 3) + (b & 3) + (g & 7); o += s + "/" + d + "/" + e + "/" + g + " "; a += 1; b += 3; }
+  return o + k;
+}
+show("wide.edge53", edge53(6));
+function lit53(n: number): string { let s = 9007199254740988, o = "", k = 0; for (let i = 0; i < n; i++) { s += 1; k += s & 7; o += s + " "; } return o + k; }
+show("wide.lit53", lit53(7));
+function lit53down(n: number): string { let s = -9007199254740988, o = "", k = 0; for (let i = 0; i < n; i++) { s -= 1; k += s & 7; o += s + " "; } return o + k; }
+show("wide.lit53down", lit53down(7));
+// --- an index below an Array length: the key and the test are integers (for-of, for, a store)
+class Ball { v: number; constructor(v: number) { this.v = v; } hit(): boolean { this.v += 3; return (this.v & 1) === 0; } }
+function walkBalls(n: number): string {
+  const balls: Ball[] = new Array(n); for (let q = 0; q < n; q += 1) balls[q] = new Ball(q);
+  let c = 0, o = "";
+  for (const b of balls) { if (b.hit()) c += 1; }
+  for (let i = 0; i < balls.length; i++) { if (balls[i].hit()) c += 2; if (i === 3) balls.length = n - 2; }
+  for (let i = 0; i < balls.length + 2; i += 1) { const b = balls[i]; o += (b === undefined ? "u" : b.v) + ","; }
+  const nums: number[] = []; for (let i = 0; i < n; i++) nums.push(i * 3);
+  for (let i = 0; i < nums.length; i++) { nums[i] = nums[i] + i; if (i === 2) nums.pop(); }
+  return o + c + "/" + nums.join(".") + "/" + balls.length;
+}
+show("wide.walk", walkBalls(7), walkBalls(0), walkBalls(1));
+
 asyncBody(4).then((s) => show("border.async", s));

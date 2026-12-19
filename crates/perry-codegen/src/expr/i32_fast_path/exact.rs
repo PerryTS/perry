@@ -7,7 +7,8 @@
 //! - an exact int32 ([`super::temps::exact`]: a canonical signed-i32 local, a
 //!   range-proven expression, a bitwise result `& | ^ << >>` with an operand
 //!   that is not a BigInt, a selection of those);
-//! - `x >>> k`: a uint32 (a BigInt operand throws), zero-extended.
+//! - `x >>> k`: a uint32 (a BigInt operand throws), zero-extended;
+//! - `a.length` of a receiver the facts prove an Array: a uint32.
 //!
 //! A bare `integer_locals` local is no leaf (#7232: its i32 is only the low
 //! 32 bits of its value).
@@ -88,7 +89,7 @@ enum Leaf {
     Lit(i64),
     /// An exact int32.
     I32,
-    /// An exact uint32 (`>>>`).
+    /// An exact uint32 (`>>>`, the `length` of a proven Array).
     U32,
     /// INT64D: a local held in an i64 slot (`int64_local`).
     I64(u32),
@@ -110,6 +111,17 @@ fn leaf(ctx: &FnCtx<'_>, e: &Expr) -> Option<(Leaf, u32)> {
         Expr::Binary {
             op: BinaryOp::UShr, ..
         } => Some((Leaf::U32, I32_CHAIN_LEAF_BITS)),
+        // The `length` of a receiver the facts give `Arr`: the length of an
+        // Array is an integer in [0, 2^32 - 1] (ECMA-262 10.4.2). Check
+        // mode keeps the generic read, which this proof does not cover.
+        Expr::PropertyGet {
+            object, property, ..
+        } if property == "length"
+            && !crate::verify_facts::enabled()
+            && crate::expr::index_get::proven_array::receiver_rep(ctx, object).is_some() =>
+        {
+            Some((Leaf::U32, I32_CHAIN_LEAF_BITS))
+        }
         // Before the int32 leaf: a loop fact may bound the local inside
         // int32 here, but its integer is the slot, not a conversion.
         Expr::LocalGet(id) if ctx.i64_local_slots.contains_key(id) => {

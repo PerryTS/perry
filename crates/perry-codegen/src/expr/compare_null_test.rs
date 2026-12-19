@@ -60,9 +60,12 @@ fn never_nullish(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
 }
 
-/// Local `id` holds only Numbers: an int32 counter slot, or a local the
-/// numeric analysis proves (`is_numeric_expr`).
+/// Local `id` holds only Numbers: an int32 counter slot, an i64 slot
+/// (`int64_local`: the facts price the test of such a local as no compare,
+/// wpfacts `int_webs`), or a local the numeric analysis proves
+/// (`is_numeric_expr`).
 fn number_local(ctx: &FnCtx<'_>, id: u32) -> bool {
     ctx.i32_counter_slots.contains_key(&id)
+        || crate::expr::int64_local::is_slot(ctx, id)
         || crate::expr::dispatch::math_operand_is_proven_number(ctx, &Expr::LocalGet(id))
 }

@@ -687,7 +687,7 @@ fn lower_guarded_array_index_get_with_index(
     crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_READ_FALLBACK);
     let idx_box = unsigned_index
         .map(str::to_owned)
-        .unwrap_or_else(|| ctx.block().sitofp(I32, idx_i32, DOUBLE));
+        .unwrap_or_else(|| ctx.block().index_key_double(idx_i32));
     let fallback_boxed = emit_read_cold(
         ctx,
         arr_box,
