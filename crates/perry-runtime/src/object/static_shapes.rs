@@ -658,6 +658,9 @@ pub extern "C" fn js_shape_run_static_seed() {
             _ => false,
         };
     }
+    // R-CLASS-DECL-IMAGE: the surfaced compiled classes' unbuilt holder words,
+    // in every agent, before module init.
+    super::class_registry::declarations::publish_image_holders(program);
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
     crate::state::state()

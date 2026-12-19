@@ -411,9 +411,19 @@ impl ClassMemberDecl {
 const DENSE_DECLARATIONS: u32 = 1 << 16;
 
 /// One image's class id -> declaration address index.
+///
+/// R-CLASS-DECL-IMAGE: `dense` starts as the program table's declaration
+/// array (borrowed image data, [`install_image_declarations`]); the first
+/// runtime write to a dense id (a native, dynamic or test registration)
+/// copies it to the Rust heap. Both happen under the image's
+/// [`CLASS_DECLARATIONS`] write lock; a reader copies a declaration address
+/// out under the read lock (`get`) or iterates while it holds the read guard
+/// (`declarations`, `entries` borrow the index), so no reader keeps a
+/// reference into the array across the copy. The declarations themselves
+/// are `'static` either way.
 #[derive(Default)]
 pub struct ClassDeclarationIndex {
-    dense: Vec<usize>,
+    dense: std::borrow::Cow<'static, [usize]>,
     spill: Vec<(u32, usize)>,
 }
 
@@ -447,10 +457,11 @@ impl ClassDeclarationIndex {
         let addr = decl as *const ClassDeclaration as usize;
         if class_id < DENSE_DECLARATIONS {
             let i = class_id as usize;
-            if self.dense.len() <= i {
-                self.dense.resize(i + 1, 0);
+            let dense = self.dense.to_mut();
+            if dense.len() <= i {
+                dense.resize(i + 1, 0);
             }
-            self.dense[i] = addr;
+            dense[i] = addr;
         } else {
             match self.spill.binary_search_by_key(&class_id, |e| e.0) {
                 Ok(i) => self.spill[i].1 = addr,
@@ -481,6 +492,130 @@ impl ClassDeclarationIndex {
             .filter(|&(_, a)| a != 0)
             // SAFETY: only registered declaration addresses are stored.
             .map(|(id, a)| (id, unsafe { &*(a as *const ClassDeclaration) }))
+    }
+}
+
+/// R-CLASS-DECL-IMAGE: the first bind of a program image makes its table's
+/// declaration array the image's dense index. Module init registers no
+/// compiled declaration, so the index holds none yet.
+pub(crate) fn install_image_declarations(program: &crate::codegen_abi::PerryProgramTableV1) {
+    if program.declarations.is_null() || program.class_decl_end == 0 {
+        return;
+    }
+    // SAFETY: the driver emits `class_decl_end` addresses of static
+    // declaration constants (or null) at `declarations`.
+    let image: &'static [usize] = unsafe {
+        std::slice::from_raw_parts(
+            program.declarations.cast::<usize>(),
+            program.class_decl_end as usize,
+        )
+    };
+    let mut index = CLASS_DECLARATIONS
+        .write()
+        .unwrap_or_else(|p| p.into_inner());
+    assert!(
+        index.dense.iter().all(|&a| a == 0),
+        "a compiled class declaration was registered before its program image was bound"
+    );
+    index.dense = std::borrow::Cow::Borrowed(image);
+}
+
+/// The program's surfaced class ids (sorted): the image declarations whose
+/// surface is an unbuilt holder word ([`declaration_surfaced`]).
+fn image_surfaced(program: &crate::codegen_abi::PerryProgramTableV1) -> &'static [u32] {
+    if program.surfaced.is_null() {
+        return &[];
+    }
+    // SAFETY: the driver emits `surfaced_count` ids at `surfaced`.
+    unsafe { std::slice::from_raw_parts(program.surfaced, program.surfaced_count as usize) }
+}
+
+/// R-CLASS-DECL-IMAGE: after its seeds, each agent writes the unbuilt holder
+/// word of every surfaced image declaration that has none (the
+/// `publish_unbuilt_holder` rule). One path for every agent: primary,
+/// worker, external-gc, a restarted run. An imaged declaration needs no
+/// registered-id entry: it is a record (`is_class_id_registered`).
+pub(crate) fn publish_image_holders(program: &crate::codegen_abi::PerryProgramTableV1) {
+    for &class_id in image_surfaced(program) {
+        let pid = crate::object::shapes::PROTO_ID_CLASS | u64::from(class_id);
+        if crate::object::shapes::identity_prototype_word(pid) == 0 {
+            crate::object::shapes::write_identity_word(pid, crate::value::TAG_UNDEFINED);
+        }
+    }
+    if crate::object::canonical_keys::static_seed::seed_image_verifies() {
+        verify_image_holders(program);
+    }
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: every image declaration against the runtime
+/// rule: listed exactly when [`declaration_surfaced`], a record, and its
+/// word an unbuilt holder (or a prototype a restarted run kept) when listed,
+/// never an unbuilt holder when not. Aborts on a difference.
+fn verify_image_holders(program: &crate::codegen_abi::PerryProgramTableV1) {
+    let surfaced = image_surfaced(program);
+    let mut declarations = 0usize;
+    for class_id in 1..program.class_decl_end {
+        let Some(decl) = class_declaration(class_id) else {
+            continue;
+        };
+        declarations += 1;
+        let listed = surfaced.binary_search(&class_id).is_ok();
+        let word = crate::object::shapes::identity_prototype_word(
+            crate::object::shapes::PROTO_ID_CLASS | u64::from(class_id),
+        );
+        let ok = listed == declaration_surfaced(decl)
+            && decl.is_record()
+            && if listed {
+                word != 0
+            } else {
+                word != crate::value::TAG_UNDEFINED
+            };
+        if !ok {
+            eprintln!(
+                "perry-seed-image: class {class_id} holder word {word:#x} listed={listed} surfaced={} record={} differs from its declaration",
+                declaration_surfaced(decl),
+                decl.is_record()
+            );
+            std::process::abort();
+        }
+    }
+    eprintln!(
+        "perry-seed-image: class holders verified ({declarations} declarations, {} surfaced)",
+        surfaced.len()
+    );
+}
+
+/// The word a class identity is born with: an unbuilt holder for a
+/// surfaced declaration, else empty. Whoever clears a class word writes this
+/// back (a prune of a dead prototype, a realm forget), so a cleared word
+/// means what it meant before the class's first prototype existed.
+pub(crate) fn class_identity_birth_word(class_id: u32) -> u64 {
+    if class_declaration(class_id).is_some_and(declaration_surfaced) {
+        crate::value::TAG_UNDEFINED
+    } else {
+        0
+    }
+}
+
+/// Debug check for the post-trace prune, which reads this index
+/// ([`class_identity_birth_word`]): no path holds the CLASS_DECLARATIONS
+/// write guard across a GC allocation. A worker sharing the image may hold it
+/// for a moment (a registration touches only the Rust heap), so the read must
+/// become available; a guard this thread holds never would.
+#[cfg(any(test, debug_assertions))]
+pub(crate) fn debug_assert_declarations_readable() {
+    let start = std::time::Instant::now();
+    loop {
+        match CLASS_DECLARATIONS.try_read() {
+            Ok(_) | Err(std::sync::TryLockError::Poisoned(_)) => return,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                assert!(
+                    start.elapsed() < std::time::Duration::from_secs(5),
+                    "CLASS_DECLARATIONS write guard held across a GC allocation (post-trace prune)"
+                );
+                std::thread::yield_now();
+            }
+        }
     }
 }
 
@@ -594,32 +729,39 @@ pub(crate) fn class_is_anonymous(class_id: u32) -> bool {
 /// or a public accessor publishes its unbuilt holder, and a public accessor
 /// reaches a prototype that already exists. `previous` is the declaration
 /// this one replaces (tests extend a class member by member).
-fn declaration_registered(class_id: u32, decl: &ClassDeclaration, previous: &[ClassMemberDecl]) {
-    let members = decl.members();
-    if members.is_empty() {
-        if decl.is_declared() {
-            super::registration::publish_unbuilt_holder(class_id, true);
-        }
-        return;
+/// Does registering `decl` publish its class (a registered id, and the
+/// holder word when [`declaration_surfaced`])? A declared class, or one with
+/// a literal-named method or public accessor.
+fn declaration_publishes(decl: &ClassDeclaration) -> bool {
+    if decl.is_declared() {
+        return true;
     }
+    let members = decl.members();
     // Index loops: the members are addressed from their base each iteration.
-    let mut publish = decl.is_declared();
     for i in 0..members.len() {
         let member = &members[i];
         let Some(name) = member.literal_name() else {
             continue;
         };
-        if member.is_method() {
-            publish = true;
-        } else if !name.starts_with('#') {
-            publish = true;
+        if member.is_method() || !name.starts_with('#') {
+            return true;
         }
     }
-    if publish {
-        super::registration::publish_unbuilt_holder(
-            class_id,
-            !decl.is_anonymous() || decl.is_declared(),
-        );
+    false
+}
+
+/// R-CLASS-DECL-IMAGE: the one surface rule: registering `decl` writes the
+/// unbuilt holder word of its class. The compiler's
+/// `layout_ordinals::declaration_surfaced` lists the same classes (every
+/// compiled class is declared or anonymous; verify mode checks the two).
+pub(crate) fn declaration_surfaced(decl: &ClassDeclaration) -> bool {
+    declaration_publishes(decl) && (!decl.is_anonymous() || decl.is_declared())
+}
+
+fn declaration_registered(class_id: u32, decl: &ClassDeclaration, previous: &[ClassMemberDecl]) {
+    let members = decl.members();
+    if declaration_publishes(decl) {
+        super::registration::publish_unbuilt_holder(class_id, declaration_surfaced(decl));
     }
     let mut noted: Vec<&str> = Vec::new();
     for i in 0..members.len() {

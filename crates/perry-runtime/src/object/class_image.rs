@@ -400,6 +400,13 @@ impl<T: 'static> ImageTable<RwLock<T>> {
     pub fn write(&'static self) -> LockResult<RwLockWriteGuard<'static, T>> {
         (self.select)(current()).write()
     }
+
+    /// Non-blocking shared lock (debug checks of who holds the guard).
+    #[cfg(any(test, debug_assertions))]
+    #[inline]
+    pub fn try_read(&'static self) -> std::sync::TryLockResult<RwLockReadGuard<'static, T>> {
+        (self.select)(current()).try_read()
+    }
 }
 
 /// An acquire load from the calling image's dense parent table, if allocated.
@@ -723,6 +730,11 @@ pub(crate) fn bind_layout_image(image: crate::codegen_abi::PerryLayoutImageV1) {
         stored || *bound == image,
         "repeated module initialization changed the layout image (a host must bind the program's image with js_gc_init_with_layouts(&perry_program_layout_image_v1) before js_gc_init or any runtime state)"
     );
+    // R-CLASS-DECL-IMAGE: the image's declaration index starts as the
+    // program's declaration array (workers that share this image share it).
+    if stored {
+        super::class_registry::declarations::install_image_declarations(table);
+    }
 }
 /// The runtime's empty program table under its exported name
 /// (`perry_abi::EMPTY_PROGRAM_TABLE_SYMBOL`): what an image compiled with

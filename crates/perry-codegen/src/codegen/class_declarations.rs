@@ -284,7 +284,7 @@ pub(super) fn class_declaration_globals(
         };
         members.sort_by_key(|m| m.order);
         let members_symbol = format!("__perry_class_decl_members_{cid}");
-        let symbol = format!("__perry_class_decl_{cid}");
+        let symbol = crate::layout_ordinals::class_declaration_symbol(cid);
         let body = members
             .iter()
             .map(|m| {
@@ -354,8 +354,15 @@ pub(super) fn class_declaration_globals(
                 ),
                 None => (0, "null".to_owned(), 0, "null".to_owned()),
             };
+        // R-CLASS-DECL-IMAGE: the program table names an imaged class's
+        // declaration from the seed unit, so its constant is hidden there.
+        let linkage = if crate::layout_ordinals::class_decl_imaged(cid) {
+            "hidden constant"
+        } else {
+            "private unnamed_addr constant"
+        };
         let decl_global = format!(
-            "@{symbol} = private unnamed_addr constant {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i64, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list}, i32 {length}, i32 {instance_fc}, ptr {instance_keys}, i64 {instance_rep}, ptr {instance_node} }}",
+            "@{symbol} = {linkage} {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i64, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list}, i32 {length}, i32 {instance_fc}, ptr {instance_keys}, i64 {instance_rep}, ptr {instance_node} }}",
             members.len()
         );
         out.push(ClassDeclarationGlobal {

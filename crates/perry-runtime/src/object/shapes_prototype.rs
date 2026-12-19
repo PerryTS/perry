@@ -287,6 +287,21 @@ impl ProtoWords {
     }
 
     /// Visit every word that holds a heap reference.
+    /// [`Self::for_each_word`] with each word's (band, index): band 2..6
+    /// index the class-id bands ([`word_key`]).
+    fn for_each_word_keyed(&mut self, mut f: impl FnMut(usize, usize, *mut u64)) {
+        for (band, pages) in self.bands.iter_mut().enumerate() {
+            for (p, page) in pages.iter_mut().enumerate() {
+                let Some(page) = page else { continue };
+                for (i, word) in page.words.iter_mut().enumerate() {
+                    if crate::value::JSValue::from_bits(*word).is_pointer() {
+                        f(band, (p << PAGE_SHIFT) | i, word);
+                    }
+                }
+            }
+        }
+    }
+
     fn for_each_word(&mut self, mut f: impl FnMut(*mut u64)) {
         for pages in &mut self.bands {
             for page in pages.iter_mut().flatten() {
@@ -538,6 +553,9 @@ pub(crate) fn prototype_word_rooted_by_minor(slot: *mut u64) -> bool {
 /// and every shape record of that identity retires with it
 /// ([`super::retire_shapes_of_dead_prototypes`]).
 pub(crate) fn prune_dead_shape_prototypes(is_dead_owner: &dyn Fn(usize) -> bool) {
+    // The birth word below reads CLASS_DECLARATIONS (gc review of P3).
+    #[cfg(debug_assertions)]
+    crate::object::class_registry::declarations::debug_assert_declarations_readable();
     let table = &crate::state::state().shapes;
     // The cells this prune clears: a record names its identity's cell by
     // address (`ShapeRecord::proto_cell`).
@@ -545,17 +563,29 @@ pub(crate) fn prune_dead_shape_prototypes(is_dead_owner: &dyn Fn(usize) -> bool)
     {
         // SAFETY: one agent, one thread; no slab reference is held across this.
         let words = unsafe { &mut table.slab_mut().protos };
-        words.for_each_word(|slot| {
+        words.for_each_word_keyed(|band, index, slot| {
             // SAFETY: a stable word of this agent's pages.
             unsafe {
                 let value = crate::value::JSValue::from_bits(*slot);
                 if is_dead_owner(value.as_pointer::<u8>() as usize) {
-                    *slot = 0;
+                    // R-CLASS-DECL-IMAGE: a class word goes back to its birth
+                    // word (an unbuilt holder for a surfaced declaration);
+                    // every other identity's to the empty word.
+                    *slot = if band >= 2 {
+                        crate::object::class_registry::declarations::class_identity_birth_word(
+                            crate::object::class_value::class_id_in_band(band - 2, index as u32),
+                        )
+                    } else {
+                        0
+                    };
                     dead_cells.push(slot as usize as u64);
                 }
             }
         });
-        words.young.retain(|&slot| unsafe { *slot } != 0);
+        // A cleared word holds no pointer (0 or the unbuilt holder).
+        words
+            .young
+            .retain(|&slot| crate::value::JSValue::from_bits(unsafe { *slot }).is_pointer());
     }
     unsafe { crate::object::layout_probe::chain_glue::prune(is_dead_owner) };
     super::retire_shapes_of_dead_prototypes(dead_cells);
