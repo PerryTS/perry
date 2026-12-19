@@ -112,8 +112,8 @@ mod hot_tls;
 pub(crate) use hot_tls::*;
 mod roots;
 mod runtime_root_table;
-use runtime_root_table::install_runtime_root_scanners_through;
 pub use roots::*;
+use runtime_root_table::install_runtime_root_scanners_through;
 mod full_trace;
 pub(crate) use full_trace::*;
 #[cfg(test)]

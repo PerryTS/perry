@@ -782,7 +782,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         // LIFE I1: the lifetime measurement's hooks.
         // Their last argument is the calling body's frame address.
         module.declare_function("llvm.frameaddress.p0", PTR, &[I32]);
-        module.declare_function("perry_life_birth", crate::types::VOID, &[I64, I64, I64, PTR]);
+        module.declare_function(
+            "perry_life_birth",
+            crate::types::VOID,
+            &[I64, I64, I64, PTR],
+        );
         module.declare_function("perry_life_catch", crate::types::VOID, &[I64, PTR]);
         module.declare_function("perry_life_depth", I64, &[]);
         module.declare_function("perry_life_enter", crate::types::VOID, &[I64, PTR]);

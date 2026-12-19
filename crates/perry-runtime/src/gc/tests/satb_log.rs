@@ -326,9 +326,17 @@ fn replacing_or_clearing_a_class_identity_word_logs_the_old_holder() {
         {
             let _marking = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
             crate::object::shapes::write_identity_word(proto_id, b);
-            assert_eq!(satb_logged_for_tests(), vec![a], "replacement logs the old holder");
+            assert_eq!(
+                satb_logged_for_tests(),
+                vec![a],
+                "replacement logs the old holder"
+            );
             crate::object::clear_class_identity_word(class_id);
-            assert_eq!(satb_logged_for_tests(), vec![a, b], "clearing logs the holder");
+            assert_eq!(
+                satb_logged_for_tests(),
+                vec![a, b],
+                "clearing logs the holder"
+            );
         }
         crate::object::shapes::write_identity_word(proto_id, 0);
     }

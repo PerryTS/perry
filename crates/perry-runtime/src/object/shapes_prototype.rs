@@ -230,11 +230,7 @@ impl ProtoWords {
     /// # Safety
     /// `pages` is `count` writable, zero-filled pages that live for the
     /// process and that no other agent adopts.
-    pub(crate) unsafe fn adopt_static_pages(
-        &mut self,
-        pages: *mut PageData,
-        count: usize,
-    ) -> bool {
+    pub(crate) unsafe fn adopt_static_pages(&mut self, pages: *mut PageData, count: usize) -> bool {
         let Some((band, 1)) = word_key(PROTO_ID_CLASS | 1) else {
             return false;
         };
@@ -576,7 +572,9 @@ mod static_page_tests {
         let mut words = ProtoWords::default();
         assert!(unsafe { words.adopt_static_pages(pages, 2) });
         let id = PROTO_ID_CLASS | (PAGE_LEN as u64 + 5);
-        let slot = words.identity_slot_ensure(id).expect("a class identity has a word");
+        let slot = words
+            .identity_slot_ensure(id)
+            .expect("a class identity has a word");
         assert_eq!(slot, unsafe { &raw mut (*pages.add(1)).words[5] });
         let (band, _) = word_key(id).unwrap();
         assert_eq!(words.bands[band].len(), 2, "no page past the static ones");
@@ -584,7 +582,10 @@ mod static_page_tests {
         let far = PROTO_ID_CLASS | (2 * PAGE_LEN as u64 + 1);
         let heap = words.identity_slot_ensure(far).unwrap() as usize;
         assert!(!words.static_pages.contains(&heap));
-        assert!(!unsafe { words.adopt_static_pages(pages, 2) }, "adopted once");
+        assert!(
+            !unsafe { words.adopt_static_pages(pages, 2) },
+            "adopted once"
+        );
         drop(words);
         // The static page is still the process's.
         unsafe { (*pages.add(1)).words[5] = 1 };
@@ -603,4 +604,3 @@ mod static_page_tests {
         assert_eq!(unsafe { *slot }, 0x77);
     }
 }
-
