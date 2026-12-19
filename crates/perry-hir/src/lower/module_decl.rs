@@ -275,6 +275,11 @@ pub(crate) fn lower_module_decl(
                                         "SqliteError" | "module.exports"
                                     ))
                                 && perry_api_manifest::module_lacks_member(&source, &imported)
+                                // #1991: perry/ui's `Key`, `Modifier` and `MouseButton` are
+                                // const enums with no runtime export; they are registered as
+                                // HIR enums below, so they must not be deferred as unknown.
+                                && !(source == "perry/ui"
+                                    && perry_ui_model::const_enum_members(&imported).is_some())
                             {
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
