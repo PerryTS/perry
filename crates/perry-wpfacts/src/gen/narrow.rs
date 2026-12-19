@@ -515,6 +515,7 @@ impl<'a> Gen<'a> {
         let end = self.tmp("narrow-end");
         self.zs_carrier(end);
         self.m.edge(start, end);
+        self.end_relay_of(end);
         self.named_reads(i, &[start, end]);
         self.narrow.push(Narrow {
             mi,
@@ -549,6 +550,35 @@ impl<'a> Gen<'a> {
 
     pub(crate) fn narrow_end(&mut self) {
         self.narrow.pop();
+    }
+
+    /// Rule R-END-RELAY: the `end` node of a narrowing no write of the
+    /// narrowed code reaches is a relay of its `start` (`Node::relay`).
+    ///
+    /// Until `narrowed_write_web` adds a write, `start -> end` is the one
+    /// edge into `end` (this module makes no other; a summary instance
+    /// copies the node with its edges), so `end` holds exactly its start's
+    /// values and its interval is its start's, not that interval widened a
+    /// second time. The second widening is what cost a rung: below a uint32
+    /// length the clip leaves `[0, 2^32 - 2]`, no ladder threshold, so the
+    /// copy target `end` jumped to `2^32 - 1`, the update's `+ 1` gave
+    /// `2^32`, and the counter climbed to the next rung (`2^33 - 1`; `2^32 -
+    /// 1` below an int32 bound, where the exact `2^31 - 1` is an int32).
+    ///
+    /// Sound: a relay holds the join of every interval delivered to it
+    /// (`solve::grow_rule_range`), which covers every value it holds;
+    /// widening only ever added to that join. Termination is unchanged:
+    /// every cycle through such an `end` enters it from `start`, and no
+    /// cycle is cut at `end` alone, since `end` adds no value of its own
+    /// (R-GATE-RANGE's argument for a one-source relay); the first write
+    /// that reaches `end` makes it a widening copy target again, because
+    /// `end -> write -> end` is then a cycle that may pass no other one.
+    /// `PERRY_FACTS_END_RELAY=0` turns the rule off;
+    /// `PERRY_FACTS_SABOTAGE=endrelay` keeps the write out of `end`.
+    fn end_relay_of(&mut self, end: NodeId) {
+        if self.end_relay {
+            self.m.nodes[end as usize].set_relay(true);
+        }
     }
 
     /// `reads` are what narrowed reads of the local with node `local` see
@@ -625,6 +655,16 @@ impl<'a> Gen<'a> {
                 n.end
             })
             .collect();
+        // R-END-RELAY: an end a write reaches joins and widens again. The
+        // negative control keeps the write out and the end a relay.
+        let ends = if self.end_relay_sabotage {
+            Vec::new()
+        } else {
+            ends
+        };
+        for &e in &ends {
+            self.m.nodes[e as usize].set_relay(false);
+        }
         // Rule FOR-ASSIGN: a write in the loop of a counter its init assigns
         // (the update's too) reaches the loop head.
         let heads: Vec<NodeId> = self
@@ -2640,8 +2680,13 @@ impl<'a> Gen<'a> {
                 .iter()
                 .find(|w| w.0 == id)
                 .map(|w| w.1);
-            if let Some(c) = arm_writes {
-                self.m.edge(c, end);
+            // R-END-RELAY: `end` is a relay of `start` only while
+            // `start -> end` is its one edge; a write of the completing arm
+            // makes it a widening copy target again (`c -> end -> .. -> c`
+            // may be a cycle through no other one).
+            match arm_writes {
+                Some(c) => self.m.edge(c, end),
+                None => self.end_relay_of(end),
             }
             if self.m.named_lengths {
                 let local = self.local(mi, id);
@@ -2865,6 +2910,7 @@ impl<'a> Gen<'a> {
         let end = self.tmp("assigned-end");
         self.zs_carrier(end);
         self.m.edge(start, end);
+        self.end_relay_of(end);
         let i = self.local(mi, id);
         self.named_reads(i, &[start, end]);
         // U8: a local holding a ToPropertyKey result holds its key
