@@ -62,6 +62,66 @@ fn a_transfer_through_another_view_detaches_the_buffer() {
     assert_eq!(e, ElemRep::Boxed);
 }
 
+fn elem_cfg(body: &str, cfg: FactsConfig) -> ElemRep {
+    let src = format!(
+        "function fill(dst: any, src: any, off: number) {{\n\
+           for (let i = 0; i < 4; i++) dst[i] = src[i + off];\n\
+         }}\n\
+         const a = [0, 0, 0, 0];\n\
+         {body}\n\
+         console.log(a[0] + a[3]);"
+    );
+    let r = super::array_reps::reps_with(&src, cfg);
+    match r.get("a") {
+        Some(Rep::Arr(x)) => x.elem,
+        other => panic!("no Arr rep for a: {other:?}"),
+    }
+}
+
+/// A typed array born in a body that runs per call site (a summary
+/// instance: `g` called from `run`): the run's own view has the run's own
+/// buffer (`new Float32Array(4)` names both on its argument node, outside
+/// the body's slice), so a transfer through a `subarray` view of it
+/// detaches it.
+const RUN_BORN: &str = "function g() { const ta = new Float32Array(4); const sub: any = ta.subarray(1); DETACH fill(a, ta, 0); } const run = () => { g(); }; run();";
+
+#[test]
+fn a_transfer_in_a_run_detaches_the_runs_buffer() {
+    let e = elem(&RUN_BORN.replace("DETACH", "(sub.buffer as any).transfer();"));
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_transfer_list_in_a_run_detaches_the_runs_buffer() {
+    let e = elem(&RUN_BORN.replace(
+        "DETACH",
+        "structuredClone(0, { transfer: [sub.buffer] });",
+    ));
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+/// Control: no detach, the run's view keeps its birth length.
+#[test]
+fn a_run_without_a_transfer_keeps_the_length() {
+    let e = elem(&RUN_BORN.replace("DETACH", ""));
+    assert_eq!(e, ElemRep::F64);
+}
+
+/// Negative control (`PERRY_FACTS_SABOTAGE=birthtoks`): the run's view has
+/// no buffer of its own and the transfer misses it.
+#[test]
+fn sabotage_birthtoks_misses_the_runs_buffer() {
+    let cfg = FactsConfig {
+        sabotage: Some("birthtoks".into()),
+        ..FactsConfig::default()
+    };
+    let e = elem_cfg(
+        &RUN_BORN.replace("DETACH", "(sub.buffer as any).transfer();"),
+        cfg,
+    );
+    assert_eq!(e, ElemRep::F64);
+}
+
 #[test]
 fn an_escaped_typed_array_may_be_detached() {
     let e = elem("declare function external(x: unknown): void; const ta = new Float32Array(4); external(ta); fill(a, ta, 0);");
