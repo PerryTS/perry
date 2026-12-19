@@ -4,6 +4,10 @@
 use crate::builtins;
 use crate::model::*;
 
+/// The sub-group key of the accesses by unknown code (`group_hit`): no
+/// receiver layout sets bit 31 (`recv_lay` kinds stop at 7 << 28).
+const LAY_ESC: u32 = u32::MAX;
+
 impl Model {
     fn numeric_accessor_key(&self, a: Atom) -> bool {
         let s = &self.atoms[a as usize];
@@ -289,12 +293,25 @@ impl Model {
             ChainAct::Lookup { .. } => unreachable!("descriptor queries never invoke a group"),
         };
         self.edge(raise, region);
+        // An access by unknown code (the escape walks of an escaped
+        // object, `esc_walk_nodes`) binds no receiver layout: its group
+        // runs it in the one sub-group of every escaped receiver
+        // (`LAY_ESC`), whose calls run only accessor values that are no
+        // function (`sub_bind`).
+        let esc = match act {
+            ChainAct::Load(n, _) | ChainAct::Store(n, _) => self.esc_walk_nodes.contains(&n),
+            _ => false,
+        };
+        let lay = match esc {
+            true => LAY_ESC,
+            false => self.acc_lay(origin),
+        };
         match act {
             ChainAct::Lookup { .. } => unreachable!("descriptor queries never invoke a group"),
             ChainAct::Load(dst, _) => {
                 // Rule R-ACC-RECV: the read is the getter's call on this
                 // receiver; it gets the result of its own layout's call.
-                let s = self.acc_sub(holder, key, self.acc_lay(origin));
+                let s = self.acc_sub(holder, key, lay);
                 self.add_tok(s.gt, origin);
                 let ar = self.acc_result(holder, key, s);
                 self.edge(ar, dst);
@@ -310,7 +327,6 @@ impl Model {
             ChainAct::Store(src, _) => {
                 // The store is the setter's call on this receiver, with
                 // the stored value as its argument.
-                let lay = self.acc_lay(origin);
                 let s = self.acc_sub(holder, key, lay);
                 self.add_tok(s.st, origin);
                 if live {
@@ -434,7 +450,8 @@ impl Model {
             // Negative control (`PERRY_FACTS_SABOTAGE=accrecv`): every read
             // gets the result of the group's first layout's call.
             let g = &self.acc_groups[&(holder, key)];
-            return g.subs[&g.lays[0]].ar;
+            let first = g.lays.iter().find(|&&l| l != LAY_ESC).map_or(s, |l| g.subs[l]);
+            return first.ar;
         }
         s.ar
     }
@@ -491,10 +508,10 @@ impl Model {
         let (getters, setters) = (g.getters.clone(), g.setters.clone());
         self.edge_quiet(any_ar, ar);
         for f in getters {
-            self.sub_bind(holder, s, f, false);
+            self.sub_bind(holder, lay, s, f, false);
         }
         for f in setters {
-            self.sub_bind(holder, s, f, true);
+            self.sub_bind(holder, lay, s, f, true);
         }
         match key {
             Key::Named(a) => {
@@ -550,7 +567,7 @@ impl Model {
         let lays = g.lays.clone();
         for lay in lays {
             let s = self.acc_groups[&(holder, key)].subs[&lay];
-            self.sub_bind(holder, s, f, setter);
+            self.sub_bind(holder, lay, s, f, setter);
         }
     }
 
@@ -565,12 +582,21 @@ impl Model {
     /// fresh object, an `Object.prototype` method runs on the receiver, a
     /// bound function calls its target. What either throws reaches the
     /// group's raise node through the call's region.
-    fn sub_bind(&mut self, holder: Tok, s: AccSub, f: Tok, setter: bool) {
+    ///
+    /// The sub-group of the accesses by unknown code (`LAY_ESC`) runs no
+    /// function: unknown code calls it in its unknown-code instance, with
+    /// `this` = ⊤ (`escaped_accessor_runs` escapes it), as every function
+    /// it reaches (`escape_inner`). An accessor value that is no function
+    /// runs its ordinary call once for all escaped receivers.
+    fn sub_bind(&mut self, holder: Tok, lay: u32, s: AccSub, f: Tok, setter: bool) {
         let (call, recv) = match setter {
             true => (s.setc, s.st),
             false => (s.getc, s.gt),
         };
         if matches!(self.toks[f as usize], TokKind::Func(..)) {
+            if lay == LAY_ESC {
+                return;
+            }
             return self.call_tok(call, f, None);
         }
         if self.finite_fallback {

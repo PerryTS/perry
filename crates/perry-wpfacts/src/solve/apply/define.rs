@@ -505,9 +505,13 @@ impl Model {
                 }
             }
             Cons::UnnamedSet { target, .. } => {
-                let walked = self
-                    .walk_nodes
-                    .contains_key(&(target, target, Key::any(), 1));
+                // A store walk of any key already runs every setter on its
+                // chain with an unknown value: the program's, or the escape
+                // walk of unknown code (kind 6, `shared_act`).
+                let walked = [1, 6].iter().any(|&k| {
+                    self.walk_nodes
+                        .contains_key(&(target, target, Key::any(), k))
+                });
                 if !walked && (!toks.is_empty() || prim != 0) {
                     self.accessor_walk(target, target, Key::any(), ChainAct::Store(n, self.thrown));
                     self.note_unnamed_set(target);

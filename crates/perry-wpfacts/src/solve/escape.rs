@@ -675,9 +675,16 @@ impl Model {
     /// `__lookupGetter__` on `t` or its chain): they escape, so unknown code
     /// may call them with any receiver and catch what they throw
     /// (`escape_fn_params`: their throw region feeds ESCRAISE).
+    ///
+    /// Both walks are accesses by unknown code: a group they hit runs its
+    /// accessor functions in their unknown-code instances only (the walk
+    /// below escapes them), never in the instance of `t`'s layout
+    /// (`esc_walk_nodes`, `group_hit`).
     fn escaped_accessor_runs(&mut self, t: Tok, w: NodeId, reason: u32) {
-        self.accessor_walk(t, t, Key::any(), ChainAct::Store(w, self.thrown));
         let r = self.node_l("escaped-load");
+        self.esc_walk_nodes.insert(w);
+        self.esc_walk_nodes.insert(r);
+        self.accessor_walk(t, t, Key::any(), ChainAct::Store(w, self.thrown));
         self.sink_node(r, reason);
         self.accessor_walk(t, t, Key::any(), ChainAct::Load(r, self.thrown));
         let fns = if crate::hold_ledger::blast() {

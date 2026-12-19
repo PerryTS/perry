@@ -3176,6 +3176,10 @@ pub struct Model {
     /// (value, setter), joined by every group it hangs off
     /// (`fallback_group_call`): receiver, stored value, result and throw region.
     pub fallback_group_calls: FxHashMap<(Tok, bool), (NodeId, NodeId, NodeId, NodeId)>,
+    /// The nodes the escape walks of `escaped_accessor_runs` store from or
+    /// load into: an accessor group hit by an act on one of them is an
+    /// access by unknown code (`group_hit`, `LAY_ESC`).
+    pub esc_walk_nodes: crate::pts::FxHashSet<NodeId>,
     /// Reused token buffers (no allocation per rule application).
     pub bufs: Vec<Vec<Tok>>,
     /// Scratch of a pop (`solve_fixpoint`): the string atoms the node gained
