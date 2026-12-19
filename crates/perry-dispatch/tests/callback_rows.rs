@@ -266,3 +266,48 @@ fn every_callback_row_is_declared_and_passed_as_f64() {
     }
     assert!(checked > 100, "{checked}");
 }
+
+/// Button: every backend calls the press handler with no values, untrapped
+/// (`Callback::run` / `action` / android `invoke0`).
+#[test]
+fn button_row_matches_the_press() {
+    for (file, needle) in [
+        ("perry-ui-gtk4/src/widgets/button.rs", "pressed.run()"),
+        ("perry-ui-macos/src/widgets/button.rs", "pressed.run()"),
+        ("perry-ui-windows/src/widgets/action.rs", "callback.run()"),
+    ] {
+        assert!(source(file).contains(needle), "{file}");
+    }
+    assert!(body(&source("perry-ui/src/js.rs"), "run").contains("js_closure_call0("));
+    let cbs = callbacks(row("Button"));
+    assert_eq!(cbs.len(), 1);
+    assert!(cbs[0].params.is_empty());
+    assert!(!cbs[0].reported);
+}
+
+/// WebView: the shared `perry_ui::webview` calls onShouldNavigate with the
+/// URL and reads the answer's bits, onLoaded with the URL, onError with a
+/// code and a message; every backend that has a web view goes through it.
+#[test]
+fn webview_row_matches_the_shared_page() {
+    let page = source("perry-ui/src/webview/mod.rs");
+    assert!(body(&page, "allows").contains("js::accepts(callback.and_then(|callback| callback.call_with(|| [js::string(url)])))"));
+    assert!(body(&page, "loaded").contains("callback.call(|| js::string(url))"));
+    assert!(body(&page, "failed").contains("callback.call_with(|| [code, js::string(message)])"));
+    for b in ["android", "apple", "gtk4", "windows"] {
+        let src = source(&format!("perry-ui-{b}/src/widgets/webview.rs"));
+        assert!(!src.contains("js_closure_call"), "{b}");
+    }
+    let ArgKind::Config(keys) = row("WebView").args[0] else {
+        panic!("WebView config")
+    };
+    let cb = |k: &str| match keys.iter().find(|(n, _)| *n == k).unwrap().1 {
+        ArgKind::Callback(c) => c,
+        other => panic!("{k}: {other:?}"),
+    };
+    assert_eq!(cb("onShouldNavigate").params, &[CbArg::Str]);
+    assert_eq!(cb("onShouldNavigate").result, CbResult::Bits);
+    assert_eq!(cb("onLoaded").params, &[CbArg::Str]);
+    assert_eq!(cb("onError").params, &[CbArg::Num, CbArg::Str]);
+    assert!(keys.iter().all(|(_, k)| !matches!(k, ArgKind::Callback(c) if c.reported)));
+}
