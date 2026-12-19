@@ -4371,6 +4371,12 @@ pub struct Model {
     /// the argument node itself carry it: past the hand (`escape_at`) it is
     /// `foreign_reason`, so what such a value reaches escapes by that one.
     pub foreign_arg_reason: Option<u32>,
+    /// The call native code makes in the course of a program's foreign
+    /// call (the origin) when it runs a native-born value: one per
+    /// (origin, native-born value) (`Model::foreign_callback`).
+    pub foreign_cbs: crate::pts::FxHashMap<(CallId, Tok), CallId>,
+    /// The origin of each call in `foreign_cbs`.
+    pub foreign_cb_origin: crate::pts::FxHashMap<CallId, CallId>,
     /// Diagnostics only: the per-call reasons of the values a call of ⊤
     /// hands to foreign code (`[call N]`, as a call of an unknown function
     /// value names its call; `diagnostic_esc_via`'s callee rule).

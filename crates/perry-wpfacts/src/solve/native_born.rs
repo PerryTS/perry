@@ -132,12 +132,26 @@ impl Model {
     /// settles the promise that awaits it: the resolve or reject function
     /// it was handed receives that payload, and what the function throws
     /// completes the foreign call.
+    ///
+    /// A call native code makes runs inside the program's foreign call
+    /// that started it (its origin, `Model::foreign_cb_origin`): its
+    /// arguments are `t`'s payload, which depends on `t` alone, and its
+    /// throw completes the origin. So there is one such call per (origin,
+    /// `t`) (`Model::foreign_cbs`), also when native code calls a
+    /// native-born value it holds from inside another such call: a fresh
+    /// call per nesting level would repeat the same arguments and throw
+    /// without end (native code that holds a native-born value may call
+    /// it, and hands that call its payload again).
     fn foreign_callback(&mut self, call: CallId, t: Tok) -> CallId {
+        let origin = self.foreign_cb_origin.get(&call).copied().unwrap_or(call);
+        if let Some(&cb) = self.foreign_cbs.get(&(origin, t)) {
+            return cb;
+        }
         let payload = self.node_l("native-callback-arg");
         self.native_value_read(t, payload);
         let ret = self.node_l("native-callback-ret");
         self.nodes[ret as usize].sink = true;
-        let region = self.calls[call as usize].region;
+        let region = self.calls[origin as usize].region;
         let cb = self.calls.len() as CallId;
         self.calls.push(CallSite {
             arg_list: crate::model::ArgList::Unstated,
@@ -153,6 +167,8 @@ impl Model {
             fwd_of: None,
             top_recv: false,
         });
+        self.foreign_cbs.insert((origin, t), cb);
+        self.foreign_cb_origin.insert(cb, origin);
         cb
     }
 

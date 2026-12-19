@@ -169,6 +169,8 @@ struct Run {
     /// primitives, holds any token, holds a token that is neither) of its
     /// first parameter.
     params: Vec<(String, bool, bool, u16, bool, bool)>,
+    /// The solve stopped at its work limit instead of its fixpoint.
+    aborted: bool,
 }
 
 impl Run {
@@ -247,6 +249,7 @@ fn run_as(body: &str, sabotage: Option<&str>, handed: bool) -> Run {
     Run {
         flag: m.foreign_fn_value,
         params,
+        aborted: m.aborted,
     }
 }
 
@@ -624,4 +627,29 @@ fn a_ptr_argument_is_handed() {
     let (pf, src) = solve(&BYTES.replace("CALL", "nx_ptr"), None);
     assert!(!proven(&pf, &src, "length", "/*M*/"));
     assert!(!proven(&pf, &src, "byteLength", "/*M*/"));
+}
+
+/// Native code that was handed a native-born value may call it, and what
+/// that call is handed it may call again: each such call is the callback of
+/// the program's foreign call it runs in, for the native callee
+/// (`Model::foreign_callback`). The calls reach a fixpoint; a function
+/// foreign code holds is still called with native-born values and
+/// primitives.
+#[test]
+fn a_native_value_handed_back_to_native_code_reaches_a_fixpoint() {
+    let r = run(
+        r#"function cb(a: any) { return a; }
+function held(a: any) { return a; }
+const v = nx_v(1);
+v.k = held;
+nx_take(v);
+nx_take(cb);
+"#,
+        None,
+    );
+    assert!(!r.aborted, "the solve reaches its fixpoint");
+    let (_, nv, prim) = r.param("cb");
+    assert!(nv && prim != 0, "a handed callback gets native-born values");
+    let (_, nv, prim) = r.param("held");
+    assert!(nv && prim != 0, "a held function is called by native code");
 }
