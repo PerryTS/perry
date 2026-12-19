@@ -363,6 +363,9 @@ impl Model {
         let boundary = self.nodes[dst as usize].succ.len() as u32;
         let old = std::mem::replace(&mut self.nodes[dst as usize].pts, pts);
         self.sets.release(old);
+        if self.nodes[dst as usize].this_callee() {
+            self.this_callable_join(dst, batch.each_token());
+        }
         // The set is the source's, so it holds ⊤ when the source's does.
         if self.is_top_holder(src) {
             self.set_top_holder(dst);

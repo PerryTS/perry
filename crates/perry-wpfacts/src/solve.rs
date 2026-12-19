@@ -433,6 +433,9 @@ impl Model {
         if !fresh.is_empty() {
             let old = std::mem::take(&mut node.pts);
             node.pts = self.sets.extend(old, &fresh);
+            if node.this_callee() {
+                self.this_callable_join(n, fresh.iter().copied());
+            }
         }
         // ⊤ arrived: a member listed before it and escaped since is that ⊤
         // now, and leaves the set (rebuilt) and the node's delta.

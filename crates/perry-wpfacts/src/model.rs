@@ -1950,6 +1950,9 @@ node_flags! {
     /// a delivery grows it like a rule result (`solve::grow_rule_range`), with
     /// no widening of its own. The source widens where a cycle needs it.
     23 relay set_relay;
+    /// Rule R-THIS-CALLABLE: a method node whose `this` half runs
+    /// (`Cons::ThisTo`): `Model::this_callable` lists the functions it holds.
+    24 this_callee set_this_callee;
 }
 
 /// A store site: where, and whether it is a construction-phase writer for
@@ -2682,6 +2685,11 @@ pub struct Model {
     pub mapkeys_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
+    /// half takes a function for a value it does nothing with
+    /// (`Model::this_acts_on`) and the method node lists none
+    /// (`Model::this_callable`): a method's `this` holds no receiver.
+    pub thiscallable_sabotage: bool,
     /// Wrong-fact control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys-wrong`,
     /// verify-facts must stop): a map's named keys are not defined.
     pub mapkeys_wrong: bool,
@@ -3157,6 +3165,11 @@ pub struct Model {
     /// target's instance for the call takes exactly the receivers whose
     /// lookup found it.
     pub via_calls: FxHashMap<(NodeId, Tok), Vec<CallId>>,
+    /// Rule R-THIS-CALLABLE: per method node whose `this` half runs
+    /// (`Node::this_callee`), the functions its set has held, ascending.
+    /// The replay for a new call binds those still in the set, the only
+    /// values the instance half acts on (`Model::this_calls`).
+    pub this_callable: FxHashMap<NodeId, Vec<Tok>>,
     /// FB-RECV-BIND: the receivers the method lookups found each function
     /// value on (`Model::fb_bind`).
     pub fb_lookup_this: FxHashMap<Tok, NodeId>,

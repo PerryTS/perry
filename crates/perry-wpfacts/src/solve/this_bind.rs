@@ -32,11 +32,14 @@ impl Model {
             .or_default()
             .push(call);
         if self.this_done.insert((callee, origin)) {
+            self.this_callee_open(callee);
             self.cons(callee, Cons::ThisTo { origin });
         } else {
             let mut toks = self.bufs.pop().unwrap_or_default();
             toks.clear();
-            self.nodes[callee as usize].pts.sorted_into(&mut toks);
+            // R-THIS-CALLABLE: the functions of the set, in the set's order;
+            // every other value is a no-op of `this_calls`.
+            self.this_callable_into(callee, &mut toks);
             // A replay per new call is solve work.
             self.charge_work(toks.len() as u64);
             for &t in &toks {
@@ -84,6 +87,70 @@ impl Model {
                 }
             }
             self.bufs.push(toks);
+        }
+    }
+
+    /// Rule R-THIS-CALLABLE: the values the `this` half acts on, a
+    /// function, ⊤ and the any-native (`this_to`, `this_calls`,
+    /// `fb_lookup_recv`). For every other value all three are no-ops.
+    pub(super) fn this_acts_on(&self, t: Tok) -> bool {
+        match self.toks[t as usize] {
+            TokKind::Func(..) => !self.thiscallable_sabotage,
+            TokKind::Top | TokKind::BuiltinFn(Native::Any) => true,
+            _ => false,
+        }
+    }
+
+    /// R-THIS-CALLABLE: the values of the instance half (`this_calls`),
+    /// listed on the method node.
+    fn this_listed(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Func(..)) && !self.thiscallable_sabotage
+    }
+
+    /// R-THIS-CALLABLE: the `this` half of method node `n` runs from now
+    /// on: list the functions its set holds (`Model::this_callable`).
+    fn this_callee_open(&mut self, n: NodeId) {
+        if self.nodes[n as usize].this_callee() {
+            return;
+        }
+        self.nodes[n as usize].set_this_callee(true);
+        let mut fns = Vec::new();
+        self.nodes[n as usize].pts.sorted_into(&mut fns);
+        fns.retain(|&t| self.this_listed(t));
+        self.this_callable.insert(n, fns);
+    }
+
+    /// R-THIS-CALLABLE: values `toks` joined method node `n`'s set.
+    pub(crate) fn this_callable_join(&mut self, n: NodeId, toks: impl Iterator<Item = Tok>) {
+        for t in toks {
+            if !self.this_listed(t) {
+                continue;
+            }
+            let fns = self
+                .this_callable
+                .get_mut(&n)
+                .expect("a method node is listed when its this half opens");
+            if let Err(i) = fns.binary_search(&t) {
+                fns.insert(i, t);
+            }
+        }
+    }
+
+    /// R-THIS-CALLABLE: the functions method node `n`'s set holds now,
+    /// ascending: the set's own order (`Pts::sorted_into`) less the values
+    /// `this_calls` does nothing with. A function the set dropped (beside
+    /// ⊤, `escaped_beside_top`) stays listed and is skipped here.
+    fn this_callable_into(&self, n: NodeId, out: &mut Vec<Tok>) {
+        let pts = &self.nodes[n as usize].pts;
+        if let Some(fns) = self.this_callable.get(&n) {
+            out.extend(fns.iter().copied().filter(|&t| pts.contains_tok(t)));
+        }
+        #[cfg(debug_assertions)]
+        if !self.thiscallable_sabotage {
+            let mut all = Vec::new();
+            pts.sorted_into(&mut all);
+            all.retain(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
+            debug_assert_eq!(&all, out, "R-THIS-CALLABLE: the list of method node {n}");
         }
     }
 
