@@ -647,7 +647,10 @@ fn constructor_arguments_on_plain_locals_emit_no_rooting_calls() {
 fn registered_root_operands_are_reloaded_rather_than_rooted() {
     let ir = ir_for_new(
         "ctor_args_reload.ts",
-        vec![Expr::String("lit".to_string()), allocating()],
+        // More than five ASCII bytes: a shorter literal is its inline string
+        // (`short_string::canonical_literal`), an immediate with no handle
+        // global to load or re-load.
+        vec![Expr::String("literal".to_string()), allocating()],
     );
 
     let handle_load = "load double, ptr @ctor_args_reload_ts_.str.";
@@ -898,7 +901,9 @@ fn string_literal_concat_operand_is_not_re_derived_when_nothing_collects() {
         vec![Stmt::Expr(Expr::Binary {
             byte_offset: 0,
             op: perry_hir::BinaryOp::Add,
-            left: Box::new(Expr::String("acc:".to_string())),
+            // More than five ASCII bytes, so the literal is the pool's heap
+            // string behind its handle global, not an inline immediate.
+            left: Box::new(Expr::String("accum:".to_string())),
             right: Box::new(Expr::Compare {
                 byte_offset: 0,
                 op: perry_hir::CompareOp::Lt,

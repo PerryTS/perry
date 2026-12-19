@@ -835,12 +835,14 @@ fn lower_resolved_byte_param_get(
 
     // An invalid annotation, noncanonical key or out-of-range access keeps
     // the complete boxed semantics, including property-key coercion.
+    // The receiver keeps its tag: a parameter that is `null` or `undefined`
+    // (its access is not valid) throws, and any other object takes its
+    // ordinary [[Get]]; a byte view reads as the typed-array [[Get]].
     ctx.current_block = slow_idx;
-    let handle = super::super::helpers::unbox_to_i64(ctx.block(), obj_box);
     let fallback = ctx.block().call(
         DOUBLE,
-        "js_typed_array_index_get_dynamic",
-        &[(I64, &handle), (DOUBLE, idx_d)],
+        "js_dyn_index_get",
+        &[(DOUBLE, obj_box), (DOUBLE, idx_d)],
     );
     let fallback = if coerce_slow_to_number {
         ctx.block()
