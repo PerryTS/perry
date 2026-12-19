@@ -72,7 +72,7 @@ pub use decl::{
     is_cjs_record_export, ArgumentsObjectMeta, Class, ClassComputedMember, ClassComputedMemberKind,
     ClassField, ClassFieldOrigin, Decorator, Enum, EnumMember, EnumValue, Export, Function, Global,
     Import, ImportSpecifier, Interface, InterfaceMethod, InterfaceProperty, Param, TypeAlias,
-    CJS_RECORD_EXPORT, DECLARED_KEYS_CLASS_PREFIX, DECLARED_KEYS_OBJECT_CLASS_PREFIX,
+    TypeAugmentation, TypeExport, CJS_RECORD_EXPORT, DECLARED_KEYS_CLASS_PREFIX, DECLARED_KEYS_OBJECT_CLASS_PREFIX,
 };
 
 // ---- stmt.rs ----

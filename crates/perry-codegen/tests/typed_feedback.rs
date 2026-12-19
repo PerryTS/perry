@@ -330,6 +330,8 @@ fn module_with_classes(
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         imported_globals: Vec::new(),
     }
 }
