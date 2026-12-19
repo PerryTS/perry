@@ -71,7 +71,8 @@ export function loadSound(
  *
  * Returns `0` (and prints why) when the arguments are not a sound: an empty
  * array, a length that is not a whole number of frames, or a channel count
- * or rate out of range.
+ * or rate out of range. `samples` that is not a typed array, `DataView`,
+ * `Buffer` or `ArrayBuffer` throws a `TypeError`.
  *
  * macOS, iOS, Linux, Windows and Android. Not on the web targets yet.
  */

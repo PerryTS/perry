@@ -21,6 +21,12 @@ console.log(`bad channels ${loadSoundPcm(stereo, 0, rate, 0)}`);
 console.log(`bad rate ${loadSoundPcm(stereo, 2, 100, 0)}`);
 console.log(`bad frames ${loadSoundPcm(new Float32Array(3), 2, rate, 0)}`);
 console.log(`empty ${loadSoundPcm(new Float32Array(0), 1, rate, 0)}`);
+try {
+  loadSoundPcm([0.5, -0.5] as unknown as Float32Array, 1, rate, 0);
+  console.log("array accepted");
+} catch (e) {
+  console.log(`array ${e instanceof TypeError ? "TypeError" : String(e)}`);
+}
 
 const voice = play(sound, 0);
 console.log(`voice ${voice !== 0}`);

@@ -341,25 +341,29 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
 }
 
 /// The samples of `loadSoundPcm`: interleaved 32-bit floats, `channels` to a frame. `None` if
-/// the value holds no bytes or they are not whole frames.
-fn pcm_frames(samples: f64, channels: usize) -> Option<Vec<f32>> {
-    let value = perry_ffi::JsValue::from_bits(samples.to_bits());
-    let floats = perry_ffi::bytes::no_gc(|scope| {
-        let bytes = perry_ffi::bytes::borrow(value, scope)?;
-        let floats: Vec<f32> = bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect();
-        (bytes.len() % 4 == 0).then_some(floats)
-    })?;
-    (!floats.is_empty() && floats.len() % channels == 0).then_some(floats)
+/// there are none or they are not whole frames.
+///
+/// # Safety
+/// `data` is null or points to `len` readable bytes (a dispatch `Bytes` span).
+unsafe fn pcm_frames(data: *const u8, len: usize, channels: usize) -> Option<Vec<f32>> {
+    if data.is_null() || len == 0 || len % 4 != 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    let floats: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    (floats.len() % channels == 0).then_some(floats)
 }
 
 /// `loadSoundPcm(samples, channels, sampleRate, bus)`: a sound from interleaved float samples
-/// in memory. 0 when the arguments are not a sound (see the .d.ts).
+/// in memory, `samples` being a dispatch `Bytes` span. 0 when the arguments are not a sound
+/// (see the .d.ts).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_load_sound_pcm(
-    samples: f64,
+    samples: *const u8,
+    samples_len: usize,
     channels: f64,
     sample_rate: f64,
     bus: f64,
@@ -375,7 +379,7 @@ pub extern "C" fn perry_audio_load_sound_pcm(
         return 0;
     }
     let channels = channels as usize;
-    let Some(floats) = pcm_frames(samples, channels) else {
+    let Some(floats) = (unsafe { pcm_frames(samples, samples_len, channels) }) else {
         eprintln!(
             "[perry/audio] loadSoundPcm: samples must be a non-empty Float32Array of whole frames"
         );

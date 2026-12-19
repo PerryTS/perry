@@ -40,10 +40,10 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
     },
     MethodRow {
         // loadSoundPcm(samples: Float32Array, channels, sampleRate, bus) → soundHandle.
-        // Interleaved f32 frames; the Float32Array crosses as its NaN-boxed value.
+        // Interleaved f32 frames, read (and copied) during the call.
         method: "loadSoundPcm",
         runtime: "perry_audio_load_sound_pcm",
-        args: &[ArgKind::F64, ArgKind::F64, ArgKind::F64, ArgKind::F64],
+        args: &[ArgKind::Bytes, ArgKind::F64, ArgKind::F64, ArgKind::F64],
         ret: ReturnKind::I64AsF64,
     },
     MethodRow {
