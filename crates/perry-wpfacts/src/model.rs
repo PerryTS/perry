@@ -2721,6 +2721,10 @@ pub struct Model {
     /// identity, interned: one summary value per distinct set).
     pub family_sets: Vec<Vec<Native>>,
     pub family_set_ids: FxHashMap<Vec<Native>, u32>,
+    /// Rule R-FAM: realm native identity -> the `family_sets` ids whose set
+    /// lists it, filled where a set is interned, so a native's holders are
+    /// the summaries listed here, not every summary.
+    pub family_by_member: FxHashMap<&'static str, Vec<u32>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinarr`): a loop over a
     /// primitive or an Array runs with every key (rule FORIN-KEYS off).
     pub forin_arr_sabotage: bool,
