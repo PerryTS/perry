@@ -221,7 +221,9 @@ struct Val {
     /// The web member it carries (at most one after a `meet`).
     ids: Vec<u32>,
     /// It is an integer by itself (integer typed-array read, bit result,
-    /// length) and no web member.
+    /// length) and no web member. A price input only: `.length` of any
+    /// local counts, so it may be a string's or an object's own `length`
+    /// (`{ length: 1.5 }`); no fact is made from it.
     int_source: bool,
     /// It is a double by itself and no web member.
     double: bool,
@@ -644,6 +646,11 @@ impl Walk<'_> {
                 self.expr(o);
                 self.int_source(Iv::int(0, i64::from(u32::MAX)))
             }
+            // Pricing only: the `length` of any local (an Array's, a
+            // string's, or an object's own `{ length: 1.5 }`) is priced as
+            // an integer source. The walk makes no interval and no fact
+            // from it; a wrong guess costs a conversion, never a value
+            // (members still need the solve's `int_range`).
             Expr::PropertyGet { object, property, .. }
                 if property == "length" && matches!(object.as_ref(), Expr::LocalGet(_)) =>
             {
