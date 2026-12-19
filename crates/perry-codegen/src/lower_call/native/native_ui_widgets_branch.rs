@@ -98,8 +98,13 @@
     // The callback fires once on the next vsync with (timestampMs, deltaMs).
     // Idiomatic loop: re-register from inside the callback.
     if module == "perry/ui" && method == "onFrame" && object.is_none() {
+        // The row (`PERRY_UI_HAND_TABLE`) is the one-argument call; any other
+        // arity is a compile error, never a dropped call.
         if args.len() != 1 {
-            return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
+            bail!(
+                "perry/ui: onFrame(callback) takes one argument, got {}.",
+                args.len()
+            );
         }
         let cb_box = lower_expr(ctx, &args[0])?;
         ctx.pending_declares
@@ -113,8 +118,13 @@
     // perry/ui.cancelFrame(id) — cancel a pending onFrame registration.
     // Accepts the pointer-tagged handle returned by `onFrame`.
     if module == "perry/ui" && method == "cancelFrame" && object.is_none() {
+        // The row (`PERRY_UI_HAND_TABLE`) is the one-argument call; any other
+        // arity is a compile error, never a dropped call.
         if args.len() != 1 {
-            return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
+            bail!(
+                "perry/ui: cancelFrame(id) takes one argument, got {}.",
+                args.len()
+            );
         }
         let id_box = lower_expr(ctx, &args[0])?;
         ctx.pending_declares
