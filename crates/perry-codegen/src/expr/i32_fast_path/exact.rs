@@ -90,6 +90,16 @@ enum Leaf {
     I32,
     /// An exact uint32 (`>>>`).
     U32,
+    /// INT64D: a local held in an i64 slot (`int64_local`).
+    I64(u32),
+    /// `Math.min` / `Math.max` of exact operands: a selection, so it makes
+    /// no value its operands did not have.
+    Sel,
+}
+
+/// `|v| < 2^bits` for every `v` in `[min, max]`.
+fn range_bits(range: crate::expr::range_facts::IntRange) -> u32 {
+    integer_magnitude_bits(range.min).max(integer_magnitude_bits(range.max))
 }
 
 fn leaf(ctx: &FnCtx<'_>, e: &Expr) -> Option<(Leaf, u32)> {
@@ -100,12 +110,27 @@ fn leaf(ctx: &FnCtx<'_>, e: &Expr) -> Option<(Leaf, u32)> {
         Expr::Binary {
             op: BinaryOp::UShr, ..
         } => Some((Leaf::U32, I32_CHAIN_LEAF_BITS)),
+        // Before the int32 leaf: a loop fact may bound the local inside
+        // int32 here, but its integer is the slot, not a conversion.
+        Expr::LocalGet(id) if ctx.i64_local_slots.contains_key(id) => {
+            let range = crate::expr::int64_local::range(ctx, *id)?;
+            Some((Leaf::I64(*id), range_bits(range)))
+        }
         _ if super::temps::exact(ctx, e) => Some((
             Leaf::I32,
             // The chain's own bound where it has one (`x & 0xffff`: 16).
             super::region_i32_chain_bits(ctx, e)
                 .map_or(I32_CHAIN_LEAF_BITS, |b| b.min(I32_CHAIN_LEAF_BITS)),
         )),
+        Expr::MathMin(args) | Expr::MathMax(args)
+            if !args.is_empty() && super::temps::enabled() =>
+        {
+            let mut out = 0;
+            for a in args {
+                out = out.max(bits(ctx, a)?);
+            }
+            Some((Leaf::Sel, out))
+        }
         _ => None,
     }
 }
@@ -145,7 +170,51 @@ fn chain_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
     } else {
         l.max(r) + 1
     };
-    (b <= cap()).then_some(b)
+    if b <= cap() {
+        return Some(b);
+    }
+    // The operand widths alone pass 2^53: the operation's own interval,
+    // where the range proofs have one, is the mathematical result's (every
+    // operand is an exact integer), and inside 2^53 that is the JS value.
+    let own = range_bits(crate::expr::range_facts::int_range_expr(ctx, e)?);
+    (own <= F64_EXACT_INTEGER_BITS).then_some(own)
+}
+
+/// `e` (an exact chain or leaf) reads an i64-slot local.
+fn has_wide(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        Expr::Binary { left, right, .. } if chain_bits(ctx, e).is_some() => {
+            has_wide(ctx, left) || has_wide(ctx, right)
+        }
+        Expr::LocalGet(id) => ctx.i64_local_slots.contains_key(id),
+        Expr::MathMin(args) | Expr::MathMax(args)
+            if matches!(leaf(ctx, e), Some((Leaf::Sel, _))) =>
+        {
+            args.iter().any(|a| has_wide(ctx, a))
+        }
+        _ => false,
+    }
+}
+
+/// The magnitude bits of `e` when it is an exact chain or an exact leaf.
+pub(crate) fn int_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    if !enabled() {
+        return None;
+    }
+    bits(ctx, e)
+}
+
+/// The magnitude bits of `e` when it is an exact chain with an operation
+/// ([`sum_bits`]), or any exact form that reads an i64-slot local (a bare
+/// one included: its integer is at hand).
+pub(crate) fn wide_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    sum_bits(ctx, e).or_else(|| {
+        if enabled() && has_wide(ctx, e) {
+            bits(ctx, e)
+        } else {
+            None
+        }
+    })
 }
 
 /// The magnitude bits of `e` when it is an exact chain with at least one
@@ -198,6 +267,39 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
             // A uint32 is 32 bits wide, so its chain is i64.
             let d = crate::expr::lower_expr(ctx, e)?;
             Ok(ctx.block().fptosi(DOUBLE, &d, I64))
+        }
+        Leaf::I64(id) => {
+            let Some(k) = crate::expr::int64_local::load(ctx, id) else {
+                anyhow::bail!("exact_sum: i64 leaf without a slot");
+            };
+            Ok(match width {
+                // The caller's bound fits i32, so the low half is the value.
+                Width::I32 => ctx.block().trunc(I64, &k, I32),
+                Width::I64 => k,
+            })
+        }
+        Leaf::Sel => {
+            let (Expr::MathMin(args) | Expr::MathMax(args)) = e else {
+                anyhow::bail!("exact_sum: not a selection");
+            };
+            let f = if matches!(e, Expr::MathMin(_)) {
+                "smin"
+            } else {
+                "smax"
+            };
+            // Every argument is evaluated, in order.
+            let mut vals = Vec::with_capacity(args.len());
+            for a in args {
+                vals.push(lower(ctx, a, width)?);
+            }
+            let mut acc = vals[0].clone();
+            for v in &vals[1..] {
+                let blk = ctx.block();
+                let r = blk.fresh_reg();
+                blk.emit_raw(format!("{r} = call {ty} @llvm.{f}.{ty}({ty} {acc}, {ty} {v})"));
+                acc = r;
+            }
+            Ok(acc)
         }
     }
 }
@@ -277,6 +379,11 @@ fn lower_pair(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
             let k = ctx.block().fptosi(DOUBLE, &d, I64);
             Ok((k, d))
         }
+        Leaf::I64(_) | Leaf::Sel => {
+            let k = lower(ctx, e, Width::I64)?;
+            let d = ctx.block().sitofp(I64, &k, DOUBLE);
+            Ok((k, d))
+        }
     }
 }
 
@@ -287,7 +394,7 @@ pub(crate) fn try_lower_i64(
     e: &Expr,
     consumer: &str,
 ) -> Result<Option<String>> {
-    let Some(b) = sum_bits(ctx, e) else {
+    let Some(b) = wide_bits(ctx, e) else {
         miss(ctx, e, consumer);
         return Ok(None);
     };
@@ -304,8 +411,10 @@ fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
         Expr::Integer(_) => true,
         Expr::LocalGet(id) => {
-            matches!(ctx.local_slot_reps.get(id), Some(crate::expr::SlotRep::I32))
-                || (ctx.i32_counter_slots.contains_key(id)
+            matches!(
+                ctx.local_slot_reps.get(id),
+                Some(crate::expr::SlotRep::I32 | crate::expr::SlotRep::I64)
+            ) || (ctx.i32_counter_slots.contains_key(id)
                     && !ctx.numeric_accumulator_f64_slots.contains_key(id)
                     && ctx.receiver_descriptors.rooted_box_slot(*id).is_none())
         }
@@ -326,6 +435,10 @@ fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             BinaryOp::Mul => never_neg_zero(ctx, left),
             _ => false,
         },
+        // A selection of operands none of which is -0.
+        Expr::MathMin(args) | Expr::MathMax(args) => {
+            args.iter().all(|a| never_neg_zero(ctx, a))
+        }
         _ => false,
     }
 }
@@ -343,6 +456,11 @@ fn native_leaves(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         }
         Expr::Integer(_) => true,
         Expr::LocalGet(_) => never_neg_zero(ctx, e),
+        Expr::MathMin(args) | Expr::MathMax(args)
+            if matches!(leaf(ctx, e), Some((Leaf::Sel, _))) =>
+        {
+            args.iter().all(|a| native_leaves(ctx, a))
+        }
         Expr::Binary {
             op:
                 BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr,
@@ -382,7 +500,9 @@ pub(crate) fn try_lower_double(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<S
         }
         return Ok(None);
     }
-    if b <= 31 {
+    // A chain inside int32 is the i32 chain's, unless it reads an i64 slot:
+    // its integer is then at hand, and a double sum of it would convert.
+    if b <= 31 && !has_wide(ctx, e) {
         return Ok(None);
     }
     note(ctx, e, b, "dbl", Width::I64);
@@ -433,7 +553,10 @@ pub(crate) fn try_lower_compare(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<
     let (Some(l), Some(r)) = (bits(ctx, left), bits(ctx, right)) else {
         return Ok(None);
     };
-    if sum_bits(ctx, left).max(sum_bits(ctx, right)).unwrap_or(0) <= 31 {
+    if sum_bits(ctx, left).max(sum_bits(ctx, right)).unwrap_or(0) <= 31
+        && !has_wide(ctx, left)
+        && !has_wide(ctx, right)
+    {
         return Ok(None);
     }
     note(ctx, e, l.max(r), "cmp", Width::I64);

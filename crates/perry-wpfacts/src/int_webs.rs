@@ -24,7 +24,9 @@
 //! the operation in integers; where the two disagree the code is correct
 //! and pays one conversion.
 //!
-//! Phase 1 admits the int32 interval only (`BOUND`).
+//! A member's interval lies in ±(2^53 - 1) (`WIDE`), the integers a double
+//! holds exactly; a member inside int32 is an `I32`, a wider one an `I64`,
+//! and a web with a wide member is priced with the int64 costs.
 
 use crate::bindings::{ModuleBindings, Rep};
 use crate::model::range::eval;
@@ -120,9 +122,7 @@ struct Table {
 /// `signatures::call_borders`.
 pub(crate) type Borders = HashMap<(u32, u32), ((u32, u32), Option<(i64, i64)>)>;
 
-/// The interval a web member may have in this phase.
-const BOUND: Iv = Iv::I32;
-/// Every integer a double holds exactly: the bound of an int64 web (phase 2).
+/// Every integer a double holds exactly: the interval a web member may have.
 const WIDE: Iv = Iv { lo: -SAFE + 1, hi: SAFE - 1, nz: false };
 const SAFE: i64 = 1 << 53;
 
@@ -327,7 +327,7 @@ impl Walk<'_> {
         Val { iv: exact(iv).then_some(iv), ..Default::default() }
     }
 
-    /// `a op b`, an integer operation when its own result stays in `BOUND`.
+    /// `a op b`, an integer operation when its own result stays in the walk's bound.
     fn arith(&mut self, op: RangeOp, a: Val, b: Val) -> Val {
         let iv = match (a.iv, b.iv) {
             (Some(x), Some(y)) => Some(eval(op, x, y)).filter(|r| exact(*r) && r.within(self.bound)),
@@ -984,7 +984,7 @@ fn price(
 }
 
 /// Decides every web of every module and writes the answer into the
-/// members' `rep` (`Rep::I32` or `Rep::F64`). A local outside every web (a
+/// members' `rep` (`Rep::I32`, `Rep::I64` or `Rep::F64`). A local outside every web (a
 /// captured one, a module-level one) keeps the answer `rep_of` gave it.
 /// One module's webs under `bound`: the members' intervals, the members,
 /// their union-find and each web's (saving, cost).
@@ -1099,34 +1099,7 @@ pub(crate) fn collect(
 ) {
     for (mi, mb) in bindings.iter_mut().enumerate().take(modules.len()) {
         let m = modules[mi].1;
-        // Diagnostics only: the decisions the int64 bound would give
-        // (`# iweb64`). Nothing reads them yet.
-        if let Some(p) = probe.as_deref_mut() {
-            if let Some(mut s) = solve(m, mb, WIDE, costs, mi, borders, None) {
-                let mut size: HashMap<u32, u32> = HashMap::new();
-                for &x in &s.eligible {
-                    *size.entry(find_in(&mut s.union, x)).or_default() += 1;
-                }
-                let mut ids: Vec<u32> = s.eligible.iter().copied().collect();
-                ids.sort_unstable();
-                for id in ids {
-                    let web = find_in(&mut s.union, id);
-                    let (saving, cost) = s.prices.get(&web).copied().unwrap_or((0, 0));
-                    let iv = s.range[&id];
-                    let now = match (saving > 0 && saving >= cost, iv.within(Iv::I32)) {
-                        (false, _) => "f64",
-                        (true, true) => "i32",
-                        (true, false) => "i64",
-                    };
-                    let (lo, hi) = (iv.lo, iv.hi);
-                    p.push(format!(
-                        "# iweb64 module={mi} local={id} range=[{lo},{hi}] now={now} web={web} members={} saving={saving} cost={cost}",
-                        size[&web],
-                    ));
-                }
-            }
-        }
-        let Some(mut s) = solve(m, mb, BOUND, costs, mi, borders, probe.as_deref_mut()) else {
+        let Some(mut s) = solve(m, mb, WIDE, costs, mi, borders, probe.as_deref_mut()) else {
             continue;
         };
         let mut size: HashMap<u32, u32> = HashMap::new();
@@ -1141,7 +1114,13 @@ pub(crate) fn collect(
             let (saving, cost) = s.prices.get(&web).copied().unwrap_or((0, 0));
             let integer = saving > 0 && saving >= cost;
             let was = b.rep;
-            b.rep = if integer { Rep::I32 } else { Rep::F64 };
+            // A member is as wide as its own interval: the web is one
+            // decision, the width is each member's.
+            b.rep = match (integer, s.range[id].within(Iv::I32)) {
+                (false, _) => Rep::F64,
+                (true, true) => Rep::I32,
+                (true, false) => Rep::I64,
+            };
             if let Some(p) = probe.as_deref_mut() {
                 let (lo, hi) = (s.range[id].lo, s.range[id].hi);
                 p.push(format!(

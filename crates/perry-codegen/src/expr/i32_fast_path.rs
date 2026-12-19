@@ -1391,11 +1391,12 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
     }
     let value = match e {
         Expr::Integer(n) => Some((*n as i32).to_string()),
-        Expr::LocalGet(id) => ctx
-            .i32_counter_slots
-            .get(id)
-            .cloned()
-            .map(|slot| ctx.block().load(I32, &slot)),
+        Expr::LocalGet(id) => match ctx.i32_counter_slots.get(id).cloned() {
+            Some(slot) => Some(ctx.block().load(I32, &slot)),
+            // INT64D: ToInt32 of an i64-slot local is its low half.
+            None => super::int64_local::load(ctx, *id)
+                .map(|k| ctx.block().trunc(crate::types::I64, &k, I32)),
+        },
         Expr::MathImul(a, b) => {
             let l = lower_imul_operand_i32(ctx, a)?;
             let r = lower_imul_operand_i32(ctx, b)?;
@@ -1882,6 +1883,9 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         Expr::LocalGet(id) => {
             if let Some(slot) = ctx.i32_counter_slots.get(id).cloned() {
                 ctx.block().load(I32, &slot)
+            } else if let Some(k) = super::int64_local::load(ctx, *id) {
+                // INT64D: ToInt32 of an i64-slot local is its low half.
+                ctx.block().trunc(crate::types::I64, &k, I32)
             } else if let Some(v) = fact_const_i32_leaf(ctx_i32_chain_env(ctx), *id) {
                 // R-CONST-LEAF: the folded read (its check-mode witness
                 // included) is the literal.

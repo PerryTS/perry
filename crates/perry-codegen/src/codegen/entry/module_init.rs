@@ -605,6 +605,7 @@ pub(super) fn compile_module_init(
         nopoll_region_sites: Default::default(),
         call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
+        i64_local_slots: std::collections::HashMap::new(),
         local_slot_reps: HashMap::new(),
         // #7109: this entry body selects canonical i32/u32/Str on the same
         // per-value rules as a function body. Phase 1 (#6903) excluded it

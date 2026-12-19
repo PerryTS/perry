@@ -177,6 +177,10 @@ pub(crate) fn bind_params(ctx: &mut crate::expr::FnCtx<'_>, number_params: &Hash
     let mut ids: Vec<u32> = number_params.iter().copied().collect();
     ids.sort_unstable();
     for id in ids {
+        // INT64D: an `I64` parameter is converted once, into its i64 slot.
+        if crate::expr::int64_local::bind_param(ctx, id) {
+            continue;
+        }
         if local(ctx, id) != Some(FactsRep::I32)
             || ctx.local_slot_reps.contains_key(&id)
             || ctx.i32_counter_slots.contains_key(&id)

@@ -1660,6 +1660,7 @@ pub(super) fn compile_function(
         element_shape_loop_facts: Vec::new(),
         // Specialized entries seed the canonical-i32 registry with their raw
         // i32 params (empty otherwise — identical to the pre-phase behavior).
+        i64_local_slots: std::collections::HashMap::new(),
         local_slot_reps: spec_i32_param_slots
             .keys()
             .map(|id| (*id, crate::expr::SlotRep::I32))

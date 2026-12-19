@@ -413,7 +413,14 @@ pub(crate) fn facts_local_ranges() -> bool {
 /// control `PERRY_FACTS_SABOTAGE=localrange` claims the interval's lower
 /// bound alone.
 pub(crate) fn facts_local_range(ctx: &FnCtx<'_>, id: u32) -> Option<IntRange> {
-    if !facts_local_ranges() || ctx.wpfacts_off || !ctx.facts_int32_locals.contains(&id) {
+    if !facts_local_ranges() || ctx.wpfacts_off {
+        return None;
+    }
+    // INT64D: an i64-slot local's interval is the same proof, one width up.
+    if let Some(range) = super::int64_local::range(ctx, id) {
+        return Some(range);
+    }
+    if !ctx.facts_int32_locals.contains(&id) {
         return None;
     }
     let &(min, max) = ctx.wpfacts.int32_ranges.get(&id)?;
