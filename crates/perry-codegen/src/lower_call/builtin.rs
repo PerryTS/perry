@@ -165,6 +165,25 @@ fn lower_stream_ctor_args(
     Ok((named, object, extra_values))
 }
 
+/// The checked `endings` of a Blob / File options literal
+/// (`js_blob_options_endings`: ToString, may run code; true for "native"), or
+/// false when the literal has no `endings`.
+fn blob_endings_native(
+    ctx: &mut FnCtx<'_>,
+    group: &mut RootedGroup<'_>,
+    endings_root: Option<usize>,
+) -> Result<String> {
+    match endings_root {
+        Some(root) => {
+            let endings = group.reread(ctx, root)?;
+            Ok(ctx
+                .block()
+                .call(DOUBLE, "js_blob_options_endings", &[(DOUBLE, &endings)]))
+        }
+        None => Ok(double_literal(f64::from_bits(crate::nanbox::TAG_FALSE))),
+    }
+}
+
 pub(super) fn lower_sqlite_database_ctor<'a>(
     ctx: &mut FnCtx<'_>,
     args: &'a [Expr],
@@ -1017,19 +1036,31 @@ pub(super) fn lower_builtin_new<'a>(
                 None
             };
             // Options that are no literal are read at run time, as WebIDL
-            // reads a BlobPropertyBag: `endings`, then `type` ([[Get]]).
+            // reads a BlobPropertyBag: `endings`, then `type` ([[Get]]);
+            // then `endings` is checked (node `lib/internal/blob.js`).
             if args.len() >= 2 && props_opt.is_none() {
                 return rooting::with_scoped_arguments(ctx, args, |ctx, a| {
-                    super::config_reads_of(ctx, &a[1], &["endings", "type"], |ctx, r| -> Result<String> {
-                        let parts = lower_expr(ctx, &a[0])?;
-                        let type_str = lower_expr(ctx, &r[1])?;
-                        let handle = ctx.block().call(
-                            DOUBLE,
-                            "js_blob_new",
-                            &[(DOUBLE, &parts), (DOUBLE, &type_str)],
-                        );
-                        Ok(handle)
-                    })
+                    super::config_reads_of(
+                        ctx,
+                        &a[1],
+                        &["endings", "type"],
+                        |ctx, r| -> Result<String> {
+                            let endings = lower_expr(ctx, &r[0])?;
+                            let native = ctx.block().call(
+                                DOUBLE,
+                                "js_blob_options_endings",
+                                &[(DOUBLE, &endings)],
+                            );
+                            let parts = lower_expr(ctx, &a[0])?;
+                            let type_str = lower_expr(ctx, &r[1])?;
+                            let handle = ctx.block().call(
+                                DOUBLE,
+                                "js_blob_new",
+                                &[(DOUBLE, &parts), (DOUBLE, &type_str), (DOUBLE, &native)],
+                            );
+                            Ok(handle)
+                        },
+                    )
                 })
                 .map(Some);
             }
@@ -1040,22 +1071,32 @@ pub(super) fn lower_builtin_new<'a>(
                 None => None,
             };
             let mut type_root: Option<usize> = None;
+            let mut endings_root: Option<usize> = None;
             if args.len() >= 2 {
                 if let Some(props) = &props_opt {
+                    // The `endings` check below may run code: every value
+                    // read back after it is rooted.
+                    let checks_endings = props.iter().any(|(k, _)| k == "endings");
                     for (i, (k, vexpr)) in props.iter().enumerate() {
-                        let collects = rooting::any_operand_may_collect(
-                            ctx,
-                            props[i + 1..].iter().map(|(_, later)| later),
-                        );
+                        let collects = checks_endings
+                            || rooting::any_operand_may_collect(
+                                ctx,
+                                props[i + 1..].iter().map(|(_, later)| later),
+                            );
                         let root = blob_group.lower(ctx, vexpr, collects)?;
-                        if k == "type" {
-                            type_root = Some(root);
+                        match k.as_str() {
+                            "type" => type_root = Some(root),
+                            "endings" => endings_root = Some(root),
+                            _ => {}
                         }
                     }
                 } else {
                     blob_group.lower(ctx, &args[1], false)?;
                 }
             }
+            // `endings` is checked (ToString may run code) before the other
+            // values are read back.
+            let native = blob_endings_native(ctx, &mut blob_group, endings_root)?;
             let parts = match parts_root {
                 Some(root) => blob_group.reread(ctx, root)?,
                 None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
@@ -1067,7 +1108,7 @@ pub(super) fn lower_builtin_new<'a>(
             let handle = ctx.block().call(
                 DOUBLE,
                 "js_blob_new",
-                &[(DOUBLE, &parts), (DOUBLE, &type_str)],
+                &[(DOUBLE, &parts), (DOUBLE, &type_str), (DOUBLE, &native)],
             );
             blob_group.release(ctx);
             Ok(Some(handle))
@@ -1082,31 +1123,60 @@ pub(super) fn lower_builtin_new<'a>(
                 None
             };
             // Options that are no literal are read at run time, as WebIDL
-            // reads a FilePropertyBag: `endings`, `type`, then `lastModified`.
+            // reads a FilePropertyBag: `endings`, `type` ([[Get]]); node then
+            // checks `endings`, converts `type` (the Blob constructor) and
+            // only then reads `lastModified` (`lib/internal/file.js`).
             if args.len() >= 3 && props_opt.is_none() {
                 return rooting::with_scoped_arguments(ctx, args, |ctx, a| {
                     super::config_reads_of(
                         ctx,
                         &a[2],
-                        &["endings", "type", "lastModified"],
+                        &["endings", "type"],
                         |ctx, r| -> Result<String> {
-                            let parts = lower_expr(ctx, &a[0])?;
-                            let name = lower_expr(ctx, &a[1])?;
-                            let type_str = lower_expr(ctx, &r[1])?;
-                            // NaN: "use Date.now()" inside the runtime helper.
-                            let last_modified =
-                                super::config_or(ctx, &r[2], &double_literal(f64::NAN))?;
-                            let handle = ctx.block().call(
+                            let endings = lower_expr(ctx, &r[0])?;
+                            let native = ctx.block().call(
                                 DOUBLE,
-                                "js_file_new",
-                                &[
-                                    (DOUBLE, &parts),
-                                    (DOUBLE, &name),
-                                    (DOUBLE, &type_str),
-                                    (DOUBLE, &last_modified),
-                                ],
+                                "js_blob_options_endings",
+                                &[(DOUBLE, &endings)],
                             );
-                            Ok(handle)
+                            let ty = lower_expr(ctx, &r[1])?;
+                            let type_str =
+                                ctx.block()
+                                    .call(DOUBLE, "js_blob_options_type", &[(DOUBLE, &ty)]);
+                            rooting::with_scoped_values(
+                                ctx,
+                                &[(type_str.as_str(), None)],
+                                |ctx, t| {
+                                    super::config_reads_of(
+                                        ctx,
+                                        &a[2],
+                                        &["lastModified"],
+                                        |ctx, lm| {
+                                            let parts = lower_expr(ctx, &a[0])?;
+                                            let name = lower_expr(ctx, &a[1])?;
+                                            let type_str = lower_expr(ctx, &t[0])?;
+                                            // NaN: "use Date.now()" inside the runtime helper.
+                                            let last_modified = super::config_or(
+                                                ctx,
+                                                &lm[0],
+                                                &double_literal(f64::NAN),
+                                            )?;
+                                            let handle = ctx.block().call(
+                                                DOUBLE,
+                                                "js_file_new",
+                                                &[
+                                                    (DOUBLE, &parts),
+                                                    (DOUBLE, &name),
+                                                    (DOUBLE, &type_str),
+                                                    (DOUBLE, &last_modified),
+                                                    (DOUBLE, &native),
+                                                ],
+                                            );
+                                            Ok(handle)
+                                        },
+                                    )
+                                },
+                            )
                         },
                     )
                 })
@@ -1124,17 +1194,23 @@ pub(super) fn lower_builtin_new<'a>(
             };
             let mut type_root: Option<usize> = None;
             let mut last_modified_root: Option<usize> = None;
+            let mut endings_root: Option<usize> = None;
             if args.len() >= 3 {
                 if let Some(props) = &props_opt {
+                    // The `endings` check below may run code: every value
+                    // read back after it is rooted.
+                    let checks_endings = props.iter().any(|(k, _)| k == "endings");
                     for (i, (k, vexpr)) in props.iter().enumerate() {
-                        let collects = rooting::any_operand_may_collect(
-                            ctx,
-                            props[i + 1..].iter().map(|(_, later)| later),
-                        );
+                        let collects = checks_endings
+                            || rooting::any_operand_may_collect(
+                                ctx,
+                                props[i + 1..].iter().map(|(_, later)| later),
+                            );
                         let root = file_group.lower(ctx, vexpr, collects)?;
                         match k.as_str() {
                             "type" => type_root = Some(root),
                             "lastModified" => last_modified_root = Some(root),
+                            "endings" => endings_root = Some(root),
                             _ => {}
                         }
                     }
@@ -1142,6 +1218,7 @@ pub(super) fn lower_builtin_new<'a>(
                     file_group.lower(ctx, &args[2], false)?;
                 }
             }
+            let native = blob_endings_native(ctx, &mut file_group, endings_root)?;
             let undef = || double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let parts = match parts_root {
                 Some(root) => file_group.reread(ctx, root)?,
@@ -1168,6 +1245,7 @@ pub(super) fn lower_builtin_new<'a>(
                     (DOUBLE, &name),
                     (DOUBLE, &type_str),
                     (DOUBLE, &last_modified),
+                    (DOUBLE, &native),
                 ],
             );
             file_group.release(ctx);

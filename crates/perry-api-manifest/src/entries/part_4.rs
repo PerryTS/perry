@@ -684,6 +684,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
         TypeSpec::Void,
     ),
     method("perry/system", "notificationSend", false, None),
+    method("perry/system", "notificationSchedule", false, None),
     method("perry/system", "notificationCancel", false, None),
     method("perry/system", "notificationOnTap", false, None),
     method("perry/system", "notificationOnReceive", false, None),

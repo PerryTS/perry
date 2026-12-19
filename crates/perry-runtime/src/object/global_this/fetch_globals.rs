@@ -828,8 +828,21 @@ pub(crate) extern "C" fn global_this_blob_thunk(
     parts: f64,
     options: f64,
 ) -> f64 {
-    let type_value = global_this_fetch_option(options, b"type");
-    super::super::global_fetch::call_global_blob_new(parts, type_value)
+    // BlobPropertyBag in dictionary order: [[Get]] `endings`, `type`, then
+    // `endings` is checked (node `lib/internal/blob.js`).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let parts = scope.root_nanbox_f64(parts);
+    let options = scope.root_nanbox_f64(options);
+    let endings = global_this_fetch_option(options.get_nanbox_f64(), b"endings");
+    let endings = scope.root_nanbox_f64(endings);
+    let type_value = global_this_fetch_option(options.get_nanbox_f64(), b"type");
+    let type_value = scope.root_nanbox_f64(type_value);
+    let native = crate::object::blob_options::js_blob_options_endings(endings.get_nanbox_f64());
+    super::super::global_fetch::call_global_blob_new(
+        parts.get_nanbox_f64(),
+        type_value.get_nanbox_f64(),
+        native,
+    )
 }
 
 pub(crate) extern "C" fn global_this_file_thunk(
@@ -839,14 +852,33 @@ pub(crate) extern "C" fn global_this_file_thunk(
     name: f64,
     options: f64,
 ) -> f64 {
-    let type_value = global_this_fetch_option(options, b"type");
-    let last_modified = global_this_fetch_option(options, b"lastModified");
+    // FilePropertyBag: [[Get]] `endings`, `type`, check `endings`, ToString
+    // `type`, then [[Get]] `lastModified` (node `lib/internal/file.js` reads
+    // it after the Blob constructor).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let parts = scope.root_nanbox_f64(parts);
+    let name = scope.root_nanbox_f64(name);
+    let options = scope.root_nanbox_f64(options);
+    let endings = global_this_fetch_option(options.get_nanbox_f64(), b"endings");
+    let endings = scope.root_nanbox_f64(endings);
+    let type_value = global_this_fetch_option(options.get_nanbox_f64(), b"type");
+    let type_value = scope.root_nanbox_f64(type_value);
+    let native = crate::object::blob_options::js_blob_options_endings(endings.get_nanbox_f64());
+    let type_value = crate::object::blob_options::js_blob_options_type(type_value.get_nanbox_f64());
+    let type_value = scope.root_nanbox_f64(type_value);
+    let last_modified = global_this_fetch_option(options.get_nanbox_f64(), b"lastModified");
     let last_modified = if last_modified.to_bits() == crate::value::TAG_UNDEFINED {
         f64::NAN
     } else {
         last_modified
     };
-    super::super::global_fetch::call_global_file_new(parts, name, type_value, last_modified)
+    super::super::global_fetch::call_global_file_new(
+        parts.get_nanbox_f64(),
+        name.get_nanbox_f64(),
+        type_value.get_nanbox_f64(),
+        last_modified,
+        native,
+    )
 }
 
 pub(crate) extern "C" fn global_this_headers_thunk(

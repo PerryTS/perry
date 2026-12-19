@@ -261,8 +261,8 @@ pub(super) unsafe fn install_fetch_registrations() {
         );
         fn js_register_global_fetch_notify_abort(f: extern "C" fn(i64));
         fn js_register_global_fetch_constructors(
-            blob_new: unsafe extern "C" fn(f64, f64) -> f64,
-            file_new: unsafe extern "C" fn(f64, f64, f64, f64) -> f64,
+            blob_new: unsafe extern "C" fn(f64, f64, f64) -> f64,
+            file_new: unsafe extern "C" fn(f64, f64, f64, f64, f64) -> f64,
             headers_new: extern "C" fn() -> f64,
             headers_init_from_value: unsafe extern "C" fn(f64, f64) -> f64,
             request_new: unsafe extern "C" fn(f64, f64) -> f64,
