@@ -201,17 +201,20 @@ pub(crate) fn lower_new_non_ident(
         object, property, ..
     } = callee.as_ref()
     {
-        if is_global_object_expr(ctx, object.as_ref())
-            && matches!(property.as_str(), "Symbol" | "BigInt" | "Math")
-        {
-            return Ok(nonconstructable_builtin_throw_expr(
-                property,
-                args,
-                new_expr.span.lo.0,
-            ));
-        }
-        if is_global_object_expr(ctx, object.as_ref()) && is_fetch_constructor_name(property) {
-            ctx.uses_fetch = true;
+        if is_global_object_expr(ctx, object.as_ref()) {
+            if matches!(property.as_str(), "Symbol" | "BigInt" | "Math") {
+                return Ok(nonconstructable_builtin_throw_expr(
+                    property,
+                    args,
+                    new_expr.span.lo.0,
+                ));
+            }
+            let is_fetch = is_fetch_constructor_name(property);
+            if is_fetch || property == "WebSocket" {
+                ctx.uses_fetch |= is_fetch;
+                // Normalize globalThis aliases while keeping the constructor lookup live.
+                return Ok(global_property_new_dynamic(property, args, new_byte_offset));
+            }
         }
         if matches!(object.as_ref(), Expr::NativeModuleRef(module)
             if module == "buffer" || module == "node:buffer")
