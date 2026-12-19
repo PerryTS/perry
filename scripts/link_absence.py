@@ -41,6 +41,7 @@ NEGATIVES = {
     "named_util_types": [],
     "named_events_constructor": [],
     "events_without_process_hooks": [],
+    "web_streams_without_compression": [],
     "without_json": ["global_json", "json_tape"],
     "bun_file_without_json": ["global_json", "json_tape"],
     "without_turnloop_net": ["turnloop_net"],

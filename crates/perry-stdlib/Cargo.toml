@@ -85,8 +85,14 @@ http-client = ["web-fetch"]
 # adds `streams-brotli` when the HIR references `CompressionStream` or
 # `DecompressionStream` (the format is a runtime string, so it cannot key on
 # the literal "brotli"), and on deferred dynamic code.
+# `streams-compression` is the install that registers the by-value
+# constructors (`const C = CompressionStream; new C(fmt)`) with the runtime.
+# Those reach the codec match, so they are installed only with
+# `streams-brotli`, never with `bundled-streams` alone: a prebuilt archive
+# compiles every codec and the linker keeps whatever an install references.
 bundled-streams = ["dep:flate2"]
-streams-brotli = ["bundled-streams", "dep:brotli"]
+streams-compression = ["bundled-streams"]
+streams-brotli = ["streams-compression", "dep:brotli"]
 
 # WebSocket — the global `WebSocket` client is served only by perry-ext-ws
 # (on turnloop; npm `ws` compiles from source). perry-stdlib's bundled `ws`

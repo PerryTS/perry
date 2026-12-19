@@ -282,6 +282,14 @@ pub(crate) fn feature_installer(
             ctx.uses_crypto_builtins,
         );
         features.extend(ctx.extra_stdlib_features.iter().copied());
+        // Same gate as the native link (`optimized_libs/driver.rs`): the
+        // by-value CompressionStream / DecompressionStream constructors are
+        // installed only for a program that can name them.
+        if features.contains("bundled-streams")
+            && (ctx.uses_web_compression_stream || perry_hir::has_deferred_dynamic_code_sites())
+        {
+            features.insert("streams-brotli");
+        }
         installer_callees(&wasi_stdlib_installs(
             &features.iter().map(|f| f.to_string()).collect(),
         ))
