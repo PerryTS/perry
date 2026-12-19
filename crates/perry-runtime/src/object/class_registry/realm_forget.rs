@@ -43,13 +43,16 @@ fn remove_range_from_map<V>(
 pub(crate) fn clear_class_identity_word(class_id: u32) {
     let proto_id = crate::object::shapes::PROTO_ID_CLASS | u64::from(class_id);
     if let Some(slot) = crate::object::shapes::identity_word_slot(proto_id) {
-        // SAFETY: a stable word of this agent's identity pages. Zero is the
-        // empty word (`shapes::clear_class_identity_words`). The dropped
+        // The class's birth word (R-CLASS-DECL-IMAGE): an unbuilt holder for
+        // a surfaced declaration, else the empty word.
+        let birth = super::declarations::class_identity_birth_word(class_id);
+        // SAFETY: a stable word of this agent's identity pages. The dropped
         // holder may be reachable in the open mark's snapshot only through
-        // this word (its carriers trace it): log it first (SATB).
+        // this word (its carriers trace it): log it first (SATB), then write
+        // the birth word.
         unsafe {
             crate::gc::satb_pre_store(slot as *const u64);
-            *slot = 0
+            *slot = birth
         };
     }
 }

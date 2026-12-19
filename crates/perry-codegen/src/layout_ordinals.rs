@@ -61,6 +61,14 @@ pub struct ProgramLayoutOrdinals {
     /// prototype identity is the class's own (a specialization shares its
     /// generic's, which only module init registers).
     pub class_rows: Vec<u32>,
+    /// R-CLASS-DECL-IMAGE: the compiled classes (ids below 2^16, sorted)
+    /// whose declaration constant the program table's declaration array
+    /// names; module init registers none of them. Empty for a catalog-only
+    /// (`dynamic_layouts`) image, whose modules keep the registration call.
+    pub class_decls: Vec<u32>,
+    /// The ids of `class_decls` (sorted) whose declaration publishes an
+    /// unbuilt holder word (a declared class: [`declaration_surfaced`]).
+    pub surfaced_classes: Vec<u32>,
     /// `--native-dynamic-layouts`: a catalog-only image (a native host's
     /// classic Script or worker image, run on an agent whose program image is
     /// the application's) whose class layouts are published dynamically; not
@@ -189,6 +197,8 @@ impl ProgramLayoutOrdinals {
             prototype_serial_end: perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
             empty_ordinary,
             class_rows: Vec::new(),
+            class_decls: Vec::new(),
+            surfaced_classes: Vec::new(),
             dynamic_layouts: false,
             reserved: WorkerReservation::default(),
         })
@@ -428,19 +438,88 @@ impl ProgramLayoutOrdinals {
         }
     }
 
-    /// The program table's lazy span fields after `count`
-    /// (`PerryProgramTableV1`): count, first row, padding, prototype serial
-    /// end, span.
+    /// The program table's header fields after `count`
+    /// (`PerryProgramTableV1`): lazy count, first row, class declaration
+    /// end, prototype serial end, span, declaration array, surfaced ids,
+    /// their count, padding.
     pub fn table_span_initializer(&self) -> String {
         let lazy = if self.lazy_count == 0 {
             "null"
         } else {
             "@perry_lazy_layouts"
         };
+        let (decls, surfaced) = (
+            if self.class_decls.is_empty() {
+                "null"
+            } else {
+                CLASS_DECLARATIONS_SYMBOL
+            },
+            if self.surfaced_classes.is_empty() {
+                "null"
+            } else {
+                SURFACED_CLASSES_SYMBOL
+            },
+        );
         format!(
-            "i32 {}, i32 {}, i32 0, i64 {}, ptr {lazy}",
-            self.lazy_count, self.lazy_first, self.prototype_serial_end,
+            "i32 {}, i32 {}, i32 {}, i64 {}, ptr {lazy}, ptr {decls}, ptr {surfaced}, i32 {}, i32 0",
+            self.lazy_count,
+            self.lazy_first,
+            self.class_decl_end(),
+            self.prototype_serial_end,
+            self.surfaced_classes.len(),
         )
+    }
+
+    /// The length of the program's declaration array: one past its highest
+    /// imaged class id.
+    pub fn class_decl_end(&self) -> u32 {
+        self.class_decls.last().map_or(0, |cid| cid + 1)
+    }
+
+    /// The globals the table names for its declaration array and surfaced
+    /// ids (empty without imaged classes). Each array element is the class's
+    /// hidden declaration constant, defined by the class's module.
+    pub fn class_declaration_globals(&self) -> Vec<String> {
+        if self.class_decls.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = self
+            .class_decls
+            .iter()
+            .map(|cid| {
+                format!(
+                    "@{} = external hidden constant i8",
+                    class_declaration_symbol(*cid)
+                )
+            })
+            .collect();
+        let mut slots = vec!["ptr null".to_owned(); self.class_decl_end() as usize];
+        for cid in &self.class_decls {
+            slots[*cid as usize] = format!("ptr @{}", class_declaration_symbol(*cid));
+        }
+        out.push(format!(
+            "{CLASS_DECLARATIONS_SYMBOL} = constant [{} x ptr] [{}], align 8",
+            slots.len(),
+            slots.join(", ")
+        ));
+        if !self.surfaced_classes.is_empty() {
+            out.push(format!(
+                "{SURFACED_CLASSES_SYMBOL} = constant [{} x i32] [{}], align 4",
+                self.surfaced_classes.len(),
+                self.surfaced_classes
+                    .iter()
+                    .map(|cid| format!("i32 {cid}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        out
+    }
+
+    /// R-CLASS-DECL-IMAGE: does the program table name class `cid`'s
+    /// declaration (so its module registers none at init)?
+    pub fn class_decl_imaged(&self, cid: u32) -> bool {
+        self.class_decls.binary_search(&cid).is_ok()
     }
 }
 
@@ -766,12 +845,12 @@ mod tests {
         assert_eq!(plan.entries[first as usize + 1].proto_kind, 2);
         assert!(plan
             .table_span_initializer()
-            .ends_with("ptr @perry_lazy_layouts"));
+            .contains("ptr @perry_lazy_layouts, ptr null, ptr null, i32 0, i32 0"));
         assert!(ProgramLayoutOrdinals::assign(native_inputs(), [])
             .unwrap()
             .table_span_initializer()
             .ends_with(&format!(
-                "i32 0, i32 {}, i32 0, i64 {}, ptr null",
+                "i32 0, i32 {}, i32 0, i64 {}, ptr null, ptr null, ptr null, i32 0, i32 0",
                 perry_abi::NATIVE_LAYOUT_ROWS,
                 perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL
             )));
@@ -1045,6 +1124,30 @@ pub(crate) fn emit_requests(
     }
 }
 
+const CLASS_DECLARATIONS_SYMBOL: &str = "@perry_program_class_declarations";
+const SURFACED_CLASSES_SYMBOL: &str = "@perry_program_surfaced_classes";
+
+/// Class `cid`'s declaration constant: hidden, so the seed unit's
+/// declaration array names it across modules.
+pub fn class_declaration_symbol(cid: u32) -> String {
+    format!("__perry_class_decl_{cid}")
+}
+
+/// R-CLASS-DECL-IMAGE: the one rule for a compiled class's surface: its
+/// declaration publishes an unbuilt holder word exactly when it is a
+/// declared class (codegen sets `CLASS_DECL_DECLARED` for every class that
+/// is not an object-literal shape, and the runtime's publish rule then
+/// writes the word: `declarations::declaration_surfaced`).
+pub fn declaration_surfaced(class: &perry_hir::Class) -> bool {
+    !class.name.starts_with("__AnonShape_")
+}
+
+/// R-CLASS-DECL-IMAGE: does the current plan's table name class `cid`'s
+/// declaration?
+pub(crate) fn class_decl_imaged(cid: u32) -> bool {
+    current_plan().class_decl_imaged(cid)
+}
+
 /// R-CLASS-ROW: does the seed unit publish the records of `shape`, a class
 /// content, so that module init mints nothing for it?
 pub(crate) fn class_row_published(shape: &crate::BirthShape) -> bool {
@@ -1260,4 +1363,40 @@ pub(crate) fn take_callable_requests() -> std::collections::BTreeSet<u32> {
 }
 pub(crate) fn merge_callable_requests(requests: std::collections::BTreeSet<u32>) {
     MODULE.with(|m| m.borrow_mut().emitted_requests.extend(requests));
+}
+
+#[cfg(test)]
+mod class_decl_tests {
+    use super::*;
+
+    /// R-CLASS-DECL-IMAGE: the table names the declaration array (one slot
+    /// per id up to the highest imaged class, null holes) and the surfaced ids.
+    #[test]
+    fn the_table_names_the_imaged_declarations_and_the_surfaced_ids() {
+        let mut plan = ProgramLayoutOrdinals::assign(native_inputs(), []).unwrap();
+        assert!(plan.class_declaration_globals().is_empty());
+        plan.class_decls = vec![2, 5];
+        plan.surfaced_classes = vec![5];
+        assert!(plan.class_decl_imaged(5) && !plan.class_decl_imaged(3));
+        let init = plan.table_span_initializer();
+        assert!(
+            init.starts_with(&format!(
+                "i32 0, i32 {}, i32 6, i64 ",
+                perry_abi::NATIVE_LAYOUT_ROWS
+            )),
+            "{init}"
+        );
+        assert!(init.ends_with("ptr null, ptr @perry_program_class_declarations, ptr @perry_program_surfaced_classes, i32 1, i32 0"), "{init}");
+        let globals = plan.class_declaration_globals().join("\n");
+        assert!(
+            globals.contains("@__perry_class_decl_2 = external hidden constant i8"),
+            "{globals}"
+        );
+        assert!(globals.contains("@perry_program_class_declarations = constant [6 x ptr] [ptr null, ptr null, ptr @__perry_class_decl_2, ptr null, ptr null, ptr @__perry_class_decl_5], align 8"), "{globals}");
+        assert!(
+            globals
+                .contains("@perry_program_surfaced_classes = constant [1 x i32] [i32 5], align 4"),
+            "{globals}"
+        );
+    }
 }

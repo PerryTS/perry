@@ -679,6 +679,11 @@ pub(super) fn emit_string_pool(
         for global in decl.globals {
             chunker.module().add_raw_global(global);
         }
+        // R-CLASS-DECL-IMAGE: the program table names this declaration;
+        // module init registers it only in a catalog-only image.
+        if crate::layout_ordinals::class_decl_imaged(decl.cid) {
+            continue;
+        }
         chunker.literals = local_classes
             .iter()
             .any(|(cid, class)| *cid == decl.cid && class.name.starts_with("__AnonShape_"));
