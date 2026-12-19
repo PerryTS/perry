@@ -682,6 +682,47 @@ mod tests {
     }
 
     #[test]
+    fn bun_serve_reaches_the_http_constructors_its_server_mints() {
+        // #16579: `Bun.serve` binds a net.Server (an EventEmitter) and births
+        // each request and response from node:http's constructors. No import
+        // names node:http, so the call itself reaches them.
+        for source in [
+            "Bun.serve({ port: 0, fetch: () => new Response('ok') });",
+            "import { serve } from 'bun'; serve({ port: 0, fetch: () => new Response('ok') });",
+            "const B = Bun; B.serve({ port: 0, fetch: () => new Response('ok') });",
+        ] {
+            let reach = reach(source);
+            assert!(!reach.is_full(), "{source}");
+            let plan = RealmPlan::from_reach(&reach).unwrap();
+            for layout in [
+                "NATIVE_CTOR_EVENT_EMITTER",
+                "NATIVE_CTOR_INCOMING_MESSAGE",
+                "NATIVE_CTOR_SERVER_RESPONSE",
+            ] {
+                assert!(
+                    plan.runtime_layouts
+                        .contains_key(&format!("%Layout:{layout}%")),
+                    "{source}: missing {layout}"
+                );
+            }
+        }
+        // Other Bun utilities, and a program binding named Bun, serve nothing.
+        for source in [
+            "console.log(Bun.version);",
+            "const Bun = { serve() {} }; Bun.serve();",
+            "import { Glob } from 'bun'; new Glob('*');",
+        ] {
+            let plan = RealmPlan::from_reach(&reach(source)).unwrap();
+            assert!(
+                !plan
+                    .runtime_layouts
+                    .contains_key("%Layout:NATIVE_CTOR_INCOMING_MESSAGE%"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn a_filehandle_reaches_the_streams_its_methods_mint() {
         // FileHandle.createReadStream/createWriteStream mint fs.ReadStream and
         // fs.WriteStream, whose constructor chains end at EventEmitter.

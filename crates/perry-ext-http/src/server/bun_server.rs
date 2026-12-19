@@ -12,12 +12,12 @@ use perry_ffi::{
 use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
 use crate::server::response::{response_state, response_state_mut};
 use crate::server::server::{
-    finalize_or_park_request, synthesize_default_response_if_needed, with_base_server,
-    with_base_server_mut, HttpPendingRequest, HttpServer,
+    finalize_or_park_request, object_handle, synthesize_default_response_if_needed,
+    with_base_server, with_base_server_mut, HttpPendingRequest, HttpServer,
 };
 use crate::server::types::{
     js_handle_clear_side_tables, js_promise_run_microtasks, js_value_is_closure,
-    read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
+    jsvalue_to_owned_string, read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
 };
 
 #[repr(C)]
@@ -77,10 +77,10 @@ enum PromiseStage {
 }
 
 /// A fetch/error promise still settling, parked on its server
-/// (`HttpServer::bun_promises`), whose scanner visits the response word and
-/// the promise.
+/// (`HttpServer::bun_promises`), whose scanner visits the request and response
+/// words and the promise.
 pub(crate) struct PendingPromise {
-    request_handle: i64,
+    request: f64,
     response: f64,
     fetch_request: f64,
     promise: i64,
@@ -89,6 +89,7 @@ pub(crate) struct PendingPromise {
 
 impl PendingPromise {
     pub(crate) fn scan(&mut self, visitor: &mut GcRootVisitor<'_>) {
+        visitor.visit_nanbox_f64_slot(&mut self.request);
         visitor.visit_nanbox_f64_slot(&mut self.response);
         visitor.visit_i64_slot(&mut self.promise);
     }
@@ -301,11 +302,79 @@ fn fetch_request_id(request: f64) -> usize {
     (request.to_bits() & PTR_MASK) as usize
 }
 
-fn request_url(server_handle: i64, request: &IncomingMessage) -> String {
+/// The head, body and peer of one request, copied out for the Fetch bridge.
+struct RequestHead {
+    url: String,
+    method: String,
+    raw_headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    remote_address: String,
+    remote_port: u16,
+}
+
+/// Copy a request's head. A server request is an ordinary `IncomingMessage`
+/// object: its own `url`, `method` and `rawHeaders` hold the head (the native
+/// copies are dropped at birth, `request_payload::alloc_parsed_request`), and
+/// its native state, materialized on demand, holds the body and the peer
+/// (#16579). A registry request (older direct callers) keeps all of it native.
+fn request_head(request: f64) -> Option<RequestHead> {
+    let handle = object_handle(request);
+    if !crate::server::request_payload::is_request(handle) {
+        let im = get_handle::<IncomingMessage>(handle)?;
+        return Some(RequestHead {
+            url: im.url.clone(),
+            method: im.method.clone(),
+            raw_headers: im.raw_headers.clone(),
+            body: im.body_bytes.clone(),
+            remote_address: im.remote_address.clone(),
+            remote_port: im.remote_port,
+        });
+    }
+    let scope = TransientRootScope::enter();
+    let request = scope.root_nanbox(request);
+    // `field` allocates its key and re-reads the rooted word.
+    let url = jsvalue_to_owned_string(f64::from_bits(field(&request, "url").bits()))?;
+    let method = jsvalue_to_owned_string(f64::from_bits(field(&request, "method").bits()))?;
+    let raw = field(&request, "rawHeaders");
+    let mut raw_headers = Vec::new();
+    if raw.is_pointer() {
+        // No allocation below: the array is read in place.
+        let array = raw.as_pointer::<perry_ffi::ArrayHeader>();
+        let len = unsafe { perry_ffi::js_array_length(array) };
+        let text = |i: u32| {
+            jsvalue_to_owned_string(f64::from_bits(
+                unsafe { perry_ffi::js_array_get(array, i) }.bits(),
+            ))
+        };
+        for i in (0..len.saturating_sub(1)).step_by(2) {
+            if let (Some(name), Some(value)) = (text(i), text(i + 1)) {
+                raw_headers.push((name, value));
+            }
+        }
+    }
+    // Materializing a lean request's state allocates: take the handle from
+    // the rooted word afterwards, and copy what is needed at once.
+    let im = unsafe { crate::server::request_payload::state(object_handle(request.get())) }?;
+    Some(RequestHead {
+        url,
+        method,
+        raw_headers,
+        body: im.body_bytes.clone(),
+        remote_address: im.remote_address.clone(),
+        remote_port: im.remote_port,
+    })
+}
+
+fn request_url(server_handle: i64, request: &RequestHead) -> String {
     if request.url.starts_with("http://") || request.url.starts_with("https://") {
         return request.url.clone();
     }
-    let authority = request.headers.get("host").cloned().unwrap_or_else(|| {
+    let host = request
+        .raw_headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+        .map(|(_, value)| value.clone());
+    let authority = host.unwrap_or_else(|| {
         get_handle::<HttpServer>(server_handle)
             .map(|server| {
                 let host = if server.bound_host.contains(':') && !server.bound_host.starts_with('[')
@@ -326,15 +395,15 @@ fn request_url(server_handle: i64, request: &IncomingMessage) -> String {
     format!("http://{authority}{path}")
 }
 
-fn make_fetch_request(server_handle: i64, request_handle: i64) -> Option<f64> {
-    let request = get_handle::<IncomingMessage>(request_handle)?;
-    let body = if request.body_bytes.is_empty() {
+fn make_fetch_request(server_handle: i64, request: f64) -> Option<f64> {
+    let request = request_head(request)?;
+    let body = if request.body.is_empty() {
         None
     } else {
-        Some(request.body_bytes.clone())
+        Some(request.body.clone())
     };
     let snapshot = serde_json::json!({
-        "url": request_url(server_handle, request),
+        "url": request_url(server_handle, &request),
         "method": request.method,
         "headers": request.raw_headers,
         "body": body,
@@ -349,7 +418,7 @@ fn make_fetch_request(server_handle: i64, request_handle: i64) -> Option<f64> {
         fetch_request_id(fetch_request),
         (
             server_handle as usize,
-            request.remote_address.clone(),
+            request.remote_address,
             request.remote_port,
         ),
     );
@@ -482,7 +551,7 @@ fn queue_promise(
     stage: PromiseStage,
 ) {
     let entry = PendingPromise {
-        request_handle: context.request_handle(),
+        request: context.request,
         response: context.response,
         fetch_request,
         promise: promise as i64,
@@ -586,7 +655,9 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
     // Rooted for the dispatch; each JS step below writes the fresh word back.
     let exchange_roots = TransientRootScope::enter();
     let res_root = exchange_roots.root_nanbox(pending.response);
-    let fetch_request = make_fetch_request(pending.server_handle, pending.request_handle());
+    let req_root = exchange_roots.root_nanbox(pending.request);
+    let fetch_request = make_fetch_request(pending.server_handle, req_root.get());
+    pending.request = req_root.get();
     pending.response = res_root.get();
     let Some(fetch_request) = fetch_request else {
         let reason = f64::from_bits(
@@ -641,7 +712,7 @@ pub(crate) fn process_pending_promises() -> i32 {
             let Some((request, response, promise)) = with_base_server(server, |s| {
                 s.bun_promises
                     .get(index)
-                    .map(|e| (e.request_handle, e.response, e.promise))
+                    .map(|e| (e.request, e.response, e.promise))
             })
             .flatten() else {
                 break;
@@ -652,14 +723,19 @@ pub(crate) fn process_pending_promises() -> i32 {
             } else {
                 unsafe { js_promise_state(promise_ptr) }
             };
-            let handles_alive = get_handle::<IncomingMessage>(request).is_some()
-                && response_state(crate::server::server::object_handle(response)).is_some();
+            // A request is a heap object (or, from older direct callers, a
+            // registry entry): either is still alive while it is a request.
+            let request_handle = object_handle(request);
+            let handles_alive = (crate::server::request_payload::is_request(request_handle)
+                || get_handle::<IncomingMessage>(request_handle).is_some())
+                && response_state(object_handle(response)).is_some();
             if state != 0 || !handles_alive {
                 if let Some(Some(entry)) = with_base_server_mut(server, |s| {
                     (index < s.bun_promises.len()).then(|| s.bun_promises.remove(index))
                 }) {
+                    let request = roots.root_nanbox(entry.request);
                     let response = roots.root_nanbox(entry.response);
-                    settled.push((server, entry, response, state, handles_alive));
+                    settled.push((server, entry, request, response, state, handles_alive));
                 }
             } else {
                 index += 1;
@@ -668,7 +744,7 @@ pub(crate) fn process_pending_promises() -> i32 {
     }
 
     let count = settled.len() as i32;
-    for (server_handle, entry, response, state, handles_alive) in settled {
+    for (server_handle, entry, request, response, state, handles_alive) in settled {
         if !handles_alive {
             remove_request_ip(entry.fetch_request);
             continue;
@@ -676,7 +752,7 @@ pub(crate) fn process_pending_promises() -> i32 {
         let mut context = HttpPendingRequest {
             exchange_slot: None,
             server_handle,
-            request: crate::server::request::handle_to_pointer_f64(entry.request_handle),
+            request: request.get(),
             response: response.get(),
             route: None,
             skip_default_response: false,
