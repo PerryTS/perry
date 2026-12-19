@@ -71,6 +71,7 @@ pub(super) fn match_packed_f64_versioned_loop(
         return packed_loop_reject("compare_op_not_lt");
     }
     if (!ctx.integer_locals.contains(&hoist.counter_id) && !proven_record_counter)
+        || crate::expr::int64_local::is_slot(ctx, hoist.counter_id)
         || !loop_counter_bounds_are_safe(ctx, hoist.counter_id, update, body)
         || !loop_counter_entry_i32_range_is_safe(init, hoist.counter_id)
     {

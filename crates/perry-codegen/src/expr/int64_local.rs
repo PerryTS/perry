@@ -74,6 +74,9 @@ pub(crate) fn admits(ctx: &FnCtx<'_>, id: u32) -> bool {
         && !ctx.i32_counter_slots.contains_key(&id)
         && !ctx.local_slot_reps.contains_key(&id)
         && !ctx.numeric_accumulator_f64_slots.contains_key(&id)
+        // An overflow-exit counter is lowered by its own tier, which owns
+        // the counter's int32 storage (`stmt/loops/overflow_exit`).
+        && !ctx.native_facts.overflow_exit_counters().contains(&id)
 }
 
 /// Local `id` is held in an i64 slot.
@@ -159,12 +162,48 @@ fn witness(ctx: &mut FnCtx<'_>, value: &str, id: u32) {
         ok = blk.and(I1, &ok, &not_nz);
     }
     crate::verify_facts::tick(ctx);
+    admit(ctx, &ok, id, value);
+}
+
+/// Check mode: the stepped integer `k` of local `id` is inside the facts'
+/// interval. An integer is integral and never `-0`, so this is the whole
+/// claim of [`witness`]. It is not counted (`verify_facts::tick`): the
+/// local's first store is, and a counted step would make an empty counter
+/// loop pay an atomic add per iteration.
+fn witness_step(ctx: &mut FnCtx<'_>, k: &str, id: u32) {
+    let Some(range) = range(ctx, id) else {
+        return;
+    };
+    let (min, max) = (range.min.max(1 - SAFE), range.max.min(SAFE - 1));
+    let blk = ctx.block();
+    let ge = blk.icmp_sge(I64, k, &min.to_string());
+    let le = blk.icmp_sle(I64, k, &max.to_string());
+    let ok = blk.and(I1, &ge, &le);
     let miss = ctx.new_cold_block("int64.local.verify_miss");
     let next = ctx.new_block("int64.local.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);
     ctx.block().cond_br(&ok, &next_l, &miss_l);
     ctx.current_block = miss;
+    let value = ctx.block().sitofp(I64, k, DOUBLE);
+    report(ctx, id, &value);
+    ctx.current_block = next;
+}
+
+/// Branch on `ok`: the miss arm reports `value` and stops.
+fn admit(ctx: &mut FnCtx<'_>, ok: &str, id: u32, value: &str) {
+    let miss = ctx.new_cold_block("int64.local.verify_miss");
+    let next = ctx.new_block("int64.local.admitted");
+    let miss_l = ctx.block_label(miss);
+    let next_l = ctx.block_label(next);
+    ctx.block().cond_br(ok, &next_l, &miss_l);
+    ctx.current_block = miss;
+    report(ctx, id, value);
+    ctx.current_block = next;
+}
+
+/// The miss arm of a check on local `id`: report `value`, never return.
+fn report(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
     crate::verify_facts::int32_checked(id);
     let site = crate::verify_facts::site_arg(
         ctx,
@@ -180,7 +219,6 @@ fn witness(ctx: &mut FnCtx<'_>, value: &str, id: u32) {
         &site,
     );
     ctx.block().unreachable();
-    ctx.current_block = next;
 }
 
 /// Store the lowered double `value` into the i64 slot of local `id`; `false`
@@ -204,6 +242,30 @@ pub(crate) fn store_double(
     let blk = ctx.block();
     let k = blk.fptosi(DOUBLE, value, I64);
     blk.store(I64, &k, &slot);
+    true
+}
+
+/// A bulk loop kernel left counter `id` at the integer `value` (an `i32` or
+/// an `i64` inside the local's interval): stored into the i64 slot, when the
+/// local has one.
+pub(crate) fn store_int(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    ty: crate::types::LlvmType,
+    value: &str,
+) -> bool {
+    let Some(slot) = ctx.i64_local_slots.get(&id).cloned() else {
+        return false;
+    };
+    let k = if ty == I64 {
+        value.to_string()
+    } else {
+        ctx.block().sext(ty, value, I64)
+    };
+    if crate::verify_facts::enabled() {
+        witness_step(ctx, &k, id);
+    }
+    ctx.block().store(I64, &k, &slot);
     true
 }
 
@@ -264,8 +326,7 @@ pub(crate) fn lower_update(
     blk.emit_raw(format!("{new} = {step} nsw i64 {old}, 1"));
     blk.store(I64, &new, &slot);
     if crate::verify_facts::enabled() {
-        let d = ctx.block().sitofp(I64, &new, DOUBLE);
-        witness(ctx, &d, id);
+        witness_step(ctx, &new, id);
     }
     Some(number_of(ctx, if prefix { &new } else { &old }))
 }

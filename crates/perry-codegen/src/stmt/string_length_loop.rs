@@ -123,6 +123,7 @@ fn match_loop(
         return None;
     }
     if ctx.boxed_vars.contains(&counter_id)
+        || crate::expr::int64_local::is_slot(ctx, counter_id)
         || (!ctx.locals.contains_key(&counter_id) && !ctx.local_slot_reps.contains_key(&counter_id))
     {
         return None;
@@ -155,6 +156,7 @@ fn match_loop(
         || accumulator_id == array_id
         || ctx.boxed_vars.contains(&accumulator_id)
         || ctx.closure_captures.contains_key(&accumulator_id)
+        || crate::expr::int64_local::is_slot(ctx, accumulator_id)
         || (!ctx.locals.contains_key(&accumulator_id)
             && !ctx.local_slot_reps.contains_key(&accumulator_id))
         || !packed_loop_array_binding_storage_is_addressable(ctx, array_id)
