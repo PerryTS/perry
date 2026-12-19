@@ -469,6 +469,16 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
     let key_order = crate::object::ecma_own_key_order(keys_view);
     for j in 0..actual_fields {
         let f = key_order.as_ref().map_or(j, |order| order[j as usize]);
+        // The member's scope opens first: a slot past the key list gets its
+        // `fieldN` key allocated and rooted here, before the object, keys and
+        // slot pointers are read from their roots below (the string
+        // allocation can collect).
+        let member_scope = crate::gc::RuntimeHandleScope::new();
+        let fallback_key = (f >= keys_len).then(|| {
+            let fallback = format!("field{}", f);
+            let fallback_ptr = js_string_from_bytes(fallback.as_ptr(), fallback.len() as u32);
+            member_scope.root_nanbox_f64(nanbox_string_f64(fallback_ptr))
+        });
         let obj = obj_root.get_raw_const_ptr::<crate::ObjectHeader>();
         let keys_elements = keys_root
             .with_const_ptr::<crate::ArrayHeader, _>(|keys_root_ptr| {
@@ -479,6 +489,14 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         let fields_ptr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(
             (obj_root.get_raw_const_ptr::<u8>()) as *mut _
         )) as *const f64;
+        // A getter may have added keys: the inline capacity and the slot layout
+        // are the object's now, not the snapshot's (`at` is a position in the
+        // current keys).
+        let alloc_limit = crate::object::object_inline_capacity(obj);
+        let slotted = {
+            let now = crate::object::object_keys(obj);
+            crate::object::key_attrs::keys_have_slots(now.arr(), now.count())
+        };
         // #9398: tombstoned slot from an O(1) delete — not a key, not
         // serialized. See `tombstoned_key_slot`.
         if tombstoned_key_slot(*keys_elements.add(f as usize))
@@ -534,18 +552,20 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         let has_key_name = !key_str_ptr.is_null() && bytes_from_header(key_str_ptr).is_some();
 
         // Create NaN-boxed key for replacer / toJSON
-        let key_f64_for_replacer = if !key_str_ptr.is_null() {
-            nanbox_string_f64(key_str_ptr)
-        } else {
-            let fallback = format!("field{}", f);
-            let fallback_ptr = js_string_from_bytes(fallback.as_ptr(), fallback.len() as u32);
-            nanbox_string_f64(fallback_ptr)
+        let key_f64_for_replacer = match &fallback_key {
+            Some(fallback_h) => fallback_h.get_nanbox_f64(),
+            None => nanbox_string_f64(key_str_ptr),
         };
 
         // Get the field value (invoking an own getter, as spec [[Get]] does),
         // resolve toJSON, then apply the replacer. Overflow slots (f >=
         // alloc_limit) route through js_object_get_field's OVERFLOW_FIELDS
         // lookup.
+        // The key is rooted before the getter (a young key string can move
+        // under it); the getter, the member's `toJSON` lookup and the replacer
+        // are all user code, and the replacer and holder are read from their
+        // roots after each.
+        let key_h = member_scope.root_nanbox_f64(key_f64_for_replacer);
         let mut field_val = if at < alloc_limit && !slotted {
             *fields_ptr.add(at as usize)
         } else {
@@ -553,16 +573,11 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         };
         if filter_non_enum && f < keys_len {
             if let Some(gv) =
-                crate::object::json_object_getter_value(obj, *keys_elements.add(f as usize))
+                crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64())
             {
                 field_val = gv;
             }
         }
-        // The member's `toJSON` lookup and the replacer are user code: the
-        // key is rooted across both, and the replacer and holder are read from
-        // their roots after the lookup.
-        let member_scope = crate::gc::RuntimeHandleScope::new();
-        let key_h = member_scope.root_nanbox_f64(key_f64_for_replacer);
         let field_after_to_json =
             member_scope.root_nanbox_f64(apply_to_json_keyed(field_val, key_h.get_nanbox_f64()));
         let replaced = call_replacer(
@@ -1150,10 +1165,12 @@ pub(crate) unsafe fn stringify_object_pretty(
         crate::object::key_attrs::debug_assert_positional(keys_view.arr(), keys_view.count());
     }
     let keys_len = keys_view.count();
-    let keys_elements = crate::object::keys_array_dense_slots(keys_view.arr()).0;
-    let fields_ptr =
-        // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
-        crate::meta_slots_of!(crate::meta_obj_runtime_born!(ptr as *mut _)) as *const f64;
+    // An own accessor getter is user code: it can allocate, collect and move the
+    // object or its key list, or delete or add a sibling. Both are rooted for the
+    // whole collection loop and every raw view of them is re-read per member.
+    let walk_scope = crate::gc::RuntimeHandleScope::new();
+    let obj_root = walk_scope.root_raw_const_ptr(ptr);
+    let keys_root = walk_scope.root_raw_const_ptr(keys_view.arr() as *const crate::ArrayHeader);
     // Iterate keys_len, not min(...): ≥9-field objects keep overflow values in
     // OVERFLOW_FIELDS (see the function-replacer walk above / plain #307 fix).
     let alloc_limit = crate::object::object_inline_capacity(ptr as *const crate::ObjectHeader);
@@ -1181,6 +1198,24 @@ pub(crate) unsafe fn stringify_object_pretty(
     let key_order = crate::object::ecma_own_key_order(keys_view);
     for j in 0..actual_fields {
         let f = key_order.as_ref().map_or(j, |order| order[j as usize]);
+        let obj = obj_root.get_raw_const_ptr::<crate::ObjectHeader>();
+        let keys_elements = keys_root
+            .with_const_ptr::<crate::ArrayHeader, _>(|keys_root_ptr| {
+                crate::object::keys_array_dense_slots(keys_root_ptr)
+            })
+            .0;
+        // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
+        let fields_ptr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(
+            (obj_root.get_raw_const_ptr::<u8>()) as *mut _
+        )) as *const f64;
+        // A getter may have added keys: the inline capacity and the slot layout
+        // are the object's now, not the snapshot's (`at` is a position in the
+        // current keys).
+        let alloc_limit = crate::object::object_inline_capacity(obj);
+        let slotted = {
+            let now = crate::object::object_keys(obj);
+            crate::object::key_attrs::keys_have_slots(now.arr(), now.count())
+        };
         // #9398: tombstoned slot from an O(1) delete — not a key, not
         // serialized. See `tombstoned_key_slot`.
         if tombstoned_key_slot(*keys_elements.add(f as usize))
@@ -1188,6 +1223,19 @@ pub(crate) unsafe fn stringify_object_pretty(
         {
             continue;
         }
+        // An earlier getter may have deleted a sibling: read the member where
+        // its key is now (`member_position`), skip it if gone.
+        let at = match super::member_position::keys_if_moved(obj, keys_elements) {
+            None => f,
+            Some(now) => match super::member_position::member_position_now(
+                now,
+                (*keys_elements.add(f as usize)).to_bits(),
+                f,
+            ) {
+                Some(at) => at,
+                None => continue,
+            },
+        };
         // #11232: physical class capture/private slots are not JS properties.
         // Filter before reading the value or invoking getters/replacers.
         if hide_private
@@ -1206,15 +1254,18 @@ pub(crate) unsafe fn stringify_object_pretty(
         {
             continue;
         }
-        let mut field_val = if f < alloc_limit && !slotted {
-            *fields_ptr.add(f as usize)
+        // The key is rooted across the getter; the name is taken from the root.
+        let member_scope = crate::gc::RuntimeHandleScope::new();
+        let key_h = member_scope.root_nanbox_f64(*keys_elements.add(f as usize));
+        let mut field_val = if at < alloc_limit && !slotted {
+            *fields_ptr.add(at as usize)
         } else {
-            f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, f).bits())
+            f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
         // Own accessor properties: serialize the getter's return value.
         if filter_non_enum && f < keys_len {
             if let Some(gv) =
-                crate::object::json_object_getter_value(obj, *keys_elements.add(f as usize))
+                crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64())
             {
                 field_val = gv;
             }
@@ -1224,7 +1275,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             continue;
         }
         let key_name: Vec<u8> = if f < keys_len {
-            let key_f64 = *keys_elements.add(f as usize);
+            let key_f64 = key_h.get_nanbox_f64();
             let key_bits = key_f64.to_bits();
             let key_tag = key_bits & 0xFFFF_0000_0000_0000;
             let key_ptr = if key_tag == STRING_TAG || key_tag == POINTER_TAG {
@@ -1238,6 +1289,10 @@ pub(crate) unsafe fn stringify_object_pretty(
         } else {
             format!("field{}", f).into_bytes()
         };
+        // The per-member scope ends before the next push into the older
+        // `entry_values` scope (scopes are strictly nested).
+        drop(key_h);
+        drop(member_scope);
         entries.push(key_name);
         entry_values.push(field_val);
     }
