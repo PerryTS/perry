@@ -1394,13 +1394,18 @@ pub(crate) fn lower_stream_super_init(
 
     // Pre-extract field exprs so we don't hold a borrow across `lower_expr`.
     let opts_props: Option<Vec<(String, Expr)>> = match super_args.first() {
-        Some(first) => crate::lower_call::extract_literal_options(ctx, first, "stream super")?,
+        Some(first) => crate::lower_call::extract_literal_options(ctx, first),
         None => None,
     };
     let qstrat_props: Option<Vec<(String, Expr)>> = match super_args.get(1) {
-        Some(second) => crate::lower_call::extract_literal_options(ctx, second, "stream super")?,
+        Some(second) => crate::lower_call::extract_literal_options(ctx, second),
         None => None,
     };
+    if (super_args.first().is_some() && opts_props.is_none())
+        || (super_args.get(1).is_some() && qstrat_props.is_none())
+    {
+        return lower_stream_super_init_runtime(ctx, kind, super_args);
+    }
 
     // Lower the canonical callback set per stream kind. Fields not
     // present (or callable arg shape that isn't an inline literal) fall
@@ -1531,6 +1536,97 @@ pub(crate) fn lower_stream_super_init(
     stream_group.release(ctx);
 
     Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
+}
+
+/// `super(source, strategy[, readableStrategy])` of a web stream subclass
+/// whose source or strategy is no literal: every argument is evaluated, then
+/// the objects are read at run time ([[Get]]) in the order Node's stream
+/// constructors read them (keys the runtime shim does not take are read
+/// too); an absent `highWaterMark` is 1.
+fn lower_stream_super_init_runtime(
+    ctx: &mut FnCtx<'_>,
+    kind: &str,
+    super_args: &[Expr],
+) -> Result<String> {
+    // (object: 0 source, 1 strategy, 2 readable strategy; key)
+    let reads: &[(usize, &str)] = match kind {
+        "readable" => &[
+            (1, "size"),
+            (1, "highWaterMark"),
+            (0, "type"),
+            (0, "start"),
+            (0, "pull"),
+            (0, "cancel"),
+        ],
+        "writable" => &[
+            (0, "type"),
+            (1, "size"),
+            (1, "highWaterMark"),
+            (0, "start"),
+            (0, "write"),
+            (0, "close"),
+            (0, "abort"),
+        ],
+        "transform" => &[
+            (0, "readableType"),
+            (0, "writableType"),
+            (0, "start"),
+            (1, "highWaterMark"),
+            (1, "size"),
+            (2, "highWaterMark"),
+            (2, "size"),
+            (0, "transform"),
+            (0, "flush"),
+            (0, "cancel"),
+        ],
+        _ => unreachable!("lower_stream_super_init_runtime: unexpected kind {kind}"),
+    };
+    let (runtime_fn, passed): (&str, [(usize, &str); 3]) = match kind {
+        "readable" => (
+            "js_readable_stream_subclass_init",
+            [(0, "start"), (0, "pull"), (0, "cancel")],
+        ),
+        "writable" => (
+            "js_writable_stream_subclass_init",
+            [(0, "write"), (0, "close"), (0, "abort")],
+        ),
+        _ => (
+            "js_transform_stream_subclass_init",
+            [(0, "start"), (0, "transform"), (0, "flush")],
+        ),
+    };
+    crate::rooting::with_scoped_arguments(ctx, super_args, |ctx, a| {
+        let objs: Vec<Expr> = (0..3)
+            .map(|i| a.get(i).cloned().unwrap_or(Expr::Undefined))
+            .collect();
+        crate::lower_call::config_reads_multi(ctx, &objs, reads, |ctx, r| {
+            let at = |read: (usize, &str)| {
+                let i = reads.iter().position(|x| *x == read).expect("a read");
+                r[i].clone()
+            };
+            let mut vals = Vec::with_capacity(4);
+            for read in passed {
+                vals.push(crate::expr::lower_expr(ctx, &at(read))?);
+            }
+            vals.push(crate::lower_call::config_or(ctx, &at((1, "highWaterMark")), "1.0")?);
+            let this_box = match ctx.this_stack.last().cloned() {
+                Some(slot) => ctx.block().load(DOUBLE, &slot),
+                None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+            };
+            ctx.block().call(
+                DOUBLE,
+                runtime_fn,
+                &[
+                    (DOUBLE, &this_box),
+                    (DOUBLE, &vals[0]),
+                    (DOUBLE, &vals[1]),
+                    (DOUBLE, &vals[2]),
+                    (DOUBLE, &vals[3]),
+                ],
+            );
+            Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
+        })
+    })
 }
 
 /// Initialize Node's classic stream base class on an existing subclass

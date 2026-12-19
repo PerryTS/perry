@@ -22,17 +22,52 @@ pub(super) fn apply_box_style(
     parent_slot: &str,
     style_arg: &Expr,
 ) -> anyhow::Result<()> {
-    let Some(props) = extract_literal_options(ctx, style_arg, "perry/tui Box style")? else {
+    if let Some(props) = extract_literal_options(ctx, style_arg) {
+        for (key, val) in &props {
+            apply_box_key(ctx, parent_slot, key, val)?;
+        }
         return Ok(());
-    };
-    for (key, val) in &props {
+    }
+    // A style that is no literal is read at run time, key by key ([[Get]]);
+    // an absent or `undefined` key sets nothing.
+    with_config_reads(ctx, style_arg, BOX_STYLE_KEYS, |ctx, vals| {
+        for (key, val) in BOX_STYLE_KEYS.iter().zip(vals) {
+            if_config_defined(ctx, val, |ctx| apply_box_key(ctx, parent_slot, key, val))?;
+        }
+        Ok(())
+    })
+}
+
+/// The Box style keys, in the order a style that is no literal is read at
+/// run time.
+const BOX_STYLE_KEYS: &[&str] = &[
+    "flexDirection",
+    "justifyContent",
+    "alignItems",
+    "gap",
+    "padding",
+    "width",
+    "height",
+    "flexGrow",
+    "flexShrink",
+    "flexBasis",
+];
+
+/// One key of a Box style: its setter on the Box in `parent_slot`.
+fn apply_box_key(
+    ctx: &mut FnCtx<'_>,
+    parent_slot: &str,
+    key: &str,
+    val: &Expr,
+) -> anyhow::Result<()> {
+    {
         // Reload parent handle each iteration so the SSA name is
         // valid in the current block (apply_inline_style does the
         // same thing). The slot holds a raw i64 handle now (see the
         // Box recognizer's call to js_perry_tui_box) so no unbox.
         let blk = ctx.block();
         let parent_handle = blk.load(I64, parent_slot);
-        match key.as_str() {
+        match key {
             "flexDirection" => {
                 let s = get_raw_string_ptr(ctx, val)?;
                 ctx.pending_declares.push((
@@ -91,7 +126,7 @@ pub(super) fn apply_box_style(
                 // nested object literal lands as `Expr::New { class_name:
                 // __AnonShape_… }` after HIR lowering, so use
                 // `extract_options_fields` (which handles both shapes).
-                if let Some(fields) = extract_literal_options(ctx, val, "perry/tui Box style")? {
+                if let Some(fields) = extract_literal_options(ctx, val) {
                     let pad_side = |key: &str| -> Expr {
                         fields
                             .iter()
@@ -119,18 +154,61 @@ pub(super) fn apply_box_style(
                             (DOUBLE, &left),
                         ],
                     );
-                } else {
+                } else if matches!(val, Expr::Number(_) | Expr::Integer(_)) {
                     let v = lower_expr(ctx, val)?;
-                    ctx.pending_declares.push((
-                        "js_perry_tui_box_set_padding".to_string(),
-                        DOUBLE,
-                        vec![I64, DOUBLE],
-                    ));
-                    ctx.block().call(
-                        DOUBLE,
-                        "js_perry_tui_box_set_padding",
-                        &[(I64, &parent_handle), (DOUBLE, &v)],
-                    );
+                    set_uniform_padding(ctx, &parent_handle, &v);
+                } else {
+                    // Known at run time only: a number pads every side, any
+                    // other value is read `top`, `right`, `bottom`, `left`
+                    // ([[Get]]), an absent side being 0.
+                    let v = lower_expr(ctx, val)?;
+                    crate::rooting::with_scoped_values(ctx, &[(v.as_str(), None)], |ctx, p| {
+                        let p = p[0].clone();
+                        let number = config_typeof_is(ctx, &p, "number")?;
+                        branch_values(
+                            ctx,
+                            &number,
+                            &[],
+                            |ctx| {
+                                let v = lower_expr(ctx, &p)?;
+                                let h = ctx.block().load(I64, parent_slot);
+                                set_uniform_padding(ctx, &h, &v);
+                                Ok(Vec::new())
+                            },
+                            |ctx| {
+                                config_reads_of(
+                                    ctx,
+                                    &p,
+                                    &["top", "right", "bottom", "left"],
+                                    |ctx, s| {
+                                        let mut sides = Vec::with_capacity(4);
+                                        for side in s {
+                                            sides.push(config_or(ctx, side, "0.0")?);
+                                        }
+                                        let h = ctx.block().load(I64, parent_slot);
+                                        ctx.pending_declares.push((
+                                            "js_perry_tui_box_set_padding_each".to_string(),
+                                            DOUBLE,
+                                            vec![I64, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+                                        ));
+                                        ctx.block().call(
+                                            DOUBLE,
+                                            "js_perry_tui_box_set_padding_each",
+                                            &[
+                                                (I64, &h),
+                                                (DOUBLE, &sides[0]),
+                                                (DOUBLE, &sides[1]),
+                                                (DOUBLE, &sides[2]),
+                                                (DOUBLE, &sides[3]),
+                                            ],
+                                        );
+                                        Ok(Vec::new())
+                                    },
+                                )
+                            },
+                        )
+                        .map(|_| ())
+                    })?;
                 }
             }
             "width" => emit_dim_setter(
@@ -184,6 +262,20 @@ pub(super) fn apply_box_style(
         }
     }
     Ok(())
+}
+
+/// `js_perry_tui_box_set_padding(handle, v)`: every side `v`.
+fn set_uniform_padding(ctx: &mut FnCtx<'_>, parent_handle: &str, v: &str) {
+    ctx.pending_declares.push((
+        "js_perry_tui_box_set_padding".to_string(),
+        DOUBLE,
+        vec![I64, DOUBLE],
+    ));
+    ctx.block().call(
+        DOUBLE,
+        "js_perry_tui_box_set_padding",
+        &[(I64, parent_handle), (DOUBLE, v)],
+    );
 }
 
 /// Emit a width / height / flex-basis setter call. If `val` is a

@@ -20,20 +20,55 @@ use crate::types::{DOUBLE, I1, I32, I64, VOID};
 // `extract_options_fields` and `get_raw_string_ptr` stay in
 // `lower_call.rs` (the parent module) — they're used by other parts
 // of native-method dispatch too.
-use super::{extract_literal_options, get_raw_string_ptr};
+use super::{
+    branch_values, config_defined, config_or, config_reads_of, config_typeof_is,
+    extract_literal_options, get_raw_string_ptr, if_config_defined, with_config_reads,
+};
+
+/// The style keys a perry/ui widget reads, in the order a style that is no
+/// literal is read at run time.
+const STYLE_KEYS: &[&str] = &[
+    "borderRadius",
+    "opacity",
+    "borderWidth",
+    "tooltip",
+    "hidden",
+    "enabled",
+    "backgroundColor",
+    "color",
+    "borderColor",
+    "padding",
+    "shadow",
+    "textDecoration",
+    "gradient",
+];
 
 pub(super) fn apply_inline_style(
     ctx: &mut FnCtx<'_>,
     handle: &str,
     style_arg: &Expr,
 ) -> Result<()> {
-    let Some(props) = extract_literal_options(ctx, style_arg, "perry/ui style")? else {
-        // Not an object literal — silently skip rather than bail, so a
-        // user passing `undefined` (no style) just gets the bare widget.
+    if let Some(props) = extract_literal_options(ctx, style_arg) {
+        for (key, val) in &props {
+            apply_style_key(ctx, handle, key, val)?;
+        }
         return Ok(());
-    };
-    for (key, val) in &props {
-        match key.as_str() {
+    }
+    // A style that is no literal is read at run time, key by key ([[Get]]);
+    // an absent or `undefined` key sets nothing, and `undefined` as the whole
+    // style gives the bare widget.
+    with_config_reads(ctx, style_arg, STYLE_KEYS, |ctx, vals| {
+        for (key, val) in STYLE_KEYS.iter().zip(vals) {
+            if_config_defined(ctx, val, |ctx| apply_style_key(ctx, handle, key, val))?;
+        }
+        Ok(())
+    })
+}
+
+/// One key of a style: its setter on `handle`.
+fn apply_style_key(ctx: &mut FnCtx<'_>, handle: &str, key: &str, val: &Expr) -> Result<()> {
+    {
+        match key {
             "borderRadius" => {
                 let v = lower_expr(ctx, val)?;
                 ctx.pending_declares.push((
@@ -180,16 +215,12 @@ pub(super) fn apply_inline_style(
                         (v.clone(), v.clone(), v.clone(), v)
                     }
                     // Per-side object literal.
-                    other => {
-                        if let Some(sides) = extract_padding_sides(ctx, other)? {
-                            sides
-                        } else {
-                            // Runtime expression — lower for side
-                            // effects, defer setter emission.
-                            let _ = lower_expr(ctx, val)?;
-                            continue;
-                        }
-                    }
+                    other => match extract_padding_sides(ctx, other)? {
+                        Some(sides) => sides,
+                        // Any other value at run time: a number pads every
+                        // side, else each side is read from it.
+                        None => runtime_padding_sides(ctx, other)?,
+                    },
                 };
                 ctx.pending_declares.push((
                     "perry_ui_widget_set_edge_insets".to_string(),
@@ -210,7 +241,8 @@ pub(super) fn apply_inline_style(
                 );
             }
             "shadow" => {
-                if let Some((cr, cg, cb, ca, blur, dx, dy)) = extract_shadow_obj(ctx, val)? {
+                {
+                    let (cr, cg, cb, ca, blur, dx, dy) = shadow_obj(ctx, val)?;
                     ctx.pending_declares.push((
                         "perry_ui_widget_set_shadow".to_string(),
                         VOID,
@@ -234,17 +266,33 @@ pub(super) fn apply_inline_style(
             "textDecoration" => {
                 // 0=none, 1=underline, 2=strikethrough — TS surface uses
                 // string literals, map them at HIR time.
-                let n: i64 = match val {
-                    Expr::String(s) if s == "underline" => 1,
-                    Expr::String(s) if s == "strikethrough" => 2,
-                    _ => 0,
+                let n_str = match val {
+                    Expr::String(s) if s == "underline" => "1".to_string(),
+                    Expr::String(s) if s == "strikethrough" => "2".to_string(),
+                    Expr::String(_) => "0".to_string(),
+                    // A value known at run time only is compared then.
+                    _ => {
+                        let is = |ctx: &mut FnCtx<'_>, s: &str| -> Result<String> {
+                            let test = Expr::Compare {
+                                op: perry_hir::CompareOp::Eq,
+                                left: Box::new(val.clone()),
+                                right: Box::new(Expr::String(s.to_string())),
+                                byte_offset: 0,
+                            };
+                            Ok(crate::lower_conditional::lower_expr_with_truthy(ctx, &test)?.1)
+                        };
+                        let under = is(ctx, "underline")?;
+                        let strike = is(ctx, "strikethrough")?;
+                        let blk = ctx.block();
+                        let rest = blk.select(I1, &strike, I64, "2", "0");
+                        blk.select(I1, &under, I64, "1", &rest)
+                    }
                 };
                 ctx.pending_declares.push((
                     "perry_ui_text_set_decoration".to_string(),
                     VOID,
                     vec![I64, I64],
                 ));
-                let n_str = n.to_string();
                 ctx.block().call_void(
                     "perry_ui_text_set_decoration",
                     &[(I64, handle), (I64, &n_str)],
@@ -258,7 +306,8 @@ pub(super) fn apply_inline_style(
                 // a runtime value, is reduced by `perry_ui_gradient_axis` to a direction
                 // and, for a gradient that runs bottom to top or right to left, a swap
                 // of the stops.
-                if let Some((angle, c1, c2)) = extract_gradient_obj(ctx, val)? {
+                {
+                    let (angle, c1, c2) = gradient_obj(ctx, val)?;
                     let page = ctx.target_triple.starts_with("wasm32");
                     let (symbol, c1, c2, last) = if page {
                         (
@@ -329,6 +378,85 @@ pub(super) fn apply_inline_style(
     Ok(())
 }
 
+/// The four sides of a padding value known at run time only: a number pads
+/// every side; any other value is read `top`, `right`, `bottom`, `left`
+/// ([[Get]]), an absent side being 0.
+fn runtime_padding_sides(
+    ctx: &mut FnCtx<'_>,
+    val: &Expr,
+) -> Result<(String, String, String, String)> {
+    let v = lower_expr(ctx, val)?;
+    crate::rooting::with_scoped_values(ctx, &[(v.as_str(), None)], |ctx, obj| {
+        let obj = obj[0].clone();
+        let number = config_typeof_is(ctx, &obj, "number")?;
+        let sides = branch_values(
+            ctx,
+            &number,
+            &[DOUBLE; 4],
+            |ctx| {
+                let n = lower_expr(ctx, &obj)?;
+                Ok(vec![n.clone(), n.clone(), n.clone(), n])
+            },
+            |ctx| {
+                config_reads_of(ctx, &obj, &["top", "right", "bottom", "left"], |ctx, s| {
+                    s.iter().map(|side| config_or(ctx, side, "0.0")).collect()
+                })
+            },
+        )?;
+        Ok((sides[0].clone(), sides[1].clone(), sides[2].clone(), sides[3].clone()))
+    })
+}
+
+/// A color value known at run time only: an object is read `r`, `g`, `b`,
+/// `a` ([[Get]]; absent channels 0, 0, 0, 1), `undefined` is `default`, any
+/// other value is parsed as a CSS color string.
+fn runtime_color(
+    ctx: &mut FnCtx<'_>,
+    val: &Expr,
+    default: (&str, &str, &str, &str),
+) -> Result<(String, String, String, String)> {
+    let v = lower_expr(ctx, val)?;
+    crate::rooting::with_scoped_values(ctx, &[(v.as_str(), None)], |ctx, c| {
+        let c = c[0].clone();
+        let object = config_typeof_is(ctx, &c, "object")?;
+        let rgba = branch_values(
+            ctx,
+            &object,
+            &[DOUBLE; 4],
+            |ctx| {
+                config_reads_of(ctx, &c, &["r", "g", "b", "a"], |ctx, ch| {
+                    let mut out = Vec::with_capacity(4);
+                    for (i, d) in ["0.0", "0.0", "0.0", "1.0"].iter().enumerate() {
+                        out.push(config_or(ctx, &ch[i], d)?);
+                    }
+                    Ok(out)
+                })
+            },
+            |ctx| {
+                let defined = config_defined(ctx, &c)?;
+                branch_values(
+                    ctx,
+                    &defined,
+                    &[DOUBLE; 4],
+                    |ctx| {
+                        let (r, g, b, a) = parse_color_channels(ctx, &c)?;
+                        Ok(vec![r, g, b, a])
+                    },
+                    |_| {
+                        Ok(vec![
+                            default.0.to_string(),
+                            default.1.to_string(),
+                            default.2.to_string(),
+                            default.3.to_string(),
+                        ])
+                    },
+                )
+            },
+        )?;
+        Ok((rgba[0].clone(), rgba[1].clone(), rgba[2].clone(), rgba[3].clone()))
+    })
+}
+
 /// Extract a `PerryColor` object literal `{r, g, b, a?}` into 4 lowered
 /// expression strings. Returns `None` if `val` isn't an object literal
 /// (e.g., a string color or runtime expression — those go through the
@@ -349,7 +477,7 @@ fn extract_perry_color(
         return Ok(None);
     }
 
-    let Some(props) = extract_literal_options(ctx, val, "perry/ui style color")? else {
+    let Some(props) = extract_literal_options(ctx, val) else {
         return Ok(None);
     };
     let mut r = "0.0".to_string();
@@ -455,37 +583,47 @@ fn lower_color_with_runtime_fallback(
     ctx: &mut FnCtx<'_>,
     val: &Expr,
 ) -> Result<(String, String, String, String)> {
+    color_or(ctx, val, ("0.0", "0.0", "0.0", "1.0"))
+}
+
+/// A color: a literal by [`extract_perry_color`], a string literal it does
+/// not parse by the run-time parse, any other value by [`runtime_color`]
+/// (`default` when `undefined`).
+fn color_or(
+    ctx: &mut FnCtx<'_>,
+    val: &Expr,
+    default: (&str, &str, &str, &str),
+) -> Result<(String, String, String, String)> {
     if let Some(rgba) = extract_perry_color(ctx, val)? {
         return Ok(rgba);
     }
-    // Runtime fallback: lower expression once, then 4 channel calls.
+    if let Expr::String(_) = val {
+        return parse_color_channels(ctx, val);
+    }
+    runtime_color(ctx, val, default)
+}
+
+/// A CSS color string parsed at run time: `val` lowered once, then one
+/// `js_color_parse_channel` call per channel.
+fn parse_color_channels(
+    ctx: &mut FnCtx<'_>,
+    val: &Expr,
+) -> Result<(String, String, String, String)> {
     let value = lower_expr(ctx, val)?;
     ctx.pending_declares.push((
         "js_color_parse_channel".to_string(),
         DOUBLE,
         vec![DOUBLE, I32],
     ));
-    let r = ctx.block().call(
-        DOUBLE,
-        "js_color_parse_channel",
-        &[(DOUBLE, &value), (I32, "0")],
-    );
-    let g = ctx.block().call(
-        DOUBLE,
-        "js_color_parse_channel",
-        &[(DOUBLE, &value), (I32, "1")],
-    );
-    let b = ctx.block().call(
-        DOUBLE,
-        "js_color_parse_channel",
-        &[(DOUBLE, &value), (I32, "2")],
-    );
-    let a = ctx.block().call(
-        DOUBLE,
-        "js_color_parse_channel",
-        &[(DOUBLE, &value), (I32, "3")],
-    );
-    Ok((r, g, b, a))
+    let mut ch = Vec::with_capacity(4);
+    for i in ["0", "1", "2", "3"] {
+        ch.push(ctx.block().call(
+            DOUBLE,
+            "js_color_parse_channel",
+            &[(DOUBLE, &value), (I32, i)],
+        ));
+    }
+    Ok((ch[0].clone(), ch[1].clone(), ch[2].clone(), ch[3].clone()))
 }
 
 /// Extract a per-side padding object `{top?, right?, bottom?, left?}`
@@ -495,7 +633,7 @@ fn extract_padding_sides(
     ctx: &mut FnCtx<'_>,
     val: &Expr,
 ) -> Result<Option<(String, String, String, String)>> {
-    let Some(props) = extract_literal_options(ctx, val, "perry/ui style padding")? else {
+    let Some(props) = extract_literal_options(ctx, val) else {
         return Ok(None);
     };
     let mut top = "0.0".to_string();
@@ -515,15 +653,23 @@ fn extract_padding_sides(
     Ok(Some((top, right, bottom, left)))
 }
 
-/// Extract a shadow object `{color?, blur?, offsetX?, offsetY?}` into
-/// the 7 args `widget_set_shadow` takes. Defaults: black 25% opacity,
-/// blur 0, offset (0, 0). Returns `None` if not an object literal.
-fn extract_shadow_obj(
+/// A shadow `{color?, blur?, offsetX?, offsetY?}` as the 7 args
+/// `widget_set_shadow` takes. Defaults: black 25% opacity, blur 0, offset
+/// (0, 0). A literal's values are read as they are; any other value is read
+/// at run time, key by key ([[Get]]).
+fn shadow_obj(
     ctx: &mut FnCtx<'_>,
     val: &Expr,
-) -> Result<Option<(String, String, String, String, String, String, String)>> {
-    let Some(props) = extract_literal_options(ctx, val, "perry/ui style shadow")? else {
-        return Ok(None);
+) -> Result<(String, String, String, String, String, String, String)> {
+    const BLACK25: (&str, &str, &str, &str) = ("0.0", "0.0", "0.0", "0.25");
+    let Some(props) = extract_literal_options(ctx, val) else {
+        return with_config_reads(ctx, val, &["color", "blur", "offsetX", "offsetY"], |ctx, v| {
+            let (cr, cg, cb, ca) = runtime_color(ctx, &v[0], BLACK25)?;
+            let blur = config_or(ctx, &v[1], "0.0")?;
+            let dx = config_or(ctx, &v[2], "0.0")?;
+            let dy = config_or(ctx, &v[3], "0.0")?;
+            Ok((cr, cg, cb, ca, blur, dx, dy))
+        });
     };
     let mut cr = "0.0".to_string();
     let mut cg = "0.0".to_string();
@@ -534,68 +680,109 @@ fn extract_shadow_obj(
     let mut dy = "0.0".to_string();
     for (key, v) in &props {
         match key.as_str() {
-            "color" => {
-                if let Some((r, g, b, a)) = extract_perry_color(ctx, v)? {
-                    cr = r;
-                    cg = g;
-                    cb = b;
-                    ca = a;
-                }
-            }
+            "color" => (cr, cg, cb, ca) = color_or(ctx, v, BLACK25)?,
             "blur" => blur = lower_expr(ctx, v)?,
             "offsetX" => dx = lower_expr(ctx, v)?,
             "offsetY" => dy = lower_expr(ctx, v)?,
-            _ => {}
+            _ => {
+                let _ = lower_expr(ctx, v)?;
+            }
         }
     }
-    Ok(Some((cr, cg, cb, ca, blur, dx, dy)))
+    Ok((cr, cg, cb, ca, blur, dx, dy))
 }
 
-/// Phase C step 6: extract a `{ angle, stops: [c1, c2, ...] }` gradient
-/// object into `(angle, color1_rgba, color2_rgba)`. Runtime FFI is
-/// 2-color only; extra stops are ignored. Missing stops default to
-/// fully transparent black so the resulting gradient renders cleanly.
-fn extract_gradient_obj(
-    ctx: &mut FnCtx<'_>,
-    val: &Expr,
-) -> Result<
-    Option<(
-        String,
-        (String, String, String, String),
-        (String, String, String, String),
-    )>,
-> {
-    let Some(props) = extract_literal_options(ctx, val, "perry/ui style gradient")? else {
-        return Ok(None);
+type Rgba = (String, String, String, String);
+
+/// A gradient `{ angle, stops: [c1, c2, ...] }` as `(angle, c1, c2)`. The
+/// runtime FFI is 2-color only; extra stops are ignored. Missing stops are
+/// fully transparent black. A literal's values are read as they are; any
+/// other gradient, or `stops` value, is read at run time ([[Get]]).
+fn gradient_obj(ctx: &mut FnCtx<'_>, val: &Expr) -> Result<(String, Rgba, Rgba)> {
+    let Some(props) = extract_literal_options(ctx, val) else {
+        return with_config_reads(ctx, val, &["angle", "stops"], |ctx, v| {
+            let angle = config_or(ctx, &v[0], "0.0")?;
+            let (c1, c2) = runtime_stops(ctx, &v[1])?;
+            Ok((angle, c1, c2))
+        });
     };
     let mut angle = "0.0".to_string();
-    let transparent = (
-        "0.0".to_string(),
-        "0.0".to_string(),
-        "0.0".to_string(),
-        "0.0".to_string(),
-    );
-    let mut c1 = transparent.clone();
-    let mut c2 = transparent;
+    let mut c1 = transparent();
+    let mut c2 = transparent();
     for (key, v) in &props {
         match key.as_str() {
             "angle" => angle = lower_expr(ctx, v)?,
-            "stops" => {
-                if let Expr::Array(elems, _) = v {
-                    if let Some(first) = elems.first() {
-                        if let Some(rgba) = extract_perry_color(ctx, first)? {
-                            c1 = rgba;
-                        }
-                    }
-                    if let Some(second) = elems.get(1) {
-                        if let Some(rgba) = extract_perry_color(ctx, second)? {
-                            c2 = rgba;
+            "stops" => match v {
+                Expr::Array(elems, _) => {
+                    let clear = ("0.0", "0.0", "0.0", "0.0");
+                    for (i, e) in elems.iter().enumerate() {
+                        match i {
+                            0 => c1 = color_or(ctx, e, clear)?,
+                            1 => c2 = color_or(ctx, e, clear)?,
+                            _ => {
+                                let _ = lower_expr(ctx, e)?;
+                            }
                         }
                     }
                 }
+                _ => (c1, c2) = runtime_stops(ctx, v)?,
+            },
+            _ => {
+                let _ = lower_expr(ctx, v)?;
             }
-            _ => {}
         }
     }
-    Ok(Some((angle, c1, c2)))
+    Ok((angle, c1, c2))
+}
+
+fn transparent() -> Rgba {
+    ("0.0".to_string(), "0.0".to_string(), "0.0".to_string(), "0.0".to_string())
+}
+
+/// The first two stops of a gradient's `stops` value known at run time
+/// only: `stops[0]` and `stops[1]` ([[Get]]) when it is not nullish, each a
+/// color by [`runtime_color`]; a missing stop is transparent.
+fn runtime_stops(ctx: &mut FnCtx<'_>, stops: &Expr) -> Result<(Rgba, Rgba)> {
+    let v = lower_expr(ctx, stops)?;
+    crate::rooting::with_scoped_values(ctx, &[(v.as_str(), None)], |ctx, st| {
+        let st = st[0].clone();
+        let test = Expr::Compare {
+            op: perry_hir::CompareOp::LooseNe,
+            left: Box::new(st.clone()),
+            right: Box::new(Expr::Null),
+            byte_offset: 0,
+        };
+        let present = crate::lower_conditional::lower_expr_with_truthy(ctx, &test)?.1;
+        let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        let at = |i: i64| Expr::IndexGet {
+            object: Box::new(st.clone()),
+            index: Box::new(Expr::Integer(i)),
+            byte_offset: 0,
+            byte_end: 0,
+            element_offset: 0,
+        };
+        let first = branch_values(
+            ctx,
+            &present,
+            &[DOUBLE],
+            |ctx| Ok(vec![lower_expr(ctx, &at(0))?]),
+            |_| Ok(vec![undef.clone()]),
+        )?;
+        crate::rooting::with_scoped_values(ctx, &[(first[0].as_str(), None)], |ctx, f| {
+            let present = crate::lower_conditional::lower_expr_with_truthy(ctx, &test)?.1;
+            let second = branch_values(
+                ctx,
+                &present,
+                &[DOUBLE],
+                |ctx| Ok(vec![lower_expr(ctx, &at(1))?]),
+                |_| Ok(vec![undef.clone()]),
+            )?;
+            crate::rooting::with_scoped_values(ctx, &[(second[0].as_str(), None)], |ctx, s2| {
+                let clear = ("0.0", "0.0", "0.0", "0.0");
+                let c1 = runtime_color(ctx, &f[0], clear)?;
+                let c2 = runtime_color(ctx, &s2[0], clear)?;
+                Ok((c1, c2))
+            })
+        })
+    })
 }

@@ -29,8 +29,9 @@ pub const PERRY_UI_HAND_TABLE: &[MethodRow] = &[
         ret: ReturnKind::Void,
     },
     // App({ title, width, height, body, ... }): codegen reads each key of
-    // the literal (`native_ui_appshell_branch.rs`), then runs the app's
-    // event loop inside the call.
+    // the literal (`native_ui_appshell_branch.rs`), or of any other config at
+    // run time ([[Get]], in this order: `runtime_config.rs`), then runs the
+    // app's event loop inside the call.
     MethodRow {
         method: "App",
         runtime: "perry_ui_app_create",
@@ -70,7 +71,8 @@ pub const PERRY_UI_HAND_TABLE: &[MethodRow] = &[
     // Image({ url, alt?, systemName? }) / Image(url, alt?)
     // (`native_ui_appshell_branch.rs`): a config object is read key by key,
     // `systemName` creating a symbol image, `url` and `alt` the URL image;
-    // the positional form passes both strings' bits.
+    // the positional form passes both strings' bits. A config that is no
+    // literal is read at run time in this order; a string is the URL.
     MethodRow {
         method: "Image",
         runtime: "perry_ui_image_create_url",
@@ -96,7 +98,8 @@ pub const PERRY_UI_HAND_TABLE: &[MethodRow] = &[
     },
     // WebView({ url, width?, height?, userAgent?, allowedDomains?, ephemeral?,
     // onShouldNavigate?, onLoaded?, onError? }) (`native_ui_appshell_branch.rs`):
-    // codegen reads each key of the literal. Every backend keeps the callbacks
+    // codegen reads each key of the literal, or of any other config at run
+    // time in this order. Every backend keeps the callbacks
     // in the shared `perry_ui::webview` and calls them from there, untrapped:
     // `allows` asks onShouldNavigate with the URL and reads the answer's bits
     // (`js::accepts`), `loaded` passes the URL, `failed` a code and a message.

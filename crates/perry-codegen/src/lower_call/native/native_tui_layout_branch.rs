@@ -18,7 +18,10 @@
     // literals reach this point as `Expr::New { class_name: __AnonShape_… }`
     // — use `extract_options_fields` to pull the fields out either way.
     if module == "perry/tui" && method == "Text" && object.is_none() && args.len() >= 2 {
-        if let Some(props) = extract_literal_options(ctx, &args[1], "perry/tui Text")? {
+        if extract_literal_options(ctx, &args[1]).is_none() && !matches!(&args[1], Expr::String(_)) {
+            return runtime_config::tui_text(ctx, &args[..2]);
+        }
+        if let Some(props) = extract_literal_options(ctx, &args[1]) {
             let mut fg_str = Expr::String(String::new());
             let mut bg_str = Expr::String(String::new());
             let mut style_bits: u8 = 0;
@@ -122,7 +125,7 @@
         let mut interval_expr: Expr = Expr::Number(0.0);
         let mut frames_expr: Option<Expr> = None;
         if let Some(first) = args.first() {
-            if let Some(props) = extract_literal_options(ctx, first, "perry/tui Spinner")? {
+            if let Some(props) = extract_literal_options(ctx, first) {
                 for (k, v) in &props {
                     match k.as_str() {
                         "interval" => interval_expr = v.clone(),
@@ -130,6 +133,27 @@
                         _ => {}
                     }
                 }
+            } else {
+                // Options that are no literal: read at run time ([[Get]]),
+                // an absent key as the literal's default.
+                return with_config_reads(ctx, first, &["interval", "frames"], |ctx, r| {
+                    let interval = runtime_config::or_default(&r[0], Expr::Number(0.0));
+                    let frames = runtime_config::or_default(&r[1], Expr::Number(0.0));
+                    let interval = lower_expr(ctx, &interval)?;
+                    let frames = lower_expr(ctx, &frames)?;
+                    let frames_h = unbox_to_i64(ctx.block(), &frames);
+                    ctx.pending_declares.push((
+                        "js_perry_tui_animated_spinner".to_string(),
+                        I64,
+                        vec![DOUBLE, I64],
+                    ));
+                    let handle = ctx.block().call(
+                        I64,
+                        "js_perry_tui_animated_spinner",
+                        &[(DOUBLE, &interval), (I64, &frames_h)],
+                    );
+                    Ok(nanbox_pointer_inline(ctx.block(), &handle))
+                });
             }
         }
         let interval = lower_expr(ctx, &interval_expr)?;
@@ -156,7 +180,7 @@
     // selected_idx)`. The 2D `rows` array is passed through unchanged;
     // the runtime walks it via `read_string_2d_array`. (#402.)
     if module == "perry/tui" && method == "Table" && object.is_none() && !args.is_empty() {
-        if let Some(props) = extract_literal_options(ctx, &args[0], "perry/tui Table")? {
+        let table = |ctx: &mut FnCtx<'_>, props: Vec<(String, Expr)>| -> Result<String> {
             let mut headers_expr: Option<Expr> = None;
             let mut rows_expr: Option<Expr> = None;
             let mut selected_expr: Expr = Expr::Number(-1.0);
@@ -210,8 +234,23 @@
                     &[(I64, &headers_h), (I64, &rows_h), (DOUBLE, &selected)],
                 );
                 Ok(nanbox_pointer_inline(ctx.block(), &handle))
-            });
-        }
+            })
+        };
+        // Options that are no literal: read at run time ([[Get]]), an absent
+        // key as the literal's default.
+        return match extract_literal_options(ctx, &args[0]) {
+            Some(props) => table(ctx, props),
+            None => with_config_reads(ctx, &args[0], &["headers", "rows", "selected"], |ctx, r| {
+                table(
+                    ctx,
+                    vec![
+                        ("headers".to_string(), runtime_config::or_default(&r[0], Expr::Number(0.0))),
+                        ("rows".to_string(), runtime_config::or_default(&r[1], Expr::Number(0.0))),
+                        ("selected".to_string(), runtime_config::or_default(&r[2], Expr::Number(-1.0))),
+                    ],
+                )
+            }),
+        };
     }
 
     // perry/tui Tabs({ tabs, active, body }) — unpacks the options
@@ -219,7 +258,7 @@
     // body_ptr)`. `body` is an array of widget handles; only the
     // active tab's body is mounted. (#402.)
     if module == "perry/tui" && method == "Tabs" && object.is_none() && !args.is_empty() {
-        if let Some(props) = extract_literal_options(ctx, &args[0], "perry/tui")? {
+        let tabs = |ctx: &mut FnCtx<'_>, props: Vec<(String, Expr)>| -> Result<String> {
             let mut tabs_expr: Option<Expr> = None;
             let mut active_expr: Expr = Expr::Number(0.0);
             let mut body_expr: Option<Expr> = None;
@@ -270,8 +309,21 @@
                     &[(I64, &tabs_h), (DOUBLE, &active), (I64, &body_h)],
                 );
                 Ok(nanbox_pointer_inline(ctx.block(), &handle))
-            });
-        }
+            })
+        };
+        return match extract_literal_options(ctx, &args[0]) {
+            Some(props) => tabs(ctx, props),
+            None => with_config_reads(ctx, &args[0], &["tabs", "active", "body"], |ctx, r| {
+                tabs(
+                    ctx,
+                    vec![
+                        ("tabs".to_string(), runtime_config::or_default(&r[0], Expr::Number(0.0))),
+                        ("active".to_string(), runtime_config::or_default(&r[1], Expr::Number(0.0))),
+                        ("body".to_string(), runtime_config::or_default(&r[2], Expr::Number(0.0))),
+                    ],
+                )
+            }),
+        };
     }
 
     // perry/tui Box — TS shapes:
