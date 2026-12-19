@@ -61,7 +61,7 @@ fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, loop
     } else {
         BTreeSet::new()
     };
-    compile_body(body, proven, view_ty)
+    compile_body(body, proven, view_ty, None)
 }
 
 /// `view.<method>(args)` whose callee read is at `site`.
@@ -83,7 +83,12 @@ fn call_at(site: u32, method: &str, args: Vec<Expr>) -> Expr {
 
 /// `function access(view, p, le, v) { <body> }` with the callee reads at
 /// `proven` facts-proven.
-fn compile_body(body: Vec<Stmt>, proven: BTreeSet<u32>, view_ty: Type) -> String {
+fn compile_body(
+    body: Vec<Stmt>,
+    proven: BTreeSet<u32>,
+    view_ty: Type,
+    target: Option<&str>,
+) -> String {
     let mut hir = HirModule::new("dataview_intrinsic");
     hir.functions.push(Function {
         byte_offset: 0,
@@ -114,6 +119,7 @@ fn compile_body(body: Vec<Stmt>, proven: BTreeSet<u32>, view_ty: Type) -> String
     };
     let opts = crate::CompileOptions {
         emit_ir_only: true,
+        target: target.map(str::to_string),
         program_facts: crate::ProgramFactsView {
             elision: Arc::new(elision),
             ..Default::default()
@@ -545,6 +551,7 @@ fn returning(e: Expr, proven: &[u32]) -> String {
         vec![Stmt::Return(Some(e), 0)],
         proven.iter().copied().collect(),
         Type::Named("DataView".to_string()),
+        None,
     ))
 }
 
@@ -560,23 +567,27 @@ fn towers(ir: &str) -> usize {
 #[test]
 fn proven_integer_reads_under_xor_are_their_lanes() {
     use perry_hir::BinaryOp;
-    let ir = returning(
-        bin(BinaryOp::BitXor, word(SITE, "getUint32"), word(SITE2, "getUint32")),
-        &[SITE, SITE2],
-    );
-    assert!(ir.contains("xor i32"), "{ir}");
-    assert_eq!(ir.matches("phi i32").count(), 2, "two merged lanes:\n{ir}");
-    assert_eq!(towers(&ir), 0, "no ToInt32 of a double:\n{ir}");
-    assert!(!ir.contains("llvm.fabs.f64"), "{ir}");
-    // The lane is zero-extended beside its Number and truncated back.
-    assert!(ir.contains("zext i32") && ir.contains("trunc i64"), "{ir}");
-    for (method, widen) in [("getInt32", "sext i32"), ("getInt16", "sext i32"), ("getUint8", "zext i32")] {
-        let ir = returning(
-            bin(BinaryOp::BitAnd, word(SITE, method), word(SITE2, method)),
-            &[SITE, SITE2],
-        );
-        assert!(ir.contains("and i32") && ir.contains(widen), "{method}:\n{ir}");
+    for (method, op, inst, widen) in [
+        ("getUint32", BinaryOp::BitXor, "xor", "zext"),
+        ("getInt32", BinaryOp::BitAnd, "and", "sext"),
+        ("getInt16", BinaryOp::BitAnd, "and", "sext"),
+        ("getUint8", BinaryOp::BitAnd, "and", "zext"),
+    ] {
+        let ir = returning(bin(op, word(SITE, method), word(SITE2, method)), &[SITE, SITE2]);
+        let lanes: Vec<_> = ir
+            .lines()
+            .filter_map(|line| line.trim().split_once(" = phi i32 ").map(|(name, _)| name))
+            .collect();
+        assert_eq!(lanes.len(), 2, "{method}: two merged lanes:\n{ir}");
+        // toint32_wrap recovers a same-block widening before consulting
+        // the exact i64 record. The operator consumes the phis directly.
+        for lane in &lanes {
+            assert!(ir.contains(&format!(" = {widen} i32 {lane} to i64")), "{method}:\n{ir}");
+        }
+        let operands = format!(" = {inst} i32 {}, {}", lanes[0], lanes[1]);
+        assert!(ir.lines().any(|line| line.ends_with(&operands)), "{method}:\n{ir}");
         assert_eq!(towers(&ir), 0, "{method}:\n{ir}");
+        assert!(!ir.contains("llvm.fabs.f64"), "{method}:\n{ir}");
     }
 }
 
@@ -589,8 +600,22 @@ fn a_declared_integer_read_under_xor_keeps_the_operators_conversion() {
         bin(BinaryOp::BitXor, word(SITE, "getUint32"), word(SITE2, "getUint32")),
         &[],
     );
-    assert!(!ir.contains("phi i32") || !ir.contains("trunc i64"), "{ir}");
-    assert!(!ir.contains("zext i32"), "no lane record:\n{ir}");
+    // Offset and length checks also use zext. Check the two read
+    // results and the operator's guarded conversion instead.
+    assert!(!ir.contains("phi i32"), "{ir}");
+    let reads = ir.lines().filter(|l| l.contains("phi double") && l.contains("%dv.slow."));
+    assert_eq!(reads.count(), 2, "{ir}");
+    assert_eq!(ir.matches("@llvm.fabs.f64").count(), 2, "{ir}");
+    let conversions = ir.lines().filter(|l| l.contains("fptosi double") && l.ends_with(" to i64"));
+    assert_eq!(conversions.count(), 2, "{ir}");
+    let truncated: Vec<_> = ir
+        .lines()
+        .filter_map(|line| line.trim().split_once(" = trunc i64 ").map(|(name, _)| name))
+        .collect();
+    assert_eq!(truncated.len(), 2, "{ir}");
+    let xor = format!(" = xor i32 {}, {}", truncated[0], truncated[1]);
+    assert!(ir.lines().any(|line| line.ends_with(&xor)), "{ir}");
+    assert!(ir.contains("@js_dynamic_bitxor"), "{ir}");
 }
 
 /// Only a ToInt32 operator takes the lane: `view.getUint32(p, true) + 1` is
@@ -612,24 +637,49 @@ fn a_proven_uint32_read_under_plus_stays_a_number() {
 #[test]
 fn toint32_distributes_over_a_conditional_operand() {
     use perry_hir::BinaryOp;
-    let conditional = |site| Expr::Conditional {
+    let conditional = |id| Expr::Conditional {
         condition: Box::new(Expr::LocalGet(ORDER)),
-        then_expr: Box::new(Expr::LocalGet(VALUE)),
-        else_expr: Box::new(word(site, "getUint32")),
+        then_expr: Box::new(Expr::LocalGet(id)),
+        else_expr: Box::new(word(SITE, "getUint32")),
         byte_offset: 0,
     };
+    // An exported parameter's annotation alone does not prove Number.
     let ir = returning(
-        bin(BinaryOp::BitXor, conditional(SITE), word(SITE2, "getUint32")),
+        bin(BinaryOp::BitXor, conditional(VALUE), word(SITE2, "getUint32")),
         &[SITE, SITE2],
     );
+    assert!(!ir.contains("i32op.then") && ir.contains("@js_dynamic_bitxor"), "{ir}");
+
+    // Give the selected local a Number proof by construction.
+    let with_local = |op| {
+        const V: u32 = 5;
+        let local = Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: V,
+            name: "v_local".to_string(),
+            ty: Type::Number,
+            mutable: false,
+            init: Some(Expr::Number(1.25)),
+        };
+        let expr = bin(op, conditional(V), word(SITE2, "getUint32"));
+        body(&compile_body(
+            vec![local, Stmt::Return(Some(expr), 0)],
+            BTreeSet::from([SITE, SITE2]),
+            Type::Named("DataView".to_string()),
+            // Count the portable ToInt32 diamond even on hosts with JSCVT.
+            Some("x86_64-unknown-linux-gnu"),
+        ))
+    };
+    let ir = with_local(BinaryOp::BitXor);
     assert!(ir.contains("i32op.then") && ir.contains("i32op.merge"), "{ir}");
-    assert!(ir.contains("xor i32"), "{ir}");
+    assert!(ir.lines().any(|line| {
+        line.contains("phi i32") && line.contains("%toint32.merge.") && line.contains("%dv.done.")
+    }), "{ir}");
+    assert!(ir.contains("xor i32") && !ir.contains("@js_dynamic_bitxor"), "{ir}");
     assert_eq!(towers(&ir), 1, "only `v` is converted from a double:\n{ir}");
     // Under `+` the conditional is the Number it selects.
-    let ir = returning(
-        bin(BinaryOp::Add, conditional(SITE), word(SITE2, "getUint32")),
-        &[SITE, SITE2],
-    );
+    let ir = with_local(BinaryOp::Add);
     assert!(!ir.contains("i32op.then"), "{ir}");
     assert!(ir.contains("fadd double"), "{ir}");
 }
