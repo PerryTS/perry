@@ -103,6 +103,48 @@
       "number?"
      ],
      "returns": "f64"
+    },
+    {
+     "name": "js_natx_ps",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pn",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<f64>"
+    },
+    {
+     "name": "js_natx_prej",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pjson",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<json>"
+    },
+    {
+     "name": "js_natx_plie",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pjlie",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<json>"
     }
    ],
    "targets": {

@@ -302,3 +302,52 @@ fn a_lookup_in_an_unreached_unit_is_not_reached() {
     let (code, out) = compile_run(root, &[("PERRY_VERIFY_FACTS", "1")], "dead");
     assert_eq!((code, out.as_str()), (Some(0), "7\n"));
 }
+
+/// VFPROM1: ABI 0.6 `promise<T>` payloads. Plain == VF; a rejection is not
+/// checked (the ABI declares no rejection kind).
+#[test]
+fn promise_payloads_settle_with_the_declared_kind() {
+    check(
+        include_str!("fixtures/native_library_call_flows/promise.ts"),
+        include_str!("fixtures/native_library_call_flows/promise.expected"),
+    );
+}
+
+/// A library whose `promise<T>` is fulfilled with another kind stops at the
+/// settlement under verify-facts, naming the predicate and the declared kind.
+fn lying_promise(main: &str, declared: &str) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    if package(root).is_none() {
+        return;
+    }
+    std::fs::write(root.join("main.ts"), main).unwrap();
+    let (rc, out) = compile_run(root, &[("PERRY_VERIFY_FACTS", "1")], "lie");
+    assert_eq!(rc, Some(86), "{out}");
+    assert!(!out.contains("never"), "no reaction ran: {out}");
+    let run = std::process::Command::new(root.join("lie"))
+        .env("PERRY_VERIFY_FACTS", "1")
+        .output()
+        .expect("run");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        err.contains("native promise payload") && err.contains(declared),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_promise_string_fulfilled_with_a_number_stops() {
+    lying_promise(
+        "import { plie } from \"natx\";\nplie(2).then((s: string) => console.log(\"never\", s));\nconsole.log(\"sync\");\n",
+        "promise<string>",
+    );
+}
+
+#[test]
+fn a_promise_json_fulfilled_with_an_error_stops() {
+    lying_promise(
+        "import { pjlie } from \"natx\";\nasync function f() { const v = await pjlie(1); console.log(\"never\", v); }\nf();\n",
+        "promise<json>",
+    );
+}

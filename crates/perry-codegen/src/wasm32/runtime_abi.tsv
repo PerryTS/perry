@@ -5932,6 +5932,7 @@ perry_verify_facts_life_arg	i64	i64
 perry_verify_facts_life_arg_dead	void	i64,i64,i64,i64
 perry_verify_facts_life_dead	void	i64,i64,i64,i64,i64
 perry_verify_facts_miss	i32s	f64,i64,i64
+perry_verify_facts_native_promise	void	f64,i32s,i64,i64
 perry_verify_facts_record_array	i32s	f64,i64,i64
 perry_verify_facts_record_claim	void	f64
 perry_verify_facts_record_identity	i32s	f64,f64,i64,i64
