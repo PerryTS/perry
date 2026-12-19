@@ -491,7 +491,9 @@ js_bigint_xor	ptr	ptr,ptr
 js_blob_array_buffer	ptr	f64
 js_blob_bytes	ptr	f64
 js_blob_from_raw_bytes_v1	f64	ptr,usize,ptr,usize
-js_blob_new	f64	f64,f64
+js_blob_new	f64	f64,f64,f64
+js_blob_options_endings	f64	f64
+js_blob_options_type	f64	f64
 js_blob_size	f64	f64
 js_blob_slice	f64	f64,f64,f64,ptr
 js_blob_stream	f64	f64
@@ -1239,6 +1241,7 @@ js_date_to_time_string	ptr	f64
 js_date_to_utc_string	ptr	f64
 js_date_utc	f64	ptr,i32s
 js_date_value_of	f64	f64
+js_debug_lines_install	void	
 js_debug_val	void	i32s,f64
 js_declared_map_get	f64	f64,f64
 js_decode_uri	i64	f64
@@ -1587,7 +1590,7 @@ js_ffi_root_scope_enter	usize
 js_ffi_root_scope_exit	void	usize
 js_file_last_modified	f64	f64
 js_file_name	ptr	f64
-js_file_new	f64	f64,f64,f64,f64
+js_file_new	f64	f64,f64,f64,f64,f64
 js_finalize_namespace	f64	f64
 js_finreg_new	ptr	f64
 js_finreg_register	f64	f64,f64,f64,f64
@@ -2246,7 +2249,6 @@ js_native_abi_check_buffer_byte_len	usize	f64
 js_native_abi_check_buffer_data_ptr	ptr	f64
 js_native_abi_check_f32	f32	f64
 js_native_abi_check_f64	f64	f64
-js_native_abi_check_optional_f64	f64	f64
 js_native_abi_check_i16	i16s	f64
 js_native_abi_check_i32	i32s	f64
 js_native_abi_check_i64	i64	f64
@@ -2254,6 +2256,7 @@ js_native_abi_check_i8	i8s	f64
 js_native_abi_check_isize	isize	f64
 js_native_abi_check_nullable_buffer_byte_len	usize	f64
 js_native_abi_check_nullable_buffer_data_ptr	ptr	f64
+js_native_abi_check_optional_f64	f64	f64
 js_native_abi_check_pod_object	i64	f64
 js_native_abi_check_pod_view_data_ptr	ptr	f64,i64
 js_native_abi_check_pod_view_record_count	usize	f64,i64
@@ -5923,6 +5926,7 @@ perry_updater_verify_hash	i64	i64,i64
 perry_updater_verify_signature	i64	i64,i64,i64
 perry_updater_verify_signature_v2	i64	i64,i64,i64,i64
 perry_updater_write_sentinel	i64	i64,i64
+perry_verify_facts_accessor	i32s	f64,f64,i64,i32s,i64,i64
 perry_verify_facts_call	ptr	f64,i64,i64,i64
 perry_verify_facts_call_miss	i32s	ptr,i64,i64
 perry_verify_facts_entry	void	i64,i64
@@ -5933,6 +5937,7 @@ perry_verify_facts_init	void
 perry_verify_facts_life_arg	i64	i64
 perry_verify_facts_life_arg_dead	void	i64,i64,i64,i64
 perry_verify_facts_life_dead	void	i64,i64,i64,i64,i64
+perry_verify_facts_method	i32s	f64,f64,i64,i64,i64
 perry_verify_facts_miss	i32s	f64,i64,i64
 perry_verify_facts_native_promise	void	f64,i32s,i64,i64
 perry_verify_facts_record_array	i32s	f64,i64,i64

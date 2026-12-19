@@ -140,8 +140,8 @@ type FetchWithOptionsFn = unsafe extern "C" fn(
     *const crate::StringHeader,
 ) -> *mut crate::promise::Promise;
 
-type FetchBlobNewFn = unsafe extern "C" fn(f64, f64) -> f64;
-type FetchFileNewFn = unsafe extern "C" fn(f64, f64, f64, f64) -> f64;
+type FetchBlobNewFn = unsafe extern "C" fn(f64, f64, f64) -> f64;
+type FetchFileNewFn = unsafe extern "C" fn(f64, f64, f64, f64, f64) -> f64;
 type FetchHeadersNewFn = extern "C" fn() -> f64;
 type FetchHeadersInitFromValueFn = unsafe extern "C" fn(f64, f64) -> f64;
 type FetchRequestNewFn = unsafe extern "C" fn(f64, f64) -> f64;
@@ -376,8 +376,14 @@ fn warn_unregistered_fetch_symbol(name: &'static str) -> f64 {
 // linked and a runtime stub provides the symbol instead).
 #[cfg(feature = "external-fetch-symbols")]
 unsafe extern "C" {
-    fn js_blob_new(parts: f64, type_value: f64) -> f64;
-    fn js_file_new(parts: f64, name: f64, type_value: f64, last_modified: f64) -> f64;
+    fn js_blob_new(parts: f64, type_value: f64, endings_native: f64) -> f64;
+    fn js_file_new(
+        parts: f64,
+        name: f64,
+        type_value: f64,
+        last_modified: f64,
+        endings_native: f64,
+    ) -> f64;
     fn js_headers_new() -> f64;
     fn js_headers_init_from_value(handle: f64, init: f64) -> f64;
     fn js_request_new_from_input(input: f64, init: f64) -> f64;
@@ -398,17 +404,17 @@ unsafe extern "C" {
 }
 
 #[cfg(feature = "external-fetch-symbols")]
-pub(super) fn call_global_blob_new(parts: f64, type_value: f64) -> f64 {
-    unsafe { js_blob_new(parts, type_value) }
+pub(super) fn call_global_blob_new(parts: f64, type_value: f64, endings_native: f64) -> f64 {
+    unsafe { js_blob_new(parts, type_value, endings_native) }
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
-pub(super) fn call_global_blob_new(parts: f64, type_value: f64) -> f64 {
+pub(super) fn call_global_blob_new(parts: f64, type_value: f64, endings_native: f64) -> f64 {
     let f = GLOBAL_FETCH_BLOB_NEW.load(Ordering::Acquire);
     if !f.is_null() {
         // NOT-A-JS-BODY: a native Rust helper registered by another crate.
         let func: FetchBlobNewFn = unsafe { std::mem::transmute(f) };
-        return unsafe { func(parts, type_value) };
+        return unsafe { func(parts, type_value, endings_native) };
     }
     warn_unregistered_fetch_symbol("js_blob_new")
 }
@@ -419,8 +425,9 @@ pub(super) fn call_global_file_new(
     name: f64,
     type_value: f64,
     last_modified: f64,
+    endings_native: f64,
 ) -> f64 {
-    unsafe { js_file_new(parts, name, type_value, last_modified) }
+    unsafe { js_file_new(parts, name, type_value, last_modified, endings_native) }
 }
 
 #[cfg(not(feature = "external-fetch-symbols"))]
@@ -429,12 +436,13 @@ pub(super) fn call_global_file_new(
     name: f64,
     type_value: f64,
     last_modified: f64,
+    endings_native: f64,
 ) -> f64 {
     let f = GLOBAL_FETCH_FILE_NEW.load(Ordering::Acquire);
     if !f.is_null() {
         // NOT-A-JS-BODY: a native Rust helper registered by another crate.
         let func: FetchFileNewFn = unsafe { std::mem::transmute(f) };
-        return unsafe { func(parts, name, type_value, last_modified) };
+        return unsafe { func(parts, name, type_value, last_modified, endings_native) };
     }
     warn_unregistered_fetch_symbol("js_file_new")
 }

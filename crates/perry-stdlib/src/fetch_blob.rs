@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use perry_runtime::string::{js_string_from_bytes, StringHeader};
+const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
 use crate::fetch::{
     alloc_blob, blob_bytes_clone, handle_id, handle_to_f64, string_from_header, BlobData,
@@ -71,7 +72,7 @@ fn object_url_uuid(n: u64) -> String {
 /// booleans, null, undefined, and objects — is run through `ToString`
 /// (USVString) and UTF-8 encoded. So `new Blob([["a","b"]])` produces
 /// `"a,b"` (array `ToString`), not the recursive-flatten `"ab"`.
-unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>) {
+unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>, native_endings: bool) {
     let bits = parts.to_bits();
     let top16 = bits >> 48;
     if top16 == 0x7FFD {
@@ -93,7 +94,7 @@ unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>) {
                     let len = perry_runtime::array::js_array_length(arr_ptr);
                     for i in 0..len {
                         let elem = perry_runtime::array::js_array_get(arr_ptr, i);
-                        append_one_blob_part(f64::from_bits(elem.bits()), out);
+                        append_one_blob_part(f64::from_bits(elem.bits()), out, native_endings);
                     }
                     return;
                 }
@@ -103,14 +104,14 @@ unsafe fn append_blob_parts(parts: f64, out: &mut Vec<u8>) {
     // Non-array `parts` (or empty/undefined): Node throws TypeError, but
     // we tolerate by treating the single value as one coerced part.
     if parts.to_bits() != TAG_UNDEFINED {
-        append_one_blob_part(parts, out);
+        append_one_blob_part(parts, out, native_endings);
     }
 }
 
 /// Coerce ONE Blob part. Recognized binary shapes contribute raw bytes;
 /// anything else is stringified via `ToString` and UTF-8 encoded. Does
 /// NOT recurse into nested arrays (those stringify like any other value).
-unsafe fn append_one_blob_part(part: f64, out: &mut Vec<u8>) {
+unsafe fn append_one_blob_part(part: f64, out: &mut Vec<u8>, native_endings: bool) {
     let bits = part.to_bits();
     let top16 = bits >> 48;
     // A Blob subclass instance keeps its native handle in its backing.
@@ -137,9 +138,16 @@ unsafe fn append_one_blob_part(part: f64, out: &mut Vec<u8>) {
     // objects, nested arrays): ToString → UTF-8. `js_jsvalue_to_string`
     // handles array comma-join, object `toString`, number/bool/null
     // formatting identically to JS `String(x)`.
+    // "native" endings (node `getSource`): its line breaks become the
+    // platform's; bytes and Blob parts are kept as they are.
     let str_ptr = perry_runtime::value::js_jsvalue_to_string(part) as *const StringHeader;
     if let Some(s) = string_from_header(str_ptr) {
-        out.extend_from_slice(s.as_bytes());
+        if native_endings {
+            let s = perry_runtime::object::blob_options::blob_native_line_endings(&s);
+            out.extend_from_slice(s.as_bytes());
+        } else {
+            out.extend_from_slice(s.as_bytes());
+        }
     }
 }
 
@@ -196,13 +204,14 @@ unsafe fn blob_string_option(value: f64) -> String {
     string_from_header(str_ptr).unwrap_or_default()
 }
 
-/// `new Blob(parts, { type })` — allocate a Blob handle from the
+/// `new Blob(parts, { endings, type })` — allocate a Blob handle from the
 /// flattened bytes of `parts`. Uses the same handle representation and
-/// prototype as `response.blob()`.
+/// prototype as `response.blob()`. `endings_native` is the checked
+/// `endings` option (`js_blob_options_endings`): true for "native".
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_blob_new(parts: f64, content_type: f64) -> f64 {
+pub unsafe extern "C" fn js_blob_new(parts: f64, content_type: f64, endings_native: f64) -> f64 {
     let mut body: Vec<u8> = Vec::new();
-    append_blob_parts(parts, &mut body);
+    append_blob_parts(parts, &mut body, endings_native.to_bits() == TAG_TRUE);
     let type_str = normalize_blob_type(&blob_string_option(content_type));
     handle_to_f64(alloc_blob(BlobData::blob(body, type_str)))
 }
@@ -238,7 +247,7 @@ pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
     )))
 }
 
-/// `new File(parts, name, { type, lastModified })` — same registry as
+/// `new File(parts, name, { endings, type, lastModified })` — same registry as
 /// Blob, with `name` / `last_modified_ms` populated so
 /// `js_file_name` / `js_file_last_modified` can read them back. The
 /// returned handle is both `instanceof File` and `instanceof Blob` (same
@@ -250,12 +259,12 @@ pub unsafe extern "C" fn js_file_new(
     name: f64,
     content_type: f64,
     last_modified: f64,
+    endings_native: f64,
 ) -> f64 {
     let mut body: Vec<u8> = Vec::new();
-    append_blob_parts(parts, &mut body);
-    // `name` is coerced via `ToString` per the WHATWG File spec — a
-    // numeric name like `new File(parts, 123)` becomes `"123"`.
-    let name_str = blob_string_option(name);
+    append_blob_parts(parts, &mut body, endings_native.to_bits() == TAG_TRUE);
+    // node's order: `type`, then `lastModified`, then `name` (ToString,
+    // so a numeric name like `new File(parts, 123)` becomes `"123"`).
     let type_str = normalize_blob_type(&blob_string_option(content_type));
     // The codegen passes a bare `f64::NAN` sentinel when the
     // `lastModified` option is ABSENT (use `Date.now()`). A present
@@ -273,6 +282,7 @@ pub unsafe extern "C" fn js_file_new(
     } else {
         blob_to_number(last_modified)
     };
+    let name_str = blob_string_option(name);
     let data = BlobData {
         props: 0,
         body,
