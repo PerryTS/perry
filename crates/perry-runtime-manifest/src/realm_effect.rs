@@ -580,6 +580,17 @@ pub enum RealmEffect {
     /// slot's own and any other, has length 0, reads `undefined` at every
     /// index and drops every store. No program value is kept, nothing runs.
     Detaches(RealmSlot),
+    /// `transfer_list(slot)`: the slot holds a transfer list (HTML
+    /// StructuredSerializeWithTransfer): an iterable, or an options object
+    /// whose `transfer` is the iterable. The body transfers each value the
+    /// list yields when iterated (`iterated(slot) | iterated(field(slot,
+    /// transfer))`): an ArrayBuffer is detached (every view of it then has
+    /// length 0, reads `undefined` and drops every store), a MessagePort
+    /// moves to the receiver. The values are marked as
+    /// `Worker.prototype.postMessage` marks its own transfer list (wpfacts
+    /// `worker_post_message`). No program value is kept; the iteration's
+    /// calls are the ones `iterated` makes.
+    TransferList(RealmSlot),
     /// What the call returns; several `returns` are a union.
     Returns(RealmOperand),
     /// A synchronous abrupt completion carrying this operand into the caller.
@@ -997,6 +1008,7 @@ fn host_forms(
         | RealmEffect::AsyncResource(s)
         | RealmEffect::StoresBytes(s)
         | RealmEffect::Detaches(s)
+        | RealmEffect::TransferList(s)
         | RealmEffect::Identity(s) => slot(s),
         RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => Ok(()),
@@ -1085,6 +1097,7 @@ pub fn validate_realm_wide<'a>(
                 | RealmEffect::AsyncResource(slot)
                 | RealmEffect::StoresBytes(slot)
                 | RealmEffect::Detaches(slot)
+                | RealmEffect::TransferList(slot)
                 | RealmEffect::Identity(slot) => slots.push(slot),
                 RealmEffect::Calls {
                     callee, this, args, ..
@@ -1266,6 +1279,7 @@ pub fn held_uses<'a>(effects: &'a [RealmEffect], out: &mut dyn FnMut(HeldKey<'a>
             | RealmEffect::AsyncResource(slot)
             | RealmEffect::StoresBytes(slot)
             | RealmEffect::Detaches(slot)
+            | RealmEffect::TransferList(slot)
             | RealmEffect::Identity(slot) => held_keys_on(slot, out),
             RealmEffect::Reads(ss) => ss.iter().for_each(|s| held_keys_on(s, out)),
             RealmEffect::Calls {
@@ -1714,7 +1728,9 @@ fn effect_block(
             }
             RealmEffect::Returns(value) | RealmEffect::Throws(value) => operand(value, literals)?,
             RealmEffect::Escapes(slot) => not_result(slot)?,
-            RealmEffect::StoresBytes(slot) | RealmEffect::Detaches(slot) => not_result(slot)?,
+            RealmEffect::StoresBytes(slot)
+            | RealmEffect::Detaches(slot)
+            | RealmEffect::TransferList(slot) => not_result(slot)?,
             // A constructor can compare a field of the object it is building.
             // The field's value is the identity operand, even for native super.
             RealmEffect::Identity(slot)
@@ -1956,6 +1972,9 @@ pub mod emit {
                         format!("{p}RealmEffect::StoresBytes({})", slot(p, s))
                     }
                     RealmEffect::Detaches(s) => format!("{p}RealmEffect::Detaches({})", slot(p, s)),
+                    RealmEffect::TransferList(s) => {
+                        format!("{p}RealmEffect::TransferList({})", slot(p, s))
+                    }
                     RealmEffect::Identity(s) => format!("{p}RealmEffect::Identity({})", slot(p, s)),
 
                     RealmEffect::Open => format!("{p}RealmEffect::Open"),

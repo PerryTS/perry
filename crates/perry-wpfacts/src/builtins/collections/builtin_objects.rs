@@ -3,7 +3,7 @@
 
 use super::arrays::array_method;
 use super::calls::{cb_call, cb_call_in, maybe_absent, method_call, to_prim};
-use super::iteration::{entry_pairs, iter_over, iterator_method, WK_ITERATOR};
+use super::iteration::{entry_pairs, iter_over, iterate, iterator_method, WK_ITERATOR};
 use super::species::{
     capability_executor, promise_species, regexp_species, regexp_species_constructor, then_finally,
 };
@@ -742,35 +742,37 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
         );
     }
     if let Some(&tl) = c.arg(1) {
-        let rb = m.reason("B3 transfer list");
-        let inner = m.node_l("worker-transfer");
-        m.cons(
-            tl,
-            Cons::Load {
-                key: Key::any(),
-                dst: inner,
-                region: m.thrown,
-            },
-        );
-        let ta = m.atom("transfer");
-        m.cons(
-            tl,
-            Cons::Load {
-                key: Key::Named(ta),
-                dst: inner,
-                region: m.thrown,
-            },
-        );
-        let items = m.node_l("worker-transfer-item");
-        m.edge(inner, items);
-        m.cons(
-            inner,
-            Cons::Load {
-                key: Key::any(),
-                dst: items,
-                region: m.thrown,
-            },
-        );
+        transfer_list(m, call, tl);
+    }
+    ret_prim(m, call, prim::UNDEF);
+}
+
+/// The transfer list `tl` of a structured clone with transfer (HTML
+/// StructuredSerializeWithTransfer), as the runtime reads it
+/// (perry-runtime thread/transfer_list.rs `js_worker_transfer_sequence`):
+/// the values iterating `tl` yields, or those iterating the `transfer` of
+/// an options object yields. The list is read through `@@iterator`, so a
+/// Set, a generator or an Array whose `@@iterator` was replaced are lists
+/// like an Array ([`iterate`]: the elements of an array-like and what the
+/// protocol's `next()` gives; the protocol's calls are the call's own).
+/// Each value is transferred (B3): an ArrayBuffer is detached, so every
+/// view of it loses its length and elements. Used by `worker_post_message`
+/// and by the declared effect `transfer_list(slot)`
+/// (`MessagePort.prototype.postMessage`).
+pub(in crate::builtins) fn transfer_list(m: &mut Model, call: CallId, tl: NodeId) {
+    let rb = m.reason("B3 transfer list");
+    let ta = m.atom("transfer");
+    let option = m.node_l("transfer-option");
+    m.cons(
+        tl,
+        Cons::Load {
+            key: Key::Named(ta),
+            dst: option,
+            region: m.thrown,
+        },
+    );
+    for list in [tl, option] {
+        let items = iterate(m, call, list);
         m.cons(
             items,
             Cons::Hard {
@@ -779,7 +781,6 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             },
         );
     }
-    ret_prim(m, call, prim::UNDEF);
 }
 
 /// W-HOST (LADDER18): a method of the host Worker `t` (perry-stdlib

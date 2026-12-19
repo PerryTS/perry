@@ -177,3 +177,168 @@ fn from_array_past_the_end_reads_undefined() {
     let e = elem_from_array("m.fromArray(new Float32Array([1, 0, 0, 0.5]), 1);");
     assert_eq!(e, ElemRep::Boxed);
 }
+
+/// `MessagePort.prototype.postMessage(v, transferList)` detaches every
+/// ArrayBuffer of the list (HTML StructuredSerializeWithTransfer), so a view
+/// of a transferred buffer loses its length (declared `transfer_list`).
+#[test]
+fn a_message_port_transfer_list_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); new MessageChannel().port1.postMessage(0, [sub.buffer]);",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+/// The options form: `postMessage(v, { transfer })`.
+#[test]
+fn a_message_port_transfer_option_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); new MessageChannel().port1.postMessage(0, { transfer: [sub.buffer] });",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+/// The runtime reads a transfer list through `@@iterator` (perry-runtime
+/// thread/transfer_list.rs), so what detaches is every value the list
+/// yields, whatever the list is: a Set, an object with its own iterator
+/// protocol, an Array whose `@@iterator` was replaced (it holds no
+/// element), or the options form holding one of them.
+#[test]
+fn a_message_port_transfer_list_as_a_set_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); new MessageChannel().port1.postMessage(0, new Set([sub.buffer]));",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_message_port_transfer_list_as_a_set_option_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); new MessageChannel().port1.postMessage(0, { transfer: new Set([sub.buffer]) });",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_message_port_transfer_list_as_an_iterator_object_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); const list: any = { [Symbol.iterator]() { let d = false; return { next() { if (d) return { done: true, value: undefined }; d = true; return { done: false, value: sub.buffer }; } }; } }; new MessageChannel().port1.postMessage(0, list);",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_message_port_transfer_list_as_an_array_with_a_replaced_iterator_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); const list: any = []; list[Symbol.iterator] = function () { let d = false; return { next() { if (d) return { done: true, value: undefined }; d = true; return { done: false, value: sub.buffer }; } }; }; new MessageChannel().port1.postMessage(0, list);",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+/// Control: a Set that does not hold the buffer keeps the fixed length.
+#[test]
+fn a_message_port_post_of_a_set_without_the_buffer_keeps_the_length() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const other = new ArrayBuffer(8); fill(a, ta, 0); new MessageChannel().port1.postMessage(0, new Set([other]));",
+    );
+    assert_eq!(e, ElemRep::F64);
+}
+
+/// `Worker.prototype.postMessage(v, transferList)` of the host Worker reads
+/// its list the same way (perry-stdlib worker_threads/clone.rs
+/// `clone_message`): the Array form, the options form, and every iterable.
+#[test]
+fn a_worker_transfer_list_as_an_array_detaches_the_buffer() {
+    let e = elem(
+        "const w = new Worker(\"./w.js\"); const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); w.postMessage(0, [sub.buffer]);",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_worker_transfer_list_as_an_option_detaches_the_buffer() {
+    let e = elem(
+        "const w = new Worker(\"./w.js\"); const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); w.postMessage(0, { transfer: [sub.buffer] });",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_worker_transfer_list_as_a_set_detaches_the_buffer() {
+    let e = elem(
+        "const w = new Worker(\"./w.js\"); const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); w.postMessage(0, new Set([sub.buffer]));",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_worker_transfer_list_as_a_set_option_detaches_the_buffer() {
+    let e = elem(
+        "const w = new Worker(\"./w.js\"); const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); w.postMessage(0, { transfer: new Set([sub.buffer]) });",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_worker_transfer_list_as_an_iterator_object_detaches_the_buffer() {
+    let e = elem(
+        "const w = new Worker(\"./w.js\"); const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); const list: any = { [Symbol.iterator]() { let d = false; return { next() { if (d) return { done: true, value: undefined }; d = true; return { done: false, value: sub.buffer }; } }; } }; w.postMessage(0, list);",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_worker_transfer_list_as_an_array_with_a_replaced_iterator_detaches_the_buffer() {
+    let e = elem(
+        "const w = new Worker(\"./w.js\"); const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); const list: any = []; list[Symbol.iterator] = function () { let d = false; return { next() { if (d) return { done: true, value: undefined }; d = true; return { done: false, value: sub.buffer }; } }; }; w.postMessage(0, list);",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+/// Control: a Worker post whose list does not hold the buffer keeps the
+/// fixed length.
+#[test]
+fn a_worker_post_of_a_set_without_the_buffer_keeps_the_length() {
+    let e = elem(
+        "const w = new Worker(\"./w.js\"); const ta = new Float32Array([1, 2, 3, 4]); const other = new ArrayBuffer(8); fill(a, ta, 0); w.postMessage(0, new Set([other]));",
+    );
+    assert_eq!(e, ElemRep::F64);
+}
+
+/// `new Worker(file, { transferList })` reads an Array by index, or the
+/// `transfer` Array of an object (perry-stdlib worker_threads/clone.rs
+/// `legacy_constructor_transfer`).
+#[test]
+fn a_worker_constructor_transfer_list_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); new Worker(\"./w.js\", { workerData: 0, transferList: [sub.buffer] });",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+#[test]
+fn a_worker_constructor_transfer_option_detaches_the_buffer() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const sub: any = ta.subarray(1); fill(a, ta, 0); new Worker(\"./w.js\", { workerData: 0, transferList: { transfer: [sub.buffer] } });",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+/// Control: a Worker constructed without the buffer keeps the fixed length.
+#[test]
+fn a_worker_constructor_without_the_buffer_keeps_the_length() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const other = new ArrayBuffer(8); fill(a, ta, 0); new Worker(\"./w.js\", { workerData: 0, transferList: [other] });",
+    );
+    assert_eq!(e, ElemRep::F64);
+}
+
+/// Control: a post whose transfer list does not hold the buffer keeps the
+/// fixed length.
+#[test]
+fn a_message_port_post_without_the_buffer_keeps_the_length() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]); const other = new ArrayBuffer(8); fill(a, ta, 0); new MessageChannel().port1.postMessage(0, [other]);",
+    );
+    assert_eq!(e, ElemRep::F64);
+}

@@ -122,6 +122,37 @@ pub(crate) fn worker_options<S: WorkerSite>(s: &mut S, o: NodeId, region: NodeId
             reason: rb,
         },
     );
+    // `transferList` is read as an Array by index, or as an object whose
+    // `transfer` is that Array (perry-stdlib worker_threads/clone.rs
+    // `legacy_constructor_transfer`; no `@@iterator` read): the second
+    // form's items are transferred as well.
+    let list = s.node("load");
+    let listed = s.node("load");
+    let m = s.model();
+    let ta = m.atom("transfer");
+    m.cons(
+        opt,
+        Cons::Load {
+            key: Key::Named(ta),
+            dst: list,
+            region,
+        },
+    );
+    m.cons(
+        list,
+        Cons::Load {
+            key: Key::any(),
+            dst: listed,
+            region,
+        },
+    );
+    m.cons(
+        listed,
+        Cons::Hard {
+            kind: Hard::B3Transfer,
+            reason: rb,
+        },
+    );
 }
 
 /// W-HOST: what the host does with the fresh Worker `t` (node `w`), a

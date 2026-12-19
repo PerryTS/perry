@@ -203,6 +203,7 @@ fn runs_code(e: &RealmEffect) -> bool {
         | RealmEffect::Identity(_)
         | RealmEffect::StoresBytes(_)
         | RealmEffect::Detaches(_)
+        | RealmEffect::TransferList(_)
         | RealmEffect::SetsProto { .. } => false,
     }
 }
@@ -232,7 +233,8 @@ fn keeps(e: &RealmEffect) -> bool {
         | RealmEffect::Coerce { .. }
         | RealmEffect::Identity(_)
         | RealmEffect::StoresBytes(_)
-        | RealmEffect::Detaches(_) => false,
+        | RealmEffect::Detaches(_)
+        | RealmEffect::TransferList(_) => false,
     }
 }
 

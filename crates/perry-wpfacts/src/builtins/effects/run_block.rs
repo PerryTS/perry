@@ -234,6 +234,15 @@ pub(super) fn run_block(
                     );
                 }
             }
+            // A transfer of each value the transfer list in the slot yields
+            // when iterated (the slot itself, or an options object's
+            // `transfer`): marked as Worker postMessage marks its own (B3,
+            // `transfer_list`).
+            RealmEffect::TransferList(s) => {
+                if let Some(n) = run.node(m, s) {
+                    super::collections::transfer_list(m, call, n);
+                }
+            }
             // The body compares the slot's values by identity:
             // recorded for the value-record derive only.
             RealmEffect::Identity(s) if m.value_records => {

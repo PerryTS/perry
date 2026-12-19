@@ -445,7 +445,8 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
         | RealmEffect::AsyncResource(s)
         | RealmEffect::Identity(s)
         | RealmEffect::StoresBytes(s)
-        | RealmEffect::Detaches(s) => slot(s),
+        | RealmEffect::Detaches(s)
+        | RealmEffect::TransferList(s) => slot(s),
         RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => false,
     }
@@ -914,6 +915,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmEffect::StoresBytes(s) => slot(s),
             // A transfer of the slot's viewed buffers: no value flows.
             RealmEffect::Detaches(s) => slot(s),
+            // A transfer of the list's items: no value flows.
+            RealmEffect::TransferList(s) => slot(s),
             // An observation of the slot's values: no flow to model.
             RealmEffect::Identity(_) => true,
             RealmEffect::Escapes(s) => slot(s),
