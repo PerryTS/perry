@@ -976,6 +976,36 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
         }
     }
 
+    // #1991: `ui.Key.Escape` through `import * as ui from "perry/ui"`. The const enums have no
+    // runtime value, so the member folds to its number here, as the named import's does.
+    if let (ast::Expr::Member(inner), ast::MemberProp::Ident(prop_ident)) =
+        (member.obj.as_ref(), &member.prop)
+    {
+        if let (ast::Expr::Ident(ns_ident), ast::MemberProp::Ident(enum_ident)) =
+            (inner.obj.as_ref(), &inner.prop)
+        {
+            if ctx.lookup_local(ns_ident.sym.as_ref()).is_none()
+                && matches!(
+                    ctx.lookup_native_module(ns_ident.sym.as_ref()),
+                    Some(("perry/ui", None))
+                )
+            {
+                if let Some(members) = perry_ui_model::const_enum_members(enum_ident.sym.as_ref()) {
+                    let name = prop_ident.sym.as_ref();
+                    return match members.iter().find(|m| m.name == name) {
+                        Some(m) => Ok(Expr::Number(m.value as f64)),
+                        None => crate::lower_bail!(
+                            member.span,
+                            "perry/ui.{} has no member '{}'",
+                            enum_ident.sym,
+                            name
+                        ),
+                    };
+                }
+            }
+        }
+    }
+
     // Check if this is an enum member access (e.g., Color.Red)
     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
         let obj_name = obj_ident.sym.to_string();
