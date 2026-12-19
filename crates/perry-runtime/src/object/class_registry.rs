@@ -83,6 +83,8 @@ mod prototype_methods;
 pub(crate) mod prototype_objects;
 mod realm_forget;
 #[cfg(test)]
+pub(crate) use realm_forget::clear_class_identity_word;
+#[cfg(test)]
 #[path = "class_registry/realm_forget_tests.rs"]
 mod realm_forget_tests;
 mod registration;
