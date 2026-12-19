@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 /// `name -> int_range` for every `let`/parameter of `t.ts` (the first binding
 /// of a name wins; test programs use distinct names).
-fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+pub(super) fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
     let pf = crate::compute(&[("t.ts".to_string(), &hir)], &Default::default());

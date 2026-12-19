@@ -583,7 +583,26 @@ pub(in crate::builtins) fn bobj_method(
                 (true, false) => prim::NUM,
                 (false, _) => prim::UNDEF,
             };
+            // Rule R-DV-KIND-READ: an integer get is an integer Number in
+            // the element type's whole interval, never -0 or NaN (25.3.1.5
+            // GetViewValue step 13, 25.1.3.17 RawBytesToNumeric, Table 73),
+            // whatever the bytes and the byte order. Float and BigInt kinds
+            // have none. A call that throws (offset out of range, detached
+            // buffer) returns nothing.
+            let kind = dataview_int_range(n).filter(|_| get && !big).map(|(lo, hi)| {
+                let hi = if m.dv_kind_sabotage && n == "getUint8" { 127 } else { hi };
+                crate::model::Rg {
+                    num: crate::model::Iv::int(lo, hi),
+                    chr: crate::model::range::CHAR_ANY,
+                    frac: false,
+                }
+            });
+            let saved = match kind {
+                Some(rg) => m.cur_range.replace(rg),
+                None => m.cur_range,
+            };
             ret_prim(m, call, p);
+            m.cur_range = saved;
         }
         // A method the buffer's or DataView's prototype chain declares
         // (`slice` spread, `toString`): its arguments converted,
@@ -687,6 +706,20 @@ pub(crate) fn dataview_access(n: &str) -> Option<(bool, bool)> {
         "setBigInt64" | "setBigUint64" => Some((false, true)),
         _ => None,
     }
+}
+
+/// Rule R-DV-KIND-READ: the interval of an integer `DataView.prototype`
+/// get (ECMA-262 Table 73 element types). Float and BigInt kinds: none.
+pub(crate) fn dataview_int_range(n: &str) -> Option<(i64, i64)> {
+    Some(match n {
+        "getInt8" => (-128, 127),
+        "getUint8" => (0, 255),
+        "getInt16" => (-32768, 32767),
+        "getUint16" => (0, 65535),
+        "getInt32" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+        "getUint32" => (0, i64::from(u32::MAX)),
+        _ => return None,
+    })
 }
 
 /// `postMessage(v, transfer)` of a Worker (`worker_method`) and of the

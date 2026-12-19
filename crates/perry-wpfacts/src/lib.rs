@@ -670,6 +670,7 @@ fn generate<'a>(
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
     g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
+    g.m.dv_kind_sabotage = cfg.sabotage.as_deref() == Some("dvkind");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
     g.m.ns_prim_call_sabotage = cfg.sabotage.as_deref() == Some("nsprimcall");
     g.m.ns_prim_call_wrong = cfg.sabotage.as_deref() == Some("nsprimcall-wrong");
