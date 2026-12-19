@@ -146,25 +146,162 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
     }
 }
 
-/// `extract_options_fields` for a call that reads only a literal (no run-time
-/// read of an options object): a bound option literal code may write before
-/// the call is refused, as its compile-time keys and values may not be the
-/// object's at the call.
-pub(crate) fn extract_literal_options(
-    ctx: &FnCtx<'_>,
-    e: &Expr,
-    call: &str,
-) -> Result<Option<Vec<(String, Expr)>>> {
-    if let Expr::LocalGet(id) = e {
-        if matches!(ctx.option_object_locals.get(id), Some(None)) {
-            anyhow::bail!(
-                "{call}: the options object is written after its literal, and this call reads \
-                 its options when it compiles: pass the literal at the call, or do not write \
-                 the object"
-            );
-        }
+/// `extract_options_fields` for a call that also reads a config at run time:
+/// the keys and values of a literal codegen sees (`Some`), else `None`, and
+/// the caller reads the value by [`with_config_reads`]. A bound option
+/// literal code may write before the call is `None`: its compile-time keys
+/// and values may not be the object's at the call.
+pub(crate) fn extract_literal_options(ctx: &FnCtx<'_>, e: &Expr) -> Option<Vec<(String, Expr)>> {
+    extract_options_fields(ctx, e)
+}
+
+/// [[Get]](`obj`, `key`) (ECMA-262 7.3.2) of a config value at run time: a
+/// getter runs and the prototype chain is walked. A value that is no object
+/// (undefined, null, a primitive) reads `undefined`, as an absent config.
+pub(crate) fn config_get(ctx: &mut FnCtx<'_>, obj: &str, key: &str) -> String {
+    let key_idx = ctx.strings.intern(key);
+    let key_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+    let blk = ctx.block();
+    let key_box = blk.load(DOUBLE, &key_global);
+    let key_bits = blk.bitcast_double_to_i64(&key_box);
+    let key_raw = blk.and(I64, &key_bits, crate::nanbox::POINTER_MASK_I64);
+    blk.call(
+        DOUBLE,
+        "js_object_get_field_by_name_boxed",
+        &[(DOUBLE, obj), (I64, &key_raw)],
+    )
+}
+
+/// A config that is no literal codegen sees, read at run time: `config` is
+/// evaluated once, then each of `keys` is read from it by [`config_get`], in
+/// this order (the order the API reads them). `body` gets one read per key,
+/// a scoped temp holding the value (`undefined` for an absent key); the
+/// config and every value stay rooted across the reads after them and across
+/// `body`.
+pub(crate) fn with_config_reads<R>(
+    ctx: &mut FnCtx<'_>,
+    config: &Expr,
+    keys: &[&str],
+    body: impl FnOnce(&mut FnCtx<'_>, &[Expr]) -> Result<R>,
+) -> Result<R> {
+    let value = lower_expr(ctx, config)?;
+    crate::rooting::with_scoped_values(ctx, &[(value.as_str(), None)], |ctx, obj| {
+        config_reads_of(ctx, &obj[0], keys, body)
+    })
+}
+
+/// [`with_config_reads`] for a config already bound to `obj` (a scoped temp).
+pub(crate) fn config_reads_of<R>(
+    ctx: &mut FnCtx<'_>,
+    obj: &Expr,
+    keys: &[&str],
+    body: impl FnOnce(&mut FnCtx<'_>, &[Expr]) -> Result<R>,
+) -> Result<R> {
+    let reads: Vec<(usize, &str)> = keys.iter().map(|k| (0, *k)).collect();
+    config_reads_multi(ctx, std::slice::from_ref(obj), &reads, body)
+}
+
+/// [`config_reads_of`] over several configs (scoped temps) whose reads
+/// interleave: each read is (index into `objs`, key), done in this order.
+pub(crate) fn config_reads_multi<R>(
+    ctx: &mut FnCtx<'_>,
+    objs: &[Expr],
+    reads: &[(usize, &str)],
+    body: impl FnOnce(&mut FnCtx<'_>, &[Expr]) -> Result<R>,
+) -> Result<R> {
+    let mut group = crate::rooting::open_rooted_group(reads.len());
+    let mut roots = Vec::with_capacity(reads.len());
+    for (i, key) in reads {
+        let o = lower_expr(ctx, &objs[*i])?;
+        let v = config_get(ctx, &o, key);
+        roots.push(group.adopt_emitted(ctx, Repr::Boxed, &v, true));
     }
-    Ok(extract_options_fields(ctx, e))
+    let values: Vec<String> = roots
+        .into_iter()
+        .map(|r| group.reread_emitted(ctx, r))
+        .collect();
+    let scoped: Vec<(&str, Option<perry_hir::types::Type>)> =
+        values.iter().map(|v| (v.as_str(), None)).collect();
+    let result = crate::rooting::with_scoped_values(ctx, &scoped, body);
+    group.release(ctx);
+    result
+}
+
+/// `value !== undefined` as an i1: a run-time config's key is present.
+pub(crate) fn config_defined(ctx: &mut FnCtx<'_>, value: &Expr) -> Result<String> {
+    let v = lower_expr(ctx, value)?;
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(&v);
+    Ok(blk.icmp_ne(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64))
+}
+
+/// `typeof value === ty` as an i1 (the ToBoolean of the comparison).
+pub(crate) fn config_typeof_is(ctx: &mut FnCtx<'_>, value: &Expr, ty: &str) -> Result<String> {
+    let test = Expr::Compare {
+        op: perry_hir::CompareOp::Eq,
+        left: Box::new(Expr::TypeOf(Box::new(value.clone()))),
+        right: Box::new(Expr::String(ty.to_string())),
+        byte_offset: 0,
+    };
+    Ok(crate::lower_conditional::lower_expr_with_truthy(ctx, &test)?.1)
+}
+
+/// Run `f` only when `value` (a run-time config read) is not `undefined`:
+/// an absent key and an `undefined` one are alike, as for a WebIDL
+/// dictionary member.
+pub(crate) fn if_config_defined(
+    ctx: &mut FnCtx<'_>,
+    value: &Expr,
+    f: impl FnOnce(&mut FnCtx<'_>) -> Result<()>,
+) -> Result<()> {
+    let cond = config_defined(ctx, value)?;
+    branch_values(ctx, &cond, &[], |ctx| f(ctx).map(|()| Vec::new()), |_| Ok(Vec::new()))?;
+    Ok(())
+}
+
+/// `cond ? then : else` over codegen: each arm emits its own code and gives
+/// one value per entry of `tys`, merged by a phi each.
+pub(crate) fn branch_values(
+    ctx: &mut FnCtx<'_>,
+    cond: &str,
+    tys: &[crate::types::LlvmType],
+    then_f: impl FnOnce(&mut FnCtx<'_>) -> Result<Vec<String>>,
+    else_f: impl FnOnce(&mut FnCtx<'_>) -> Result<Vec<String>>,
+) -> Result<Vec<String>> {
+    let then_idx = ctx.new_block("config.then");
+    let else_idx = ctx.new_block("config.else");
+    let merge_idx = ctx.new_block("config.merge");
+    let then_l = ctx.block_label(then_idx);
+    let else_l = ctx.block_label(else_idx);
+    let merge_l = ctx.block_label(merge_idx);
+    ctx.block().cond_br(cond, &then_l, &else_l);
+    ctx.current_block = then_idx;
+    let then_v = then_f(ctx)?;
+    let then_end = ctx.block().label.clone();
+    ctx.block().br(&merge_l);
+    ctx.current_block = else_idx;
+    let else_v = else_f(ctx)?;
+    let else_end = ctx.block().label.clone();
+    ctx.block().br(&merge_l);
+    ctx.current_block = merge_idx;
+    Ok(tys
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| {
+            ctx.block()
+                .phi(*ty, &[(&then_v[i], &then_end), (&else_v[i], &else_end)])
+        })
+        .collect())
+}
+
+/// `value === undefined ? default : value` (a number default for a run-time
+/// config read).
+pub(crate) fn config_or(ctx: &mut FnCtx<'_>, value: &Expr, default: &str) -> Result<String> {
+    let v = lower_expr(ctx, value)?;
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(&v);
+    let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    Ok(blk.select(crate::types::I1, &undef, DOUBLE, default, &v))
 }
 
 /// Phase 3 compat: extract `{key: value, ...}` pairs from an options

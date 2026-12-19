@@ -9,8 +9,13 @@
         && method == "Text"
         && object.is_none()
         && args.len() == 2
-        && extract_literal_options(ctx, &args[1], "perry/ui Text")?.is_none()
+        && extract_literal_options(ctx, &args[1]).is_none()
     {
+        // A second argument known at run time only: a string is the id, any
+        // other value a style.
+        if !matches!(&args[1], Expr::String(_)) {
+            return runtime_config::text(ctx, &args[..2]);
+        }
         let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
         let text_ptr = super::raw_string_ptr_of(ctx, &arg_values[0]);
         let id_ptr = super::raw_string_ptr_of(ctx, &arg_values[1]);

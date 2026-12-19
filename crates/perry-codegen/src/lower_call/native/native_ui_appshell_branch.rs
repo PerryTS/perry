@@ -7,7 +7,19 @@
     // the documented surface) is silently dropped — those fields are
     // post-v1.
     if module == "perry/ui" && method == "Image" && object.is_none() && args.len() == 1 {
-        if let Some(props) = extract_literal_options(ctx, &args[0], "perry/ui Image")? {
+        let Some(props) = extract_literal_options(ctx, &args[0]) else {
+            // A string literal is the positional form below; any other value
+            // is known at run time only.
+            if !matches!(&args[0], Expr::String(_)) {
+                return runtime_config::image(ctx, &args[0]);
+            }
+            return lower_perry_ui_table_call(
+                ctx,
+                perry_ui_table_lookup("Image").expect("perry/ui Image row"),
+                &[args[0].clone(), Expr::String(String::new())],
+            );
+        };
+        {
             let mut url_arg: Option<Expr> = None;
             let mut alt_arg: Option<Expr> = None;
             let mut system_name_arg: Option<Expr> = None;
@@ -30,11 +42,14 @@
                     return lower_perry_ui_table_call(ctx, sig, &[name]);
                 }
             }
-            if let Some(u) = url_arg {
-                let positional = vec![u, alt_arg.unwrap_or_else(|| Expr::String(String::new()))];
-                if let Some(sig) = perry_ui_table_lookup("Image") {
-                    return lower_perry_ui_table_call(ctx, sig, &positional);
-                }
+            // No `url`: the URL image of `undefined`, as a config read at
+            // run time gives.
+            let positional = vec![
+                url_arg.unwrap_or(Expr::Undefined),
+                alt_arg.unwrap_or_else(|| Expr::String(String::new())),
+            ];
+            if let Some(sig) = perry_ui_table_lookup("Image") {
+                return lower_perry_ui_table_call(ctx, sig, &positional);
             }
         }
     }
@@ -66,12 +81,8 @@
     // option-bag is the only TS surface (every parameter is optional
     // except url, and named is much more readable for ~9 fields).
     if module == "perry/ui" && method == "WebView" && object.is_none() && args.len() == 1 {
-        let Some(props) = extract_literal_options(ctx, &args[0], "perry/ui WebView")? else {
-            bail!(
-                "perry/ui: WebView(...) requires a config object literal. Use \
-                 `WebView({{ url: ..., onShouldNavigate: (u) => ..., onLoaded: (u) => ... }})` \
-                 (see types/perry/ui/index.d.ts)."
-            );
+        let Some(props) = extract_literal_options(ctx, &args[0]) else {
+            return runtime_config::webview(ctx, &args[0]);
         };
 
         let mut web_roots = crate::rooting::open_rooted_group(props.len());
@@ -228,12 +239,8 @@
                 args.len()
             );
         }
-        let Some(props) = extract_literal_options(ctx, &args[0], "perry/ui App")? else {
-            bail!(
-                "perry/ui: App(...) requires a config object literal. Use \
-                 `App({{ title: ..., width: ..., height: ..., body: ... }})` \
-                 (see types/perry/ui/index.d.ts)."
-            );
+        let Some(props) = extract_literal_options(ctx, &args[0]) else {
+            return runtime_config::app(ctx, &args[0]);
         };
         return crate::rooting::with_rooted_group(ctx, 1, |ctx, frame_roots| {
             let mut title: Option<usize> = None;

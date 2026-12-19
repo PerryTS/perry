@@ -1012,10 +1012,27 @@ pub(super) fn lower_builtin_new<'a>(
             // the last. The options literal is only ANALYSED here, so it can be
             // destructured before anything is lowered.
             let props_opt = if args.len() >= 2 {
-                extract_literal_options(ctx, &args[1], "Blob")?
+                extract_literal_options(ctx, &args[1])
             } else {
                 None
             };
+            // Options that are no literal are read at run time, as WebIDL
+            // reads a BlobPropertyBag: `endings`, then `type` ([[Get]]).
+            if args.len() >= 2 && props_opt.is_none() {
+                return rooting::with_scoped_arguments(ctx, args, |ctx, a| {
+                    super::config_reads_of(ctx, &a[1], &["endings", "type"], |ctx, r| -> Result<String> {
+                        let parts = lower_expr(ctx, &a[0])?;
+                        let type_str = lower_expr(ctx, &r[1])?;
+                        let handle = ctx.block().call(
+                            DOUBLE,
+                            "js_blob_new",
+                            &[(DOUBLE, &parts), (DOUBLE, &type_str)],
+                        );
+                        Ok(handle)
+                    })
+                })
+                .map(Some);
+            }
             let mut blob_group =
                 rooting::open_rooted_group(1 + props_opt.as_ref().map_or(1, Vec::len));
             let parts_root = match args.first() {
@@ -1060,10 +1077,41 @@ pub(super) fn lower_builtin_new<'a>(
             // #11789 sweep: as for `Blob` above, with the `name` argument and
             // the `lastModified` option in the same window.
             let props_opt = if args.len() >= 3 {
-                extract_literal_options(ctx, &args[2], "File")?
+                extract_literal_options(ctx, &args[2])
             } else {
                 None
             };
+            // Options that are no literal are read at run time, as WebIDL
+            // reads a FilePropertyBag: `endings`, `type`, then `lastModified`.
+            if args.len() >= 3 && props_opt.is_none() {
+                return rooting::with_scoped_arguments(ctx, args, |ctx, a| {
+                    super::config_reads_of(
+                        ctx,
+                        &a[2],
+                        &["endings", "type", "lastModified"],
+                        |ctx, r| -> Result<String> {
+                            let parts = lower_expr(ctx, &a[0])?;
+                            let name = lower_expr(ctx, &a[1])?;
+                            let type_str = lower_expr(ctx, &r[1])?;
+                            // NaN: "use Date.now()" inside the runtime helper.
+                            let last_modified =
+                                super::config_or(ctx, &r[2], &double_literal(f64::NAN))?;
+                            let handle = ctx.block().call(
+                                DOUBLE,
+                                "js_file_new",
+                                &[
+                                    (DOUBLE, &parts),
+                                    (DOUBLE, &name),
+                                    (DOUBLE, &type_str),
+                                    (DOUBLE, &last_modified),
+                                ],
+                            );
+                            Ok(handle)
+                        },
+                    )
+                })
+                .map(Some);
+            }
             let mut file_group =
                 rooting::open_rooted_group(2 + props_opt.as_ref().map_or(1, Vec::len));
             let parts_root = match args.first() {

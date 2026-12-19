@@ -13,7 +13,8 @@
 //!   that traps the throw reports it as uncaught (`Model::host_report`);
 //!   otherwise it unwinds into what runs the event loop: a perry/ui call
 //!   (App's run loop, a modal one) or the report (`Model::ui_loop_region`).
-//! - `Config` is an object literal codegen destructures at compile time.
+//! - `Config` is an object literal codegen destructures at compile time, or
+//!   any other value it reads at run time: [[Get]] of each listed key.
 //! - `Widgets` (a stack's children): an array literal's elements are read as
 //!   handles; any other value is walked by element [[Get]].
 //! - The result is by `ReturnKind`: a handle or a promise is a native-born
@@ -180,11 +181,10 @@ impl<'a> Gen<'a> {
                     CbResult::Promise => self.to_sink(ret, why),
                 }
             }
-            // Codegen requires an object literal and reads each listed key's
-            // value by its kind (`extract_options_fields`): the literal itself,
-            // or the layout class HIR gave it, whose constructor parameters
-            // pair with the arguments. A local bound to a literal and any
-            // other shape keep the sink here.
+            // Codegen reads an object literal's listed keys by their kind
+            // (`extract_options_fields`): the literal itself, or the layout
+            // class HIR gave it, whose constructor parameters pair with the
+            // arguments.
             ArgKind::Config(keys) => {
                 let props: Option<Vec<(&str, &Expr)>> = match arg {
                     Some(Expr::Object(props)) => {
@@ -210,11 +210,17 @@ impl<'a> Gen<'a> {
                     }
                     _ => None,
                 };
-                // Codegen reads a config bound to a const local from the
-                // object ([[Get]] per key), so a getter may run.
+                // Any other config (a local, a parameter, a call result) codegen
+                // reads at run time (`runtime_config.rs`): [[Get]] of each row
+                // key on the value, in the row's order (a getter may run, an
+                // inherited key is found), each value read by its kind. A string
+                // is read as no key that runs program code (`Image(url)`).
                 let Some(props) = props else {
                     if !self.ui_shape_sabotage {
-                        self.to_sink(n, why);
+                        for (key, k) in keys.iter() {
+                            let v = self.ui_literal_value(n, key);
+                            self.ui_arg(fx, *k, v, None, why);
+                        }
                     }
                     return;
                 };
