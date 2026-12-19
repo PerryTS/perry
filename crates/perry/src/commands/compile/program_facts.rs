@@ -1155,8 +1155,14 @@ fn elision_for(
             // the objects keeps its receiver test (`nullable`): the
             // nullish base takes the complete operation, which throws.
             // Any other primitive receiver is no direct call.
-            let nullish = s.receiver_prims & (prim::NULL | prim::UNDEF) != 0;
-            let other_prim = s.receiver_prims & !(prim::NULL | prim::UNDEF) != 0;
+            // `PERRY_FACTS_SABOTAGE=accessorcall-wrong` (VFSUITE1): the
+            // wrong-claim control of the direct accessor call. A site whose
+            // receiver may also be a primitive, `undefined` or `null` is
+            // certified with no receiver test; check mode reports the call
+            // ("proven accessor call").
+            let wrong = pf.sabotage.as_deref() == Some("accessorcall-wrong");
+            let nullish = s.receiver_prims & (prim::NULL | prim::UNDEF) != 0 && !wrong;
+            let other_prim = s.receiver_prims & !(prim::NULL | prim::UNDEF) != 0 && !wrong;
             let holder = match (&s.verdict, set, s.holder_class, s.target_fns.as_slice()) {
                 _ if other_prim => None,
                 (perry_wpfacts::Verdict::AccessorSet, true, Some(cid), &[(m, f)])

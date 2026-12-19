@@ -189,6 +189,11 @@ pub(crate) fn try_lower_proven_setter(
             emit_nullish_store_test(ctx, object, property, &recv_box, &val_double, strict);
         }
         super::store_census::bump(ctx, super::store_census::CFIELD_SETTER);
+        if crate::verify_facts::enabled() {
+            super::wpfacts_access::witness_proven_accessor(
+                ctx, &recv_box, property, &fn_name, true,
+            );
+        }
         let _ = ctx.block().call(
             DOUBLE,
             &fn_name,

@@ -809,6 +809,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
             I32,
             &[DOUBLE, DOUBLE, I64, I64, I64],
         );
+        module.declare_function(
+            "perry_verify_facts_accessor",
+            I32,
+            &[DOUBLE, DOUBLE, I64, I32, I64, I64],
+        );
         // Value records (B7): the birth claim and the identity
         // witness of a compiled comparison.
         module.declare_function(
