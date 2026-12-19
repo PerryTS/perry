@@ -123,6 +123,19 @@ DECL_RE = re.compile(
     r"(?m)^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?static\s+[A-Za-z_0-9]+\s*:"
 )
 
+# A raw NATIVE thread-local: `#[thread_local] static NAME: …`, with any other
+# attributes before or after the `#[thread_local]` line. On ELF it is one
+# thread-pointer-relative access, on Darwin a `_tlv_get_addr` call per function
+# that names it, exactly like `thread_local!`. One read through
+# `crate::native_tls_addr!(NAME, …)` takes the hot cache instead, so a static
+# named that way in its own file is not counted.
+NATIVE_RE = re.compile(
+    r"(?m)^((?:[ \t]*#\[[^\]\n]*\][ \t]*\n)*)[ \t]*#\[thread_local\][ \t]*\n"
+    r"((?:[ \t]*#\[[^\]\n]*\][ \t]*\n)*)"
+    r"[ \t]*(?:pub(?:\([^)]*\))?\s+)?static\s+([A-Za-z_0-9]+)\s*:"
+)
+ROUTED_RE = re.compile(r"native_tls_addr!\(\s*(?:[A-Za-z_0-9]+::)*([A-Za-z_0-9]+)\s*,")
+
 # `tls_hot.rs` defines the mechanism: its own `thread_local!`s are the cache
 # itself and the macro's expansion target, so they cannot be written with the
 # macro without infinite regress.
@@ -457,6 +470,48 @@ def shipping_raw_declarations(src: str) -> int:
     return count
 
 
+def shipping_native_declarations(src: str) -> int:
+    """Raw `#[thread_local]` statics that survive into a non-test build and
+    that no `crate::native_tls_addr!` in the same file reads.
+
+    The same `#[cfg(test)]` scope rules as [`shipping_raw_declarations`]: an
+    inline `#[cfg(test)] mod`, or a proven-false `cfg` among the static's own
+    attributes (above or below `#[thread_local]`).
+    """
+    gated_spans = [brace_span(src, m.start()) for m in CFG_TEST_INLINE_MOD_RE.finditer(src)]
+    routed = set(ROUTED_RE.findall(src))
+    count = 0
+    for m in NATIVE_RE.finditer(src):
+        if any(open_at < m.start() < close_at for open_at, close_at in gated_spans):
+            continue
+        if has_proven_false_cfg(m.group(1) + m.group(2)):
+            continue
+        if m.group(3) in routed:
+            continue
+        count += 1
+    return count
+
+
+def scan_native(root: Path, crates: list[str]) -> dict[str, int]:
+    """Unrouted raw `#[thread_local]` statics per file (shipping builds only)."""
+    native: dict[str, int] = {}
+    test_only_files = cfg_test_module_files(root, crates)
+    for crate in crates:
+        base = root / crate
+        for dirpath, _dirs, files in os.walk(base):
+            for name in sorted(files):
+                if not name.endswith(".rs"):
+                    continue
+                path = Path(dirpath) / name
+                rel = repo_relative(path, root)
+                if rel in EXCLUDED or rel in test_only_files:
+                    continue
+                count = shipping_native_declarations(read_source(path))
+                if count:
+                    native[rel] = count
+    return native
+
+
 def scan(root: Path, crates: list[str]) -> tuple[dict[str, int], int]:
     """Raw `thread_local!` declarations per file, and total hot declarations."""
     raw: dict[str, int] = {}
@@ -522,6 +577,32 @@ def verify(root: Path, crates: list[str], allowlist_path: Path) -> list[str]:
                 f"nobody has to justify — delete it with --update."
             )
 
+    native = scan_native(root, crates)
+    recorded_native = json.loads(read_source(allowlist_path))["native_files"]
+    for rel, count in sorted(native.items()):
+        if rel not in recorded_native:
+            problems.append(
+                f"{rel}: {count} raw `#[thread_local]` static(s) read directly, none allowed.\n"
+                f"    On Darwin each function that names one calls `_tlv_get_addr`. "
+                f"Give it a `HotTls` address field and read it through "
+                f"`crate::native_tls_addr!` (crates/perry-runtime/src/tls_hot.rs). "
+                f"If it really is cold, record it:\n"
+                f"      scripts/check_thread_locals.py --update"
+            )
+        elif recorded_native[rel] != count:
+            direction = "gained" if count > recorded_native[rel] else "lost"
+            problems.append(
+                f"{rel}: {direction} directly read `#[thread_local]` statics "
+                f"({recorded_native[rel]} recorded, {count} found). "
+                f"Route it, or run --update to re-record."
+            )
+    for rel in sorted(recorded_native):
+        if rel not in native:
+            problems.append(
+                f"{rel}: recorded as having {recorded_native[rel]} directly read "
+                f"`#[thread_local]` static(s), but has none. Delete it with --update."
+            )
+
     capacity = hot_slot_capacity(root)
     if hot_declarations >= capacity:
         problems.append(
@@ -550,6 +631,12 @@ def write_allowlist(root: Path, crates: list[str], allowlist_path: Path) -> None
                 ),
                 "_hot_declarations": hot_declarations,
                 "files": dict(sorted(raw.items())),
+                "_native_comment": (
+                    "Files whose raw `#[thread_local]` statics are read directly "
+                    "(not through `crate::native_tls_addr!`): the same per-read "
+                    "`_tlv_get_addr` on Darwin, the same ratchet."
+                ),
+                "native_files": dict(sorted(scan_native(root, crates).items())),
             },
             indent=2,
         )
@@ -784,6 +871,40 @@ def self_test() -> int:
         if not any("gated.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
             failures.append("a commented cfg attribute hid a shipping declaration")
         (src_dir / "gated.rs").unlink()
+
+    # Raw `#[thread_local]` statics: a new directly read one fails, one read
+    # through `native_tls_addr!` passes, a `#[cfg(test)]` one is out of scope,
+    # and a stale record fails.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src_dir = root / "crates/perry-runtime/src"
+        src_dir.mkdir(parents=True)
+        write_source(src_dir / "tls_hot.rs", "pub const HOT_SLOT_CAPACITY: usize = 768;\n")
+        write_source(src_dir / "dirs.rs", "#[thread_local]\nstatic D: u8 = 0;\n")
+        allowlist = root / "allow.json"
+        write_allowlist(root, SELF_TEST_CRATES, allowlist)
+        if json.loads(read_source(allowlist))["native_files"] != {"crates/perry-runtime/src/dirs.rs": 1}:
+            failures.append("a directly read `#[thread_local]` static was not recorded")
+        if verify(root, SELF_TEST_CRATES, allowlist):
+            failures.append("a freshly written native record must verify clean")
+        write_source(src_dir / "new_native.rs",
+            '#[cfg_attr(not(windows), unsafe(no_mangle))]\n#[thread_local]\npub static N: u8 = 0;\n')
+        if not any("new_native.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
+            failures.append("a new directly read `#[thread_local]` static passed")
+        write_source(src_dir / "new_native.rs",
+            "#[thread_local]\nstatic N: u8 = 0;\n"
+            "fn n() -> *const u8 { crate::native_tls_addr!(N, u8, |hot| hot.n) }\n")
+        if any("new_native.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
+            failures.append("a `#[thread_local]` static read through native_tls_addr! was counted")
+        write_source(src_dir / "new_native.rs", "#[cfg(test)]\n#[thread_local]\nstatic N: u8 = 0;\n")
+        if any("new_native.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
+            failures.append("a `#[cfg(test)]` `#[thread_local]` static was counted")
+        (src_dir / "new_native.rs").unlink()
+        write_source(src_dir / "dirs.rs",
+            "#[thread_local]\nstatic D: u8 = 0;\n"
+            "fn d() -> *const u8 { crate::native_tls_addr!(D, u8, |hot| hot.d) }\n")
+        if not any("dirs.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
+            failures.append("a stale native record passed")
 
     # Scope: normal and target deps reach the runtime, transitively; dev-deps do not.
     with tempfile.TemporaryDirectory() as tmp:

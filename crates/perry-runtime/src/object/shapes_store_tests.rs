@@ -113,7 +113,7 @@ fn locate_names_the_band_and_index_at_every_boundary() {
     assert_eq!(locate(SHAPE_ID_END - 1).0, 2);
 }
 
-/// The agent directory ([`AGENT_SHAPE_DIR`]) is the agent slab's, entry
+/// The agent directory ([`AGENT_SHAPE_DIR_TLS`]) is the agent slab's, entry
 /// for entry, in every band, and per agent; an id that names no record —
 /// never minted, retired, past every page, in no band, or read before the
 /// agent has any runtime state — reads the shared empty record: not
