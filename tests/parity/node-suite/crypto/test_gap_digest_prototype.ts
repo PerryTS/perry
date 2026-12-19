@@ -12,7 +12,7 @@ for (const p of [hashProto, hmacProto]) {
   console.log(p.write === Transform.prototype.write, p.pipe === Transform.prototype.pipe, p.on === Transform.prototype.on);
 }
 console.log(Object.getPrototypeOf(hashProto) === Object.getPrototypeOf(hmacProto));
-console.log(hashProto._transform === hmacProto._transform);
+console.log(hashProto._transform === hmacProto._transform, hashProto._flush === hmacProto._flush);
 
 const hash = createHash("sha256");
 hash.on("readable", () => console.log("readable"));
