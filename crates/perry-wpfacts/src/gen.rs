@@ -383,6 +383,13 @@ pub struct Gen<'a> {
     pub(crate) cell_guard: Option<u32>,
     /// `PERRY_FACTS_CELL_GUARD=0` turns rule R-CELL-GUARD off.
     pub cell_guard_on: bool,
+    /// Rule R-SUM-GUARD (`gen/narrow.rs`); `PERRY_FACTS_SUM_GUARD=0` turns
+    /// it off.
+    pub sum_guard_on: bool,
+    /// Rule R-SUM-GUARD: per module, the bindings its top-level body
+    /// declares (`Gen::module_bindings`).
+    pub(crate) module_lets:
+        crate::pts::FxHashMap<u32, std::rc::Rc<crate::pts::FxHashSet<u32>>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=cellguard`): a cell
     /// narrowing never ends (it narrows past calls).
     pub cell_guard_sabotage: bool,
@@ -1070,6 +1077,8 @@ impl<'a> Gen<'a> {
             narrow_cells: None,
             cell_guard: None,
             cell_guard_on: false,
+            sum_guard_on: false,
+            module_lets: Default::default(),
             cell_guard_sabotage: false,
             mapped_params: None,
             webs: webs::WebsCount::from_env(),

@@ -285,6 +285,7 @@ mod locked_top_store;
 mod logical_and;
 mod loop_condition_write;
 mod exit_arm;
+mod sum_guard;
 mod var_read_first;
 mod obs_in_test;
 mod obs_superset_test;
