@@ -646,6 +646,7 @@ fn generate<'a>(
     g.ext_result_sabotage = cfg.sabotage.as_deref() == Some("extresult");
     g.ui_row_sabotage = cfg.sabotage.as_deref() == Some("uirow");
     g.ui_stack_sabotage = cfg.sabotage.as_deref() == Some("uistack");
+    g.ui_shape_sabotage = cfg.sabotage.as_deref() == Some("uishape");
     g.m.ext_callee_sabotage = cfg.sabotage.as_deref() == Some("extcallee");
     g.m.nb_truthy_sabotage = cfg.sabotage.as_deref() == Some("nbtruthy");
     g.sitew_sabotage = cfg.sabotage.as_deref() == Some("sitew-accessor");

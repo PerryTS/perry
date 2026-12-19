@@ -286,3 +286,55 @@ VStack(0, [Text("a")], { opacity: p as any });
     let pf = solve(src, None);
     assert!(!proven(&pf, src, "x", "/*M*/"), "{}", pf.dump_text());
 }
+
+/// F12: a table call is read by the slot each argument fills. The 2-argument
+/// `appSetTimer(intervalMs, cb)` fills the row's (app, intervalMs, cb) from the
+/// second slot on, so `cb` is the callback the runtime calls. Negative control
+/// `uishape` (by position: `cb` read as a number): the call is not seen.
+#[test]
+fn f12_table_call_by_its_slots() {
+    let src = r#"import { appSetTimer, Text } from "perry/ui";
+class P { x = 1; y = 2; }
+class Q { y = 7; z = 8; x = 5; }
+let last: any = new P();
+appSetTimer(5, () => { last = new Q(); });
+Text("a", { opacity: 1 });
+/*M*/ console.log(last.x);
+"#;
+    let recv_q = |pf: &ProgramFacts| {
+        let d = pf.dump_text();
+        d.lines()
+            .find(|l| l.starts_with("S ") && l.contains(" .x "))
+            .unwrap_or_else(|| panic!("no .x site in\n{d}"))
+            .contains("main.ts:Q")
+    };
+    assert!(recv_q(&solve(src, None)));
+    assert!(!recv_q(&solve(src, Some("uishape"))));
+}
+
+/// F13: a config that is no literal at the call (bound to a const local) is
+/// read by [[Get]], so a getter on it may run: the facts keep the sink. The
+/// getter is a literal accessor, so that read is its only caller (without
+/// the call `last` holds only a P). Negative control `uishape` (a config
+/// that is no literal is not read): the getter is not called.
+#[test]
+fn f13_bound_config_is_read_by_get() {
+    let src = r#"import { Image } from "perry/ui";
+class P { x = 1; y = 2; }
+class Q { y = 7; z = 8; x = 5; }
+let last: any = new P();
+const o = { get url(): string { last = new Q(); return "u"; }, alt: "a" };
+Image(o);
+/*M*/ console.log(last.x);
+"#;
+    let recv_q = |pf: &ProgramFacts| {
+        let d = pf.dump_text();
+        d.lines()
+            .find(|l| l.starts_with("S ") && l.contains(" .x "))
+            .unwrap_or_else(|| panic!("no .x site in\n{d}"))
+            .contains("main.ts:Q")
+    };
+    assert!(recv_q(&solve(src, None)));
+    assert!(!recv_q(&solve(&src.replace("Image(o);\n", ""), None)));
+    assert!(!recv_q(&solve(src, Some("uishape"))));
+}

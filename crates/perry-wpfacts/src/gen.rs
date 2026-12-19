@@ -529,6 +529,9 @@ pub struct Gen<'a> {
     /// Negative control `uistack`: a stack's children that are no array
     /// literal are not walked (`ArgKind::Widgets`).
     pub ui_stack_sabotage: bool,
+    /// Sabotage `uishape`: a table call is read by position, not by the slot
+    /// each argument fills, and a config that is no literal is not read.
+    pub ui_shape_sabotage: bool,
     /// The birth of each manifest extern's function value: one function
     /// object per link symbol (the linker binds a symbol to one address),
     /// as a module export has one birth. Its identity, not a memo: two
@@ -1150,6 +1153,7 @@ impl<'a> Gen<'a> {
             ext_result_sabotage: false,
             ui_row_sabotage: false,
             ui_stack_sabotage: false,
+            ui_shape_sabotage: false,
             extern_births: Default::default(),
             int_ranges: true,
             arr_lengths: true,

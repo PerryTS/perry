@@ -25,12 +25,14 @@ use super::*;
 use perry_dispatch::{ArgKind, CbArg, CbResult, MethodRow, ReturnKind};
 
 impl<'a> Gen<'a> {
-    /// The row codegen lowers `method` by, receiver-less or on a handle.
-    fn ui_row(recv: bool, method: &str) -> Option<&'static MethodRow> {
+    /// The row codegen lowers `method` by, receiver-less or on a handle, and
+    /// whether codegen lowers it by hand (`PERRY_UI_HAND_TABLE`).
+    fn ui_row(recv: bool, method: &str) -> Option<(&'static MethodRow, bool)> {
         match recv {
             false => perry_dispatch::perry_ui_hand_lookup(method)
-                .or_else(|| perry_dispatch::perry_ui_lookup(method)),
-            true => perry_dispatch::perry_ui_instance_lookup(method),
+                .map(|r| (r, true))
+                .or_else(|| perry_dispatch::perry_ui_lookup(method).map(|r| (r, false))),
+            true => perry_dispatch::perry_ui_instance_lookup(method).map(|r| (r, false)),
         }
     }
 
@@ -46,24 +48,38 @@ impl<'a> Gen<'a> {
         if self.m.unit_mode {
             return None;
         }
-        let row = Self::ui_row(recv.is_some(), method)?;
+        let (row, hand) = Self::ui_row(recv.is_some(), method)?;
         // A callback this call is handed may run inside it (a run loop),
         // and any callback of the module may run in a loop this call runs.
         let loop_region = self.m.ui_loop_region();
         let here = self.region();
         self.m.edge(loop_region, here);
         let why = format!("argument of native module perry/ui.{method}");
-        // A stack's children in first place (`ArgKind::Widgets`).
-        let kinds = match (row.args, args.first()) {
+        // The kind of each argument. A hand-lowered call is read by position,
+        // a stack's children in first place by `ArgKind::Widgets`. A table call
+        // is read by the slot each argument fills (`perry_dispatch::ui_call_shape`,
+        // the alignment codegen lowers by): an ABI slot the call does not pass
+        // shifts the kinds, and an extra trailing argument of a widget
+        // constructor is an inline style.
+        let kinds: Vec<Option<ArgKind>> = match (hand, row.args, args.first()) {
             (
+                true,
                 [ArgKind::F64, ArgKind::Widgets, ..],
                 Some(Expr::Array(..) | Expr::ArraySpread(_)),
-            ) => &row.args[1..],
-            _ => row.args,
+            ) => (1..=a.len()).map(|i| row.args.get(i).copied()).collect(),
+            (true, ..) => (0..a.len()).map(|i| row.args.get(i).copied()).collect(),
+            (false, ..) if self.ui_shape_sabotage => {
+                (0..a.len()).map(|i| row.args.get(i).copied()).collect()
+            }
+            (false, ..) => match perry_dispatch::ui_call_shape(row, a.len(), recv.is_some()) {
+                Some(shape) => (0..a.len()).map(|i| shape.arg_kind(row, i)).collect(),
+                // A free call no slot alignment admits is a compile error.
+                None => (0..a.len()).map(|i| row.args.get(i).copied()).collect(),
+            },
         };
         for (i, &n) in a.iter().enumerate() {
-            match kinds.get(i) {
-                Some(&kind) => self.ui_arg(fx, kind, n, args.get(i), &why),
+            match kinds[i] {
+                Some(kind) => self.ui_arg(fx, kind, n, args.get(i), &why),
                 // Codegen lowers no argument past the row's.
                 None => {}
             }
@@ -194,8 +210,12 @@ impl<'a> Gen<'a> {
                     }
                     _ => None,
                 };
+                // Codegen reads a config bound to a const local from the
+                // object ([[Get]] per key), so a getter may run.
                 let Some(props) = props else {
-                    self.to_sink(n, why);
+                    if !self.ui_shape_sabotage {
+                        self.to_sink(n, why);
+                    }
                     return;
                 };
                 for (key, value) in props {

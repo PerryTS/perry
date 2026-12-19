@@ -73,6 +73,77 @@ pub(in crate::lower_call) fn build_headers_from_object(
     })
 }
 
+/// `object.key`, a read codegen makes (no source position).
+fn property_of(object: Expr, key: &str) -> Expr {
+    Expr::PropertyGet {
+        object: Box::new(object),
+        property: key.to_string(),
+        byte_offset: 0,
+        byte_end: 0,
+    }
+}
+
+/// What a value of a bound option literal is when a call reads it, the
+/// object's own value being at `at`: a constant stays (no code computes it),
+/// a nested literal keeps its keys, each read at its own path, a const local
+/// bound to an option literal is read as that local, and any other value is
+/// the read of `at`.
+fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
+    match value {
+        Expr::String(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::Bool(_)
+        | Expr::Null
+        | Expr::Undefined => value.clone(),
+        Expr::LocalGet(id) if ctx.option_object_locals.contains_key(id) => value.clone(),
+        Expr::Object(props) => Expr::Object(
+            props
+                .iter()
+                .map(|(key, v)| (key.clone(), option_value_at(ctx, v, property_of(at.clone(), key))))
+                .collect(),
+        ),
+        Expr::Array(elems, layout) => Expr::Array(
+            elems
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let at = Expr::IndexGet {
+                        object: Box::new(at.clone()),
+                        index: Box::new(Expr::Integer(i as i64)),
+                        byte_offset: 0,
+                        byte_end: 0,
+                        element_offset: 0,
+                    };
+                    option_value_at(ctx, v, at)
+                })
+                .collect(),
+            layout.clone(),
+        ),
+        Expr::New {
+            class_name, args, ..
+        } if class_name.starts_with("__AnonShape_") => {
+            let params = ctx
+                .classes
+                .get(class_name)
+                .and_then(|c| c.constructor.as_ref())
+                .filter(|k| k.params.len() == args.len())
+                .map(|k| k.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
+            match params {
+                Some(names) => Expr::Object(
+                    names
+                        .iter()
+                        .zip(args.iter())
+                        .map(|(key, v)| (key.clone(), option_value_at(ctx, v, property_of(at.clone(), key))))
+                        .collect(),
+                ),
+                None => at,
+            }
+        }
+        _ => at,
+    }
+}
+
 /// Phase 3 compat: extract `{key: value, ...}` pairs from an options
 /// argument in a form that works whether the options literal reached us
 /// as a plain `Expr::Object(props)` (pre-Phase-3 / spread/dynamic shapes)
@@ -88,7 +159,21 @@ pub(in crate::lower_call) fn build_headers_from_object(
 pub(crate) fn extract_options_fields(ctx: &FnCtx<'_>, e: &Expr) -> Option<Vec<(String, Expr)>> {
     match e {
         Expr::Object(props) => Some(props.clone()),
-        Expr::LocalGet(id) => ctx.option_object_locals.get(id).cloned(),
+        // A const local bound to an option literal: the object exists, so a
+        // key is read from it when the call reads it. Re-lowering the
+        // literal's value expressions here would run them a second time.
+        Expr::LocalGet(id) => {
+            let props = ctx.option_object_locals.get(id)?;
+            Some(
+                props
+                    .iter()
+                    .map(|(key, value)| {
+                        let at = property_of(Expr::LocalGet(*id), key);
+                        (key.clone(), option_value_at(ctx, value, at))
+                    })
+                    .collect(),
+            )
+        }
         Expr::New {
             class_name, args, ..
         } if class_name.starts_with("__AnonShape_") => {
