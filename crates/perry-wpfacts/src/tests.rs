@@ -497,6 +497,7 @@ mod trunc_locals;
 mod type_export;
 mod typed_array_element_store;
 mod typed_array_exact;
+mod typed_array_from;
 mod typed_array_in_bounds;
 mod typed_array_detach;
 mod typed_array_key_bigint;
