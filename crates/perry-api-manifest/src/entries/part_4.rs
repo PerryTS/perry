@@ -778,6 +778,8 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ios", "destroyLanguageModelSession", false, None),
     // --- perry/audio (issue #1867) — auto-derivable from PERRY_AUDIO_TABLE. ---
     method("perry/audio", "loadSound", false, None),
+    method("perry/audio", "loadSoundPcm", false, None),
+    method("perry/audio", "setLowpass", false, None),
     method("perry/audio", "unload", false, None),
     method("perry/audio", "play", false, None),
     method("perry/audio", "stop", false, None),
