@@ -188,6 +188,7 @@ pub(crate) fn call(
     class: &Class,
     args: &[Expr],
     plan: &Plan,
+    byte_offset: u32,
 ) -> Result<String> {
     with_arguments(ctx, args, |ctx, args| {
         branch(
@@ -200,10 +201,15 @@ pub(crate) fn call(
                     &class.name,
                     crate::lower_call::FieldInitMode::AncestorsOnly,
                 )?;
-                // Codegen's own call node, after the facts: no position is read.
-                super::this_super_call::lower_checked(ctx, &Expr::SuperCall(args.to_vec(), 0))
+                // Codegen's own call node, after the facts. It keeps the
+                // source `super(...)`'s position: an Error-family base marks
+                // that line where it captures the stack (ERRLINE1).
+                super::this_super_call::lower_checked(
+                    ctx,
+                    &Expr::SuperCall(args.to_vec(), byte_offset),
+                )
             },
-            |ctx| super::super_constructor::call_live(ctx, class, args),
+            |ctx| super::super_constructor::call_live(ctx, class, args, byte_offset),
         )
     })
 }
@@ -233,7 +239,7 @@ pub(crate) fn default_call(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) ->
             .then(|| crate::symbol_names::constructor(&ctx.strings.module_prefix(), &parent.name))
     });
     let Some((plan, target)) = plan(ctx, class).zip(target) else {
-        return super::super_constructor::call(ctx, class, args);
+        return super::super_constructor::call(ctx, class, args, 0);
     };
     branch(
         ctx,
@@ -265,7 +271,7 @@ pub(crate) fn default_call(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) ->
             )?;
             Ok(ctx.block().load(DOUBLE, &slot))
         },
-        |ctx| super::super_constructor::call_live(ctx, class, args),
+        |ctx| super::super_constructor::call_live(ctx, class, args, 0),
     )
 }
 

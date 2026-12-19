@@ -638,7 +638,7 @@ fn collect_used_new_fields_in_expr(
             collect_used_new_fields_in_expr(set, non_escaping_news, used);
             collect_used_new_fields_in_expr(value, non_escaping_news, used);
         }
-        Expr::ErrorNew(opt) | Expr::Yield { value: opt, .. } => {
+        Expr::ErrorNew(opt, _) | Expr::Yield { value: opt, .. } => {
             if let Some(value) = opt {
                 collect_used_new_fields_in_expr(value, non_escaping_news, used);
             }

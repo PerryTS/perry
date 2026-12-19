@@ -1342,7 +1342,7 @@ pub fn collect_localset_ids_in_expr_filtered(
         | Expr::DateToISOString(operand)
         | Expr::DateParse(operand)
         | Expr::EnvGetDynamic(operand)
-        | Expr::ErrorNew(Some(operand))
+        | Expr::ErrorNew(Some(operand), _)
         | Expr::FinalizationRegistryNew(operand)
         | Expr::Uint8ArrayNew(Some(operand))
         | Expr::Uint8ArrayLength(operand)
@@ -1670,7 +1670,7 @@ pub fn collect_localset_ids_in_expr_filtered(
             walk(p, out);
             walk(c, out);
         }
-        Expr::ErrorNewWithCause { message, cause } => {
+        Expr::ErrorNewWithCause { message, cause, .. } => {
             walk(message, out);
             walk(cause, out);
         }

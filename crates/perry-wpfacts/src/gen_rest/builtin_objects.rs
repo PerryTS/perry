@@ -1156,7 +1156,7 @@ impl<'a> Gen<'a> {
                 let _ = self.prim_kids(fx, e, prim::ALL, "Error message", Protocol::ToPrimitive);
                 self.error_obj(mi, None)
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 let _ = self.prim_op(
                     fx,
                     &[message],
@@ -1196,6 +1196,7 @@ impl<'a> Gen<'a> {
                 errors,
                 message,
                 options,
+                ..
             } => {
                 let es = self.expr(fx, errors);
                 let it = self.iterate(es);

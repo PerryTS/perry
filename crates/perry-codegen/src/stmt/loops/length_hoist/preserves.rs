@@ -381,12 +381,12 @@ pub(super) fn expr_preserves_array_length(
         // still rejected by the fallback below — checking the NAME here would be
         // a wrong-answer bug rather than a missed optimisation. The message and
         // options operands are arbitrary expressions and are still walked.
-        Expr::ErrorNew(message) => message.as_ref().is_none_or(|m| walk(m)),
-        Expr::TypeErrorNew(message)
-        | Expr::RangeErrorNew(message)
-        | Expr::ReferenceErrorNew(message)
-        | Expr::SyntaxErrorNew(message) => walk(message),
-        Expr::ErrorNewWithCause { message, cause } => walk(message) && walk(cause),
+        Expr::ErrorNew(message, _) => message.as_ref().is_none_or(|m| walk(m)),
+        Expr::TypeErrorNew(message, _)
+        | Expr::RangeErrorNew(message, _)
+        | Expr::ReferenceErrorNew(message, _)
+        | Expr::SyntaxErrorNew(message, _) => walk(message),
+        Expr::ErrorNewWithCause { message, cause, .. } => walk(message) && walk(cause),
         Expr::ErrorNewWithOptions {
             message, options, ..
         } => walk(message) && walk(options),

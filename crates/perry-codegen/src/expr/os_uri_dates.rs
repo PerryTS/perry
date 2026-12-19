@@ -412,8 +412,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // ErrorHeader's `error_kind` field is set to the right
         // ERROR_KIND_* — required for `e instanceof TypeError` etc. to
         // walk the ErrorHeader discriminant in `js_instanceof`.
-        Expr::TypeErrorNew(msg) => {
+        Expr::TypeErrorNew(msg, byte_offset) => {
             let m = lower_expr(ctx, msg)?;
+            crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
             let blk = ctx.block();
             let err_handle = blk.call(
                 I64,
@@ -422,8 +423,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             );
             Ok(nanbox_pointer_inline(blk, &err_handle))
         }
-        Expr::RangeErrorNew(msg) => {
+        Expr::RangeErrorNew(msg, byte_offset) => {
             let m = lower_expr(ctx, msg)?;
+            crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
             let blk = ctx.block();
             let err_handle = blk.call(
                 I64,
@@ -432,8 +434,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             );
             Ok(nanbox_pointer_inline(blk, &err_handle))
         }
-        Expr::SyntaxErrorNew(msg) => {
+        Expr::SyntaxErrorNew(msg, byte_offset) => {
             let m = lower_expr(ctx, msg)?;
+            crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
             let blk = ctx.block();
             let err_handle = blk.call(
                 I64,
@@ -442,8 +445,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             );
             Ok(nanbox_pointer_inline(blk, &err_handle))
         }
-        Expr::ReferenceErrorNew(msg) => {
+        Expr::ReferenceErrorNew(msg, byte_offset) => {
             let m = lower_expr(ctx, msg)?;
+            crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
             let blk = ctx.block();
             let err_handle = blk.call(
                 I64,
