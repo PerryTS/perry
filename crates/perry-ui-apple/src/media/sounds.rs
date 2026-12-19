@@ -189,6 +189,7 @@ fn ensure_engine() -> bool {
             return false;
         }
         ENGINE.with(|e| *e.borrow_mut() = Some(engine));
+        join_event_loop();
         true
     }
 }
@@ -549,7 +550,12 @@ pub extern "C" fn perry_audio_play(
         // Try to insert AVAudioUnitVarispeed between player and bus. If the
         // class is unavailable on this platform/version, fall back to direct
         // player→bus connection (current rate=1.0 only behavior).
-        let rate_clamped = (rate as f32).clamp(0.25, 4.0);
+        // A rate left out arrives as undefined (NaN): play at normal speed.
+        let rate_clamped = if rate > 0.0 {
+            (rate as f32).clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
         let varispeed_opt: Option<Retained<AnyObject>> =
             match AnyClass::get(c"AVAudioUnitVarispeed") {
                 Some(vs_cls) => {
@@ -660,14 +666,49 @@ pub extern "C" fn perry_audio_play(
 
 /// Build a `void(^)()` completion block that, when invoked, queues the voice
 /// for end-of-life cleanup. AVAudioPlayerNode fires this on its render thread
-/// — we push to PENDING_ENDED and let the next pump invoke the JS callback.
+/// — we push to the cross-thread queue and wake the event loop, whose next
+/// turn runs `pump` on the main thread and calls the program's onEnded.
 fn make_ended_block(voice_idx: usize) -> block2::RcBlock<dyn Fn()> {
     block2::RcBlock::new(move || {
         // Note: this fires on an audio thread. We can't touch thread_local!
         // safely from another thread. Use a Mutex-backed crossthread queue
         // instead.
         cross_thread_push_ended(voice_idx);
+        js_notify_main_thread();
     })
+}
+
+unsafe extern "C" {
+    safe fn js_notify_main_thread();
+    safe fn js_register_aux_pump(pump: extern "C" fn() -> i32);
+    safe fn js_register_aux_has_active(has_active: extern "C" fn() -> i32);
+}
+
+/// Hand the event loop this module's queue: each turn delivers the voices
+/// that ended, and the program stays alive while a voice that will call an
+/// onEnded plays. Registration is idempotent.
+fn join_event_loop() {
+    js_register_aux_pump(pump);
+    js_register_aux_has_active(has_active);
+}
+
+/// The event loop's turn, on the main thread with no program code on the
+/// stack: what is ready already ran, so the callbacks are called directly.
+extern "C" fn pump() -> i32 {
+    drain_callbacks(false) as i32
+}
+
+extern "C" fn has_active() -> i32 {
+    let waiting = VOICES
+        .try_with(|v| {
+            v.borrow()
+                .iter()
+                .flatten()
+                .any(|e| e.is_playing && !e.looping && !e.manually_stopped && e.on_ended.is_some())
+        })
+        .unwrap_or(false);
+    let queued = CROSS_ENDED.lock().map(|q| !q.is_empty()).unwrap_or(false);
+    (waiting || queued) as i32
 }
 
 // =============================================================================
@@ -694,12 +735,22 @@ fn drain_cross_ended() {
     PENDING_ENDED.with(|p| p.borrow_mut().extend(drained));
 }
 
+/// Deliver the callbacks that are due, from a perry/audio call.
 fn drain_pending_callbacks() {
+    drain_callbacks(true);
+}
+
+/// Deliver the callbacks that are due and return how many voices or sounds
+/// it handled. `from_call`: inside a perry/audio call, so let the program
+/// finish what it has ready before each callback.
+fn drain_callbacks(from_call: bool) -> usize {
     drain_cross_ended();
+    let mut handled = 0;
 
     // onLoaded
     let loaded: Vec<usize> = PENDING_LOADED.with(|p| std::mem::take(&mut *p.borrow_mut()));
     for idx in loaded {
+        handled += 1;
         let cb = SOUNDS.with(|s| {
             let mut sounds = s.borrow_mut();
             sounds
@@ -708,7 +759,9 @@ fn drain_pending_callbacks() {
                 .and_then(|e| e.on_loaded.take())
         });
         if let Some(callback) = cb {
-            perry_ui::js::pump();
+            if from_call {
+                perry_ui::js::pump();
+            }
             callback.run();
         }
     }
@@ -716,6 +769,7 @@ fn drain_pending_callbacks() {
     // onEnded — fire and clean up the voice slot (unless looping).
     let ended: Vec<usize> = PENDING_ENDED.with(|p| std::mem::take(&mut *p.borrow_mut()));
     for idx in ended {
+        handled += 1;
         // First check whether this is a streaming loop voice that needs to
         // be re-scheduled (AVAudioPlayerNode doesn't natively loop
         // scheduleFile:). If so, re-schedule and DON'T fire onEnded.
@@ -763,7 +817,9 @@ fn drain_pending_callbacks() {
             }
         });
         if let Some(callback) = cb {
-            perry_ui::js::pump();
+            if from_call {
+                perry_ui::js::pump();
+            }
             callback.run();
         }
         if should_clean {
@@ -789,6 +845,7 @@ fn drain_pending_callbacks() {
             }
         }
     }
+    handled
 }
 
 fn stop_voices_of_sound(sound_idx: usize, fade_out_ms: f64) {

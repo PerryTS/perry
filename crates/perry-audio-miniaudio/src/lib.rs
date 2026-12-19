@@ -693,8 +693,17 @@ pub extern "C" fn perry_audio_play(
     let looping = loop_ != 0.0;
     let fade_in = fade_in_ms > 0.0;
     let initial_vol = if fade_in { 0.0_f32 } else { final_vol };
-    let rate_f = (rate as f32).clamp(0.25, 4.0);
-    let pan_f = (pan as f32).clamp(-1.0, 1.0);
+    // A rate or pan left out arrives as undefined (NaN): normal speed, centred.
+    let rate_f = if rate > 0.0 {
+        (rate as f32).clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
+    let pan_f = if pan.is_nan() {
+        0.0
+    } else {
+        (pan as f32).clamp(-1.0, 1.0)
+    };
 
     let group_ptr = match resolve_bus_group(bus_h) {
         Some(p) => p,
