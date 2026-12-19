@@ -93,3 +93,43 @@ fn the_costs_are_the_targets() {
     assert_eq!(IntCosts::of_triple("i686-pc-windows-msvc"), IntCosts::I686);
     assert_eq!(IntCosts::of_triple("wasm32-unknown-wasip2"), IntCosts::host());
 }
+
+/// `receiveAndExtend` of jpeg-js: a parameter that is passed on as a double
+/// and used by two shifts. The double form pays ToInt32 at each shift (a
+/// range test and a branch beside the convert), so the web stays integer.
+#[test]
+fn a_parameter_used_by_shifts_keeps_its_integer_form() {
+    let src = "
+        function recv(len: number): number { let n = 0; while (len > 0) { n = (n << 1) | 1; len--; } return n; }
+        function rx(length: number): number {
+            const n = recv(length);
+            if (n >= 1 << (length - 1)) return n;
+            return n + (-1 << length) + 1;
+        }
+        let s = 0;
+        for (let k = 1; k < 9; k++) s += rx(k);
+        console.log(s);";
+    let pf = facts_with(
+        src,
+        FactsConfig { diagnostics: true, int_costs: crate::IntCosts::X86_64, ..Default::default() },
+    );
+    let field = |l: &str, k: &str| l.split_whitespace().find_map(|w| w.strip_prefix(k)).map(str::to_string);
+    let with = |kind: &str| -> Vec<String> {
+        pf.rep_probe
+            .iter()
+            .filter(|l| l.starts_with("# iev ") && l.contains(&format!(" kind={kind} ")))
+            .filter_map(|l| field(l, "web="))
+            .collect()
+    };
+    let (params, bits) = (with("Param"), with("Bit"));
+    let shifted: Vec<&String> = params.iter().filter(|w| bits.contains(w)).collect();
+    assert!(!shifted.is_empty(), "no parameter web with a bit use: {:?}", pf.rep_probe);
+    for web in shifted {
+        let line = pf
+            .rep_probe
+            .iter()
+            .find(|l| l.starts_with("# iweb ") && field(l, "web=").as_ref() == Some(web))
+            .expect("its iweb line");
+        assert!(line.contains(" now=i32 "), "{line}");
+    }
+}
