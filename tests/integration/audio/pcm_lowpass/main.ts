@@ -1,6 +1,5 @@
 // loadSoundPcm and setLowpass (see run.sh). It plays at volume 0, so nothing is heard, and
-// prints one line per check. (onEnded is not checked: on Apple it reaches the program only at
-// a later perry/audio call, a separate matter.)
+// prints one line per check. (onEnded and the pace of getPosition: see ../ended_position.)
 import {
   getDuration, getPosition, isPlaying, loadSoundPcm, play, setLowpass, unload,
 } from "perry/audio";

@@ -97,7 +97,7 @@ export function unload(sound: Sound): void;
  * @param loop_      `true` loops indefinitely. Default `false`.
  * @param rate       Playback rate / pitch. `1.0` = normal, `0.5` = half
  *                   speed (octave down), `2.0` = double speed (octave up).
- *                   Apple supports 0.5–2.0; miniaudio and Web wider.
+ *                   Apple supports 0.5–2.0; miniaudio and Web wider. Default `1.0`.
  * @param pan        Stereo pan, `-1.0` = full left, `0.0` = center,
  *                   `1.0` = full right. Default `0.0`.
  * @param fadeInMs   Linear-volume fade-in duration in ms. Default `0` =
