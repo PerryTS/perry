@@ -32,7 +32,7 @@ pub use native_signature::{NativeParam, NativePayload, NativeResult, NativeSigna
 pub use emit::{emit_dts, emit_markdown};
 pub use entries::{API_MANIFEST, NATIVE_MODULES, NODE_SUBMODULES, RUNTIME_ONLY_MODULES};
 pub use native_abi::{
-    native_handle_type_id, NativeAbiParseError, NativeAbiType, NativeHandleAbi,
+    native_handle_type_id, NativeAbiParseError, NativeAbiType, NativeAbiVersion, NativeHandleAbi,
     NativeHandleOwnership, NativeHandleThreadAffinity, NativePodAbi, NativePodFieldAbi,
     NativePromiseAbi, NativePromiseCompletion, NativePromiseThread,
 };

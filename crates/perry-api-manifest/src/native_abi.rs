@@ -299,6 +299,53 @@ pub enum NativeAbiType {
     Void,
 }
 
+/// A native-library manifest ABI, `major.minor`: what a package names with
+/// `perry.nativeLibrary.abiVersion`. The descriptors of [`NativeAbiType`] are
+/// the ABI; a patch level carries no ABI meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NativeAbiVersion {
+    /// Semver major: 0 until the ABI is stable.
+    pub major: u64,
+    /// Semver minor: under major 0, each minor is its own ABI.
+    pub minor: u64,
+}
+
+impl NativeAbiVersion {
+    /// The manifest ABI of the v0.5 cycle.
+    pub const V0_5: Self = Self { major: 0, minor: 5 };
+    /// ABI 0.6: adds the `bytes` and `number?` (`f64?`) parameter kinds.
+    pub const V0_6: Self = Self { major: 0, minor: 6 };
+    /// The manifest ABI this build implements. Bump it with the descriptor
+    /// that needs it, and give that descriptor this version in
+    /// [`NativeAbiType::since_abi`].
+    pub const CURRENT: Self = Self::V0_6;
+    /// The oldest manifest ABI this build still loads. A package declaring
+    /// an older supported ABI gets the descriptors of that ABI, none newer.
+    pub const OLDEST_SUPPORTED: Self = Self::V0_5;
+
+    /// Every ABI this build loads, newest first. Under major 0 each minor is
+    /// its own ABI (semver caret), so these are the minors from
+    /// [`Self::OLDEST_SUPPORTED`] to [`Self::CURRENT`].
+    pub fn supported() -> impl Iterator<Item = Self> {
+        const {
+            assert!(Self::OLDEST_SUPPORTED.major == Self::CURRENT.major);
+            assert!(Self::OLDEST_SUPPORTED.minor <= Self::CURRENT.minor);
+        }
+        (Self::OLDEST_SUPPORTED.minor..=Self::CURRENT.minor)
+            .rev()
+            .map(|minor| Self {
+                major: Self::CURRENT.major,
+                minor,
+            })
+    }
+}
+
+impl fmt::Display for NativeAbiVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
 impl NativeAbiType {
     /// Parse a string descriptor from a manifest.
     pub fn parse_str(spelling: &str) -> Result<Self, NativeAbiParseError> {
@@ -398,6 +445,15 @@ impl NativeAbiType {
             Self::Pod(_) => "pod",
             Self::PodAndCount(_) => "pod+count",
             Self::Void => "void",
+        }
+    }
+
+    /// The manifest ABI that introduced this descriptor. A package may use
+    /// it only if the ABI it declares is this one or later.
+    pub fn since_abi(&self) -> NativeAbiVersion {
+        match self {
+            Self::Bytes | Self::OptionalF64 => NativeAbiVersion::V0_6,
+            _ => NativeAbiVersion::V0_5,
         }
     }
 
@@ -640,6 +696,23 @@ mod tests {
         assert!(!json.is_valid_return());
         // Not a scalar POD field.
         assert!(!json.is_valid_pod_field());
+    }
+
+    #[test]
+    fn bytes_and_optional_number_are_abi_0_6() {
+        for spelling in ["bytes", "number?", "f64?"] {
+            let t = NativeAbiType::parse_str(spelling).unwrap();
+            assert_eq!(t.since_abi(), NativeAbiVersion::V0_6, "{spelling}");
+        }
+        for spelling in ["f64", "jsvalue", "buffer+len", "promise", "string"] {
+            let t = NativeAbiType::parse_str(spelling).unwrap();
+            assert_eq!(t.since_abi(), NativeAbiVersion::V0_5, "{spelling}");
+        }
+        assert_eq!(NativeAbiVersion::CURRENT.to_string(), "0.6");
+        assert_eq!(
+            NativeAbiVersion::supported().collect::<Vec<_>>(),
+            vec![NativeAbiVersion::V0_6, NativeAbiVersion::V0_5]
+        );
     }
 
     #[test]
