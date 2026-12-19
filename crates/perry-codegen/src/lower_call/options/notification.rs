@@ -8,7 +8,7 @@
 use anyhow::{bail, Result};
 use perry_hir::Expr;
 
-use super::extract_options_fields;
+use super::extract_literal_options;
 use crate::expr::{lower_expr, unbox_to_i64, FnCtx};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I64, VOID};
@@ -34,7 +34,7 @@ pub(in crate::lower_call) fn lower_notification_schedule(
             args.len()
         );
     }
-    let Some(props) = extract_options_fields(ctx, &args[0]) else {
+    let Some(props) = extract_literal_options(ctx, &args[0], "notificationSchedule")? else {
         bail!(
             "notificationSchedule(...) requires an inline object literal: \
              {{ id: ..., title: ..., body: ..., trigger: {{ ... }} }}"
@@ -64,7 +64,9 @@ pub(in crate::lower_call) fn lower_notification_schedule(
                 body_root = Some(note_group.lower(ctx, val, true)?);
             }
             "trigger" => {
-                let Some(tprops) = extract_options_fields(ctx, val) else {
+                let Some(tprops) =
+                    extract_literal_options(ctx, val, "notificationSchedule trigger")?
+                else {
                     bail!(
                         "notificationSchedule: `trigger` must be an inline object literal \
                          like `{{ type: \"interval\", seconds: 60 }}`"

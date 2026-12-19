@@ -1572,6 +1572,7 @@ pub(super) fn compile_function(
         scope_map: &cross_module.scope_map,
         string_accumulator_locals: &cross_module.string_accumulator_locals,
         contents_stable_bindings: &cross_module.contents_stable_bindings,
+        option_stable_bindings: &cross_module.option_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,

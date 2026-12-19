@@ -117,8 +117,16 @@ pub(crate) fn lower_let(
             } {
                 ctx.const_number_locals.insert(id, value);
             }
-            if let Some(props) = crate::lower_call::extract_options_fields(ctx, init_expr) {
-                ctx.option_object_locals.insert(id, props);
+            // A bound option literal: its fields when no code can write the
+            // object before a call reads it, else `None` (an alias of one is
+            // the same object).
+            let bound = match init_expr {
+                perry_hir::Expr::LocalGet(other) => ctx.option_object_locals.get(other).cloned(),
+                e => crate::lower_call::extract_options_fields(ctx, e).map(Some),
+            };
+            if let Some(props) = bound {
+                let stable = ctx.option_stable_bindings.contains(&id);
+                ctx.option_object_locals.insert(id, props.filter(|_| stable));
             }
             // Structural allocation provenance, independent of annotations.
             // Do not recognize factories by a parameter name or first argument:

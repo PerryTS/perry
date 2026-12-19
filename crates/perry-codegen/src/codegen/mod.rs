@@ -1298,6 +1298,7 @@ fn lower_module(
         scope_map: Default::default(),
         string_accumulator_locals: Default::default(),
         contents_stable_bindings: Default::default(),
+        option_stable_bindings: Default::default(),
         loop_pushed_arrays: Default::default(),
         definite_init: Default::default(),
         disable_buffer_fast_path,
@@ -1555,6 +1556,7 @@ fn lower_module(
     }
     cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
+    cross_module.option_stable_bindings = crate::collectors::option_stable_bindings(hir);
     cross_module.loop_pushed_arrays = crate::collectors::loop_pushed_arrays(hir);
     cross_module.capture_type_proofs =
         crate::collectors::typed_locals::capture_proofs(hir, &module_boxed_vars, &module_globals);

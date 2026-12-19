@@ -96,7 +96,9 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
         | Expr::Bool(_)
         | Expr::Null
         | Expr::Undefined => value.clone(),
-        Expr::LocalGet(id) if ctx.option_object_locals.contains_key(id) => value.clone(),
+        Expr::LocalGet(id) if matches!(ctx.option_object_locals.get(id), Some(Some(_))) => {
+            value.clone()
+        }
         Expr::Object(props) => Expr::Object(
             props
                 .iter()
@@ -144,6 +146,27 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
     }
 }
 
+/// `extract_options_fields` for a call that reads only a literal (no run-time
+/// read of an options object): a bound option literal code may write before
+/// the call is refused, as its compile-time keys and values may not be the
+/// object's at the call.
+pub(crate) fn extract_literal_options(
+    ctx: &FnCtx<'_>,
+    e: &Expr,
+    call: &str,
+) -> Result<Option<Vec<(String, Expr)>>> {
+    if let Expr::LocalGet(id) = e {
+        if matches!(ctx.option_object_locals.get(id), Some(None)) {
+            anyhow::bail!(
+                "{call}: the options object is written after its literal, and this call reads \
+                 its options when it compiles: pass the literal at the call, or do not write \
+                 the object"
+            );
+        }
+    }
+    Ok(extract_options_fields(ctx, e))
+}
+
 /// Phase 3 compat: extract `{key: value, ...}` pairs from an options
 /// argument in a form that works whether the options literal reached us
 /// as a plain `Expr::Object(props)` (pre-Phase-3 / spread/dynamic shapes)
@@ -159,11 +182,13 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
 pub(crate) fn extract_options_fields(ctx: &FnCtx<'_>, e: &Expr) -> Option<Vec<(String, Expr)>> {
     match e {
         Expr::Object(props) => Some(props.clone()),
-        // A const local bound to an option literal: the object exists, so a
-        // key is read from it when the call reads it. Re-lowering the
-        // literal's value expressions here would run them a second time.
+        // A const local bound to an option literal no code writes before the
+        // call (`collectors::option_stable_bindings`): the object exists, so
+        // a key is read from it when the call reads it. Re-lowering the
+        // literal's value expressions here would run them a second time. A
+        // bound literal code may write is no literal here.
         Expr::LocalGet(id) => {
-            let props = ctx.option_object_locals.get(id)?;
+            let props = ctx.option_object_locals.get(id)?.as_ref()?;
             Some(
                 props
                     .iter()
