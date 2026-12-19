@@ -209,6 +209,9 @@ impl Model {
         // birth are run-free (`free_births`) is born in the run's site-free
         // context: one object per birth site, as in a run no site keys.
         let site_run = lay & !LAY_MASK == LAY_SITE && !self.runimage_off;
+        // The object each birth's template token stands for in this
+        // instance (`map_cons_toks`).
+        let mut born: FxHashMap<Tok, Tok> = FxHashMap::default();
         for (i, &(slot, tm)) in s.births.iter().enumerate() {
             let image = site_run
                 && !self.born_per_run(tm)
@@ -230,6 +233,9 @@ impl Model {
                 _ => self.site_tok(tm, ctx),
             };
             self.add_tok(base[slot as usize], t);
+            if let Some(tt) = tt.filter(|&tt| tt != t && !self.birth_toks_off) {
+                born.insert(tt, t);
+            }
             // Rule R-OBS-BIRTH: the shared (observation) node of a birth slot
             // observes every instance's birth, as the shared result node
             // observes every instance's result (below). The template token
@@ -311,13 +317,16 @@ impl Model {
             if self.past_work_bound() {
                 return;
             }
-            let c2 = map_cons(c, tr, |k| {
+            let mut c2 = map_cons(c, tr, |k| {
                 if k != NO_NODE && k & CALL != 0 {
                     kmap[(k & !CALL) as usize]
                 } else {
                     k
                 }
             });
+            if !born.is_empty() {
+                map_cons_toks(&mut c2, |t| born.get(&t).copied().unwrap_or(t));
+            }
             // The copy stands where the body's rule does.
             let p = s.cons_pos.get(ci).copied();
             let saved = match (self.stop_top.as_mut(), p) {

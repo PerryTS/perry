@@ -854,6 +854,40 @@ pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
     }
 }
 
+/// Rename the object a literal's birth rule names: the rules generation
+/// attaches to a constructor argument for the view it births (its
+/// [[ViewedArrayBuffer]], `ViewedBuffer`: the view and the buffer it
+/// allocates; a view of shared memory, `ShareBuffer`). A summary body names
+/// the objects its literals birth by their template tokens; an instance's
+/// copy of the rule acts on the objects the instance births there
+/// (`fill_instance`), as the instance's slots hold them. Every other token
+/// operand is the token a solver rule was applied to (a relay), which each
+/// instance's own copy of that rule makes for its own token.
+pub(super) fn map_cons_toks(c: &mut Cons, mut t: impl FnMut(Tok) -> Tok) {
+    use Cons::*;
+    match c {
+        ShareBuffer { ta } => *ta = t(*ta),
+        ViewedBuffer { view, fresh, .. } => {
+            *view = t(*view);
+            if let Some(f) = fresh {
+                *f = t(*f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The object token operands of a constraint (`map_cons_toks`).
+pub(super) fn cons_toks(c: &Cons) -> Vec<Tok> {
+    let mut out = Vec::new();
+    let mut x = *c;
+    map_cons_toks(&mut x, |t| {
+        out.push(t);
+        t
+    });
+    out
+}
+
 pub(super) fn cons_fields(c: &Cons) -> (Vec<NodeId>, Vec<CallId>) {
     let mut ns = Vec::new();
     let mut ks = Vec::new();

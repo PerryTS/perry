@@ -226,6 +226,11 @@ struct Birth {
     /// (key, field node, writers, generation prims, generation tokens).
     fields: Vec<(Key, NodeId, Vec<NodeId>, u16, Vec<Tok>)>,
     own: Vec<NodeId>,
+    /// The birth rules naming the template token (`cons_toks`:
+    /// the view whose [[ViewedArrayBuffer]] a constructor argument gives,
+    /// the buffer it allocates): (holder, index). Each run's copy acts on
+    /// the run's own object (`fill_instance`).
+    named: Vec<(NodeId, u32)>,
 }
 
 /// A load on the instance regenerates each derived view from that
@@ -282,6 +287,24 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             if let TokKind::Obj(tm, NO_CTX) = m.toks[t as usize] {
                 if m.tmpl_fn.contains_key(&tm) && lookup_own.get(&(n as NodeId)) != Some(&t) {
                     holders.entry(t).or_default().push(n as NodeId);
+                }
+            }
+        }
+    }
+    // The rules that name a candidate token as an operand, wherever their
+    // holder is: `new Uint8Array(64)` names its view and buffer on the
+    // argument node, a constant outside every slice.
+    let mut named: FxHashMap<Tok, Vec<(NodeId, u32)>> = FxHashMap::default();
+    if !m.birth_toks_off {
+        for (n, node) in m.nodes.iter().enumerate() {
+            for (i, c) in node.cons.iter().enumerate() {
+                for t in cons_toks(c) {
+                    if holders.contains_key(&t) {
+                        let v = named.entry(t).or_default();
+                        if !v.contains(&(n as NodeId, i as u32)) {
+                            v.push((n as NodeId, i as u32));
+                        }
+                    }
                 }
             }
         }
@@ -448,6 +471,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
                 holders: hs.clone(),
                 fields,
                 own,
+                named: named.remove(&t).unwrap_or_default(),
             });
         }
     }
@@ -1974,10 +1998,33 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
     // every instance's token (R-OBS-BIRTH, `fill.rs`).
     let mut lit_own: FxHashSet<NodeId> = FxHashSet::default();
     let dset: FxHashSet<NodeId> = d.iter().copied().collect();
+    let in_body: FxHashSet<(NodeId, u32)> = e.cons.iter().copied().collect();
+    let mut birth_rules: Vec<(NodeId, u32)> = Vec::new();
     for b in births.get(&f).map(|v| v.as_slice()).unwrap_or(&[]) {
         if !b.holders.iter().all(|x| dset.contains(x)) {
             continue;
         }
+        // A rule naming the literal outside the body's rules (its holder
+        // outside the slice) is replayed by each run on the run's object.
+        // One the body cannot carry keeps the literal merged: its template
+        // token for every run, which every such rule acts on.
+        let mut rules: Vec<(NodeId, u32)> = Vec::new();
+        let mut whole = true;
+        for &(h, i) in &b.named {
+            if in_body.contains(&(h, i)) || birth_rules.contains(&(h, i)) {
+                continue;
+            }
+            let c = &m.nodes[h as usize].cons[i as usize];
+            if !gen_kind(c) || disposition(m, lex, dof, &oset, f, h, c) != Ok(true) {
+                whole = false;
+                break;
+            }
+            rules.push((h, i));
+        }
+        if !whole {
+            continue;
+        }
+        birth_rules.extend(rules);
         strip.insert(b.tok);
         lit_own.extend(b.own.iter().copied());
         obs_toks.push((b.tok, b.own.clone()));
@@ -2112,6 +2159,18 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         s.cons_reach.resize(s.cons.len(), REACH_ALL);
     }
     for &(h, i) in &e.cons {
+        let c = &m.nodes[h as usize].cons[i as usize];
+        s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
+        if let Some(st) = m.stop_top.as_ref() {
+            let p = st.cons_pos.get(&(h, i)).copied();
+            s.cons_pos.push(p.unwrap_or(crate::topstop::NOPOS));
+        }
+        if sw {
+            s.cons_reach
+                .push(m.cons_reach.get(&(h, i)).copied().unwrap_or(REACH_ALL));
+        }
+    }
+    for &(h, i) in &birth_rules {
         let c = &m.nodes[h as usize].cons[i as usize];
         s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
         if let Some(st) = m.stop_top.as_ref() {

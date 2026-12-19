@@ -2722,6 +2722,10 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
     /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
     pub runimage_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=birthtoks`): a summary
+    /// instance's copy of a rule keeps the template token of a birth as
+    /// its object operand (`summary::map_cons_toks` off).
+    pub birth_toks_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSBIRTH=0`, or
     /// `PERRY_FACTS_SABOTAGE=argsbirth`): rule R-ARGS-BIRTH off, a per-site
     /// run images its `arguments` object under R-RUN-IMAGE again (one object

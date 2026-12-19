@@ -689,6 +689,7 @@ fn generate<'a>(
     g.m.forin_arr_sabotage = cfg.sabotage.as_deref() == Some("forinarr");
     g.m.freshroot_off = matches!(cfg.sabotage.as_deref(), Some("freshroot" | "births"));
     g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
+    g.m.birth_toks_off = cfg.sabotage.as_deref() == Some("birthtoks");
     g.m.argsbirth_off = cfg.sabotage.as_deref() == Some("argsbirth")
         || std::env::var("PERRY_FACTS_ARGSBIRTH").is_ok_and(|v| v == "0");
     g.m.fromargs_off = cfg.sabotage.as_deref() == Some("fromargs")
