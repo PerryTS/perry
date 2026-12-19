@@ -280,9 +280,13 @@ console.log(out);
 /// array), so `x` keeps its interval by the tolerance.
 ///
 /// Whether the parameter is then an I32 is its web's decision (`int_webs`,
-/// INT64D), a price this test does not pin (`tests::int_webs` does). An
-/// I32 parameter's signature carries the interval; an F64 one keeps it in
-/// the facts.
+/// INT64D). One body (`PINNED`: four int32 uses, each a ToInt32 the I32
+/// form saves) pins it to I32, so the signature branch runs: an I32
+/// parameter's signature carries the interval; an F64 one keeps it in the
+/// facts.
+/// A NEGZERO1 body whose web is an I32 by its price (four ToInt32 uses).
+const PINNED: &str = "return ((x | 0) + (x >>> 0) + (x & 3) + (x ^ 1)) | 0;";
+
 #[test]
 fn t1_a_slot_whose_zero_sign_no_use_observes_keeps_its_interval() {
     for body in [
@@ -293,10 +297,14 @@ fn t1_a_slot_whose_zero_sign_no_use_observes_keeps_its_interval() {
         "return Math.abs(x);",
         "return x * 0.5 < 1 ? 1 : 0;",
         "const t = new Int32Array(1); t[0] = x; return t[0];",
+        PINNED,
     ] {
         let s = negative_zero_slot(body, None);
         let range = negative_zero_interval(body, None);
         assert!(range.is_some_and(|(lo, hi)| lo < 0 && hi == 0), "{body}: {range:?}");
+        if body == PINNED {
+            assert_eq!(s.params, vec![I32], "{body}: {s:?}");
+        }
         if s.params == vec![I32] {
             assert_eq!(s.ranges[0], range, "{body}: {s:?}");
         }
