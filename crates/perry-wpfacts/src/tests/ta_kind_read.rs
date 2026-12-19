@@ -77,3 +77,34 @@ fn uint32_and_float_kinds_are_no_int32_reads() {
         assert!(!r.int32, "{kind}: values outside int32 (or fractions)");
     }
 }
+
+#[test]
+fn a_length_from_a_constant_shift_or_mask_proves_the_read_in_bounds() {
+    // `owner_extent`: `1 << BITS` and the other int32 operators over
+    // immutable numeric definitions are an allocation extent, as `+ - *`.
+    for (len, bound) in [
+        ("1 << BITS", 8),
+        ("(1 << BITS) | 4", 12),
+        ("64 >> BITS", 8),
+        ("64 >>> BITS", 8),
+        ("15 & 12", 12),
+        ("9 ^ 1", 8),
+    ] {
+        let src = format!(
+            "const BITS = 3;\n\
+             const SIZE = {len};\n\
+             const a = new Int16Array(SIZE);\n\
+             function f(): number {{\n\
+               let s = 0;\n\
+               for (let i = 0; i < {bound}; i++) {{ s += a[i] * 3; }}\n\
+               return s;\n\
+             }}\n\
+             console.log(f());\n"
+        );
+        let r = read(&src, "a[i]");
+        assert_eq!(r.number, Some(false), "{len}: in bounds, never undefined");
+        let past = src.replace(&format!("i < {bound}"), &format!("i < {}", bound + 1));
+        let r = read(&past, "a[i]");
+        assert_eq!(r.number, Some(true), "{len}: one past the end is undefined");
+    }
+}
