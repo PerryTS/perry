@@ -497,7 +497,16 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
         };
         method(
             "_listen2",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype._listen2")] reference export crate::payload_prototype::setup_listen_handle, 6; with_length(6), with_flags(perry_ffi::FN_BUILTIN)),
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype._listen2", effects = {
+                // On bind or accept-start failure, listen_error closes the server
+                // and checks _connections before queuing close.
+                reads(field(this, _connections));
+                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("listening")], throws = host);
+                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("error"), fresh(Error.prototype)], throws = host);
+                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("close")], throws = host);
+                throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
+                returns(prim(undefined))
+            })] reference export crate::payload_prototype::setup_listen_handle, 6; with_length(6), with_flags(perry_ffi::FN_BUILTIN)),
         );
         method(
             "listen",
@@ -509,7 +518,8 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive);
                 calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num),
                     prim(num), prim(num | bool), prim(undefined), prim(num | undefined)]);
-                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("listening")], throws = host);
+                // A cluster bind can fail before dispatch to the receiver's _listen2.
+                reads(field(this, _connections));
                 calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("error"), fresh(Error.prototype)], throws = host);
                 calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("close")], throws = host);
                 throws(fresh(Error.prototype) | fresh(TypeError.prototype) | fresh(RangeError.prototype));
