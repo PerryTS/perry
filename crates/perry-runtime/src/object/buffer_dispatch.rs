@@ -1234,10 +1234,22 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     return f64::from_bits(JSValue::pointer(result as *mut u8).bits());
                 }
             }
-            // Buffer.prototype.fill converts here; a plain Uint8Array's typed-array
-            // fill above converts its own operands (once).
-            let start = if args.len() >= 2 { arg_i32(1) } else { 0 };
-            let end = if args.len() >= 3 { arg_i32(2) } else { len };
+            // Node skips coercion for an explicitly empty range. With no
+            // offset the binding still converts even on a zero-length buffer.
+            let supplied = |i: usize| {
+                args.get(i)
+                    .is_some_and(|v| !JSValue::from_bits(v.to_bits()).is_undefined())
+            };
+            let (start, end) = if supplied(1) {
+                let start = arg_i32(1);
+                let end = if supplied(2) { arg_i32(2) } else { len };
+                if start >= end {
+                    return buf_f64;
+                }
+                (start, end)
+            } else {
+                (0, len)
+            };
             let result = crate::buffer::js_buffer_fill_value_range(buf_ptr, value, start, end, enc);
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
