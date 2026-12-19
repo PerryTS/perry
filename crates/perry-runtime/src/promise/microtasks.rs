@@ -469,11 +469,7 @@ static KEEP_PROMISE_RUN_BEFORE_EXIT_CHECKPOINT: extern "C" fn() -> i32 =
 static KEEP_PROMISE_RUN_MICROTASKS_EVENT_LOOP: extern "C" fn() -> i32 =
     js_promise_run_microtasks_event_loop;
 
-/// Drain entry for the codegen `await` busy-wait loop: like
-/// `js_promise_run_microtasks`, but drains microtasks/nextTicks even when
-/// reentrant. Timers are driven separately by `js_await_loop_tick_timers`,
-/// which the codegen await loop calls right after this — see
-/// `MicrotaskDrainMode::AwaitLoop`.
+/// Drain jobs in a nested loop whose timer phases run separately.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_promise_run_microtasks_await_loop() -> i32 {
     run_microtasks(MicrotaskDrainMode::AwaitLoop)
@@ -555,15 +551,7 @@ enum MicrotaskDrainMode {
     PollCallback,
     /// Promise/queueMicrotask jobs only — no nextTick drain, no timers.
     PromiseJobsOnly,
-    /// The synchronous `await` busy-wait loop (codegen `Expr::Await`
-    /// lowering). Drains microtasks/nextTicks (even when reentrant) but does
-    /// NOT fire timers itself: the codegen await loop calls
-    /// `js_await_loop_tick_timers` — the guard-suspending timer path — on the
-    /// same iteration, so it is the single timer owner. That path is what lets
-    /// a busy-wait await entered from inside a timer/microtask (every HTTP
-    /// request handler) still see a `setImmediate`-scheduled resolution
-    /// (Next.js's React server renderer schedules its render/flush that way;
-    /// #5437).
+    /// Both `await` and the UI pump drive timers once via `js_await_loop_tick_timers`.
     AwaitLoop,
 }
 
@@ -794,13 +782,8 @@ fn finish_gc_boundary() {
     }
     let nothing_due = crate::gc::gc_boundary_safepoint_poll();
 
-    // Phase 1 of the moving-GC project (see project_gc_one_great_moving_gc): at
-    // the OUTERMOST microtask-pump boundary the JS stack has fully unwound, so
-    // there are no live register temporaries and the copying (moving) minor runs
-    // with precise, rewritable roots — no forced conservative scan. Run it when
-    // nursery pressure is due so programs that yield to the event loop get
-    // compacting, O(survivors) young collection instead of the non-moving
-    // alloc-point fallback.
+    // A pump can run below a suspended App or await call. Live values
+    // across those calls have rewritable roots even at the outermost drain.
     //
     // Each question is asked once per boundary. When no full was owed and the
     // poll found nothing due without stepping a cycle, nothing has run since
@@ -1494,18 +1477,8 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
     // phases of its own (`for await` over a stream, `fs.cp`, `perry_poll`), and
     // for those "run whatever is due" is still the right approximation.
     let fire_timers = crate::async_context::job_domain::current().is_none()
-        && match mode {
-            MicrotaskDrainMode::AllowTimers => !reentrant,
-            // #5437 (CodeRabbit): the codegen `await` loop calls this drain and then
-            // `js_await_loop_tick_timers` (the guard-suspending timer path) on the
-            // very same iteration — the two are always emitted as a pair and this is
-            // the mode's only caller. Firing timers here too advanced them twice per
-            // await tick (a timer/immediate that schedules another could run in the
-            // same iteration before settlement is observed). Drain microtasks only;
-            // `js_await_loop_tick_timers` is the single timer owner for this path.
-            MicrotaskDrainMode::AwaitLoop => false,
-            _ => false,
-        };
+        && matches!(mode, MicrotaskDrainMode::AllowTimers)
+        && !reentrant;
     if fire_timers {
         *ran += crate::timer::js_event_loop_timers_phase();
         *ran += crate::builtins::drain_queued_microtasks_count();
