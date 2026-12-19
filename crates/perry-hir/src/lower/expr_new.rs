@@ -1388,6 +1388,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                             errors: Box::new(errors),
                             message: Box::new(message),
                             options: Some(Box::new(options)),
+                            byte_offset: new_byte_offset,
                         }
                     },
                 )? {
@@ -1411,6 +1412,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     errors: Box::new(errors),
                     message: Box::new(message),
                     options,
+                    byte_offset: new_byte_offset,
                 });
             }
 
@@ -1445,12 +1447,13 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         let options = ops.pop().unwrap();
                         let message = ops.pop().unwrap();
                         if plain {
-                            Expr::ErrorNew(Some(Box::new(message)))
+                            Expr::ErrorNew(Some(Box::new(message)), new_byte_offset)
                         } else {
                             Expr::ErrorNewWithOptions {
                                 kind,
                                 message: Box::new(message),
                                 options: Box::new(options),
+                                byte_offset: new_byte_offset,
                             }
                         }
                     })? {
@@ -1497,6 +1500,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                                 return Ok(Expr::ErrorNewWithCause {
                                                     message: Box::new(msg),
                                                     cause: Box::new(cause),
+                                                    byte_offset: new_byte_offset,
                                                 });
                                             }
                                         }
@@ -1523,6 +1527,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                             return Ok(Expr::ErrorNewWithCause {
                                                 message: Box::new(msg),
                                                 cause: Box::new(cause),
+                                                byte_offset: new_byte_offset,
                                             });
                                         }
                                         _ => {}
@@ -1549,6 +1554,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         kind,
                         message: Box::new(msg),
                         options: Box::new(options),
+                        byte_offset: new_byte_offset,
                     });
                 }
 
@@ -1565,20 +1571,20 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
 
                 if args.is_empty() {
                     return match class_name.as_str() {
-                        "TypeError" => Ok(Expr::TypeErrorNew(Box::new(Expr::Undefined))),
-                        "RangeError" => Ok(Expr::RangeErrorNew(Box::new(Expr::Undefined))),
-                        "ReferenceError" => Ok(Expr::ReferenceErrorNew(Box::new(Expr::Undefined))),
-                        "SyntaxError" => Ok(Expr::SyntaxErrorNew(Box::new(Expr::Undefined))),
-                        _ => Ok(Expr::ErrorNew(None)),
+                        "TypeError" => Ok(Expr::TypeErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
+                        "RangeError" => Ok(Expr::RangeErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
+                        "ReferenceError" => Ok(Expr::ReferenceErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
+                        "SyntaxError" => Ok(Expr::SyntaxErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
+                        _ => Ok(Expr::ErrorNew(None, new_byte_offset)),
                     };
                 } else {
                     let msg = args.into_iter().next().unwrap();
                     return match class_name.as_str() {
-                        "TypeError" => Ok(Expr::TypeErrorNew(Box::new(msg))),
-                        "RangeError" => Ok(Expr::RangeErrorNew(Box::new(msg))),
-                        "ReferenceError" => Ok(Expr::ReferenceErrorNew(Box::new(msg))),
-                        "SyntaxError" => Ok(Expr::SyntaxErrorNew(Box::new(msg))),
-                        _ => Ok(Expr::ErrorNew(Some(Box::new(msg)))),
+                        "TypeError" => Ok(Expr::TypeErrorNew(Box::new(msg), new_byte_offset)),
+                        "RangeError" => Ok(Expr::RangeErrorNew(Box::new(msg), new_byte_offset)),
+                        "ReferenceError" => Ok(Expr::ReferenceErrorNew(Box::new(msg), new_byte_offset)),
+                        "SyntaxError" => Ok(Expr::SyntaxErrorNew(Box::new(msg), new_byte_offset)),
+                        _ => Ok(Expr::ErrorNew(Some(Box::new(msg)), new_byte_offset)),
                     };
                 }
             }

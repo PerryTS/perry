@@ -1153,7 +1153,7 @@ impl WasmModuleEmitter {
                     self.collect_strings_in_expr(a);
                 }
             }
-            Expr::ErrorNew(msg) => {
+            Expr::ErrorNew(msg, _) => {
                 if let Some(m) = msg {
                     self.collect_strings_in_expr(m);
                 }
@@ -1161,7 +1161,7 @@ impl WasmModuleEmitter {
             Expr::ErrorMessage(e) => {
                 self.collect_strings_in_expr(e);
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 self.collect_strings_in_expr(message);
                 self.collect_strings_in_expr(cause);
             }
@@ -1171,16 +1171,17 @@ impl WasmModuleEmitter {
                 self.collect_strings_in_expr(message);
                 self.collect_strings_in_expr(options);
             }
-            Expr::TypeErrorNew(m)
-            | Expr::RangeErrorNew(m)
-            | Expr::ReferenceErrorNew(m)
-            | Expr::SyntaxErrorNew(m) => {
+            Expr::TypeErrorNew(m, _)
+            | Expr::RangeErrorNew(m, _)
+            | Expr::ReferenceErrorNew(m, _)
+            | Expr::SyntaxErrorNew(m, _) => {
                 self.collect_strings_in_expr(m);
             }
             Expr::AggregateErrorNew {
                 errors,
                 message,
                 options,
+                ..
             } => {
                 self.collect_strings_in_expr(errors);
                 self.collect_strings_in_expr(message);

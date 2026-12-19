@@ -182,11 +182,11 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::MathImul(a, b) | Expr::MathPow(a, b) => primitive(ctx, a) && primitive(ctx, b),
         Expr::MathMin(elems) | Expr::MathMax(elems) => elems.iter().all(|x| primitive(ctx, x)),
         // The message is converted with ToString.
-        Expr::ErrorNew(message) => message.as_ref().is_none_or(|m| primitive(ctx, m)),
-        Expr::TypeErrorNew(message)
-        | Expr::RangeErrorNew(message)
-        | Expr::ReferenceErrorNew(message)
-        | Expr::SyntaxErrorNew(message) => primitive(ctx, message),
+        Expr::ErrorNew(message, _) => message.as_ref().is_none_or(|m| primitive(ctx, m)),
+        Expr::TypeErrorNew(message, _)
+        | Expr::RangeErrorNew(message, _)
+        | Expr::ReferenceErrorNew(message, _)
+        | Expr::SyntaxErrorNew(message, _) => primitive(ctx, message),
         Expr::ErrorNewWithCause { message, .. } => primitive(ctx, message),
         // The options object's `cause` is read: a getter.
         Expr::ErrorNewWithOptions { .. } => false,

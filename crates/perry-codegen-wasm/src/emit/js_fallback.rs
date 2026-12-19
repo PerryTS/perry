@@ -1000,7 +1000,7 @@ impl WasmModuleEmitter {
                     keys.join(", ")
                 )
             }
-            Expr::ErrorNew(msg) => {
+            Expr::ErrorNew(msg, _) => {
                 if let Some(m) = msg {
                     let m_js = self.emit_js_expr(m, locals);
                     format!("fromJsValue(new Error(getString({})))", m_js)
@@ -1012,7 +1012,7 @@ impl WasmModuleEmitter {
                 let e = self.emit_js_expr(err, locals);
                 format!("fromJsValue(toJsValue({}).message)", e)
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 let m_js = self.emit_js_expr(message, locals);
                 let c_js = self.emit_js_expr(cause, locals);
                 format!(
@@ -1023,7 +1023,7 @@ impl WasmModuleEmitter {
             Expr::ErrorNewWithOptions {
                 kind,
                 message,
-                options,
+                options, ..
             } => {
                 let ctor = match kind {
                     1 => "TypeError",
@@ -1039,26 +1039,26 @@ impl WasmModuleEmitter {
                     ctor, m_js, o_js
                 )
             }
-            Expr::TypeErrorNew(m) => {
+            Expr::TypeErrorNew(m, _) => {
                 let m_js = self.emit_js_expr(m, locals);
                 format!("fromJsValue(new TypeError(getString({})))", m_js)
             }
-            Expr::RangeErrorNew(m) => {
+            Expr::RangeErrorNew(m, _) => {
                 let m_js = self.emit_js_expr(m, locals);
                 format!("fromJsValue(new RangeError(getString({})))", m_js)
             }
-            Expr::ReferenceErrorNew(m) => {
+            Expr::ReferenceErrorNew(m, _) => {
                 let m_js = self.emit_js_expr(m, locals);
                 format!("fromJsValue(new ReferenceError(getString({})))", m_js)
             }
-            Expr::SyntaxErrorNew(m) => {
+            Expr::SyntaxErrorNew(m, _) => {
                 let m_js = self.emit_js_expr(m, locals);
                 format!("fromJsValue(new SyntaxError(getString({})))", m_js)
             }
             Expr::AggregateErrorNew {
                 errors,
                 message,
-                options,
+                options, ..
             } => {
                 let e_js = self.emit_js_expr(errors, locals);
                 let m_js = self.emit_js_expr(message, locals);

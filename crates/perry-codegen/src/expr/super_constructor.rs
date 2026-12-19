@@ -198,14 +198,30 @@ pub(crate) fn default_body_is_active(ctx: &FnCtx<'_>, class: &Class) -> bool {
     false
 }
 
-pub(crate) fn call(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) -> Result<String> {
+/// `byte_offset` is the `super(...)` call's source position (`0` when
+/// synthesized); the checked arm marks it where an Error-family base captures
+/// its stack.
+pub(crate) fn call(
+    ctx: &mut FnCtx<'_>,
+    class: &Class,
+    args: &[Expr],
+    byte_offset: u32,
+) -> Result<String> {
     if let Some(plan) = super::checked_super::plan(ctx, class) {
-        return super::checked_super::call(ctx, class, args, &plan);
+        return super::checked_super::call(ctx, class, args, &plan, byte_offset);
     }
-    call_live(ctx, class, args)
+    call_live(ctx, class, args, byte_offset)
 }
 
-pub(crate) fn call_live(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) -> Result<String> {
+/// `byte_offset` is the source `super(...)`'s position (`0` when synthesized):
+/// a parent that builds an Error captures its stack inside this construct, so
+/// the construct call carries the `super(...)` line (ERRLINE1).
+pub(crate) fn call_live(
+    ctx: &mut FnCtx<'_>,
+    class: &Class,
+    args: &[Expr],
+    byte_offset: u32,
+) -> Result<String> {
     crate::rooting::with_rooted_group(ctx, args.len() + 1, |ctx, group| {
         let mut ids = Vec::new();
         for arg in args {
@@ -236,6 +252,7 @@ pub(crate) fn call_live(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) -> Re
                 crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
             });
         let parent = group.reread_emitted(ctx, parent);
+        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
         let result = ctx.block().call(
             DOUBLE,
             "js_class_value_super_construct_site",

@@ -579,7 +579,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
         // `current_class.extends.and_then(class_id_to_name)`. For Phase
         // C.2 we use `extends_name` which is always populated when
         // there's a parent.
-        Expr::SuperCall(super_args, _) => {
+        Expr::SuperCall(super_args, super_offset) => {
             // Soft fallback for super() outside a class context: lower
             // args and return undefined.
             let Some(current_class_name) = ctx.class_stack.last().cloned() else {
@@ -598,7 +598,12 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 }
             };
             if !heritage_checked && super::super_constructor::requires_live(ctx, current_class) {
-                return super::super_constructor::call(ctx, current_class, super_args);
+                return super::super_constructor::call(
+                    ctx,
+                    current_class,
+                    super_args,
+                    *super_offset,
+                );
             }
             let parent_name = match current_class.extends_name.as_deref() {
                 Some(s) => s.to_string(),
@@ -848,6 +853,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             // for every other runtime-value parent).
                             let nt_save = crate::rooting::new_target_save_for_super(ctx);
                             let construct_site = crate::expr::new_dynamic::construct_site(ctx);
+                            crate::expr::calls::emit_call_location_at(ctx, *super_offset);
                             let parent_result = ctx.block().call(
                                 DOUBLE,
                                 "js_class_value_super_construct_site",
@@ -1418,6 +1424,10 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             // V8's observable own-key order. Its lazy getter
                             // still reads `name`/`message` after `super()`.
                             let this_for_stack = blk.load(DOUBLE, &this_slot);
+                            // ERRLINE1: the captured `.stack` line is this
+                            // `super(...)`'s, not the last marked call's.
+                            crate::expr::calls::emit_call_location_at(ctx, *super_offset);
+                            let blk = ctx.block();
                             blk.call_void(
                                 "js_error_subclass_capture_stack",
                                 &[(DOUBLE, &this_for_stack)],
@@ -1775,6 +1785,8 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     // construction site. Capture `stack` first for the same
                     // own-key order as the direct built-in arm above.
                     let this_for_stack = blk.load(DOUBLE, &this_slot);
+                    crate::expr::calls::emit_call_location_at(ctx, *super_offset);
+                    let blk = ctx.block();
                     blk.call_void(
                         "js_error_subclass_capture_stack",
                         &[(DOUBLE, &this_for_stack)],

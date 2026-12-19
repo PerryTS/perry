@@ -659,7 +659,7 @@ impl JsEmitter {
             }
 
             // --- Error ---
-            Expr::ErrorNew(msg) => {
+            Expr::ErrorNew(msg, _) => {
                 if let Some(m) = msg {
                     self.output.push_str("new Error(");
                     self.emit_expr(m);
@@ -672,7 +672,7 @@ impl JsEmitter {
                 self.emit_expr(err);
                 self.output.push_str(".message");
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 self.output.push_str("new Error(");
                 self.emit_expr(message);
                 self.output.push_str(", { cause: ");
@@ -683,6 +683,7 @@ impl JsEmitter {
                 kind,
                 message,
                 options,
+                ..
             } => {
                 let ctor = match kind {
                     1 => "TypeError",
@@ -699,22 +700,22 @@ impl JsEmitter {
                 self.emit_expr(options);
                 self.output.push(')');
             }
-            Expr::TypeErrorNew(msg) => {
+            Expr::TypeErrorNew(msg, _) => {
                 self.output.push_str("new TypeError(");
                 self.emit_expr(msg);
                 self.output.push(')');
             }
-            Expr::RangeErrorNew(msg) => {
+            Expr::RangeErrorNew(msg, _) => {
                 self.output.push_str("new RangeError(");
                 self.emit_expr(msg);
                 self.output.push(')');
             }
-            Expr::ReferenceErrorNew(msg) => {
+            Expr::ReferenceErrorNew(msg, _) => {
                 self.output.push_str("new ReferenceError(");
                 self.emit_expr(msg);
                 self.output.push(')');
             }
-            Expr::SyntaxErrorNew(msg) => {
+            Expr::SyntaxErrorNew(msg, _) => {
                 self.output.push_str("new SyntaxError(");
                 self.emit_expr(msg);
                 self.output.push(')');
@@ -723,6 +724,7 @@ impl JsEmitter {
                 errors,
                 message,
                 options,
+                ..
             } => {
                 self.output.push_str("new AggregateError(");
                 self.emit_expr(errors);
