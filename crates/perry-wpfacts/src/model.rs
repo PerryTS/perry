@@ -2680,6 +2680,9 @@ pub struct Model {
     /// Wrong-fact control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys-wrong`,
     /// verify-facts must stop): a map's named keys are not defined.
     pub mapkeys_wrong: bool,
+    /// Wrong-fact control of rule R-DV-KIND-READ (`PERRY_FACTS_SABOTAGE=dvkind`,
+    /// verify-facts must stop): `getUint8` claims [0, 127].
+    pub dv_kind_sabotage: bool,
     /// Wrong-fact control: a nested concatenation names a different key.
     pub concat_sabotage: bool,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):

@@ -143,6 +143,7 @@ pub(crate) mod described_holder_computed_read;
 mod descriptor_reads;
 mod destr;
 mod diagnostics;
+mod dv_kind_read;
 mod dynamic_code;
 mod dynamic_import;
 mod dynamic_import_options;
