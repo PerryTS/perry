@@ -160,9 +160,22 @@ impl Model {
             && self.foreign_only_reasons.contains(&reason)
     }
 
-    fn escape_at(&mut self, t: Tok, reason: u32) {
+    fn escape_at(&mut self, t: Tok, mut reason: u32) {
         if self.hands_no_one(reason) {
             return;
+        }
+        // A resolve or reject function that is an argument of a foreign
+        // call is called by native code through the call's
+        // `foreign_callback`, nothing else. Any other value of the
+        // argument, and what it reaches, escapes as a value handed to
+        // foreign code. A resolve or reject function handed any other way
+        // (a call of ⊤, a store on a native-born value, a field of a handed
+        // value) has no such call: unknown code may call it.
+        if self.foreign_arg_reason == Some(reason) {
+            if self.is_settle_fn(t) {
+                return;
+            }
+            reason = self.foreign_hand_reason();
         }
         // R-EXT-CALLEE: a native-born value is no program object, so its
         // escape hands over nothing; reaching unknown program code (any
@@ -172,12 +185,6 @@ impl Model {
             {
                 self.native_value_escapes();
             }
-            return;
-        }
-        // A resolve or reject function handed to native code (a native
-        // thenable's `then`) is called by it, nothing else
-        // (`Model::foreign_callback`).
-        if self.foreign_reason == Some(reason) && self.is_settle_fn(t) {
             return;
         }
         if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {

@@ -165,6 +165,23 @@ impl Model {
         self.edge(src, held);
     }
 
+    /// Argument `src` of a foreign call is handed to foreign code, which
+    /// may call a function among its values through the call's
+    /// `foreign_callback` (`foreign_arg_reason`, `escape_at`).
+    fn hand_arg_to_foreign(&mut self, src: NodeId) {
+        let r = match self.foreign_arg_reason {
+            Some(r) => r,
+            None => {
+                let r = self.reason("passed to foreign code (a declared extern) as a call argument");
+                self.foreign_arg_reason = Some(r);
+                r
+            }
+        };
+        self.sink_node(src, r);
+        let held = self.foreign_held_node();
+        self.edge(src, held);
+    }
+
     /// A call or `new` of native-born value `t`, or a manifest call (whose
     /// callee is its site's token): native code runs. Arguments, spread and
     /// receiver are handed to it; the result and the throw are native-born.
@@ -186,7 +203,7 @@ impl Model {
         let na = self.calls[call as usize].args.len();
         for i in 0..na {
             let a = self.calls[call as usize].args[i];
-            self.hand_to_foreign(a);
+            self.hand_arg_to_foreign(a);
             self.cons(a, Cons::Call { call: cb });
         }
         let ns = self.calls[call as usize].spread.len();

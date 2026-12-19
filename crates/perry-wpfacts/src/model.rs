@@ -4339,6 +4339,12 @@ pub struct Model {
     pub foreign_fn_value: bool,
     /// The escape reason of a value handed to foreign code.
     pub foreign_reason: Option<u32>,
+    /// The escape reason of an argument of a foreign call
+    /// (`Model::foreign_call`): native code may call a function it is
+    /// handed so, through the call's `foreign_callback`. Only the values of
+    /// the argument node itself carry it: past the hand (`escape_at`) it is
+    /// `foreign_reason`, so what such a value reaches escapes by that one.
+    pub foreign_arg_reason: Option<u32>,
     /// Diagnostics only: the per-call reasons of the values a call of ⊤
     /// hands to foreign code (`[call N]`, as a call of an unknown function
     /// value names its call; `diagnostic_esc_via`'s callee rule).
