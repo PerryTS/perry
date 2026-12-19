@@ -790,6 +790,7 @@ fn generate<'a>(
     g.arg_write_sabotage = cfg.sabotage.as_deref() == Some("assertw");
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
+    g.sum_guard_on = g.cell_guard_on && std::env::var("PERRY_FACTS_SUM_GUARD").as_deref() != Ok("0");
     g.int_ranges = !cfg.no_int_ranges;
     g.m.len_u32 =
         !cfg.no_int_ranges && std::env::var("PERRY_FACTS_LEN_U32").as_deref() != Ok("0");

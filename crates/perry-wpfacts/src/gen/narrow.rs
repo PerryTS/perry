@@ -41,6 +41,41 @@
 //! `PERRY_FACTS_CELL_GUARD=0` turns it off; `PERRY_FACTS_SABOTAGE=cellguard`
 //! narrows past every interleaving point.
 //!
+//! Rule R-SUM-GUARD (the stream-base guard `if (next + n > C) { ..; next =
+//! K; } base = next;` of a module binding `next`). Three extensions of
+//! R-CELL-GUARD, each under its argument:
+//! - **Module bindings are cells.** A binding the module's top-level body
+//!   declares is a cell of every function body of the module that names it
+//!   (`Gen::module_bindings`). R-CELL-GUARD's argument does not ask who else
+//!   may write the binding: up to the first interleaving point no code but
+//!   the body's own text has run since the test (one thread; an importer
+//!   cannot write an imported binding, and no perry API shares one across
+//!   threads). The top-level body itself is unchanged (its bindings are its
+//!   scope locals where no function writes them).
+//! - **The test `x + e OP c`** (`x - e`, `e + x`; under any `!`), `e` a
+//!   Number literal or another local and `c` Number literals and locals
+//!   under `+` and `-` (`0x7fffffff - WINDOW`), is a cell test of `x` (`cell_test`),
+//!   with rule R-OFFSET-CLIP's bound (`Bound::Offset`: exact only while the
+//!   sum is inside ±2^53, else no clip). ECMA-262 13.8.1 / 13.15.3
+//!   ApplyStringOrNumericBinaryOperator: both operands are read, then
+//!   converted (ToPrimitive of `x`, then of `e`), then added; 13.10.1: the
+//!   literal converts nothing. Code runs between the read of `x` and the
+//!   branch only when `x` or `e` may hold an object, and then that operand's
+//!   interval is ⊤ (`range_input`: only a node of Numbers alone has one), so
+//!   the bound is ⊤ and nothing is clipped; the same for a String operand
+//!   (the `+` concatenates). The bound takes `e`'s interval as it is (a
+//!   negative `e` moves the bound up).
+//! - **Rule DA-G for a cell** (`typeof_da::cell_half`): `if (test) { ..; x =
+//!   v; }` with no `else`, `test` a cell test of `x` that does not write it,
+//!   the arm's **last statement** the write `x = v;` and every other write
+//!   of `x` in the arm a statement of the arm's own list. After the `if`
+//!   `x` holds what the false test leaves it (nothing ran since the test) or
+//!   a `v` (the arm's last step stored it: 13.15.2 evaluates `v` before
+//!   PutValue, and nothing runs after it). That version is a cell narrowing:
+//!   it ends at the first interleaving point after the `if`.
+//! `PERRY_FACTS_SUM_GUARD=0` turns the three off; the `cellguard` sabotage
+//! is their negative control too.
+//!
 //! The same conditions narrow a local by presence (`Implied::Present`): a
 //! truthy test of it (`x`, `!x` false), `x != null` true or `x == null`
 //! false leave its values but `null` and `undefined` (`Cons::NotNullish`),
@@ -1116,6 +1151,10 @@ impl<'a> Gen<'a> {
             scan_stmts(body, &mut decl, &mut excl);
             cs.extend(decl);
             cs.extend(params.iter().map(|p| p.id));
+            // Rule R-SUM-GUARD: the module's top-level bindings.
+            if self.sum_guard_on {
+                cs.extend(self.module_bindings(mi).iter().copied());
+            }
             for id in mapped_params(params) {
                 cs.remove(&id);
             }
@@ -1172,6 +1211,21 @@ impl<'a> Gen<'a> {
             saved_caps,
             in_bounds,
         }
+    }
+
+    /// Rule R-SUM-GUARD: the bindings module `mi`'s top-level body declares
+    /// (every `let` outside nested function bodies), cells of the module's
+    /// function bodies.
+    fn module_bindings(&mut self, mi: u32) -> std::rc::Rc<crate::pts::FxHashSet<u32>> {
+        if let Some(s) = self.module_lets.get(&mi) {
+            return s.clone();
+        }
+        let mut decl = crate::pts::FxHashSet::default();
+        let mut excl = crate::pts::FxHashSet::default();
+        scan_stmts(&self.modules[mi as usize].1.init, &mut decl, &mut excl);
+        let s = std::rc::Rc::new(decl);
+        self.module_lets.insert(mi, s.clone());
+        s
     }
 
     pub(crate) fn narrow_exit_body(&mut self, s: Scope) {
@@ -2281,7 +2335,9 @@ impl<'a> Gen<'a> {
         let webs = self.webs_read_in(fx.module, cond);
         let prev = std::mem::replace(
             &mut self.cell_guard,
-            self.cell_guard_on.then(|| cell_test(cond)).flatten(),
+            self.cell_guard_on
+                .then(|| cell_test(cond, self.sum_guard_on))
+                .flatten(),
         );
         let pushed = self.narrow_facts_apply(fx, facts, skip, &webs);
         self.cell_guard = prev;
@@ -2336,15 +2392,35 @@ impl<'a> Gen<'a> {
                 Implied::Clip(id, ..) | Implied::Present(id, _) => *id,
             };
             // Rule R-CELL-GUARD: a cell of this body, narrowed by a test
-            // `x OP literal` alone (`Gen::cell_guard`).
+            // `x OP literal` alone (`Gen::cell_guard`), or (rule
+            // R-SUM-GUARD) `x ± e OP literal`.
             let cell = id != GLOBAL_LOCAL
                 && !self
                     .narrow_scope
                     .as_ref()
                     .is_some_and(|(_, ls)| ls.contains(&id));
+            fn fixed(b: &Bound) -> bool {
+                match b {
+                    Bound::Lit(_) | Bound::Local(_) => true,
+                    Bound::Op(crate::model::RangeOp::Add | crate::model::RangeOp::Sub, ab) => {
+                        fixed(&ab.0) && ab.1.as_ref().is_some_and(fixed)
+                    }
+                    _ => false,
+                }
+            }
+            let cell_bound = |b: &Bound| match b {
+                Bound::Lit(_) => true,
+                Bound::Offset { x, ey, .. } => {
+                    self.sum_guard_on
+                        && *x == id
+                        && matches!(ey.0, Bound::Lit(_) | Bound::Local(_))
+                        && fixed(&ey.1)
+                }
+                _ => false,
+            };
             if cell
                 && !(self.cell_guard == Some(id)
-                    && matches!(&fact, Implied::Clip(_, _, Bound::Lit(_)))
+                    && matches!(&fact, Implied::Clip(_, _, b) if cell_bound(b))
                     && self
                         .narrow_cells
                         .as_ref()
@@ -2862,15 +2938,57 @@ impl<'a> Gen<'a> {
 /// runs no code between its read of `x` and the branch but `x`'s own
 /// ToPrimitive, and an `x` that may hold an object is not clipped (its
 /// interval is ⊤, `range_input`).
-fn cell_test(cond: &Expr) -> Option<u32> {
+///
+/// Rule R-SUM-GUARD (`sum`): also the `x` of `x + e OP c`, `x - e OP c` or
+/// `e + x OP c` (`c`: `fixed` below; the local rule R-OFFSET-CLIP bounds,
+/// `offset_of`: the left operand of a sum of two locals), `e` a Number
+/// literal or another local. Such a test runs code between its read of `x`
+/// and the branch only in the ToPrimitive of `x` or `e`, and an operand
+/// that may hold anything but a Number has a ⊤ interval: no clip.
+pub(crate) fn cell_test(cond: &Expr, sum: bool) -> Option<u32> {
+    use perry_hir::BinaryOp;
+    let lit = |e: &Expr| matches!(e, Expr::Integer(_) | Expr::Number(_));
+    let summed = |e: &Expr| -> Option<u32> {
+        let Expr::Binary {
+            op: op @ (BinaryOp::Add | BinaryOp::Sub),
+            left,
+            right,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        match (left.as_ref(), right.as_ref()) {
+            (Expr::LocalGet(x), Expr::LocalGet(l)) if x != l => Some(*x),
+            (Expr::LocalGet(x), e) if lit(e) => Some(*x),
+            (e, Expr::LocalGet(x)) if lit(e) && matches!(op, BinaryOp::Add) => Some(*x),
+            _ => None,
+        }
+    };
+    // The other side of a sum test: Number literals and locals under `+`
+    // and `-` (`0x7fffffff - WINDOW`). It is evaluated after the sum; it
+    // runs code only in the ToPrimitive of a local that may hold an object,
+    // whose interval is then ⊤ (no clip), and it writes nothing.
+    fn fixed(e: &Expr) -> bool {
+        match e {
+            Expr::Integer(_) | Expr::Number(_) | Expr::LocalGet(_) => true,
+            Expr::Binary {
+                op: BinaryOp::Add | BinaryOp::Sub,
+                left,
+                right,
+                ..
+            } => fixed(left) && fixed(right),
+            _ => false,
+        }
+    }
     match cond {
         Expr::Unary {
             op: perry_hir::UnaryOp::Not,
             operand,
-        } => cell_test(operand),
+        } => cell_test(operand, sum),
         Expr::Compare { left, right, .. } => match (left.as_ref(), right.as_ref()) {
-            (Expr::LocalGet(id), Expr::Integer(_) | Expr::Number(_))
-            | (Expr::Integer(_) | Expr::Number(_), Expr::LocalGet(id)) => Some(*id),
+            (Expr::LocalGet(id), l) | (l, Expr::LocalGet(id)) if lit(l) => Some(*id),
+            (s, l) | (l, s) if sum && fixed(l) => summed(s),
             _ => None,
         },
         _ => None,
