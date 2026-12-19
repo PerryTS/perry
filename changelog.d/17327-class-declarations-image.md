@@ -1,0 +1,1 @@
+- Startup is faster (Freehand --version: 5% fewer instructions): compiled class declarations come from the program image instead of being registered at module init (#17327).
