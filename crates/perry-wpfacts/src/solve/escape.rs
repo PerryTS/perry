@@ -133,6 +133,11 @@ impl Model {
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
         }
+        // An escape `escape_at` decides changes nothing records no root and
+        // no edge: the ledger's graph holds only escapes that took effect.
+        if self.escape_is_noop(t, reason) {
+            return self.escape_at(t, reason);
+        }
         let again = self.is_escaped(t);
         let Some(l) = self.ledger.as_mut() else {
             return self.escape_at(t, reason);
@@ -158,6 +163,20 @@ impl Model {
         !self.foreign_only_reasons.is_empty()
             && !self.foreign_code()
             && self.foreign_only_reasons.contains(&reason)
+    }
+
+    /// `escape_at` returns at once for `t` and `reason`: a resolve or reject
+    /// function handed as an argument of a foreign call, or a native-born
+    /// value handed to foreign code.
+    fn escape_is_noop(&self, t: Tok, reason: u32) -> bool {
+        let arg = self.foreign_arg_reason == Some(reason);
+        if arg && self.is_settle_fn(t) {
+            return true;
+        }
+        self.is_native_value(t)
+            && (arg
+                || self.foreign_reason == Some(reason)
+                || self.foreign_call_reasons.contains(&reason))
     }
 
     fn escape_at(&mut self, t: Tok, mut reason: u32) {
