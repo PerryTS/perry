@@ -51,6 +51,22 @@ pub const PERRY_UI_HAND_TABLE: &[MethodRow] = &[
         ])],
         ret: ReturnKind::F64,
     },
+    // VStack(spacing, children, style?) / VStack(children, style?), and
+    // HStack alike (`native_tui_layout_branch.rs`): the spacing is lowered
+    // as a number's bits, the stack is created, each child is added by its
+    // handle (`perry_ui_widget_add_child`), then the style literal applies.
+    MethodRow {
+        method: "VStack",
+        runtime: "perry_ui_vstack_create",
+        args: &[ArgKind::F64, ArgKind::Widgets, ArgKind::Style],
+        ret: ReturnKind::Widget,
+    },
+    MethodRow {
+        method: "HStack",
+        runtime: "perry_ui_hstack_create",
+        args: &[ArgKind::F64, ArgKind::Widgets, ArgKind::Style],
+        ret: ReturnKind::Widget,
+    },
     // showToast(msg): `perry_web_show_toast` / `perry_arkts_show_toast`
     // convert the value with `js_jsvalue_to_string`.
     MethodRow {

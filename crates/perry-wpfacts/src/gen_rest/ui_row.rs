@@ -14,6 +14,8 @@
 //!   otherwise it unwinds into what runs the event loop: a perry/ui call
 //!   (App's run loop, a modal one) or the report (`Model::ui_loop_region`).
 //! - `Config` is an object literal codegen destructures at compile time.
+//! - `Widgets` (a stack's children): an array literal's elements are read as
+//!   handles; any other value is walked by element [[Get]].
 //! - The result is by `ReturnKind`: a handle or a promise is a native-born
 //!   value (R-EXT-RESULT); the others are the matching primitive.
 //! A perry/ui name without a row keeps the sink and the unknown result.
@@ -51,8 +53,16 @@ impl<'a> Gen<'a> {
         let here = self.region();
         self.m.edge(loop_region, here);
         let why = format!("argument of native module perry/ui.{method}");
+        // A stack's children in first place (`ArgKind::Widgets`).
+        let kinds = match (row.args, args.first()) {
+            (
+                [ArgKind::F64, ArgKind::Widgets, ..],
+                Some(Expr::Array(..) | Expr::ArraySpread(_)),
+            ) => &row.args[1..],
+            _ => row.args,
+        };
         for (i, &n) in a.iter().enumerate() {
-            match row.args.get(i) {
+            match kinds.get(i) {
                 Some(&kind) => self.ui_arg(fx, kind, n, args.get(i), &why),
                 // Codegen lowers no argument past the row's.
                 None => {}
@@ -104,6 +114,17 @@ impl<'a> Gen<'a> {
             // The items' ToString is not modeled here: the argument keeps
             // its sink.
             ArgKind::TextItems => self.to_sink(n, why),
+            // An array literal is never made: each element is read as a
+            // handle. Any other value is walked by element [[Get]], whose
+            // values are read as handles.
+            ArgKind::Widgets => {
+                if !matches!(arg, Some(Expr::Array(..))) && !self.ui_stack_sabotage {
+                    self.elem_load(n);
+                }
+            }
+            // The style keys are not modeled here: the argument keeps its
+            // sink.
+            ArgKind::Style => self.to_sink(n, why),
             ArgKind::Held => {
                 let held = self.m.ui_held_node();
                 self.m.edge(n, held);

@@ -75,6 +75,18 @@ pub enum ArgKind {
     /// object never exists at run time): each listed key's value is passed
     /// as its kind; an unlisted key's value is evaluated and dropped.
     Config(&'static [(&'static str, ArgKind)]),
+    /// The children of a stack (codegen's VStack / HStack arm): an array
+    /// literal's elements are each lowered as a `Widget` handle (the array
+    /// never exists at run time); any other value is walked as an array by
+    /// the runtime (`js_array_get_length`, then `js_array_get_element` per
+    /// index, an element [[Get]] that runs an index accessor) and each
+    /// element is read as a handle. In a row whose kinds start `F64,
+    /// Widgets`, an array literal or spread in first place is the children
+    /// (the spacing is the default), so the row is read from `Widgets` on.
+    Widgets,
+    /// An inline style literal codegen reads key by key at compile time
+    /// (`apply_inline_style`; any other value is not lowered).
+    Style,
 }
 
 impl ArgKind {
