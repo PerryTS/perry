@@ -608,19 +608,20 @@ if (o.flag) { lit(o); }
 const BYTES: &str = r#"class B { data = new Uint8Array(4) }
 const b = new B();
 CALL(b.data);
-/*M*/ console.log(b.data.subarray(1).length);
+/*M*/ console.log(b.data.length, b.data.byteLength);
 "#;
 
 #[test]
 fn a_bytes_argument_keeps_its_facts() {
     let (pf, src) = solve(&BYTES.replace("CALL", "nx_bytes"), None);
     assert!(proven(&pf, &src, "data", "/*M*/"));
-    assert!(proven(&pf, &src, "subarray", "/*M*/"));
     assert!(proven(&pf, &src, "length", "/*M*/"));
+    assert!(proven(&pf, &src, "byteLength", "/*M*/"));
 }
 
 #[test]
 fn a_ptr_argument_is_handed() {
     let (pf, src) = solve(&BYTES.replace("CALL", "nx_ptr"), None);
-    assert!(!proven(&pf, &src, "subarray", "/*M*/"));
+    assert!(!proven(&pf, &src, "length", "/*M*/"));
+    assert!(!proven(&pf, &src, "byteLength", "/*M*/"));
 }
