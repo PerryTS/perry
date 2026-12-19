@@ -2722,6 +2722,12 @@ pub struct Model {
     /// a computed read of a builtin chain under a non-finite key mints
     /// every member's token again (rule R-FAM off).
     pub rfam_off: bool,
+    /// Rule R-ISET off (`PERRY_FACTS_ISET=0`): a namespace's computed read
+    /// yields one token per static function again.
+    pub iset_off: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=isetread`: a member's own read
+    /// skips the summaries that denote it (`native_holders`).
+    pub iset_read_sabotage: bool,
     /// Rule R-FAM: the member sets `Native::Family(i)` denotes (sorted by
     /// identity, interned: one summary value per distinct set).
     pub family_sets: Vec<Vec<Native>>,

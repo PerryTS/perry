@@ -215,7 +215,10 @@ impl Model {
             return;
         }
         let mut uses = Vec::new();
-        for holder in self.native_holders(t) {
+        // Negative control `isetread`: the members' reads made before the
+        // summary was minted do not join it either.
+        let skip = self.iset_read_sabotage && !builtins::summary_natives(self, t).is_empty();
+        for holder in self.native_holders(t).into_iter().filter(|_| !skip) {
             if let Some(registered) = self.visits.get(&holder) {
                 for &(origin, key, act) in registered {
                     self.charge_work(1);
@@ -288,8 +291,11 @@ impl Model {
             }
         }
         // Rule R-FAM: the family summaries (≤ families × shapes) and, for a
-        // summary, the members it denotes that exist as values.
-        candidates.extend_from_slice(self.tok_index.family_values());
+        // summary, the members it denotes that exist as values. (Negative
+        // control `isetread`: a member's read skips the summaries.)
+        if !self.iset_read_sabotage || !builtins::summary_natives(self, t).is_empty() {
+            candidates.extend_from_slice(self.tok_index.family_values());
+        }
         for n in builtins::summary_natives(self, t) {
             if let Some(&h) = self.tok_index.get(&TokKind::BuiltinFn(*n)) {
                 candidates.push(h);

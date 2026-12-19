@@ -691,6 +691,8 @@ fn generate<'a>(
     g.m.spread_key_sabotage = cfg.sabotage.as_deref() == Some("spreadkey");
     g.m.rfam_off = cfg.sabotage.as_deref() == Some("fam")
         || std::env::var("PERRY_FACTS_RFAM").is_ok_and(|v| v == "0");
+    g.m.iset_off = std::env::var("PERRY_FACTS_ISET").is_ok_and(|v| v == "0");
+    g.m.iset_read_sabotage = cfg.sabotage.as_deref() == Some("isetread");
     g.m.forin_arr_sabotage = cfg.sabotage.as_deref() == Some("forinarr");
     g.m.freshroot_off = matches!(cfg.sabotage.as_deref(), Some("freshroot" | "births"));
     g.m.runimage_off = matches!(cfg.sabotage.as_deref(), Some("runimage" | "births"));
