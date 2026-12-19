@@ -676,3 +676,7 @@ pub(crate) mod family;
 
 /// VFRECV1: the proven direct method call witness. Declared after every other item.
 mod method;
+
+/// VFPROM1: a native `promise<T>` settlement checked against its payload kind.
+mod native_promise;
+pub(crate) use native_promise::native_promise_settles;

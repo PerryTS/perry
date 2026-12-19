@@ -14,6 +14,8 @@ extern void js_throw_error_with_code(const uint8_t *msg, size_t msg_len, const u
 extern double js_closure_call1(const void *closure, uint64_t self, double arg0);
 extern void *perry_ffi_promise_new(void);
 extern void perry_ffi_promise_resolve_bits(void *promise, uint64_t bits);
+extern void perry_ffi_promise_reject_bits(void *promise, uint64_t bits);
+extern void *js_string_from_bytes(const uint8_t *data, uint32_t len);
 static double box(void *p) { uint64_t b = PTR_TAG | ((uint64_t)(uintptr_t)p & LOW48); double d; memcpy(&d, &b, 8); return d; }
 static void *unbox(double d) { uint64_t b; memcpy(&b, &d, 8); return (void *)(uintptr_t)(b & LOW48); }
 static uint64_t bits(double d) { uint64_t b; memcpy(&b, &d, 8); return b; }
@@ -49,3 +51,17 @@ double js_natx_rec(double kind) {
 double js_natx_sum(const uint8_t *p, size_t n) { double t = 0; for (size_t i = 0; i < n; i++) t += p[i]; return t; }
 /* ABI 0.6 `number?`: a number, or the undefined bits */
 double js_natx_opt(double v) { return bits(v) == UNDEF ? -1 : v * 2; }
+/* ABI 0.6 `promise<T>` (VFPROM1): each settles through the token pump */
+static void *settled(uint64_t b, int ok) { void *p = perry_ffi_promise_new(); if (ok) perry_ffi_promise_resolve_bits(p, b); else perry_ffi_promise_reject_bits(p, b); return p; }
+/* promise<string>: a string it makes, "value <digit>" */
+void *js_natx_ps(double n) { char t[7] = {'v','a','l','u','e',' ','0' + (int)n % 10}; return settled(UINT64_C(0x7FFF000000000000) | ((uint64_t)(uintptr_t)js_string_from_bytes((const uint8_t *)t, 7) & LOW48), 1); }
+/* promise<f64>: twice the number */
+void *js_natx_pn(double n) { return settled(bits(n * 2), 1); }
+/* promise<string>, rejected with the number: the ABI declares no rejection kind */
+void *js_natx_prej(double n) { return settled(bits(n), 0); }
+/* promise<json>: the record of `rec` */
+void *js_natx_pjson(double kind) { return settled(bits(js_natx_rec(kind)), 1); }
+/* lies: declares promise<string>, is fulfilled with a number */
+void *js_natx_plie(double n) { return settled(bits(n), 1); }
+/* lies: declares promise<json>, is fulfilled with an Error */
+void *js_natx_pjlie(double kind) { return settled(bits(js_natx_err(kind)), 1); }

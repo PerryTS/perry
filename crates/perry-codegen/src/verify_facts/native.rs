@@ -2,7 +2,9 @@
 use super::{raw_site, FnCtx, MODULE, SITE};
 use crate::nanbox::*;
 use crate::types::{DOUBLE, I1, I32, I64};
-use perry_api_manifest::{NativeAbiType as T, NativeParam as P, NativeResult as R};
+use perry_api_manifest::{
+    NativeAbiType as T, NativeParam as P, NativePayload as Y, NativeResult as R,
+};
 use perry_hir::Expr;
 
 fn slot(p: P, t: &T) -> bool {
@@ -93,4 +95,28 @@ pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
     );
     ctx.block().unreachable();
     ctx.current_block = pass;
+    // VFPROM1: what a handed library's `promise<T>` is fulfilled with is a
+    // fact too (wpfacts `native_abi.rs`). The runtime checks it in the
+    // settlement itself, before the program's reactions are queued.
+    let R::Promise(payload) = sig.result else {
+        return;
+    };
+    let kind = match payload {
+        _ if !sig.handed || !params_match => return,
+        Y::Foreign => return,
+        Y::Number => "1",
+        Y::String => "2",
+        Y::Boolean => "3",
+        Y::Undefined => "4",
+        Y::Json => "5",
+    };
+    ctx.block().call_void(
+        "perry_verify_facts_native_promise",
+        &[
+            (DOUBLE, value),
+            (I32, kind),
+            (I64, &site.pointer),
+            (I64, site.len.as_deref().unwrap()),
+        ],
+    );
 }
