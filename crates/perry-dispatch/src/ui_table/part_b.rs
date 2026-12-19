@@ -244,6 +244,13 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
         args: &[ArgKind::Widget, ArgKind::Closure],
         ret: ReturnKind::Void,
     },
+    // (width, height) in points: once with the current size, then on each change.
+    MethodRow {
+        method: "widgetSetOnResize",
+        runtime: "perry_ui_widget_set_on_resize",
+        args: &[ArgKind::Widget, ArgKind::Closure],
+        ret: ReturnKind::Void,
+    },
     // Pointer lock: true when the pointer is locked.
     MethodRow {
         method: "widgetLockPointer",

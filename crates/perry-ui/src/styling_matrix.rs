@@ -366,6 +366,12 @@ pub const MATRIX: &[MatrixRow] = &[
     },
     MatrixRow {
         widget: "*",
+        prop: "on_resize",
+        ffi: "perry_ui_widget_set_on_resize",
+        statuses: W_MACOS_ONLY_STUB_ELSEWHERE,
+    },
+    MatrixRow {
+        widget: "*",
         prop: "lock_pointer",
         ffi: "perry_ui_widget_lock_pointer",
         statuses: W_MACOS_ONLY_STUB_ELSEWHERE,

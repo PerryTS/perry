@@ -260,6 +260,7 @@
     "crates/perry-ui/src/reactive/keyed.rs": 1,
     "crates/perry-ui/src/reactive/mod.rs": 2,
     "crates/perry-ui/src/reactive/owner.rs": 1,
+    "crates/perry-ui/src/resize.rs": 1,
     "crates/perry-ui/src/scroll_view.rs": 1,
     "crates/perry-ui/src/toast.rs": 1,
     "crates/perry-ui/src/toolbar.rs": 2,
