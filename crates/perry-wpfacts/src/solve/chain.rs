@@ -9,7 +9,11 @@ impl Model {
     /// walks with a shared act (a node the accessors feed, or that feeds
     /// the setters), every site connects to it. `None`: already walked.
     /// The same accessors run with the same `this`, so the union each site
-    /// sees is unchanged.
+    /// sees is unchanged. The escape walks of an escaped object
+    /// (`esc_walk_nodes`) are accesses by unknown code, whose hits bind no
+    /// receiver layout (`group_hit`): they walk apart from the program's
+    /// walks of the same receiver and key, and their shared act is one of
+    /// them.
     pub(super) fn shared_act(
         &mut self,
         origin: Tok,
@@ -18,12 +22,16 @@ impl Model {
         act: ChainAct,
     ) -> Option<ChainAct> {
         let store = matches!(act, ChainAct::Store(_, _));
+        let esc = match act {
+            ChainAct::Load(n, _) | ChainAct::Store(n, _) => self.esc_walk_nodes.contains(&n),
+            _ => false,
+        };
         let kind: u8 = match act {
             ChainAct::Load(_, _) => 0,
             ChainAct::Store(_, _) => 1,
             ChainAct::Call(_) => 2,
             ChainAct::Lookup { setter, .. } => 3 + u8::from(setter),
-        };
+        } + if esc { 5 } else { 0 };
         let ((n, rn), fresh) = match self.walk_nodes.get(&(origin, t, key, kind)) {
             Some(&w) => (w, false),
             None => {
@@ -34,17 +42,20 @@ impl Model {
                         "walk-call",
                         "walk-getter",
                         "walk-setter",
-                    ][kind as usize],
+                    ][kind as usize % 5],
                 );
-                if kind == 1 {
+                if store {
                     self.walk_store_pending.insert(n, Vec::new());
+                }
+                if esc {
+                    self.esc_walk_nodes.insert(n);
                 }
                 // What the walk's accessors throw reaches each site's region.
                 let rn = self.node_l("walk-raise");
                 // FB-WALK-SITE: the sites wait for the walk's first value.
                 if self.fb_walk && !self.unit_mode {
                     for w in [n, rn] {
-                        if w != n || kind != 1 {
+                        if w != n || !store {
                             self.walk_live_pending.insert(w, Vec::new());
                             self.cons(w, Cons::WalkLive);
                         }
