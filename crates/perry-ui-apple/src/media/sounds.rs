@@ -369,12 +369,16 @@ pub extern "C" fn perry_audio_load_sound_pcm(
         return 0;
     }
     if !(3_000.0..=384_000.0).contains(&sample_rate) {
-        eprintln!("[perry/audio] loadSoundPcm: sampleRate must be 3000 to 384000, got {sample_rate}");
+        eprintln!(
+            "[perry/audio] loadSoundPcm: sampleRate must be 3000 to 384000, got {sample_rate}"
+        );
         return 0;
     }
     let channels = channels as usize;
     let Some(floats) = pcm_frames(samples, channels) else {
-        eprintln!("[perry/audio] loadSoundPcm: samples must be a non-empty Float32Array of whole frames");
+        eprintln!(
+            "[perry/audio] loadSoundPcm: samples must be a non-empty Float32Array of whole frames"
+        );
         return 0;
     };
     if !ensure_engine() {
@@ -555,7 +559,9 @@ pub extern "C" fn perry_audio_play(
         if varispeed_opt.is_none() {
             WARNED_VARISPEED_FALLBACK.with(|w| {
                 if !*w.borrow() {
-                    eprintln!("[perry/audio] AVAudioUnitVarispeed unavailable; setRate will be a no-op");
+                    eprintln!(
+                        "[perry/audio] AVAudioUnitVarispeed unavailable; setRate will be a no-op"
+                    );
                     *w.borrow_mut() = true;
                 }
             });
