@@ -235,3 +235,54 @@ App({ title: "t", width: 10, height: 10, body: BloomView(10, 10), extra: p });
     let pf = solve(src, None);
     assert!(proven(&pf, src, "x", "/*M*/"), "{}", pf.dump_text());
 }
+
+/// F10: a stack (`ArgKind::Widgets`): an array literal's elements and a
+/// spacing are read as bits, so a program object among them stays the
+/// program's, in either call shape; a children array that is no literal is
+/// walked by element [[Get]], so its index getter runs.
+#[test]
+fn f10_stack_children_are_read_as_handles() {
+    let src = r#"import { VStack, HStack, Text } from "perry/ui";
+class P { x = 1; }
+const p = new P();
+VStack(0, [Text("a"), p as any]);
+HStack([p as any, Text("b")]);
+/*M*/ console.log(p.x);
+"#;
+    let pf = solve(src, None);
+    assert!(proven(&pf, src, "x", "/*M*/"), "{}", pf.dump_text());
+
+    // The getter runs: `last` may be a Q at the read. Negative control
+    // `uistack` (no walk): the read sees a P only.
+    let src = r#"import { VStack, Text } from "perry/ui";
+class P { x = 1; y = 2; }
+class Q { y = 7; z = 8; x = 5; }
+let last: any = new P();
+const kids: any[] = [];
+Object.defineProperty(kids, 0, { get() { last = new Q(); return Text("a"); }, enumerable: true, configurable: true });
+VStack(8, kids);
+/*M*/ console.log(last.x);
+"#;
+    let recv_q = |pf: &ProgramFacts| {
+        let d = pf.dump_text();
+        d.lines()
+            .find(|l| l.starts_with("S ") && l.contains(" .x "))
+            .unwrap_or_else(|| panic!("no .x site in\n{d}"))
+            .contains("main.ts:Q")
+    };
+    assert!(recv_q(&solve(src, None)));
+    assert!(!recv_q(&solve(src, Some("uistack"))));
+}
+
+/// F11: a style literal is not modeled: a program object in it is sunk.
+#[test]
+fn f11_stack_style_keeps_the_sink() {
+    let src = r#"import { VStack, Text } from "perry/ui";
+class P { x = 1; }
+const p = new P();
+VStack(0, [Text("a")], { opacity: p as any });
+/*M*/ console.log(p.x);
+"#;
+    let pf = solve(src, None);
+    assert!(!proven(&pf, src, "x", "/*M*/"), "{}", pf.dump_text());
+}

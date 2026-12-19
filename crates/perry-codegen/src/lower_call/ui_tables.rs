@@ -716,8 +716,10 @@ pub(super) fn lower_ui_args_by_kind<'a>(
             UiArgKind::Held | UiArgKind::Text | UiArgKind::TextItems => {
                 unreachable!("lowered as F64")
             }
-            UiArgKind::Config(_) => {
-                anyhow::bail!("perry/ui: a config-literal argument is lowered by its own branch")
+            UiArgKind::Config(_) | UiArgKind::Widgets | UiArgKind::Style => {
+                anyhow::bail!(
+                    "perry/ui: a config-literal or stack argument is lowered by its own branch"
+                )
             }
         }
     }

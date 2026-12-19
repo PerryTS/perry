@@ -194,7 +194,9 @@ fn arg_kind_rust_params(i: usize, k: ArgKind) -> String {
         ArgKind::F64 | ArgKind::Callback(_) => format!("_a{i}: f64"),
         ArgKind::Bytes => format!("_a{i}: *const u8, _a{i}_len: usize"),
         ArgKind::Held | ArgKind::Text | ArgKind::TextItems => unreachable!("lowered as F64"),
-        ArgKind::Config(_) => panic!("a config-literal row is lowered by hand, not stubbed"),
+        ArgKind::Config(_) | ArgKind::Widgets | ArgKind::Style => {
+            panic!("a config-literal or stack row is lowered by hand, not stubbed")
+        }
     }
 }
 

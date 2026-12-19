@@ -253,7 +253,9 @@ fn codegen_signature(row: &perry_dispatch::MethodRow, has_receiver: bool) -> Abi
             // `(data: *const u8, byte_len: usize)`.
             ArgKind::Bytes => args.extend([parse_abi_type("*const u8"), parse_abi_type("usize")]),
             ArgKind::Held | ArgKind::Text | ArgKind::TextItems => unreachable!("lowered as F64"),
-            ArgKind::Config(_) => panic!("a config-literal row is lowered by hand"),
+            ArgKind::Config(_) | ArgKind::Widgets | ArgKind::Style => {
+                panic!("a config-literal or stack row is lowered by hand")
+            }
         }
     }
     let ret = match row.ret {
