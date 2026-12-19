@@ -44,20 +44,47 @@ fn compile_typed(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type) -> 
 /// `function access(view, p, le, v) { while (le) view.<method>(args); }` when
 /// `looped`, else [`compile_typed`]'s single `return view.<method>(args)`.
 fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, looped: bool) -> String {
-    let mut hir = HirModule::new("dataview_intrinsic");
-    let call = Expr::Call {
+    let call = call_at(SITE, method, args);
+    let body = if looped {
+        vec![
+            Stmt::While {
+                condition: Expr::LocalGet(ORDER),
+                body: vec![Stmt::Expr(call)],
+            },
+            Stmt::Return(None, 0),
+        ]
+    } else {
+        vec![Stmt::Return(Some(call), 0)]
+    };
+    let proven: BTreeSet<u32> = if proven {
+        [SITE].into()
+    } else {
+        BTreeSet::new()
+    };
+    compile_body(body, proven, view_ty)
+}
+
+/// `view.<method>(args)` whose callee read is at `site`.
+fn call_at(site: u32, method: &str, args: Vec<Expr>) -> Expr {
+    Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::PropertyGet {
             byte_end: 0,
             object: Box::new(Expr::LocalGet(VIEW)),
             property: method.to_string(),
-            byte_offset: SITE,
+            byte_offset: site,
         }),
         args,
         type_args: Vec::new(),
-        byte_offset: SITE,
+        byte_offset: site,
         callee_text: None,
-    };
+    }
+}
+
+/// `function access(view, p, le, v) { <body> }` with the callee reads at
+/// `proven` facts-proven.
+fn compile_body(body: Vec<Stmt>, proven: BTreeSet<u32>, view_ty: Type) -> String {
+    let mut hir = HirModule::new("dataview_intrinsic");
     hir.functions.push(Function {
         byte_offset: 0,
         id: 0,
@@ -70,17 +97,7 @@ fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, loop
             param(VALUE, "v", Type::Number),
         ],
         return_type: Type::Any,
-        body: if looped {
-            vec![
-                Stmt::While {
-                    condition: Expr::LocalGet(ORDER),
-                    body: vec![Stmt::Expr(call)],
-                },
-                Stmt::Return(None, 0),
-            ]
-        } else {
-            vec![Stmt::Return(Some(call), 0)]
-        },
+        body,
         is_async: false,
         is_generator: false,
         is_strict: true,
@@ -91,11 +108,6 @@ fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, loop
         was_unrolled: false,
         construct_only: false,
     });
-    let proven: BTreeSet<u32> = if proven {
-        [SITE].into()
-    } else {
-        BTreeSet::new()
-    };
     let elision = crate::ElisionFacts {
         native_member_calls: proven,
         ..Default::default()
@@ -510,4 +522,114 @@ fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
         assert!(ir.contains("dv.nullish"), "set:\n{ir}");
         assert!(ir.contains("js_data_view_set_direct"), "set:\n{ir}");
     }
+}
+
+/// The callee read's offset of a second accessor call.
+const SITE2: u32 = 91;
+
+fn bin(op: perry_hir::BinaryOp, left: Expr, right: Expr) -> Expr {
+    Expr::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+        byte_offset: 0,
+    }
+}
+
+fn word(site: u32, method: &str) -> Expr {
+    call_at(site, method, vec![Expr::LocalGet(KEY), Expr::Bool(true)])
+}
+
+fn returning(e: Expr, proven: &[u32]) -> String {
+    body(&compile_body(
+        vec![Stmt::Return(Some(e), 0)],
+        proven.iter().copied().collect(),
+        Type::Named("DataView".to_string()),
+    ))
+}
+
+/// The complete inline ToInt32 of a double (`toint32_wrap`): its guarded
+/// diamond's blocks.
+fn towers(ir: &str) -> usize {
+    ir.lines().filter(|l| l.starts_with("toint32.exact")).count()
+}
+
+/// R-DV-LANE (a): `view.getUint32(p, true) ^ view.getUint32(p, true)` at
+/// facts-proven sites is `xor i32` of the two merged lanes. No operand runs
+/// the inline ToInt32 on a double.
+#[test]
+fn proven_integer_reads_under_xor_are_their_lanes() {
+    use perry_hir::BinaryOp;
+    let ir = returning(
+        bin(BinaryOp::BitXor, word(SITE, "getUint32"), word(SITE2, "getUint32")),
+        &[SITE, SITE2],
+    );
+    assert!(ir.contains("xor i32"), "{ir}");
+    assert_eq!(ir.matches("phi i32").count(), 2, "two merged lanes:\n{ir}");
+    assert_eq!(towers(&ir), 0, "no ToInt32 of a double:\n{ir}");
+    assert!(!ir.contains("llvm.fabs.f64"), "{ir}");
+    // The lane is zero-extended beside its Number and truncated back.
+    assert!(ir.contains("zext i32") && ir.contains("trunc i64"), "{ir}");
+    for (method, widen) in [("getInt32", "sext i32"), ("getInt16", "sext i32"), ("getUint8", "zext i32")] {
+        let ir = returning(
+            bin(BinaryOp::BitAnd, word(SITE, method), word(SITE2, method)),
+            &[SITE, SITE2],
+        );
+        assert!(ir.contains("and i32") && ir.contains(widen), "{method}:\n{ir}");
+        assert_eq!(towers(&ir), 0, "{method}:\n{ir}");
+    }
+}
+
+/// A declared site's runtime arm may reach a user method whose answer is any
+/// value: it stays a Number operand of the operator's own conversion.
+#[test]
+fn a_declared_integer_read_under_xor_keeps_the_operators_conversion() {
+    use perry_hir::BinaryOp;
+    let ir = returning(
+        bin(BinaryOp::BitXor, word(SITE, "getUint32"), word(SITE2, "getUint32")),
+        &[],
+    );
+    assert!(!ir.contains("phi i32") || !ir.contains("trunc i64"), "{ir}");
+    assert!(!ir.contains("zext i32"), "no lane record:\n{ir}");
+}
+
+/// Only a ToInt32 operator takes the lane: `view.getUint32(p, true) + 1` is
+/// the Number sum (4294967296 for a lane of all ones).
+#[test]
+fn a_proven_uint32_read_under_plus_stays_a_number() {
+    use perry_hir::BinaryOp;
+    let ir = returning(
+        bin(BinaryOp::Add, word(SITE, "getUint32"), Expr::Integer(1)),
+        &[SITE],
+    );
+    assert!(ir.contains("uitofp i32"), "{ir}");
+    assert!(!ir.contains("add i32") && !ir.contains("add nsw i32"), "{ir}");
+}
+
+/// R-DV-LANE (b): `(le ? v : view.getUint32(p, true)) ^ view.getUint32(p, true)`
+/// converts inside each arm. The Number local `v` takes the one inline
+/// ToInt32; the read's arm and the right operand are lanes.
+#[test]
+fn toint32_distributes_over_a_conditional_operand() {
+    use perry_hir::BinaryOp;
+    let conditional = |site| Expr::Conditional {
+        condition: Box::new(Expr::LocalGet(ORDER)),
+        then_expr: Box::new(Expr::LocalGet(VALUE)),
+        else_expr: Box::new(word(site, "getUint32")),
+        byte_offset: 0,
+    };
+    let ir = returning(
+        bin(BinaryOp::BitXor, conditional(SITE), word(SITE2, "getUint32")),
+        &[SITE, SITE2],
+    );
+    assert!(ir.contains("i32op.then") && ir.contains("i32op.merge"), "{ir}");
+    assert!(ir.contains("xor i32"), "{ir}");
+    assert_eq!(towers(&ir), 1, "only `v` is converted from a double:\n{ir}");
+    // Under `+` the conditional is the Number it selects.
+    let ir = returning(
+        bin(BinaryOp::Add, conditional(SITE), word(SITE2, "getUint32")),
+        &[SITE, SITE2],
+    );
+    assert!(!ir.contains("i32op.then"), "{ir}");
+    assert!(ir.contains("fadd double"), "{ir}");
 }

@@ -1089,6 +1089,118 @@ fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<
         .or_else(|| number_local_bitwise_leaf(ctx, op, e).then_some(I32_CHAIN_LEAF_BITS))
         .or_else(|| byte_read_operand_bits(op, e))
         .or_else(|| region_chain_operand_bits(ctx, op, neg_under_toint32(op, e)?))
+        .or_else(|| data_view_read_operand_bits(ctx, op, e))
+        .or_else(|| conditional_operand_bits(ctx, op, e))
+}
+
+/// R-DV-LANE (a): a facts-proven DataView integer read
+/// ([`crate::lower_call::dataview_intrinsic::int_read_bits`]) as the operand
+/// of a ToInt32 operator. Its value is an integer Number in
+/// [-2^31, 2^32 - 1], so the operator's ToNumeric is the identity and its
+/// ToInt32 is the value's low 32 bits: the i32 lane the read loaded. Only
+/// under such an operator: a `getUint32` result past 2^31 - 1 is no int32,
+/// so under `+ - *` the read stays the Number it is.
+fn data_view_read_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<u32> {
+    if !is_toint32_operand_op(op) {
+        return None;
+    }
+    crate::lower_call::dataview_intrinsic::int_read_bits(ctx, e)
+}
+
+/// R-DV-LANE (b): ToInt32 distributes over `?:`. `(c ? a : b) OP y` with OP
+/// one of `& | ^ << >> >>>` evaluates exactly one arm (ECMA-262 13.14.1) and
+/// converts that arm's value, so ToInt32(c ? a : b) = c ? ToInt32(a) :
+/// ToInt32(b). Each arm is asked as an operand of OP: a chain node, or a
+/// leaf that is one only under such an operator (a Number local, a byte
+/// read, a DataView integer read). Every such arm is a Number or
+/// `undefined`, on which ToNumeric runs no code, so converting inside the
+/// arm, before OP's other operand is evaluated, is not observable. The test
+/// is [`temps::pure_test`], as for a selection of chains.
+fn conditional_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<u32> {
+    if !is_toint32_operand_op(op)
+        || !temps::enabled()
+        || !crate::lower_call::dataview_intrinsic::lane_enabled()
+    {
+        return None;
+    }
+    let Expr::Conditional {
+        condition,
+        then_expr,
+        else_expr,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if !temps::pure_test(condition) {
+        return None;
+    }
+    let t = region_chain_operand_bits(ctx, op, then_expr)?;
+    let f = region_chain_operand_bits(ctx, op, else_expr)?;
+    Some(t.max(f))
+}
+
+/// R-DV-LANE: the i32 of `e` as the operand of a ToInt32 operator
+/// (`& | ^ << >> >>>`, `~`), when `e` is an operand only such an operator
+/// admits: a facts-proven DataView integer read
+/// ([`data_view_read_operand_bits`]) or a conditional of operands
+/// ([`conditional_operand_bits`]). `None` for every other expression, chain
+/// nodes included: their own lowering takes them.
+pub(crate) fn try_lower_toint32_only_operand(
+    ctx: &mut FnCtx<'_>,
+    e: &Expr,
+) -> Result<Option<String>> {
+    // The six operators admit the same operands; `|` stands for them.
+    let op = BinaryOp::BitOr;
+    if !matches!(e, Expr::Call { .. } | Expr::Conditional { .. })
+        || region_i32_chain_magnitude_bits(ctx, e).is_some()
+    {
+        return Ok(None);
+    }
+    if data_view_read_operand_bits(ctx, op, e).is_some()
+        || conditional_operand_bits(ctx, op, e).is_some()
+    {
+        return lower_chain_operand_i32(ctx, op, e).map(Some);
+    }
+    Ok(None)
+}
+
+/// Lower a conditional [`conditional_operand_bits`] admitted: the test, then
+/// each arm as the operand of `op` it is, merged as i32.
+fn lower_conditional_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Result<String> {
+    let Expr::Conditional {
+        condition,
+        then_expr,
+        else_expr,
+        ..
+    } = e
+    else {
+        unreachable!("conditional_operand_bits admitted a conditional");
+    };
+    let _fallback = crate::fallback_diag::enter_expr(ctx, e);
+    let _consumed = crate::facts_consumed::enter(e, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, e);
+    let test = crate::lower_conditional::lower_test(ctx, condition)?;
+    let then_b = ctx.new_block("i32op.then");
+    let else_b = ctx.new_block("i32op.else");
+    let merge = ctx.new_block("i32op.merge");
+    let then_l = ctx.block_label(then_b);
+    let else_l = ctx.block_label(else_b);
+    let merge_l = ctx.block_label(merge);
+    ctx.block().cond_br(&test, &then_l, &else_l);
+    ctx.current_block = then_b;
+    let t = lower_chain_operand_i32(ctx, op, then_expr)?;
+    let t_end = ctx.block().label.clone();
+    ctx.block().br(&merge_l);
+    ctx.current_block = else_b;
+    let f = lower_chain_operand_i32(ctx, op, else_expr)?;
+    let f_end = ctx.block().label.clone();
+    ctx.block().br(&merge_l);
+    ctx.current_block = merge;
+    Ok(ctx.block().phi(
+        I32,
+        &[(t.as_str(), t_end.as_str()), (f.as_str(), f_end.as_str())],
+    ))
 }
 
 /// CHAIN-LEAF: `x OP y` with OP one of `& | ^ << >> >>>` applies
@@ -1127,6 +1239,20 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
     if number_local_bitwise_leaf(ctx, op, e) {
         if let Some(v) = super::lower_bitwise_operand_i32(ctx, e)? {
             return Ok(v);
+        }
+    }
+    // R-DV-LANE: the operands only a ToInt32 operator admits. A chain node
+    // (a selection of chains included) keeps the chain's lowering.
+    if region_i32_chain_magnitude_bits(ctx, e).is_none() {
+        if data_view_read_operand_bits(ctx, op, e).is_some() {
+            // The read's own lowering, then ToInt32 of its Number: the lane
+            // where the read merged one (`note_exact_double`), the complete
+            // inline ToInt32 where it took the runtime entry alone.
+            let d = lower_expr(ctx, e)?;
+            return Ok(ctx.toint32_wrap(&d));
+        }
+        if conditional_operand_bits(ctx, op, e).is_some() {
+            return lower_conditional_operand_i32(ctx, op, e);
         }
     }
     Ok(lower_expr_native_i32(ctx, e)?.value)
@@ -1375,10 +1501,9 @@ fn lower_toint32_leaf(ctx: &mut FnCtx<'_>, e: &Expr, left: &Expr) -> Result<Stri
     }
     // A Number local is the CHAIN-LEAF case: the bitwise operand path
     // (`toint32_wrap`) is `ToInt32` of it, with no effects to order.
-    if number_local_bitwise_leaf(ctx, BinaryOp::BitOr, left)
-        || (neg_under_toint32(BinaryOp::BitOr, left).is_some()
-            && region_chain_operand_bits(ctx, BinaryOp::BitOr, left).is_some())
-    {
+    // So is every other operand `|` admits without being a chain node: `-x`
+    // of one, a DataView integer read, a conditional of them (R-DV-LANE).
+    if region_chain_operand_bits(ctx, BinaryOp::BitOr, left).is_some() {
         return lower_chain_operand_i32(ctx, BinaryOp::BitOr, left);
     }
     let d = lower_expr(ctx, e)?;
