@@ -386,19 +386,18 @@ fn fixed_in_bounds(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32, proven: 
     lo >= 0 && (hi < i64::from(len) || mode == LaneMode::Sabotage)
 }
 
-/// ON by default: TA-LEN sees every detach (a `.buffer` read, the `buffer`
-/// getter called as a value, R-GETTER-VALUE; a view handed to a byte
-/// stream's `enqueue` / BYOB `read` / `respondWithNewView`, R-DETACH-VIEW;
-/// a transfer, a transfer list, an escape). `PERRY_TA_INBOUNDS=0` turns it
-/// off (A/B). Negative control `PERRY_TA_INBOUNDS=sabotage`: any
+/// OFF by default: TA-LEN does not yet see every detach. A transfer list
+/// given to `MessagePort.prototype.postMessage` detaches its buffers without
+/// a mark, so a fixed length can outlive its storage. It goes back on in the
+/// change that closes that gap. `PERRY_TA_INBOUNDS=1` turns it on (A/B). Negative control `PERRY_TA_INBOUNDS=sabotage`: any
 /// non-negative key counts as in bounds, so the out-of-bounds fixture must
 /// go red.
 fn inbounds_mode() -> LaneMode {
     static MODE: std::sync::OnceLock<LaneMode> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| match std::env::var("PERRY_TA_INBOUNDS").as_deref() {
-        Ok("0") | Ok("off") => LaneMode::Off,
+        Ok("1") | Ok("on") => LaneMode::On,
         Ok("sabotage") => LaneMode::Sabotage,
-        _ => LaneMode::On,
+        _ => LaneMode::Off,
     })
 }
 
@@ -924,9 +923,9 @@ enum LaneMode {
 fn store_lane_mode() -> LaneMode {
     static MODE: std::sync::OnceLock<LaneMode> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| match std::env::var("PERRY_TA_STORE_LANE").as_deref() {
-        Ok("0") | Ok("off") => LaneMode::Off,
+        Ok("1") | Ok("on") => LaneMode::On,
         Ok("sabotage") => LaneMode::Sabotage,
-        _ => LaneMode::On,
+        _ => LaneMode::Off,
     })
 }
 
