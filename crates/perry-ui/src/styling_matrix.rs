@@ -164,9 +164,8 @@ const W_DESKTOP_ONLY: [Status; 9] = [
 
 /// Wired on macOS; a stub on the other native backends (the callback is kept but never called,
 /// or the call reports that it did nothing); missing on Web.
-const W_MACOS_ONLY_STUB_ELSEWHERE: [Status; 9] = [
-    Wired, Stub, Stub, Stub, Stub, Stub, Stub, Stub, Missing,
-];
+const W_MACOS_ONLY_STUB_ELSEWHERE: [Status; 9] =
+    [Wired, Stub, Stub, Stub, Stub, Stub, Stub, Stub, Missing];
 
 /// Missing everywhere — aspirational rows surfaced for Phase B (shadow,
 /// text decoration, etc.).
