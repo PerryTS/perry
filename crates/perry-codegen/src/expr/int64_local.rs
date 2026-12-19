@@ -27,6 +27,9 @@
 //! tolerate it. A miss reports the false proof and exits 86.
 //!
 //! `PERRY_FACTS_INT64_LOCALS=0` admits nothing (the local is a double).
+//! Negative control `PERRY_FACTS_SABOTAGE=wide53`: the member bound is ±2^53
+//! (one wider), so a local a sum may have rounded takes a slot; check mode
+//! exits 86 at the store that reaches 2^53.
 
 use anyhow::Result;
 use perry_hir::{Expr, UpdateOp};
@@ -49,6 +52,14 @@ pub(crate) fn enabled() -> bool {
 /// 2^53: a double holds every integer of smaller magnitude exactly.
 const SAFE: i64 = 1 << 53;
 
+/// Negative control `PERRY_FACTS_SABOTAGE=wide53` (wpfacts `int_webs::
+/// collect`): an interval that ends at ±2^53 is taken too. The witness keeps
+/// the true bound, so check mode reports the store that reaches 2^53.
+fn sabotaged() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("wide53"))
+}
+
 /// The facts' interval of local `id` when they give it `I64`.
 fn facts_range(ctx: &FnCtx<'_>, id: u32) -> Option<IntRange> {
     if !enabled()
@@ -57,7 +68,8 @@ fn facts_range(ctx: &FnCtx<'_>, id: u32) -> Option<IntRange> {
         return None;
     }
     let &(min, max) = ctx.wpfacts.int64_ranges.get(&id)?;
-    (min > -SAFE && max < SAFE && min <= max).then_some(IntRange { min, max })
+    let edge = i64::from(sabotaged());
+    (min > -SAFE - edge && max < SAFE + edge && min <= max).then_some(IntRange { min, max })
 }
 
 /// Local `id` may take an i64 slot in this body: the facts give it `I64`
@@ -137,17 +149,12 @@ fn witness(ctx: &mut FnCtx<'_>, value: &str, id: u32) {
         return;
     };
     let tolerant = ctx.wpfacts.zero_tolerant_locals.contains(&id);
+    // The slot holds an integer of the interval, and never one a double
+    // may have rounded to: inside ±(2^53 - 1) whatever the facts say.
+    let (min, max) = (range.min.max(1 - SAFE), range.max.min(SAFE - 1));
     let blk = ctx.block();
-    let ge = blk.fcmp(
-        "oge",
-        value,
-        &crate::nanbox::double_literal(range.min as f64),
-    );
-    let le = blk.fcmp(
-        "ole",
-        value,
-        &crate::nanbox::double_literal(range.max as f64),
-    );
+    let ge = blk.fcmp("oge", value, &crate::nanbox::double_literal(min as f64));
+    let le = blk.fcmp("ole", value, &crate::nanbox::double_literal(max as f64));
     let inside = blk.and(I1, &ge, &le);
     // Outside the interval (or NaN) the conversion would be poison: test 0.
     let safe = blk.select(I1, &inside, DOUBLE, value, "0.0");

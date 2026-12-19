@@ -135,9 +135,31 @@ pub(crate) type Borders = HashMap<(u32, u32), ((u32, u32), Option<(i64, i64)>)>;
 const WIDE: Iv = Iv { lo: -SAFE + 1, hi: SAFE - 1, nz: false };
 const SAFE: i64 = 1 << 53;
 
+/// Negative control `PERRY_FACTS_SABOTAGE=wide53`: the member bound is one
+/// wider on each side, ±2^53, the bound that means "may have rounded", and
+/// an interval past it counts as ending there. A local whose sum passed
+/// 2^53 - 1 is then a member, and check mode must report the store that
+/// reaches 2^53 (`perry_codegen` `expr::int64_local::witness`).
+fn wide53() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("wide53"))
+}
+
 /// An integral interval strictly inside ±2^53.
 fn exact(iv: Iv) -> bool {
-    !iv.is_empty() && !iv.is_top() && iv.lo > -SAFE && iv.hi < SAFE
+    let edge = i64::from(wide53());
+    !iv.is_empty() && !iv.is_top() && iv.lo > -SAFE - edge && iv.hi < SAFE + edge
+}
+
+/// The interval of an integer result under `bound`: `r` itself when it is
+/// exact and inside. Under the negative control `wide53` a result past the
+/// bound counts as ending there, as a member's own interval does (`solve`).
+fn fit(r: Iv, bound: Iv) -> Option<Iv> {
+    if wide53() && !r.is_empty() && !r.is_top() {
+        let r = Iv { lo: r.lo.max(bound.lo), hi: r.hi.min(bound.hi), nz: r.nz };
+        return (!r.is_empty()).then_some(r);
+    }
+    (exact(r) && r.within(bound)).then_some(r)
 }
 
 /// What one event of a web is, for the cost model.
@@ -339,7 +361,7 @@ impl Walk<'_> {
     /// `a op b`, an integer operation when its own result stays in the walk's bound.
     fn arith(&mut self, op: RangeOp, a: Val, b: Val) -> Val {
         let iv = match (a.iv, b.iv) {
-            (Some(x), Some(y)) => Some(eval(op, x, y)).filter(|r| exact(*r) && r.within(self.bound)),
+            (Some(x), Some(y)) => fit(eval(op, x, y), self.bound),
             _ => None,
         };
         let Some(iv) = iv else {
@@ -533,8 +555,7 @@ impl Walk<'_> {
                 let a = self.expr(operand);
                 let iv = a
                     .iv
-                    .map(|x| eval(RangeOp::Neg, x, Iv::TOP))
-                    .filter(|x| exact(*x) && x.within(self.bound));
+                    .and_then(|x| fit(eval(RangeOp::Neg, x, Iv::TOP), self.bound));
                 if iv.is_none() {
                     self.mark(&a, Kind::DoubleOp);
                     return self.double();
@@ -1049,7 +1070,11 @@ fn solve(
         .filter(|(_, b)| !b.other && b.class_ids.is_empty() && b.prims == prim::NUM)
         .filter(|(_, b)| matches!(b.rep, Rep::F64 | Rep::I32))
         .filter_map(|(id, b)| b.int_range.map(|(lo, hi)| (*id, Iv { lo, hi, nz: false })))
-        .filter(|(_, iv)| exact(*iv) && iv.within(bound))
+        .map(|(id, iv)| match wide53() && !iv.is_empty() && !iv.is_top() {
+            true => (id, Iv { lo: iv.lo.max(bound.lo), hi: iv.hi.min(bound.hi), nz: false }),
+            false => (id, iv),
+        })
+        .filter(|(_, iv)| !iv.is_empty() && !iv.is_top() && iv.within(bound))
         .collect();
     if range.is_empty() {
         return None;
@@ -1126,9 +1151,11 @@ pub(crate) fn collect(
     borders: &Borders,
     mut probe: Option<&mut Vec<String>>,
 ) {
+    let edge = i64::from(wide53());
+    let bound = Iv { lo: WIDE.lo - edge, hi: WIDE.hi + edge, nz: false };
     for (mi, mb) in bindings.iter_mut().enumerate().take(modules.len()) {
         let m = modules[mi].1;
-        let Some(mut s) = solve(m, mb, WIDE, costs, mi, borders, probe.as_deref_mut()) else {
+        let Some(mut s) = solve(m, mb, bound, costs, mi, borders, probe.as_deref_mut()) else {
             continue;
         };
         let mut size: HashMap<u32, u32> = HashMap::new();
@@ -1150,6 +1177,9 @@ pub(crate) fn collect(
                 (true, true) => Rep::I32,
                 (true, false) => Rep::I64,
             };
+            if wide53() && b.rep == Rep::I64 {
+                b.int_range = Some((s.range[id].lo, s.range[id].hi));
+            }
             if let Some(p) = probe.as_deref_mut() {
                 let (lo, hi) = (s.range[id].lo, s.range[id].hi);
                 p.push(format!(
