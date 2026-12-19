@@ -52,6 +52,7 @@ mod handed_imports;
 mod harmonyos_objects;
 mod hot_data_order;
 mod hot_text_order;
+mod hot_text_start;
 mod hot_text_order_macho;
 pub(crate) mod lazy_imports;
 mod link_cache;
