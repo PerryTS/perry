@@ -62,7 +62,7 @@ impl<'a> Gen<'a> {
             self.last_if_test = None;
             self.last_loop_test = None;
             self.stmt(&cur, &ss[i]);
-            let exit_arm = self.exit_arm_end(exit_arm);
+            let (exit_written, exit_cells) = self.exit_arm_end(exit_arm);
             let loop_test = self.last_loop_test.take();
             pushed += std::mem::replace(&mut self.stmt_seq_kept, kept);
             self.stmt_seq = seq;
@@ -88,7 +88,8 @@ impl<'a> Gen<'a> {
                 // Rule EXIT-ARM: the arm that does not leave has run by
                 // now; a local it may write holds the test's value or one
                 // of its writes (`exit_arm_begin`).
-                self.exit_arm_written = exit_arm;
+                self.exit_arm_written = exit_written;
+                self.exit_arm_cells = exit_cells;
                 if narrow::always_exits(then_branch) && !else_exits {
                     pushed += self.narrow_guard(&cur, condition, false);
                     // Rule R-GUARD-BACKEDGE: the back edge carries the
@@ -100,6 +101,7 @@ impl<'a> Gen<'a> {
                     pushed += self.narrow_guard(&cur, condition, true);
                 }
                 self.exit_arm_written.clear();
+                self.exit_arm_cells = None;
                 self.guard_aliases.clear();
                 // Rule R-DEAD-REGION (B): a list is entered only at its start
                 // (labels jump to enclosing statements; switch cases and the

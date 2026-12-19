@@ -139,6 +139,15 @@
 //! use (`Narrow::unwritten`). `PERRY_FACTS_SABOTAGE=exitnarrow` pushes the
 //! narrowing unwritten again (the negative control).
 //!
+//! A cell the guard narrows (rules R-CELL-GUARD, R-SUM-GUARD: a captured
+//! local or a module binding) takes the same collector for the arm's own
+//! writes. Code the arm runs outside the body's text (a call, a getter, a
+//! `valueOf`) may write any cell, and no collector sees that write: when
+//! some step of the arm is not one `pure_step` admits (the step test rule
+//! R-CELL-GUARD applies while a cell narrowing is live), the guard narrows
+//! no cell but one every step is pure for (`arm_cells_kept`). The
+//! `exitnarrow` control drops this too.
+//!
 //! ## Writes in an argument list (rule ARG-WRITE)
 //!
 //! A call evaluates its callee, then its arguments left to right, then
@@ -285,6 +294,54 @@ fn expr_has(e: &Expr, p: &mut impl FnMut(&Expr) -> bool) -> bool {
 
 fn stmt_has(s: &Stmt, p: &mut impl FnMut(&Expr) -> bool) -> bool {
     perry_hir::walker::stmt_any_expr(s, &mut |e| expr_has(e, p))
+}
+
+/// What `Gen::exit_arm_begin` started for one `if` (`Gen::exit_arm_end`):
+/// `k` collectors, and the cells the completing arm leaves narrowable
+/// (`arm_cells_kept`; `None`: all of them).
+pub(crate) struct ExitArm {
+    k: usize,
+    cells: Option<Vec<u32>>,
+}
+
+/// Rule EXIT-ARM for cells (module docs, "The arm that completes"): `None`
+/// when every step of the completing arm `arm` runs no code outside the
+/// body's text (`pure_step`), so only the arm's own writes change a cell
+/// and they reach its collector. Otherwise some step may run other code (a
+/// call, a getter, a `valueOf`), which may write any cell where no
+/// collector sees it: `Some(kept)`, the cells `x` for which every step is
+/// pure with `only = x` (its own ToNumeric, as in rule R-CELL-GUARD).
+/// Fail-closed: a step `pure_step` does not list is such code.
+fn arm_cells_kept(arm: &[Stmt]) -> Option<Vec<u32>> {
+    let mut cand: Option<Vec<u32>> = None;
+    for s in arm {
+        stmt_has(s, &mut |e| {
+            if !pure_step(e, None) {
+                // Only a cell the step reads or updates can make it pure
+                // (`pure_step` with `only`).
+                let mut ids = Vec::new();
+                expr_has(e, &mut |c| {
+                    if let Expr::LocalGet(x) | Expr::Update { id: x, .. } = c {
+                        ids.push(*x);
+                    }
+                    false
+                });
+                cand = Some(ids);
+            }
+            cand.is_some()
+        });
+        if cand.is_some() {
+            break;
+        }
+    }
+    let mut kept = cand?;
+    kept.sort_unstable();
+    kept.dedup();
+    kept.retain(|&x| {
+        !arm.iter()
+            .any(|s| stmt_has(s, &mut |e| !pure_step(e, Some(x))))
+    });
+    Some(kept)
 }
 
 /// The write scan of this module: every test for "writes a local" goes
@@ -780,35 +837,46 @@ impl<'a> Gen<'a> {
     /// statements and loops included; no closure writes such a local).
     /// Every write of the local while the `if` is walked reaches its
     /// collector (`narrowed_write`); the test's and the leaving arm's
-    /// writes reach it too, which only widens it. How many it pushed
-    /// (`exit_arm_end`).
-    pub(crate) fn exit_arm_begin(&mut self, fx: &Fx, s: &Stmt) -> usize {
+    /// writes reach it too, which only widens it. A cell of the body
+    /// (`Gen::narrow_cells`) the arm may write takes a collector too, and
+    /// `arm_cells_kept` says which cells the arm's other code leaves
+    /// narrowable. What it pushed (`exit_arm_end`).
+    pub(crate) fn exit_arm_begin(&mut self, fx: &Fx, s: &Stmt) -> ExitArm {
+        let none = ExitArm { k: 0, cells: None };
         let Stmt::If {
             then_branch,
             else_branch,
             ..
         } = s
         else {
-            return 0;
+            return none;
         };
         if self.exit_narrow_sabotage || !self.narrow_scope_covers(fx.f) {
-            return 0;
+            return none;
         }
         let then_exits = always_exits(then_branch);
         let else_exits = else_branch.as_deref().is_some_and(always_exits);
         let arm: &[Stmt] = match (then_exits, else_exits) {
             (true, false) => else_branch.as_deref().unwrap_or(&[]),
             (false, true) => then_branch,
-            _ => return 0,
+            _ => return none,
         };
         let Some((_, scope)) = self.narrow_scope.as_ref() else {
-            return 0;
+            return none;
         };
+        // Rule R-CELL-GUARD's cells of this body (`narrow_guard_facts`
+        // narrows only those).
+        let cells = self
+            .narrow_cells
+            .as_ref()
+            .filter(|(cf, _)| *cf == fx.f)
+            .map(|(_, cs)| cs);
         let mut ids: Vec<u32> = Vec::new();
         for a in arm {
             written_locals(a, &mut ids);
         }
-        ids.retain(|x| scope.contains(x));
+        ids.retain(|x| scope.contains(x) || cells.is_some_and(|cs| cs.contains(x)));
+        let cells = cells.and_then(|_| arm_cells_kept(arm));
         ids.sort_unstable();
         ids.dedup();
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
@@ -819,19 +887,25 @@ impl<'a> Gen<'a> {
             self.def_collect_web.push(None);
         }
         self.m.cur_fn = prev;
-        ids.len()
+        ExitArm {
+            k: ids.len(),
+            cells,
+        }
     }
 
-    /// After the `if` (`exit_arm_begin` pushed `k`): the written locals
-    /// and their collectors, for the early-exit guard's narrowings
-    /// (`Gen::exit_arm_written`, `narrow_guard_facts`).
-    pub(crate) fn exit_arm_end(&mut self, k: usize) -> Vec<(u32, NodeId)> {
-        let at = self.def_collect.len() - k;
+    /// After the `if` (`exit_arm_begin`): the written locals and cells
+    /// with their collectors, and the cells the arm leaves narrowable, for
+    /// the early-exit guard's narrowings (`Gen::exit_arm_written`,
+    /// `Gen::exit_arm_cells`, `narrow_guard_facts`).
+    pub(crate) fn exit_arm_end(&mut self, a: ExitArm) -> (Vec<(u32, NodeId)>, Option<Vec<u32>>) {
+        let at = self.def_collect.len() - a.k;
         self.def_collect_web.truncate(at);
-        self.def_collect
+        let written = self
+            .def_collect
             .drain(at..)
             .map(|(_, id, _, c)| (id, c))
-            .collect()
+            .collect();
+        (written, a.cells)
     }
 
     /// Before walking a loop: a narrowed local it writes is read through the
@@ -2458,6 +2532,16 @@ impl<'a> Gen<'a> {
                 }
                 _ => false,
             };
+            // Rule EXIT-ARM for cells: code the completing arm ran may
+            // have written the cell (`arm_cells_kept`).
+            if cell
+                && self
+                    .exit_arm_cells
+                    .as_ref()
+                    .is_some_and(|kept| !kept.contains(&id))
+            {
+                continue;
+            }
             if cell
                 && !(self.cell_guard == Some(id)
                     && matches!(&fact, Implied::Clip(_, _, b) if cell_bound(b))

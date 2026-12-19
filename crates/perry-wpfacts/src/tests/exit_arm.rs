@@ -298,3 +298,129 @@ fn the_write_scan_sees_a_with_statement_fallback_write() {
     }
     assert!(out.contains(&i), "{:?}", f.body);
 }
+
+/// Rule EXIT-ARM for cells (`narrow::arm_cells_kept`): `f(i0, q)` with the
+/// test on a cell `i` (`module`: a module binding, rule R-SUM-GUARD; else a
+/// local a closure captures, rule R-CELL-GUARD); `bump` adds 1000 to it.
+fn cell_program(body: &str, module: bool) -> String {
+    if module {
+        format!(
+            "let i = 0;\nfunction bump(): void {{ i += 1000; }}\n\
+             function f(i0: number, q: number): number {{ i = i0; {body} let t = 0; t = i; return t; }}\n\
+             let s = 0;\nfor (let k = 0; k < 100000; k++) s += f(k, k & 1);\nconsole.log(s);\n"
+        )
+    } else {
+        format!(
+            "function f(i0: number, q: number): number {{ let i = i0; const bump = () => {{ i += 1000; }}; {body} let t = 0; t = i; bump(); return t; }}\n\
+             let s = 0;\nfor (let k = 0; k < 100000; k++) s += f(k, k & 1);\nconsole.log(s);\n"
+        )
+    }
+}
+
+/// The completing arm writes the cell: itself (an update, a constant, a
+/// sum with another local) or through code it runs (a call).
+const CELL_WRITES: &[(&str, &str)] = &[
+    ("own update", "if (i >= 10) { return -1; } else { i += 1000; }"),
+    ("constant", "if (i >= 10) { return -1; } else { i = 1000; }"),
+    ("else leaves", "if (i < 10) { i = i + 1000; } else { return -1; }"),
+    ("sum with a local", "if (i >= 10) { return -1; } else { i = 1000 + q; }"),
+    ("conditional write", "if (i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }"),
+    ("call", "if (i >= 10) { return -1; } else { bump(); }"),
+    ("call in a nested if", "if (i >= 10) { return -1; } else { if (q > 0) { bump(); } }"),
+];
+
+/// The completing arm leaves the cell alone and runs no other code.
+const CELL_KEEPS: &[(&str, &str)] = &[
+    ("no else", "if (i >= 10) { return -1; }"),
+    ("pure arm", "if (i >= 10) { return -1; } else { q = 5; }"),
+];
+
+#[test]
+fn a_cell_the_completing_arm_may_write_is_not_narrowed_by_the_test() {
+    let mut wrong = Vec::new();
+    for (shape, body) in CELL_WRITES {
+        for module in [true, false] {
+            let r = ranges(&cell_program(body, module), FactsConfig::default());
+            let t = r.get("t").copied().flatten();
+            if t.is_some_and(|(_, hi)| hi < 1000) {
+                wrong.push(format!("{shape} (module {module}): t {t:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "`t` claimed below 1000: {wrong:#?}");
+}
+
+#[test]
+fn a_cell_the_completing_arm_keeps_is_narrowed() {
+    let mut lost = Vec::new();
+    for (shape, body) in CELL_KEEPS {
+        for module in [true, false] {
+            let r = ranges(&cell_program(body, module), FactsConfig::default());
+            let t = r.get("t").copied().flatten();
+            if !t.is_some_and(|(lo, hi)| lo == 0 && hi <= 127) {
+                lost.push(format!("{shape} (module {module}): t {t:?}"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "`t` is within [0, 127]: {lost:#?}");
+}
+
+#[test]
+fn a_cell_the_arm_only_updates_holds_the_clipped_value_joined_with_the_write() {
+    // Every step of the arm reads only the cell: it stays narrowed, and its
+    // collector takes the write (`[0, 9]` joined with `1000`).
+    for module in [true, false] {
+        let r = ranges(
+            &cell_program("if (i >= 10) { return -1; } else { if (i > 5) { i = 1000; } }", module),
+            FactsConfig::default(),
+        );
+        let t = r.get("t").copied().flatten();
+        assert!(
+            t.is_some_and(|(lo, hi)| lo == 0 && (1000..=2047).contains(&hi)),
+            "module {module}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn sabotage_exitnarrow_claims_the_tests_interval_of_a_cell_again() {
+    for (shape, body) in [CELL_WRITES[0], CELL_WRITES[5]] {
+        for module in [true, false] {
+            let r = ranges(
+                &cell_program(body, module),
+                FactsConfig {
+                    sabotage: Some("exitnarrow".into()),
+                    ..Default::default()
+                },
+            );
+            let t = r.get("t").copied().flatten();
+            assert!(t.is_some_and(|(_, hi)| hi <= 127), "{shape} (module {module}): {r:?}");
+        }
+    }
+}
+
+#[test]
+fn an_exit_arm_write_ends_the_guard_end_relay() {
+    // R-END-RELAY beside EXIT-ARM: the arm's writes reach the guard's end
+    // (`c -> end`), so the end is no relay of its start: the solve completes
+    // and `t` covers the arm's values, with the relay rule on or off.
+    let src = "function f(n: number): number {\n\
+               let g = 1; let t = 0;\n\
+               for (let k = 0; k < n; k++) { if (g > 1e15) { return -1; } else { g = g * 3 + 1; } t = g; }\n\
+               return t; }\n\
+               console.log(f(10 + (Date.now() % 3)), f(40));\n";
+    for no_end_relay in [false, true] {
+        let r = ranges(
+            src,
+            FactsConfig {
+                no_end_relay,
+                ..Default::default()
+            },
+        );
+        let t = r.get("t").copied().flatten();
+        assert!(
+            t.is_none_or(|(lo, hi)| lo <= 0 && hi >= 3_000_000_000_000_000),
+            "no_end_relay {no_end_relay}: t {t:?}"
+        );
+    }
+}
