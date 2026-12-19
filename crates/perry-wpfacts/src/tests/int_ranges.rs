@@ -690,3 +690,43 @@ fn a_postfix_step_in_a_capped_nest_reads_below_the_cap() {
         r["kq"]
     );
 }
+
+#[test]
+fn a_position_plus_a_step_stops_at_a_wide_rung() {
+    // Rule R-WIDE-RUNGS, the match finder's shape: `pos` below a uint32
+    // length plus a step in `[0, 2^31 - 1]` passes u32::MAX. The widening
+    // stops at 2^33 - 1 (before, 2^53, and the callee's counter BIG), so
+    // every position is an interval of exact integers.
+    let r = ranges(
+        "function walk(data: Uint8Array, fromPos: number, toPos: number): number {\n\
+           let pos = fromPos;\n\
+           let sum = 0;\n\
+           while (pos < toPos) { sum += data[pos & 7]; pos++; }\n\
+           const knownLength = toPos - pos;\n\
+           return sum + knownLength;\n\
+         }\n\
+         function collect(data: Uint8Array, start: number, end: number): number {\n\
+           let pos = start;\n\
+           let acc = 0;\n\
+           while (pos < end) {\n\
+             const best = (acc ^ pos) >>> 1;\n\
+             const next = best > 2 ? pos + best : pos + 1;\n\
+             acc = (acc + walk(data, pos + 1, next)) | 0;\n\
+             pos = next;\n\
+           }\n\
+           return acc;\n\
+         }\n\
+         const data = new Uint8Array(8 + (Date.now() % 9));\n\
+         console.log(collect(data, data.length >>> 1, data.length));",
+    );
+    const RUNG: i64 = (1 << 33) - 1;
+    // `next` and `collect`'s `pos`: [0, 2^33 - 1]; `walk`'s `toPos` is a
+    // parameter (its interval is its arguments'), its `pos` one rung up at
+    // most; every one covers the run's values.
+    assert!(within(&r, "next", 0, RUNG), "next: {:?}", r["next"]);
+    assert!(covers(&r, "next", 5, 8), "next: {:?}", r["next"]);
+    assert!(within(&r, "knownLength", -RUNG, RUNG), "knownLength: {:?}", r["knownLength"]);
+    for x in ["pos", "knownLength"] {
+        assert!(!unbounded(&r, x), "{x}: {:?}", r[x]);
+    }
+}

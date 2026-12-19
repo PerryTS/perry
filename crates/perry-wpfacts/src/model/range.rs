@@ -66,13 +66,50 @@ pub const WIDEN_LIMIT: u8 = 80;
 /// climb.
 const LADDER: [i64; 8] = [0, 1, 7, 127, 255, 65535, i32::MAX as i64, u32::MAX as i64];
 
-/// The next threshold at or above an upper bound: a [`LADDER`] rung, then
-/// 2^53, then [`BIG`].
+/// Rule R-WIDE-RUNGS: the rungs between the uint32 maximum and 2^53, each
+/// `2^k - 1`. A position below a length (at most 2^32 - 1) plus a bounded
+/// step (`pos + best`) passes u32::MAX; without these rungs its bound jumped
+/// to 2^53, the bound that means "may have rounded", and the loop test that
+/// clips it never brought it back. With them the climb stops at the first
+/// rung above the sum (2^33 - 1 for a uint32 plus an int32), an interval of
+/// exact integers. Every rung lies below 2^53, so an interval that ends at
+/// one still holds only exact integers; 2^53 itself keeps its meaning and is
+/// reached only by a bound that is 2^53 (and [`BIG`] past it). The ladder
+/// stays finite: an unbounded counter climbs six more rungs per side.
+const WIDE_LADDER: [i64; 6] = [
+    (1 << 33) - 1,
+    (1 << 34) - 1,
+    (1 << 36) - 1,
+    (1 << 40) - 1,
+    (1 << 48) - 1,
+    SAFE - 1,
+];
+
+/// `PERRY_FACTS_WIDE_RUNGS=0` (`off`, `false`): no [`WIDE_LADDER`] rungs; a
+/// bound past u32::MAX jumps to 2^53 as before the rule.
+fn wide_rungs() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_FACTS_WIDE_RUNGS").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// The next threshold at or above an upper bound: a [`LADDER`] rung, then a
+/// [`WIDE_LADDER`] rung below 2^53, then 2^53, then [`BIG`].
 fn hi_threshold(h: i64) -> i64 {
+    hi_threshold_with(h, wide_rungs())
+}
+
+fn hi_threshold_with(h: i64, wide: bool) -> i64 {
     if h < 0 {
         -1
     } else if h <= u32::MAX as i64 {
         *LADDER.iter().find(|&&t| t >= h).unwrap()
+    } else if wide && h < SAFE {
+        *WIDE_LADDER.iter().find(|&&t| t >= h).unwrap()
     } else if h <= SAFE {
         SAFE
     } else {
@@ -80,11 +117,20 @@ fn hi_threshold(h: i64) -> i64 {
     }
 }
 
+/// The next threshold at or below a lower bound: the mirror of
+/// [`hi_threshold`] (`-(t + 1)` for a [`LADDER`] rung `t`, so the int32 and
+/// uint32 minima; `-t` for a [`WIDE_LADDER`] rung, an exact integer).
 fn lo_threshold(l: i64) -> i64 {
+    lo_threshold_with(l, wide_rungs())
+}
+
+fn lo_threshold_with(l: i64, wide: bool) -> i64 {
     if l >= 0 {
         0
     } else if l >= -(1i64 << 32) {
         -(*LADDER.iter().find(|&&t| t + 1 >= -l).unwrap() + 1)
+    } else if wide && l > -SAFE {
+        -*WIDE_LADDER.iter().find(|&&t| t >= -l).unwrap()
     } else if l >= -SAFE {
         -SAFE
     } else {
@@ -1187,9 +1233,75 @@ mod tests {
         assert_eq!(widen(Iv::int(-1, 7), Iv::int(-2, 7)), Iv::int(-2, 7));
         assert_eq!(
             widen(Iv::int(0, 1 << 33), Iv::int(0, (1 << 33) + 1)),
-            Iv::int(0, 1 << 53)
+            Iv::int(0, (1 << 34) - 1)
         );
         assert!(widen(Iv::int(0, 1 << 53), Iv::TOP).is_top());
+    }
+
+    /// R-WIDE-RUNGS: each rung is its own threshold, the value past it goes
+    /// to the next rung; past the last one 2^53 and then BIG, as before.
+    #[test]
+    fn wide_rungs_lie_between_u32_and_2_53() {
+        let u32_max = u32::MAX as i64;
+        assert_eq!(hi_threshold_with(u32_max, true), u32_max);
+        assert_eq!(hi_threshold_with(u32_max + 1, true), (1 << 33) - 1);
+        let mut below = u32_max;
+        for (i, &t) in WIDE_LADDER.iter().enumerate() {
+            assert!(t > below && t < SAFE, "rung {t} out of order");
+            assert_eq!(hi_threshold_with(below + 1, true), t);
+            assert_eq!(hi_threshold_with(t, true), t);
+            assert_eq!(lo_threshold_with(-(below + 2), true), -t);
+            assert_eq!(lo_threshold_with(-t, true), -t);
+            let next = WIDE_LADDER.get(i + 1).copied().unwrap_or(SAFE);
+            assert_eq!(hi_threshold_with(t + 1, true), next);
+            below = t;
+        }
+        assert_eq!(hi_threshold_with(SAFE - 1, true), SAFE - 1);
+        assert_eq!(hi_threshold_with(SAFE, true), SAFE);
+        assert_eq!(hi_threshold_with(SAFE + 1, true), BIG);
+        assert_eq!(lo_threshold_with(-(1i64 << 32), true), -(1i64 << 32));
+        assert_eq!(lo_threshold_with(-(1i64 << 32) - 1, true), -((1i64 << 33) - 1));
+        assert_eq!(lo_threshold_with(-(SAFE - 1), true), -(SAFE - 1));
+        assert_eq!(lo_threshold_with(-SAFE, true), -SAFE);
+        assert_eq!(lo_threshold_with(-SAFE - 1, true), -BIG);
+        // A rung bound is an exact integer: never `big`, and its interval
+        // stays exactly the rung.
+        for &t in &WIDE_LADDER {
+            assert!(!Iv::int(-t, t).big());
+            assert_eq!((Iv::int(-t, t).lo, Iv::int(-t, t).hi), (-t, t));
+        }
+        // Off (`PERRY_FACTS_WIDE_RUNGS=0`): the ladder before the rule.
+        assert_eq!(hi_threshold_with(u32_max + 1, false), SAFE);
+        assert_eq!(hi_threshold_with(SAFE - 1, false), SAFE);
+        assert_eq!(lo_threshold_with(-(1i64 << 32) - 1, false), -SAFE);
+    }
+
+    /// The position step of a match finder: `pos` below a uint32 length plus
+    /// a step `best` in `[0, 2^31 - 1]` passes u32::MAX. Widened, it stops
+    /// at 2^33 - 1, not 2^53; the loop test's clip (`pos < end`) keeps the
+    /// read of `pos` below the length, so the next step lands on the same
+    /// rung and the climb ends there. The rung covers the sum.
+    #[test]
+    fn a_step_past_u32_max_stops_at_the_first_wide_rung() {
+        let pos = eval(
+            RangeOp::Clip(CLIP_LT),
+            Iv::int(0, (1 << 33) - 1),
+            Iv::int(0, u32::MAX as i64),
+        );
+        assert_eq!(pos, Iv::int(0, u32::MAX as i64 - 1));
+        let best = Iv::int(0, i32::MAX as i64);
+        let next = eval(RangeOp::Add, pos, best);
+        assert_eq!(next, Iv::int(0, 6_442_450_941));
+        let w = widen(Iv::int(0, u32::MAX as i64), next);
+        assert_eq!(w, Iv::int(0, (1 << 33) - 1));
+        assert!(w.within(Iv::int(0, (1 << 33) - 1)) && next.within(w));
+        assert!(!w.big());
+        // A second round: the clipped read is the same, so is the sum.
+        let pos2 = eval(RangeOp::Clip(CLIP_LT), w, Iv::int(0, u32::MAX as i64));
+        assert!(eval(RangeOp::Add, pos2, best).within(w));
+        // A negative difference mirrors it: `end - next`.
+        let rem = eval(RangeOp::Sub, Iv::int(0, u32::MAX as i64), w);
+        assert_eq!({ widen(Iv::int(-1, 0), rem).lo }, -((1i64 << 33) - 1));
     }
 
     #[test]
