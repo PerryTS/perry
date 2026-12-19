@@ -6,6 +6,7 @@ use crate::types::{LocalId, Type};
 use anyhow::Result;
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
+mod augmentation;
 mod default_export_binding;
 pub(super) mod import_redeclaration;
 mod namespace;
@@ -16,6 +17,7 @@ pub(super) mod static_import_bindings;
 
 // Re-export moved items so existing `crate::...` / `super::*` call paths keep
 // resolving. `lower_namespace_as_class` is also called from `lower/stmt.rs`.
+pub(crate) use augmentation::record_type_augmentations;
 use default_export_binding::default_export_function_binding;
 pub(super) use default_export_binding::mark_exported_function_bodies;
 pub(crate) use namespace::{lower_namespace, pre_register_module_namespaces};
@@ -604,6 +606,11 @@ pub(crate) fn lower_module_decl(
                     // as the implementation. Pushing them to module.functions would cause
                     // codegen to compile the empty-body overload and skip the real implementation.
                     if fn_decl.function.body.is_none() {
+                        // `export declare function f()` binds nothing; an
+                        // overload signature's implementation exports itself.
+                        module.type_exports.push(TypeExport::Name {
+                            exported: fn_decl.ident.sym.to_string(),
+                        });
                         return Ok(());
                     }
                     let mut func = lower_fn_decl(ctx, fn_decl)?;
@@ -658,6 +665,13 @@ pub(crate) fn lower_module_decl(
                         // #10363: `export declare const x` is erased like
                         // `export declare function`: no binding, no export.
                         if super::ambient::declarator_binds_nothing(var_decl, decl) {
+                            let mut names = Vec::new();
+                            collect_binding_names(&decl.name, &mut names);
+                            module.type_exports.extend(
+                                names
+                                    .into_iter()
+                                    .map(|exported| TypeExport::Name { exported }),
+                            );
                             continue;
                         }
                         if lower_class_expression_declarator(
@@ -1464,13 +1478,31 @@ pub(crate) fn lower_module_decl(
                     });
                 }
                 // export namespace X { ... } — a plain object, as tsc emits it
-                ast::Decl::TsModule(ts_module) => lower_namespace(ctx, module, ts_module, true)?,
+                ast::Decl::TsModule(ts_module) => {
+                    // `export declare namespace N` (and a body-less one)
+                    // lowers to nothing; the name still exists for tsc.
+                    if let ast::TsModuleName::Ident(id) = &ts_module.id {
+                        if ts_module.declare || ts_module.body.is_none() {
+                            module.type_exports.push(TypeExport::Name {
+                                exported: id.sym.to_string(),
+                            });
+                        }
+                    }
+                    lower_namespace(ctx, module, ts_module, true)?
+                }
                 _ => {}
             }
         }
         ast::ModuleDecl::ExportNamed(export_named) => {
             // Skip type-only exports (export type { ... }) - they have no runtime value
             if export_named.type_only {
+                let source = export_named
+                    .src
+                    .as_ref()
+                    .map(|src| src.value.as_str().unwrap_or("").to_string());
+                for spec in &export_named.specifiers {
+                    push_type_export(module, source.as_deref(), spec);
+                }
                 return Ok(());
             }
             // export { foo, bar as baz }
@@ -1483,6 +1515,7 @@ pub(crate) fn lower_module_decl(
                         ast::ExportSpecifier::Named(named) => {
                             // Skip individual type-only specifiers (export { type Foo, Bar })
                             if named.is_type_only {
+                                push_type_export(module, Some(&source), spec);
                                 continue;
                             }
                             let local = match &named.orig {
@@ -1635,6 +1668,7 @@ pub(crate) fn lower_module_decl(
                     if let ast::ExportSpecifier::Named(named) = spec {
                         // Skip individual type-only specifiers (export { type Foo, Bar })
                         if named.is_type_only {
+                            push_type_export(module, None, spec);
                             continue;
                         }
                         let local = match &named.orig {
@@ -1987,7 +2021,11 @@ pub(crate) fn lower_module_decl(
                         exported: "default".to_string(),
                     });
                 }
-                _ => {}
+                ast::DefaultDecl::TsInterfaceDecl(_) => {
+                    module.type_exports.push(TypeExport::Name {
+                        exported: "default".to_string(),
+                    });
+                }
             }
         }
         ast::ModuleDecl::ExportAll(export_all) => {
@@ -2075,11 +2113,52 @@ pub(crate) fn lower_module_decl(
                 });
             }
         }
+        ast::ModuleDecl::TsImportEquals(import_equals) if import_equals.is_export => {
+            module.type_exports.push(TypeExport::Name {
+                exported: import_equals.id.sym.to_string(),
+            });
+        }
+        ast::ModuleDecl::TsExportAssignment(_) => {
+            module.type_exports.push(TypeExport::Assignment);
+        }
         _ => {
-            // TsImportEquals, TsExportAssignment, TsNamespaceExport - TypeScript specific
+            // TsImportEquals, TsNamespaceExport - TypeScript specific
         }
     }
     Ok(())
+}
+
+/// Record one specifier of an erased `export type { .. }` / `export { type ..
+/// }` (`TypeExport`). `source` is the `from` specifier, if any.
+fn push_type_export(module: &mut Module, source: Option<&str>, spec: &ast::ExportSpecifier) {
+    let name = |name: &ast::ModuleExportName| match name {
+        ast::ModuleExportName::Ident(id) => id.sym.to_string(),
+        ast::ModuleExportName::Str(s) => s.value.as_str().unwrap_or("").to_string(),
+    };
+    let entry = match spec {
+        ast::ExportSpecifier::Named(named) => {
+            let imported = name(&named.orig);
+            let exported = named
+                .exported
+                .as_ref()
+                .map_or_else(|| imported.clone(), name);
+            match source {
+                Some(source) => TypeExport::From {
+                    source: source.to_string(),
+                    imported,
+                    exported,
+                },
+                None => TypeExport::Name { exported },
+            }
+        }
+        ast::ExportSpecifier::Namespace(ns) => TypeExport::Name {
+            exported: name(&ns.name),
+        },
+        ast::ExportSpecifier::Default(default) => TypeExport::Name {
+            exported: default.exported.sym.to_string(),
+        },
+    };
+    module.type_exports.push(entry);
 }
 
 #[path = "module_decl/import_equals.rs"]

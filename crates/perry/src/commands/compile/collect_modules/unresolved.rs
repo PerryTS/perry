@@ -132,7 +132,7 @@ fn package_name(source: &str) -> &str {
 /// The 1-based line of the import or export statement naming `source`: the
 /// first line holding the quoted specifier next to `import`, `from` or
 /// `export`, else the first line holding the quoted specifier at all.
-fn import_line(text: &str, source: &str) -> Option<usize> {
+pub(in crate::commands::compile) fn import_line(text: &str, source: &str) -> Option<usize> {
     let quoted = [format!("\"{source}\""), format!("'{source}'")];
     let holds = |line: &str| quoted.iter().any(|q| line.contains(q.as_str()));
     let lines: Vec<&str> = text.lines().collect();

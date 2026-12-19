@@ -323,6 +323,9 @@ pub(super) fn rerun_collect_with_class_field_types(
             demand_roots.push(entry_path.canonicalize().unwrap_or(entry_path));
         }
     }
+    // Module linking sees every import of the walked graph, before export
+    // demand drops the specifiers no kept code reads.
+    named_exports::enforce_link(ctx)?;
     let export_prunes = super::export_demand::make_plan(ctx, &demand_roots)?;
     // A named import of an opaque CommonJS module is exported by the module's
     // wrap, which the first walk prepared before every importer was known.

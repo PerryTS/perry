@@ -275,6 +275,8 @@ fn module_with_classes_and_params(
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -8935,6 +8937,8 @@ fn typed_f64_clone_test_module(use_any_param: bool) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9157,6 +9161,8 @@ fn typed_i1_clone_test_module_named(name: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9268,6 +9274,8 @@ fn typed_string_clone_test_module(case: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     };
     match case {
@@ -9410,6 +9418,8 @@ fn typed_i1_numeric_predicate_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9508,6 +9518,8 @@ fn typed_i1_i32_predicate_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9670,6 +9682,8 @@ fn typed_i32_return_module(case: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }

@@ -200,6 +200,42 @@ pub enum Export {
     NamespaceReExport { source: String, name: String },
 }
 
+/// An export TypeScript erases: a name the module exports only for the type
+/// checker (a type re-export, an ambient declaration). It binds nothing at run
+/// time, so no `Export` carries it and codegen never sees it, but a TypeScript
+/// importer may name it in an `import` that tsc then elides. The compile
+/// driver reads these to tell such a name from an export that does not exist.
+#[derive(Debug, Clone)]
+pub enum TypeExport {
+    /// `export type { a as name }`, `export { type name }`, `export declare
+    /// const name` / `function name` / `namespace name`, `export import name =
+    /// ...`, `export type * as name from "m"`, and `default` for `export
+    /// default interface`.
+    Name { exported: String },
+    /// `export type { imported as exported } from "source"` (or the
+    /// per-specifier `type` form).
+    From {
+        source: String,
+        imported: String,
+        exported: String,
+    },
+    /// `export = value`: the module's named exports are members of a value
+    /// only the type checker knows.
+    Assignment,
+}
+
+/// A module augmentation in this module: `declare module "source" { ... }`.
+/// TypeScript merges the names its body declares into the exports of the
+/// module `source` resolves to from here, for the type checker only. Like
+/// `TypeExport` it binds nothing at run time; the compile driver's
+/// import-to-export check reads it, so an import of an augmented name from
+/// that module is not a missing export.
+#[derive(Debug, Clone)]
+pub struct TypeAugmentation {
+    pub source: String,
+    pub names: Vec<String>,
+}
+
 /// A class definition
 #[derive(Debug, Clone)]
 pub struct Class {
@@ -357,12 +393,16 @@ impl Class {
     /// instance's [[Get]] / [[Set]] meets these; a static accessor is a key
     /// of the class object, another object (15.7.14 step 27-28).
     pub fn proto_getters(&self) -> impl Iterator<Item = &(String, Function)> {
-        self.getters.iter().filter(|(_, f)| !self.is_static_accessor(f))
+        self.getters
+            .iter()
+            .filter(|(_, f)| !self.is_static_accessor(f))
     }
 
     /// The setters on the prototype (`proto_getters`).
     pub fn proto_setters(&self) -> impl Iterator<Item = &(String, Function)> {
-        self.setters.iter().filter(|(_, f)| !self.is_static_accessor(f))
+        self.setters
+            .iter()
+            .filter(|(_, f)| !self.is_static_accessor(f))
     }
 
     /// Some member's key is evaluated by ClassDefinitionEvaluation: the one

@@ -52,6 +52,7 @@ pub(super) mod static_require_transform;
 #[cfg(test)]
 mod tests;
 mod unresolved;
+pub(super) use unresolved::import_line;
 mod walk;
 mod wasm_asset;
 mod worker;
