@@ -1866,6 +1866,32 @@ pub(crate) fn build_and_run_link(
         }
     }
 
+    // The start tier of the default hot-text order (`hot_text_start`): the
+    // runtime functions this program's start run reaches, read from the
+    // inputs of this link. After the link-cache key, like the stubs above.
+    // Not for the CTEVAL runner (it links the `_cteval` archives): it runs
+    // once, inside the compile.
+    let mut start_script_to_clean: Option<PathBuf> = None;
+    let runner_link = runtime_lib
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.ends_with("_cteval"));
+    if !runner_link {
+        let stdlib_archive = stdlib_lib.as_deref().filter(|_| ctx.needs_stdlib);
+        let runtime_archives: Vec<&Path> =
+            std::iter::once(runtime_lib).chain(stdlib_archive).collect();
+        if let Some((start_cmd, script)) = super::hot_text_start::apply(
+            &cmd,
+            obj_paths,
+            &runtime_archives,
+            &ctx.cache_dir,
+            verbose,
+        ) {
+            cmd = start_cmd;
+            start_script_to_clean = Some(script);
+        }
+    }
+
     let mut response_file_to_clean: Option<PathBuf> = None;
     if cfg!(target_os = "windows")
         || std::env::var_os("PERRY_FORCE_LINK_RESPONSE_FILE").is_some()
@@ -1903,6 +1929,9 @@ pub(crate) fn build_and_run_link(
         let _ = fs::remove_file(path);
     }
     if let Some(path) = lazy_stubs_to_clean {
+        let _ = fs::remove_file(path);
+    }
+    if let Some(path) = start_script_to_clean {
         let _ = fs::remove_file(path);
     }
     if let Some(path) = embedded_info_plist_path {
