@@ -24,10 +24,11 @@
 //!   session, or a client over a caller-built `rustls` config (Node's CA
 //!   options, `rejectUnauthorized: false`) — is [`session::TlsSession`], which
 //!   `perry-stdlib`'s `node:tls` server uses.
-//! * **The config comes from [`turnloop_tls::ClientConfig`]**, whose
-//!   `ClientOptions` names the crypto provider explicitly — so it is unaffected
-//!   by the ring/aws-lc-rs default-provider ambiguity the `node:tls` paths
-//!   install one for (#6117).
+//! * **The config comes from [`client::client_config`]**, a
+//!   [`turnloop_tls::ClientConfig`] built from a client-only provider and a
+//!   verifier without CRL support (see [`client`]) — named explicitly, so it is
+//!   unaffected by the ring/aws-lc-rs default-provider ambiguity the `node:tls`
+//!   paths install one for (#6117), and it links no private-key loader.
 //!
 //! # GC
 //!
@@ -39,6 +40,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub mod client;
 pub mod session;
 pub use session::TlsSession;
 

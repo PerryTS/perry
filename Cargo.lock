@@ -5795,7 +5795,10 @@ dependencies = [
 name = "perry-tls-session"
 version = "0.5.1663"
 dependencies = [
+ "ring",
+ "rustls-webpki",
  "turnloop-tls",
+ "webpki-roots",
 ]
 
 [[package]]
