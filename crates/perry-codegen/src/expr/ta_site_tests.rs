@@ -206,3 +206,84 @@ fn stores_convert_inline_per_kind() {
     let f32 = ir(&union_module("Float32Array"), Some(6));
     assert!(body(&f32, "rw").contains("fptrunc double"));
 }
+
+/// The `ta_elements` bit of a site whose receiver may also be `null` or
+/// `undefined` (R-TA-SITE-NULLISH, `typed_element::SITE_NULLISH`).
+const NULLISH: u8 = 0x80;
+
+/// R-TA-SITE-NULLISH at a `PutValueSet`: a store site whose receiver values
+/// are owners of one kind or `null` / `undefined` (canvas2d `blend`: the
+/// pixel field starts `null`). Before, the `PutValueSet` router admitted only
+/// owner-only sites and the store took `js_put_value_set_dynamic`. It takes
+/// the inline arm: the receiver test (a non-pointer leaves through the shared
+/// exit, which throws the `[[Set]]` TypeError), no owner test, the store.
+#[test]
+fn a_nullish_site_store_takes_the_owner_arm_with_the_receiver_test() {
+    for (name, kind) in KINDS {
+        let with = ir(&union_module(name), Some(kind | NULLISH));
+        let f = body(&with, "rw");
+        assert!(f.contains("tael.set.store"), "{name}: no inline store:\n{f}");
+        assert!(
+            f.contains("call double @js_dyn_index_set_strict("),
+            "{name}: the store lost its shared runtime exit"
+        );
+        // The receiver test only: a heap pointer goes on, anything else
+        // (null, undefined) to the exit; no type-byte block.
+        assert!(
+            f.contains("tael.owner") && !f.contains("tael.header"),
+            "{name}: expected the receiver test alone:\n{f}"
+        );
+        assert!(
+            !f.contains("@js_put_value_set_dynamic("),
+            "{name}: the nullish store still takes the generic [[Set]]"
+        );
+    }
+}
+
+/// `b[j] += 1` (`b[j] = b[j] + 1` as a `PutValueSet`) on a nullish site: the
+/// update arm runs the same receiver test; no generic `[[Set]]`.
+#[test]
+fn a_nullish_site_update_takes_the_update_arm() {
+    for (name, kind) in KINDS {
+        let mut m = union_module(name);
+        let read = Expr::IndexGet {
+            element_offset: READ_SITE,
+            byte_offset: 0,
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(1)),
+            index: Box::new(Expr::LocalGet(2)),
+        };
+        m.functions[0].body = vec![
+            Stmt::Expr(Expr::PutValueSet {
+                target: Box::new(Expr::LocalGet(1)),
+                key: Box::new(Expr::LocalGet(2)),
+                value: Box::new(Expr::Binary {
+                    op: perry_hir::BinaryOp::Add,
+                    left: Box::new(read.clone()),
+                    right: Box::new(Expr::Number(1.0)),
+                    byte_offset: 0,
+                }),
+                receiver: Box::new(Expr::LocalGet(1)),
+                strict: true,
+                element_offset: STORE_SITE,
+                byte_offset: 0,
+                byte_end: 0,
+            }),
+            Stmt::Return(Some(read), 0),
+        ];
+        let with = ir(&m, Some(kind | NULLISH));
+        let f = body(&with, "rw");
+        assert!(
+            f.contains("tael.rmw") || f.contains("tael.set.store"),
+            "{name}: no inline update:\n{f}"
+        );
+        assert!(
+            f.contains("tael.owner") && !f.contains("tael.header"),
+            "{name}: expected the receiver test alone:\n{f}"
+        );
+        assert!(
+            !f.contains("@js_put_value_set_dynamic("),
+            "{name}: the nullish update still takes the generic [[Set]]"
+        );
+    }
+}
