@@ -464,13 +464,9 @@ unsafe extern "C" fn setup_listen_handle(
     _address_type: f64,
     backlog: f64,
     _fd: f64,
-    _flags: f64,
+    flags: f64,
 ) -> f64 {
-    if port == -1.0 {
-        super::payload_server::listen(this.as_f64(), &[address, backlog]);
-    } else {
-        super::payload_server::listen(this.as_f64(), &[port, address, backlog]);
-    }
+    super::payload_server::setup_listen_handle(this.as_f64(), address, port, backlog, flags);
     p::undefined()
 }
 
@@ -508,8 +504,11 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listen", effects = {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
                 reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
-                    field(arg(0), backlog), field(arg(0), exclusive));
+                    field(arg(0), backlog), field(arg(0), exclusive),
+                    field(arg(0), ipv6Only), field(arg(0), reusePort));
                 coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive);
+                calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num),
+                    prim(num), prim(num | bool), prim(undefined), prim(num | undefined)]);
                 calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("listening")], throws = host);
                 calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("error"), fresh(Error.prototype)], throws = host);
                 calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("close")], throws = host);
