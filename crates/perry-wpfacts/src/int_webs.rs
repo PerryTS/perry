@@ -93,8 +93,15 @@ impl IntCosts {
     /// a member past int32, so on a 32-bit processor its integers are pairs.
     fn table(self, wide: bool) -> Table {
         // (double form - integer form) per operation; then the conversions.
+        // The double form of a bit operand is ToInt32, not one convert: a
+        // range test and a predicted branch beside the convert (fabs,
+        // compare, branch, convert; a cold exact arm), about three converts
+        // of throughput. A wide web's integers on a 32-bit processor are
+        // pairs; there the pair convert already is the dearest form.
+        let pairs = wide && matches!(self, Self::Armv7 | Self::I686);
         let t = |add: [i64; 2], mul: [i64; 2], lt: i64, eq: i64, rem: i64, d2i: [i64; 2], i2d: [i64; 2]| {
-            Table { add, mul, lt: [0, lt], eq: [0, eq], rem: [rem, rem], d2i, i2d }
+            let bit = if pairs { d2i } else { [d2i[0], 3 * d2i[1]] };
+            Table { add, mul, lt: [0, lt], eq: [0, eq], rem: [rem, rem], d2i, i2d, bit }
         };
         match (self, wide) {
             (Self::X86_64, _) | (Self::I686, false) => {
@@ -117,6 +124,8 @@ struct Table {
     rem: [i64; 2],
     d2i: [i64; 2],
     i2d: [i64; 2],
+    /// The double form's ToInt32 of a bit operand.
+    bit: [i64; 2],
 }
 
 /// `signatures::call_borders`.
@@ -536,6 +545,22 @@ impl Walk<'_> {
             Expr::MathMax(es) => self.fold(RangeOp::Max, es),
             Expr::Compare { op, left, right, .. } => {
                 let (a, b) = (self.expr(left), self.expr(right));
+                // `x === undefined`, `x == null` (and the negations) read no
+                // Number: a member holds only Numbers, so the operand types
+                // decide the test (codegen `compare_null_test` lowers it to
+                // its constant). `p === undefined` is also the HIR's
+                // default-parameter test (`if (p === undefined) p =
+                // <default>`), which a typed body does not have at all: its
+                // caller supplies the default.
+                if matches!(
+                    op,
+                    CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe
+                ) && [left, right]
+                    .iter()
+                    .any(|e| matches!(e.as_ref(), Expr::Undefined | Expr::Null))
+                {
+                    return Val::default();
+                }
                 if a.iv.is_some() && b.iv.is_some() {
                     let kind = match op {
                         CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge => Kind::Lt,
@@ -961,7 +986,11 @@ fn price(
             | Kind::Other
             | Kind::DoubleMerge => (false, false),
         };
-        let cost = if to_int { t.d2i[q] } else { t.i2d[q] };
+        let cost = match kind {
+            Kind::Bit => t.bit[q],
+            _ if to_int => t.d2i[q],
+            _ => t.i2d[q],
+        };
         conversions.entry((web, saving, to_int, local)).or_default().push((weight, cost));
     }
     for ((web, saving, _, local), uses) in conversions {
