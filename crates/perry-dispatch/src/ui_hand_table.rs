@@ -67,6 +67,23 @@ pub const PERRY_UI_HAND_TABLE: &[MethodRow] = &[
         args: &[ArgKind::F64, ArgKind::Widgets, ArgKind::Style],
         ret: ReturnKind::Widget,
     },
+    // Image({ url, alt?, systemName? }) / Image(url, alt?)
+    // (`native_ui_appshell_branch.rs`): a config object is read key by key,
+    // `systemName` creating a symbol image, `url` and `alt` the URL image;
+    // the positional form passes both strings' bits.
+    MethodRow {
+        method: "Image",
+        runtime: "perry_ui_image_create_url",
+        args: &[
+            ArgKind::Config(&[
+                ("url", ArgKind::Str),
+                ("alt", ArgKind::Str),
+                ("systemName", ArgKind::Str),
+            ]),
+            ArgKind::Str,
+        ],
+        ret: ReturnKind::Widget,
+    },
     // showToast(msg): `perry_web_show_toast` / `perry_arkts_show_toast`
     // convert the value with `js_jsvalue_to_string`.
     MethodRow {
