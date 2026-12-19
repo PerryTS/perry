@@ -28,6 +28,10 @@ mod resolved_read_tests;
 pub(crate) use crate::byte_cell_support::shared_access;
 #[cfg(test)]
 mod fill_tests;
+/// `new TypedArray(array)`: an Array source is copied element by element
+/// (`construct.rs`, the Array arm ahead of the iterator probes).
+#[cfg(test)]
+mod construct_array_source_tests;
 mod slice_ops;
 pub(crate) use slice_ops::slice_with_length;
 #[cfg(test)]

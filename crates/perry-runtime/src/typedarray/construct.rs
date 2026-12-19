@@ -129,6 +129,24 @@ fn typed_array_new_from_heap_source(
             raw_addr as *const crate::buffer::BufferHeader,
         );
     }
+    // An Array source ends at `js_typed_array_new_from_array`, which does the
+    // GetMethod(source, @@iterator) step itself (the intrinsic iteration of a
+    // dense Array, a replaced `@@iterator`, or the array-like read). An Array
+    // is no Map, Set, builtin iterator, closure or plain object, so the probes
+    // below only delay it: the generator probe
+    // (`js_util_types_is_generator_object`) looks up `next` / `return` /
+    // `throw` by name through %Array.prototype% on every construction. Test
+    // the header type first.
+    let (val, raw_addr) = {
+        let val = rooted.get_nanbox_f64();
+        let addr = (val.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
+        (val, addr)
+    };
+    if crate::value::addr_class::pointer_value_header(val.to_bits())
+        .is_some_and(|header| crate::gc_type_is_array!(header.obj_type))
+    {
+        return js_typed_array_new_from_array(kind, raw_addr as *const crate::array::ArrayHeader);
+    }
     // A plain object that is neither a typed array nor a buffer is consumed
     // per the spec's `new TypedArray(object)` path: if it exposes a
     // *callable* `@@iterator` it is iterated (InitializeTypedArrayFromList);
