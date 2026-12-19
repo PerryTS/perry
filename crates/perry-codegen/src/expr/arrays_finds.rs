@@ -260,10 +260,20 @@ pub(crate) fn lower_uint8array_get_i32(
     // accessors nor a numeric string on a byte view: `u8["length"] | 0` was 0.
     // The proven-numeric fast paths above are untouched.
     if !is_numeric_expr(ctx, index) {
+        let proven = super::ta_element_read::byte_receiver_is_proven(ctx, array);
         let result = rooting::with_operands_rooted(ctx, &[array, index], |ctx, vals| {
             let a = vals[0].clone();
             let key = vals[1].clone();
             let blk = ctx.block();
+            if !proven {
+                // A declaration alone does not prove the receiver: the boxed
+                // [[Get]] keeps its tag, so `null[k]` throws.
+                return Ok(blk.call(
+                    DOUBLE,
+                    "js_dyn_index_get",
+                    &[(DOUBLE, &a), (DOUBLE, &key)],
+                ));
+            }
             let handle = unbox_to_i64(blk, &a);
             Ok(blk.call(
                 DOUBLE,
@@ -1025,6 +1035,7 @@ pub(crate) fn lower(
                 |ctx, vals, idx_i32| {
                     Ok(super::u8_buffer_read::emit_u8_cached_get_value(
                         ctx,
+                        array,
                         &vals[0],
                         &idx_i32,
                         "js_uint8array_index_get_value",
@@ -1063,6 +1074,7 @@ pub(crate) fn lower(
                 |ctx, vals, idx_i32| {
                     Ok(super::u8_buffer_read::emit_u8_cached_get_value(
                         ctx,
+                        buffer,
                         &vals[0],
                         &idx_i32,
                         "js_buffer_index_get_value",
@@ -1694,6 +1706,10 @@ pub(crate) fn lower(
 #[cfg(test)]
 #[path = "uint8array_set_tonumber_tests.rs"]
 mod uint8array_set_tonumber_tests;
+
+#[cfg(test)]
+#[path = "byte_read_miss_tests.rs"]
+mod byte_read_miss_tests;
 
 #[cfg(test)]
 mod map_header_layout_tests {

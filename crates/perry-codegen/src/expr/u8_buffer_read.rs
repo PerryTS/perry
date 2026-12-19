@@ -174,13 +174,21 @@ pub(crate) fn emit_u8_cached_get_i32(
     };
 
     ctx.current_block = slow_idx;
-    let (slow_val, slow_end) = {
-        let blk = ctx.block();
-        let val = blk.call(I32, slow_fn, &[(I64, &raw), (I32, idx_i32)]);
-        let end = ctx.block().label.clone();
-        ctx.block().br(&merge_label);
-        (val, end)
+    let slow_val = if super::ta_element_read::byte_receiver_is_proven(ctx, object) {
+        ctx.block()
+            .call(I32, slow_fn, &[(I64, &raw), (I32, idx_i32)])
+    } else {
+        // ToNumber then ToInt32 of the complete [[Get]]: the i32 consumer's
+        // conversion, exact for any element kind (`4e9 | 0` wraps) and for an
+        // absent element (`undefined` -> 0).
+        let value = emit_unproven_byte_read_miss(ctx, obj_box, idx_i32);
+        let number = ctx
+            .block()
+            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &value)]);
+        ctx.block().toint32_wrap_branchless(&number)
     };
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
     ctx.block().phi(
@@ -192,11 +200,31 @@ pub(crate) fn emit_u8_cached_get_i32(
     )
 }
 
+/// The miss of a byte read whose receiver only a declaration names
+/// (`ta_element_read::byte_receiver_is_proven` is false): the complete
+/// dynamic `[[Get]]` with the boxed receiver and the key as a Number. The
+/// handle helpers see an untagged address, so `null` and `undefined` read
+/// `undefined` / `0` instead of throwing; the tag keeps RequireObjectCoercible
+/// and the ordinary `[[Get]]` of any other receiver.
+fn emit_unproven_byte_read_miss(ctx: &mut FnCtx<'_>, obj_box: &str, idx_i32: &str) -> String {
+    let _fallback_decision = crate::fallback_diag::decision(
+        "typed element guard declined; complete dynamic indexed semantics required",
+        "receiver brand/index/value admissibility",
+    );
+    let key = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+    ctx.block().call(
+        DOUBLE,
+        "js_dyn_index_get",
+        &[(DOUBLE, obj_box), (DOUBLE, &key)],
+    )
+}
+
 /// Guarded inline byte read yielding a JS value: the byte as a Number in
 /// bounds, else `slow_fn(handle, idx) -> double` (`js_uint8array_index_get_value`
 /// / `js_buffer_index_get_value`, which answer `undefined` out of range).
 pub(crate) fn emit_u8_cached_get_value(
     ctx: &mut FnCtx<'_>,
+    object: &Expr,
     obj_box: &str,
     idx_i32: &str,
     slow_fn: &str,
@@ -242,13 +270,14 @@ pub(crate) fn emit_u8_cached_get_value(
         None,
     );
     ctx.current_block = fallback_idx;
-    let (slow_val, slow_end) = {
-        let blk = ctx.block();
-        let val = blk.call(DOUBLE, slow_fn, &[(I64, &raw), (I32, idx_i32)]);
-        let end = blk.label.clone();
-        blk.br(&merge_label);
-        (val, end)
+    let slow_val = if super::ta_element_read::byte_receiver_is_proven(ctx, object) {
+        ctx.block()
+            .call(DOUBLE, slow_fn, &[(I64, &raw), (I32, idx_i32)])
+    } else {
+        emit_unproven_byte_read_miss(ctx, obj_box, idx_i32)
     };
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
     ctx.block().phi(

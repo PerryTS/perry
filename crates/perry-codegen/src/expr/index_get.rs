@@ -1300,6 +1300,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // unproven-bounds slow path through the JS-value getter (robust
                 // for both a real Uint8Array and a Buffer-backed receiver) —
                 // in-range reads still return the byte as a number.
+                let proven = super::ta_element_read::byte_receiver_is_proven(ctx, object);
                 return rooting::with_operands_rooted_across(
                     ctx,
                     &[object],
@@ -1307,6 +1308,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     |ctx| lower_expr_as_i32(ctx, index),
                     |ctx, vals, idx_i32| {
                         let blk = ctx.block();
+                        if !proven {
+                            // A declared receiver may be `null` or another
+                            // object: the boxed [[Get]] keeps its tag.
+                            let key = blk.sitofp(I32, &idx_i32, DOUBLE);
+                            return Ok(blk.call(
+                                DOUBLE,
+                                "js_dyn_index_get",
+                                &[(DOUBLE, &vals[0]), (DOUBLE, &key)],
+                            ));
+                        }
                         let handle = unbox_to_i64(blk, &vals[0]);
                         Ok(blk.call(
                             DOUBLE,
