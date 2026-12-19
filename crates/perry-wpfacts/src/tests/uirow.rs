@@ -209,13 +209,13 @@ cancelFrame(onFrame(() => {}));
     assert!(!ps["h"].top && ps["h"].prim == NUM && ps["h"].objs.is_empty());
 }
 
-/// F8: a perry/ui call codegen lowers without a row (Button) keeps the
+/// F8: a perry/ui call codegen lowers without a row (ForEach) keeps the
 /// sink: its callback may be called with anything.
 #[test]
 fn f8_no_row_keeps_the_sink() {
-    let src = r#"import { Button } from "perry/ui";
-function cb(e: any): void { console.log(e); }
-Button("b", cb);
+    let src = r#"import { ForEach, State } from "perry/ui";
+function cb(e: any): any { console.log(e); return null; }
+ForEach(State(3), cb);
 "#;
     let ps = params(src, None);
     assert!(ps["cb"].top);

@@ -84,6 +84,42 @@ pub const PERRY_UI_HAND_TABLE: &[MethodRow] = &[
         ],
         ret: ReturnKind::Widget,
     },
+    // Button(label, onPress?, style?) (`native_ui_widgets_branch.rs`): the
+    // label's bits, the handler kept and called with no values on a click
+    // (`Callback::run`, untrapped; android `callback::invoke0`), then the style
+    // literal applies.
+    MethodRow {
+        method: "Button",
+        runtime: "perry_ui_button_create",
+        args: &[ArgKind::Str, Callback::with(&[]), ArgKind::Style],
+        ret: ReturnKind::Widget,
+    },
+    // WebView({ url, width?, height?, userAgent?, allowedDomains?, ephemeral?,
+    // onShouldNavigate?, onLoaded?, onError? }) (`native_ui_appshell_branch.rs`):
+    // codegen reads each key of the literal. Every backend keeps the callbacks
+    // in the shared `perry_ui::webview` and calls them from there, untrapped:
+    // `allows` asks onShouldNavigate with the URL and reads the answer's bits
+    // (`js::accepts`), `loaded` passes the URL, `failed` a code and a message.
+    // The domains are read as strings during the call (`js::read_strings`).
+    MethodRow {
+        method: "WebView",
+        runtime: "perry_ui_webview_create",
+        args: &[ArgKind::Config(&[
+            ("url", ArgKind::Str),
+            ("width", ArgKind::F64),
+            ("height", ArgKind::F64),
+            ("userAgent", ArgKind::Str),
+            ("allowedDomains", ArgKind::TextItems),
+            ("ephemeral", ArgKind::F64),
+            (
+                "onShouldNavigate",
+                Callback::returning(&[CbArg::Str], CbResult::Bits),
+            ),
+            ("onLoaded", Callback::with(&[CbArg::Str])),
+            ("onError", Callback::with(&[CbArg::Num, CbArg::Str])),
+        ])],
+        ret: ReturnKind::Widget,
+    },
     // showToast(msg): `perry_web_show_toast` / `perry_arkts_show_toast`
     // convert the value with `js_jsvalue_to_string`.
     MethodRow {
