@@ -1,6 +1,6 @@
 {
-  "activation-call": "activation:call",
-  "activation-accessor": "activation:accessor",
+  "activation-call": "activation:call+this+instance",
+  "activation-accessor": "activation:accessor+instance",
   "activation-this": "activation:this",
-  "activation-escape": "activation:escape"
+  "activation-escape": "activation:escape+instance"
 }
