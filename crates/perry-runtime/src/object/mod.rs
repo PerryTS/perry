@@ -108,6 +108,8 @@ mod class_handles;
 pub mod class_image;
 mod class_registry;
 #[cfg(test)]
+mod rooted_args_tests;
+#[cfg(test)]
 pub(crate) use class_registry::clear_class_identity_word;
 /// A perry/thread worker realm inheriting its spawner's class evaluations.
 pub(crate) use class_registry::inherited_evaluation;
