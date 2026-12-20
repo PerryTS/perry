@@ -1586,12 +1586,17 @@ unsafe fn native_call_method_tower_keyed(
     let mut method_name: &str = &method_name_cow;
     let root_scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = root_scope.root_nanbox_f64(object);
-    let original_args: Vec<f64> = if args_len > 0 && !args_ptr.is_null() {
-        std::slice::from_raw_parts(args_ptr, args_len).to_vec()
-    } else {
-        Vec::new()
-    };
-    let arg_handles = root_scope.root_nanbox_f64_slice(&original_args);
+    // The caller's buffer is a plain stack slot that no collection rewrites, so
+    // it is read once, here. From this line on `args_ptr` names cells that are
+    // themselves roots: an arm that reads an argument through it reads where
+    // the argument is now, as one that reads `arg_handles` does.
+    // Declared after `root_scope` on purpose: locals drop in reverse order, so the cells are
+    // dropped first and their root slots are truncated right after, with no collection in
+    // between (a throw truncates them in the landing pad). Do not move it above `root_scope`,
+    // shadow it, or drop it early.
+    let arg_cells = super::arg_cells::ArgCells::copy(args_ptr, args_len);
+    let arg_handles = root_scope.root_arg_cells(arg_cells.cells()).handles();
+    let (args_ptr, args_len) = (arg_cells.as_ptr(), arg_cells.len());
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
     // #7528: these are CLOSURES, not values, and that is the entire fix.
     //

@@ -40,29 +40,18 @@ pub(super) unsafe fn dispatch_absent_typed_array_array_method(
 pub(crate) unsafe fn typed_array_method_tower(
     ta: *mut crate::typedarray_hook_slots::TypedArrayHeader,
     method_name: &str,
-    args_ptr: *const f64,
-    args_len: usize,
+    args: crate::gc::RootedArgs<'_>,
 ) -> Option<f64> {
     // A missing argument is `undefined`. Its NaN-box is a NaN, so the
     // numeric callees (`at`, `with`, `copyWithin`, `fill`) read what they
     // read before; `join()` needs it to fall back to ",".
-    let arg0 = || -> f64 {
-        if args_len >= 1 && !args_ptr.is_null() {
-            *args_ptr
-        } else {
-            f64::from_bits(crate::value::TAG_UNDEFINED)
-        }
-    };
+    let arg0 = || args.at(0);
     // #4091: validate the 1st argument is callable, throwing a spec `TypeError`
     // otherwise (this dynamic dispatch tower is the inline-`new` /
     // `Uint8Array`-local path, where the boxed callback is still available).
     // `map` uses %TypedArray%.prototype.map's distinct non-callable rendering.
     let validate_cb = |map_form: bool| -> *const crate::closure::ClosureHeader {
-        let boxed = if args_len >= 1 && !args_ptr.is_null() {
-            *args_ptr
-        } else {
-            f64::from_bits(crate::value::TAG_UNDEFINED)
-        };
+        let boxed = args.at(0);
         let p = if map_form {
             crate::array::js_validate_array_map_callback(ta as i64, boxed)
         } else {
@@ -71,13 +60,7 @@ pub(crate) unsafe fn typed_array_method_tower(
         p as *const crate::closure::ClosureHeader
     };
     // The callback methods' optional 2nd argument binds the callback's `this`.
-    let this_arg = || -> f64 {
-        if args_len >= 2 && !args_ptr.is_null() {
-            *args_ptr.add(1)
-        } else {
-            f64::from_bits(crate::value::TAG_UNDEFINED)
-        }
-    };
+    let this_arg = || args.at(1);
     let r = match method_name {
         // `length` is an accessor of `%TypedArray%.prototype` (23.2.3.21),
         // never a method: `ta.length()` calls the Number the getter returns,
@@ -92,8 +75,8 @@ pub(crate) unsafe fn typed_array_method_tower(
         "at" => crate::typedarray_hook_slots::js_typed_array_at(ta, arg0()),
         "sort" => {
             // #2796: validate the comparator (function | undefined) before sorting.
-            let cmp = if args_len >= 1 && !args_ptr.is_null() {
-                crate::array::js_validate_array_comparator(*args_ptr)
+            let cmp = if args.len() >= 1 {
+                crate::array::js_validate_array_comparator(args.at(0))
                     as *const crate::closure::ClosureHeader
             } else {
                 std::ptr::null()
@@ -106,8 +89,8 @@ pub(crate) unsafe fn typed_array_method_tower(
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "toSorted" => {
-            let cmp = if args_len >= 1 && !args_ptr.is_null() {
-                crate::array::js_validate_array_comparator(*args_ptr)
+            let cmp = if args.len() >= 1 {
+                crate::array::js_validate_array_comparator(args.at(0))
                     as *const crate::closure::ClosureHeader
             } else {
                 std::ptr::null()
@@ -128,22 +111,14 @@ pub(crate) unsafe fn typed_array_method_tower(
         // #2879: bulk `set(source, offset?)` and `copyWithin`.
         "set" => {
             let source = arg0();
-            let offset = if args_len >= 2 && !args_ptr.is_null() {
-                *args_ptr.add(1)
-            } else {
-                0.0
-            };
+            let offset = if args.len() >= 2 { args.at(1) } else { 0.0 };
             crate::typedarray_hook_slots::js_typed_array_set_from(ta, source, offset)
         }
         "copyWithin" => {
             let target = arg0();
-            let start = if args_len >= 2 && !args_ptr.is_null() {
-                *args_ptr.add(1)
-            } else {
-                0.0
-            };
-            let end = if args_len >= 3 && !args_ptr.is_null() {
-                *args_ptr.add(2)
+            let start = if args.len() >= 2 { args.at(1) } else { 0.0 };
+            let end = if args.len() >= 3 {
+                args.at(2)
             } else {
                 f64::from_bits(crate::value::TAG_UNDEFINED)
             };
@@ -156,8 +131,8 @@ pub(crate) unsafe fn typed_array_method_tower(
         }
         "with" => {
             let idx = arg0();
-            let val = if args_len >= 2 && !args_ptr.is_null() {
-                *args_ptr.add(1)
+            let val = if args.len() >= 2 {
+                args.at(1)
             } else {
                 f64::NAN
             };
@@ -223,8 +198,8 @@ pub(crate) unsafe fn typed_array_method_tower(
         "reduce" | "reduceRight" => {
             let cb = validate_cb(false);
             // initial value present only when a 2nd arg was passed.
-            let (has_init, init) = if args_len >= 2 && !args_ptr.is_null() {
-                (1, *args_ptr.add(1))
+            let (has_init, init) = if args.len() >= 2 {
+                (1, args.at(1))
             } else {
                 (0, f64::NAN)
             };
@@ -244,13 +219,9 @@ pub(crate) unsafe fn typed_array_method_tower(
             // Absent searchElement is `undefined`, NOT the NaN sentinel —
             // `new Float64Array([NaN]).includes()` must be false (SameValueZero
             // against undefined), and NaN never `===`-matches for indexOf.
-            let value = if args_len >= 1 && !args_ptr.is_null() {
-                *args_ptr
-            } else {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            };
-            let (has_from, from) = if args_len >= 2 && !args_ptr.is_null() {
-                (1, *args_ptr.add(1))
+            let value = args.at(0);
+            let (has_from, from) = if args.len() >= 2 {
+                (1, args.at(1))
             } else {
                 (0, f64::NAN)
             };
@@ -364,7 +335,6 @@ pub(crate) unsafe fn typed_array_method_tower(
             let len = crate::buffer::store::validated_length(ta as usize) as i32;
             let scope = crate::gc::RuntimeHandleScope::new();
             let receiver = scope.root_raw_mut_ptr(ta);
-            let end = scope.root_nanbox_f64(this_arg());
             let to_idx = |v: f64| -> i32 {
                 let n = crate::builtins::js_number_coerce(v);
                 if n.is_nan() {
@@ -377,12 +347,12 @@ pub(crate) unsafe fn typed_array_method_tower(
                     n.trunc() as i32
                 }
             };
-            let start = if args_len >= 1 && !args_ptr.is_null() {
-                to_idx(*args_ptr)
+            let start = if args.len() >= 1 {
+                to_idx(args.at(0))
             } else {
                 0
             };
-            let end = end.get_nanbox_f64();
+            let end = args.at(1);
             let end = if JSValue::from_bits(end.to_bits()).is_undefined() {
                 i32::MAX
             } else {
@@ -394,13 +364,13 @@ pub(crate) unsafe fn typed_array_method_tower(
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "subarray" => {
-            let (has_begin, begin) = if args_len >= 1 && !args_ptr.is_null() {
-                (1, *args_ptr)
+            let (has_begin, begin) = if args.len() >= 1 {
+                (1, args.at(0))
             } else {
                 (0, f64::NAN)
             };
-            let (has_end, end) = if args_len >= 2 && !args_ptr.is_null() {
-                (1, *args_ptr.add(1))
+            let (has_end, end) = if args.len() >= 2 {
+                (1, args.at(1))
             } else {
                 (0, f64::NAN)
             };
@@ -415,13 +385,13 @@ pub(crate) unsafe fn typed_array_method_tower(
         }
         "fill" => {
             let value = arg0();
-            let (has_start, start) = if args_len >= 2 && !args_ptr.is_null() {
-                (1, *args_ptr.add(1))
+            let (has_start, start) = if args.len() >= 2 {
+                (1, args.at(1))
             } else {
                 (0, f64::NAN)
             };
-            let (has_end, end) = if args_len >= 3 && !args_ptr.is_null() {
-                (1, *args_ptr.add(2))
+            let (has_end, end) = if args.len() >= 3 {
+                (1, args.at(2))
             } else {
                 (0, f64::NAN)
             };

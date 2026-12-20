@@ -371,8 +371,7 @@ pub(crate) unsafe fn js_object_default_to_locale_string(receiver: f64) -> f64 {
                 if let Some(result) = super::dispatch_typed_array_method(
                     addr as *mut crate::typedarray_hook_slots::TypedArrayHeader,
                     "toLocaleString",
-                    std::ptr::null(),
-                    0,
+                    crate::gc::RootedArgs::of(&[]),
                 ) {
                     return result;
                 }

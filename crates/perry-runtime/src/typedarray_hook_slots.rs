@@ -614,7 +614,7 @@ static UINT8_DISPATCH: Hook<Uint8Dispatch> = Hook::empty();
 static TYPED_ARRAY_PROTO: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
 static TYPED_ARRAY_PROTO_FILL: Hook<fn(crate::object::layout_desc::DeclFill) -> f64> =
     Hook::empty();
-type Uint8Dispatch = unsafe fn(usize, &str, &[f64]) -> Option<f64>;
+type Uint8Dispatch = unsafe fn(usize, &str, crate::gc::RootedArgs<'_>) -> Option<f64>;
 pub(crate) fn buffer_dispatch() -> crate::object::BufferDispatch {
     BUFFER_DISPATCH.installed()
 }
@@ -742,19 +742,18 @@ pub(crate) fn install() {
 /// Declared after `install` (and filled on the last line of its block) so
 /// that no line above moves: see `family_never`.
 static TYPED_ARRAY_METHOD_DISPATCH: Hook<
-    unsafe fn(*mut TypedArrayHeader, &str, *const f64, usize) -> Option<f64>,
+    unsafe fn(*mut TypedArrayHeader, &str, crate::gc::RootedArgs<'_>) -> Option<f64>,
 > = Hook::empty();
 /// # Safety
-/// `ta` is a live typed array; `args_ptr` names `args_len` values (or is null).
+/// `ta` is a live typed array; the caller keeps it alive.
 #[inline(never)]
 pub(crate) unsafe fn dispatch_typed_array_method(
     ta: *mut TypedArrayHeader,
     method_name: &str,
-    args_ptr: *const f64,
-    args_len: usize,
+    args: crate::gc::RootedArgs<'_>,
 ) -> Option<f64> {
     match TYPED_ARRAY_METHOD_DISPATCH.get() {
-        Some(tower) => tower(ta, method_name, args_ptr, args_len),
+        Some(tower) => tower(ta, method_name, args),
         None => crate::family_never::byte_cells_not_installed(),
     }
 }
