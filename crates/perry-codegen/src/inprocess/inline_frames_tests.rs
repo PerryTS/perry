@@ -33,8 +33,8 @@ fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
             )
             .map_err(|e| anyhow!("{e}"))
     };
-    inline_forwarders(&module, &inline)?;
-    let prepared = prepare(&module).expect("an inlinable body");
+    let scopes = inline_forwarders(&module, &inline)?;
+    let prepared = prepare(&module, scopes).expect("an inlinable body");
     inline()?;
     let lines = stamp(&module, &prepared, true)?;
     Ok((lines, module.print_to_string().to_string()))
@@ -170,7 +170,7 @@ define double @caller(double %x) gc "statepoint-example" {
     super::super::global_init(&[]);
     let context = Context::create();
     let module = super::super::parse_ir_text(&context, ir, "strict_seam").unwrap();
-    let prepared = prepare(&module).unwrap();
+    let prepared = prepare(&module, own_scopes(&module)).unwrap();
     // Undo the refusal (the caller has its scope through `kept_body`).
     let caller = module.get_function("caller").unwrap().as_value_ref();
     let noinline = enum_kind("noinline");
@@ -332,4 +332,56 @@ define double @caller(double %x) {FRAME} gc "statepoint-example" {{
     assert_eq!(after.matches(body_call).count(), 1, "{after}");
     let caller = after.split("@caller(").nth(1).unwrap();
     assert!(!caller.contains("call double @"), "{after}");
+}
+
+/// The same with the module's own debug info and a local forwarder: inlining
+/// the forwarder deletes it, and its scopes (its subprogram, and the lexical
+/// block of its call) stay in the chain of the body that followed it. The
+/// chain names the body; the forwarder owns no frame.
+#[test]
+fn a_deleted_forwarder_of_a_module_with_debug_info_keeps_its_scopes() {
+    for call_scope in ["!6", "!8"] {
+        let ir = format!(
+            r#"
+declare void @may_collect()
+define double @perry_method_C_at(double %x) {FRAME} gc "statepoint-example" !dbg !7 {{
+  ret double %x, !dbg !DILocation(line: 0, scope: !7)
+}}
+define internal double @"perry_method_C_at$idx_u31_1$i32"(double %x) alwaysinline {FRAME} gc "statepoint-example" !dbg !5 {{
+  call void @may_collect(), !dbg !DILocation(line: 3, scope: !5)
+  ret double %x, !dbg !DILocation(line: 3, scope: !5)
+}}
+define internal double @"perry_method_C_at$idx_u31_1"(double %x) alwaysinline !dbg !6 {{
+  %v = call double @"perry_method_C_at$idx_u31_1$i32"(double %x), !dbg !DILocation(line: 0, scope: {call_scope})
+  ret double %v, !dbg !DILocation(line: 0, scope: !6)
+}}
+define double @caller(double %x) {FRAME} gc "statepoint-example" !dbg !9 {{
+  %v = call double @"perry_method_C_at$idx_u31_1"(double %x), !dbg !DILocation(line: 9, scope: !9)
+  ret double %v, !dbg !DILocation(line: 9, scope: !9)
+}}
+!llvm.dbg.cu = !{{!0}}
+!llvm.module.flags = !{{!2}}
+!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, emissionKind: LineTablesOnly)
+!1 = !DIFile(filename: "c.ts", directory: "")
+!2 = !{{i32 2, !"Debug Info Version", i32 3}}
+!3 = !DISubroutineType(types: !4)
+!4 = !{{}}
+!5 = distinct !DISubprogram(name: "body", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!6 = distinct !DISubprogram(name: "forwarder", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!7 = distinct !DISubprogram(name: "public", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!8 = !DILexicalBlockFile(scope: !6, file: !1, discriminator: 7)
+!9 = distinct !DISubprogram(name: "caller", file: !1, line: 8, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+"#
+        );
+        let (lines, after) = chains_of(&ir, "deleted_forwarder").unwrap();
+        assert!(
+            !after.contains("define internal double @\"perry_method_C_at$idx_u31_1\"("),
+            "the forwarder is deleted: {after}"
+        );
+        assert_eq!(
+            lines,
+            format!("{INLINE_CHAIN_LINE}1\tperry_method_C_at\n"),
+            "{after}"
+        );
+    }
 }
