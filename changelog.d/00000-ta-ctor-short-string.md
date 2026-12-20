@@ -1,0 +1,1 @@
+`new Uint8Array("8")` and every other typed-array constructor called with a String of at most five ASCII characters made an array of length 0: the inline form of a short String was read as a NaN length. The length is now ToIndex of the String (8), and an invalid one (`"-1"`) throws the RangeError.

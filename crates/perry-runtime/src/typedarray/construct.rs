@@ -49,7 +49,7 @@ pub extern "C" fn js_typed_array_new(kind: i32, val: f64) -> *mut TypedArrayHead
         let rooted = scope.root_nanbox_f64(val);
         return typed_array_new_from_heap_source(kind, &rooted);
     }
-    if !(0x7FFC..=0x7FFF).contains(&top16) {
+    if crate::value::JSValue::from_bits(bits).is_number() {
         // Issue #654: typed-array sources (`new Float64Array(otherTA)`)
         // arrive as raw `i64 → f64` bitcasts (no NaN-box tag) per the
         // typed-array constructor codegen. Without this arm the address
