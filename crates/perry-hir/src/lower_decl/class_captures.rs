@@ -349,6 +349,53 @@ impl CaptureDefinition {
     }
 }
 
+/// A derived default constructor forwards all arguments, including those
+/// consumed by a rest parameter or a dynamically selected ancestor.
+pub(super) fn default_constructor(
+    ctx: &mut LoweringContext,
+    name: &str,
+    class_offset: u32,
+    has_heritage: bool,
+) -> Function {
+    let (params, body) = if has_heritage {
+        let pid = ctx.fresh_local();
+        let params = vec![Param {
+            byte_offset: class_offset,
+            id: pid,
+            name: "__perry_dflt_args".to_string(),
+            ty: Type::Any,
+            default: None,
+            decorators: Vec::new(),
+            is_rest: true,
+            arguments_object: None,
+        }];
+        let body = vec![Stmt::Expr(Expr::SuperCallSpread(vec![CallArg::Spread(
+            Expr::LocalGet(pid),
+        )]))];
+        (params, body)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    Function {
+        byte_offset: class_offset,
+        id: ctx.fresh_func(),
+        name: format!("{}::constructor", name),
+        type_params: Vec::new(),
+        params,
+        return_type: Type::Void,
+        body,
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+        is_exported: false,
+        captures: Vec::new(),
+        decorators: Vec::new(),
+    }
+}
+
 pub fn synthesize_class_captures(
     ctx: &mut LoweringContext,
     name: &str,
@@ -938,59 +985,9 @@ pub fn synthesize_class_captures(
     // forced a ctor into existence. The SuperCall also routes known
     // user-class parents through the inline-parent-ctor arm so the
     // parent body runs, matching the no-own-ctor `new` path.
-    let mut ctor = match constructor.take() {
-        Some(c) => c,
-        None => {
-            // #5957: synthesize the REAL spec default ctor,
-            // `constructor(...args) { super(...args) }`. The previous
-            // fixed-arity approximation walked the nearest pending-ancestor
-            // ctor's USER arity and minted that many positional params — a
-            // REST-param ancestor counted as arity 1 (`new Drain("a","b","c")`
-            // forwarded only "a"), and an extends-EXPR / non-pending parent
-            // walked to arity 0 (ALL user args dropped: the #806 mixin's
-            // `seed` was undefined). One rest param + `SuperCallSpread`
-            // forwards everything for every parent shape; the spread-super
-            // dispatchers split user/cap slots by the registered signature cap
-            // count and pack ancestor rest params via the closure-rest table.
-            let (params, body) = if has_heritage {
-                let pid = ctx.fresh_local();
-                let params = vec![Param {
-                    byte_offset: class_offset,
-                    id: pid,
-                    name: "__perry_dflt_args".to_string(),
-                    ty: Type::Any,
-                    default: None,
-                    decorators: Vec::new(),
-                    is_rest: true,
-                    arguments_object: None,
-                }];
-                let body = vec![Stmt::Expr(Expr::SuperCallSpread(vec![CallArg::Spread(
-                    Expr::LocalGet(pid),
-                )]))];
-                (params, body)
-            } else {
-                (Vec::new(), Vec::new())
-            };
-            Function {
-                byte_offset: class_offset,
-                id: ctx.fresh_func(),
-                name: format!("{}::constructor", name),
-                type_params: Vec::new(),
-                params,
-                return_type: Type::Void,
-                body,
-                is_async: false,
-                is_generator: false,
-                is_strict: true,
-                was_plain_async: false,
-                was_unrolled: false,
-                construct_only: false,
-                is_exported: false,
-                captures: Vec::new(),
-                decorators: Vec::new(),
-            }
-        }
-    };
+    let mut ctor = constructor
+        .take()
+        .unwrap_or_else(|| default_constructor(ctx, name, class_offset, has_heritage));
     let mut ctor_id_map: std::collections::HashMap<LocalId, LocalId> =
         std::collections::HashMap::new();
     // #5437 (cross-module member-`new`): recover each capture from the

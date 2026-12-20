@@ -104,6 +104,15 @@ pub fn program_providers<'a>(
                 }
             }
         }
+        // A stream subclass's super() emits a stdlib call even when all
+        // uses of the instance are dynamic and there is no direct new.
+        if module
+            .classes
+            .iter()
+            .any(|class| class.web_stream_base().is_some())
+        {
+            walk.set.insert(STREAMS);
+        }
         for_each_expr(module, &mut |expr| walk.visit(expr));
     }
     let Walk {

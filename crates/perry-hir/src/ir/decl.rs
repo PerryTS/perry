@@ -368,7 +368,23 @@ pub fn is_cjs_record_export(name: &str) -> bool {
     name == CJS_RECORD_EXPORT
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebStreamBase {
+    Readable,
+    Writable,
+    Transform,
+}
+
 impl Class {
+    pub fn web_stream_base(&self) -> Option<WebStreamBase> {
+        match self.native_extends.as_ref()?.0.as_str() {
+            "readable_stream" => Some(WebStreamBase::Readable),
+            "writable_stream" => Some(WebStreamBase::Writable),
+            "transform_stream" => Some(WebStreamBase::Transform),
+            _ => None,
+        }
+    }
+
     /// The class has heritage and no constructor of its own: it runs the
     /// default derived constructor `constructor(...a) { super(...a) }`, and
     /// its field initializers are the registered `<class>_default_fields`

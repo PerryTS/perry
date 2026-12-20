@@ -1456,28 +1456,22 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_streams_strategy_high_water_mark", DOUBLE, &[DOUBLE]);
     module.declare_function("js_count_queuing_strategy_new", DOUBLE, &[DOUBLE]);
     module.declare_function("js_byte_length_queuing_strategy_new", DOUBLE, &[DOUBLE]);
-    // Issue #562: stream subclassing (`class X extends WritableStream` etc.).
-    // The unwrap helper is wrapped around every stream-FFI receiver so a
-    // subclass instance (NaN-boxed object pointer with the registry id
-    // stashed under `__perry_stream_handle__`) and a bare numeric
-    // handle are interchangeable. The `*_subclass_init` shims are
-    // invoked from `Expr::SuperCall` codegen for the three Web Stream
-    // base classes.
+    // Web Stream super() takes the receiver, options and queuing strategies.
     module.declare_function("js_stream_unwrap_handle", DOUBLE, &[DOUBLE]);
     module.declare_function(
         "js_readable_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     module.declare_function(
         "js_writable_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     module.declare_function(
         "js_transform_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     // `class X extends Request` / `extends Response`: `super(...)` shims that
     // allocate the underlying native fetch handle and stash it on `this`.

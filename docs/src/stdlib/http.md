@@ -220,6 +220,12 @@ Each call to `blob.stream()` returns a fresh `ReadableStream` of `Uint8Array`
 chunks. To unpack gzip data, pass `blob.stream().pipeThrough(new DecompressionStream("gzip"))`
 to `new Response(stream)` and await the response’s `arrayBuffer()`.
 
+A `ReadableStream` subclass can serve as the source or readable output of
+`pipeThrough()` and as the body of a `Response`. If you omit the constructor,
+the subclass forwards the source and queuing strategy to `ReadableStream`.
+An object created with `Object.create(ReadableStream.prototype)` has no stream
+state and cannot be piped.
+
 `Headers` and `FormData` are iterable and can be passed to
 `Object.fromEntries`, which respects an own `Symbol.iterator` override.
 Their default `[Symbol.iterator]()` methods return iterators whose `next()`

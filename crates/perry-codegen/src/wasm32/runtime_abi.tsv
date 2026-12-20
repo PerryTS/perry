@@ -3554,7 +3554,7 @@ js_readable_stream_pipe_through	f64	f64,f64,f64
 js_readable_stream_pipe_through_pair	f64	f64,f64,f64
 js_readable_stream_pipe_through_validate	f64	f64,f64,f64,f64
 js_readable_stream_pipe_to	ptr	f64,f64,f64
-js_readable_stream_subclass_init	f64	f64,f64,f64,f64,f64
+js_readable_stream_subclass_init	f64	f64,ptr,usize
 js_readable_stream_tee	f64	f64
 js_readable_stream_values	f64	f64
 js_reader_cancel	ptr	f64,f64
@@ -4509,7 +4509,7 @@ js_trace_events_flush_output	void
 js_transform_stream_new	f64	f64,f64,f64,f64,f64
 js_transform_stream_new_from_transformer_object	f64	f64,f64,f64
 js_transform_stream_readable	f64	f64
-js_transform_stream_subclass_init	f64	f64,f64,f64,f64,f64
+js_transform_stream_subclass_init	f64	f64,ptr,usize
 js_transform_stream_writable	f64	f64
 js_transition_ic_probe_report	void	
 js_trap_call	i32s	ptr,ptr
@@ -4999,7 +4999,7 @@ js_writable_stream_locked	f64	f64
 js_writable_stream_new	f64	f64,f64,f64,f64,f64
 js_writable_stream_new_from_sink_object	f64	f64,f64
 js_writable_stream_new_with_sink_type	f64	f64,f64,f64,f64,f64,f64
-js_writable_stream_subclass_init	f64	f64,f64,f64,f64,f64
+js_writable_stream_subclass_init	f64	f64,ptr,usize
 js_writable_stream_throw_invalid_sink	f64	
 js_write_barrier	void	i64,i64
 js_write_barrier_birth_slots	void	i64,i64,i32u,i32u

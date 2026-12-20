@@ -331,6 +331,17 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     .map(|slot| ctx.block().load(DOUBLE, &slot))
                     .unwrap_or(result));
             }
+            if let Some(base) = ctx
+                .classes
+                .get(&current_class_name)
+                .and_then(|c| c.web_stream_base())
+            {
+                let len = crate::expr::array_length::emit_array_length_i32(ctx, &arr);
+                let len = ctx.block().zext(I32, &len, I64);
+                let addr = ctx.block().array_elements_addr(&arr);
+                let ptr = ctx.block().inttoptr(I64, &addr);
+                return lower_stream_super_init(ctx, base, &ptr, &len);
+            }
             // Invoke the closest registered ancestor ctor through the
             // CLASS_CONSTRUCTORS registry. KNOWN GAP: constructions from
             // METHOD bodies (standalone-ctor path) currently lose the
@@ -604,6 +615,13 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     super_args,
                     *super_offset,
                 );
+            }
+            if let Some(base) = current_class.web_stream_base() {
+                let (args, roots) = crate::lower_call::lower_call_args_rooted(ctx, super_args)?;
+                let (ptr, len) = super::lower_js_args_array(ctx, &args);
+                let result = lower_stream_super_init(ctx, base, &ptr, &len);
+                roots.release(ctx);
+                return result;
             }
             let parent_name = match current_class.extends_name.as_deref() {
                 Some(s) => s.to_string(),
@@ -931,36 +949,6 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     if parent_name == "Array" {
                         let result = lower_array_super_init(ctx, super_args)?;
                         bind_derived_this_after_super(ctx);
-                        let current_class_name =
-                            ctx.class_stack.last().cloned().unwrap_or_default();
-                        crate::lower_call::apply_field_initializers_recursive(
-                            ctx,
-                            &current_class_name,
-                            crate::lower_call::FieldInitMode::SelfOnly,
-                        )?;
-                        return Ok(result);
-                    }
-                    // Issue #562: `class X extends WritableStream/ReadableStream/TransformStream`
-                    // — `super({ ... })` allocates an underlying stream registry handle and
-                    // stashes it on `this` under `__perry_stream_handle__`. Inherited methods
-                    // (`pipeTo`, `getWriter`, etc.) and arguments to `pipeTo`/`pipeThrough`
-                    // route the receiver through `js_stream_unwrap_handle` at the FFI site
-                    // so a subclass instance dispatches to the same FFIs a bare handle does.
-                    let stream_kind = match parent_name.as_str() {
-                        "ReadableStream" => Some("readable"),
-                        "WritableStream" => Some("writable"),
-                        "TransformStream" => Some("transform"),
-                        _ => None,
-                    };
-                    if let Some(kind) = stream_kind {
-                        let result = lower_stream_super_init(ctx, kind, super_args)?;
-                        bind_derived_this_after_super(ctx);
-                        // Per JS spec field initializers run AFTER super()
-                        // returns. Without this, `this.foo = []` declared
-                        // on the subclass never executes — instance reads
-                        // see uninitialized slots. Mirrors the equivalent
-                        // call in the user-class super branch below
-                        // (line ~4521). Refs #562.
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(

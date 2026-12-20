@@ -44,10 +44,25 @@ pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callbacks =
         [start_bits, write_bits, close_bits, abort_bits].map(|bits| scope.root_nanbox_f64(bits));
-    let (hwm, size_cb) = parse_strategy_value(hwm);
-    let [start_cb, write_cb, close_cb, abort_cb] =
-        callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
-    let id = alloc_writable_with_strategy(write_cb, close_cb, abort_cb, hwm, size_cb);
+    let (hwm, size) = strategy::writable_strategy(&scope, hwm);
+    start_writable(callbacks, hwm, size)
+}
+
+unsafe fn start_writable(
+    [start, write, close, abort]: [perry_runtime::gc::RuntimeHandle<'_>; 4],
+    hwm: f64,
+    size: perry_runtime::gc::RuntimeHandle<'_>,
+) -> f64 {
+    let [write_cb, close_cb, abort_cb] =
+        [write, close, abort].map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
+    let id = alloc_writable_with_strategy(
+        write_cb,
+        close_cb,
+        abort_cb,
+        hwm,
+        size.get_raw_mut_ptr::<ClosureHeader>() as i64,
+    );
+    let start_cb = closure_from_bits(start.get_nanbox_f64().to_bits());
     // #1545: WritableStream `start(controller)` fires synchronously at
     // construction (before any write), matching the WHATWG order
     // start → write → close. The controller arg is the stream's
@@ -64,11 +79,12 @@ pub unsafe extern "C" fn js_writable_stream_new_with_sink_type(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm: f64) -> f64 {
-    ensure_gc_registered();
     // Every field read may run a getter (JS): the sink and each value already
     // read are rooted across the later reads.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let sink = scope.root_nanbox_f64(sink);
+    let strategy = scope.root_nanbox_f64(hwm);
+    ensure_gc_registered();
     let field =
         |name: &[u8]| scope.root_nanbox_f64(stream_object_field(sink.get_nanbox_f64(), name));
     let sink_type = stream_object_field(sink.get_nanbox_f64(), b"type");
@@ -79,33 +95,14 @@ pub unsafe extern "C" fn js_writable_stream_new_from_sink_object(sink: f64, hwm:
         );
     }
 
-    let (hwm, size_cb) = parse_strategy_value(hwm);
-    let size = scope.root_raw_mut_ptr(size_cb as *mut ClosureHeader);
-    let (write, close, abort, start) = (
+    let (hwm, size) = strategy::writable_strategy(&scope, strategy.get_nanbox_f64());
+    let callbacks = [
+        field(b"start"),
         field(b"write"),
         field(b"close"),
         field(b"abort"),
-        field(b"start"),
-    );
-    let closure = |value: &perry_runtime::gc::RuntimeHandle<'_>| {
-        closure_from_bits(value.get_nanbox_f64().to_bits())
-    };
-    let id = alloc_writable_with_strategy(
-        closure(&write),
-        closure(&close),
-        closure(&abort),
-        hwm,
-        size.get_raw_mut_ptr::<ClosureHeader>() as i64,
-    );
-    let start_cb = closure(&start);
-    if start_cb != 0 {
-        js_closure_call1(
-            start_cb as *const ClosureHeader,
-            perry_runtime::closure::plain_call_receiver(),
-            state::writable_controller_value(id),
-        );
-    }
-    stream_value(id)
+    ];
+    start_writable(callbacks, hwm, size)
 }
 
 #[unsafe(no_mangle)]

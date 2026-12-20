@@ -4,9 +4,9 @@ use super::{
     acquire_reader, alloc_readable, alloc_readable_with_strategy, alloc_readable_with_type,
     alloc_uint8array_from_bytes, close_pending, closure_from_bits, ensure_gc_registered,
     invoke_start, js_promise_new, js_promise_reject, js_stream_unwrap_handle,
-    js_writable_stream_abort_inner, maybe_pull, native, read_high_water_mark,
-    read_queuing_strategy_size, reject_type_error, rs_rec, settle_stream_action_promise,
-    stream_action_promise, stream_id, stream_object_field, stream_value, tee, throw_type_error,
+    js_writable_stream_abort_inner, maybe_pull, native, reject_type_error, rs_rec,
+    settle_stream_action_promise, strategy::size_then_high_water_mark, stream_action_promise,
+    stream_id, stream_object_field, stream_value, tee, throw_type_error,
     throw_type_error_with_code, transform_writable_for_readable, try_call_stream_action, with_rs,
     AcquireError, JSValue, Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
 };
@@ -92,16 +92,13 @@ pub unsafe extern "C" fn js_readable_stream_new_with_strategy_and_source_type(
     // are rooted across them.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callbacks = [start_bits, pull_bits, cancel_bits].map(|bits| scope.root_nanbox_f64(bits));
-    let strategy = scope.root_nanbox_f64(strategy);
     let is_byte_stream = value_string_equals(source_type, b"bytes");
+    let (high_water_mark, size) = size_then_high_water_mark(&scope, strategy);
     let size_cb = if is_byte_stream {
         0
     } else {
-        read_queuing_strategy_size(strategy.get_nanbox_f64())
+        size.get_raw_mut_ptr::<ClosureHeader>() as i64
     };
-    let size = scope.root_raw_mut_ptr(size_cb as *mut ClosureHeader);
-    let high_water_mark = f64::from_bits(read_high_water_mark(strategy.get_nanbox_f64()));
-    let size_cb = size.get_raw_mut_ptr::<ClosureHeader>() as i64;
     let [start_cb, pull_cb, cancel_cb] =
         callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
     let id = alloc_readable_with_strategy(
@@ -112,9 +109,9 @@ pub unsafe extern "C" fn js_readable_stream_new_with_strategy_and_source_type(
         is_byte_stream,
         size_cb,
     );
-    let id = invoke_start(id);
-    maybe_pull(id);
-    stream_value(id)
+    let stream = state::Held::new(&scope, invoke_start(id));
+    maybe_pull(stream.id());
+    stream_value(stream.id())
 }
 
 #[unsafe(no_mangle)]
@@ -122,39 +119,49 @@ pub unsafe extern "C" fn js_readable_stream_new_from_source_object(
     source: f64,
     strategy: f64,
 ) -> f64 {
-    ensure_gc_registered();
+    from_source_object(source, strategy, state::alloc_rs)
+}
+
+pub(super) unsafe fn from_source_object(
+    source: f64,
+    strategy: f64,
+    create: impl FnOnce(super::ReadableStreamData, [i64; 4]) -> RsRef,
+) -> f64 {
     // Every field read may run a getter (JS): the source, the strategy and
     // each value already read are rooted across the later reads.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(source);
     let strategy = scope.root_nanbox_f64(strategy);
+    ensure_gc_registered();
+    let (high_water_mark, size) = size_then_high_water_mark(&scope, strategy.get_nanbox_f64());
     let field =
         |name: &[u8]| scope.root_nanbox_f64(stream_object_field(source.get_nanbox_f64(), name));
     let source_type = stream_object_field(source.get_nanbox_f64(), b"type");
     let is_byte_stream = value_string_equals(source_type, b"bytes");
-    let size = (!is_byte_stream).then(|| {
-        scope.root_nanbox_f64(perry_runtime::value::js_get_property(
-            strategy.get_nanbox_f64(),
-            b"size".as_ptr() as i64,
-            4,
-        ))
-    });
     let (start, pull, cancel) = (field(b"start"), field(b"pull"), field(b"cancel"));
-    let high_water_mark = f64::from_bits(read_high_water_mark(strategy.get_nanbox_f64()));
     let closure = |value: &perry_runtime::gc::RuntimeHandle<'_>| {
         closure_from_bits(value.get_nanbox_f64().to_bits())
     };
-    let id = alloc_readable_with_strategy(
-        closure(&start),
-        closure(&pull),
-        closure(&cancel),
-        high_water_mark,
+    let data = super::ReadableStreamData::new(
+        super::readable_high_water_mark(high_water_mark, is_byte_stream),
         is_byte_stream,
-        size.as_ref().map_or(0, closure),
     );
-    let id = invoke_start(id);
-    maybe_pull(id);
-    stream_value(id)
+    let stream = create(
+        data,
+        [
+            closure(&start),
+            closure(&pull),
+            closure(&cancel),
+            if is_byte_stream {
+                0
+            } else {
+                size.get_raw_mut_ptr::<ClosureHeader>() as i64
+            },
+        ],
+    );
+    let stream = state::Held::new(&scope, invoke_start(stream.0));
+    maybe_pull(stream.id());
+    stream_value(stream.id())
 }
 
 /// Internal helper: build a single-chunk readable stream from an owned
