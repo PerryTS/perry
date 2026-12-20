@@ -14,12 +14,11 @@ async function load() {
         const { dirname, join } = await import("node:path");
         return WebAssembly.compile(await readFile(join(dirname(await realpath(process.argv[1])), wasmFile)));
     }
-    // The page preloads the module, so this fetch takes the download already under way.
     const response = await fetch("./" + encodeURIComponent(wasmFile));
     if (!response.ok) throw new Error(wasmFile + ": HTTP " + response.status);
-    // compileStreaming compiles while the bytes arrive, but rejects any other Content-Type.
-    const type = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-    if (type === "application/wasm" && WebAssembly.compileStreaming) return WebAssembly.compileStreaming(response);
+    // compileStreaming rejects any Content-Type but exactly application/wasm, parameters included.
+    const type = (response.headers.get("Content-Type") || "").trim().toLowerCase();
+    if (type === "application/wasm") return WebAssembly.compileStreaming(response);
     return WebAssembly.compile(await response.arrayBuffer());
 }
 

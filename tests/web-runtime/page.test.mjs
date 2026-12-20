@@ -54,11 +54,16 @@ describe("fetch", () => {
 
 describe("loading the module", () => {
     const dir = compile(workspace(), program("page-load.ts"));
+    const countStreaming = () => {
+        const compileStreaming = WebAssembly.compileStreaming;
+        globalThis.streamed = 0;
+        WebAssembly.compileStreaming = source => (globalThis.streamed++, compileStreaming(source));
+    };
 
     eachEngine(({ open }) => {
-        test("compiles it as it streams in, and from its bytes under another Content-Type", async t => {
-            for (const type of ["application/wasm", "application/octet-stream"]) {
-                const { page } = await open(t, dir, { routes: {
+        test("streams only an exact application/wasm, and compiles the bytes under any other Content-Type", async t => {
+            for (const [type, streamed] of [["application/wasm", 1], ["application/octet-stream", 0], ["application/wasm; charset=utf-8", 0]]) {
+                const { page } = await open(t, dir, { init: countStreaming, routes: {
                     "**/*.wasm": async route => {
                         const response = await route.fetch();
                         return route.fulfill({ response, headers: { ...response.headers(), "content-type": type } });
@@ -66,6 +71,7 @@ describe("loading the module", () => {
                 } });
                 await until(page.printed, "loaded\n");
                 assert.equal(await exited(page), "0", type);
+                assert.equal(await page.evaluate(() => globalThis.streamed), streamed, type);
             }
         });
     });
