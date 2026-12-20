@@ -604,6 +604,19 @@ pub(in crate::builtins) fn bobj_method(
             ret_prim(m, call, p);
             m.cur_range = saved;
         }
+        // R-BUF-INHERITED: an ArrayBuffer, SharedArrayBuffer or DataView
+        // owns no property (25.1.4.1 AllocateArrayBuffer, 25.2.2.1, 25.3.2.1:
+        // internal slots only), so a member its prototype does not own
+        // (`toLocaleString`, `toString`, `valueOf`, `hasOwnProperty`, `then`)
+        // is its realm chain's (`Object.prototype`'s, 20.1.3) or absent, as
+        // for a Date: `Object.prototype.toLocaleString` (20.1.3.5) invokes
+        // `this.toString()` and uses no argument.
+        ("DataView" | "ArrayBuffer" | "SharedArrayBuffer", Some(n))
+            if members::ownless_inherited(&what, n).is_some() =>
+        {
+            let p = members::ownless_inherited(&what, n).expect("inherited");
+            realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
+        }
         // A method the buffer's or DataView's prototype chain declares
         // (`slice` spread, `toString`): its arguments converted,
         // its result a primitive.
