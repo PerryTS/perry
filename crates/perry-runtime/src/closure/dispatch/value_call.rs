@@ -150,15 +150,26 @@ pub(super) unsafe fn dispatch_explicit_this_call(
     // reach this generic value-call path with no static hint. Proxy ids encode
     // to small pointers, so real heap closures early-out of `js_proxy_is_proxy`.
     if crate::proxy_hooks::proxy_is_proxy(func_value) == 1 {
-        let arr = crate::array::js_array_alloc(0);
-        let mut a = arr;
-        if !args_ptr.is_null() {
-            for i in 0..args_len {
-                a = crate::array::js_array_push_f64(a, unsafe { *args_ptr.add(i) });
-            }
+        // The argument array's allocation and every push can collect: the
+        // arguments, the receiver and the callee are rooted first, and each
+        // argument is read from its root when it is pushed.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
+        let callee = scope.root_nanbox_f64(func_value);
+        let receiver = scope.root_nanbox_f64(this.as_f64());
+        // A collection in the array allocation happens before the array
+        // exists: the named point stands for it.
+        crate::gc::collection_point("value_call.proxy_args.alloc");
+        let mut a = crate::array::js_array_alloc(0);
+        for i in 0..args.len() {
+            a = crate::array::js_array_push_f64(a, args.at(i));
         }
         let arr_box = f64::from_bits(0x7FFD_0000_0000_0000 | (a as u64 & 0x0000_FFFF_FFFF_FFFF));
-        return crate::proxy_hooks::proxy_apply(func_value, this.as_f64(), arr_box);
+        return crate::proxy_hooks::proxy_apply(
+            callee.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+            arr_box,
+        );
     }
 
     // Dynamic `super()` for `class X extends <runtime value holding
