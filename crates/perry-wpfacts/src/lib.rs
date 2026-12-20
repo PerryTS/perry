@@ -24,6 +24,7 @@ pub mod call_kinds;
 pub mod canonical_numbers;
 mod const_arrays;
 mod const_numbers;
+mod copies;
 mod ctor_phase;
 mod decl_units;
 pub mod delta;
@@ -1523,6 +1524,8 @@ fn compute_act<'a>(
     let t2 = std::time::Instant::now();
     let mut laps = laps::Laps::new();
     g.resolve_param_guards();
+    g.copies = copies::Copies::new(&g.m);
+    laps.lap("copies");
     // I32 at rest (PR A): a field's representation (`FieldFacts::rep`, a
     // Number field's I32 or an `Arr` field's `elem`) reads int demand, so
     // demand is solved before the derive. It reads only the solved graph.

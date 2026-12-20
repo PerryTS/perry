@@ -51,12 +51,6 @@ pub(crate) fn collect(
     if !enabled() || m.aborted || m.unit_mode {
         return;
     }
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     // (module, offset) -> every receiver copy of the site; a site any copy
     // of which is no read is left out.
     let mut recvs: BTreeMap<(u32, u32), Option<Vec<NodeId>>> = BTreeMap::new();
@@ -67,7 +61,7 @@ pub(crate) fn collect(
         match (slot.as_mut(), e.op) {
             (Some(v), ElementOp::Read) => {
                 v.push(e.recv);
-                v.extend(copies.get(&e.recv).into_iter().flatten().copied());
+                v.extend(g.copies.of(e.recv).iter().copied());
             }
             _ => *slot = None,
         }

@@ -166,12 +166,12 @@ pub(crate) fn reaches(g: &Gen<'_>) -> Vec<(Birth, Reach)> {
     if by_tmpl.is_empty() || g.list_pushes.is_empty() {
         return out;
     }
-    let copies = crate::rest_elems::node_copies(m);
+    let copies = &g.copies;
     let mut seen: Vec<TmplId> = Vec::new();
     for p in &g.list_pushes {
         seen.clear();
         let nodes =
-            std::iter::once(p.recv).chain(copies.get(&p.recv).into_iter().flatten().copied());
+            std::iter::once(p.recv).chain(copies.of(p.recv).iter().copied());
         for n in nodes {
             for t in m.nodes[n as usize].pts.to_sorted() {
                 if t == crate::model::TOP {

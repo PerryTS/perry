@@ -211,6 +211,9 @@ pub struct Gen<'a> {
     /// NDISP2: every HIR-specialized member op (`member_ops`).
     pub(crate) member_ops: Vec<crate::member_ops::MemberOp>,
     pub(crate) element_sites: Vec<ElementSite>,
+    /// Every run's copy of each shared body node, for the derive: empty
+    /// until the solve has ended (`copies::Copies`).
+    pub(crate) copies: crate::copies::Copies,
     /// Check mode: every `+`, `-`, `*` operation (`zero_absorbs`).
     pub(crate) binary_sites: Vec<crate::zero_absorbs::BinarySite>,
     /// `(module, element_offset, value node)` of every `IndexGet` copy
@@ -1037,6 +1040,7 @@ impl<'a> Gen<'a> {
             store_sites: Vec::new(),
             folded_sites: Vec::new(),
             member_ops: Vec::new(),
+            copies: Default::default(),
             element_sites: Vec::new(),
             binary_sites: Vec::new(),
             element_values: Vec::new(),
