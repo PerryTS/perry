@@ -271,6 +271,24 @@ h.v = (globalThis as any).wid;
 console.log(h.v);
 "#,
     ),
+    // NARROWELSE1: the arms of an `if`, `?:` and `switch` start from the
+    // state before the first one; the after-state is their join.
+    (
+        "narrow_else_arms",
+        r#"function parse(stop: number, c: boolean, k: number): number {
+  let pos = 0;
+  let n = 0;
+  while (pos < stop) {
+    if (c) { pos = pos + 3; } else { n += pos; pos++; }
+    n += c ? (pos = pos + 1) : pos;
+    switch (k) { case 1: pos = pos + 2; break; case 2: n += pos; }
+    pos++;
+  }
+  return pos + n;
+}
+console.log(parse(10, process.argv.length > 5, process.argv.length));
+"#,
+    ),
     (
         "range_natives",
         r#"const arr = [1, 2, 3];
