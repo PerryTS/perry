@@ -1288,7 +1288,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_blob_slice", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     // Issue #1211: Blob / File constructors + object-URL registry.
     module.declare_function("js_blob_new", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
-    module.declare_function("js_file_new", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_file_new",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+    );
     module.declare_function("js_blob_options_endings", DOUBLE, &[DOUBLE]);
     module.declare_function("js_blob_options_type", DOUBLE, &[DOUBLE]);
     module.declare_function("js_blob_prepare", DOUBLE, &[DOUBLE, DOUBLE]);

@@ -241,27 +241,25 @@ fn apply_style_key(ctx: &mut FnCtx<'_>, handle: &str, key: &str, val: &Expr) -> 
                 );
             }
             "shadow" => {
-                {
-                    let (cr, cg, cb, ca, blur, dx, dy) = shadow_obj(ctx, val)?;
-                    ctx.pending_declares.push((
-                        "perry_ui_widget_set_shadow".to_string(),
-                        VOID,
-                        vec![I64, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
-                    ));
-                    ctx.block().call_void(
-                        "perry_ui_widget_set_shadow",
-                        &[
-                            (I64, handle),
-                            (DOUBLE, &cr),
-                            (DOUBLE, &cg),
-                            (DOUBLE, &cb),
-                            (DOUBLE, &ca),
-                            (DOUBLE, &blur),
-                            (DOUBLE, &dx),
-                            (DOUBLE, &dy),
-                        ],
-                    );
-                }
+                let (cr, cg, cb, ca, blur, dx, dy) = shadow_obj(ctx, val)?;
+                ctx.pending_declares.push((
+                    "perry_ui_widget_set_shadow".to_string(),
+                    VOID,
+                    vec![I64, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+                ));
+                ctx.block().call_void(
+                    "perry_ui_widget_set_shadow",
+                    &[
+                        (I64, handle),
+                        (DOUBLE, &cr),
+                        (DOUBLE, &cg),
+                        (DOUBLE, &cb),
+                        (DOUBLE, &ca),
+                        (DOUBLE, &blur),
+                        (DOUBLE, &dx),
+                        (DOUBLE, &dy),
+                    ],
+                );
             }
             "textDecoration" => {
                 // 0=none, 1=underline, 2=strikethrough — TS surface uses
@@ -403,7 +401,12 @@ fn runtime_padding_sides(
                 })
             },
         )?;
-        Ok((sides[0].clone(), sides[1].clone(), sides[2].clone(), sides[3].clone()))
+        Ok((
+            sides[0].clone(),
+            sides[1].clone(),
+            sides[2].clone(),
+            sides[3].clone(),
+        ))
     })
 }
 
@@ -453,7 +456,12 @@ fn runtime_color(
                 )
             },
         )?;
-        Ok((rgba[0].clone(), rgba[1].clone(), rgba[2].clone(), rgba[3].clone()))
+        Ok((
+            rgba[0].clone(),
+            rgba[1].clone(),
+            rgba[2].clone(),
+            rgba[3].clone(),
+        ))
     })
 }
 
@@ -663,13 +671,18 @@ fn shadow_obj(
 ) -> Result<(String, String, String, String, String, String, String)> {
     const BLACK25: (&str, &str, &str, &str) = ("0.0", "0.0", "0.0", "0.25");
     let Some(props) = extract_literal_options(ctx, val) else {
-        return with_config_reads(ctx, val, &["color", "blur", "offsetX", "offsetY"], |ctx, v| {
-            let (cr, cg, cb, ca) = runtime_color(ctx, &v[0], BLACK25)?;
-            let blur = config_or(ctx, &v[1], "0.0")?;
-            let dx = config_or(ctx, &v[2], "0.0")?;
-            let dy = config_or(ctx, &v[3], "0.0")?;
-            Ok((cr, cg, cb, ca, blur, dx, dy))
-        });
+        return with_config_reads(
+            ctx,
+            val,
+            &["color", "blur", "offsetX", "offsetY"],
+            |ctx, v| {
+                let (cr, cg, cb, ca) = runtime_color(ctx, &v[0], BLACK25)?;
+                let blur = config_or(ctx, &v[1], "0.0")?;
+                let dx = config_or(ctx, &v[2], "0.0")?;
+                let dy = config_or(ctx, &v[3], "0.0")?;
+                Ok((cr, cg, cb, ca, blur, dx, dy))
+            },
+        );
     };
     let mut cr = "0.0".to_string();
     let mut cg = "0.0".to_string();
@@ -736,7 +749,12 @@ fn gradient_obj(ctx: &mut FnCtx<'_>, val: &Expr) -> Result<(String, Rgba, Rgba)>
 }
 
 fn transparent() -> Rgba {
-    ("0.0".to_string(), "0.0".to_string(), "0.0".to_string(), "0.0".to_string())
+    (
+        "0.0".to_string(),
+        "0.0".to_string(),
+        "0.0".to_string(),
+        "0.0".to_string(),
+    )
 }
 
 /// The first two stops of a gradient's `stops` value known at run time

@@ -1608,7 +1608,11 @@ fn lower_stream_super_init_runtime(
             for read in passed {
                 vals.push(crate::expr::lower_expr(ctx, &at(read))?);
             }
-            vals.push(crate::lower_call::config_or(ctx, &at((1, "highWaterMark")), "1.0")?);
+            vals.push(crate::lower_call::config_or(
+                ctx,
+                &at((1, "highWaterMark")),
+                "1.0",
+            )?);
             let this_box = match ctx.this_stack.last().cloned() {
                 Some(slot) => ctx.block().load(DOUBLE, &slot),
                 None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
