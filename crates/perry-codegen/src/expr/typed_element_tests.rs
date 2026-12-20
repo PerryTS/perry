@@ -483,3 +483,6 @@ mod ta_hold;
 
 #[path = "ta_store_lane_tests.rs"]
 mod ta_store_lane;
+
+#[path = "int_cmp_declared_tests.rs"]
+mod int_cmp_declared;
