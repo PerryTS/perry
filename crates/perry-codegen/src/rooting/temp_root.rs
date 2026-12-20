@@ -832,7 +832,17 @@ impl RootedOperands {
                 let idx = idx.clone();
                 temp_root_get_double(ctx, &idx)
             }
-            None if self.reloadable[i] => crate::expr::lower_expr(ctx, operands[i])?,
+            None if self.reloadable[i] => {
+                // A group may be re-read at more than one point
+                // (`with_operands_rooted_across_reread`): what is lowered
+                // again here must have no effect. An update, assignment or
+                // call is never reloadable, it has a slot or a register.
+                debug_assert!(
+                    operand_is_reloadable(operands[i]),
+                    "re-reading an operand would evaluate it a second time"
+                );
+                crate::expr::lower_expr(ctx, operands[i])?
+            }
             None => self.values[i].clone(),
         })
     }

@@ -1329,6 +1329,7 @@ pub(super) fn compile_module_entry(
             i64_local_slots: std::collections::HashMap::new(),
             u8_lane_locals: std::collections::HashMap::new(),
             u8_lane_let: None,
+            u8_miss_arm: None,
             local_slot_reps: HashMap::new(),
             // #7109: this entry body selects canonical i32/u32/Str on the same
             // per-value rules as a function body. Phase 1 (#6903) excluded it
