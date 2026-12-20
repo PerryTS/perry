@@ -458,6 +458,7 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
     }
     // Co-occurrence, to the fixpoint.
     let sites = sites(g, copies);
+    let (fills, pushes) = (fill_calls(g, copies), push_reads(g, copies));
     loop {
         let mut changed = false;
         for (&(_, offset, _), recvs) in &sites {
@@ -472,6 +473,21 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
                 continue;
             }
             refuse(&mut cand, hit, "mixed site");
+            changed = true;
+        }
+        // Codegen encodes a birth by the offset of its `fill`: every fill
+        // call there bears an at-rest Array.
+        for (&(_, offset), recvs) in &fills {
+            let hit: Vec<TmplId> = recvs
+                .iter()
+                .flat_map(|&r| held(m, r, &cand, &mut buf))
+                .collect();
+            if hit.is_empty()
+                || offset != 0 && recvs.iter().all(|&r| only(m, r, &cand, &mut buf))
+            {
+                continue;
+            }
+            refuse(&mut cand, hit, "mixed fill");
             changed = true;
         }
         // A fill push stores encoded words: its receiver holds only Arrays
@@ -489,6 +505,11 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
                 && recvs
                     .iter()
                     .all(|&r| crate::push_fills::only_fill(m, r, &cand, p.fill))
+                && p.offset
+                    .and_then(|o| pushes.get(&(p.module, o)))
+                    .into_iter()
+                    .flatten()
+                    .all(|&r| crate::push_fills::only_len(m, r, &cand, p.fill))
             {
                 continue;
             }
@@ -500,6 +521,55 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
         }
     }
     (cand, refused)
+}
+
+/// The receivers of every `fill` call standing at the offset of a fused fill
+/// birth. A call inlined twice is two calls at one offset, and only one of
+/// them may be such a birth.
+fn fill_calls(
+    g: &Gen<'_>,
+    copies: &crate::copies::Copies,
+) -> std::collections::BTreeMap<(u32, u32), Vec<NodeId>> {
+    let mut out: std::collections::BTreeMap<(u32, u32), Vec<NodeId>> =
+        g.m.rest_fills
+            .iter()
+            .map(|f| ((f.module, f.offset), Vec::new()))
+            .collect();
+    if out.is_empty() {
+        return out;
+    }
+    for s in g.read_sites.iter().filter(|s| s.is_call && !s.value_call) {
+        if let Some(recvs) = out.get_mut(&(s.module, s.byte_offset)) {
+            if g.m.atoms[s.key as usize] == "fill" {
+                recvs.push(s.recv);
+                recvs.extend(copies.of(s.recv).iter().copied());
+            }
+        }
+    }
+    out
+}
+
+/// What the member reads standing at the offset of a fill push's receiver
+/// `this.k` yield: a copied constructor has its pushes at the same offsets.
+fn push_reads(
+    g: &Gen<'_>,
+    copies: &crate::copies::Copies,
+) -> std::collections::BTreeMap<(u32, u32), Vec<NodeId>> {
+    let mut out: std::collections::BTreeMap<(u32, u32), Vec<NodeId>> =
+        g.m.push_fill_pushes
+            .iter()
+            .filter_map(|p| Some(((p.module, p.offset?), Vec::new())))
+            .collect();
+    if out.is_empty() {
+        return out;
+    }
+    for &(mi, offset, _, n) in &g.load_sites {
+        if let Some(values) = out.get_mut(&(mi, offset)) {
+            values.push(n);
+            values.extend(copies.of(n).iter().copied());
+        }
+    }
+    out
 }
 
 /// The receiver of fill push `p`, with its copies.
