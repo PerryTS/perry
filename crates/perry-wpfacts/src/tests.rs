@@ -1938,6 +1938,7 @@ mod host_fs_read_effects;
 mod host_inspector_effects;
 mod host_performance_intl;
 mod host_stream_effects;
+mod web_stream_subclass;
 mod http_layout_birth;
 mod http_server_object;
 mod native_fs_effects;
