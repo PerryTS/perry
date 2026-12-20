@@ -4483,6 +4483,10 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
         if let Some(slot) = ctx.i32_counter_slots.get(id).cloned() {
             return Ok(Some(ctx.block().load(I32, &slot)));
         }
+        // R-TOINT32-LOCAL: ToInt32 of a lane local is its lane.
+        if let Some(int) = u8_arith::lower_local_toint32(ctx, *id)? {
+            return Ok(Some(int));
+        }
     }
 
     // Region proofs cover bounds-checked typed-array reads such as

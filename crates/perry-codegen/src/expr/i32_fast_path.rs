@@ -1070,6 +1070,21 @@ fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<
         .or_else(|| region_chain_operand_bits(ctx, op, neg_under_toint32(op, e)?))
         .or_else(|| data_view_read_operand_bits(ctx, op, e))
         .or_else(|| conditional_operand_bits(ctx, op, e))
+        .or_else(|| lane_local_operand_bits(ctx, op, e))
+}
+
+/// R-TOINT32-LOCAL: a lane local of R-U8-ARITH (`u8_arith::lower_let`) as
+/// the operand of a ToInt32 operator. Its value is a Number of the lane's
+/// range, NaN or `undefined`: ToNumeric runs no code, and ToInt32 is the
+/// lane's `i32`, 0 where the read missed.
+fn lane_local_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<u32> {
+    let Expr::LocalGet(id) = e else {
+        return None;
+    };
+    if !is_toint32_operand_op(op) {
+        return None;
+    }
+    super::u8_arith::local_toint32_bits(ctx, *id)
 }
 
 /// R-DV-LANE (a): a facts-proven DataView integer read
@@ -1213,6 +1228,14 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
         if region_chain_operand_bits(ctx, op, x).is_some() {
             let v = lower_chain_operand_i32(ctx, op, x)?;
             return Ok(ctx.block().sub(I32, "0", &v));
+        }
+    }
+    // R-TOINT32-LOCAL: a lane local under a ToInt32 operator is its lane.
+    if is_toint32_operand_op(op) {
+        if let Expr::LocalGet(id) = e {
+            if let Some(v) = super::u8_arith::lower_local_toint32(ctx, *id)? {
+                return Ok(v);
+            }
         }
     }
     if number_local_bitwise_leaf(ctx, op, e) {
