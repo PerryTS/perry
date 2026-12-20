@@ -191,6 +191,21 @@
 //! A nested loop that writes `i` ends the start reads before it (its body
 //! reads may run after its own write). Reads in another function body
 //! (a closure walked meanwhile) are never substituted.
+//!
+//! ## Arms that run instead of each other
+//!
+//! The branches of an `if`, of `?:` and the cases of a `switch` that no
+//! case falls into are walked one after the other, but at run time one runs
+//! instead of the other. The arm walked second starts from the `written`
+//! flags as they were before the first (`narrow_arm_start`): a write in the
+//! then branch (`pos = end`) does not make the else branch's read (`pos++`)
+//! read the end node, which would join the else branch's own write into a
+//! cycle the loop test does not clip. After the statement a narrowing is
+//! written when any arm wrote it (`narrow_arms_join`), each arm after its own
+//! leaving rule (`narrow_leave`). A case entered by falling through from the
+//! one before it (one that does not always exit) also starts from that
+//! case's state. `PERRY_FACTS_SABOTAGE=narrowelse` keeps only the last
+//! arm's flags after the statement (the negative control).
 
 use super::*;
 use perry_hir::{CompareOp, Expr, Stmt};
@@ -785,6 +800,44 @@ impl<'a> Gen<'a> {
             self.write_fns(f)
         } else {
             vec![f]
+        }
+    }
+
+    /// Exclusive arms (the branches of an `if`, of `?:`, the cases of a
+    /// `switch` one reaches only by its own test): every narrowing's
+    /// `written` now, whatever the leaving-write knob.
+    pub(crate) fn narrow_written_all(&self) -> Vec<bool> {
+        self.narrow.iter().map(|n| n.written).collect()
+    }
+
+    /// An arm that runs instead of the one walked before it starts from
+    /// `start` (taken before that arm), not from the state it left. A
+    /// narrowing pushed or popped since (`len` differs) leaves the state
+    /// as it is: the walk then keeps the arms in sequence, as before.
+    pub(crate) fn narrow_arm_start(&mut self, start: &[bool]) {
+        if start.len() != self.narrow.len() {
+            return;
+        }
+        for (n, &w) in self.narrow.iter_mut().zip(start) {
+            n.written = w;
+        }
+    }
+
+    /// After exclusive arms: a narrowing is written when any arm wrote it
+    /// (`arms` are the states the arms ended in, each after its own
+    /// `narrow_leave`). The sabotage `narrowelse` keeps the last arm only.
+    pub(crate) fn narrow_arms_join(&mut self, arms: &[Vec<bool>]) {
+        let n = self.narrow.len();
+        if arms.iter().any(|a| a.len() != n) {
+            return;
+        }
+        let arms = if self.narrow_else_sabotage {
+            &arms[arms.len() - 1..]
+        } else {
+            arms
+        };
+        for (i, x) in self.narrow.iter_mut().enumerate() {
+            x.written = arms.iter().any(|a| a[i]);
         }
     }
 

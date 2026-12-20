@@ -644,6 +644,8 @@ pub struct Gen<'a> {
     /// branch's writes are dropped from the reads after it, also a branch
     /// that falls through to them.
     pub leaving_write_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=narrowelse`: exclusive arms (`narrow_arms_join`) keep only the last arm's writes.
+    pub narrow_else_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=vardeclwrite`): a loop's
     /// `var` declarators are not writes of the local
     /// (`Gen::narrow_enter_loop`).
@@ -1193,6 +1195,7 @@ impl<'a> Gen<'a> {
             last_loop_test: None,
             compound_get: None,
             leaving_write_sabotage: false,
+            narrow_else_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
             jumps: 0,

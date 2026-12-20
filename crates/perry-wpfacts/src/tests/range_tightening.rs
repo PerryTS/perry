@@ -8,7 +8,7 @@
 use super::*;
 
 /// `(call text, key interval, in floor)` of every field read call of `src`.
-fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64)>, bool)> {
+pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64)>, bool)> {
     let pf = facts_with(src, cfg);
     let mut out = Vec::new();
     for mb in &pf.bindings {
@@ -28,7 +28,7 @@ fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64)>, bool)> 
     out
 }
 
-fn call(calls: &[(String, Option<(i64, i64)>, bool)], text: &str) -> (Option<(i64, i64)>, bool) {
+pub(super) fn call(calls: &[(String, Option<(i64, i64)>, bool)], text: &str) -> (Option<(i64, i64)>, bool) {
     let c = calls
         .iter()
         .find(|(t, ..)| t.starts_with(text))
@@ -40,7 +40,7 @@ const BOARD: &str = "class B {\n\
   board: number[] = new Array(128).fill(0);\n\
   at(i: number): number { return this.board[i] ?? 0; }\n";
 
-fn program(methods: &str, calls: &str) -> String {
+pub(super) fn program(methods: &str, calls: &str) -> String {
     format!("{BOARD}{methods}\n}}\nconst b = new B();\nconsole.log({calls});\n")
 }
 

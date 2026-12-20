@@ -404,6 +404,7 @@ mod pxtrap;
 mod quiet_sites;
 mod quiet_strings;
 mod r6defprop;
+mod narrow_else;
 mod range_tightening;
 mod raw1;
 mod reach_accessor;
