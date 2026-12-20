@@ -834,6 +834,10 @@ pub(crate) fn integral_checked(id: u32) {
     coverage::integral(id);
 }
 
+pub(crate) fn lane_local_checked(id: u32) {
+    coverage::lane_local(id);
+}
+
 pub(crate) fn const_length_checked(id: u32) {
     coverage::const_length(id);
 }

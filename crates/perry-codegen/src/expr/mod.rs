@@ -1522,6 +1522,12 @@ pub(crate) struct FnCtx<'a> {
     /// `SlotRep::I64`; it is never in `i32_counter_slots` or `locals` (a
     /// bound parameter keeps its unwritten entry slot in `locals`).
     pub i64_local_slots: std::collections::HashMap<u32, String>,
+    /// R-U8-ARITH lane locals (`u8_arith::lower_let`): a `const` whose
+    /// initializer is a lane value, held as the pair beside its own slot.
+    pub u8_lane_locals: std::collections::HashMap<u32, crate::expr::u8_arith::LaneLocal>,
+    /// The `const` the statement being lowered declares, when every later
+    /// read of it stands in a lane (`u8_arith::lane_only_let`).
+    pub u8_lane_let: Option<u32>,
 
     /// Whether this function context permits canonical-i32 storage selection.
     /// False for async / generator / `was_plain_async` bodies — the async-to-

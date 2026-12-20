@@ -257,6 +257,8 @@ fn lower_stmts_list(
     // Statements before this index had their closures born by one birth
     // table (`closure_births::try_lower_let_run`).
     let mut born_until = 0;
+    // The declarations of this list that may hold a lane pair (R-U8-ARITH).
+    let mut lane_lets = Vec::new();
     while i < stmts.len() {
         // N2: the held suffix of a method body starts here.
         fn_base::at_stmt(ctx, stmts, i)?;
@@ -275,6 +277,7 @@ fn lower_stmts_list(
             && limit == stmts.len()
             && class_first_loop::try_lower_versioned_tail(ctx, &stmts[i..], i, emit_shadow_clears)?
         {
+            crate::expr::u8_arith::end_lets(ctx, &lane_lets);
             return Ok(());
         }
         // Channel-reduction fusion: detect a length-3-or-4 sequence of
@@ -370,7 +373,11 @@ fn lower_stmts_list(
         crate::expr::class_guard_memo::before_stmt(ctx, stmts, i);
         crate::expr::map_entry_fusion::before_stmt(ctx, stmts, i);
         crate::layout_desc::create_families::before_stmt(ctx, stmts, i);
+        let lane_let = crate::expr::u8_arith::lane_only_let(stmts, i);
+        ctx.u8_lane_let = lane_let;
         let lowered = lower_stmt(ctx, &stmts[i]);
+        ctx.u8_lane_let = None;
+        lane_lets.extend(lane_let);
         crate::layout_desc::create_families::after_stmt(ctx);
         crate::expr::class_guard_memo::after_stmt(ctx);
         crate::expr::map_entry_fusion::after_stmt(ctx, stmts, i);
@@ -416,6 +423,7 @@ fn lower_stmts_list(
         }
         i += 1;
     }
+    crate::expr::u8_arith::end_lets(ctx, &lane_lets);
     Ok(())
 }
 
@@ -1025,6 +1033,8 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
         // read-before-declaration throws a spec ReferenceError. See the HIR
         // `Stmt::PreallocateTdzBoxes` doc and the runtime `js_box_get_bits`
         // choke point.
+        // A second writer of TAG_TDZ into a slot a `LocalGet` reads must also
+        // enter its ids in `tdz_seeded`: `u8_arith::runs_no_code` relies on it.
         Stmt::PreallocateTdzBoxes(ids) => emit_preallocate_boxes(ctx, ids, true),
 
         // #7933 follow-up (async-state RSS accumulation): a plain-async

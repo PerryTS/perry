@@ -495,9 +495,10 @@ pub(crate) enum Lane {
     /// INTSUM1 R-EXACT-SUM: an exact integer key past int32 (an i64 of an
     /// exact chain, `|k| < 2^53`); keys only.
     Wide(String),
-    /// R-U8-ARITH (store values only): `(v, nan, read)`, the Number
-    /// `nan ? NaN : v`; of a bare read (`read`) the value `nan ? undefined : v`.
-    U8(String, String, bool),
+    /// R-U8-ARITH (store values only): `(v, nan, miss)`, the Number `v`, or
+    /// when `nan` what `miss` names (`u8_arith::Miss`: NaN, or `undefined`
+    /// for a read no operator converted).
+    U8(String, String, super::u8_arith::Miss),
     /// R-KEY-INTEGRAL (keys only): a Number the facts prove an integer,
     /// finite, of any magnitude ([`integral_key`]); the double itself.
     Integral(String),
@@ -511,7 +512,7 @@ impl Lane {
             Lane::Num(v) | Lane::Integral(v) => v.clone(),
             Lane::Int(i) => ctx.block().sitofp(I32, i, DOUBLE),
             Lane::Wide(k) => ctx.block().sitofp(I64, k, DOUBLE),
-            Lane::U8(v, nan, read) => super::u8_arith::to_value(ctx.block(), v, nan, *read),
+            Lane::U8(v, nan, miss) => super::u8_arith::to_value(ctx.block(), v, nan, *miss),
         }
     }
 }
@@ -928,7 +929,7 @@ pub(crate) fn try_lower_store(
             // assignment get is `sitofp` of it, made only where it is used.
             let stored = if u8_lane {
                 let (v, nan) = super::u8_arith::lower(ctx, value)?;
-                Lane::U8(v, nan, super::u8_arith::is_read(value))
+                Lane::U8(v, nan, super::u8_arith::miss_of(ctx, value))
             } else if value_int || lane {
                 Lane::Int(super::lower_expr_as_i32(ctx, value)?)
             } else {
