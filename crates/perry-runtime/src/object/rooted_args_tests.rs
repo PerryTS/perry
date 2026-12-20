@@ -318,3 +318,53 @@ fn compiled_array_calls_read_every_operand_from_its_root() {
         value.get_nanbox_f64().to_bits()
     );
 }
+
+/// Longer than an inline string: the conversion's result is already a string,
+/// so the receiver's tag view is not taken again after it.
+const HEAP_KEY: &[u8] = b"a_key_on_the_heap";
+
+/// A key's `toString`: one moving minor, then [`HEAP_KEY`].
+extern "C" fn collecting_to_string(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    crate::gc::gc_collect_minor();
+    let key = crate::string::js_string_from_bytes(HEAP_KEY.as_ptr(), HEAP_KEY.len() as u32);
+    crate::value::js_nanbox_string(key as i64)
+}
+
+#[test]
+fn property_is_enumerable_reads_the_receiver_after_the_key_conversion() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let set = |object: &RuntimeHandle<'_>, name: &[u8], value: &RuntimeHandle<'_>| {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        crate::object::js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as *mut _,
+            key,
+            value.get_nanbox_f64(),
+        );
+    };
+    let closure = crate::closure::js_closure_alloc(
+        crate::fn_info!(collecting_to_string, 0; with_declared(0)),
+        0,
+    );
+    let to_string = scope.root_nanbox_f64(pointer(closure as usize));
+    let key = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
+    set(&key, b"toString", &to_string);
+    // A function: its own properties are found only by the closure arm, which
+    // reads the cell kind at the receiver's address.
+    let function = crate::closure::js_closure_alloc(
+        crate::fn_info!(collecting_to_string, 0; with_declared(0)),
+        0,
+    );
+    let receiver = scope.root_nanbox_f64(pointer(function as usize));
+    set(&receiver, HEAP_KEY, &scope.root_nanbox_f64(1.0));
+    let before = receiver.get_nanbox_f64().to_bits();
+    let answer = crate::object::js_object_property_is_enumerable(
+        receiver.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+    );
+    assert_ne!(receiver.get_nanbox_f64().to_bits(), before, "nothing moved");
+    assert_eq!(answer.to_bits(), crate::value::TAG_TRUE);
+}
