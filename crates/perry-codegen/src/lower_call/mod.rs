@@ -37,6 +37,8 @@ mod atomics;
 pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
+#[cfg(test)]
+mod nested_new_this_tests;
 pub(crate) mod buffer_intrinsic;
 mod builtin;
 mod builtin_table_gate;

@@ -1,0 +1,1 @@
+Fix a construction inside a scalar-replaced class instance (`class H { f = new P() }`): the inner class's field definitions and `this.x` stores now land on the inner instance instead of being dropped.
