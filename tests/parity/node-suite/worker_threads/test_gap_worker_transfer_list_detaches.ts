@@ -1,7 +1,7 @@
 // Worker.prototype.postMessage(value, transferList) detaches the buffer of
 // every view of a transferred buffer, however the list is given: an Array, the
 // options form, a Set, the options form holding a Set, a generator, an Array
-// whose @@iterator was replaced (the list is read through @@iterator). Sizes
+// whose @@iterator was replaced (the list is read by index). Sizes
 // below and above 4096 bytes, literal loop bounds.
 import { Worker } from "node:worker_threads";
 

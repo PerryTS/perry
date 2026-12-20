@@ -33,19 +33,14 @@ pub(super) fn clone_message_from_port(value: f64, transfer: f64, source: Lease) 
 }
 
 pub(super) fn clone_worker_data(value: f64, transfer: f64) -> SerializedValue {
-    match clone_with_admission(value, transfer, None, legacy_constructor_transfer) {
+    match clone_with_admission(
+        value,
+        transfer,
+        None,
+        perry_runtime::thread::worker_data_transfer_sequence,
+    ) {
         Ok(message) => message,
         Err(detail) => throw_data_clone_error(&detail),
-    }
-}
-
-fn legacy_constructor_transfer(transfer: f64) -> f64 {
-    if array_ptr_from_value(transfer).is_some() {
-        transfer
-    } else if object_ptr_from_value(transfer).is_some() {
-        get_object_field_from_value(transfer, "transfer")
-    } else {
-        js_undefined()
     }
 }
 

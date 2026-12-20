@@ -155,9 +155,7 @@ function port_wt_list_8192(): void {
   console.log("port-wt-list", 8192, ta.length, sum, undef, sum2, undef2);
 }
 
-// The list is read through @@iterator: a Set, the options form holding a Set,
-// a generator and an Array whose @@iterator was replaced are transfer lists
-// too, and what they yield is detached.
+// Sets and generators yield entries. Arrays supply their indexed values.
 function port_set_64(): void {
   const ta = new Uint8Array(64);
   for (let i = 0; i < 64; i++) ta[i] = (i * 7 + 3) & 255;

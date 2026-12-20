@@ -730,8 +730,11 @@ impl<'a> Gen<'a> {
                 );
                 let o = self.expr(fx, options);
                 let rb = self.m.reason("B3 transfer list");
-                let tl = self.load(o, Key::any());
-                let items = self.load(tl, Key::any());
+                // Web IDL sequence<object> consumes the transfer iterator,
+                // including a replacement on an Array.
+                let transfer = self.m.atom("transfer");
+                let tl = self.load(o, Key::Named(transfer));
+                let items = self.iterate(tl);
                 self.m.cons(
                     items,
                     Cons::Hard {
