@@ -385,7 +385,7 @@ fn lower_nan_tree(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, bool)> {
 /// Evaluate the operand `e` classified `k` and convert it
 /// (`arith_to_number`). A shadowed local's conversion is its shadow, which
 /// makes reading the local itself unnecessary.
-fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> {
+pub(crate) fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> {
     if k == Operand::Shadow {
         if let Some(number) = super::number_shadow::load(ctx, e) {
             return Ok(number);

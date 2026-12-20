@@ -210,6 +210,7 @@ pub(crate) use helpers::{
     is_global_this_builtin_name, lower_expr_with_expected_type, lower_js_args_array,
     unbox_ffi_str_arg, unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
 };
+pub(crate) use i32_fast_path::clamp_calls;
 pub(crate) use i32_fast_path::exact as exact_sum;
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{

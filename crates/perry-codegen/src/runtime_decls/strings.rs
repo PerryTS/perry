@@ -144,6 +144,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     if module.target_triple.starts_with("x86_64") {
         module.declare_function("llvm.x86.sse2.cvttsd2si64", I64, &["<2 x double>"]);
     }
+    module.declare_function("llvm.fptoui.sat.i8.f64", crate::types::I8, &[DOUBLE]);
     module.declare_function("llvm.sqrt.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.floor.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.roundeven.f64", DOUBLE, &[DOUBLE]);
