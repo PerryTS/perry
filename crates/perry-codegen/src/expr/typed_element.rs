@@ -914,6 +914,9 @@ pub(crate) fn try_lower_store(
     let u8_lane = !value_int
         && matches!(proven, Proof::Owner | Proof::OwnerOrView)
         && super::u8_arith::store_applies(ctx, kind, value);
+    // Its miss arm, for a statement (`u8_arith::MissArm`).
+    let miss_arm =
+        u8_lane && value_discarded && super::u8_arith::miss_arm_applies(ctx, value);
     let lane = !value_int
         && !u8_lane
         && value_discarded
@@ -928,7 +931,7 @@ pub(crate) fn try_lower_store(
     } else {
         (vec![object, index], vec![value])
     };
-    crate::rooting::with_operands_rooted_across(
+    crate::rooting::with_operands_rooted_across_reread(
         ctx,
         &rooted,
         &across,
@@ -941,17 +944,23 @@ pub(crate) fn try_lower_store(
             // Both int forms store the i32's low bits (Uint8Clamped: the
             // lane's exact value, clamped); the Number the exit and the
             // assignment get is `sitofp` of it, made only where it is used.
+            let mut miss = None;
             let stored = if u8_lane {
-                let (v, nan) = super::u8_arith::lower(ctx, value)?;
+                if miss_arm {
+                    miss = Some(super::u8_arith::miss_arm_begin(ctx, value));
+                }
+                let lowered = super::u8_arith::lower(ctx, value);
+                super::u8_arith::miss_arm_end(ctx);
+                let (v, nan) = lowered?;
                 Lane::U8(v, nan, super::u8_arith::miss_of(ctx, value))
             } else if value_int || lane {
                 Lane::Int(super::lower_expr_as_i32(ctx, value)?)
             } else {
                 Lane::Num(super::lower_expr(ctx, value)?)
             };
-            Ok((key, stored))
+            Ok((key, stored, miss))
         },
-        |ctx, values, (key, stored)| {
+        |ctx, values, (key, stored, miss), reread| {
             if ctx.block().is_terminated() {
                 return Ok(Some(match stored {
                     Lane::Num(v) => v,
@@ -977,6 +986,49 @@ pub(crate) fn try_lower_store(
                 proven,
                 held.clone(),
             );
+            // R-U8-ARITH miss arm: a read of the value that missed left the
+            // statement's value in `slot`; the statement's own `[[Set]]`
+            // stores it, with the receiver and key evaluated above, and
+            // joins the hot path here.
+            if let Some(arm) = miss {
+                let end = ctx.new_block("u8.miss.end");
+                let end_l = ctx.block_label(end);
+                ctx.block().br(&end_l);
+                ctx.current_block = arm.block;
+                super::u8_arith::miss_arm_same_depth(ctx, &arm);
+                #[cfg(test)]
+                if super::u8_arith::INJECT_RAW_CALL.with(|c| c.get()) {
+                    ctx.block().emit_raw("  call void @js_gc_collect()");
+                }
+                // Receiver and key as the operand group holds them, re-read
+                // here: the exit ran calls, and the hot path's re-read does
+                // not dominate this block. An int key is a register (no
+                // reference), lowered before the value.
+                let again = reread(ctx)?;
+                let cold_key = if key_int {
+                    key.number(ctx)
+                } else {
+                    again[1].clone()
+                };
+                let missed = ctx.block().load(DOUBLE, &arm.slot);
+                // A may-detach call: `LlBlock::call` refreshes the holds.
+                ctx.block().call(
+                    DOUBLE,
+                    "js_dyn_index_set_strict",
+                    &[
+                        (DOUBLE, &again[0]),
+                        (DOUBLE, &cold_key),
+                        (DOUBLE, &missed),
+                        (I32, if strict { "1" } else { "0" }),
+                    ],
+                );
+                ctx.block().br(&end_l);
+                ctx.current_block = end;
+                super::u8_arith::miss_arm_same_depth(ctx, &arm);
+                // Behind the join nothing of the hot statement is in scope:
+                // its value is discarded (`miss_arm` asks for that).
+                return Ok(Some(undefined_literal()));
+            }
             // The assignment's value; dead (and dropped) when discarded.
             let stored = stored.number(ctx);
             ctx.record_lowered_value(
@@ -2745,6 +2797,15 @@ pub(crate) fn try_lower_read_lane(
             "js_dyn_index_get",
             &[(DOUBLE, boxed), (DOUBLE, &key)],
         );
+        // The miss arm of a one-statement lane (`u8_arith::MissArm`): this
+        // exit finishes the statement; the read's value is the hot one and
+        // carries no flag.
+        if ctx.u8_miss_arm.is_some() {
+            super::u8_arith::miss_arm_finish(ctx, boxed, &fallback)?;
+            ctx.current_block = done;
+            super::u8_arith::miss_arm_hit(ctx, &lane);
+            return Ok(Some((lane, "false".to_owned())));
+        }
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(&fallback);
         let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);

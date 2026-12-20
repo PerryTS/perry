@@ -1528,6 +1528,10 @@ pub(crate) struct FnCtx<'a> {
     /// The `const` the statement being lowered declares, when every later
     /// read of it stands in a lane (`u8_arith::lane_only_let`).
     pub u8_lane_let: Option<u32>,
+    /// R-U8-ARITH miss arm (`u8_arith::MissArm`): set while the value tree
+    /// of a one-statement lane store is lowered; a lane read then ends its
+    /// cold arm by finishing the statement instead of merging a miss flag.
+    pub u8_miss_arm: Option<crate::expr::u8_arith::MissArm>,
 
     /// Whether this function context permits canonical-i32 storage selection.
     /// False for async / generator / `was_plain_async` bodies — the async-to-

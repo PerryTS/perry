@@ -1664,6 +1664,7 @@ pub(super) fn compile_function(
         i64_local_slots: std::collections::HashMap::new(),
         u8_lane_locals: std::collections::HashMap::new(),
         u8_lane_let: None,
+        u8_miss_arm: None,
         local_slot_reps: spec_i32_param_slots
             .keys()
             .map(|id| (*id, crate::expr::SlotRep::I32))

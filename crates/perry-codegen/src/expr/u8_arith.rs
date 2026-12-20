@@ -58,6 +58,45 @@
 //! other read is the ordinary slot. Nothing is assumed: the pair and the
 //! slot are written by the one declaration, from the same lowered tree.
 //!
+//! **The miss arm of a one-statement lane.** A store statement
+//! `x[k] = <tree>` whose value is discarded and whose tree has reads,
+//! literals, the binary lane operators and `Math.abs` only (no lane local,
+//! no `?:`), each read a binding indexed by a sum of bindings and literals,
+//! carries no miss flag at all ([`MissArm`]). The cold `[[Get]]` arm of its
+//! k-th read does not come back: it finishes the statement itself. It has
+//! the reads before it as the hot path's values (they hit) and its own
+//! `[[Get]]` result; it evaluates the rest of the tree as ordinary
+//! JavaScript over those, so every later read runs there for the first and
+//! only time, in source order; then the statement's own `[[Set]]` stores
+//! the value with the receiver and key the statement already evaluated, and
+//! control joins the hot path behind the store. Nothing is evaluated twice
+//! and nothing is tested that the read did not test already: the arm is the
+//! read's own miss exit, moved to the end of the statement.
+//!
+//! What the join may rely on. The exit runs calls (`[[Get]]`, the later
+//! reads, `[[Set]]`): each is a collection point and may detach or resize a
+//! buffer. (a) The store's receiver and key are the operand group's
+//! (`rooting::with_operands_rooted_across_reread`): the exit re-reads them
+//! from the group at its own `[[Set]]`, as the hot store does. The group is
+//! open at the exit and at the join alike and is released once, behind the
+//! join; the rooting scope depth is asserted equal at the three points.
+//! (b) The values the exit carries are a hot read's `i32` and its own
+//! `[[Get]]` result: a Number or `undefined`, never a reference, because
+//! the receiver is a proven typed array of an integer kind and the key a
+//! proven Number (`typed_element::proven_int_read`), so the access is
+//! TypedArrayGetElement. A `PERRY_VERIFY_FACTS` build checks at the carrier
+//! that it holds that result and that the result is a Number or
+//! `undefined`. (c) The hot path writes no binding between the first exit
+//! and the join: an arm tree has no assignment or update (`arm_tree`), and
+//! the key was evaluated before the value. (d) Behind the join nothing of the
+//! hot statement is in scope: its value is discarded and every `[[Set]]`
+//! and `[[Get]]` of the exit refreshed the typed-array holds like any other
+//! call (`LlBlock::refresh_ta_holds_after_call`).
+//! `PERRY_U8_ARITH_MISS_ARM=0` keeps the flag (A/B arm). Two negative
+//! controls: `PERRY_FACTS_SABOTAGE=u8missarm` makes the arm take a missed
+//! read as 0, `u8missref` as the array itself; a facts-verification build
+//! refuses both at the carrier.
+//!
 //! `PERRY_U8_ARITH=0` lowers nothing here (A/B arm);
 //! `PERRY_U8_ARITH_LOCALS=0` keeps lane locals and the nodes above off.
 //! Negative control `PERRY_FACTS_SABOTAGE=u8locals`: a lane local's read
@@ -90,6 +129,36 @@ fn locals_enabled() -> bool {
 fn sabotaged() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("u8locals"))
+}
+
+fn miss_arm_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        locals_enabled()
+            && !matches!(
+                std::env::var("PERRY_U8_ARITH_MISS_ARM").ok().as_deref(),
+                Some("0") | Some("off") | Some("false")
+            )
+    })
+}
+
+/// The negative controls of the miss arm: what its carrier gets instead of
+/// the missed `[[Get]]` result.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrong {
+    /// `u8missarm`: the Number 0.
+    Zero,
+    /// `u8missref`: the array itself, a heap reference.
+    Reference,
+}
+
+fn miss_arm_sabotaged() -> Option<Wrong> {
+    static ON: std::sync::OnceLock<Option<Wrong>> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("PERRY_FACTS_SABOTAGE").as_deref() {
+        Ok("u8missarm") => Some(Wrong::Zero),
+        Ok("u8missref") => Some(Wrong::Reference),
+        _ => None,
+    })
 }
 
 const I32_MIN: i64 = i32::MIN as i64;
@@ -635,6 +704,283 @@ pub(crate) fn end_lets(ctx: &mut FnCtx<'_>, ids: &[u32]) {
     for id in ids {
         ctx.u8_lane_locals.remove(id);
     }
+}
+
+/// The miss arm of a one-statement lane (the module docs), while the
+/// statement's value tree is lowered.
+#[derive(Debug)]
+pub(crate) struct MissArm {
+    /// The store's value tree.
+    value: Expr,
+    /// The slot an arm leaves the statement's value in, and the block that
+    /// stores it (`typed_element::try_lower_store`).
+    slot: String,
+    store_label: String,
+    /// The hot `i32` of each read lowered so far, in evaluation order.
+    done: Vec<String>,
+    /// `ctx.scoped_temp_roots.len()` where the arm opened.
+    depth: usize,
+}
+
+/// An index whose evaluation reads bindings and literals only.
+fn plain_index(e: &Expr) -> bool {
+    match e {
+        Expr::LocalGet(_) => true,
+        Expr::Binary {
+            op: BinaryOp::Add | BinaryOp::Sub,
+            left,
+            right,
+            ..
+        } => plain_index(left) && plain_index(right),
+        _ => literal(e).is_some(),
+    }
+}
+
+/// A lane tree the miss arm serves: reads of a binding at a plain index,
+/// literals, binary operators and `Math.abs`. [`lower`] and [`substitute`]
+/// visit its reads in the same order (evaluation order).
+fn arm_tree(e: &Expr) -> bool {
+    if literal(e).is_some() {
+        return true;
+    }
+    if let Some((object, index, _)) = read_parts(e) {
+        return matches!(object, Expr::LocalGet(_)) && plain_index(index);
+    }
+    match e {
+        Expr::Binary { left, right, .. } => arm_tree(left) && arm_tree(right),
+        Expr::MathAbs(x) => arm_tree(x),
+        _ => false,
+    }
+}
+
+/// Does a store statement with this value (discarded, a lane store:
+/// [`store_applies`]) take the miss arm? Only a value with an exit: one the
+/// operand group of the store takes as collecting, so the group protects
+/// the receiver and key across it.
+pub(crate) fn miss_arm_applies(ctx: &FnCtx<'_>, value: &Expr) -> bool {
+    miss_arm_enabled() && arm_tree(value) && crate::rooting::any_operand_may_collect(ctx, [value])
+}
+
+/// Opens the miss arm for the value tree lowered next: the value slot and
+/// the block the caller fills with the statement's `[[Set]]`.
+pub(crate) fn miss_arm_begin(ctx: &mut FnCtx<'_>, value: &Expr) -> MissArmStore {
+    // The set of bindings the hot path writes between an exit and the join
+    // is empty: the tree has reads, literals and operators only.
+    assert!(
+        arm_tree(value),
+        "R-U8-ARITH miss arm: the value tree may write a binding"
+    );
+    let slot = ctx.func.alloca_entry(DOUBLE);
+    let block = ctx.new_cold_block("u8.miss.store");
+    let store_label = ctx.block_label(block);
+    // A call-free loop copy (`stmt::loops::nopoll_clone`) cuts every block
+    // that holds a call and replays the iteration. It never holds a store:
+    // its admission refuses every element store, so no exit is cut there.
+    debug_assert_eq!(
+        ctx.nopoll_clone_depth, 0,
+        "R-U8-ARITH miss arm: a store inside a call-free loop copy"
+    );
+    let depth = ctx.scoped_temp_roots.len();
+    ctx.u8_miss_arm = Some(MissArm {
+        value: value.clone(),
+        slot: slot.clone(),
+        store_label,
+        done: Vec::new(),
+        depth,
+    });
+    MissArmStore { slot, block, depth }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test hook: put a raw collecting call line at the head of the exit's
+    /// store (a live hold region must refuse the function).
+    pub(crate) static INJECT_RAW_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What the store keeps of an open miss arm: the value slot, the block of
+/// the statement's `[[Set]]`, and the rooting scope depth the arm opened at.
+pub(crate) struct MissArmStore {
+    pub slot: String,
+    pub block: usize,
+    depth: usize,
+}
+
+/// The rooting scopes open here are the ones open where the arm began.
+pub(crate) fn miss_arm_same_depth(ctx: &FnCtx<'_>, arm: &MissArmStore) {
+    assert_eq!(
+        ctx.scoped_temp_roots.len(),
+        arm.depth,
+        "R-U8-ARITH miss arm: a rooting scope differs between the exit and the join"
+    );
+}
+
+/// Closes the miss arm (the value tree is lowered).
+pub(crate) fn miss_arm_end(ctx: &mut FnCtx<'_>) {
+    ctx.u8_miss_arm = None;
+}
+
+/// A read of the open miss arm hit: its hot `i32`.
+pub(crate) fn miss_arm_hit(ctx: &mut FnCtx<'_>, v: &str) {
+    if let Some(arm) = ctx.u8_miss_arm.as_mut() {
+        arm.done.push(v.to_owned());
+    }
+}
+
+/// `tree` with its first reads, in evaluation order, replaced by reads of
+/// `carriers`; later reads stay.
+fn substitute(tree: &Expr, carriers: &[u32], at: &mut usize) -> Expr {
+    if literal(tree).is_some() {
+        return tree.clone();
+    }
+    if read_parts(tree).is_some() {
+        let i = *at;
+        *at += 1;
+        return carriers
+            .get(i)
+            .map_or_else(|| tree.clone(), |carrier| Expr::LocalGet(*carrier));
+    }
+    match tree {
+        Expr::Binary {
+            op,
+            left,
+            right,
+            byte_offset,
+        } => {
+            let left = Box::new(substitute(left, carriers, at));
+            let right = Box::new(substitute(right, carriers, at));
+            Expr::Binary {
+                op: *op,
+                left,
+                right,
+                byte_offset: *byte_offset,
+            }
+        }
+        Expr::MathAbs(x) => Expr::MathAbs(Box::new(substitute(x, carriers, at))),
+        other => other.clone(),
+    }
+}
+
+/// Is `id` free to name a carrier: no binding of this function in any form,
+/// and no member of a facts set keyed by local id?
+fn carrier_id_free(ctx: &FnCtx<'_>, id: u32) -> bool {
+    !(ctx.locals.contains_key(&id)
+        || ctx.u8_lane_locals.contains_key(&id)
+        || ctx.scoped_temp_roots.iter().any(|(bound, _)| *bound == id)
+        || ctx.local_types.contains_key(&id)
+        || ctx.boxed_vars.contains(&id)
+        || ctx.closure_captures.contains_key(&id)
+        || ctx.module_globals.contains_key(&id)
+        || ctx.facts_number_locals.contains(&id)
+        || ctx.facts_number_cells.contains(&id)
+        || ctx.facts_int32_locals.contains(&id))
+}
+
+/// A facts-verification build checks the carrier of the missed read `read`:
+/// its slot holds the `[[Get]]` result `missed`, and that is a Number or
+/// `undefined`, not a heap reference.
+fn carrier_witness(ctx: &mut FnCtx<'_>, slot: &str, missed: &str, read: usize) {
+    if !crate::verify_facts::enabled() {
+        return;
+    }
+    let blk = ctx.block();
+    let held = blk.load(DOUBLE, slot);
+    let bits = blk.bitcast_double_to_i64(&held);
+    let got = blk.bitcast_double_to_i64(missed);
+    let same = blk.icmp_eq(I64, &bits, &got);
+    let number = crate::codegen::emit_plain_number_bits_test(blk, &bits);
+    let undefined = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    let plain = blk.or(I1, &number, &undefined);
+    let right = blk.and(I1, &same, &plain);
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::LaneLocal,
+        || serde_json::json!({ "miss_arm_read": read }),
+    );
+    crate::verify_facts::tick(ctx);
+    let miss = ctx.new_cold_block("u8.miss.verify_miss");
+    let next = ctx.new_cold_block("u8.miss.verified");
+    let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
+    ctx.block().cond_br(&right, &next_l, &miss_l);
+    ctx.current_block = miss;
+    let site = crate::verify_facts::site_arg(
+        ctx,
+        &format!("miss arm value of read {read}"),
+        crate::verify_facts::Fact::LaneLocal,
+        &[],
+    );
+    let _ = crate::verify_facts::check(
+        ctx,
+        I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, &held)],
+        &site,
+    );
+    ctx.block().unreachable();
+    ctx.current_block = next;
+}
+
+/// The cold arm of a read of the open miss arm, in the current block:
+/// `missed` is the `[[Get]]` result of the read of `receiver`. Evaluates the
+/// rest of the statement's value as ordinary JavaScript over the reads done
+/// so far (the hot path's values) and `missed`, leaves it in the arm's slot
+/// and branches to the statement's store. The block is terminated on return.
+pub(crate) fn miss_arm_finish(ctx: &mut FnCtx<'_>, receiver: &str, missed: &str) -> Result<()> {
+    let Some(arm) = ctx.u8_miss_arm.take() else {
+        anyhow::bail!("R-U8-ARITH: no miss arm is open");
+    };
+    let mut values = Vec::with_capacity(arm.done.len() + 1);
+    for v in &arm.done {
+        values.push(ctx.block().sitofp(I32, v, DOUBLE));
+    }
+    values.push(match miss_arm_sabotaged() {
+        None => missed.to_owned(),
+        Some(Wrong::Zero) => "0.0".to_owned(),
+        Some(Wrong::Reference) => receiver.to_owned(),
+    });
+    // Private bindings that hold those values while the rest is lowered.
+    // A carrier's slot is an entry alloca outside the frame homes, which the
+    // collector does not scan, and the rest of the tree runs calls. It holds
+    // no reference: a hot read's value is a Number, and the missed `[[Get]]`
+    // gives a Number or `undefined` (the module docs, (b)). Its id is one no
+    // binding, lane local, scoped root or facts set of this function names.
+    let mut carriers = Vec::with_capacity(values.len());
+    let mut carrier = u32::MAX - 1;
+    for value in &values {
+        while !carrier_id_free(ctx, carrier) {
+            carrier -= 1;
+        }
+        let slot = ctx.func.alloca_entry(DOUBLE);
+        ctx.block().store(DOUBLE, value, &slot);
+        ctx.locals.insert(carrier, slot.clone());
+        if carriers.len() == arm.done.len() {
+            carrier_witness(ctx, &slot, missed, arm.done.len());
+        }
+        carriers.push(carrier);
+        carrier -= 1;
+    }
+    let rest = substitute(&arm.value, &carriers, &mut 0);
+    // The hot path goes on after this block, so lowering the rest must leave
+    // nothing behind that says "computed" about code only the exit runs. A
+    // tree of binary operators, `Math.abs`, literals and locals (`arm_tree`)
+    // leaves: frame slots recorded as bound (`shadow_slots_bound` only lets
+    // a clear of a never-bound slot be skipped, so one more entry is one
+    // more clear), the native representation log, interned strings and
+    // module helpers.
+    let lowered = super::lower_expr(ctx, &rest);
+    for carrier in &carriers {
+        ctx.locals.remove(carrier);
+    }
+    let value = lowered?;
+    assert_eq!(
+        ctx.scoped_temp_roots.len(),
+        arm.depth,
+        "R-U8-ARITH miss arm: the exit leaves a rooting scope open"
+    );
+    let blk = ctx.block();
+    blk.store(DOUBLE, &value, &arm.slot);
+    blk.br(&arm.store_label);
+    ctx.u8_miss_arm = Some(arm);
+    Ok(())
 }
 
 /// Reads of local `id` in `e` that stand in a lane position: reached from

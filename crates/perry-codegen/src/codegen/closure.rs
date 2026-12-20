@@ -1619,6 +1619,7 @@ pub(super) fn compile_closure(
         i64_local_slots: std::collections::HashMap::new(),
         u8_lane_locals: std::collections::HashMap::new(),
         u8_lane_let: None,
+        u8_miss_arm: None,
         local_slot_reps: HashMap::new(),
         repsel_context_allows_canonical_i32: repsel_allows,
         // #7109 split the FIELD out of `repsel_context_allows_canonical_i32`;
