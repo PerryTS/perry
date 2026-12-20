@@ -72,7 +72,10 @@ fn record_absorbs(m: &mut Model) {
                 | RangeOp::ToNumber => 2,
                 _ => continue,
             };
-            if matches!(classify(m, src as NodeId, c), Use::Absorb)
+            if matches!(
+                classify(m, src as NodeId, c, &mut Ruled::default()),
+                Use::Absorb
+            )
                 && absorbs.insert((src as NodeId, dst))
             {
                 kinds[kind] += 1;
@@ -109,7 +112,29 @@ enum Use {
     Test,
 }
 
-fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
+/// The results an integer rule of one node makes (`Cons::Range`), read once
+/// per node: a flags word of a large program has thousands of ToNumeric uses,
+/// each asking for its own rule.
+#[derive(Default)]
+struct Ruled(Option<crate::pts::FxHashSet<NodeId>>);
+
+impl Ruled {
+    fn has(&mut self, m: &Model, n: NodeId, dst: NodeId) -> bool {
+        let results = || {
+            let cons = m.nodes[n as usize].cons.iter();
+            cons.filter_map(|c| match c {
+                Cons::Range { dst, .. } => Some(*dst),
+                _ => None,
+            })
+            .collect()
+        };
+        self.0.get_or_insert_with(results).contains(&dst)
+    }
+}
+
+/// What constraint `c` of node `n` does with the sign of a zero; `ruled`
+/// belongs to `n`.
+fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
     match *c {
         Cons::Range { op, dst, right, .. } => match op {
             // A loop test's bound: the clip passes the left operand's values.
@@ -156,11 +181,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         // A ToNumeric operand: its integer rule decides (above); without
         // one (`/`, `**`) the result depends on the sign.
         Cons::Arith { dst, .. } => {
-            let ruled = m.nodes[n as usize]
-                .cons
-                .iter()
-                .any(|c| matches!(c, Cons::Range { dst: d, .. } if *d == dst));
-            if ruled || m.zero_sign_sabotage {
+            if m.zero_sign_sabotage || ruled.has(m, n, dst) {
                 Use::Absorb
             } else {
                 Use::Observe
@@ -605,8 +626,9 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
             || (!nd.zs_known() && nd.prim & prim::NUM != 0);
         next.clear();
         if !seeded {
+            let mut ruled = Ruled::default();
             for c in nd.cons.iter() {
-                match classify(m, src, c) {
+                match classify(m, src, c, &mut ruled) {
                     // A guard's operand has the edge in `aside`.
                     Use::Absorb | Use::Test => {}
                     Use::Observe => {
