@@ -202,7 +202,10 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64) {
     };
     method(
         "close",
-        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.close")] reference export crate::server::server::object::close, 1; with_flags(perry_ffi::FN_BUILTIN)),
+        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.close", effects = {
+            calls(native("node:net.Server.prototype.close"), this = this, args = [arg(0)]);
+            returns(this)
+        })] reference export crate::server::server::object::close, 1; with_flags(perry_ffi::FN_BUILTIN)),
         0,
     );
     method(

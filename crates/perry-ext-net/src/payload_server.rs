@@ -350,8 +350,10 @@ fn listen_error(owner: f64, address: &str, port: i32, failure: tl::NetError) {
     };
     let error =
         super::payload_io::listen_error_value(&failure.code, errno, "listen", address, port);
-    events::queue_emit(owner.get(), "error", &[error]);
-    close(owner.get(), p::undefined());
+    events::queue_server(owner.get(), "error", Some(error));
+    // A failed bind releases its handle but never starts a server close.
+    // SAFETY: the rooted owner retains the link. No payload borrow is live.
+    unsafe { np::close_link(link(owner.get()), &SERVER) };
 }
 
 /// _listen2 consumes the normalized endpoint. A wrapper can call the saved
@@ -524,7 +526,7 @@ fn finish_listen(owner: f64, path: Option<String>) {
         (*payload).ext.async_id = provider::id(resource.get());
     }
     p::record_set(group.get(), provider::SERVER, resource.get());
-    events::queue_emit(owner.get(), "listening", &[]);
+    events::queue_server(owner.get(), "listening", None);
     provider::notify(resource.get());
 }
 
@@ -571,7 +573,7 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
         }
         if JsValue::from_bits(p::own_get(owner.get(), "_connections").to_bits()).to_number() == 0.0
         {
-            events::queue_emit(owner.get(), "close", &[]);
+            events::queue_server(owner.get(), "close", None);
         }
         return owner.get();
     }
@@ -608,7 +610,7 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
         Ok(owed) => owed,
         Err(failure) => {
             let error = socket::error(&failure.code, &failure.message());
-            events::queue_emit(owner.get(), "error", &[error]);
+            events::queue_server(owner.get(), "error", Some(error));
             return owner.get();
         }
     };
@@ -652,7 +654,7 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
             finish_group(group.get(), true);
         }
     } else if !owed {
-        events::queue_emit(owner.get(), "close", &[]);
+        events::queue_server(owner.get(), "close", None);
     }
     owner.get()
 }
@@ -822,9 +824,10 @@ fn finish_group(group: f64, synthetic: bool) {
     let owner = scope.root_nanbox(p::record_get(group.get(), "server"));
     let resource = scope.root_nanbox(p::record_get(group.get(), provider::SERVER));
     if synthetic {
-        events::queue_emit_in(resource.get(), owner.get(), "close", &[], true);
+        events::queue_server_in(resource.get(), owner.get(), "close", None, true);
     } else {
-        events::emit_in(resource.get(), owner.get(), "close", &[]);
+        let event = events::string("close");
+        events::server_emit_in(resource.get(), owner.get(), &[event]);
         provider::retire(resource.get());
     }
 }
@@ -962,7 +965,28 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
     let count = JsValue::from_bits(p::own_get(owner.get(), "_connections").to_bits()).to_number();
     let max = JsValue::from_bits(p::own_get(owner.get(), "maxConnections").to_bits());
     if max.is_number() && count >= max.to_number().max(0.0) {
-        events::emit(owner.get(), "drop", &[]);
+        // SAFETY: this sink still owns the unclaimed accept completion.
+        let endpoints = unsafe { tl::accepted_addresses(&*completion) };
+        let event = scope.root_nanbox(events::string("drop"));
+        let resource = scope.root_nanbox(provider::resource(owner.get()));
+        if let Some((local, remote)) = endpoints {
+            let data = scope.root_nanbox(f64::from_bits(
+                perry_ffi::alloc_null_proto_object(&[]).bits(),
+            ));
+            for (endpoint, address, port, family) in [
+                (local, "localAddress", "localPort", "localFamily"),
+                (remote, "remoteAddress", "remotePort", "remoteFamily"),
+            ] {
+                let text = events::string(&endpoint.address);
+                p::own_set(data.get(), address, text);
+                p::own_set(data.get(), port, f64::from(endpoint.port));
+                let version = events::string(if endpoint.family == 4 { "IPv4" } else { "IPv6" });
+                p::own_set(data.get(), family, version);
+            }
+            events::server_emit_in(resource.get(), owner.get(), &[event.get(), data.get()]);
+        } else {
+            events::server_emit_in(resource.get(), owner.get(), &[event.get()]);
+        }
         return; // The runtime closes the accepted install slot on return.
     }
     let resource = scope.root_nanbox(p::record_get(group.get(), provider::SERVER));
@@ -1030,12 +1054,8 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
     }
     let child_snapshot = super::payload_io::snapshot(child_link);
     let child_resource = scope.root_nanbox(provider::resource(child.get()));
-    events::emit_in(
-        child_resource.get(),
-        owner.get(),
-        "connection",
-        &[child.get()],
-    );
+    let event = events::string("connection");
+    events::server_emit_in(child_resource.get(), owner.get(), &[event, child.get()]);
     // Listener callbacks can close/reopen the child. Starting its read belongs
     // to whatever owner listeners requested; flow re-fetches its current T.
     if child_snapshot

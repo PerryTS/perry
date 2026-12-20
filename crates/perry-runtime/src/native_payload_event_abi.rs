@@ -159,6 +159,42 @@ pub extern "C" fn js_perry_event_emit_in_resource(
     }
 }
 
+/// Deliver `owner.emit(...args)` inside the provider, so even the method
+/// getter runs under the event's hooks and exception boundary.
+///
+/// # Safety
+/// `args` points to `len` live NaN-boxed values including the event name.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_event_emit_method_in_resource(
+    resource: f64,
+    owner: f64,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let resource = scope.root_nanbox_f64(resource);
+    let owner = scope.root_nanbox_f64(owner);
+    // SAFETY: the caller supplies the event name and its arguments.
+    let args = crate::node_stream::RootedArgs::new(&scope, unsafe {
+        std::slice::from_raw_parts(args, len)
+    });
+    match crate::async_hook_slots::owned_provider_scope_rooted(&scope, &resource, || {
+        let emit = crate::runtime_state_key!(b"emit").read_value(owner.get_nanbox_f64());
+        // SAFETY: reload the receiver and arguments after hooks and any getter.
+        args.with_live(|live| unsafe {
+            crate::closure::native_call_value_this(
+                emit,
+                crate::closure::JsThis::from_f64(owner.get_nanbox_f64()),
+                live.as_ptr(),
+                live.len(),
+            )
+        })
+    }) {
+        Ok(value) => value,
+        Err(error) => event_exception(error.value()),
+    }
+}
+
 /// Invoke a callback from a native event, preserving the ordinary receiver
 /// and the pump's uncaught path. It does not begin a deferred payload close.
 ///
@@ -241,6 +277,9 @@ mod keepalive {
     static EMIT: extern "C" fn(f64, f64, f64) -> f64 = js_perry_event_emit;
     #[used(compiler)]
     static EMIT_IN: extern "C" fn(f64, f64, f64, f64) -> f64 = js_perry_event_emit_in_resource;
+    #[used(compiler)]
+    static EMIT_METHOD: unsafe extern "C" fn(f64, f64, *const f64, usize) -> f64 =
+        js_perry_event_emit_method_in_resource;
     #[used(compiler)]
     static CALL: unsafe extern "C" fn(f64, f64, *const f64, usize) -> f64 = js_perry_event_call;
     #[used(compiler)]

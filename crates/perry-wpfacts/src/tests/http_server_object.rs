@@ -117,6 +117,111 @@ fn listen_without_a_callable_skips_the_once_getter() {
     );
 }
 
+/// A driver failure while closing reaches the server's `error` listener with
+/// the error's own `code`, `errno` and `syscall` (perry-ext-net
+/// payload_socket.rs `error`).
+#[test]
+fn a_failed_close_reports_the_error_fields() {
+    for make in ["http.createServer()", "net.createServer()"] {
+        let pf = facts(&format!(
+            r#"
+            import * as http from "node:http";
+            import * as net from "node:net";
+            class Result {{ code: any; errno: any; syscall: any; }}
+            const result = new Result();
+            const server: any = {make};
+            server.on("error", function (e: any) {{
+                result.code = e.code;
+                result.errno = e.errno;
+                result.syscall = e.syscall;
+            }});
+            server.close();
+            console.log(result.code, result.errno, result.syscall);
+        "#
+        ));
+        let result = tmpl(&pf, "Result");
+        for (key, prim) in [
+            ("code", crate::model::prim::STR),
+            ("errno", crate::model::prim::NUM),
+            ("syscall", crate::model::prim::STR),
+        ] {
+            let kind = &field(result, key).kind;
+            assert!(kind.top || kind.prims & prim != 0, "{make} {key}: {kind:?}");
+        }
+    }
+}
+
+/// HTTPSSERVER: an object from `https.Server.call(this)` forwards to a hidden
+/// server, which runs the `listen` and `close` callbacks with itself as
+/// `this` and no argument. The rows are shared by every server, so each
+/// server's callback has that second receiver. (Shown on an http server: a
+/// net or https server is an unknown value today, which hides receivers.)
+#[test]
+fn a_server_callback_may_run_on_a_hidden_https_server() {
+    for call in ["server.listen(0, cb);", "server.close(cb);"] {
+        let pf = facts(&format!(
+            r#"
+            import * as http from "node:http";
+            class Marker {{ value = 1; }}
+            class Result {{ first: any = 0; }}
+            const result = new Result();
+            const server: any = http.createServer();
+            server.marker = new Marker();
+            function cb(this: any, first: any) {{ console.log(this.marker); result.first = first; }}
+            {call}
+            console.log(result.first);
+        "#
+        ));
+        let read = pf
+            .sites
+            .iter()
+            .find(|s| s.key == "marker" && !s.access.is_store())
+            .expect("read in the callback");
+        let on = |name: &str| read.receivers.iter().any(|r| r.contains(name));
+        assert!(
+            !read.top
+                && read.receivers.len() == 2
+                && on("node:http.Server.prototype")
+                && on("node:https.Server.prototype"),
+            "{call} {read:?}"
+        );
+        let first = &field(tmpl(&pf, "Result"), "first").kind;
+        assert!(
+            !first.top && first.prims & crate::model::prim::UNDEF != 0,
+            "{call} {first:?}"
+        );
+    }
+}
+
+/// The second receiver costs a callback that does not use `this` nothing.
+#[test]
+fn a_net_server_callback_keeps_its_proven_fields() {
+    for call in ["server.listen(0, cb);", "server.close(cb);"] {
+        let pf = facts(&format!(
+            r#"
+            import * as net from "node:net";
+            class Payload {{ value = 0; }}
+            const obj = new Payload();
+            const server: any = net.createServer();
+            function cb() {{ obj.value = 7; }}
+            {call}
+            console.log(obj.value);
+        "#
+        ));
+        let at = pf
+            .sites
+            .iter()
+            .filter(|s| s.key == "value" && s.access.is_store())
+            .max_by_key(|site| site.byte_offset)
+            .expect("store in the callback");
+        assert!(
+            matches!(at.verdict, crate::Verdict::T0Mono),
+            "{call} {at:?}"
+        );
+        assert!(at.fixed_shape && !at.top, "{call} {at:?}");
+    }
+}
+
 /// S5 F9: the runtime emits 'request' through the server's own `emit` with
 /// the request node constructs from the server's IncomingMessage slot and
 /// the response it constructs with that request: the handler gets both,

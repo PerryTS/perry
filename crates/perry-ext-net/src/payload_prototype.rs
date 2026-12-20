@@ -476,7 +476,7 @@ unsafe extern "C" fn emit_close_if_drained(_: *const RawClosureHeader, this: JsT
     if !JsValue::from_bits(super::payload_server::get(owner.get(), "listening").to_bits()).to_bool()
         && p::own_get(owner.get(), "_connections") == 0.0
     {
-        super::payload_events::queue_emit(owner.get(), "close", &[]);
+        super::payload_events::queue_server(owner.get(), "close", None);
     }
     p::undefined()
 }
@@ -498,12 +498,19 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
         method(
             "_listen2",
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype._listen2", effects = {
-                // On bind or accept-start failure, listen_error closes the server
-                // and checks _connections before queuing close.
-                reads(field(this, _connections));
-                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("listening")], throws = host);
-                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("error"), fresh(Error.prototype)], throws = host);
-                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("close")], throws = host);
+                calls(field(this, emit), this = this, args = [str("listening")], throws = host);
+                reads(field(this, _connections), field(this, maxConnections));
+                stores(prim(num) -> field(this, _connections));
+                calls(field(this, emit), this = this, args = [str("connection"), fresh(node:net.Socket.prototype)], throws = host);
+                calls(field(this, emit), this = this, args = [str("drop"), fresh(null, fields = {
+                    localAddress: prim(str), localPort: prim(num), localFamily: prim(str),
+                    remoteAddress: prim(str), remotePort: prim(num), remoteFamily: prim(str)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("drop")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {
+                    code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined),
+                    address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                // A transport error after accept-start also initiates close.
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
                 throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
                 returns(prim(undefined))
             })] reference export crate::payload_prototype::setup_listen_handle, 6; with_length(6), with_flags(perry_ffi::FN_BUILTIN)),
@@ -512,6 +519,12 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
             "listen",
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listen", effects = {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
+                // HTTPSSERVER: an object from https.Server.call(this) forwards to a hidden
+                // server, which runs the callback with itself as `this`. Goes with that alias.
+                bind(last_arg);
+                when(local(0), callable, {
+                    calls(local(0), this = fresh(node:https.Server.prototype), args = [], throws = host);
+                });
                 reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
                     field(arg(0), backlog), field(arg(0), exclusive),
                     field(arg(0), ipv6Only), field(arg(0), reusePort));
@@ -519,9 +532,9 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num),
                     prim(num), prim(num | bool), prim(undefined), prim(num | undefined)]);
                 // A cluster bind can fail before dispatch to the receiver's _listen2.
-                reads(field(this, _connections));
-                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("error"), fresh(Error.prototype)], throws = host);
-                calls(native("node:events.EventEmitter.prototype.emit"), this = this, args = [str("close")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {
+                    code: prim(str), errno: prim(num), syscall: prim(str), address: prim(str),
+                    port: prim(num | undefined)})], throws = host);
                 throws(fresh(Error.prototype) | fresh(TypeError.prototype) | fresh(RangeError.prototype));
                 returns(this)
             })] reference export crate::payload_prototype::listen, 1; with_rest(0), with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
@@ -553,11 +566,31 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
         );
         method(
             "close",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.close")] reference export crate::payload_prototype::close_server, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)),
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype.close", effects = {
+                reads(field(this, _connections));
+                bind(arg(0));
+                when(local(0), callable, {
+                    calls(native("node:events.EventEmitter.prototype.once"), this = this,
+                        args = [str("close"), local(0)]);
+                    // The not-running wrapper forwards an error to the callback.
+                    calls(local(0), this = this, args = [fresh(Error.prototype, fields = {code: prim(str)})], throws = host);
+                    // HTTPSSERVER: the hidden server of an https.Server.call(this) object, see `listen`.
+                    calls(local(0), this = fresh(node:https.Server.prototype), args = [], throws = host);
+                });
+                // A driver failure reports socket::error's own data fields.
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {
+                    code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::close_server, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)),
         );
         method(
             "_emitCloseIfDrained",
-            perry_ffi::fn_info!(#[realm("node:net.Server.prototype._emitCloseIfDrained")] reference export crate::payload_prototype::emit_close_if_drained, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
+            perry_ffi::fn_info!(#[realm("node:net.Server.prototype._emitCloseIfDrained", effects = {
+                reads(field(this, _connections));
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
+                returns(prim(undefined))
+            })] reference export crate::payload_prototype::emit_close_if_drained, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)),
         );
         method(
             "_setupWorker",
