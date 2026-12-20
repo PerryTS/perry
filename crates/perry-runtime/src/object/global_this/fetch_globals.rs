@@ -833,6 +833,11 @@ pub(crate) extern "C" fn global_this_blob_thunk(
     let scope = crate::gc::RuntimeHandleScope::new();
     let parts = scope.root_nanbox_f64(parts);
     let options = scope.root_nanbox_f64(options);
+    // The parts are converted and `options` checked before an option is read.
+    let parts = scope.root_nanbox_f64(crate::object::blob_options::js_blob_prepare(
+        parts.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
     let endings = global_this_fetch_option(options.get_nanbox_f64(), b"endings");
     let endings = scope.root_nanbox_f64(endings);
     let type_value = global_this_fetch_option(options.get_nanbox_f64(), b"type");
@@ -859,6 +864,11 @@ pub(crate) extern "C" fn global_this_file_thunk(
     let parts = scope.root_nanbox_f64(parts);
     let name = scope.root_nanbox_f64(name);
     let options = scope.root_nanbox_f64(options);
+    // The parts are converted and `options` checked before an option is read.
+    let parts = scope.root_nanbox_f64(crate::object::blob_options::js_blob_prepare(
+        parts.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
     let endings = global_this_fetch_option(options.get_nanbox_f64(), b"endings");
     let endings = scope.root_nanbox_f64(endings);
     let type_value = global_this_fetch_option(options.get_nanbox_f64(), b"type");

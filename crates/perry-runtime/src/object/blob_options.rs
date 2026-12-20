@@ -23,7 +23,7 @@ pub extern "C" fn js_blob_options_endings(endings: f64) -> f64 {
         "transparent" => f64::from_bits(TAG_FALSE),
         "native" => f64::from_bits(TAG_TRUE),
         _ => {
-            let mut inspected = crate::validators::received::inspect_string_quoted(&text);
+            let mut inspected = inspect_string_lines(&text);
             // node cuts an inspected value past 128 UTF-16 units.
             let units: Vec<u16> = inspected.encode_utf16().collect();
             if units.len() > 128 {
@@ -37,6 +37,22 @@ pub extern "C" fn js_blob_options_endings(endings: f64) -> f64 {
     }
 }
 
+/// `util.inspect` of a string with the default options (node
+/// `formatPrimitive`): a string longer than 16 and than 76 UTF-16 units
+/// (`breakLength` 80 less 4) is split after each line break, each line
+/// quoted on its own, joined by ` +` and a new line indented by two.
+fn inspect_string_lines(text: &str) -> String {
+    use crate::validators::received::inspect_string_quoted;
+    let units = text.encode_utf16().count();
+    if units <= 76 {
+        return inspect_string_quoted(text);
+    }
+    text.split_inclusive('\n')
+        .map(inspect_string_quoted)
+        .collect::<Vec<_>>()
+        .join(" +\n  ")
+}
+
 /// `type`: ToString, undefined is "". File converts it before it reads
 /// `lastModified`.
 #[unsafe(no_mangle)]
@@ -47,6 +63,103 @@ pub extern "C" fn js_blob_options_type(ty: f64) -> f64 {
         crate::value::js_jsvalue_to_string(ty)
     };
     crate::value::js_nanbox_string(ptr as i64)
+}
+
+/// Is `part` kept as it is by node's `sourcesConverter` (a Blob, an
+/// ArrayBuffer or an ArrayBufferView)? Any other part is a DOMString.
+fn blob_part_kept(part: f64) -> bool {
+    let bits = part.to_bits();
+    let jv = crate::value::JSValue::from_bits(bits);
+    if jv.is_any_string() || bits >> 48 == crate::value::HANDLE_TAG >> 48 {
+        return true;
+    }
+    // A Blob subclass instance keeps its native handle in its backing.
+    if crate::object::js_fetch_unwrap_handle(part).to_bits() != bits {
+        return true;
+    }
+    bits >> 48 == 0x7FFD
+        && crate::buffer::is_registered_buffer((bits & 0x0000_FFFF_FFFF_FFFF) as usize)
+}
+
+/// The array `parts` names, if it is one (the shapes `js_blob_new` walks).
+fn blob_parts_array(parts: f64) -> Option<*const crate::array::ArrayHeader> {
+    let bits = parts.to_bits();
+    if bits >> 48 != 0x7FFD {
+        return None;
+    }
+    let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+    if !crate::value::addr_class::is_above_handle_band(addr)
+        || crate::buffer::is_registered_buffer(addr)
+    {
+        return None;
+    }
+    let arr = addr as *const crate::array::ArrayHeader;
+    let obj_type = unsafe {
+        (*((arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+            .obj_type
+    };
+    (crate::gc_type_is_array!(obj_type) || obj_type == crate::gc::GC_TYPE_LAZY_ARRAY).then_some(arr)
+}
+
+/// The first steps of the Blob constructor (node `lib/internal/blob.js`),
+/// before any option is read: the parts are converted (`sourcesConverter`:
+/// a part that is no Blob, ArrayBuffer or view is ToString'd, in order),
+/// then `options` must be a dictionary (`validateDictionary`: undefined,
+/// null, an object or a function), else TypeError ERR_INVALID_ARG_TYPE.
+/// Returns the converted parts: a new array when a part was converted, else
+/// `parts` itself. A `parts` that is no array is returned as it is.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_blob_prepare(parts: f64, options: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let parts = scope.root_nanbox_f64(parts);
+    let mut result = parts.get_nanbox_f64();
+    let needs = blob_parts_array(parts.get_nanbox_f64()).is_some_and(|arr| {
+        (0..crate::array::js_array_length(arr))
+            .any(|i| !blob_part_kept(f64::from_bits(crate::array::js_array_get(arr, i).bits())))
+    });
+    if needs {
+        let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
+        let mut i = 0;
+        // The length is read again after each part: a part's toString may
+        // change the array, as node's iteration sees it.
+        while let Some(arr) = blob_parts_array(parts.get_nanbox_f64()) {
+            if i >= crate::array::js_array_length(arr) {
+                break;
+            }
+            let part = f64::from_bits(crate::array::js_array_get(arr, i).bits());
+            let step = crate::gc::RuntimeHandleScope::new();
+            let part = if blob_part_kept(part) {
+                part
+            } else {
+                crate::value::js_nanbox_string(crate::value::js_jsvalue_to_string(part) as i64)
+            };
+            let part = step.root_nanbox_f64(part);
+            let pushed = crate::array::js_array_push_f64(
+                out.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
+                part.get_nanbox_f64(),
+            );
+            out.set_raw_mut_ptr(pushed);
+            i += 1;
+        }
+        result = crate::value::js_nanbox_pointer(
+            out.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64,
+        );
+    }
+    let o = crate::value::JSValue::from_bits(options.get_nanbox_f64().to_bits());
+    if !crate::validators::received::is_nullish(o)
+        && (o.is_bool()
+            || crate::validators::received::is_numeric(o)
+            || o.is_any_string()
+            || o.is_bigint()
+            || unsafe { crate::symbol::js_is_symbol(options.get_nanbox_f64()) != 0 })
+    {
+        crate::validators::received::throw_received_type_error(
+            "The \"options\" argument must be a dictionary. Received ",
+            options.get_nanbox_f64(),
+        );
+    }
+    result
 }
 
 /// The line break "native" endings write (node `os.EOL`).
