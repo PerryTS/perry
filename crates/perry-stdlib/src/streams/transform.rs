@@ -21,31 +21,45 @@ pub unsafe extern "C" fn js_transform_stream_new(
     writable_strategy: f64,
     readable_strategy: f64,
 ) -> f64 {
-    // The strategy getters are JS: the callbacks, the readable strategy and
-    // the writable size() are rooted across them.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let callbacks =
+    let [start, transform, flush] =
         [start_bits, transform_bits, flush_bits].map(|bits| scope.root_nanbox_f64(bits));
-    let readable_strategy = scope.root_nanbox_f64(readable_strategy);
-    let (writable_hwm, writable_size) = parse_strategy_value(writable_strategy);
-    let writable_size = scope.root_raw_mut_ptr(writable_size as *mut ClosureHeader);
-    let readable = if readable_strategy.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
+    let writable = scope.root_nanbox_f64(writable_strategy);
+    let readable = scope.root_nanbox_f64(readable_strategy);
+    new_transform_stream(&scope, start, writable, readable, || [transform, flush])
+}
+
+/// Node reads start, then the *readable* strategy (argument 3) before the
+/// writable one (argument 2), then the remaining transformer members. Each
+/// strategy reads highWaterMark before size, unlike a standalone stream.
+unsafe fn new_transform_stream<'s>(
+    scope: &'s perry_runtime::gc::RuntimeHandleScope,
+    start: perry_runtime::gc::RuntimeHandle<'s>,
+    writable: perry_runtime::gc::RuntimeHandle<'s>,
+    readable: perry_runtime::gc::RuntimeHandle<'s>,
+    algorithms: impl FnOnce() -> [perry_runtime::gc::RuntimeHandle<'s>; 2],
+) -> f64 {
+    let (r_hwm, r_size) = if readable.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
         (0.0, 0)
     } else {
-        parse_strategy_value(readable_strategy.get_nanbox_f64())
+        parse_strategy_value(readable.get_nanbox_f64())
     };
+    let r_size = scope.root_raw_mut_ptr(r_size as *mut ClosureHeader);
+    let (w_hwm, w_size) = parse_strategy_value(writable.get_nanbox_f64());
+    let w_size = scope.root_raw_mut_ptr(w_size as *mut ClosureHeader);
+    let [transform, flush] = algorithms();
     let [start_cb, transform_cb, flush_cb] =
-        callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
+        [start, transform, flush].map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
     alloc_transform_stream_with_strategies(
         start_cb,
         transform_cb,
         flush_cb,
         None,
+        (w_hwm, w_size.get_raw_mut_ptr::<ClosureHeader>() as i64),
         (
-            writable_hwm,
-            writable_size.get_raw_mut_ptr::<ClosureHeader>() as i64,
+            if r_hwm.is_nan() { 0.0 } else { r_hwm },
+            r_size.get_raw_mut_ptr::<ClosureHeader>() as i64,
         ),
-        readable,
     )
 }
 
@@ -74,15 +88,30 @@ unsafe fn alloc_transform_stream_with_strategies(
     (w_hwm, w_size_cb): (f64, i64),
     (r_hwm, r_size_cb): (f64, i64),
 ) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let [start, transform, flush, w_size, r_size] =
+        [start_cb, transform_cb, flush_cb, w_size_cb, r_size_cb]
+            .map(|cb| scope.root_raw_mut_ptr(cb as *mut ClosureHeader));
     ensure_gc_registered();
 
     // Allocate the readable side empty (controller is its own handle).
     // The transform's id comes first: its readable side is born owned by it
     // (its controller is a TransformStreamDefaultController).
     let id = next_stream_id();
-    let readable_id = alloc_readable_owned(0, 0, 0, r_hwm, false, r_size_cb, Some(id));
+    let readable = state::Held::new(
+        &scope,
+        alloc_readable_owned(
+            0,
+            0,
+            0,
+            r_hwm,
+            false,
+            r_size.get_raw_mut_ptr::<ClosureHeader>() as i64,
+            Some(id),
+        ),
+    );
     {
-        if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut() {
+        if let Some(s) = rs_rec(RsRef(readable.id())).as_deref_mut() {
             s.started = true;
             s.high_water_mark = if r_hwm.is_nan() { 0.0 } else { r_hwm.max(0.0) };
         }
@@ -91,9 +120,9 @@ unsafe fn alloc_transform_stream_with_strategies(
     // Allocate writable side; its write_cb is synthesized via the
     // dispatcher table below to invoke transform(chunk, controller).
     let writable_id = next_stream_id();
-    let ready = internal_promise();
-    let closed = internal_promise();
-    js_promise_resolve(ready, f64::from_bits(TAG_UNDEFINED));
+    let ready = scope.root_raw_mut_ptr(internal_promise());
+    let closed = scope.root_raw_mut_ptr(internal_promise());
+    js_promise_resolve(ready.get_raw_mut_ptr(), f64::from_bits(TAG_UNDEFINED));
     // Sentinel: write_cb=0, close_cb=0 — the dispatcher checks the writable's
     // `owner_transform` first and routes through the user transform_cb /
     // flush_cb instead.
@@ -101,14 +130,14 @@ unsafe fn alloc_transform_stream_with_strategies(
         0,
         0,
         0,
-        w_size_cb,
+        w_size.get_raw_mut_ptr::<ClosureHeader>() as i64,
         if w_hwm.is_nan() || w_hwm <= 0.0 {
             1.0
         } else {
             w_hwm
         },
-        ready,
-        closed,
+        ready.get_raw_mut_ptr(),
+        closed.get_raw_mut_ptr(),
     );
 
     writable.owner_transform = Some(id);
@@ -117,10 +146,10 @@ unsafe fn alloc_transform_stream_with_strategies(
         TsRef(id),
         TransformStreamData {
             props: Default::default(),
-            readable: stream_value(readable_id).to_bits(),
+            readable: stream_value(readable.id()).to_bits(),
             writable_handle: writable_id,
-            transform_cb,
-            flush_cb,
+            transform_cb: transform.get_raw_mut_ptr::<ClosureHeader>() as i64,
+            flush_cb: flush.get_raw_mut_ptr::<ClosureHeader>() as i64,
             native,
             backpressure: r_hwm <= 0.0,
             expando: Vec::new(),
@@ -132,11 +161,12 @@ unsafe fn alloc_transform_stream_with_strategies(
     // construction. The controller is the readable-side handle (same value the
     // transform/flush callbacks receive), so `controller.enqueue(c)` /
     // `controller.terminate()` / `controller.error(e)` act on the readable.
-    if start_cb != 0 {
+    let start_cb = start.get_raw_mut_ptr::<ClosureHeader>();
+    if !start_cb.is_null() {
         js_closure_call1(
-            start_cb as *const ClosureHeader,
+            start_cb,
             perry_runtime::closure::plain_call_receiver(),
-            controller_value(readable_id),
+            controller_value(readable.id()),
         );
     }
     stream_value(id)
@@ -148,24 +178,25 @@ pub unsafe extern "C" fn js_transform_stream_new_from_transformer_object(
     writable_strategy: f64,
     readable_strategy: f64,
 ) -> f64 {
-    ensure_gc_registered();
     // Every field read may run a getter (JS): the transformer, the strategies
     // and each value already read are rooted across the later reads.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let transformer = scope.root_nanbox_f64(transformer);
     let writable_strategy = scope.root_nanbox_f64(writable_strategy);
     let readable_strategy = scope.root_nanbox_f64(readable_strategy);
+    ensure_gc_registered();
     let field = |name: &[u8]| {
         scope.root_nanbox_f64(stream_object_field(transformer.get_nanbox_f64(), name))
     };
-    let (start, transform, flush) = (field(b"start"), field(b"transform"), field(b"flush"));
-    js_transform_stream_new(
-        start.get_nanbox_f64(),
-        transform.get_nanbox_f64(),
-        flush.get_nanbox_f64(),
-        writable_strategy.get_nanbox_f64(),
-        readable_strategy.get_nanbox_f64(),
-    )
+    field(b"readableType");
+    field(b"writableType");
+    let start = field(b"start");
+    new_transform_stream(&scope, start, writable_strategy, readable_strategy, || {
+        let transform = field(b"transform");
+        let flush = field(b"flush");
+        field(b"cancel");
+        [transform, flush]
+    })
 }
 
 #[unsafe(no_mangle)]

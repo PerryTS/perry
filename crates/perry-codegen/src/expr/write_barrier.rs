@@ -1376,261 +1376,39 @@ fn emit_jsvalue_slot_store_on_block_inner(
     Some(value_bits)
 }
 
-/// Issue #562 — `super({ ... })` for `class X extends ReadableStream`,
-/// `WritableStream`, or `TransformStream`. Extracts the underlying
-/// source/sink/transformer callbacks from the inline object literal,
-/// lowers each one (TAG_UNDEFINED for missing fields), and calls the
-/// runtime `*_subclass_init` shim — which allocates the stream registry
-/// handle and stashes it on `this` under `__perry_stream_handle__`.
-///
-/// `kind` is one of `"readable"` / `"writable"` / `"transform"` —
-/// matches the SuperCall arm's `parent_name` switch in expr.rs.
+/// Both forms of super pass the already evaluated options to the same
+/// initializer. Getters and callbacks run before derived field initializers.
 pub(crate) fn lower_stream_super_init(
     ctx: &mut FnCtx<'_>,
-    kind: &str,
-    super_args: &[Expr],
+    base: perry_hir::WebStreamBase,
+    args: &str,
+    len: &str,
 ) -> Result<String> {
-    let undef_lit = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-
-    // Pre-extract field exprs so we don't hold a borrow across `lower_expr`.
-    let opts_props: Option<Vec<(String, Expr)>> = match super_args.first() {
-        Some(first) => crate::lower_call::extract_literal_options(ctx, first),
-        None => None,
+    use perry_hir::WebStreamBase;
+    let slot = ctx
+        .this_stack
+        .last()
+        .cloned()
+        .expect("stream super receiver");
+    let this = ctx.block().load(DOUBLE, &slot);
+    let init = match base {
+        WebStreamBase::Readable => "js_readable_stream_subclass_init",
+        WebStreamBase::Writable => "js_writable_stream_subclass_init",
+        WebStreamBase::Transform => "js_transform_stream_subclass_init",
     };
-    let qstrat_props: Option<Vec<(String, Expr)>> = match super_args.get(1) {
-        Some(second) => crate::lower_call::extract_literal_options(ctx, second),
-        None => None,
-    };
-    if (super_args.first().is_some() && opts_props.is_none())
-        || (super_args.get(1).is_some() && qstrat_props.is_none())
-    {
-        return lower_stream_super_init_runtime(ctx, kind, super_args);
-    }
-
-    // Lower the canonical callback set per stream kind. Fields not
-    // present (or callable arg shape that isn't an inline literal) fall
-    // back to TAG_UNDEFINED — matches the existing `new ReadableStream
-    // / WritableStream / TransformStream` lowerings in
-    // `lower_call/builtin.rs`.
-    // #11789 sweep: every option value, the stream-strategy `highWaterMark`
-    // included, is lowered and rooted FIRST, in source order, each across the
-    // ones after it (the callbacks are closures, so each is an allocation and
-    // `start` is held while `pull` is built). They are read back together
-    // below the last one and only then assigned to their callback slot.
-    const START: usize = 0;
-    const PULL: usize = 1;
-    const CANCEL: usize = 2;
-    const WRITE: usize = 3;
-    const CLOSE: usize = 4;
-    const ABORT: usize = 5;
-    const TRANSFORM: usize = 6;
-    const FLUSH: usize = 7;
-    const HWM: usize = 8;
-    let mut operands: Vec<&Expr> = Vec::new();
-    let mut targets: Vec<Option<usize>> = Vec::new();
-    if let Some(props) = &opts_props {
-        for (k, vexpr) in props {
-            let target = match (kind, k.as_str()) {
-                ("readable", "start") => Some(START),
-                ("readable", "pull") => Some(PULL),
-                ("readable", "cancel") => Some(CANCEL),
-                ("writable", "write") => Some(WRITE),
-                ("writable", "close") => Some(CLOSE),
-                ("writable", "abort") => Some(ABORT),
-                ("transform", "start") => Some(START),
-                ("transform", "transform") => Some(TRANSFORM),
-                ("transform", "flush") => Some(FLUSH),
-                // Lowered for side effects (closure-capture collection,
-                // string-pool registration, etc.) but the value is discarded.
-                _ => None,
-            };
-            operands.push(vexpr);
-            targets.push(target);
-        }
-    } else if let Some(first) = super_args.first() {
-        // Caller passed something that isn't a recognized shape — lower
-        // for side effects so closure analysis stays consistent.
-        operands.push(first);
-        targets.push(None);
-    }
-    if let Some(qprops) = &qstrat_props {
-        for (k, vexpr) in qprops {
-            operands.push(vexpr);
-            targets.push((k == "highWaterMark").then_some(HWM));
-        }
-    } else if let Some(second) = super_args.get(1) {
-        operands.push(second);
-        targets.push(None);
-    }
-    let (operand_values, stream_group) =
-        crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
-    let mut slots: [String; 8] = std::array::from_fn(|_| undef_lit.clone());
-    let mut hwm = double_literal(1.0);
-    for (target, value) in targets.iter().zip(operand_values) {
-        match target {
-            Some(HWM) => hwm = value,
-            Some(slot) => slots[*slot] = value,
-            None => {}
-        }
-    }
-    let [start, pull, cancel, write, close, abort, transform, flush] = slots;
-
-    // `this` (NaN-boxed pointer) — the runtime shim stashes the handle
-    // on it via `js_object_set_field_by_name`.
-    let this_slot = ctx.this_stack.last().cloned();
-    let this_box = match this_slot {
-        Some(slot) => ctx.block().load(DOUBLE, &slot),
-        None => undef_lit.clone(),
-    };
-
-    let runtime_fn = match kind {
-        "readable" => "js_readable_stream_subclass_init",
-        "writable" => "js_writable_stream_subclass_init",
-        "transform" => "js_transform_stream_subclass_init",
-        _ => unreachable!("lower_stream_super_init: unexpected kind {}", kind),
-    };
-
-    let blk = ctx.block();
-    match kind {
-        "readable" => {
-            blk.call(
-                DOUBLE,
-                runtime_fn,
-                &[
-                    (DOUBLE, &this_box),
-                    (DOUBLE, &start),
-                    (DOUBLE, &pull),
-                    (DOUBLE, &cancel),
-                    (DOUBLE, &hwm),
-                ],
-            );
-        }
-        "writable" => {
-            blk.call(
-                DOUBLE,
-                runtime_fn,
-                &[
-                    (DOUBLE, &this_box),
-                    (DOUBLE, &write),
-                    (DOUBLE, &close),
-                    (DOUBLE, &abort),
-                    (DOUBLE, &hwm),
-                ],
-            );
-        }
-        "transform" => {
-            blk.call(
-                DOUBLE,
-                runtime_fn,
-                &[
-                    (DOUBLE, &this_box),
-                    (DOUBLE, &start),
-                    (DOUBLE, &transform),
-                    (DOUBLE, &flush),
-                    (DOUBLE, &hwm),
-                ],
-            );
-        }
-        _ => unreachable!(),
-    }
-    stream_group.release(ctx);
-
-    Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
-}
-
-/// `super(source, strategy[, readableStrategy])` of a web stream subclass
-/// whose source or strategy is no literal: every argument is evaluated, then
-/// the objects are read at run time ([[Get]]) in the order Node's stream
-/// constructors read them (keys the runtime shim does not take are read
-/// too); an absent `highWaterMark` is 1.
-fn lower_stream_super_init_runtime(
-    ctx: &mut FnCtx<'_>,
-    kind: &str,
-    super_args: &[Expr],
-) -> Result<String> {
-    // (object: 0 source, 1 strategy, 2 readable strategy; key)
-    let reads: &[(usize, &str)] = match kind {
-        "readable" => &[
-            (1, "size"),
-            (1, "highWaterMark"),
-            (0, "type"),
-            (0, "start"),
-            (0, "pull"),
-            (0, "cancel"),
-        ],
-        "writable" => &[
-            (0, "type"),
-            (1, "size"),
-            (1, "highWaterMark"),
-            (0, "start"),
-            (0, "write"),
-            (0, "close"),
-            (0, "abort"),
-        ],
-        "transform" => &[
-            (0, "readableType"),
-            (0, "writableType"),
-            (0, "start"),
-            (1, "highWaterMark"),
-            (1, "size"),
-            (2, "highWaterMark"),
-            (2, "size"),
-            (0, "transform"),
-            (0, "flush"),
-            (0, "cancel"),
-        ],
-        _ => unreachable!("lower_stream_super_init_runtime: unexpected kind {kind}"),
-    };
-    let (runtime_fn, passed): (&str, [(usize, &str); 3]) = match kind {
-        "readable" => (
-            "js_readable_stream_subclass_init",
-            [(0, "start"), (0, "pull"), (0, "cancel")],
-        ),
-        "writable" => (
-            "js_writable_stream_subclass_init",
-            [(0, "write"), (0, "close"), (0, "abort")],
-        ),
-        _ => (
-            "js_transform_stream_subclass_init",
-            [(0, "start"), (0, "transform"), (0, "flush")],
-        ),
-    };
-    crate::rooting::with_scoped_arguments(ctx, super_args, |ctx, a| {
-        let objs: Vec<Expr> = (0..3)
-            .map(|i| a.get(i).cloned().unwrap_or(Expr::Undefined))
-            .collect();
-        crate::lower_call::config_reads_multi(ctx, &objs, reads, |ctx, r| {
-            let at = |read: (usize, &str)| {
-                let i = reads.iter().position(|x| *x == read).expect("a read");
-                r[i].clone()
-            };
-            let mut vals = Vec::with_capacity(4);
-            for read in passed {
-                vals.push(crate::expr::lower_expr(ctx, &at(read))?);
-            }
-            vals.push(crate::lower_call::config_or(
-                ctx,
-                &at((1, "highWaterMark")),
-                "1.0",
-            )?);
-            let this_box = match ctx.this_stack.last().cloned() {
-                Some(slot) => ctx.block().load(DOUBLE, &slot),
-                None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-            };
-            ctx.block().call(
-                DOUBLE,
-                runtime_fn,
-                &[
-                    (DOUBLE, &this_box),
-                    (DOUBLE, &vals[0]),
-                    (DOUBLE, &vals[1]),
-                    (DOUBLE, &vals[2]),
-                    (DOUBLE, &vals[3]),
-                ],
-            );
-            Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
-        })
-    })
+    ctx.block().call(
+        DOUBLE,
+        init,
+        &[(DOUBLE, &this), (crate::types::PTR, args), (I64, len)],
+    );
+    super::this_super_call::bind_derived_this_after_super(ctx);
+    let class = ctx.class_stack.last().cloned().expect("stream subclass");
+    crate::lower_call::apply_field_initializers_recursive(
+        ctx,
+        &class,
+        crate::lower_call::FieldInitMode::SelfOnly,
+    )?;
+    Ok(ctx.block().load(DOUBLE, &slot))
 }
 
 /// Initialize Node's classic stream base class on an existing subclass

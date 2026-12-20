@@ -67,6 +67,36 @@ pub(super) unsafe fn read_queuing_strategy_size(strategy: f64) -> i64 {
     closure_from_bits(size.to_bits())
 }
 
+/// Readable and writable streams read size first, even for a byte source
+/// (the source type is still unknown). Keep the size function across the
+/// second getter. An absent mark stays undefined until the stream applies
+/// its own default.
+pub(super) unsafe fn size_then_high_water_mark(
+    scope: &perry_runtime::gc::RuntimeHandleScope,
+    value: f64,
+) -> (f64, perry_runtime::gc::RuntimeHandle<'_>) {
+    let strategy = scope.root_nanbox_f64(value);
+    let size = scope.root_raw_mut_ptr(
+        read_queuing_strategy_size(strategy.get_nanbox_f64()) as *mut ClosureHeader
+    );
+    let mark = f64::from_bits(read_high_water_mark(strategy.get_nanbox_f64()));
+    (mark, size)
+}
+
+/// Writable's literal lowering can also pass a numeric mark directly.
+pub(super) unsafe fn writable_strategy(
+    scope: &perry_runtime::gc::RuntimeHandleScope,
+    value: f64,
+) -> (f64, perry_runtime::gc::RuntimeHandle<'_>) {
+    if value.to_bits() >> 48 < 0x7ff8 {
+        return (
+            value,
+            scope.root_raw_mut_ptr(std::ptr::null_mut::<ClosureHeader>()),
+        );
+    }
+    size_then_high_water_mark(scope, value)
+}
+
 /// Interpret a constructor "strategy" argument that may be a plain
 /// highWaterMark number (the legacy ABI), a strategy object
 /// (`{ highWaterMark, size }` — e.g. a ByteLengthQueuingStrategy), or

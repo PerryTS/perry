@@ -116,7 +116,7 @@ pub(crate) fn requires_live(ctx: &FnCtx<'_>, class: &Class) -> bool {
         // A WHATWG stream base has no constructible parent VALUE: its state is
         // installed on `this` by the dedicated `super(...)` init
         // (`lower_stream_super_init`), and that edge is the construction.
-        if web_stream_parent(owner) {
+        if owner.web_stream_base().is_some() {
             return false;
         }
         let Some(parent) = static_heritage(ctx, owner) else {
@@ -161,16 +161,6 @@ pub(crate) fn chain_is_static(ctx: &FnCtx<'_>, class: &Class) -> bool {
         }
     }
     false
-}
-
-/// `class X extends ReadableStream / WritableStream / TransformStream`.
-fn web_stream_parent(class: &Class) -> bool {
-    class.native_extends.as_ref().is_some_and(|(module, _)| {
-        matches!(
-            module.as_str(),
-            "readable_stream" | "writable_stream" | "transform_stream"
-        )
-    })
 }
 
 /// A default descendant must not inline an ancestor body already being lowered.
