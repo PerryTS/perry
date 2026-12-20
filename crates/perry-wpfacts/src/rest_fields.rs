@@ -558,6 +558,9 @@ pub(crate) fn export_reads(
     let copies = &g.copies;
     let mut buf = Vec::new();
     let mut found: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+    // The sites where a read of some receiver without a lane stands: a read
+    // inlined twice is two reads at one offset.
+    let mut without: FxHashSet<(u32, u32)> = FxHashSet::default();
     for rs in g.read_sites.iter().chain(
         g.store_sites
             .iter()
@@ -573,12 +576,14 @@ pub(crate) fn export_reads(
         let mut recvs = vec![rs.recv];
         recvs.extend(copies.of(rs.recv).iter().copied());
         let mut hit = false;
+        let mut other = false;
         let mut slot: Option<u32> = None;
         let mut uniform = true;
         for &r in &recvs {
             let node = &m.nodes[r as usize];
             if node.prim & !(crate::model::prim::NULL | crate::model::prim::UNDEF) != 0 {
                 uniform = false;
+                other = true;
             }
             buf.clear();
             node.pts.sorted_into(&mut buf);
@@ -590,11 +595,17 @@ pub(crate) fn export_reads(
                         uniform &= slot.is_none_or(|x| x == s);
                         slot = Some(s);
                     }
-                    None => uniform = false,
+                    None => {
+                        uniform = false;
+                        other = true;
+                    }
                 }
             }
         }
         if !hit {
+            if other {
+                without.insert((rs.module, rs.byte_offset));
+            }
             continue;
         }
         let verdict = slot.filter(|_| uniform).unwrap_or(u32::MAX);
@@ -604,6 +615,10 @@ pub(crate) fn export_reads(
         }
     }
     for ((module, offset), slot) in found {
+        let slot = match without.contains(&(module, offset)) {
+            true => u32::MAX,
+            false => slot,
+        };
         if let Some(mb) = bindings.get_mut(module as usize) {
             mb.rest_lane_reads.push((offset, slot));
         }
