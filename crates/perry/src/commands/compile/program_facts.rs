@@ -816,6 +816,13 @@ pub(crate) fn run(
             s.derive_ms,
             elapsed
         );
+        let mut steps: Vec<_> = s.derive_steps.iter().filter(|(_, ms)| *ms >= 1.0).collect();
+        steps.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let steps: Vec<String> = steps
+            .iter()
+            .map(|(step, ms)| format!("{step} {ms:.0}"))
+            .collect();
+        eprintln!("perry: wpfacts: derive steps (ms): {}", steps.join(", "));
     }
     if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
         // Analysis-only run (precision reports, checkers): stop after the
