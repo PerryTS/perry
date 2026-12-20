@@ -104,3 +104,31 @@ fn listener_queries_select_the_named_event() {
         "{listening:?}"
     );
 }
+
+/// events.on is opaque. A more precise model must still account for its
+/// 'error' listener and the emitted value that reaches the next() rejection.
+#[test]
+fn events_on_exposes_error_listener_and_rejection() {
+    let pf = facts(
+        r#"
+        import { EventEmitter, on } from "node:events";
+        class Reason {}
+        class Seen { listener: any = 0; reason: any = 0; }
+        const seen = new Seen();
+        const ee = new EventEmitter();
+        const it = on(ee, "data");
+        seen.listener = ee.listeners("error")[0];
+        it.next().catch((err: any) => { seen.reason = err; });
+        ee.emit("error", new Reason());
+        console.log(seen.listener, seen.reason);
+        "#,
+    );
+    let seen = tmpl(&pf, "Seen");
+    let listener = &field(seen, "listener").kind;
+    assert!(listener.top || listener.funcs > 0, "{listener:?}");
+    let reason = &field(seen, "reason").kind;
+    assert!(
+        reason.top || reason.objs.iter().any(|o| o.ends_with(":Reason")),
+        "{reason:?}"
+    );
+}

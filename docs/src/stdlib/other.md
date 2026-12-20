@@ -107,6 +107,13 @@ ee.on("data", (chunk) => console.log("got:", chunk));
 ee.emit("data", "hello");
 ```
 
+The module helper `on(emitter, name)` from `node:events` returns an async
+iterator of argument arrays. On an EventEmitter, an `error` event ends
+iteration and rejects the oldest pending `next()` with the emitted error.
+If no call is waiting, the iterator yields queued events before rejecting
+once. Subsequent calls finish with `done: true`. Iterating `"error"` itself
+yields those events as data. A web EventTarget gets no extra error listener.
+
 ## worker_threads
 
 `markAsUncloneable(obj)` returns `undefined`. Marking an ordinary object makes
