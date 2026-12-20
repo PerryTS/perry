@@ -1038,9 +1038,13 @@ pub extern "C" fn js_error_new_kind_from_value(kind: u32, value: f64) -> *mut Er
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_with_cause_from_value(value: f64, cause: f64) -> *mut ErrorHeader {
+    // The message conversion (a `toString` runs JS) and the error allocation
+    // can run a moving collection: `cause` is read from its root after them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cause = scope.root_args(&[cause]);
     unsafe {
         let ptr = js_error_new_from_value(value);
-        error_set_cause(ptr, cause);
+        error_set_cause(ptr, cause.at(0));
         ptr
     }
 }
