@@ -76,15 +76,24 @@ pub(crate) fn receiver_set(m: &Model, recvs: &[NodeId]) -> ReceiverSet {
     let mut prims = 0;
     let mut top_recv = recvs[0];
     let mut saw_top = false;
+    // Equal sets share their storage, and the copies of one node mostly hold
+    // equal sets: each storage is read once.
+    let mut read: FxHashSet<usize> = FxHashSet::default();
     for &r in recvs {
         let node = &m.nodes[r as usize];
-        let values = node.pts.to_sorted();
-        if !saw_top && values.contains(&TOP) {
+        prims |= node.prim;
+        let first = match node.pts.storage_id() {
+            Some(id) => read.insert(id),
+            None => toks.last().is_none_or(|&t| !node.pts.contains_tok(t)),
+        };
+        if !first {
+            continue;
+        }
+        if !saw_top && node.pts.contains_tok(TOP) {
             top_recv = r;
             saw_top = true;
         }
-        toks.extend(values);
-        prims |= node.prim;
+        node.pts.sorted_into(&mut toks);
     }
     toks.sort_unstable();
     toks.dedup();
