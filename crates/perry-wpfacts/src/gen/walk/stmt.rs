@@ -843,6 +843,10 @@ impl<'a> Gen<'a> {
             self.m.edge(d, read);
             read
         };
+        debug_assert_eq!(
+            self.m.node_fn[read as usize], fx.f,
+            "R-SWITCH-TOTAL: the rule node must belong to the body whose result it feeds"
+        );
         self.m.cons(
             read,
             Cons::PrimNoneOf {
