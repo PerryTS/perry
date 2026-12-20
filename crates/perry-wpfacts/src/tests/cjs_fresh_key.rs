@@ -43,3 +43,56 @@ fn a_loaded_json_record_is_cached_under_another_name() {
     let site = pf.sites.iter().find(|s| s.key == "loaded").expect("site");
     assert!(!site.receivers.is_empty(), "{}", pf.dump_text());
 }
+
+/// The excluded names are the program text's: the module below is
+/// registered by a function the solve reaches only after the computed
+/// `require` ran, and its slot still holds its own record only.
+#[test]
+fn a_module_walked_after_the_computed_require_is_excluded() {
+    let pf = facts(
+        r#"
+    class B { x = 1; }
+    const cache = __perry_declared_keys("/cjsf-b.js");
+    __perry_cjs_install(cache, undefined);
+    const { createRequire } = require("node:module");
+    const req = createRequire("/cjsf-main.js");
+    const j = req("/data-" + Date.now() + ".json");
+    console.log(j);
+    function late() {
+        const rb = { exports: new B(), __perry_cjs_record: true };
+        cache["/cjsf-b.js"] = rb;
+        __perry_register_path_module("/cjsf-b.js", rb);
+    }
+    const steps = { one: () => steps.two, two: () => steps.three, three: () => late };
+    steps.one()()()();
+    const cached = cache["/cjsf-b.js"];
+    console.log(cached.exports.x);
+"#,
+    );
+    let site = pf.sites.iter().find(|s| s.key == "x").expect("site");
+    assert_eq!(site.receivers.len(), 1, "{}", pf.dump_text());
+    assert_eq!(site.verdict, Verdict::T0Mono, "{}", pf.dump_text());
+}
+
+/// A compiled JSON module's slot holds two records: the one it registered,
+/// which `require_path` stores there (the module stores none), and the one
+/// the runtime makes when it reads the file before the module ran.
+#[test]
+fn a_compiled_json_modules_slot_holds_both_records() {
+    let pf = facts(
+        r#"
+    const cache = __perry_declared_keys("/cjsf-d.json");
+    const rd = { exports: { x: 1 }, __perry_cjs_record: true, loaded: false };
+    __perry_register_path_module("/cjsf-d.json", rd);
+    __perry_cjs_install(cache, undefined);
+    const { createRequire } = require("node:module");
+    const req = createRequire("/cjsf-main.js");
+    const j = req("/data-" + Date.now() + ".json");
+    console.log(j);
+    const cached = cache["/cjsf-d.json"];
+    if (cached !== undefined) console.log(cached.loaded);
+"#,
+    );
+    let site = pf.sites.iter().find(|s| s.key == "loaded").expect("site");
+    assert_eq!(site.receivers.len(), 2, "{}", pf.dump_text());
+}

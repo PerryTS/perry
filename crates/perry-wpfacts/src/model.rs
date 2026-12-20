@@ -4225,6 +4225,10 @@ pub struct Model {
     pub cell_watch: crate::pts::FxHashSet<NodeId>,
     pub cell_woken: Vec<NodeId>,
     pub cjs_paths: FxHashMap<Atom, NodeId>,
+    /// Rule CJS-FRESH-KEY (`cjs_fresh_key`): the names of compiled modules
+    /// the runtime never caches a record of its own making under. Set once,
+    /// before generation.
+    pub cjs_compiled: Vec<String>,
     /// `require.cache` / `require.extensions` of [`BuiltinNs::Require`]:
     /// the runtime's own objects, opaque, when no CommonJS support module
     /// installs the program's (`cjs_cache`, `cjs_ext` hold them as well).
