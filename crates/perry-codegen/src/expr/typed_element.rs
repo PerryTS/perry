@@ -671,6 +671,8 @@ fn number_key(ctx: &mut FnCtx<'_>, index: &Expr, value: String) -> Lane {
     crate::facts_consumed::used();
     if crate::verify_facts::enabled() {
         // An integer, finite: `floor(x) == x` (false for NaN) below infinity.
+        // `-0` passes: an interval may hold a `-0` no use observes, and the
+        // key reads it as index 0.
         let blk = ctx.block();
         let floor = blk.call(DOUBLE, "llvm.floor.f64", &[(DOUBLE, &value)]);
         let whole = blk.fcmp("oeq", &floor, &value);
