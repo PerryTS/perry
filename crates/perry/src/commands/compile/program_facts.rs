@@ -1045,17 +1045,20 @@ fn elision_for(
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         if perry_codegen::verify_facts::enabled() {
-            out.dead_sites = pf
-                .sites
-                .iter()
-                .filter(|s| {
-                    s.module as usize == module
-                        && !s.access.is_store()
-                        && s.byte_offset != 0
-                        && s.verdict == perry_wpfacts::Verdict::Dead
-                })
-                .map(|s| (s.byte_offset, s.key.clone()))
-                .collect();
+            // A site is dead when every copy of it is: a body inlined twice
+            // may run at one place and not at the other.
+            let mut live = std::collections::BTreeSet::new();
+            for s in pf.sites.iter().filter(|s| {
+                s.module as usize == module && !s.access.is_store() && s.byte_offset != 0
+            }) {
+                let at = (s.byte_offset, s.key.clone());
+                if s.verdict == perry_wpfacts::Verdict::Dead {
+                    out.dead_sites.insert(at);
+                } else {
+                    live.insert(at);
+                }
+            }
+            out.dead_sites.retain(|at| !live.contains(at));
         }
         for s in pf
             .frame_closures

@@ -74,9 +74,10 @@ pub struct FieldReadCall {
     pub index_arg: u32,
     /// `L` of `?? L`.
     pub default: Option<FieldReadDefault>,
-    /// F's `IndexGet::element_offset` (its element facts' key).
+    /// F's `IndexGet::element_offset` (its element facts' key), when F is of
+    /// the call's module; else [`FOREIGN_READ`].
     pub element_offset: u32,
-    /// F's `this.f` read's byte offset.
+    /// F's `this.f` read's byte offset; 0 when F is of another module.
     pub field_offset: u32,
     /// What F's element read reads from, when that is only plain program
     /// Arrays (module docs).
@@ -88,6 +89,24 @@ pub struct FieldReadCall {
     /// `rest_elems::site_floor`): every copy's receiver holds only Arrays of
     /// at-rest templates, the least floor of which this is.
     pub rest: Option<u32>,
+}
+
+/// The `element_offset` of a read in another module than the call: an offset
+/// names a site of its own module only, so the read stands at none of the
+/// calling module's element sites, and no element fact of that module speaks
+/// of it.
+pub const FOREIGN_READ: u32 = u32::MAX;
+
+impl FieldReadCall {
+    /// What holds of both `self` and `other`, two calls at one offset.
+    fn join(self, other: Self) -> Option<Self> {
+        let in_floor = self.in_floor && other.in_floor;
+        let same = Self {
+            in_floor: other.in_floor,
+            ..self.clone()
+        } == other;
+        same.then_some(Self { in_floor, ..self })
+    }
 }
 
 type Shape = (String, usize, Option<FieldReadDefault>, u32, u32);
@@ -244,48 +263,40 @@ pub(crate) fn collect(
             .then(|| arr_rep(m, &recvs_of(mi, offset)))
             .flatten()
     };
-    for s in sites {
+    // The read the call `s` is proven to be.
+    let read_of = |s: &SiteFacts, mb: &ModuleBindings| -> Option<FieldReadCall> {
         let one_body = s.target_fns.len() == 1 || sabotage && !s.target_fns.is_empty();
-        if !s.is_call || !one_body {
-            continue;
+        if !one_body {
+            return None;
         }
         if !sabotage && !matches!(s.verdict, Verdict::T0Mono | Verdict::T0Set) {
-            continue;
+            return None;
         }
         let (fm, fid) = s.target_fns[0];
-        let Some((_, hir)) = g.modules.get(fm as usize) else {
-            continue;
-        };
-        let Some(f) = method(hir, fid) else {
-            continue;
-        };
-        let Some((field, k, default, element_offset, field_offset)) = shape(f) else {
-            continue;
-        };
+        let (_, hir) = g.modules.get(fm as usize)?;
+        let f = method(hir, fid)?;
+        let (field, k, default, element_offset, field_offset) = shape(f)?;
         // A primitive receiver beside the program objects: null and undefined
         // throw at the call exactly as at the read; any other primitive reads
         // undefined where the rewrite expects the program Array.
         if !sabotage && s.receiver_prims & !(prim::NULL | prim::UNDEF) != 0 {
-            continue;
+            return None;
         }
-        let mb = &bindings[s.module as usize];
         // 2 and 5a: exactly F's arguments, argument k an integer Number.
-        let Ok(at) = mb
+        let at = mb
             .call_arg_ranges
             .binary_search_by_key(&s.byte_offset, |(o, _)| *o)
-        else {
-            continue;
-        };
+            .ok()?;
         let args = &mb.call_arg_ranges[at].1;
         if args.len() != f.params.len() {
-            continue;
+            return None;
         }
         if !sabotage
             && (args.get(k).is_none_or(|r| r.is_none())
                 || !field_ok(fm, field_offset, &field)
                 || !elements_ok(fm, element_offset))
         {
-            continue;
+            return None;
         }
         let array = array_of(fm, element_offset);
         let rest = crate::rest_elems::site_floor(m, &recvs_of(fm, element_offset));
@@ -298,22 +309,48 @@ pub(crate) fn collect(
                         .flatten()
                         .is_some_and(|(lo, hi)| lo >= 0 && hi < i64::from(r.floor)))
         });
-        bindings[s.module as usize].field_read_calls.push((
-            s.byte_offset,
-            FieldReadCall {
-                field,
-                index_arg: k as u32,
-                default,
-                element_offset,
-                field_offset,
-                array,
-                in_floor,
-                rest,
-            },
-        ));
+        // F's offsets name sites of F's module only.
+        let (element_offset, field_offset) = match fm == s.module {
+            true => (element_offset, field_offset),
+            false => (FOREIGN_READ, 0),
+        };
+        Some(FieldReadCall {
+            field,
+            index_arg: k as u32,
+            default,
+            element_offset,
+            field_offset,
+            array,
+            in_floor,
+            rest,
+        })
+    };
+    // Codegen asks by the offset alone: every member call standing there that
+    // can run is the same read. A call no value reaches (`Verdict::Dead`)
+    // never runs, and a call through a value (`()`) reads no member.
+    let mut joined: std::collections::BTreeMap<(u32, u32), Option<FieldReadCall>> =
+        Default::default();
+    for s in sites
+        .iter()
+        .filter(|s| s.is_call && s.key != "()" && !matches!(s.verdict, Verdict::Dead))
+    {
+        let read = read_of(s, &bindings[s.module as usize]);
+        match joined.entry((s.module, s.byte_offset)) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(read);
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                let both = e.get_mut();
+                *both = match (both.take(), read) {
+                    (Some(a), Some(b)) => a.join(b),
+                    _ => None,
+                };
+            }
+        }
     }
-    for mb in bindings.iter_mut() {
-        mb.field_read_calls.sort_by_key(|(o, _)| *o);
-        mb.field_read_calls.dedup_by_key(|(o, _)| *o);
+    for ((mi, offset), read) in joined {
+        if let Some(read) = read {
+            bindings[mi as usize].field_read_calls.push((offset, read));
+        }
     }
 }
