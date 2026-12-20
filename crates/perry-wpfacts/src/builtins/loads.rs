@@ -139,7 +139,7 @@ pub(super) fn family_load(
     family_member(m, Some(t), fam, what, a, dst);
     // Described or not, a key a store into ⊤ may have written onto the
     // chain reads what was stored, unless the read is final (DEC 250).
-    if !intrinsic_unwritten(m, fam, what, a, NativeMiss::Load(dst)) {
+    if !super::intrinsic_unwritten_for(m, Some(t), fam, what, a, NativeMiss::Load(dst)) {
         opaque_member(m, dst);
     }
 }
@@ -1863,7 +1863,9 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // an internal slot (23.2.3.4, 25.3.4.2; Node's `offset`): it keeps
             // no memory. `buffer` and Node's `parent` give the ArrayBuffer.
             if !m.ta_buffer_seen.contains(&tm)
-                && ["buffer", "parent"].iter().any(|n| m.key_may_name_str(key, n))
+                && ["buffer", "parent"]
+                    .iter()
+                    .any(|n| m.key_may_name_str(key, n))
                 && !(m.key_may_name_str(key, "buffer")
                     && crate::dv_watch::buffer_read(m, tm, key, dst))
             {
@@ -2353,9 +2355,8 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 for n in members::ns_static_names(ns).unwrap() {
                     if !Model::proto_link(&n) && m.key_may_name_str(key, &n) {
                         let a = m.atom(&n);
-                        if let Some(native) = summary
-                            .then(|| ns_static_native(m, t, ns, &n))
-                            .flatten()
+                        if let Some(native) =
+                            summary.then(|| ns_static_native(m, t, ns, &n)).flatten()
                         {
                             m.census_native_read(t, a, NativeMiss::Load(dst));
                             if opaque_written(m, t, a, NativeMiss::Load(dst)) {
@@ -2550,7 +2551,13 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                             m.add_tok(dst, ctor);
                         }
                         let Key::Named(a) = key else { unreachable!() };
-                        if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+                        if !super::intrinsic_miss_for(
+                            m,
+                            Some(t),
+                            Some(what),
+                            a,
+                            NativeMiss::Load(dst),
+                        ) {
                             opaque_member(m, dst);
                         }
                     }

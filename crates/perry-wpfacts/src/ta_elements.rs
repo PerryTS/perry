@@ -144,9 +144,15 @@ fn owner(m: &Model, slices: &HashMap<u32, u8>, tm: u32) -> Option<u8> {
 
 /// The kind of view template `tm`, or `None`. `depth` bounds the
 /// recursion through views of views (a cycle is refused).
-fn view_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Option<u8> {
-    let (keeps, srcs) = m.ta_views.get(&tm)?;
-    if !keeps || depth > 8 || srcs.is_empty() {
+fn view_kind(
+    m: &Model,
+    slices: &HashMap<u32, u8>,
+    kept: &HashSet<u32>,
+    tm: u32,
+    depth: u32,
+) -> Option<u8> {
+    let (_, srcs) = m.ta_views.get(&tm)?;
+    if !kept.contains(&tm) || depth > 8 || srcs.is_empty() {
         return None;
     }
     let mut kind = None;
@@ -157,7 +163,7 @@ fn view_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Optio
         if t == TOP || m.is_marker(t) {
             return None;
         }
-        let k = owner(m, slices, stm).or_else(|| view_kind(m, slices, stm, depth + 1))?;
+        let k = owner(m, slices, stm).or_else(|| view_kind(m, slices, kept, stm, depth + 1))?;
         match kind {
             None => kind = Some(k),
             Some(j) if j == k => {}
@@ -167,14 +173,20 @@ fn view_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Optio
     kind
 }
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// R-TA-SLICE-OWNER: the element kind of a `slice` / `with` receiver
 /// template, owner or not: a program `new K(..)` birth (`ta_elem`, or
 /// `ta_site_kind` whatever its argument), an intrinsic construct of one
 /// kind (`ta_site_kind`), a slice owner, or a `subarray` view of such
 /// (its sources' kind). Only the kind matters: the result is a copy.
-fn elem_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Option<u8> {
+fn elem_kind(
+    m: &Model,
+    slices: &HashMap<u32, u8>,
+    kept: &HashSet<u32>,
+    tm: u32,
+    depth: u32,
+) -> Option<u8> {
     if let Some(&k) = m.ta_elem.get(&tm) {
         return Some(k);
     }
@@ -186,8 +198,8 @@ fn elem_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Optio
     if let Some(&k) = slices.get(&tm) {
         return Some(k);
     }
-    let (keeps, srcs) = m.ta_views.get(&tm)?;
-    if !keeps || depth > 8 || srcs.is_empty() {
+    let (_, srcs) = m.ta_views.get(&tm)?;
+    if !kept.contains(&tm) || depth > 8 || srcs.is_empty() {
         return None;
     }
     let mut kind = None;
@@ -198,7 +210,7 @@ fn elem_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Optio
         if t == TOP || m.is_marker(t) {
             return None;
         }
-        let k = elem_kind(m, slices, stm, depth + 1)?;
+        let k = elem_kind(m, slices, kept, stm, depth + 1)?;
         match kind {
             None => kind = Some(k),
             Some(j) if j == k => {}
@@ -213,6 +225,9 @@ fn elem_kind(m: &Model, slices: &HashMap<u32, u8>, tm: u32, depth: u32) -> Optio
 struct Views {
     /// R-TA-SLICE-OWNER: the slice / with result templates that are owners.
     slices: HashMap<u32, u8>,
+    /// The view templates whose species is the receiver's own kind
+    /// (`ta_slice::kept_views`).
+    kept: HashSet<u32>,
     /// The roots whose buffer may be observed.
     exposed: std::collections::HashSet<u32>,
     /// An exposed template has unknown roots: every view is open.
@@ -237,11 +252,13 @@ fn roots(m: &Model, tm: u32, depth: u32, out: &mut std::collections::HashSet<u32
 impl Views {
     fn new(m: &Model, mut probe: Option<&mut Vec<String>>) -> Views {
         let mut v = Views::default();
+        let kept = crate::ta_slice::kept_views(m);
         v.slices = crate::ta_slice::kinds(
             m,
-            &|slices, tm| elem_kind(m, slices, tm, 0),
+            &|slices, tm| elem_kind(m, slices, &kept, tm, 0),
             probe.as_deref_mut(),
         );
+        v.kept = kept;
         let mut seen: std::collections::HashSet<u32> = m.ta_buffer_seen.iter().copied().collect();
         // R-DV-READONLY: the sources of an open watch are seen.
         seen.extend(crate::dv_watch::seen(m, probe));
@@ -274,7 +291,7 @@ impl Views {
     /// The kind of view template `tm`, or `None`. `depth` bounds the
     /// recursion through views of views (a cycle is refused).
     fn kind(&self, m: &Model, tm: u32, depth: u32) -> Option<u8> {
-        view_kind(m, &self.slices, tm, depth)
+        view_kind(m, &self.slices, &self.kept, tm, depth)
     }
 }
 
@@ -320,6 +337,8 @@ fn node_kind(m: &Model, views: &Views, n: NodeId) -> Result<(u8, bool, bool), &'
                 None => {
                     return Err(if m.ta_elem.contains_key(&tm) {
                         "receiver:not-owner"
+                    } else if m.ta_views.contains_key(&tm) && !views.kept.contains(&tm) {
+                        "receiver:view-species"
                     } else if m.ta_views.contains_key(&tm) {
                         "receiver:view-open"
                     } else {

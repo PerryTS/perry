@@ -740,6 +740,7 @@ fn generate<'a>(
     g.m.dv_readonly_off = !dv_watch::enabled();
     g.m.dv_readonly_sabotage = cfg.sabotage.as_deref() == Some("dvreadonly");
     g.m.ta_slice_off = !ta_slice::enabled();
+    g.m.ta_proto_sabotage = cfg.sabotage.as_deref() == Some("taproto");
     g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = matches!(

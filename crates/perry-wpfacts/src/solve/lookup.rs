@@ -308,6 +308,9 @@ impl Model {
             self.len_u32_into(dst);
             let g = self.ta_len_gate(t);
             self.edge(g, dst);
+            if let Key::Named(a) = key {
+                builtins::typed_length_written(self, t, a, dst);
+            }
             return;
         }
         // An absent key reads `undefined`: only a definite birth key of a

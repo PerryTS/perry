@@ -125,9 +125,11 @@ use intrinsic::prototype_calls::{opaque_member, undescribed_member};
 pub(crate) use intrinsic::receivers::{
     native_receiver, never_callable, no_this_value, primitive_this_prim,
 };
-pub(crate) use intrinsic::writes::intrinsic_miss_on;
+use intrinsic::typed_chain::lost_keys;
+pub(crate) use intrinsic::typed_chain::{typed_array_holders, typed_length_written};
 pub use intrinsic::writes::intrinsic_written;
-use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
+use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten, intrinsic_unwritten_for};
+pub(crate) use intrinsic::writes::{intrinsic_miss_for, intrinsic_miss_on};
 #[cfg(test)]
 pub(crate) use loads::declared_any;
 pub use loads::*;
@@ -266,5 +268,8 @@ pub(crate) const ASYNC_FROM_SYNC_ITERATOR_KIND: &str = members::ASYNC_FROM_SYNC_
 /// R-NS-PRIM-CALL: namespace `ns` declares member `name` as a primitive
 /// (`Mem::Prim`): a call of it throws a TypeError unless a store replaced it.
 pub(crate) fn ns_prim_member(ns: BuiltinNs, name: &str) -> bool {
-    matches!(members::ns_member(ns, name), Some(Some(members::Mem::Prim(_))))
+    matches!(
+        members::ns_member(ns, name),
+        Some(Some(members::Mem::Prim(_)))
+    )
 }
