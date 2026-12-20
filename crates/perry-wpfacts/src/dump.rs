@@ -127,7 +127,7 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
     for (mi, bindings) in pf.bindings.iter().enumerate() {
         for (id, b) in &bindings.locals {
             if let Some(o) = &b.indexed_owner {
-                out.push_str(&format!("# indexed_owner module={mi} local={id} kind={} min_len={} exact_len={:?} fixed_len={:?} allocations={:?}\n", o.kind, o.min_len, o.exact_len, o.fixed_len, o.allocations));
+                out.push_str(&format!("# indexed_owner module={mi} local={id} kind={} min_len={} exact_len={:?} fixed_len={:?} named={} allocations={:?}\n", o.kind, o.min_len, o.exact_len, o.fixed_len, o.named, o.allocations));
             }
             // DESIGN-p4l1 §5.6: each binding the facts give `Arr`;
             // Value records: each one they give `Record`.

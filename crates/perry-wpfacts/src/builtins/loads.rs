@@ -814,6 +814,23 @@ pub(super) fn typed_array_member_absent(m: &Model, name: &str) -> bool {
         && !declared(m, m.declarations.family(Family::Object, m))
 }
 
+/// Rule R-SEAL-NAME (TASEAL1): no object on typed array `t`'s chain
+/// declares `name`. `%TypedArray%.prototype` and `Object.prototype`
+/// (`typed_array_member_absent`), and each prototype `t`'s kind may have
+/// (`typed_array_protos`: the kind's own, its `constructor`; a Buffer's
+/// `Buffer.prototype` and `Uint8Array.prototype`). The kind's own
+/// `BYTES_PER_ELEMENT` (23.2.7.2) is a data property the realm table does not
+/// list.
+pub(crate) fn typed_array_chain_absent(m: &Model, t: Tok, name: &str) -> bool {
+    name != "BYTES_PER_ELEMENT"
+        && typed_array_member_absent(m, name)
+        && crate::ta_protos::typed_array_protos(m, t).into_iter().all(|p| {
+            m.declarations
+                .named(&format!("{p}.prototype"), m)
+                .is_none_or(|h| m.declarations.property(h, name, m).is_none())
+        })
+}
+
 /// The family (and site kind) of the intrinsic prototype builtin namespace
 /// `ns` holds under `prototype` (the inverse of `family_ctor`), and the
 /// global binding that names `ns`; `None`: no described prototype, or not

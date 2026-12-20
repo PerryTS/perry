@@ -64,6 +64,7 @@ fn lane_ir_key(kind: u8, value: Box<Expr>, key: Expr) -> String {
             exact_len: None,
             fixed_len: None,
             allocations: vec!["birth:a".into()],
+            named: false,
         },
     );
     let mut opts = super::super::class_field_barrier_tests::ir_opts();

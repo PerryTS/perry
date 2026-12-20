@@ -681,6 +681,7 @@ fn generate<'a>(
     g.m.process_ipc_sabotage = cfg.sabotage.as_deref() == Some("processipc");
     g.m.wl_order = cfg.wl_order.unwrap_or_else(crate::model::WlOrder::from_env);
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
+    g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.elem_undef = !cfg.no_elem_undef;

@@ -2214,6 +2214,15 @@ pub struct Model {
     /// rule results, a sum is the hull of its operands instead of their
     /// sum, a claim too narrow that the witnesses must catch.
     pub exact_rule_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sealname`): rule R-SEAL-NAME
+    /// keeps the owner seal under every named key (`seal_name`), `length`,
+    /// `__proto__` and a unit's stores included, and over HARD and escapes
+    /// (`seal_setter_sabotage`): the seal kept although a setter exists.
+    pub seal_name_sabotage: bool,
+    /// Rule R-SEAL-NAME (TASEAL1): the typed array templates a named store
+    /// wrote under a kept name (`Model::seal_name`). Their owner entry says
+    /// so (`IndexedOwner::named`): an inherited setter of that name may run.
+    pub seal_named: crate::pts::FxHashSet<TmplId>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=arrlen`): every index store
     /// counts as one inside its array's birth length (`arr_len_index`).
     pub arr_len_sabotage: bool,

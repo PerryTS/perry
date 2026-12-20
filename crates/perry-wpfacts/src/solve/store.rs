@@ -1637,7 +1637,9 @@ impl Model {
                                     crate::solve::numeric_key(key)
                                 })
                             {
-                                if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
+                                if self.seal_name(t, a) {
+                                    self.seal_named.insert(tm);
+                                } else if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
                                     tpl.named_writes = true;
                                 }
                             }
