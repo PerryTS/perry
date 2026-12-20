@@ -498,6 +498,9 @@ pub(crate) enum Lane {
     /// R-U8-ARITH (store values only): `(v, nan, read)`, the Number
     /// `nan ? NaN : v`; of a bare read (`read`) the value `nan ? undefined : v`.
     U8(String, String, bool),
+    /// R-KEY-INTEGRAL (keys only): a Number the facts prove an integer,
+    /// finite, of any magnitude ([`integral_key`]); the double itself.
+    Integral(String),
 }
 
 impl Lane {
@@ -505,7 +508,7 @@ impl Lane {
     /// missed), emitted in the current block.
     fn number(&self, ctx: &mut FnCtx<'_>) -> String {
         match self {
-            Lane::Num(v) => v.clone(),
+            Lane::Num(v) | Lane::Integral(v) => v.clone(),
             Lane::Int(i) => ctx.block().sitofp(I32, i, DOUBLE),
             Lane::Wide(k) => ctx.block().sitofp(I64, k, DOUBLE),
             Lane::U8(v, nan, read) => super::u8_arith::to_value(ctx.block(), v, nan, *read),
@@ -615,6 +618,111 @@ fn wide_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
         && super::i32_fast_path::exact::wide_bits(ctx, index).is_some()
 }
 
+/// `PERRY_TA_KEY_INTEGRAL=0` keeps an integral key on the Number path (A/B).
+/// The lane needs a native 64-bit integer: an ILP32 machine target would
+/// compare an i64 pair, which costs more than the int32 round trip.
+fn integral_lane_enabled(triple: &str) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_TA_KEY_INTEGRAL").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    }) && ["x86_64", "aarch64", "arm64", "riscv64", "wasm"]
+        .iter()
+        .any(|arch| triple.starts_with(arch))
+}
+
+/// R-KEY-INTEGRAL: the local whose value `index` is (a read, or `x++` /
+/// `++x`, whose result is one of the binding's values or ToNumeric of one),
+/// when the facts prove every value of that binding an integer Number
+/// (`ElisionFacts::integral_inputs`: an interval, whose bounds may be past
+/// ±2^53; so finite, never NaN) and neither [`int_key`] nor [`wide_key`]
+/// holds. Such a key is a valid integer index exactly when its saturating
+/// `i64` is unsigned-below the length (TypedArray IsValidIntegerIndex): a
+/// negative integer becomes a huge unsigned value and one at or past 2^63
+/// saturates, both above every length (at most 2^32 - 1); `-0` is index 0.
+/// No conversion back and no float compare is needed.
+fn integral_key(ctx: &FnCtx<'_>, index: &Expr) -> Option<u32> {
+    let id = match index {
+        Expr::LocalGet(id) => *id,
+        Expr::Update { id, .. } => *id,
+        _ => return None,
+    };
+    (integral_lane_enabled(ctx.target_triple)
+        && !ctx.wpfacts_off
+        && ctx.facts_number_locals.contains(&id)
+        && ctx.wpfacts.integral_inputs.contains(&id)
+        && !integer_key(ctx, index))
+    .then_some(id)
+}
+
+/// The lowered Number key `value` of `index` in its lane: R-KEY-INTEGRAL
+/// where [`integral_key`] holds (check mode tests the claim here, where it
+/// is consumed), else the Number lane.
+fn number_key(ctx: &mut FnCtx<'_>, index: &Expr, value: String) -> Lane {
+    let Some(id) = integral_key(ctx, index) else {
+        return Lane::Num(value);
+    };
+    crate::verify_facts::consumed(
+        crate::verify_facts::Fact::IntegralInput,
+        || serde_json::json!({ "local": id }),
+    );
+    crate::facts_consumed::used();
+    if crate::verify_facts::enabled() {
+        // An integer, finite: `floor(x) == x` (false for NaN) below infinity.
+        let blk = ctx.block();
+        let floor = blk.call(DOUBLE, "llvm.floor.f64", &[(DOUBLE, &value)]);
+        let whole = blk.fcmp("oeq", &floor, &value);
+        let magnitude = blk.call(DOUBLE, "llvm.fabs.f64", &[(DOUBLE, &value)]);
+        let finite = blk.fcmp("olt", &magnitude, "0x7FF0000000000000");
+        let ok = blk.and(I1, &whole, &finite);
+        crate::verify_facts::tick(ctx);
+        let miss = ctx.new_cold_block("tael.integral.verify_miss");
+        let next = ctx.new_block("tael.integral.admitted");
+        let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
+        ctx.block().cond_br(&ok, &next_l, &miss_l);
+        ctx.current_block = miss;
+        crate::verify_facts::integral_checked(id);
+        let site = crate::verify_facts::site_arg(
+            ctx,
+            &format!("integral key local {id}"),
+            crate::verify_facts::Fact::IntegralInput,
+            &[],
+        );
+        let _ = crate::verify_facts::check(
+            ctx,
+            I32,
+            "perry_wpfacts_check_miss",
+            &[(DOUBLE, &value)],
+            &site,
+        );
+        ctx.block().unreachable();
+        ctx.current_block = next;
+    }
+    Lane::Integral(value)
+}
+
+/// R-KEY-INTEGRAL: the integer of an integral Number as an i64 whose
+/// unsigned order against a length decides the bounds test. An exact
+/// conversion inside the i64 range; outside it x86-64's `cvttsd2si` gives
+/// `i64::MIN` and the saturating conversion `i64::MIN` / `i64::MAX`; every
+/// such result, like every negative integer, is unsigned-above every array
+/// length (at most 2^32 - 1), so the bounds test misses.
+fn emit_integral_index(ctx: &mut FnCtx<'_>, key: &str) -> String {
+    let x86 = ctx.target_triple.starts_with("x86_64");
+    let blk = ctx.block();
+    if x86 {
+        let lane = blk.fresh_reg();
+        blk.emit_raw(format!(
+            "{lane} = insertelement <2 x double> poison, double {key}, i64 0"
+        ));
+        blk.call(I64, "llvm.x86.sse2.cvttsd2si64", &[("<2 x double>", &lane)])
+    } else {
+        blk.call(I64, "llvm.fptosi.sat.i64.f64", &[(DOUBLE, key)])
+    }
+}
+
 /// Whether `index` is lowered as an integer ([`int_key`] or [`wide_key`]).
 fn integer_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     int_key(ctx, index) || wide_key(ctx, index)
@@ -654,7 +762,8 @@ fn with_receiver_and_key<'f, R>(
         )
     } else {
         crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
-            body(ctx, &values[0], &Lane::Num(values[1].clone()))
+            let key = number_key(ctx, index, values[1].clone());
+            body(ctx, &values[0], &key)
         })
     }
 }
@@ -829,10 +938,15 @@ pub(crate) fn try_lower_store(
             if ctx.block().is_terminated() {
                 return Ok(Some(match stored {
                     Lane::Num(v) => v,
-                    Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) => undefined_literal(),
+                    Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) | Lane::Integral(_) => {
+                        undefined_literal()
+                    }
                 }));
             }
-            let key = key.unwrap_or_else(|| Lane::Num(values[1].clone()));
+            let key = match key {
+                Some(key) => key,
+                None => number_key(ctx, index, values[1].clone()),
+            };
             emit_store(
                 ctx,
                 &values[0],
@@ -1106,7 +1220,17 @@ fn emit_index_below(
             let ok = blk.icmp_ult(I64, k, &len);
             return (k.clone(), ok);
         }
-        Lane::Num(key) => key,
+        // A proven index in `[0, 2^31)` keeps the one int32 conversion.
+        Lane::Integral(key) if !integer_index => {
+            // R-KEY-INTEGRAL: unsigned, a negative or saturated key is
+            // above every length.
+            let k = emit_integral_index(ctx, key);
+            let blk = ctx.block();
+            let len = blk.zext(I32, len, I64);
+            let ok = blk.icmp_ult(I64, &k, &len);
+            return (k, ok);
+        }
+        Lane::Num(key) | Lane::Integral(key) => key,
         Lane::U8(..) => unreachable!("a key is never an R-U8-ARITH lane"),
     };
     let converted = blk.fptosi(DOUBLE, key, I32);
@@ -1431,7 +1555,7 @@ fn in_range_index(blk: &mut crate::block::LlBlock, key: &Lane) -> String {
     let index = match key {
         Lane::Int(index) => index.clone(),
         Lane::Wide(k) => return k.clone(),
-        Lane::Num(key) => blk.fptosi(DOUBLE, key, I32),
+        Lane::Num(key) | Lane::Integral(key) => blk.fptosi(DOUBLE, key, I32),
         Lane::U8(..) => unreachable!("a key is never an R-U8-ARITH lane"),
     };
     blk.zext(I32, &index, I64)
@@ -1516,7 +1640,9 @@ fn emit_store(
             // R-U8-ARITH: a lane value is a Number by construction, or the
             // `undefined` of a bare read that missed, whose ToNumber (NaN,
             // stored as 0) runs no code.
-            Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) => ("true".to_string(), None),
+            Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) | Lane::Integral(_) => {
+                ("true".to_string(), None)
+            }
             // R-TA-STORE-NUMBER: a proven Number converts inline for every
             // value (ToInt32 below), so it never needs the exit.
             Lane::Num(_) if proven_number && is_modular_kind(kind) => ("true".to_string(), None),
@@ -1552,7 +1678,9 @@ fn emit_store(
                 let int = super::u8_arith::to_int32(blk, v, nan);
                 emit_int_lane_store(blk, &ptr, &int, kind);
             }
-            Lane::Wide(_) => unreachable!("a store value is never a wide key"),
+            Lane::Wide(_) | Lane::Integral(_) => {
+                unreachable!("a store value is never a key lane")
+            }
             Lane::Num(value) if proven_number && is_modular_kind(kind) => {
                 let int = ctx.toint32_wrap(value);
                 emit_int_lane_store(ctx.block(), &ptr, &int, kind);

@@ -28,6 +28,7 @@ pub(crate) enum Fact {
     Separation,
     NumberInput,
     Int32Input,
+    IntegralInput,
     ConstLength,
     IndexArgument,
     IndexedMetadata,
@@ -121,6 +122,7 @@ impl Fact {
             Self::Separation => "indexed separation",
             Self::NumberInput => "number input",
             Self::Int32Input => "int32 input",
+            Self::IntegralInput => "integral input",
             Self::ConstLength => "array constant length",
             Self::IndexArgument => "index argument",
             Self::IndexedMetadata => "indexed metadata",
@@ -184,7 +186,12 @@ pub(crate) fn checked(fact: Fact, operands: Value) {
     let identity = record(fact.name(), operands, true);
     if matches!(
         fact,
-        Fact::Bodies | Fact::StaticGuard | Fact::NumberInput | Fact::Int32Input | Fact::ConstLength
+        Fact::Bodies
+            | Fact::StaticGuard
+            | Fact::NumberInput
+            | Fact::Int32Input
+            | Fact::IntegralInput
+            | Fact::ConstLength
     ) {
         let mut inventory = RECORDS.lock().expect("verification coverage poisoned");
         unit_report_validation(inventory.claims.get_mut(&identity).unwrap());
@@ -336,6 +343,10 @@ pub(crate) fn number(id: u32) {
 
 pub(crate) fn int32(id: u32) {
     checked(Fact::Int32Input, json!({"local":id}));
+}
+
+pub(crate) fn integral(id: u32) {
+    checked(Fact::IntegralInput, json!({"local":id}));
 }
 
 pub(crate) fn const_length(id: u32) {
