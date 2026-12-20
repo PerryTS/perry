@@ -259,7 +259,8 @@ pub(super) unsafe fn dispatch_handle(
         // Issues #2797 / #2798 / #2799.
         if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr).is_some() {
             let ta = raw_ptr as *mut crate::typedarray_hook_slots::TypedArrayHeader;
-            if let Some(r) = dispatch_typed_array_method(ta, method_name, args_ptr, args_len) {
+            let call_args = crate::gc::RootedArgs::of(arg_handles);
+            if let Some(r) = dispatch_typed_array_method(ta, method_name, call_args) {
                 return Some(r);
             }
             if typed_array_lacks_array_method(method_name) {

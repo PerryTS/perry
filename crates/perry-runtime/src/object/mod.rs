@@ -88,6 +88,7 @@ pub(crate) use json_construction::{
     try_empty_json_object_preinstalled, try_object_from_inline_json_fields,
     try_object_from_prevalidated_one_field,
 };
+pub(crate) mod arg_cells;
 mod arguments;
 #[cfg(test)]
 mod arguments_bundle_tests;
