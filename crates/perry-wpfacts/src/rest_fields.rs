@@ -351,11 +351,11 @@ pub(crate) fn admit(g: &Gen<'_>, templates: &mut [TemplateFacts]) -> Vec<String>
         }
     }
     if !cand.is_empty() {
-        let copies = crate::rest_elems::node_copies(m);
+        let copies = &g.copies;
         let mut reads: FxHashSet<NodeId> = FxHashSet::default();
         for &n in &g.field_reads {
             reads.insert(n);
-            reads.extend(copies.get(&n).into_iter().flatten().copied());
+            reads.extend(copies.of(n).iter().copied());
         }
         let mut buf = Vec::new();
         let mut refuse = |cand: &mut FxHashMap<TmplId, ()>, tms: Vec<TmplId>, w: String| {
@@ -458,7 +458,7 @@ fn mixed_reads(
     if lanes.is_empty() {
         return refused;
     }
-    let copies = crate::rest_elems::node_copies(m);
+    let copies = &g.copies;
     let mut buf = Vec::new();
     loop {
         let mut changed = false;
@@ -472,7 +472,7 @@ fn mixed_reads(
             }
             let key = m.atoms[rs.key as usize].clone();
             let mut recvs = vec![rs.recv];
-            recvs.extend(copies.get(&rs.recv).into_iter().flatten().copied());
+            recvs.extend(copies.of(rs.recv).iter().copied());
             let mut hit: Vec<TmplId> = Vec::new();
             let mut slot: Option<u32> = None;
             let mut uniform = true;
@@ -539,7 +539,7 @@ pub(crate) fn export_reads(
         return;
     }
     let keys: FxHashSet<&str> = lanes.keys().map(|(_, k)| *k).collect();
-    let copies = crate::rest_elems::node_copies(m);
+    let copies = &g.copies;
     let mut buf = Vec::new();
     let mut found: FxHashMap<(u32, u32), u32> = FxHashMap::default();
     for rs in g.read_sites.iter().chain(
@@ -555,7 +555,7 @@ pub(crate) fn export_reads(
             continue;
         }
         let mut recvs = vec![rs.recv];
-        recvs.extend(copies.get(&rs.recv).into_iter().flatten().copied());
+        recvs.extend(copies.of(rs.recv).iter().copied());
         let mut hit = false;
         let mut slot: Option<u32> = None;
         let mut uniform = true;

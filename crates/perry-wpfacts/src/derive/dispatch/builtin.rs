@@ -9,7 +9,7 @@ type At = (u32, u32);
 /// Every generated copy must have the same arity and primitive-only arguments.
 /// Missing or compressed-away nodes refuse; an empty set is not a value proof.
 fn arguments(g: &Gen<'_>) -> HashMap<At, Option<Vec<u16>>> {
-    let copies = element::run_copies(&g.m);
+    let copies = &g.copies;
     let mut out = HashMap::new();
     let mut ends = HashMap::new();
     for c in &g.call_sites_at {
@@ -20,7 +20,7 @@ fn arguments(g: &Gen<'_>) -> HashMap<At, Option<Vec<u16>>> {
                     .iter()
                     .map(|&n| {
                         let mut mask = 0;
-                        for id in element::with_copies(&copies, &[n]) {
+                        for id in element::with_copies(copies, &[n]) {
                             let node = g.m.nodes.get(id as usize)?;
                             if node.dropped() || !node.pts.is_empty() {
                                 return None;
@@ -48,12 +48,12 @@ fn arguments(g: &Gen<'_>) -> HashMap<At, Option<Vec<u16>>> {
 /// The fast arm may inline part of an argument the generic arm preserves. A
 /// full source call span still identifies the actual fast operand across copies.
 fn numeric_results(g: &Gen<'_>) -> std::collections::HashSet<(u32, u32, u32)> {
-    let copies = element::run_copies(&g.m);
+    let copies = &g.copies;
     let mut results = HashMap::new();
     for &(mi, at, end, n) in &g.call_kinds_at {
         let numeric = end > at
             && at != 0
-            && element::with_copies(&copies, &[n]).iter().all(|&id| {
+            && element::with_copies(copies, &[n]).iter().all(|&id| {
                 let node = &g.m.nodes[id as usize];
                 !node.dropped() && node.pts.is_empty() && node.prim == prim::NUM
             });
@@ -90,7 +90,7 @@ fn pristine_method_tables(m: &crate::model::Model) -> bool {
 /// a builtin member by itself only proves the lookup under its own name.
 fn quiet_arrays(g: &Gen<'_>) -> std::collections::HashSet<(At, String)> {
     let m = &g.m;
-    let copies = element::run_copies(m);
+    let copies = &g.copies;
     let mut sites = HashMap::new();
     for s in &g.read_sites {
         let key = &m.atoms[s.key as usize];
@@ -98,7 +98,7 @@ fn quiet_arrays(g: &Gen<'_>) -> std::collections::HashSet<(At, String)> {
             continue;
         }
         let quiet = !s.value_call
-            && element::with_copies(&copies, &[s.recv]).iter().all(|&n| {
+            && element::with_copies(copies, &[s.recv]).iter().all(|&n| {
                 let node = &m.nodes[n as usize];
                 !node.dropped()
                     && node.prim == 0
