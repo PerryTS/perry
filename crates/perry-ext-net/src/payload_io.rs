@@ -173,7 +173,13 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                     unsafe { event.code() }.unwrap_or("EIO"),
                     &error_message(event, None),
                 );
-                events::emit(owner.get(), "error", &[error]);
+                let error = scope.root_nanbox(error);
+                let name = events::string("error");
+                events::server_emit_in(
+                    provider::resource(owner.get()),
+                    owner.get(),
+                    &[name, error.get()],
+                );
                 // SAFETY: The retained link belongs to this agent; projection checks family/open
                 // lifecycle, and field/core access ends before allocation or JS.
                 if snapshot.as_ref().is_some_and(|snapshot| unsafe {
