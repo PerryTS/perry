@@ -239,6 +239,30 @@ pub(super) fn module(hir: &Module, f: &mut impl FnMut(&Expr)) {
     }
 }
 
+/// The call sites at each place of the program, in site order.
+struct Calls(HashMap<At, Vec<usize>>);
+
+impl Calls {
+    fn new(sites: &[SiteFacts]) -> Calls {
+        let mut at: HashMap<At, Vec<usize>> = HashMap::new();
+        for (i, s) in sites.iter().enumerate().filter(|(_, s)| s.is_call) {
+            at.entry((s.module, s.byte_offset)).or_default().push(i);
+        }
+        Calls(at)
+    }
+
+    /// The sites of the call of `key` at `at`.
+    fn of<'a>(
+        &'a self,
+        sites: &'a [SiteFacts],
+        at: At,
+        key: &'a str,
+    ) -> impl Iterator<Item = &'a SiteFacts> {
+        let here = self.0.get(&at).into_iter().flatten();
+        here.map(|&i| &sites[i]).filter(move |s| s.key == key)
+    }
+}
+
 pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConfig) {
     use perry_hir::folded_call::{direct_map_call, Site, SITE_DIRECT_MAP, SITE_MAP};
     let args = arguments(g);
@@ -260,6 +284,14 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
     let mut certified: HashMap<(At, String), bool> = HashMap::new();
     for (mi, (_, hir)) in g.modules.iter().enumerate() {
         let proven = native_member_calls_of(pf, mi, cfg.namespace_pairs);
+        // What the method sites at each callee say together.
+        let mut callees: HashMap<(u32, &str), u16> = HashMap::new();
+        for (site, k, flags) in &pf.bindings[mi].method_sites {
+            if let Site::Callee(o) = site {
+                *callees.entry((*o, k.as_str())).or_default() |= flags;
+            }
+        }
+        let flags_at = |o: u32, k: &str| callees.get(&(o, k)).copied().unwrap_or(0);
         module(hir, &mut |e| {
             let (call, fast, namespace) = match e {
                 Expr::Conditional {
@@ -303,9 +335,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
                 && namespace.is_none()
                 && !spread
                 && direct_map_call(callee, arity)
-                && pf.bindings[mi].method_sites.iter().any(|(site, k, flags)| {
-                    *site == Site::Callee(*byte_offset) && k == property && flags & SITE_MAP != 0
-                });
+                && flags_at(*byte_offset, property) & SITE_MAP != 0;
             if map {
                 maps.insert((at, property.clone()));
             } else if pristine && namespace.is_none() && !spread && direct_map_call(callee, arity) {
@@ -315,11 +345,9 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
                 && !spread
                 && perry_hir::folded_call::direct_array_call(callee, arity)
                 && quiet_arrays.contains(&(at, property.clone()))
-                && pf.bindings[mi].method_sites.iter().any(|(site, k, flags)| {
-                    *site == Site::Callee(*byte_offset)
-                        && k == property
-                        && flags & perry_hir::folded_call::SITE_ARRAY_MEMBER != 0
-                });
+                && flags_at(*byte_offset, property)
+                    & perry_hir::folded_call::SITE_ARRAY_MEMBER
+                    != 0;
             if array {
                 arrays.insert((at, property.clone()));
             }
@@ -394,6 +422,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
         });
     }
     // One native verdict cannot override a refused twin at the same site.
+    let calls = Calls::new(&pf.sites);
     for s in pf.sites.iter().filter(|s| s.is_call) {
         let exact = matches!(&s.intrinsic_callee, Some(crate::derive::IntrinsicCallee::Exact(n))
             if n.rsplit('.').next() == Some(s.key.as_str()));
@@ -404,11 +433,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
     }
     for ((mi, offset), key) in strings {
         let at = ((mi, offset), key.clone());
-        let mut twins = pf
-            .sites
-            .iter()
-            .filter(|s| s.is_call && (s.module, s.byte_offset) == (mi, offset) && s.key == key)
-            .peekable();
+        let mut twins = calls.of(&pf.sites, (mi, offset), &key).peekable();
         if certified.get(&at) == Some(&true)
             && twins.peek().is_some()
             && twins.all(|s| {
@@ -425,7 +450,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
             {
                 *flags |= SITE_DIRECT_STRING;
             } else {
-                sites.push((Site::Callee(offset), key, SITE_DIRECT_STRING));
+                sites.push((Site::Callee(offset), key.clone(), SITE_DIRECT_STRING));
             }
         } else {
             certified.insert(at, false);
@@ -444,11 +469,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
     }
     for ((mi, offset), key) in maps {
         let at = ((mi, offset), key.clone());
-        let mut twins = pf
-            .sites
-            .iter()
-            .filter(|s| s.is_call && (s.module, s.byte_offset) == (mi, offset) && s.key == key)
-            .peekable();
+        let mut twins = calls.of(&pf.sites, (mi, offset), &key).peekable();
         if certified.get(&at) == Some(&true)
             && twins.peek().is_some()
             && twins.all(|s| s.verdict == Verdict::NativeMember && s.receiver_prims == 0)
@@ -467,11 +488,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
     // MAPMIXED R-KIND-ARM: every copy of the call proves its Map arm
     // (`SiteFacts::map_arm`); the call form admits the direct entry there.
     for ((mi, offset), key) in map_arms {
-        let mut twins = pf
-            .sites
-            .iter()
-            .filter(|s| s.is_call && (s.module, s.byte_offset) == (mi, offset) && s.key == key)
-            .peekable();
+        let mut twins = calls.of(&pf.sites, (mi, offset), &key).peekable();
         if twins.peek().is_some() && twins.all(|s| s.map_arm && !s.top) {
             let sites = &mut pf.bindings[mi as usize].method_sites;
             use perry_hir::folded_call::SITE_DIRECT_MAP_ARM;
@@ -481,7 +498,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
             {
                 *flags |= SITE_DIRECT_MAP_ARM;
             } else {
-                sites.push((Site::Callee(offset), key, SITE_DIRECT_MAP_ARM));
+                sites.push((Site::Callee(offset), key.clone(), SITE_DIRECT_MAP_ARM));
             }
         }
     }
