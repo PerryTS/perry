@@ -23,6 +23,8 @@ pub(crate) struct Copies {
     /// (first copy, its `slots` entry) per instance with copies, ascending:
     /// an instance's copies are consecutive nodes.
     runs: Vec<(NodeId, u32)>,
+    /// `runs` in instance order.
+    by_inst: Vec<(NodeId, u32)>,
     built: bool,
 }
 
@@ -72,14 +74,27 @@ impl Copies {
                 }
             }
         }
+        let by_inst = runs.clone();
         runs.sort_unstable();
         Copies {
             start,
             nodes,
             unnamed,
             slots,
+            by_inst,
             runs,
             built: true,
+        }
+    }
+
+    /// Every (shared node, its copy), in instance order.
+    pub(crate) fn each(&self, mut f: impl FnMut(NodeId, NodeId)) {
+        for &(fresh, at) in &self.by_inst {
+            for (&o, c) in self.slots[at as usize].iter().zip(fresh..) {
+                if o != NO_NODE {
+                    f(o, c);
+                }
+            }
         }
     }
 
