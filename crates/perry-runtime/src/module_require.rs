@@ -720,7 +720,7 @@ fn require_path(path: &std::path::Path, parent_filename: &str) -> f64 {
     }) {
         if let Some(factory) = path_module_factory(&filename) {
             let factory_handle = scope.root_nanbox_f64(factory);
-            let exports = crate::closure::js_closure_call0(
+            crate::closure::js_closure_call0(
                 crate::value::js_nanbox_get_pointer(factory_handle.get_nanbox_f64())
                     as *const ClosureHeader,
                 crate::closure::plain_call_receiver(),
@@ -731,34 +731,11 @@ fn require_path(path: &std::path::Path, parent_filename: &str) -> f64 {
                 run_custom_extension(path, record, &filename);
                 return cached;
             }
-            let exports_handle = scope.root_nanbox_f64(exports);
-            let (record, value) =
-                if let Some(value) = cjs_record_exports(exports_handle.get_nanbox_f64()) {
-                    let key = js_string_from_bytes(filename.as_ptr(), filename.len() as u32);
-                    js_object_set_field_by_name(
-                        object_ptr(cache_handle.get_nanbox_f64()),
-                        key,
-                        exports_handle.get_nanbox_f64(),
-                    );
-                    (exports_handle.get_nanbox_f64(), value)
-                } else {
-                    (
-                        cache_exports(
-                            cache_handle.get_nanbox_f64(),
-                            &filename,
-                            exports_handle.get_nanbox_f64(),
-                        ),
-                        exports_handle.get_nanbox_f64(),
-                    )
-                };
-            let record_handle = scope.root_nanbox_f64(record);
-            link_parent(
-                cache_handle.get_nanbox_f64(),
-                record_handle.get_nanbox_f64(),
-                parent_filename,
-            );
-            run_custom_extension(path, record_handle.get_nanbox_f64(), &filename);
-            return value;
+            // A CommonJS module that removed its own entry while it ran, or
+            // a JSON module (it stores none). Every factory publishes the
+            // record it makes, so the registry answers the new one: never a
+            // record of the runtime's making under the name of a compiled
+            // module (wpfacts rule CJS-FRESH-KEY).
         }
         registered = registered_path_module_value(&filename).unwrap_or(registered);
     }

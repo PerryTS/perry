@@ -566,6 +566,7 @@ pub fn compute_with(
     pf
 }
 
+mod cjs_fresh_key;
 #[path = "lib/program_facts.rs"]
 mod program_facts;
 use program_facts::{
@@ -609,6 +610,8 @@ fn generate<'a>(
         birth_census,
         false,
     );
+    g.m.cjs_compiled =
+        cjs_fresh_key::compiled_names(sorted, cfg.sabotage.as_deref() == Some("cjsfreshkey"));
     // DECISIONS 225: a body is walked once its function can run.
     g.m.act = act;
     match hold {
