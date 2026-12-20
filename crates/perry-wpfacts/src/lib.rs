@@ -1841,12 +1841,12 @@ fn compute_act<'a>(
         widened_stop: g.m.widened_stop,
         checks,
         pts_entries: g.m.pts_entries,
-        big_nodes: big_nodes(&g.m),
-        builtin_fields: builtin_fields(&g.m),
+        big_nodes: dump_only(cfg, &g.m, big_nodes),
+        builtin_fields: dump_only(cfg, &g.m, builtin_fields),
         top_calls: g.m.top_calls,
-        field_truthy: field_truthy_filters(&g.m),
-        field_truthy_rows: field_truthy_rows(&g.m),
-        solve_counters: solve_counters(&g.m),
+        field_truthy: dump_only(cfg, &g.m, field_truthy_filters),
+        field_truthy_rows: dump_only(cfg, &g.m, field_truthy_rows),
+        solve_counters: dump_only(cfg, &g.m, solve_counters),
         profile: {
             let mut v: Vec<(String, u64, f64)> =
                 g.m.profile
@@ -2082,6 +2082,16 @@ fn compute_act<'a>(
     derive::dispatch::certify(&mut pf, &g, cfg);
     pf.module_digests = dump::module_digests(&pf);
     pf
+}
+
+/// A statistic only the facts dump prints: read off the model for a run that
+/// writes one.
+fn dump_only<T: Default>(cfg: &FactsConfig, m: &model::Model, read: fn(&model::Model) -> T) -> T {
+    if cfg.diagnostics {
+        read(m)
+    } else {
+        T::default()
+    }
 }
 
 impl ProgramFacts {
