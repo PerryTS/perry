@@ -29,6 +29,7 @@ pub(crate) enum Fact {
     NumberInput,
     Int32Input,
     IntegralInput,
+    LaneLocal,
     ConstLength,
     IndexArgument,
     IndexedMetadata,
@@ -123,6 +124,7 @@ impl Fact {
             Self::NumberInput => "number input",
             Self::Int32Input => "int32 input",
             Self::IntegralInput => "integral input",
+            Self::LaneLocal => "lane local",
             Self::ConstLength => "array constant length",
             Self::IndexArgument => "index argument",
             Self::IndexedMetadata => "indexed metadata",
@@ -191,6 +193,7 @@ pub(crate) fn checked(fact: Fact, operands: Value) {
             | Fact::NumberInput
             | Fact::Int32Input
             | Fact::IntegralInput
+            | Fact::LaneLocal
             | Fact::ConstLength
     ) {
         let mut inventory = RECORDS.lock().expect("verification coverage poisoned");
@@ -347,6 +350,10 @@ pub(crate) fn int32(id: u32) {
 
 pub(crate) fn integral(id: u32) {
     checked(Fact::IntegralInput, json!({"local":id}));
+}
+
+pub(crate) fn lane_local(id: u32) {
+    checked(Fact::LaneLocal, json!({"local":id}));
 }
 
 pub(crate) fn const_length(id: u32) {

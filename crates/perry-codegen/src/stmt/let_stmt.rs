@@ -31,6 +31,15 @@ pub(crate) fn lower_let(
     // when the initializer emits no call. Invalidate its existing proof at
     // the binding, then use the same receiver-invariance proof as parameters.
     let immutable = !mutable && !ctx.reassigned_locals.contains(&id);
+    // R-U8-ARITH: a `const` of lane arithmetic read only inside lanes keeps
+    // the integer pair; this declaration then stores the pair's value.
+    if ctx.u8_lane_let.take() == Some(id) && immutable {
+        if let Some(init) = init {
+            if crate::expr::u8_arith::lower_let(ctx, id, name, init, ty, mutable)? {
+                return Ok(());
+            }
+        }
+    }
     // DYNP E13: a for-in desugar's keys binding; its begin call then takes a
     // bound slot, read by the desugar's `let __n = __keys.length`.
     if let Some(perry_hir::Expr::ForInKeys(recv)) = init {
