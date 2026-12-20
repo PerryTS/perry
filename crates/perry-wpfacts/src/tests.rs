@@ -487,6 +487,7 @@ mod switch_mask_union;
 mod switch_param_runs;
 mod sym_key_chain;
 mod sync_require;
+mod ta_birth_prim;
 mod ta_elements;
 mod ta_kind_read;
 mod ta_views;

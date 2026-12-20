@@ -585,6 +585,21 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
     m.tmpls.get(tm as usize).is_some_and(|t| t.named_writes)
 }
 
+/// The birth argument node `n` holds at least one primitive and no object
+/// (R-TA-BIRTH-PRIM, `ta_elements::primitive_birth`): the construction
+/// allocates an owner of `ToIndex` length or throws. A copy source is no
+/// sealed owner here.
+fn length_birth(m: &Model, n: NodeId) -> bool {
+    let src = &m.nodes[n as usize];
+    src.prim != 0
+        && crate::ta_elements::primitive_birth(src.prim)
+        && src
+            .pts
+            .to_sorted()
+            .into_iter()
+            .all(|v| v != TOP && m.beside_values(v))
+}
+
 pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
         return None;
@@ -593,14 +608,7 @@ pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
         return None;
     }
     if let Some(n) = m.ta_birth_input.get(&tm) {
-        let src = &m.nodes[*n as usize];
-        if src.prim != crate::model::prim::NUM
-            || src
-                .pts
-                .to_sorted()
-                .into_iter()
-                .any(|v| v == TOP || !m.beside_values(v))
-        {
+        if !length_birth(m, *n) {
             return None;
         }
     } else if !m.ta_min_len.contains_key(&tm) {
@@ -610,6 +618,19 @@ pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
         return None;
     }
     Some((tm, *m.ta_elem.get(&tm)?))
+}
+
+/// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): the Number interval
+/// of a birth argument that may also be no Number, taken as the length.
+fn birth_interval_sabotage(m: &Model, tm: u32) -> Option<u32> {
+    if !m.ta_birth_len_sabotage {
+        return None;
+    }
+    let src = &m.nodes[*m.ta_birth_input.get(&tm)? as usize];
+    if src.prim & !crate::model::prim::NUM == 0 || src.range.is_top() || src.range.is_empty() {
+        return None;
+    }
+    u32::try_from(src.range.hi).ok()
 }
 
 /// The tokens `nodes` hold together, sorted and distinct.
@@ -669,15 +690,9 @@ fn owner_refusal(m: &Model, t: u32) -> String {
         return format!("escaped {}", m.reasons[*r as usize]);
     }
     if let Some(n) = m.ta_birth_input.get(&tm) {
-        let src = &m.nodes[*n as usize];
-        if src.prim != crate::model::prim::NUM
-            || src
-                .pts
-                .to_sorted()
-                .into_iter()
-                .any(|v| v == TOP || !m.beside_values(v))
-        {
-            return format!("birth length not a Number (prim {:#x})", src.prim);
+        if !length_birth(m, *n) {
+            let prim = m.nodes[*n as usize].prim;
+            return format!("birth argument may be an object (prim {prim:#x})");
         }
     } else if !m.ta_min_len.contains_key(&tm) {
         return "no birth length".into();
@@ -742,9 +757,12 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
             }
             return None;
         };
-        let len = *m.ta_min_len.get(&tm).unwrap_or(&0);
-        let exact_len = m.ta_exact_len.get(&tm).copied();
-        let fixed_len = m.ta_fixed_len(t).and_then(|l| u32::try_from(l).ok());
+        let mut len = *m.ta_min_len.get(&tm).unwrap_or(&0);
+        let mut exact_len = m.ta_exact_len.get(&tm).copied();
+        let mut fixed_len = m.ta_fixed_len(t).and_then(|l| u32::try_from(l).ok());
+        if let Some(k) = birth_interval_sabotage(m, tm) {
+            (len, exact_len, fixed_len) = (k, Some(k), Some(k));
+        }
         let d = m.tmpls[tm as usize].display.clone();
         match &mut out {
             Some(o) if o.kind == kind => {

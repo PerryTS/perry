@@ -7,8 +7,8 @@
 //! primitive (no `null`, no `undefined`), no ⊤, no marker, and only births
 //! of typed-array OWNERS of kind `K`: tokens `Obj(tm, _)` of a template a
 //! program `new K(n)` made (`gen/indexed_owner.rs`, `begin_indexed_owner`)
-//! whose constructor argument holds Numbers and nothing else
-//! (`Model::ta_birth_input`). Such a construction allocates its own
+//! whose constructor argument holds primitives and no object
+//! (`Model::ta_birth_input`, R-TA-BIRTH-PRIM: `primitive_birth`). Such a construction allocates its own
 //! fixed-length, non-shared buffer (23.2.5.1.1 AllocateTypedArray with a
 //! length): the object is an owner cell, never a view, never over a
 //! resizable, shared or WebAssembly memory buffer. Every token of one birth,
@@ -82,19 +82,34 @@ const KIND_FLOAT64: u8 = 7;
 const KIND_BIGINT64: u8 = 9;
 const KIND_BIGUINT64: u8 = 10;
 
+/// R-TA-BIRTH-PRIM: the primitive part of a birth's argument node admits an
+/// owner, whatever language primitives it holds. 23.2.5.1
+/// TypedArray(...args): a first argument that is not an Object is a length,
+/// `ToIndex(firstArgument)` (7.1.22), for AllocateTypedArray: a fresh,
+/// fixed-length, non-shared buffer. `undefined` and `null` give 0, a Boolean
+/// and a String their ToNumber; a BigInt, a Symbol and an invalid length
+/// throw, so no object is born. What objects stand beside them is the
+/// caller's question. It says nothing about the length: the node's Number
+/// interval covers its Numbers alone, so no length fact may be read from it
+/// (`Gen::owner_extent` of the argument expression is the source of one).
+pub(crate) fn primitive_birth(input: u16) -> bool {
+    input & !prim::ALL == 0
+}
+
 /// The owner kind of template `tm`: a program birth that allocates its own
 /// fixed-length buffer.
 ///
-/// - `new K(n)` and `Buffer.alloc(n)` whose length argument holds Numbers
-///   alone (AllocateTypedArray with a length; lib/buffer.js `alloc` is
-///   `new FastBuffer(size)` over its own ArrayBuffer, never the pool).
-/// - R-TA-OWNER-COPY: `new K(src)` whose argument holds Numbers and/or a
+/// - `new K(n)` whose length argument holds primitives alone
+///   (`primitive_birth`) and `Buffer.alloc(n)` likewise (lib/buffer.js
+///   `alloc` is `new FastBuffer(size)` over its own ArrayBuffer, never the
+///   pool; a `size` that is no Number throws).
+/// - R-TA-OWNER-COPY: `new K(src)` whose argument holds primitives and/or a
 ///   typed array, a Buffer or an Array of the program (23.2.5.1
 ///   TypedArray(...args): InitializeTypedArrayFromTypedArray and
 ///   InitializeTypedArrayFromList / FromArrayLike allocate a fresh buffer
 ///   of the source's length). Only an ArrayBuffer or SharedArrayBuffer
-///   argument makes a view; ⊤, a marker whose values are not beside it,
-///   any other object and any other primitive are refused.
+///   argument makes a view; ⊤, a marker whose values are not beside it and
+///   any other object are refused.
 fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     let kind = *m.ta_elem.get(&tm)?;
     let input = &m.nodes[*m.ta_birth_input.get(&tm)? as usize];
@@ -122,11 +137,8 @@ fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
                 _ => false,
             }
     };
-    let prims = if copies {
-        input.prim & !prim::NUM == 0 && (input.prim != 0 || !input.pts.is_empty())
-    } else {
-        input.prim == prim::NUM
-    };
+    let prims =
+        primitive_birth(input.prim) && (input.prim != 0 || (copies && !input.pts.is_empty()));
     let admitted = prims
         && input
             .pts

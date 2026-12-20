@@ -3613,7 +3613,13 @@ pub struct Model {
     pub ta_elem: FxHashMap<TmplId, u8>,
     pub ta_min_len: FxHashMap<TmplId, u32>,
     pub ta_exact_len: FxHashMap<TmplId, u32>,
+    /// The argument node of each owner birth. It decides only whether the
+    /// birth makes an owner (R-TA-BIRTH-PRIM); the node's Number interval is no
+    /// length (`undefined` beside the Numbers is born with length 0).
     pub ta_birth_input: FxHashMap<TmplId, NodeId>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
+    /// taken as the length.
+    pub ta_birth_len_sabotage: bool,
     /// R-TA-VIEW: the views a typed array's method makes over the memory of
     /// its receiver, by the view's template: whether the view keeps the
     /// receiver's kind (`subarray`, 23.2.3.29, default species), and the

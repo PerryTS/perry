@@ -98,7 +98,7 @@ for (const x of new Steps()) {
 }
 const bare: any = {
   next() {
-    return { done: false, value: "self" };
+    return { done: false, value: new ArrayBuffer(4) };
   },
 };
 bare[Symbol.iterator] = undefined;
@@ -145,6 +145,7 @@ fn iter_self_only_where_the_method_may_be_missing() {
     // `Steps` iterates through its method: `x` never holds what its own
     // `next()` returns.
     assert_eq!(line(&pf, "b[0] = 2"), "kind=1");
-    // Control: no method, the value steps itself (a String reaches `y`).
+    // Control: no method, the value steps itself (an ArrayBuffer reaches
+    // `y`, so the birth may be a view).
     assert_ne!(line(&pf, "c[0] = 3"), "kind=1");
 }
