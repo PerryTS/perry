@@ -1540,7 +1540,7 @@ fn compute_act<'a>(
     let zero_sign_tolerated = if g.m.aborted {
         0
     } else {
-        zero_sign::solve(&mut g.m)
+        zero_sign::solve(&mut g.m, &g.copies, cfg.diagnostics)
     };
     let zero_sign_tolerated_elems = g
         .m
@@ -1550,7 +1550,7 @@ fn compute_act<'a>(
         .count() as u32;
     let demand_first = demand::at_rest_demand();
     if demand_first && !g.m.aborted && g.int_ranges && demand::enabled() {
-        demand::solve(&mut g.m);
+        demand::solve(&mut g.m, &g.copies);
     }
     laps.lap("zero-sign+demand");
     let (mut templates, mut sites) = if g.m.aborted {
@@ -1587,7 +1587,7 @@ fn compute_act<'a>(
     };
     laps.lap("elements");
     if !demand_first && !g.m.aborted && g.int_ranges && demand::enabled() {
-        demand::solve(&mut g.m);
+        demand::solve(&mut g.m, &g.copies);
     }
     // I32 at rest (PR B): the at-rest templates, which `ArrRep::at_rest`
     // (`bindings::collect`) reads. After demand: an element rep reads it.
