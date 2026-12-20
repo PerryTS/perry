@@ -245,7 +245,7 @@ pub(crate) fn emit_entry_poll(ctx: &mut FnCtx<'_>) -> Option<(usize, usize)> {
 /// The armed test and the poll from the current block; the code continues in
 /// the returned block.
 fn emit_armed_poll_here(ctx: &mut FnCtx<'_>) -> usize {
-    let poll_idx = ctx.new_block("gcpoll");
+    let poll_idx = ctx.new_cold_block("gcpoll");
     let done_idx = ctx.new_block("gcpoll.done");
     let poll_label = ctx.block_label(poll_idx);
     let done_label = ctx.block_label(done_idx);

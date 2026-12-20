@@ -618,7 +618,7 @@ fn lower_dynamic_compare_bits(
         let both_present = ctx.block().and(I1, &a_present, &b_present);
         let both_strings = ctx.block().and(I1, &tags_match, &both_present);
         let string_idx = ctx.new_block("dyncmp.string");
-        let coerce_idx = ctx.new_block("dyncmp.coerce");
+        let coerce_idx = ctx.new_cold_block("dyncmp.coerce");
         let string_label = ctx.block_label(string_idx);
         let coerce_label = ctx.block_label(coerce_idx);
         ctx.block()

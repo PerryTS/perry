@@ -607,6 +607,12 @@ fn emit_get(
 ) -> NumberRead {
     let number_context = want != Want::Value;
     let blocks = admission_blocks(ctx);
+    // Not a cold arm. A read past the end is a result, not a slow path: the
+    // block is empty (it hands `undefined` to the merge), so it holds no call
+    // site, and a cold call site is the only statement the weights restored
+    // after the optimizer are derived from (`inprocess/cold_paths.rs`).
+    // Created cold it would get the emitter's weight on the bounds test and
+    // nothing afterwards: the half of the rule that was measured slower.
     let oob = ctx.new_block("ta.read.oob");
     let other_kind = ctx.new_block("ta.read.other_kind");
     let slow = ctx.new_cold_block("ta.read.slow");
@@ -649,7 +655,7 @@ fn emit_get(
     // complete indexed read.
     ctx.current_block = other_kind;
     let (raw, any_typed) = super::byte_cell::any_typed_array_guard(ctx, object);
-    let any_idx = ctx.new_block("ta.read.any_kind");
+    let any_idx = ctx.new_cold_block("ta.read.any_kind");
     let any_l = ctx.block_label(any_idx);
     ctx.block().cond_br(&any_typed, &any_l, &slow_l);
     ctx.current_block = any_idx;

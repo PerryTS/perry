@@ -230,6 +230,9 @@ pub enum LlInst {
         gc_leaf: bool,
         /// Keep a cold selected-body call out of the caller.
         no_inline: bool,
+        /// The call sits in a slow arm the emitter created
+        /// (`LlFunction::create_cold_block`): the site says `cold`.
+        cold: bool,
     },
     /// Opaque-pointer indirect call. The callee operand itself is a `ptr`;
     /// argument types remain explicit at the call site.
@@ -243,6 +246,8 @@ pub enum LlInst {
         /// effect: transitive leaf analysis must still treat the opaque target
         /// as collecting.
         gc_leaf: bool,
+        /// As on [`LlInst::Call`].
+        cold: bool,
     },
     /// `call void asm sideeffect "", ""()` — the loop-preservation barrier.
     AsmBarrier,
@@ -434,6 +439,7 @@ impl LlInst {
                 cconv,
                 gc_leaf,
                 no_inline,
+                cold,
             } => {
                 out.push_str("  ");
                 if let Some(d) = dst {
@@ -449,6 +455,9 @@ impl LlInst {
                 }
                 push_args(out, args);
                 out.push(')');
+                if *cold {
+                    out.push_str(" cold");
+                }
                 if *no_inline {
                     out.push_str(" noinline");
                 }
@@ -462,10 +471,14 @@ impl LlInst {
                 fptr,
                 args,
                 gc_leaf,
+                cold,
             } => {
                 let _ = write!(out, "  {dst} = call {ret} {fptr}(");
                 push_args(out, args);
                 out.push(')');
+                if *cold {
+                    out.push_str(" cold");
+                }
                 if *gc_leaf {
                     out.push_str(" \"gc-leaf-function\"");
                 }

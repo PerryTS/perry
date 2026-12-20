@@ -464,7 +464,7 @@ pub(crate) fn arith_to_number(
 pub(crate) fn emit_prim_to_number(ctx: &mut FnCtx<'_>, raw: &str) -> String {
     let is_num = crate::stmt::emit_js_value_is_number(ctx, raw);
     let fast_idx = ctx.new_block("facts_num.plain");
-    let slow_idx = ctx.new_block("facts_num.coerce");
+    let slow_idx = ctx.new_cold_block("facts_num.coerce");
     let merge_idx = ctx.new_block("facts_num.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

@@ -394,6 +394,8 @@ pub fn attach_line_tables(ll: &str) -> Option<String> {
                     // identity only in this opt-in diagnostic image.
                     let mut text = l.to_string();
                     let end = comment_start(l).unwrap_or(l.len());
+                    // After the argument list: a slow arm's site then reads
+                    // `) nomerge cold`, valid IR (call-site attributes in any order).
                     if let Some(close) = l[..end].rfind(')') {
                         text.insert_str(close + 1, " nomerge");
                         call_text = Some(text);
@@ -547,6 +549,15 @@ define void @nodebug() {\n  %x = fadd double 1.0, 2.0\n  %y = tail call double @
         assert!(out.contains("call void @helper() nomerge"));
         assert!(out.contains("!llvm.pseudo_probe_desc ="));
         assert!(!out.contains("call void @rooting() nomerge"));
+    }
+
+    /// A slow arm's call carries `cold` after its argument list; `nomerge`
+    /// goes before it, and both stay call-site attributes.
+    #[test]
+    fn fallback_discriminator_keeps_a_cold_site_valid() {
+        let module = "declare void @helper()\ndefine void @wrapper() {\n  ; perryfb 17 23 helper\n  call void @helper() cold\n  ; perryfb_end\n  ret void\n}\n";
+        let out = attach_line_tables(module).unwrap();
+        assert!(out.contains("call void @helper() nomerge cold"), "{out}");
     }
 
     /// CALLLOC1: a marker of another file (code inlined from another module

@@ -50,7 +50,7 @@ use super::{is_known_i32_range, lower_expr, FnCtx};
 fn lower_guarded_bitnot(ctx: &mut FnCtx<'_>, v: &str) -> String {
     let is_num = super::binary::emit_is_int64_exact_number(ctx, v);
     let fast_idx = ctx.new_block("guarded_bitnot.numeric");
-    let slow_idx = ctx.new_block("guarded_bitnot.dynamic");
+    let slow_idx = ctx.new_cold_block("guarded_bitnot.dynamic");
     let merge_idx = ctx.new_block("guarded_bitnot.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

@@ -1,30 +1,42 @@
-//! Cold arms stay cold through the statepoint rewrite.
+//! Cold arms stay cold through the statepoint rewrite and the optimizer.
 //!
 //! LLVM learns that a call is unlikely from `cold`. Block frequencies follow,
 //! and with them block placement and the register allocator's split and spill
 //! decisions: a value that is live across an unlikely call is saved and
 //! restored next to that call instead of living in memory on the likely path.
 //!
-//! On a helper's declaration the fact does not survive.
+//! The emitter states every slow arm: a block created with
+//! `LlFunction::create_cold_block` weighs the branches into it unlikely, and
+//! every call emitted into it carries the `cold` call-site attribute
+//! (`LlBlock::push_inst`). The site, not the declaration:
 //! `rewrite-statepoints-for-gc` runs before the optimizer and replaces a
 //! collecting call by `gc.statepoint(..., @callee, ...)`, keeping the
-//! attributes of the call SITE only. The loop poll's call and the shared cold
-//! element read are collecting calls inside the hottest loops: LLVM weighed
-//! them like the code around them, and values live across them were stored
-//! and reloaded on the likely path.
+//! attributes of the call SITE only.
 //!
-//! This pass runs before the rewrite. For the helpers that exist only as the
-//! slow arm of an inline fast path (`module::is_cold_arm_helper`):
-//! - every call gets the `cold` call-site attribute;
-//! - a conditional branch with exactly one side that cannot avoid such a call
-//!   gets the `branch_weights` an `llvm.expect` on its condition would give.
+//! Two passes carry the statement:
+//! - [`apply`], before the rewrite: a conditional branch with exactly one side
+//!   that cannot avoid a cold call site and no weights yet gets the
+//!   `branch_weights` an `llvm.expect` on its condition would give (the
+//!   emitter weighs the branch into the arm; this reaches the tests in front
+//!   of it).
+//! - [`reassert`], after the optimizer: the same branches get those weights
+//!   again, whatever they carry. The optimizer does not keep them: LLVM 22's
+//!   JumpThreading (`updatePredecessorProfileMetadata`) walks from a phi's
+//!   incoming block up through a `switch` that SimplifyCFG made of a chain of
+//!   tests as if it were straight-line code, and writes the INVERSE weights
+//!   on the guard above it (the fast side at 1/2001). The code generator then
+//!   spills the hot loop around a call that never runs. Only `!prof` changes;
+//!   no instruction, operand or edge does.
 //!
-//! Nothing about the call changes: same callee, same convention, same
+//! Each half alone is another roll of the register allocator and was
+//! measured slower; they are one rule.
+//!
+//! Nothing about a call changes: same callee, same convention, same
 //! statepoint, same roots. The cost is code size: the save and restore that
 //! one spill could share sit at each cold call.
 
 use inkwell::module::Module;
-use inkwell::values::{AsValueRef, InstructionOpcode};
+use inkwell::values::{AsValueRef, FunctionValue, InstructionOpcode};
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
 use llvm_sys::LLVMAttributeFunctionIndex;
@@ -34,111 +46,208 @@ use std::collections::HashSet;
 const LIKELY: u64 = crate::inst::COLD_ARM_WEIGHTS.0 as u64;
 const UNLIKELY: u64 = crate::inst::COLD_ARM_WEIGHTS.1 as u64;
 
+/// Before the statepoint rewrite. Returns (cold call sites, branches weighted).
 pub(super) fn apply(module: &Module<'_>) -> (usize, usize) {
     if !crate::module::cold_paths_enabled() {
         return (0, 0);
     }
-    mark(module)
+    let (sites, branches, _) = weigh(module, Pass::Fill);
+    (sites, branches)
 }
 
-/// Returns (call sites marked, branches weighted).
-fn mark(module: &Module<'_>) -> (usize, usize) {
-    let (mut sites, mut branches) = (0, 0);
+/// After the optimizer. Returns (cold call sites, branches rewritten, of them
+/// branches whose weights said the opposite).
+pub(super) fn reassert(module: &Module<'_>) -> (usize, usize, usize) {
+    if !crate::module::cold_paths_enabled() {
+        return (0, 0, 0);
+    }
+    weigh(module, Pass::Restore { inverted: sabotage_inverts() })
+}
+
+/// Negative control (`PERRY_COLD_ARM_SABOTAGE=invert`): the restored weights
+/// name the slow arm as the likely side.
+fn sabotage_inverts() -> bool {
+    std::env::var("PERRY_COLD_ARM_SABOTAGE").as_deref() == Ok("invert")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    /// Weigh only branches that carry no weights; sites count by their own
+    /// attribute.
+    Fill,
+    /// Overwrite. A statepoint counts by its own attribute or its target's
+    /// declaration, a plain call also by its callee's.
+    Restore { inverted: bool },
+}
+
+/// Whether `site` (a call or invoke) is a cold call.
+unsafe fn is_cold_site(site: LLVMValueRef, cold_kind: u32, statepoint_id: u32, pass: Pass) -> bool {
+    unsafe {
+    if !LLVMGetCallSiteEnumAttribute(site, LLVMAttributeFunctionIndex, cold_kind).is_null() {
+        return true;
+    }
+    if pass == Pass::Fill {
+        return false;
+    }
+    let declared_cold = |callee: LLVMValueRef| {
+        !callee.is_null()
+            && !LLVMIsAFunction(callee).is_null()
+            && !LLVMGetEnumAttributeAtIndex(callee, LLVMAttributeFunctionIndex, cold_kind).is_null()
+    };
+    let callee = LLVMGetCalledValue(site);
+    if declared_cold(callee) {
+        return true;
+    }
+    // `gc.statepoint(id, patch bytes, target, ...)`
+    statepoint_id != 0
+        && !callee.is_null()
+        && !LLVMIsAFunction(callee).is_null()
+        && LLVMGetIntrinsicID(callee) == statepoint_id
+        && LLVMGetNumArgOperands(site) > 2
+        && declared_cold(LLVMGetOperand(site, 2))
+    }
+}
+
+/// Returns (cold call sites, branches weighted, of them contradicted before).
+fn weigh(module: &Module<'_>, pass: Pass) -> (usize, usize, usize) {
+    let (mut sites, mut branches, mut contradicted) = (0, 0, 0);
     unsafe {
         let ctx = LLVMGetModuleContext(module.as_mut_ptr());
         let cold_kind = LLVMGetEnumAttributeKindForName(c"cold".as_ptr(), 4);
         let prof_kind = LLVMGetMDKindIDInContext(ctx, c"prof".as_ptr(), 4);
         let i32_ty = LLVMInt32TypeInContext(ctx);
+        let statepoint = c"llvm.experimental.gc.statepoint";
+        let statepoint_id =
+            LLVMLookupIntrinsicID(statepoint.as_ptr(), statepoint.to_bytes().len());
         for function in module.get_functions() {
-            let blocks: Vec<LLVMBasicBlockRef> = function
-                .get_basic_blocks()
-                .iter()
-                .map(|block| block.as_mut_ptr())
-                .collect();
-            let mut cold: HashSet<LLVMBasicBlockRef> = HashSet::new();
-            for block in function.get_basic_blocks() {
-                for instruction in block.get_instructions() {
-                    if !matches!(
-                        instruction.get_opcode(),
-                        InstructionOpcode::Call | InstructionOpcode::Invoke
-                    ) {
-                        continue;
-                    }
-                    let site = instruction.as_value_ref();
-                    let callee = LLVMGetCalledValue(site);
-                    if LLVMIsAFunction(callee).is_null() {
-                        continue;
-                    }
-                    let mut len = 0usize;
-                    let name = LLVMGetValueName2(callee, &mut len);
-                    let name = std::slice::from_raw_parts(name.cast::<u8>(), len);
-                    if !std::str::from_utf8(name).is_ok_and(crate::module::is_cold_arm_helper) {
-                        continue;
-                    }
-                    LLVMAddCallSiteAttribute(
-                        site,
-                        LLVMAttributeFunctionIndex,
-                        LLVMCreateEnumAttribute(ctx, cold_kind, 0),
-                    );
-                    sites += 1;
-                    cold.insert(block.as_mut_ptr());
-                }
-            }
-            if cold.is_empty() {
+            let (s, b, c) =
+                weigh_function(function, pass, ctx, cold_kind, prof_kind, i32_ty, statepoint_id);
+            sites += s;
+            branches += b;
+            contradicted += c;
+        }
+    }
+    (sites, branches, contradicted)
+}
+
+unsafe fn weigh_function(
+    function: FunctionValue<'_>,
+    pass: Pass,
+    ctx: LLVMContextRef,
+    cold_kind: u32,
+    prof_kind: u32,
+    i32_ty: LLVMTypeRef,
+    statepoint_id: u32,
+) -> (usize, usize, usize) {
+    unsafe {
+    let (mut sites, mut branches, mut contradicted) = (0, 0, 0);
+    let mut blocks: Vec<LLVMBasicBlockRef> = Vec::new();
+    let mut cold: HashSet<LLVMBasicBlockRef> = HashSet::new();
+    for block in function.get_basic_blocks() {
+        blocks.push(block.as_mut_ptr());
+        for instruction in block.get_instructions() {
+            if !matches!(
+                instruction.get_opcode(),
+                InstructionOpcode::Call | InstructionOpcode::Invoke
+            ) {
                 continue;
             }
-            let branch = |block: LLVMBasicBlockRef| {
-                let terminator = LLVMGetBasicBlockTerminator(block);
-                (!terminator.is_null() && super::branch::is_br(terminator)).then_some(terminator)
-            };
-            // A block whose every way on leads into a cold block cannot avoid
-            // the call either.
-            loop {
-                let mut grew = false;
-                for &block in &blocks {
-                    if cold.contains(&block) {
-                        continue;
-                    }
-                    let Some(br) = branch(block) else { continue };
-                    let n = LLVMGetNumSuccessors(br);
-                    if n > 0 && (0..n).all(|i| cold.contains(&LLVMGetSuccessor(br, i))) {
-                        cold.insert(block);
-                        grew = true;
-                    }
-                }
-                if !grew {
-                    break;
-                }
-            }
-            for &block in &blocks {
-                if cold.contains(&block) {
-                    continue;
-                }
-                let Some(br) = branch(block) else { continue };
-                if !super::branch::is_cond_br(br) || !LLVMGetMetadata(br, prof_kind).is_null() {
-                    continue;
-                }
-                let taken = cold.contains(&LLVMGetSuccessor(br, 0));
-                let not_taken = cold.contains(&LLVMGetSuccessor(br, 1));
-                if taken == not_taken {
-                    continue;
-                }
-                let weight = |is_cold: bool| {
-                    let w = if is_cold { UNLIKELY } else { LIKELY };
-                    LLVMValueAsMetadata(LLVMConstInt(i32_ty, w, 0))
-                };
-                let mut operands = [
-                    LLVMMDStringInContext2(ctx, c"branch_weights".as_ptr(), 14),
-                    weight(taken),
-                    weight(not_taken),
-                ];
-                let node = LLVMMDNodeInContext2(ctx, operands.as_mut_ptr(), operands.len());
-                LLVMSetMetadata(br, prof_kind, LLVMMetadataAsValue(ctx, node));
-                branches += 1;
+            if is_cold_site(instruction.as_value_ref(), cold_kind, statepoint_id, pass) {
+                sites += 1;
+                cold.insert(block.as_mut_ptr());
             }
         }
     }
-    (sites, branches)
+    if cold.is_empty() {
+        return (0, 0, 0);
+    }
+    let branch = |block: LLVMBasicBlockRef| {
+        let terminator = LLVMGetBasicBlockTerminator(block);
+        (!terminator.is_null() && super::branch::is_br(terminator)).then_some(terminator)
+    };
+    // A block whose every way on leads into a cold block cannot avoid the
+    // call either.
+    loop {
+        let mut grew = false;
+        for &block in &blocks {
+            if cold.contains(&block) {
+                continue;
+            }
+            let Some(br) = branch(block) else { continue };
+            let n = LLVMGetNumSuccessors(br);
+            if n > 0 && (0..n).all(|i| cold.contains(&LLVMGetSuccessor(br, i))) {
+                cold.insert(block);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for &block in &blocks {
+        if cold.contains(&block) {
+            continue;
+        }
+        let Some(br) = branch(block) else { continue };
+        if !super::branch::is_cond_br(br) {
+            continue;
+        }
+        let taken = cold.contains(&LLVMGetSuccessor(br, 0));
+        let not_taken = cold.contains(&LLVMGetSuccessor(br, 1));
+        if taken == not_taken {
+            continue;
+        }
+        let old = LLVMGetMetadata(br, prof_kind);
+        let inverted = match pass {
+            Pass::Fill if !old.is_null() => continue,
+            Pass::Fill => false,
+            Pass::Restore { inverted } => {
+                if !old.is_null() && favours(old, taken) {
+                    contradicted += 1;
+                }
+                inverted
+            }
+        };
+        let weight = |is_cold: bool| {
+            let w = if is_cold != inverted { UNLIKELY } else { LIKELY };
+            LLVMValueAsMetadata(LLVMConstInt(i32_ty, w, 0))
+        };
+        let mut operands = [
+            LLVMMDStringInContext2(ctx, c"branch_weights".as_ptr(), 14),
+            weight(taken),
+            weight(not_taken),
+        ];
+        let node = LLVMMDNodeInContext2(ctx, operands.as_mut_ptr(), operands.len());
+        LLVMSetMetadata(br, prof_kind, LLVMMetadataAsValue(ctx, node));
+        branches += 1;
+    }
+    (sites, branches, contradicted)
+    }
+}
+
+/// Whether the `branch_weights` node `prof` of a two-way branch gives the
+/// cold side (`cold_taken`: successor 0) the larger weight.
+unsafe fn favours(prof: LLVMValueRef, cold_taken: bool) -> bool {
+    unsafe {
+    let n = LLVMGetMDNodeNumOperands(prof) as usize;
+    if n < 3 {
+        return false;
+    }
+    let mut ops = vec![std::ptr::null_mut(); n];
+    LLVMGetMDNodeOperands(prof, ops.as_mut_ptr());
+    let value = |v: LLVMValueRef| {
+        (!v.is_null() && !LLVMIsAConstantInt(v).is_null())
+            .then(|| LLVMConstIntGetZExtValue(v) & 0xffff_ffff)
+    };
+    let (Some(taken), Some(not_taken)) = (value(ops[n - 2]), value(ops[n - 1])) else {
+        return false;
+    };
+    if cold_taken {
+        taken > not_taken
+    } else {
+        not_taken > taken
+    }
+    }
 }
 
 #[cfg(test)]
@@ -157,7 +266,7 @@ define void @diamond(i1 %c, ptr %f) {
 entry:
   br i1 %c, label %arm, label %join
 arm:
-  call void @js_gc_loop_safepoint()
+  call void @js_gc_loop_safepoint() cold
   call void %f()
   br label %join
 join:
@@ -167,7 +276,7 @@ define void @cold_on_false(i1 %c) {
 entry:
   br i1 %c, label %join, label %arm
 arm:
-  call void @js_gc_loop_safepoint()
+  call void @js_gc_loop_safepoint() cold
   br label %join
 join:
   ret void
@@ -182,7 +291,7 @@ arm.a:
 arm.b:
   br label %arm
 arm:
-  call void @js_gc_loop_safepoint()
+  call void @js_gc_loop_safepoint() cold
   br label %join
 join:
   ret void
@@ -193,10 +302,10 @@ entry:
 pick:
   br i1 %c, label %a, label %b
 a:
-  call void @js_gc_loop_safepoint()
+  call void @js_gc_loop_safepoint() cold
   ret void
 b:
-  call void @js_gc_loop_safepoint()
+  call void @js_gc_loop_safepoint() cold
   ret void
 out:
   ret void
@@ -223,7 +332,7 @@ define void @weighted_already(i1 %c) {
 entry:
   br i1 %c, label %arm, label %join, !prof !0
 arm:
-  call void @js_gc_loop_safepoint()
+  call void @js_gc_loop_safepoint() cold
   br label %join
 join:
   ret void
@@ -232,7 +341,7 @@ define void @invoked(i1 %c) personality ptr @personality {
 entry:
   br i1 %c, label %arm, label %join
 arm:
-  invoke void @js_gc_loop_safepoint() to label %join unwind label %pad
+  invoke void @js_gc_loop_safepoint() cold to label %join unwind label %pad
 join:
   ret void
 pad:
@@ -245,9 +354,9 @@ pad:
     fn marked() -> (String, (usize, usize)) {
         let ctx = Context::create();
         let module = parse_ir_text(&ctx, IR, "cold_paths").unwrap();
-        let counts = mark(&module);
+        let (sites, branches, _) = weigh(&module, Pass::Fill);
         module.verify().expect("marked module verifies");
-        (module.print_to_string().to_string(), counts)
+        (module.print_to_string().to_string(), (sites, branches))
     }
 
     fn body<'a>(ir: &'a str, name: &str) -> &'a str {
@@ -369,7 +478,7 @@ define ptr addrspace(1) @rooted(ptr addrspace(1) %p, i1 %c) gc "statepoint-examp
 entry:
   br i1 %c, label %arm, label %join
 arm:
-  call void @js_gc_loop_safepoint()
+  call void @js_gc_loop_safepoint() cold
   br label %join
 join:
   ret ptr addrspace(1) %p
@@ -383,8 +492,11 @@ join:
     fn the_statepoint_rewrite_keeps_only_the_call_site_attribute() {
         let target = "x86_64-unknown-linux-gnu";
         let statepoint = "@llvm.experimental.gc.statepoint";
+        // The control: the same module with `cold` on the declaration only.
+        let declared_only = GC_IR.replace("safepoint() cold\n  br", "safepoint()\n  br");
+        assert_ne!(declared_only, GC_IR);
         let unmarked = statepoint_rewritten_ir_with_passes(
-            GC_IR,
+            &declared_only,
             target,
             "unmarked",
             STATEPOINT_REWRITE_PASSES,
@@ -398,7 +510,7 @@ join:
 
         let ctx = Context::create();
         let module = parse_ir_text(&ctx, GC_IR, "marked").unwrap();
-        assert_eq!(mark(&module), (1, 1));
+        assert_eq!(weigh(&module, Pass::Fill), (1, 1, 0));
         let marked = statepoint_rewritten_ir_with_passes(
             &module.print_to_string().to_string(),
             target,
@@ -421,5 +533,140 @@ join:
             marked.matches("\"gc-live\"").count(),
             unmarked.matches("\"gc-live\"").count()
         );
+    }
+
+    /// LLVM 22 JumpThreading (`updatePredecessorProfileMetadata`): `%join`'s
+    /// branch is weighted for its fast side, its phi is `false` only from
+    /// `%kinds`' DEFAULT edge, and the pass walks from `%kinds` through the
+    /// `switch` to `%entry` as if every way out of `%kinds` were that edge.
+    const INVERTED_IR: &str = r#"
+declare void @miss()
+declare void @fast(i32)
+define void @guarded(i1 %guard, i32 %kind) {
+entry:
+  br i1 %guard, label %kinds, label %arm
+arm:
+  call void @miss() cold
+  br label %done
+kinds:
+  switch i32 %kind, label %join [
+    i32 1, label %one
+    i32 2, label %two
+  ]
+one:
+  br label %join
+two:
+  br label %join
+join:
+  %ok = phi i1 [ false, %kinds ], [ true, %one ], [ true, %two ]
+  %v = phi i32 [ 0, %kinds ], [ 1, %one ], [ 2, %two ]
+  br i1 %ok, label %hot, label %other, !prof !0
+hot:
+  call void @fast(i32 %v)
+  br label %done
+other:
+  call void @fast(i32 7)
+  br label %done
+done:
+  ret void
+}
+!0 = !{!"branch_weights", i32 2000, i32 1}
+"#;
+
+    fn jump_threaded() -> String {
+        statepoint_rewritten_ir_with_passes(
+            INVERTED_IR,
+            "x86_64-unknown-linux-gnu",
+            "inverted",
+            "jump-threading",
+        )
+        .unwrap()
+    }
+
+    /// The guard's weights after `pass`, as (to the fast side, to the arm).
+    fn guard_weights(ir: &str) -> (String, String) {
+        let w = weights(ir, body(ir, "guarded"), "br i1 %guard").expect("the guard is weighted");
+        let nums: Vec<&str> = w
+            .split("i32 ")
+            .skip(1)
+            .map(|n| n.trim_end_matches(|c: char| !c.is_ascii_digit()))
+            .collect();
+        assert_eq!(nums.len(), 2, "{w}");
+        let line = body(ir, "guarded")
+            .lines()
+            .find(|l| l.contains("br i1 %guard"))
+            .unwrap();
+        let arm_first = line.contains("br i1 %guard, label %arm");
+        if arm_first {
+            (nums[1].to_string(), nums[0].to_string())
+        } else {
+            (nums[0].to_string(), nums[1].to_string())
+        }
+    }
+
+    #[test]
+    fn a_weight_the_optimizer_inverted_is_restored() {
+        let threaded = jump_threaded();
+        let (fast, arm) = guard_weights(&threaded);
+        assert!(
+            fast.parse::<u64>().unwrap() * 1000 < arm.parse::<u64>().unwrap(),
+            "JumpThreading no longer weighs the guard's fast side at 1/2001 \
+             ({fast} : {arm}); the restore step stays as the guard:\n{threaded}"
+        );
+        let ctx = Context::create();
+        let module = parse_ir_text(&ctx, &threaded, "restored").unwrap();
+        let before = shape(&module.print_to_string().to_string());
+        assert_eq!(weigh(&module, Pass::Restore { inverted: false }), (1, 1, 1));
+        module.verify().expect("restored module verifies");
+        let restored = module.print_to_string().to_string();
+        assert_eq!(
+            guard_weights(&restored),
+            (LIKELY.to_string(), UNLIKELY.to_string()),
+            "{restored}"
+        );
+        // Only `!prof` changed: every instruction line is the same without it.
+        assert_eq!(shape(&restored), before);
+    }
+
+    /// The module's lines without metadata attachments and nodes.
+    fn shape(ir: &str) -> Vec<String> {
+        ir.lines()
+            .filter(|l| !l.starts_with('!'))
+            .map(|l| l.split(", !prof").next().unwrap().to_string())
+            .collect()
+    }
+
+    /// Negative control: the sabotage names the arm as the likely side.
+    #[test]
+    fn the_sabotage_restores_the_inverse() {
+        let ctx = Context::create();
+        let module = parse_ir_text(&ctx, &jump_threaded(), "sabotaged").unwrap();
+        assert_eq!(weigh(&module, Pass::Restore { inverted: true }), (1, 1, 1));
+        let sabotaged = module.print_to_string().to_string();
+        assert_eq!(
+            guard_weights(&sabotaged),
+            (UNLIKELY.to_string(), LIKELY.to_string()),
+            "{sabotaged}"
+        );
+    }
+
+    /// The restore step overwrites, the first pass only fills; a callee
+    /// declared `cold` counts after the optimizer, where a plain call still
+    /// shows it.
+    #[test]
+    fn restore_overwrites_and_reads_declarations() {
+        let ctx = Context::create();
+        let module = parse_ir_text(&ctx, IR, "restore").unwrap();
+        let (sites, branches, contradicted) = weigh(&module, Pass::Restore { inverted: false });
+        let ir = module.print_to_string().to_string();
+        assert_eq!((sites, branches, contradicted), (8, 7, 0), "{ir}");
+        for f in ["weighted_already", "declared_cold_only"] {
+            assert_eq!(
+                weights(&ir, body(&ir, f), "br i1 %c"),
+                Some("!{!\"branch_weights\", i32 1, i32 2000}"),
+                "{f}:\n{ir}"
+            );
+        }
+        assert!(!body(&ir, "not_cold").contains("!prof"), "{ir}");
     }
 }

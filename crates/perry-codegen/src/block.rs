@@ -202,9 +202,24 @@ impl LlBlock {
 
     /// Typed twin of [`emit`]: same terminator discipline, no line
     /// formatting.
-    fn push_inst(&mut self, inst: crate::inst::LlInst) {
+    fn push_inst(&mut self, mut inst: crate::inst::LlInst) {
         if self.terminated {
             return;
+        }
+        // A call emitted into a slow arm says so at its site: the statement
+        // has to survive the statepoint rewrite, which keeps the site's
+        // attributes and drops the callee's (`inprocess/cold_paths.rs`).
+        match &mut inst {
+            // An intrinsic is no call, and neither is a root-lowering
+            // directive (`js_shadow_*`): the native-roots lowering reads it
+            // as written and erases it (`function/precise_roots.rs`).
+            crate::inst::LlInst::Call { callee, cold, .. }
+                if !crate::gc_call_effects::site_never_cold(callee) =>
+            {
+                *cold = self.cold_call_sites();
+            }
+            crate::inst::LlInst::CallIndirect { cold, .. } => *cold = self.cold_call_sites(),
+            _ => {}
         }
         self.instructions.push(inst);
     }
@@ -1057,6 +1072,7 @@ impl LlBlock {
                 cconv: None,
                 gc_leaf: false,
                 no_inline: false,
+                cold: false,
             });
             return r;
         }
@@ -1590,9 +1606,15 @@ impl LlBlock {
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
             let inline_attr = if no_inline { " noinline" } else { "" };
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
+            let cold_attr = self.cold_site_attr();
+            // `nothrow_callee` keeps intrinsics and directives out of this
+            // path, so `cold` here never lands on one of them.
+            debug_assert!(
+                cold_attr.is_empty() || !crate::gc_call_effects::site_never_cold(func_name)
+            );
             self.emit(format!(
-                "{} = invoke {}{} @{}({}){}{} to label %{} unwind label %{}",
-                r, cc, ret_ty, func_name, arg_str, inline_attr, leaf_attr, cont, lpad
+                "{} = invoke {}{} @{}({}){}{}{} to label %{} unwind label %{}",
+                r, cc, ret_ty, func_name, arg_str, cold_attr, inline_attr, leaf_attr, cont, lpad
             ));
             self.emit_inline_label(&cont);
         } else {
@@ -1604,6 +1626,7 @@ impl LlBlock {
                 cconv,
                 gc_leaf,
                 no_inline,
+                cold: false,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1634,9 +1657,13 @@ impl LlBlock {
         if let Some((cont, lpad)) = self.eh_invoke_suffix(func_name) {
             let arg_str = format_args(args);
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
+            let cold_attr = self.cold_site_attr();
+            debug_assert!(
+                cold_attr.is_empty() || !crate::gc_call_effects::site_never_cold(func_name)
+            );
             self.emit(format!(
-                "invoke {}void @{}({}) to label %{} unwind label %{}",
-                cc, func_name, arg_str, cont, lpad
+                "invoke {}void @{}({}){} to label %{} unwind label %{}",
+                cc, func_name, arg_str, cold_attr, cont, lpad
             ));
             self.emit_inline_label(&cont);
         } else {
@@ -1648,6 +1675,7 @@ impl LlBlock {
                 cconv,
                 gc_leaf: false,
                 no_inline: false,
+                cold: false,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1705,9 +1733,10 @@ impl LlBlock {
             let arg_str = format_args(args);
             let cont = format!("eh.cont{}", self.counter.next());
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
+            let cold_attr = self.cold_site_attr();
             self.emit(format!(
-                "{} = invoke {} {}({}){} to label %{} unwind label %{}",
-                r, ret_ty, fn_ptr, arg_str, leaf_attr, cont, lpad
+                "{} = invoke {} {}({}){}{} to label %{} unwind label %{}",
+                r, ret_ty, fn_ptr, arg_str, cold_attr, leaf_attr, cont, lpad
             ));
             self.emit_inline_label(&cont);
         } else {
@@ -1717,6 +1746,7 @@ impl LlBlock {
                 fptr: fn_ptr.to_string(),
                 args: args.iter().map(|(t, v)| (*t, v.to_string())).collect(),
                 gc_leaf,
+                cold: false,
             });
         }
         self.keep_byte_owners_after_call(None);
@@ -1785,6 +1815,21 @@ impl LlBlock {
     /// This block is a slow arm the emitter created itself.
     pub(crate) fn mark_cold_arm(&self) {
         self.counter.mark_cold_arm(&self.label);
+    }
+
+    /// Whether calls emitted into this block carry `cold`: the block is a
+    /// slow arm ([`Self::mark_cold_arm`]) and cold paths are stated
+    /// (`PERRY_COLD_PATHS`).
+    fn cold_call_sites(&self) -> bool {
+        self.counter.is_cold_arm(&self.label) && crate::module::cold_paths_enabled()
+    }
+
+    fn cold_site_attr(&self) -> &'static str {
+        if self.cold_call_sites() {
+            " cold"
+        } else {
+            ""
+        }
     }
 
     pub fn cond_br(&mut self, cond: &str, true_label: &str, false_label: &str) {

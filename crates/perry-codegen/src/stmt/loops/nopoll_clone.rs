@@ -1139,6 +1139,7 @@ mod tests {
             cconv: None,
             gc_leaf: false,
             no_inline: false,
+            cold: false,
         }
     }
 
