@@ -81,6 +81,11 @@ pub fn map_cons(
             ne,
             dst: n(dst),
         },
+        PrimNoneOf { kinds, strs, dst } => PrimNoneOf {
+            kinds,
+            strs,
+            dst: n(dst),
+        },
         TypeofValue { dst } => TypeofValue { dst: n(dst) },
         ProxyArmTarget {
             owner,
@@ -977,6 +982,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Objects { .. }
             | TypeofObject { .. }
             | PrimEqual { .. }
+            | PrimNoneOf { .. }
             | TypeofValue { .. }
             | Brand { .. }
             | NotUndefined { .. }

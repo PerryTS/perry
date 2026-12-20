@@ -653,6 +653,11 @@ pub struct Gen<'a> {
     /// the walk is inside: where an unlabeled `break`/`continue` lands, and
     /// whether a `throw` or a `finally` stays inside a narrowing's code.
     pub jumps: u32,
+    /// Rule R-SWITCH-TOTAL: the `switch` the body being walked completes
+    /// only by leaving unmatched (`narrow::completes_only_past_switch`, the
+    /// statement's address), and whether its walk made the body's
+    /// `undefined` result the rule's (`Cons::PrimNoneOf`).
+    pub total_switch: Option<(usize, bool)>,
     pub tries: u32,
     /// The `import()` / `require(expr)` specifiers of the bodies walked, by
     /// module (`live_dynamic_imports`): in the activation pass, the sites a
@@ -1187,6 +1192,7 @@ impl<'a> Gen<'a> {
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
             jumps: 0,
+            total_switch: None,
             tries: 0,
             dynimport_seen: Default::default(),
             dynamic_only: Default::default(),

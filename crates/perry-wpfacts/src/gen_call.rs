@@ -844,11 +844,10 @@ impl<'a> Gen<'a> {
         self.order_ok = true;
         let own = self.own_helper_shape(params, body, *is_async || *is_generator);
         let scope = self.narrow_enter_body(cfx.module, f, params, body, captures, resumable);
+        let total = self.completion_enter(body);
         self.stmts(cfx, body);
-        if crate::r#gen::narrow::may_complete(body) {
-            // The body's normal completion returns `undefined`.
-            self.m.add_prim(ret, prim::UNDEF);
-        }
+        // The body's normal completion returns `undefined`.
+        self.completion_exit(total, body, ret);
         self.narrow_exit_body(scope);
         self.webs_exit();
         self.own_helper_finish(f, own);

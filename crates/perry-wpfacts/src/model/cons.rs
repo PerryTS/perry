@@ -164,6 +164,22 @@ pub enum Cons {
     /// holds only the Booleans the values give, so an arm the compare
     /// guards opens when a value that may equal `lit` arrives, not before.
     PrimEqual { lit: u32, ne: bool, dst: NodeId },
+    /// Rule R-SWITCH-TOTAL: the node is the discriminant of a `switch`
+    /// without a `default` clause whose case tests are the literals
+    /// `kinds` (the `prim` bits of its `undefined`, `null`, `true` and
+    /// `false` tests) and `strs` (the set of its String tests), and which
+    /// a body leaves only by `return` or `throw` once a clause is entered.
+    /// No clause is entered exactly when the value is strictly equal to no
+    /// case value (ECMA-262 14.12.2 CaseBlockEvaluation, 14.12.3
+    /// CaseClauseIsSelected, 7.2.15 IsStrictlyEqual); only then the body
+    /// completes normally and returns `undefined` (10.2.1.4). `dst`, the
+    /// body's result, gains `undefined` when a value of the node may be
+    /// such a value, per value, not before.
+    PrimNoneOf {
+        kinds: u16,
+        strs: StrSet,
+        dst: NodeId,
+    },
     /// Rule R-TYPEOF-STR: `typeof x` (ECMA-262 13.5.3) is the String set of
     /// the type names of `x`'s values, not any String.
     TypeofValue { dst: NodeId },
@@ -1524,6 +1540,7 @@ impl Cons {
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
         )
     }
 
@@ -1571,6 +1588,7 @@ impl Cons {
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
                 | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
                 | Cons::DeclaredArm { .. }
@@ -1652,6 +1670,7 @@ impl Cons {
             Cons::SameObject { .. } => "sameobject",
             Cons::IntegerEqual { .. } => "integerequal",
             Cons::PrimEqual { .. } => "primequal",
+            Cons::PrimNoneOf { .. } => "primnoneof",
             Cons::TypeofValue { .. } => "typeofvalue",
             Cons::GreaterThan { .. } => "greaterthan",
             Cons::ProxyArmTarget { .. } => "proxyarmtarget",
@@ -1809,6 +1828,7 @@ impl Cons {
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
             | Cons::PrimEqual { .. }
+            | Cons::PrimNoneOf { .. }
             | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }

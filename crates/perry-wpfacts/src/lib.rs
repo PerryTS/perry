@@ -662,6 +662,8 @@ fn generate<'a>(
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
     g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
+    g.m.switch_total_sabotage = cfg.sabotage.as_deref() == Some("switchtotal");
+    g.m.switch_total_off = std::env::var("PERRY_FACTS_SWITCH_TOTAL").as_deref() == Ok("0");
     g.m.typeof_str_sabotage = cfg.sabotage.as_deref() == Some("typeofstr");
     g.m.process_ipc_sabotage = cfg.sabotage.as_deref() == Some("processipc");
     g.m.wl_order = cfg.wl_order.unwrap_or_else(crate::model::WlOrder::from_env);
@@ -1669,6 +1671,16 @@ fn compute_act<'a>(
     }
     if g.m.const_numbers {
         const_numbers::collect(&g, &mut bindings);
+    }
+    for &(mi, f, ret) in &g.m.switch_totals {
+        let open = g.m.nodes[ret as usize].prim & model::prim::UNDEF != 0;
+        bindings[mi as usize]
+            .switch_totals
+            .push((g.m.funcs[f as usize].func_id, open));
+    }
+    for b in bindings.iter_mut() {
+        b.switch_totals.sort_unstable();
+        b.switch_totals.dedup();
     }
     const_arrays::collect(&g, &mut bindings);
     held_lengths::collect(

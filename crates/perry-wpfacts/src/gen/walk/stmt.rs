@@ -697,6 +697,7 @@ impl<'a> Gen<'a> {
                 // `===` against case values: no coercion, identity.
                 self.jumps += 1;
                 self.m.identity(d, IdentityRoute::Switch);
+                self.switch_total(fx, s, cases, d);
                 // Rule M1: a switch outside every loop, try and other switch
                 // of the body (blocks and `if` around it only), switching on
                 // a parameter (its own node: no default value, no
@@ -794,6 +795,64 @@ impl<'a> Gen<'a> {
                 self.jumps -= 1;
             }
         }
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Rule R-SWITCH-TOTAL: `s` is the `switch` the body being walked
+    /// completes only by leaving unmatched (`Gen::total_switch`), `d` its
+    /// discriminant's value (evaluated once, ECMA-262 14.12.4). The body's
+    /// result gains `undefined` from the values of `d` that are strictly
+    /// equal to no case literal (`Cons::PrimNoneOf`), not from the body.
+    /// The rule stands on a node of this body with the body's own result
+    /// as its target, so a summary instance copies the two together: a
+    /// discriminant that is another body's node (a captured local, a
+    /// module binding) is read into a node of this one first.
+    fn switch_total(&mut self, fx: &Fx, s: &Stmt, cases: &[perry_hir::SwitchCase], d: NodeId) {
+        if !self
+            .total_switch
+            .is_some_and(|(w, _)| w == s as *const Stmt as usize)
+        {
+            return;
+        }
+        let mut kinds = 0u16;
+        let mut atoms: Vec<crate::model::Atom> = Vec::new();
+        for c in cases {
+            match &c.test {
+                Some(Expr::Undefined) => kinds |= prim::UNDEF,
+                Some(Expr::Null) => kinds |= prim::NULL,
+                Some(Expr::Bool(true)) => kinds |= prim::TRUE,
+                Some(Expr::Bool(false)) => kinds |= prim::FALSE,
+                Some(Expr::String(t)) => match self.m.str_const_atom(t) {
+                    Some(a) => atoms.push(a),
+                    None => return,
+                },
+                _ => return,
+            }
+        }
+        atoms.sort_unstable();
+        atoms.dedup();
+        let strs = self.m.str_set(&atoms);
+        if crate::model::strs_unrestricted(strs) {
+            return;
+        }
+        let read = if self.m.node_fn[d as usize] == fx.f {
+            d
+        } else {
+            let read = self.tmp("switch-total");
+            self.m.edge(d, read);
+            read
+        };
+        self.m.cons(
+            read,
+            Cons::PrimNoneOf {
+                kinds,
+                strs,
+                dst: fx.ret,
+            },
+        );
+        self.m.switch_totals.push((fx.module, fx.f, fx.ret));
+        self.total_switch = self.total_switch.map(|(w, _)| (w, true));
     }
 }
 

@@ -240,6 +240,16 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
             ));
         }
     }
+    // Rule R-SWITCH-TOTAL: each body whose `undefined` result the values
+    // of its `switch` discriminant decide.
+    for (mi, bindings) in pf.bindings.iter().enumerate() {
+        for (func, open) in &bindings.switch_totals {
+            out.push_str(&format!(
+                "# switch_total module={mi} func={func} open={}\n",
+                *open as u8
+            ));
+        }
+    }
     // N6: each module binding the facts give one Number.
     for (mi, bindings) in pf.bindings.iter().enumerate() {
         for (id, value) in &bindings.const_numbers {

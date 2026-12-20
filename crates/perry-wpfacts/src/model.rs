@@ -3081,6 +3081,16 @@ pub struct Model {
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
     pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `switchtotal`): rule
+    /// R-SWITCH-TOTAL never opens (`prim_none_of`), so a body that leaves
+    /// its total `switch` unmatched is said never to return `undefined`.
+    pub switch_total_sabotage: bool,
+    /// `PERRY_FACTS_SWITCH_TOTAL=0`: rule R-SWITCH-TOTAL is off; a body
+    /// that may complete returns `undefined` whatever its `switch` holds.
+    pub switch_total_off: bool,
+    /// Rule R-SWITCH-TOTAL: the bodies whose normal completion the rule
+    /// decides (module, function, result node), for the dump.
+    pub switch_totals: Vec<(u32, FnIdx, NodeId)>,
     /// Negative control for the paired strict comparison gates.
     pub eq_presence_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `typeofstr`): rule
