@@ -443,6 +443,7 @@ pub(in crate::derive) fn template_facts(
         chain: chain_problem,
         prefix_stable,
         fixed_layout,
+        own_slot_chain: own_slot_chain(m, tm, &chain),
         adds_keys: adds,
         late_keys: late.iter().map(|a| m.atoms[*a as usize].clone()).collect(),
         deleted: deleted

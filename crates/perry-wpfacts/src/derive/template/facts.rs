@@ -155,6 +155,9 @@ pub struct TemplateFacts {
     pub chain: Option<String>,
     pub prefix_stable: bool,
     pub fixed_layout: bool,
+    /// Nothing on the template's instances or their prototype chain keeps a
+    /// private instance from reading its own slots (`own_slot_chain`).
+    pub(crate) own_slot_chain: bool,
     pub adds_keys: u32,
     /// R-LATE-SLOTS: the keys after the birth keys in the literal's layout,
     /// in slot order (codegen's literal family takes this list).
