@@ -1539,6 +1539,7 @@ fn compute_act<'a>(
     } else {
         zero_sign::solve(&mut g.m, &g.copies, cfg.diagnostics)
     };
+    laps.lap("zero-sign");
     let zero_sign_tolerated_elems = g
         .m
         .all_fields
@@ -1549,7 +1550,7 @@ fn compute_act<'a>(
     if demand_first && !g.m.aborted && g.int_ranges && demand::enabled() {
         demand::solve(&mut g.m, &g.copies);
     }
-    laps.lap("zero-sign+demand");
+    laps.lap("int-demand");
     let (mut templates, mut sites) = if g.m.aborted {
         (Vec::new(), Vec::new())
     } else {
