@@ -4,7 +4,7 @@
 //! machine whose returns no longer mean what the pattern matchers assume.
 
 use super::i32_locals::integer_literal_fits_i32;
-use perry_hir::{BinaryOp, Expr, Function, Stmt};
+use perry_hir::{BinaryOp, Expr, Function, Stmt, UnaryOp};
 
 pub fn detect_clamp3(f: &Function) -> Option<(u32, u32, u32)> {
     if f.is_async || f.is_generator || f.was_plain_async || f.params.len() != 3 {
@@ -266,6 +266,37 @@ fn returns_int_stmt(s: &Stmt) -> bool {
         | Stmt::ReleaseBoxes(_) => true,
     }
 }
+/// `e` cannot evaluate to a BigInt or an object, by its form alone. A binary
+/// operator with one such operand yields no BigInt: the other operand being a
+/// BigInt throws (ECMA-262 13.15.3), except under `+` beside a String, where
+/// the result is a String.
+fn never_bigint(e: &Expr) -> bool {
+    match e {
+        Expr::Integer(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::String(_)
+        | Expr::Null
+        | Expr::Undefined
+        | Expr::NumberCoerce(_)
+        | Expr::MathImul(..)
+        | Expr::Compare { .. } => true,
+        Expr::Unary { op, operand } => {
+            matches!(op, UnaryOp::Pos | UnaryOp::Not) || never_bigint(operand)
+        }
+        Expr::Binary {
+            op: BinaryOp::UShr, ..
+        } => true,
+        Expr::Binary { left, right, .. } => never_bigint(left) || never_bigint(right),
+        Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        } => never_bigint(then_expr) && never_bigint(else_expr),
+        _ => false,
+    }
+}
+
 pub fn returns_int_expr(e: &Expr) -> bool {
     match e {
         Expr::Integer(n) => integer_literal_fits_i32(*n),
@@ -280,10 +311,16 @@ pub fn returns_int_expr(e: &Expr) -> bool {
         // Other bitwise ops (BitAnd / BitOr / BitXor / Shl / Shr) all
         // produce SIGNED i32 per JS spec — safe to round-trip through
         // an i32 slot.
-        Expr::Binary { op, .. } => matches!(
-            op,
-            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr
-        ),
+        //
+        // Over two BigInts they produce a BigInt, whatever the declared types
+        // say: one operand must be no BigInt by construction.
+        Expr::Binary {
+            op:
+                BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr,
+            left,
+            right,
+            ..
+        } => never_bigint(left) || never_bigint(right),
         Expr::MathImul(_, _) => true,
         // `c ? 1 : -1`: one of two integers. `PERRY_UNBOXED_CLASS_FIELDS=0`
         // keeps the selection out.

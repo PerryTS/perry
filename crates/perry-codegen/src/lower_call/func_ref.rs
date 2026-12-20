@@ -924,8 +924,8 @@ pub fn try_lower_func_ref_call(
     // beyond the rest position) into an array literal and
     // pass that as a single argument.
     let sig = ctx.func_signatures.get(fid).copied();
-    let (declared_count, has_rest, _, synthetic_is_rest) =
-        sig.unwrap_or((args.len(), false, false, false));
+    let (declared_count, has_rest, synthetic_is_rest) =
+        sig.unwrap_or((args.len(), false, false));
     // #7154: the same-module twin of `extern_func.rs`'s cross-module path.
     //
     // #7240 fixed the cross-module lowering and needed a two-file fixture to do

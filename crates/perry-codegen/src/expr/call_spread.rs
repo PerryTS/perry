@@ -397,7 +397,7 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // fresh vector, and a rest or `arguments` array is never the
             // caller's source.
             if let Expr::FuncRef(fid) = callee.as_ref() {
-                if let (Some(fname), Some((declared, has_rest, _, synthetic_is_rest))) = (
+                if let (Some(fname), Some((declared, has_rest, synthetic_is_rest))) = (
                     ctx.func_names.get(fid).cloned(),
                     ctx.func_signatures.get(fid).copied(),
                 ) {
