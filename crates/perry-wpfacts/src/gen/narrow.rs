@@ -1446,6 +1446,73 @@ pub(crate) fn may_complete(ss: &[Stmt]) -> bool {
     })
 }
 
+/// Rule R-SWITCH-TOTAL: the `switch` a body `ss` that may complete
+/// normally (`may_complete`) completes only by leaving unmatched: its last
+/// statement, so nothing runs after it, and
+/// (i) without a `default` clause;
+/// (ii) every case test a String, Boolean, `null` or `undefined` literal
+///      (a Number test is `===` over Numbers, not this rule's test);
+/// (iii) no clause leaves it but by `return` or `throw`: none breaks out
+///      (`breaks_out`: its own `break`, any labeled `break`) or continues
+///      an outer statement, none holds a `finally` that may complete
+///      normally (a `return` under it is then decided by that block), and
+///      the last clause cannot complete normally, so every clause entered
+///      falls through to one that returns or throws (ECMA-262 14.12.2).
+/// Then the body completes normally exactly when no clause is selected.
+pub(crate) fn completes_only_past_switch(ss: &[Stmt]) -> Option<&Stmt> {
+    // A `continue` that leaves `ss` (any labeled one counts), or a
+    // `finally` in it that may complete normally.
+    fn leaves(ss: &[Stmt], in_loop: bool) -> bool {
+        ss.iter().any(|s| match s {
+            Stmt::Continue => !in_loop,
+            Stmt::LabeledContinue(_) => true,
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                leaves(then_branch, in_loop)
+                    || else_branch.as_deref().is_some_and(|e| leaves(e, in_loop))
+            }
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
+                leaves(body, true)
+            }
+            Stmt::Switch { cases, .. } => cases.iter().any(|c| leaves(&c.body, in_loop)),
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
+                finally
+                    .as_deref()
+                    .is_some_and(|f| may_complete(f) || leaves(f, in_loop))
+                    || leaves(body, in_loop)
+                    || catch.as_ref().is_some_and(|c| leaves(&c.body, in_loop))
+            }
+            Stmt::Labeled { body, .. } => leaves(std::slice::from_ref(body), in_loop),
+            _ => false,
+        })
+    }
+    let w = ss.last()?;
+    let Stmt::Switch { cases, .. } = w else {
+        return None;
+    };
+    let literal = |c: &perry_hir::SwitchCase| {
+        matches!(
+            c.test,
+            Some(Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::String(_))
+        )
+    };
+    (cases.iter().all(literal)
+        && !cases
+            .iter()
+            .any(|c| breaks_out(&c.body) || leaves(&c.body, false))
+        && cases.last().is_some_and(|c| !may_complete(&c.body))
+        && may_complete(ss))
+    .then_some(w)
+}
+
 /// Whether `ss` may leave the loop or `switch` it is the body of by a
 /// `break` (any labeled `break` counts, wherever it is).
 pub(crate) fn breaks_out(ss: &[Stmt]) -> bool {

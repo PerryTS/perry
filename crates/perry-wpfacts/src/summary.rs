@@ -653,6 +653,7 @@ impl Model {
                 | Cons::Objects { dst }
                 | Cons::TypeofObject { dst, .. }
                 | Cons::PrimEqual { dst, .. }
+                | Cons::PrimNoneOf { dst, .. }
                 | Cons::TypeofValue { dst }
                 | Cons::Brand { dst, .. }
                 | Cons::NotUndefined { dst }

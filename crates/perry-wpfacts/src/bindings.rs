@@ -858,6 +858,10 @@ pub struct ModuleBindings {
     /// Module-scope bindings (by local id) whose every value is this one
     /// integer Number, sorted (`const_numbers`, N6).
     pub const_numbers: Vec<(u32, i64)>,
+    /// Rule R-SWITCH-TOTAL, for the dump: the functions (`func_id`) whose
+    /// `undefined` result is decided by the values of a `switch`
+    /// discriminant, and whether some value opened it; sorted.
+    pub switch_totals: Vec<(u32, bool)>,
     /// PR-C2: element reads by `element_offset` whose key is an integer
     /// Number at every copy, with the hull of its interval; sorted
     /// (`element_keys`).

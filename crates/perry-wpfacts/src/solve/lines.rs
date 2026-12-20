@@ -97,6 +97,9 @@ impl Model {
             Cons::GreaterThan { left, right, dst } => format!("greaterthan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
             Cons::PrimEqual { lit, ne, dst } => format!("primequal {n} {lit} {ne} {dst}"),
+            Cons::PrimNoneOf { kinds, strs, dst } => {
+                format!("primnoneof {n} {kinds} {strs} {dst}")
+            }
             Cons::TypeofValue { dst } => format!("typeofvalue {n} {dst}"),
             Cons::ProxyArmTarget {
                 owner,

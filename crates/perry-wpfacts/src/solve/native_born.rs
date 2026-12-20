@@ -330,6 +330,7 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::Objects { .. }
             | Cons::PrimEqual { .. }
+            | Cons::PrimNoneOf { .. }
             | Cons::IntegerEqual { .. } => self.native_value_carried(n, c, t),
             // An interval rule reads its operand node, not a token: a node
             // that holds any token has no Number interval
