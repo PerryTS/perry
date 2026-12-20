@@ -561,6 +561,13 @@ fn int_range_expr_inner(
             if !ctx.clamp3_functions.contains(fid) {
                 return None;
             }
+            // The call returns `v` itself where it lies between the bounds:
+            // a fraction, NaN or a string `v` is no integer of the range.
+            if int_range_expr_inner(ctx, &args[0], seen).is_none()
+                && !is_integer_chain(ctx, &args[0])
+            {
+                return None;
+            }
             let lo = int_range_expr_inner(ctx, &args[1], seen)?;
             let hi = int_range_expr_inner(ctx, &args[2], seen)?;
             if lo.max <= hi.min {
@@ -574,6 +581,22 @@ fn int_range_expr_inner(
         }
         _ => None,
     }
+}
+
+/// The ctx-free i32 chain admits `e`: its value is an integer Number.
+fn is_integer_chain(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    super::can_lower_expr_as_i32(
+        e,
+        &ctx.i32_counter_slots,
+        ctx.flat_const_arrays,
+        &ctx.array_row_aliases,
+        ctx.native_facts.integer_locals(),
+        &ctx.const_number_locals,
+        ctx.clamp3_functions,
+        ctx.clamp_u8_functions,
+        ctx.integer_returning_functions,
+        ctx.i32_identity_functions,
+    )
 }
 
 pub(crate) fn int_range_expr(ctx: &FnCtx<'_>, expr: &Expr) -> Option<IntRange> {

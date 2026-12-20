@@ -487,3 +487,48 @@ fn fact_const_is_a_literal_leaf() {
     // Without the facts the binding is no leaf at all.
     assert_eq!(bits(&mul(c1(), x())), None);
 }
+
+/// A clamp compares its arguments, so each must be an exact int32. The low 32
+/// bits of `x + x` (33 bits) and of `x >>> 0` are another number: past 2^31
+/// `clampU8(x + x)` is 255, not 0. An identity helper passes its argument's
+/// bound on.
+#[test]
+fn a_clamp_call_needs_exact_int32_arguments() {
+    let tables = Tables::new();
+    let only = |id: u32| HashSet::from([id]);
+    let (clamp3, clamp_u8, identity) = (only(20), only(21), only(22));
+    let env = super::I32ChainEnv {
+        clamp3_fns: &clamp3,
+        clamp_u8_fns: &clamp_u8,
+        integer_returning_fns: &identity,
+        i32_identity_fns: &identity,
+        ..tables.env()
+    };
+    let call = |id: u32, args: Vec<Expr>| Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(id)),
+        args,
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    };
+    let bits = |e: Expr| i32_chain_magnitude_bits(&e, env);
+    let sum = || bin(BinaryOp::Add, x(), x());
+    let wrapped = || bin(BinaryOp::BitOr, sum(), Expr::Integer(0));
+    let unsigned = || bin(BinaryOp::UShr, x(), Expr::Integer(0));
+    let byte = || bin(BinaryOp::BitAnd, x(), Expr::Integer(255));
+    assert_eq!(bits(call(21, vec![wrapped()])), Some(8));
+    assert_eq!(bits(call(21, vec![byte()])), Some(8));
+    assert_eq!(bits(call(21, vec![sum()])), None);
+    assert_eq!(bits(call(21, vec![unsigned()])), None);
+    assert_eq!(bits(call(21, vec![])), None);
+    let zero = || Expr::Integer(0);
+    assert_eq!(
+        bits(call(20, vec![byte(), zero(), Expr::Integer(9)])),
+        Some(8)
+    );
+    assert_eq!(bits(call(20, vec![sum(), zero(), Expr::Integer(9)])), None);
+    assert_eq!(bits(call(20, vec![byte(), zero()])), None);
+    assert_eq!(bits(call(22, vec![sum()])), Some(33));
+    assert_eq!(bits(call(22, vec![])), None);
+}

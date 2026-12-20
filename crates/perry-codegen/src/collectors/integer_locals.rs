@@ -987,7 +987,8 @@ fn int32_producing_deps(
                     return false;
                 }
                 if arg_dependent_clamp_fn_ids.contains(fid) {
-                    args.iter().all(|a| recurse(a, deps))
+                    // A missing argument is `undefined`, and can be returned.
+                    args.len() == 3 && args.iter().all(|a| recurse(a, deps))
                 } else {
                     true
                 }

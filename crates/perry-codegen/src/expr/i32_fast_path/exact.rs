@@ -216,6 +216,11 @@ pub(crate) fn int_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
     bits(ctx, e)
 }
 
+/// [`int_bits`] where every leaf is an integer already ([`native_leaves`]).
+pub(super) fn native_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    int_bits(ctx, e).filter(|_| native_leaves(ctx, e))
+}
+
 /// The magnitude bits of `e` when it is an exact chain with an operation
 /// ([`sum_bits`]), or any exact form that reads an i64-slot local (a bare
 /// one included: its integer is at hand).
@@ -419,7 +424,7 @@ pub(crate) fn try_lower_i64(
 /// the interval tolerates; an i32-slot local reads as `sitofp` of its slot.
 /// `a + b` is -0 only for -0 + -0, `a - b` only for -0 - (+0), `a * k`
 /// (k > 0) only for -0 * k.
-fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+pub(super) fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
         Expr::Integer(_) => true,
         Expr::LocalGet(id) => {
