@@ -248,6 +248,12 @@ pub(super) fn optimize_and_emit(
         enforce_rs4gc_instruction_budget(module, budget, &pre_sizes, &rewritten_functions)?;
     }
 
+    let opt = if super::loop_speed::applies(opt, effective_target) {
+        super::loop_speed::apply(module);
+        '2'
+    } else {
+        opt
+    };
     let pipeline = optimization_pipeline(opt);
     let optimize_started = std::time::Instant::now();
     module
@@ -343,6 +349,9 @@ pub(super) fn optimize_and_emit(
 /// plus the `optsize`/`minsize` function attributes, which
 /// `linker::application_size_function_attrs` already writes on every
 /// definition the size levels apply to.
+///
+/// A native `-Os` unit does not come here as `'s'`: it runs `O2` with the
+/// attribute deciding per function ([`super::loop_speed`]).
 pub(super) fn optimization_pipeline(opt: char) -> &'static str {
     match opt {
         '0' => "default<O0>",
