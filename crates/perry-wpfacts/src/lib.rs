@@ -746,6 +746,7 @@ fn generate<'a>(
         Ok("0") | Ok("off") | Ok("false")
     );
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");
+    g.m.ta_birth_len_sabotage = cfg.sabotage.as_deref() == Some("tabirthlen");
     g.m.arr_cap_sabotage = matches!(cfg.sabotage.as_deref(), Some("arrcap" | "densebirth"));
     g.m.arr_floor_sabotage = cfg.sabotage.as_deref() == Some("arrfloor");
     g.m.arr_append_sabotage = cfg.sabotage.as_deref() == Some("arrappend");

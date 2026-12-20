@@ -20,7 +20,7 @@ impl<'a> Gen<'a> {
     }
 
     /// Start an allocation contract. The solved argument node establishes
-    /// numeric construction; source/view overloads cannot become fresh owners.
+    /// construction from a length; source/view overloads cannot become fresh owners.
     pub(crate) fn begin_indexed_owner(&mut self, mi: u32, t: Tok, e: &Expr) -> bool {
         let owner = match e {
             Expr::TypedArrayNew {
