@@ -1862,6 +1862,9 @@ pub(crate) struct FnCtx<'a> {
     /// constructor being inlined. Pushed when entering a scalar-replaced
     /// ctor body, popped on exit. PropertySet on `this` inside the ctor
     /// routes to the alloca in `scalar_replaced[top]`.
+    /// Non-empty exactly while `this` names a scalar-replaced binding: an
+    /// inlined construction with a heap instance (`lower_call::new`) sets it
+    /// aside for its extent.
     pub scalar_ctor_target: Vec<u32>,
 
     /// Non-escaping `new` locals identified by escape analysis. Maps
