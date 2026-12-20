@@ -72,6 +72,7 @@ mod site_reps;
 mod dv_watch;
 mod ta_elements;
 mod typeof_kinds;
+mod ta_protos;
 mod ta_slice;
 pub use shadow_writes::{ShadowLists, ShadowWrites};
 pub mod signatures;
