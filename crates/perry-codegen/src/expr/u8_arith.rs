@@ -185,6 +185,97 @@ pub(crate) struct LaneLocal {
     nan: String,
     range: Range,
     miss: Miss,
+    /// The initializer is one element read: `v` is then ToInt32 of the
+    /// binding's value on both arms of the read (the element, or 0 where
+    /// the read gave `undefined`: `typed_element::try_lower_read_lane`).
+    bare: bool,
+}
+
+/// R-TOINT32-LOCAL: `PERRY_TOINT32_LOCAL=0` keeps a `const` read only by
+/// ToInt32 operators out of the lane (A/B arm).
+fn toint32_local_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        locals_enabled()
+            && !matches!(
+                std::env::var("PERRY_TOINT32_LOCAL").ok().as_deref(),
+                Some("0") | Some("off") | Some("false")
+            )
+    })
+}
+
+/// Negative control `PERRY_FACTS_SABOTAGE=toint32local`: the ToInt32 of a
+/// lane local sets its lowest bit. A facts-verification build compares it
+/// with ToInt32 of the binding's own slot and exits 86.
+fn toint32_local_sabotaged() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("PERRY_FACTS_SABOTAGE")
+            .is_ok_and(|v| v.split(',').any(|r| r.trim() == "toint32local"))
+    })
+}
+
+/// R-TOINT32-LOCAL: `|ToInt32(v)| < 2^bits` for lane local `id`, when it is
+/// one. The binding's value is a Number in the lane's range, NaN or
+/// `undefined` (the module docs), on which ToNumeric runs no code.
+pub(crate) fn local_toint32_bits(ctx: &FnCtx<'_>, id: u32) -> Option<u32> {
+    let (lo, hi) = ctx.u8_lane_locals.get(&id)?.range;
+    let magnitude = lo.unsigned_abs().max(hi.unsigned_abs());
+    Some((64 - magnitude.leading_zeros()).min(32))
+}
+
+/// R-TOINT32-LOCAL: ToInt32 of lane local `id` (`None`: no lane local): the
+/// lane's `i32`, and 0 where the flag is set (ToInt32 of NaN and of
+/// `undefined`). No Number is made and nothing is tested: the flag is the
+/// one the initializer's read left.
+pub(crate) fn lower_local_toint32(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option<String>> {
+    let Some(local) = ctx.u8_lane_locals.get(&id).cloned() else {
+        return Ok(None);
+    };
+    let (v, nan) = lower_local(ctx, id, &local)?;
+    let int = if local.bare {
+        v
+    } else {
+        to_int32(ctx.block(), &v, &nan)
+    };
+    let int = if toint32_local_sabotaged() {
+        ctx.block().or(I32, &int, "1")
+    } else {
+        int
+    };
+    if crate::verify_facts::enabled() {
+        // ToInt32 of the value the binding's own slot holds.
+        let own = super::lower_expr(ctx, &Expr::LocalGet(id))?;
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(&own);
+        let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+        let number = blk.select(I1, &undef, DOUBLE, "0.0", &own);
+        let want = blk.toint32(&number);
+        let same = blk.icmp_eq(I32, &want, &int);
+        crate::verify_facts::tick(ctx);
+        let miss = ctx.new_cold_block("u8.toint32.verify_miss");
+        let next = ctx.new_block("u8.toint32.verified");
+        let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
+        ctx.block().cond_br(&same, &next_l, &miss_l);
+        ctx.current_block = miss;
+        crate::verify_facts::lane_local_checked(id);
+        let site = crate::verify_facts::site_arg(
+            ctx,
+            &format!("ToInt32 of lane local {id}"),
+            crate::verify_facts::Fact::LaneLocal,
+            &[],
+        );
+        let _ = crate::verify_facts::check(
+            ctx,
+            I32,
+            "perry_wpfacts_check_miss",
+            &[(DOUBLE, &own)],
+            &site,
+        );
+        ctx.block().unreachable();
+        ctx.current_block = next;
+    }
+    Ok(Some(int))
 }
 
 fn in_i32((lo, hi): Range) -> Option<Range> {
@@ -1124,7 +1215,35 @@ pub(crate) fn lane_only_let(stmts: &[Stmt], at: usize) -> Option<u32> {
             lane += lane_reads(init, *id);
         }
     });
-    (all > 0 && all == lane).then_some(*id)
+    if all > 0 && all == lane {
+        return Some(*id);
+    }
+    // R-TOINT32-LOCAL: one element read whose every later read is a direct
+    // operand of `& | ^ << >> >>>`. The operator takes ToInt32 of it, which
+    // the lane holds; the binding's own slot is written as before.
+    if all == 0 || !toint32_local_enabled() || read_parts(init).is_none() {
+        return None;
+    }
+    let mut converted = 0usize;
+    let is_read = |e: &Expr| usize::from(matches!(e, Expr::LocalGet(got) if got == id));
+    crate::collectors::for_each_expr_in_stmts(rest, &mut |e| {
+        if let Expr::Binary {
+            op:
+                BinaryOp::BitAnd
+                | BinaryOp::BitOr
+                | BinaryOp::BitXor
+                | BinaryOp::Shl
+                | BinaryOp::Shr
+                | BinaryOp::UShr,
+            left,
+            right,
+            ..
+        } = e
+        {
+            converted += is_read(left) + is_read(right);
+        }
+    });
+    (all == converted).then_some(*id)
 }
 
 /// A `const` declaration [`lane_only_let`] chose: when its initializer is a
@@ -1187,6 +1306,7 @@ pub(crate) fn lower_let(
             nan: nan_slot,
             range,
             miss,
+            bare: read_parts(init).is_some(),
         },
     );
     Ok(true)
