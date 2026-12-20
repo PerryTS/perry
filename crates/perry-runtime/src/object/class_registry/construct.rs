@@ -1426,3 +1426,6 @@ mod callable_probe_tests {
         assert!(!is_arrow_function_value(object_value));
     }
 }
+
+#[cfg(test)]
+mod arg_root_tests;
