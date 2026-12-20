@@ -330,8 +330,8 @@ pub(crate) unsafe fn constfn_store_info(value_bits: u64) -> Option<u64> {
     let raw_count = (*closure).capture_count;
     if raw_count & crate::closure::CAPTURES_THIS_FLAG != 0
         && raw_count & crate::closure::NO_THIS_REBIND_FLAG == 0
-        && !crate::closure::closure_is_arrow(closure)
     {
+        crate::closure::debug_assert_flagged_is_no_arrow(closure);
         return None;
     }
     let info = (*closure).info;

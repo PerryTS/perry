@@ -60,7 +60,10 @@ pub const LAYOUT_PROBE_INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | LAYOUT_
 /// compiled code names only static words (generation 0), and reads a dynamic
 /// word's row only on 64-bit targets, where the generation is empty and
 /// [`LAYOUT_PROBE_INDEX_MASK`] is `0xb3ff_ffff`.
-pub const LAYOUT_WORD_ABI_VERSION: u32 = 6;
+/// 7: an arrow that reads `this` is born without `CLOSURE_CAPTURES_THIS_FLAG`
+/// and the runtime no longer exempts arrows from the rebind. Objects of an
+/// older compiler still set the flag, so they must not bind to this runtime.
+pub const LAYOUT_WORD_ABI_VERSION: u32 = 7;
 const _: () = assert!(LAYOUT_PROBE_INDEX_MASK == 0xb3ff_ffff || LAYOUT_GEN_BITS != 0);
 pub const LAYOUT_KIND_PLAIN: u32 = 0;
 pub const LAYOUT_KIND_WORD: u32 = 1;

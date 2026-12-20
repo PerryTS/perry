@@ -101,7 +101,7 @@ pub use unbox::{
 pub(crate) use dynamic_props::{
     clone_closure_rebind_this, closure_get_dynamic_prop_keyed, closure_reads_this_from_capture,
     closure_set_via_function_prototype_descriptor, closure_static_prototype_proven,
-    function_prototype_inherited_get,
+    debug_assert_flagged_is_no_arrow, function_prototype_inherited_get,
 };
 pub(crate) use dynamic_props::{
     closure_chain_ends_in_null, closure_define_data_with_attrs,
