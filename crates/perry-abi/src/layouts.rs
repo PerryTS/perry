@@ -60,7 +60,7 @@ pub const LAYOUT_PROBE_INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | LAYOUT_
 /// compiled code names only static words (generation 0), and reads a dynamic
 /// word's row only on 64-bit targets, where the generation is empty and
 /// [`LAYOUT_PROBE_INDEX_MASK`] is `0xb3ff_ffff`.
-pub const LAYOUT_WORD_ABI_VERSION: u32 = 5;
+pub const LAYOUT_WORD_ABI_VERSION: u32 = 6;
 const _: () = assert!(LAYOUT_PROBE_INDEX_MASK == 0xb3ff_ffff || LAYOUT_GEN_BITS != 0);
 pub const LAYOUT_KIND_PLAIN: u32 = 0;
 pub const LAYOUT_KIND_WORD: u32 = 1;
@@ -1173,12 +1173,25 @@ pub struct PerryProgramTableV1 {
     pub count: u32,
     pub lazy_count: u32,
     pub lazy_first: u32,
-    pub _pad: u32,
+    /// R-CLASS-DECL-IMAGE: the length of [`Self::declarations`] (one past
+    /// the highest compiled class id below 2^16; 0 without compiled classes).
+    pub class_decl_end: u32,
     /// Exclusive end of compiler-assigned prototype serials, reserved before births.
     pub prototype_serial_end: u64,
     /// `lazy_count` consecutive PerryLayoutDesc records, in row order.
     /// Runtime descriptor aliases and realm receivers name these same facts.
     pub lazy_layouts: *const u8,
+    /// R-CLASS-DECL-IMAGE: `class_decl_end` addresses, indexed by class id,
+    /// of the compiled classes' declaration constants (the runtime's
+    /// `ClassDeclaration`); null where the id names no compiled class. Module
+    /// init registers none of these declarations.
+    pub declarations: *const *const u8,
+    /// The ids (sorted) of the declarations above whose surface is an
+    /// unbuilt holder: each agent writes the holder word of every listed id
+    /// after its seeds.
+    pub surfaced: *const u32,
+    pub surfaced_count: u32,
+    pub _pad: u32,
     pub seeds: [PerryStaticSeedV1; 0],
 }
 // Immutable program data every agent reads.
@@ -1190,9 +1203,13 @@ impl PerryProgramTableV1 {
         count: 0,
         lazy_count: 0,
         lazy_first: 0,
-        _pad: 0,
+        class_decl_end: 0,
         prototype_serial_end: crate::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
         lazy_layouts: core::ptr::null(),
+        declarations: core::ptr::null(),
+        surfaced: core::ptr::null(),
+        surfaced_count: 0,
+        _pad: 0,
         seeds: [],
     };
 
@@ -1684,7 +1701,12 @@ const _: () = {
     assert!(offset_of!(PerryProgramTableV1, lazy_first) == 8);
     assert!(offset_of!(PerryProgramTableV1, prototype_serial_end) == 16);
     assert!(offset_of!(PerryProgramTableV1, lazy_layouts) == 24);
-    assert!(offset_of!(PerryProgramTableV1, seeds) == 32);
+    assert!(offset_of!(PerryProgramTableV1, class_decl_end) == 12);
+    // Pointer-sized fields: 32/40/48/56 on 64-bit, 28/32/36/48 on 32-bit.
+    assert!(offset_of!(PerryProgramTableV1, declarations) == 24 + size_of::<usize>());
+    assert!(offset_of!(PerryProgramTableV1, surfaced) == 24 + 2 * size_of::<usize>());
+    assert!(offset_of!(PerryProgramTableV1, surfaced_count) == 24 + 3 * size_of::<usize>());
+    assert!(offset_of!(PerryProgramTableV1, seeds) == (24 + 3 * size_of::<usize>() + 8).div_ceil(8) * 8);
 };
 #[cfg(test)]
 mod tests {

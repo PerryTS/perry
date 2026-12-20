@@ -4,7 +4,7 @@ use crate::crypto::util::{
     ed25519_private_surrogate, ed25519_public_surrogate, parse_ed25519_private_surrogate,
     parse_ed25519_public_surrogate, parse_p256_signing_key_pem, parse_p256_verifying_key_pem,
     parse_rsa_private_key_pem, parse_rsa_public_key_pem, parse_x25519_private_surrogate,
-    parse_x25519_public_surrogate, x25519_private_surrogate, x25519_public_surrogate,
+    parse_x25519_public_surrogate, x25519_private_surrogate, x25519_public_surrogate, Zeroizing,
 };
 
 unsafe fn throw_type_error(message: &str) -> ! {
@@ -62,7 +62,8 @@ unsafe fn require_usage_sequence(bits: u64) {
     }
 }
 
-unsafe fn key_material(value: &str, kind: KeyKind, asym_type: u8) -> Vec<u8> {
+/// The native copy of the CryptoKey material clears on drop.
+unsafe fn key_material(value: &str, kind: KeyKind, asym_type: u8) -> Zeroizing<Vec<u8>> {
     match (asym_type, kind) {
         (1, KeyKind::Private) => parse_rsa_private_key_pem(value)
             .and_then(|key| key.to_pkcs8_der().ok().map(|der| der.as_bytes().to_vec())),
@@ -87,12 +88,13 @@ unsafe fn key_material(value: &str, kind: KeyKind, asym_type: u8) -> Vec<u8> {
         // ML-KEM / ML-DSA: the PEM's DER is the CryptoKey material.
         (7..=12, KeyKind::Private) => pq_private_key_from_pem(value)
             .filter(|(algorithm, _)| algorithm.asym_type() == asym_type)
-            .map(|(_, der)| der),
+            .map(|(_, mut der)| std::mem::take(&mut *der)),
         (7..=12, KeyKind::Public) => pq_public_key_from_pem(value)
             .filter(|(algorithm, _)| algorithm.asym_type() == asym_type)
             .map(|(_, der)| der),
         _ => None,
     }
+    .map(Zeroizing::new)
     .unwrap_or_else(|| throw_dom_exception("DataError", "The key data is invalid"))
 }
 
@@ -413,4 +415,15 @@ pub(super) unsafe fn js_webcrypto_set_rsa_key_algorithm_fields(
     let exponent = alloc_uint8array_from_slice(&exponent);
     set(b"publicExponent", JSValue::pointer(exponent as *const u8));
     undefined
+}
+
+#[cfg(test)]
+mod zeroize_tests {
+    use super::*;
+
+    /// #15740: the CryptoKey material copied out of a KeyObject clears on drop.
+    #[test]
+    fn key_material_is_cleared_on_drop() {
+        let _: unsafe fn(&str, KeyKind, u8) -> Zeroizing<Vec<u8>> = key_material;
+    }
 }

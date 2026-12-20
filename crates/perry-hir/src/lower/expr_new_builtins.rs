@@ -43,7 +43,7 @@ pub(super) fn module_constructor_name(
 /// Symbol/BigInt/Math/JSON are intentionally omitted: `new globalThis.Symbol()`
 /// already throws the correct "not a constructor" TypeError via the
 /// non-identifier path, so re-routing them here would be redundant. URL /
-/// TextEncoder / the fetch + worker-messaging constructors are handled earlier
+/// TextEncoder / the worker-messaging constructors are handled earlier
 /// by `lower_new_member_native` and never reach the re-dispatch, but are listed
 /// for completeness since routing them through the bare-ident path is
 /// equivalent. Kept in step with codegen's `is_global_this_builtin_function_name`

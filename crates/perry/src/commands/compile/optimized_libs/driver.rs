@@ -287,7 +287,9 @@ pub(crate) fn build_optimized_libs(
     // Brotli codec, because `web-fetch` implies it for `response.body` and the
     // format `match` kept the whole encoder live in every fetch program. Layer
     // `streams-brotli` on only when the program names CompressionStream /
-    // DecompressionStream, or has deferred dynamic code that could.
+    // DecompressionStream, or has deferred dynamic code that could. It implies
+    // `streams-compression`, whose install registers the by-value
+    // constructors; that registration is what keeps the codecs linked.
     if features.contains("bundled-streams")
         && (ctx.uses_web_compression_stream || perry_hir::has_deferred_dynamic_code_sites())
     {

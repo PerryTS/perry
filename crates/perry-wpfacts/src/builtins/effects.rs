@@ -445,7 +445,8 @@ fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bo
         | RealmEffect::AsyncResource(s)
         | RealmEffect::Identity(s)
         | RealmEffect::StoresBytes(s)
-        | RealmEffect::Detaches(s) => slot(s),
+        | RealmEffect::Detaches(s)
+        | RealmEffect::TransferList(s) => slot(s),
         RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
         RealmEffect::StoresFresh | RealmEffect::Open => false,
     }
@@ -914,6 +915,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
             RealmEffect::StoresBytes(s) => slot(s),
             // A transfer of the slot's viewed buffers: no value flows.
             RealmEffect::Detaches(s) => slot(s),
+            // A transfer of the list's items: no value flows.
+            RealmEffect::TransferList(s) => slot(s),
             // An observation of the slot's values: no flow to model.
             RealmEffect::Identity(_) => true,
             RealmEffect::Escapes(s) => slot(s),
@@ -1001,6 +1004,10 @@ struct Run {
     /// `undefined` (ECMA-262 10.1.8.1 OrdinaryGet step 3), whatever a
     /// definite key reads once construction is over.
     unborn: Vec<&'static str>,
+    /// Rule R-EFFECT-READ: the slot being resolved is a store's destination
+    /// (`RealmEffect::Stores`), whose node takes the stored values: its
+    /// reads are this run's own, never the shared read (`effect_read`).
+    writing: bool,
 }
 
 /// The keys `effects` store as an own field of `this` (`stores(.. ->
@@ -1177,8 +1184,24 @@ impl Run {
                 | RealmSlotStep::StrKey)],
             ) => {
                 let key = step_key(m, st);
+                let roots = self.root(m, r).nodes;
+                // R-EFFECT-READ: a read of an argument slot's key is the
+                // one read of (argument node, key, region).
+                if let ([n], true) = (
+                    &roots[..],
+                    !self.writing
+                        && matches!(
+                            r,
+                            RealmSlotRoot::Arg(_) | RealmSlotRoot::LastArg | RealmSlotRoot::Rest(_)
+                        ),
+                ) {
+                    return Vals {
+                        nodes: vec![effect_read(m, *n, key)],
+                        spread: vec![],
+                    };
+                }
                 let dst = m.node_l("native-get");
-                for n in self.root(m, r).nodes {
+                for n in roots {
                     m.cons(
                         n,
                         Cons::Load {
@@ -1243,15 +1266,21 @@ impl Run {
                     | RealmSlotStep::Internal(_)
                     | RealmSlotStep::StrKey) => {
                         let key = step_key(m, st);
-                        let dst = m.node_l("native-get");
-                        m.cons(
-                            n,
-                            Cons::Load {
-                                key,
-                                dst,
-                                region: m.thrown,
-                            },
-                        );
+                        // R-EFFECT-READ: a read of a read's key.
+                        let dst = if self.writing {
+                            let dst = m.node_l("native-get");
+                            m.cons(
+                                n,
+                                Cons::Load {
+                                    key,
+                                    dst,
+                                    region: m.thrown,
+                                },
+                            );
+                            dst
+                        } else {
+                            effect_read(m, n, key)
+                        };
                         Vals {
                             nodes: vec![dst],
                             spread: vec![],
@@ -1363,15 +1392,21 @@ impl Run {
                 | RealmSlotStep::Internal(_)
                 | RealmSlotStep::StrKey) => {
                     let key = step_key(m, st);
-                    let dst = m.node_l("native-get");
-                    m.cons(
-                        base,
-                        Cons::Load {
-                            key,
-                            dst,
-                            region: m.thrown,
-                        },
-                    );
+                    // R-EFFECT-READ: a read of a step's key.
+                    let dst = if self.writing {
+                        let dst = m.node_l("native-get");
+                        m.cons(
+                            base,
+                            Cons::Load {
+                                key,
+                                dst,
+                                region: m.thrown,
+                            },
+                        );
+                        dst
+                    } else {
+                        effect_read(m, base, key)
+                    };
                     Vals {
                         nodes: vec![dst],
                         spread: vec![],
@@ -2175,6 +2210,37 @@ fn step_key(m: &mut Model, st: &RealmSlotStep) -> Key {
     }
 }
 
+/// Rule R-EFFECT-READ: a declared effect's [[Get]] of `key` on the values of
+/// `src` (ECMA-262 7.3.2 GetV: a getter runs with each value as `this`), its
+/// throws to the current region, is one node per (src, key, region): every
+/// builtin-model run that reads it shares the node and its one
+/// `Cons::Load`. The Load's result is a function of exactly those three, so
+/// a second run's own node would hold the same values. A store's
+/// destination takes values of its own and is never shared (`Run::writing`).
+/// A rule attached inside a clause or a generation region, or set aside for
+/// an inert body (`Model::foreign_rule`), records where it was made: such a
+/// read is the run's own as before.
+fn effect_read(m: &mut Model, src: NodeId, key: Key) -> NodeId {
+    let region = m.thrown;
+    let tagged = matches!(m.clause, Some((f, _)) if m.cur_fn == f)
+        || m.gen_region.is_some()
+        || m.foreign_rule(src);
+    // Negative control `PERRY_FACTS_SABOTAGE=effectread`: one node per
+    // (src, region) whatever the key.
+    let k = (src, (!m.effectread_sabotage).then_some(key), region);
+    if !tagged {
+        if let Some(&dst) = m.effect_reads.get(&k) {
+            return dst;
+        }
+    }
+    let dst = m.node_l("native-get");
+    m.cons(src, Cons::Load { key, dst, region });
+    if !tagged {
+        m.effect_reads.insert(k, dst);
+    }
+    dst
+}
+
 /// `v`'s values flow into `dst`.
 fn flow(m: &mut Model, v: &Vals, dst: NodeId) {
     for &n in &v.nodes {
@@ -2376,6 +2442,7 @@ fn run_in(
         need: result_need(&entry.effects, new_target.is_some()),
         new_target,
         unborn,
+        writing: false,
     };
     run_block(m, &mut run, entry.effects.iter().filter(|e| pick(e)));
 }

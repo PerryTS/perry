@@ -26,10 +26,12 @@ impl Model {
                         self.note_shared(SharedWrite::Removed(Some(k)));
                     } else if builtins::global_object(self, t) && !self.unit_mode {
                         self.delete_global_key(t, key);
+                    } else if self.laid_out_delete(t, key, reason) {
+                        // R-DEL-HOLE: one key of a laid-out literal.
                     } else {
                         // HOSTINDEX: a legacy platform object's named deleter.
                         crate::host::legacy::delete(self, t, Some(key));
-                        self.mark_hard(t, Hard::E7Delete, reason);
+                        self.mark_named_delete(t, key, reason);
                     }
                 }
             }
@@ -71,6 +73,39 @@ impl Model {
                 for &t in toks {
                     if t != TOP {
                         self.note_chain_miss(t, key);
+                    }
+                }
+            }
+            // Rule R-MAP-KEYS: a definition under the numeric class
+            // (`NUM_KEY`: a numeric name of unknown value) on a program
+            // object or prototype (`num_class_holder`) defines numeric names
+            // only: a prototype gains them as accessor keys (as a named
+            // key, under the class), an ordinary object is E5 HARD without
+            // the unknown write of every field (rules D1 / D3). On any other
+            // holder it is a definition under a computed key (E5), as
+            // before the rule.
+            Cons::DefineKey { key, reason, .. } if self.atoms[key as usize] == NUM_KEY => {
+                for &t in toks {
+                    if !self.num_class_holder(t) {
+                        let hard = Cons::Hard {
+                            kind: Hard::E5DefineProperty,
+                            reason,
+                        };
+                        self.apply_define(n, &hard, Tokens::Slice(&[t]), prim);
+                        continue;
+                    }
+                    self.mark_hole(t);
+                    self.len_event_through(t, u32::MAX, false, NO_NODE);
+                    self.arr_len_top(t);
+                    match self.toks[t as usize] {
+                        TokKind::Proto(_) => {
+                            self.virt_revoke(t, None);
+                            let ks = self.accessor_keys.entry(t).or_default();
+                            if !ks.contains(&key) {
+                                ks.push(key);
+                            }
+                        }
+                        _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
                     }
                 }
             }
@@ -154,6 +189,14 @@ impl Model {
                                     self.flush_present_reads(tm);
                                 }
                                 *self.adds_keys.entry(tm).or_default() += 1;
+                                // The definition creates `key` where it
+                                // meets it absent. A key the layout holds
+                                // (one a program store writes) it may meet
+                                // present: `layout_exit`.
+                                let ks = self.late_defined.entry(tm).or_default();
+                                if !ks.contains(&key) {
+                                    ks.push(key);
+                                }
                                 if data {
                                     self.virt_revoke(t, Some(key));
                                     let ks = self.defined_keys.entry(tm).or_default();
@@ -378,10 +421,13 @@ impl Model {
             }
             Cons::Implicit {
                 reason,
-                proto,
+                proto: asked,
                 region,
             } => {
                 for &t in toks {
+                    // R-BYTES-OPERAND: `Any` on every value that is no
+                    // typed array, Buffer or DataView.
+                    let proto = self.bytes_operand_on(t, asked);
                     // The uncaught report of a native Error (perry-runtime
                     // exception.rs `print_uncaught`: `ptr_is_native_error`,
                     // then `uncaught_native_error_report`) reads the stored
@@ -461,9 +507,13 @@ impl Model {
                 }
             }
             Cons::UnnamedSet { target, .. } => {
-                let walked = self
-                    .walk_nodes
-                    .contains_key(&(target, target, Key::any(), 1));
+                // A store walk of any key already runs every setter on its
+                // chain with an unknown value: the program's, or the escape
+                // walk of unknown code (kind 6, `shared_act`).
+                let walked = [1, 6].iter().any(|&k| {
+                    self.walk_nodes
+                        .contains_key(&(target, target, Key::any(), k))
+                });
                 if !walked && (!toks.is_empty() || prim != 0) {
                     self.accessor_walk(target, target, Key::any(), ChainAct::Store(n, self.thrown));
                     self.note_unnamed_set(target);
@@ -492,5 +542,121 @@ impl Model {
         if !seen {
             self.cons(target, Cons::BoundCall { reason, bound });
         }
+    }
+}
+
+impl Model {
+    /// R-DEL-HOLE on laid-out literals: a named `delete o.k` on an object of
+    /// a literal template removes that one own property (OrdinaryDelete,
+    /// ECMA-262 10.1.10) and nothing else. The facts lay such a template out
+    /// as a family, and a family object keeps every layout key at its fixed
+    /// slot for life (the runtime's FAM-SLOT invariant,
+    /// `layout_desc::keeps_fixed_slots`: the positional delete lanes decline
+    /// it, and `overflow::delete` writes the hole into the key's own slot).
+    /// So it is no HARD mark on the template while the layout holds the key.
+    /// It records `(template, key)` (`Model::deleted_keys`: derive makes the
+    /// key's row present-unknown) and the delete itself (`Model::deleted_at`:
+    /// `settle_deleted_keys` gives it the HARD mark once the worklist is
+    /// empty and the layout does not hold the key), makes the
+    /// template's keys unsure for the solve's own presence reads
+    /// (`keys_unsure`), gives the key's field `undefined`, makes the object's
+    /// enumerable reads ordinary reads (B-del) and its instances' keys
+    /// losable (`note_inst`). Anything else (a receiver marker, a shared or
+    /// contract receiver, a unit-mode run, an index key, a non-literal) is
+    /// the HARD mark as before.
+    pub(super) fn laid_out_delete(&mut self, t: Tok, key: Atom, reason: u32) -> bool {
+        let Some(tm) = self.tmpl_of(t) else {
+            return false;
+        };
+        if !matches!(self.toks[t as usize], TokKind::Obj(..))
+            || self.unit_mode
+            || self.is_marker(t)
+            || self.contract_recv.contains_key(&t)
+            || self.shared_of(t).is_some()
+            || self.is_internal_atom(key)
+            || crate::solve::numeric_key(&self.atoms[key as usize])
+        {
+            return false;
+        }
+        let tpl = &self.tmpls[tm as usize];
+        if tpl.per_evaluation
+            || !matches!(
+                tpl.kind,
+                TmplKind::Lit { .. }
+                    | TmplKind::Class {
+                        literal_shape: true,
+                        ..
+                    }
+            )
+        {
+            return false;
+        }
+        self.deleted_keys.entry(tm).or_default().insert(key);
+        self.deleted_at.insert((t, key, reason));
+        let mut ts = vec![t];
+        ts.extend(self.wide_sites(t));
+        for s in ts {
+            crate::builtins::note_native_data_write(
+                self,
+                s,
+                Some(Key::Named(key)),
+                "E7 delete",
+                crate::builtins::WriteValue::Absent,
+            );
+            self.virt_revoke(s, Some(key));
+            self.enum_lose(s);
+            self.note_inst(s, true);
+            let f = self.field(s, key);
+            self.add_prim(f, prim::UNDEF);
+        }
+        if self.keys_unsure.insert(tm) {
+            self.flush_present_reads(tm);
+        }
+        true
+    }
+
+    /// Once the worklist is empty: a named delete `laid_out_delete` took
+    /// whose key the template's layout does not hold (no birth key and no
+    /// late key, `derive::late_candidates`: a key no named store adds after
+    /// birth, or a template whose late keys an accessor or a data definition
+    /// took away) is the HARD mark E7 after all (`mark_named_delete`, as for
+    /// any other object): the object's keys are positional once a key
+    /// outside the fixed slots is removed. The mark is in `Model::hard`, so
+    /// every rule that reads it (the store rules, absence, the template's
+    /// prefix stability) sees it. Which keys the layout holds is known only
+    /// here: a late key needs its first named store, and a definition
+    /// removes all of them. A mark is never taken back; a delete whose key
+    /// the layout holds stays filed for the next settle. True when one was
+    /// marked.
+    ///
+    /// The mark is conservative, not needed for the slot facts: the key of
+    /// such a delete has no fixed slot, so on a family object it lives in the
+    /// overflow, and removing it moves no layout slot (FAM-SLOT). A finer
+    /// rule (a delete of a key the template never holds changes nothing) has
+    /// no measured use, so the mark stays, and no negative control can show
+    /// a wrong fact without it.
+    pub(crate) fn settle_deleted_keys(&mut self) -> bool {
+        if self.deleted_at.is_empty() {
+            return false;
+        }
+        let mut layouts: crate::pts::FxHashMap<TmplId, Vec<Atom>> = Default::default();
+        let mut outside = Vec::new();
+        for &(t, key, reason) in &self.deleted_at {
+            let Some(tm) = self.tmpl_of(t) else {
+                continue;
+            };
+            let late = layouts.entry(tm).or_insert_with(|| {
+                let tpl = &self.tmpls[tm as usize];
+                crate::derive::late_candidates(self, tm, tpl, &self.tmpl_toks(tm))
+            });
+            if !self.tmpls[tm as usize].birth_keys.contains(&key) && !late.contains(&key) {
+                outside.push((t, key, reason));
+            }
+        }
+        for &(t, key, reason) in &outside {
+            self.deleted_at.remove(&(t, key, reason));
+            self.mark_named_delete(t, key, reason);
+        }
+        !outside.is_empty()
     }
 }

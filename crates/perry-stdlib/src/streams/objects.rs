@@ -157,13 +157,15 @@ pub(super) fn alloc_rs_object<T: 'static>(payload: T, external_bytes: usize) -> 
 /// Attach a ReadableStream payload and its slot array to an existing object
 /// (a subclass instance's `this`). False when `this` is no object or already
 /// carries a payload or state.
-pub(super) fn attach_rs<T: 'static>(this: f64, payload: T, external_bytes: usize) -> bool {
-    if unsafe { provider_slots(this) }.is_null()
-        && unsafe { provider_slots_init(this, rs::LEN) } != 0
-    {
+pub(super) fn attach_rs<T: 'static>(
+    this: perry_runtime::gc::RuntimeHandle<'_>,
+    payload: T,
+    external_bytes: usize,
+) -> bool {
+    if unsafe { provider_slots_init(this.get_nanbox_f64(), rs::LEN) } != 0 {
         return false;
     }
-    native_payload::attach_to_object(this, &RS_FAMILY, payload, external_bytes)
+    native_payload::attach_to_object(this.get_nanbox_f64(), &RS_FAMILY, payload, external_bytes)
 }
 
 /// The ReadableStream payload of `value` (an instance or a subclass

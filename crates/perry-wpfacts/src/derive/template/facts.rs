@@ -156,6 +156,13 @@ pub struct TemplateFacts {
     pub prefix_stable: bool,
     pub fixed_layout: bool,
     pub adds_keys: u32,
+    /// R-LATE-SLOTS: the keys after the birth keys in the literal's layout,
+    /// in slot order (codegen's literal family takes this list).
+    pub late_keys: Vec<String>,
+    /// R-DEL-HOLE: the layout keys a named delete removes, in key text
+    /// order. The template keeps its layout (codegen keeps the literal's
+    /// family: `FactsLate::deleted`); each listed key is present-unknown.
+    pub deleted: Vec<String>,
     pub birth_keys: Vec<String>,
     pub fields: Vec<FieldFacts>,
     /// A class's own statics that hold their definition for the program's
@@ -275,6 +282,19 @@ impl TemplateFacts {
         self.fixed_layout &= o.fixed_layout;
         self.adds_keys = self.adds_keys.max(o.adds_keys);
         common_prefix(&mut self.birth_keys, &o.birth_keys);
+        // One layout per literal class: the late keys both describe, in
+        // first-seen order (a key only one has is not definite or reserved
+        // in the join below, so no read relies on it).
+        for k in &o.late_keys {
+            if !self.late_keys.contains(k) {
+                self.late_keys.push(k.clone());
+            }
+        }
+        for k in &o.deleted {
+            if !self.deleted.contains(k) {
+                self.deleted.push(k.clone());
+            }
+        }
         common_prefix(&mut self.ancestors, &o.ancestors);
         self.statics.retain(|k| o.statics.contains(k));
         self.proto_consts.retain(|k| o.proto_consts.contains(k));

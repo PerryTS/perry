@@ -22,10 +22,10 @@ pub(super) fn pbkdf2_derive(
     iterations: u32,
     keylen: usize,
     digest: &str,
-) -> Vec<u8> {
+) -> Zeroizing<Vec<u8>> {
     use pbkdf2::pbkdf2_hmac;
     use sha2::{Sha224, Sha384};
-    let mut out = vec![0u8; keylen];
+    let mut out = Zeroizing::new(vec![0u8; keylen]);
     match digest {
         "md5" => pbkdf2_hmac::<Md5>(password, salt, iterations, &mut out),
         "sha1" => pbkdf2_hmac::<Sha1>(password, salt, iterations, &mut out),
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_bytes(
     keylen: f64,
     digest_ptr: i64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let password = bytes_from_ptr(password_ptr);
+    let password = secret_bytes_from_ptr(password_ptr);
     let salt = bytes_from_ptr(salt_ptr);
     let digest = pbkdf2_digest_name(digest_ptr);
     let out = pbkdf2_derive(
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
     //
     // Reading the arguments and allocating the result Buffer stay on this
     // thread; only the owned bytes cross.
-    let password = bytes_from_ptr(password_ptr);
+    let password = secret_bytes_from_ptr(password_ptr);
     let salt = bytes_from_ptr(salt_ptr);
     let digest = pbkdf2_digest_name(alg_ptr);
     let iterations = iterations as u32;
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
 /// it uncalled is the one outcome a caller cannot recover from (turnloop
 /// DESIGN D4).
 unsafe fn deliver_kdf_callback(
-    delivery: perry_runtime::turnloop_pool::Delivery<Vec<u8>>,
+    delivery: perry_runtime::turnloop_pool::Delivery<Zeroizing<Vec<u8>>>,
     callback_bits: f64,
     provider_type: &'static str,
 ) {
@@ -198,14 +198,14 @@ pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
     let alg = std::str::from_utf8(&alg_bytes)
         .unwrap_or("sha256")
         .to_ascii_lowercase();
-    let ikm = bytes_from_ptr(ikm_ptr);
+    let ikm = secret_bytes_from_ptr(ikm_ptr);
     let salt = bytes_from_ptr(salt_ptr);
     let info = bytes_from_ptr(info_ptr);
     let len = keylen as usize;
     if len == 0 || len > 8160 {
         return alloc_buffer_from_slice(&[]);
     }
-    let mut out = vec![0u8; len];
+    let mut out = Zeroizing::new(vec![0u8; len]);
     let ok = match alg.as_str() {
         "sha1" | "sha-1" => Hkdf::<Sha1>::new(Some(&salt), &ikm)
             .expand(&info, &mut out)
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn js_crypto_scrypt_async(
     // turnloop P4: same move as `pbkdf2` above, and scrypt is the more
     // expensive of the two — it is memory-hard by construction. Argument
     // validation (which throws) and the result Buffer stay on this thread.
-    let password = bytes_from_ptr(password_ptr);
+    let password = secret_bytes_from_ptr(password_ptr);
     let salt = bytes_from_ptr(salt_ptr);
     let keylen_value = JSValue::from_bits(keylen.to_bits());
     let klen = scrypt_numeric_value(keylen_value, "keylen", i32::MAX as u64) as usize;
@@ -279,15 +279,15 @@ pub unsafe extern "C" fn js_crypto_scrypt_async(
         vec![callback.get_nanbox_f64().to_bits(), snapshot.to_bits()],
         move || {
             if klen == 0 {
-                return Vec::new();
+                return Zeroizing::default();
             }
-            let mut out = vec![0u8; klen];
+            let mut out = Zeroizing::new(vec![0u8; klen]);
             match scrypt::scrypt(&password, &salt, &params, &mut out) {
                 Ok(()) => out,
                 // The parameters were already validated above, so this cannot
                 // be a parameter error; report it as a failed derivation
                 // rather than throwing from a pool thread.
-                Err(_) => Vec::new(),
+                Err(_) => Zeroizing::default(),
             }
         },
         move |delivery, roots| {
@@ -305,9 +305,9 @@ pub unsafe extern "C" fn js_crypto_scrypt_async(
 }
 
 struct NodeArgon2Params {
-    message: Vec<u8>,
+    message: Zeroizing<Vec<u8>>,
     nonce: Vec<u8>,
-    secret: Vec<u8>,
+    secret: Zeroizing<Vec<u8>>,
     associated_data: Vec<u8>,
     parallelism: u32,
     tag_length: usize,
@@ -416,7 +416,7 @@ unsafe fn argon2_u32_field(
 
 unsafe fn parse_node_argon2_params(params_bits: f64) -> NodeArgon2Params {
     let bits = params_bits.to_bits();
-    let message = argon2_bytes_field(bits, b"message", "message");
+    let message = Zeroizing::new(argon2_bytes_field(bits, b"message", "message"));
     let nonce = argon2_bytes_field(bits, b"nonce", "nonce");
     if nonce.len() < 8 {
         argon2_range_error("nonce.byteLength", 8, u32::MAX as u64, nonce.len() as u64);
@@ -427,7 +427,7 @@ unsafe fn parse_node_argon2_params(params_bits: f64) -> NodeArgon2Params {
     let passes = argon2_u32_field(bits, b"passes", "passes", 1, u32::MAX as u64);
     let tag_length = argon2_u32_field(bits, b"tagLength", "tagLength", 4, u32::MAX as u64) as usize;
 
-    let secret = argon2_optional_bytes_field(bits, b"secret", "secret");
+    let secret = Zeroizing::new(argon2_optional_bytes_field(bits, b"secret", "secret"));
     if secret.len() > u32::MAX as usize {
         argon2_range_error("secret.byteLength", 0, u32::MAX as u64, secret.len() as u64);
     }
@@ -496,7 +496,7 @@ fn node_argon2_derive(
     algorithm: argon2::Algorithm,
     argon_params: argon2::Params,
     params: &NodeArgon2Params,
-) -> Vec<u8> {
+) -> Zeroizing<Vec<u8>> {
     // Borrow the owned secret only while deriving, on whichever thread runs
     // this job. Neither a leaked secret nor a JS heap pointer crosses threads.
     let argon = argon2::Argon2::new_with_secret(
@@ -506,12 +506,12 @@ fn node_argon2_derive(
         argon_params,
     )
     .expect("secret length was validated on the calling thread");
-    let mut out = vec![0u8; params.tag_length];
+    let mut out = Zeroizing::new(vec![0u8; params.tag_length]);
     if argon
         .hash_password_into(&params.message, &params.nonce, &mut out)
         .is_err()
     {
-        return Vec::new();
+        return Zeroizing::default();
     }
     out
 }
@@ -887,7 +887,7 @@ pub unsafe extern "C" fn js_crypto_aes256_encrypt(
     };
 
     let key = match string_from_header(key_ptr) {
-        Some(k) => k,
+        Some(k) => Zeroizing::new(k),
         None => return std::ptr::null_mut(),
     };
 
@@ -946,7 +946,7 @@ pub unsafe extern "C" fn js_crypto_aes256_decrypt(
     };
 
     let key = match string_from_header(key_ptr) {
-        Some(k) => k,
+        Some(k) => Zeroizing::new(k),
         None => return std::ptr::null_mut(),
     };
 
@@ -1002,7 +1002,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2(
     key_length: f64,
 ) -> *mut StringHeader {
     let password = match string_from_header(password_ptr) {
-        Some(p) => p,
+        Some(p) => Zeroizing::new(p),
         None => return std::ptr::null_mut(),
     };
 
@@ -1019,10 +1019,10 @@ pub unsafe extern "C" fn js_crypto_pbkdf2(
     }
 
     // Derive key using PBKDF2 with SHA-256
-    let mut output = vec![0u8; key_length];
+    let mut output = Zeroizing::new(vec![0u8; key_length]);
     pbkdf2::pbkdf2_hmac::<Sha256>(&password, &salt, iterations, &mut output);
 
-    let hex_str = perry_hex::encode(&output);
+    let hex_str = Zeroizing::new(perry_hex::encode(&output));
     js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
 }
 
@@ -1038,7 +1038,7 @@ pub unsafe extern "C" fn js_crypto_scrypt(
     key_length: f64,
 ) -> *mut StringHeader {
     let password = match string_from_header(password_ptr) {
-        Some(p) => p,
+        Some(p) => Zeroizing::new(p),
         None => return std::ptr::null_mut(),
     };
 
@@ -1056,12 +1056,12 @@ pub unsafe extern "C" fn js_crypto_scrypt(
     // Use recommended scrypt parameters (N=16384, r=8, p=1)
     let params = scrypt::Params::new(14, 8, 1).unwrap();
 
-    let mut output = vec![0u8; key_length];
+    let mut output = Zeroizing::new(vec![0u8; key_length]);
     if scrypt::scrypt(&password, &salt, &params, &mut output).is_err() {
         return std::ptr::null_mut();
     }
 
-    let hex_str = perry_hex::encode(&output);
+    let hex_str = Zeroizing::new(perry_hex::encode(&output));
     js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
 }
 
@@ -1080,7 +1080,7 @@ pub unsafe extern "C" fn js_crypto_scrypt_custom(
     p: f64,
 ) -> *mut StringHeader {
     let password = match string_from_header(password_ptr) {
-        Some(p) => p,
+        Some(p) => Zeroizing::new(p),
         None => return std::ptr::null_mut(),
     };
 
@@ -1110,12 +1110,12 @@ pub unsafe extern "C" fn js_crypto_scrypt_custom(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    let mut output = vec![0u8; key_length];
+    let mut output = Zeroizing::new(vec![0u8; key_length]);
     if scrypt::scrypt(&password, &salt, &params, &mut output).is_err() {
         return std::ptr::null_mut();
     }
 
-    let hex_str = perry_hex::encode(&output);
+    let hex_str = Zeroizing::new(perry_hex::encode(&output));
     js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
 }
 
@@ -1307,7 +1307,7 @@ pub unsafe extern "C" fn js_crypto_scrypt_bytes(
     key_length: f64,
     options_bits: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let password = bytes_from_ptr(password_ptr);
+    let password = secret_bytes_from_ptr(password_ptr);
     let salt = bytes_from_ptr(salt_ptr);
     let keylen_value = JSValue::from_bits(key_length.to_bits());
     let klen = scrypt_numeric_value(keylen_value, "keylen", i32::MAX as u64) as usize;
@@ -1317,7 +1317,7 @@ pub unsafe extern "C" fn js_crypto_scrypt_bytes(
     if klen == 0 {
         return alloc_buffer_from_slice(&[]);
     }
-    let mut out = vec![0u8; klen];
+    let mut out = Zeroizing::new(vec![0u8; klen]);
     if scrypt::scrypt(&password, &salt, &params, &mut out).is_err() {
         throw_scrypt_param_error(ScryptParamError::Invalid);
     }
@@ -1343,7 +1343,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_sync(
     let digest = String::from_utf8_lossy(&bytes_from_ptr(digest_ptr))
         .to_ascii_lowercase()
         .replace('-', "");
-    let ikm = bytes_from_ptr(ikm_ptr);
+    let ikm = secret_bytes_from_ptr(ikm_ptr);
     let salt = bytes_from_ptr(salt_ptr);
     let info = bytes_from_ptr(info_ptr);
     let out_len = keylen as usize;
@@ -1365,7 +1365,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_sync(
         return make(&[]);
     }
     let salt_ref: Option<&[u8]> = if salt.is_empty() { None } else { Some(&salt) };
-    let mut okm = vec![0u8; out_len];
+    let mut okm = Zeroizing::new(vec![0u8; out_len]);
     let ok = match digest.as_str() {
         "sha1" => Hkdf::<Sha1>::new(salt_ref, &ikm)
             .expand(&info, &mut okm)
@@ -1483,3 +1483,19 @@ mod scrypt_tests {
 #[cfg(test)]
 #[path = "argon2_tests.rs"]
 mod argon2_tests;
+
+#[cfg(test)]
+mod zeroize_tests {
+    use super::*;
+    use perry_runtime::turnloop_pool::Delivery;
+
+    /// #15740: the password, the Argon2 secret and the derived tag clear on drop.
+    #[test]
+    fn argon2_secret_inputs_and_tag_are_cleared_on_drop() {
+        let _: fn(&NodeArgon2Params) -> (&Zeroizing<Vec<u8>>, &Zeroizing<Vec<u8>>) =
+            |params| (&params.message, &params.secret);
+        let _: fn(argon2::Algorithm, argon2::Params, &NodeArgon2Params) -> Zeroizing<Vec<u8>> =
+            node_argon2_derive;
+        let _: unsafe fn(Delivery<Zeroizing<Vec<u8>>>, f64, &'static str) = deliver_kdf_callback;
+    }
+}

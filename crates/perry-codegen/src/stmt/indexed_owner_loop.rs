@@ -592,7 +592,8 @@ fn numeric_function<'a>(
     f
 }
 
-fn owner_proof<'a>(
+/// The owner fact for `id` at `kind`, read without recording a consumption.
+fn owner_fact<'a>(
     ctx: &'a FnCtx<'_>,
     id: u32,
     kind: u8,
@@ -600,11 +601,18 @@ fn owner_proof<'a>(
     if ctx.wpfacts_off {
         return None;
     }
-    let p = ctx
-        .wpfacts
+    ctx.wpfacts
         .indexed_owners
         .get(&id)
-        .filter(|p| p.kind == kind);
+        .filter(|p| p.kind == kind)
+}
+
+fn owner_proof<'a>(
+    ctx: &'a FnCtx<'_>,
+    id: u32,
+    kind: u8,
+) -> Option<&'a crate::codegen::FactsIndexedOwner> {
+    let p = owner_fact(ctx, id, kind);
     if let Some(p) = p {
         crate::verify_facts::consumed(
             crate::verify_facts::Fact::OwnerBrand,
@@ -873,7 +881,14 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
                 let attached = ctx.block().icmp_uge(I32, &live, &min_len.to_string());
                 let next = ctx.new_block("indexed.owner.attached");
                 let next_l = ctx.block_label(next);
-                ctx.block().cond_br(&attached, &next_l, slow);
+                // The miss goes through its own block: a proof-only region
+                // (R-REGION-ASSIGN) keeps this one test while no fact proves
+                // the owner never detached (`lower`, `entry_checked`).
+                let detached = ctx.new_cold_block("indexed.owner.detached");
+                let detached_l = ctx.block_label(detached);
+                ctx.block().cond_br(&attached, &next_l, &detached_l);
+                ctx.current_block = detached;
+                ctx.block().br(slow);
                 ctx.current_block = next;
             }
             exact_len.map(|n| n.to_string()).unwrap_or(live)
@@ -1683,6 +1698,77 @@ fn emit_body(
     }
 }
 
+/// R-REGION-ASSIGN: true when every entry check `lower` would emit folds at
+/// compile time, so the region has no reachable original copy: the number
+/// inputs, owner kinds, separation, metadata, start, extent and index windows
+/// are all proven. `lower` re-checks the emitted entry block by block. The
+/// live-length test of a proven owner (`admit_owner`) is the one entry check
+/// that stays: no fact proves an owner never detached.
+fn proof_only(
+    ctx: &FnCtx<'_>,
+    p: &Plan,
+    length_receiver: Option<u32>,
+    bound_expr: &Expr,
+    inclusive: bool,
+    start_expr: &Expr,
+    indices: &[(u32, Expr)],
+) -> bool {
+    use crate::expr::SlotRep;
+    if ctx.wpfacts_off || !p.strings.is_empty() || !p.sarrays.is_empty() {
+        return false;
+    }
+    let inputs_proven = p.inputs.iter().all(|id| {
+        matches!(
+            ctx.local_slot_reps.get(id),
+            Some(SlotRep::I32 | SlotRep::U32)
+        ) || ctx.numeric_accumulator_f64_slots.contains_key(id)
+            || ctx.wpfacts.number_inputs.contains(id)
+    });
+    let fact = |id: u32| p.arrays.get(&id).and_then(|k| owner_fact(ctx, id, *k));
+    if !inputs_proven || p.arrays.keys().any(|id| fact(*id).is_none()) {
+        return false;
+    }
+    if !p.stores.is_empty() {
+        let ids: Vec<u32> = p.arrays.keys().copied().collect();
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[..i] {
+                let (x, y) = (fact(*a).unwrap(), fact(*b).unwrap());
+                if x.allocations.is_empty()
+                    || y.allocations.is_empty()
+                    || x.allocations.iter().any(|s| y.allocations.contains(s))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    if length_receiver.is_some() && !ctx.wpfacts.indexed_metadata_pristine {
+        return false;
+    }
+    let extent = match length_receiver {
+        Some(id) => fact(id).and_then(|o| o.exact_len).map(i64::from),
+        None => static_interval(ctx, p, bound_expr, 0)
+            .filter(|(a, b)| a == b)
+            .map(|r| r.0 + i64::from(inclusive))
+            .filter(|n| *n >= 0 && *n <= i32::MAX as i64),
+    };
+    let Some(n) = extent else {
+        return false;
+    };
+    let start_static = static_interval(ctx, p, start_expr, 0)
+        .is_some_and(|(a, b)| a == b && a >= 0 && b <= i32::MAX as i64);
+    let windows_static = indices.iter().all(|(id, index)| {
+        static_interval(ctx, p, index, n)
+            .is_some_and(|(lo, hi)| lo >= 0 && fact(*id).is_some_and(|o| hi < i64::from(o.min_len)))
+    });
+    start_static
+        && windows_static
+        && p.writes.iter().all(|id| {
+            !p.i32_writes.get(id).copied().unwrap_or(false)
+                || matches!(ctx.local_slot_reps.get(id), Some(SlotRep::I32))
+        })
+}
+
 /// Numeric bodies and fixed-bound nested loops, numeric typed-array widths,
 /// unit-stride counters, affine or mask-bounded indices. Unsupported effects
 /// and index expressions keep the original lowering.
@@ -1696,15 +1782,25 @@ pub(super) fn lower(
     if ctx.is_async_fn || ctx.disable_buffer_fast_path || !ctx.pending_labels.is_empty() {
         return Ok(false);
     }
-    let (counter, start_expr) = match init {
+    // R-REGION-ASSIGN: `for (x = a; ...)` runs `x = a` once, then the test,
+    // body and update (ECMA-262 14.7.4.2), as `for (let x = a; ...)` does.
+    // The init was lowered before this call, so `x` already holds `a` and the
+    // region re-reads the invariant `a` (never `x` itself) as its start. The
+    // exit writes the extent into `x`; an empty loop leaves `a`. A sloppy
+    // mapped parameter (`arguments[k]` aliases it, ECMA-262 10.4.4.7) and any
+    // binding a direct eval can reach live in cells or closure captures, which
+    // `plain_binding` refuses; a module binding is refused here.
+    let (counter, start_expr, assigned) = match init {
         Some(Stmt::Let {
             id, init: Some(e), ..
-        }) => (*id, e),
+        }) => (*id, e, false),
+        Some(Stmt::Expr(Expr::LocalSet(id, e))) => (*id, e.as_ref(), true),
         _ => return Ok(false),
     };
     if !plain_binding(ctx, counter)
         || (!ctx.locals.contains_key(&counter) && !ctx.local_slot_reps.contains_key(&counter))
         || !matches!(update, Some(Expr::Update { id, op: UpdateOp::Increment, .. }) if *id == counter)
+        || (assigned && (ctx.module_globals.contains_key(&counter) || ctx.block().is_terminated()))
     {
         return Ok(false);
     }
@@ -1791,6 +1887,21 @@ pub(super) fn lower(
     {
         return Ok(false);
     }
+    // Owner rule (proof only, no guarded copies): an assign-init loop is
+    // admitted only when its region needs no entry check at all.
+    if assigned
+        && !proof_only(
+            ctx,
+            &p,
+            length_receiver,
+            bound_expr,
+            inclusive,
+            start_expr,
+            &indices,
+        )
+    {
+        return Ok(false);
+    }
     if !p.strings.is_empty() || !p.sarrays.is_empty() {
         // The original condition/body can drain work deferred by a preceding
         // allocation even though this admitted region cannot allocate. Keep
@@ -1806,6 +1917,7 @@ pub(super) fn lower(
     let done_idx = ctx.new_block("indexed.owner.done");
     let done_l = ctx.block_label(done_idx);
     let entry_blocks_start = ctx.func.num_blocks();
+    let entry_block = ctx.current_block;
     let mut values = BTreeMap::new();
     for id in &p.inputs {
         let v = boxed_binding(ctx, *id);
@@ -1985,6 +2097,16 @@ pub(super) fn lower(
         })
         .count();
     let scan_start = ctx.func.num_blocks();
+    // R-REGION-ASSIGN: the emitted entry must have no branch to the original
+    // copy (`proof_only` predicted that); otherwise only the original runs.
+    // The one exception is the live-length test of a proven owner
+    // (`admit_owner`, #17162: the facts do not see every detach route); no
+    // fact proves an owner never detached, so a proof-only region keeps it.
+    let entry_checked = std::iter::once(entry_block)
+        .chain(entry_blocks_start..scan_start)
+        .filter(|i| !ctx.func.blocks()[*i].label.starts_with("indexed.owner.detached"))
+        .any(|i| ctx.func.blocks()[i].branches_to(&slow_l));
+    debug_assert!(!(assigned && entry_checked), "proof_only mispredicted");
     ctx.current_block = fast_idx;
     let ctr = ctx.block().load(I32, &ctr_slot);
     values.insert(counter, Number::I(ctr.clone()));
@@ -2053,7 +2175,8 @@ pub(super) fn lower(
     let scan_end = ctx.func.num_blocks();
     // Verify the emitted revocation proof as well as the source grammar.
     // A future emitter that adds a call cannot silently retain raw pointers.
-    let safe = !ctx.func.blocks()[fast_idx].contains_gc_unsafe_call()
+    let safe = !(assigned && entry_checked)
+        && !ctx.func.blocks()[fast_idx].contains_gc_unsafe_call()
         && !ctx.func.blocks()[exit_idx].contains_gc_unsafe_call()
         && (scan_start..scan_end).all(|i| !ctx.func.blocks()[i].contains_gc_unsafe_call());
     ctx.current_block = admission_idx;

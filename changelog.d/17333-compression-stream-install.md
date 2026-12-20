@@ -1,0 +1,1 @@
+- Programs that use Web or fetch streams but never name CompressionStream/DecompressionStream no longer link the Brotli and deflate encoders (Freehand: 971 KB smaller) (#17333).

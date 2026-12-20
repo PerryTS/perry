@@ -40,10 +40,10 @@
 //! Bodies that contain any of the following are NOT unrolled. Each shape
 //! has a specific reason it can't be safely unrolled by N-copy substitution:
 //!
-//! - **`break` / `continue` / labeled break/continue** — would need to be
-//!   rewritten as `LabeledBreak` to a synthetic label wrapping the
-//!   unrolled stmts. Out of scope for v1.
-//! - **`Stmt::Labeled`** — same reason; the label is loop-scoped and
+//! - **Jumps to the loop being unrolled** — its exit and update targets
+//!   disappear. An inner loop preserves both targets. An inner switch
+//!   preserves only a `break` target. Labeled jumps are always rejected.
+//! - **`Stmt::Labeled`** — the label is loop-scoped and
 //!   would alias with siblings post-unroll.
 //! - **Function literals** (closures, arrows, object-literal and
 //!   prototype-literal methods, class expressions) — one source function
@@ -491,7 +491,7 @@ fn try_unroll_for(
         return None;
     }
 
-    // 5. Body must be safe to unroll (no break/continue/labeled, no
+    // 5. Body must be safe to unroll (no jumps to this loop or labels, no
     //    LocalSet/Update on iv_id, no closure capturing iv_id, no Try).
     if !body_is_unrollable(body, iv_id) {
         return None;
@@ -537,30 +537,42 @@ fn try_unroll_for(
     Some(out)
 }
 
-/// Returns true if the body is safe to unroll. Walks `body` tracking
-/// loop nesting depth: `break`/`continue` are rejected at depth 0 (they
-/// would target the for-loop being unrolled, which won't exist post-
-/// unroll) but allowed at depth ≥ 1 (they target an inner loop that
-/// survives the unroll intact, with its own labels and exit blocks).
-///
-/// The inliner expands every same-module function call as a synthetic
-/// `Stmt::DoWhile { body: <inlined>, condition: false }` wrapper, with
-/// every `return e` rewritten to `LocalSet(let_id, e); break`. So a
-/// caller body that uses any inlined helper (clampIdx, clampU8, …)
-/// has nested do-whiles full of breaks targeting the inliner's wrapper
-/// loop. Counting those as depth-1 is correct: their breaks exit the
-/// inliner's synthetic do-while, not the for being unrolled.
-fn body_is_unrollable(body: &[Stmt], iv_id: LocalId) -> bool {
-    body.iter().all(|s| stmt_is_unrollable(s, iv_id, 0))
+/// Count only jump targets inside the body that survive unrolling.
+/// This includes the inliner's synthetic `do { ... } while (false)`
+/// wrappers, whose breaks implement returns from inlined calls.
+#[derive(Clone, Copy, Default)]
+struct JumpDepth {
+    break_depth: u32,
+    continue_depth: u32,
 }
 
-fn stmt_is_unrollable(stmt: &Stmt, iv_id: LocalId, loop_depth: u32) -> bool {
+impl JumpDepth {
+    fn enter_loop(self) -> Self {
+        Self {
+            break_depth: self.break_depth + 1,
+            continue_depth: self.continue_depth + 1,
+        }
+    }
+
+    fn enter_switch(self) -> Self {
+        // A switch never intercepts a continue to the enclosing loop.
+        Self {
+            break_depth: self.break_depth + 1,
+            ..self
+        }
+    }
+}
+
+fn body_is_unrollable(body: &[Stmt], iv_id: LocalId) -> bool {
+    body.iter()
+        .all(|s| stmt_is_unrollable(s, iv_id, JumpDepth::default()))
+}
+
+fn stmt_is_unrollable(stmt: &Stmt, iv_id: LocalId, depth: JumpDepth) -> bool {
     match stmt {
-        Stmt::Break | Stmt::Continue => loop_depth > 0,
-        // Labeled break/continue: even at loop_depth > 0 we don't know
-        // whether the label points at our enclosing for or at an inner
-        // construct. Conservative: reject. Labeled control flow inside
-        // a hot kernel is rare; image_convolution doesn't use it.
+        Stmt::Break => depth.break_depth > 0,
+        Stmt::Continue => depth.continue_depth > 0,
+        // Depth alone cannot tell whether a label targets the outer loop.
         Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => false,
         // `Stmt::Labeled` would need its label rewritten per-unroll-iter
         // (each unrolled copy needs a unique label name) AND any
@@ -587,17 +599,16 @@ fn stmt_is_unrollable(stmt: &Stmt, iv_id: LocalId, loop_depth: u32) -> bool {
             expr_is_unrollable(condition, iv_id)
                 && then_branch
                     .iter()
-                    .all(|s| stmt_is_unrollable(s, iv_id, loop_depth))
+                    .all(|s| stmt_is_unrollable(s, iv_id, depth))
                 && else_branch
                     .as_ref()
-                    .is_none_or(|eb| eb.iter().all(|s| stmt_is_unrollable(s, iv_id, loop_depth)))
+                    .is_none_or(|eb| eb.iter().all(|s| stmt_is_unrollable(s, iv_id, depth)))
         }
         Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-            // Inner loop: bumps depth so break/continue inside become safe.
             expr_is_unrollable(condition, iv_id)
                 && body
                     .iter()
-                    .all(|s| stmt_is_unrollable(s, iv_id, loop_depth + 1))
+                    .all(|s| stmt_is_unrollable(s, iv_id, depth.enter_loop()))
         }
         Stmt::For {
             init,
@@ -606,28 +617,26 @@ fn stmt_is_unrollable(stmt: &Stmt, iv_id: LocalId, loop_depth: u32) -> bool {
             body,
         } => {
             init.as_ref()
-                .is_none_or(|s| stmt_is_unrollable(s, iv_id, loop_depth + 1))
+                .is_none_or(|s| stmt_is_unrollable(s, iv_id, depth))
                 && condition
                     .as_ref()
                     .is_none_or(|e| expr_is_unrollable(e, iv_id))
                 && update.as_ref().is_none_or(|e| expr_is_unrollable(e, iv_id))
                 && body
                     .iter()
-                    .all(|s| stmt_is_unrollable(s, iv_id, loop_depth + 1))
+                    .all(|s| stmt_is_unrollable(s, iv_id, depth.enter_loop()))
         }
         Stmt::Switch {
             discriminant,
             cases,
             ..
         } => {
-            // Switch case bodies have `break` that targets the switch (not
-            // the enclosing for). Counted as depth + 1 to allow them.
             expr_is_unrollable(discriminant, iv_id)
                 && cases.iter().all(|c| {
                     c.test.as_ref().is_none_or(|t| expr_is_unrollable(t, iv_id))
                         && c.body
                             .iter()
-                            .all(|s| stmt_is_unrollable(s, iv_id, loop_depth + 1))
+                            .all(|s| stmt_is_unrollable(s, iv_id, depth.enter_switch()))
                 })
         }
         Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) => true,
@@ -1241,6 +1250,42 @@ mod tests {
         let body = vec![Stmt::Continue];
         let f = make_for(i, 0, 3, body, CompareOp::Lt);
         assert!(try_unroll(&f).is_none());
+    }
+
+    fn switch_with(stmt: Stmt) -> Stmt {
+        Stmt::Switch {
+            discriminant: ivar(1),
+            cases: vec![perry_hir::SwitchCase {
+                test: Some(integer(1)),
+                body: vec![stmt],
+            }],
+            byte_offset: 0,
+        }
+    }
+
+    #[test]
+    fn rejects_continue_in_switch_targeting_unrolled_loop() {
+        let body = vec![switch_with(Stmt::Continue)];
+        assert!(try_unroll(&make_for(1, 0, 3, body, CompareOp::Lt)).is_none());
+    }
+
+    #[test]
+    fn allows_break_in_switch() {
+        let body = vec![switch_with(Stmt::Break)];
+        assert!(try_unroll(&make_for(1, 0, 3, body, CompareOp::Lt)).is_some());
+    }
+
+    #[test]
+    fn allows_continue_in_loop_inside_switch() {
+        let inner = make_for(2, 0, 2, vec![Stmt::Continue], CompareOp::Lt);
+        let body = vec![switch_with(inner)];
+        assert!(try_unroll(&make_for(1, 0, 3, body, CompareOp::Lt)).is_some());
+    }
+
+    #[test]
+    fn allows_continue_in_switch_inside_loop() {
+        let inner = make_for(2, 0, 2, vec![switch_with(Stmt::Continue)], CompareOp::Lt);
+        assert!(try_unroll(&make_for(1, 0, 3, vec![inner], CompareOp::Lt)).is_some());
     }
 
     #[test]

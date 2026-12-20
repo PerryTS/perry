@@ -1171,6 +1171,7 @@ mod native_shader_tool_tests {
 
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
+            handed_only: false,
             module: "demo".to_string(),
             abi_version: None,
             functions: Vec::<NativeFunctionDecl>::new(),
@@ -1220,6 +1221,7 @@ mod native_shader_tool_tests {
 
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_libraries.push(NativeLibraryManifest {
+            handed_only: false,
             module: "demo".to_string(),
             abi_version: None,
             functions: Vec::<NativeFunctionDecl>::new(),

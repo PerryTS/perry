@@ -48,8 +48,13 @@ pub(crate) enum Operand {
     /// A field read holding Number, Boolean, null or undefined only.
     Prim,
     /// An element read the facts prove a Number or `undefined`
-    /// (`facts_canonical::Num::NumberOrUndefined`).
+    /// (`facts_canonical::Num::NumberOrUndefined`), or a plain local whose
+    /// facts node holds only those two (`local_operand`).
     NumOrUndef,
+    /// A local whose ToNumber its binding computed once
+    /// (`number_shadow`). Its value may still be `undefined`; only its
+    /// converted operand is a Number.
+    Shadow,
 }
 
 /// The facts' answer for the element read `e` (`facts_canonical::of`): a
@@ -74,6 +79,38 @@ fn element_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     Some(k)
 }
 
+/// R-NUM-UNDEF-LOCAL: the read `e` of a plain local (a parameter or `let` of
+/// this body: not boxed, not captured, not a module global, not a TDZ box)
+/// whose facts node holds only Number and `undefined`
+/// (`ElisionFacts::undef_number_inputs`). wpfacts' node takes every write the
+/// program can make into the binding (`codegen/facts_number_locals.rs`), so
+/// the read yields a plain double or `undefined`: the class of an element
+/// read (`element_operand`), converted the same way. ToNumber(undefined) is
+/// NaN (7.1.4), so an IEEE tree over it is exact. Any other use of the read
+/// keeps its lowering.
+fn local_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
+    let Expr::LocalGet(id) = e else {
+        return None;
+    };
+    if ctx.wpfacts_off
+        || !crate::codegen::facts_number_locals::undef_locals_enabled()
+        || !ctx.wpfacts.undef_number_inputs.contains(id)
+        || !ctx.locals.contains_key(id)
+        || ctx.boxed_vars.contains(id)
+        || ctx.closure_captures.contains_key(id)
+        || ctx.module_globals.contains_key(id)
+        || ctx.tdz_boxes.contains(id)
+    {
+        return None;
+    }
+    crate::verify_facts::consumed(
+        crate::verify_facts::Fact::CanonicalNumber,
+        || serde_json::json!({ "arith": "number-or-undefined local", "local": id }),
+    );
+    crate::facts_consumed::used();
+    Some(Operand::NumOrUndef)
+}
+
 /// `e` is an element read the facts prove a Number or `undefined`: not a
 /// BigInt. No recursion: a fact lookup.
 pub(crate) fn element_read(ctx: &FnCtx<'_>, e: &Expr) -> bool {
@@ -95,6 +132,9 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     // region verifier counts as one that may run JS.
     if crate::stmt::region_loop::is_f64_read(ctx, e) {
         return Some(Operand::Number);
+    }
+    if super::number_shadow::is_shadowed(ctx, e) {
+        return Some(Operand::Shadow);
     }
     if let Some(k) = element_operand(ctx, e) {
         return Some(k);
@@ -140,7 +180,18 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
             return Some(Operand::Number);
         }
     }
-    crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e).then_some(Operand::Number)
+    if crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e) {
+        return Some(Operand::Number);
+    }
+    // R-CONST-OPERAND: a read the facts prove one integer Number lowers to
+    // that literal (`facts_const_number::read`, its check-mode witness
+    // included), whatever cell or global holds the binding: a Number.
+    if let Expr::LocalGet(id) = e {
+        if crate::expr::literals_vars::facts_const_number::leaf(ctx, *id).is_some() {
+            return Some(Operand::Number);
+        }
+    }
+    local_operand(ctx, e)
 }
 
 /// `left + right` is a Number by the facts: both operands are Numbers or
@@ -231,10 +282,8 @@ pub(crate) fn try_lower_arith(
     if has_nan_leaf(ctx, left) || has_nan_leaf(ctx, right) {
         return lower_nan_tree_root(ctx, op, left, right).map(Some);
     }
-    let l_raw = lower_expr(ctx, left)?;
-    let l = arith_to_number(ctx, left, lk, &l_raw)?;
-    let r_raw = lower_expr(ctx, right)?;
-    let r = arith_to_number(ctx, right, rk, &r_raw)?;
+    let l = lower_to_number(ctx, left, lk)?;
+    let r = lower_to_number(ctx, right, rk)?;
     crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &l, &r);
     Ok(Some(ieee(ctx, op, &l, &r)))
 }
@@ -330,8 +379,20 @@ fn lower_nan_tree(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, bool)> {
         return Ok((raw, true));
     }
     let k = operand(ctx, e).expect("a tree operand is classified");
+    Ok((lower_to_number(ctx, e, k)?, false))
+}
+
+/// Evaluate the operand `e` classified `k` and convert it
+/// (`arith_to_number`). A shadowed local's conversion is its shadow, which
+/// makes reading the local itself unnecessary.
+pub(crate) fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> {
+    if k == Operand::Shadow {
+        if let Some(number) = super::number_shadow::load(ctx, e) {
+            return Ok(number);
+        }
+    }
     let raw = lower_expr(ctx, e)?;
-    Ok((arith_to_number(ctx, e, k, &raw)?, false))
+    arith_to_number(ctx, e, k, &raw)
 }
 
 /// The root `left op right` of a tree with a Number-or-undefined leaf.
@@ -378,6 +439,12 @@ pub(crate) fn arith_to_number(
             return Ok(raw.to_string());
         }
         Operand::NumOrUndef => true,
+        Operand::Shadow => {
+            if let Some(number) = super::number_shadow::load(ctx, e) {
+                return Ok(number);
+            }
+            true
+        }
         Operand::Prim => prim_read_mask(ctx, e).is_some_and(|m| m & !(K_NUM | K_UNDEF) == 0),
     };
     if num_or_undef {
@@ -434,10 +501,8 @@ pub(crate) fn try_lower_add(
     if lk == Operand::Number && rk == Operand::Number {
         return Ok(None);
     }
-    let l_raw = lower_expr(ctx, left)?;
-    let l = arith_to_number(ctx, left, lk, &l_raw)?;
-    let r_raw = lower_expr(ctx, right)?;
-    let r = arith_to_number(ctx, right, rk, &r_raw)?;
+    let l = lower_to_number(ctx, left, lk)?;
+    let r = lower_to_number(ctx, right, rk)?;
     crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &l, &r);
     Ok(Some(ctx.block().fadd(&l, &r)))
 }

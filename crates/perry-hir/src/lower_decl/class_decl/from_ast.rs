@@ -733,7 +733,7 @@ pub(crate) fn lower_class_from_ast(
         !computed_members.is_empty(),
         &mut methods,
     );
-    Ok(Class {
+    let mut result = Class {
         id: class_id,
         name: name.to_string(),
         type_params,
@@ -761,5 +761,7 @@ pub(crate) fn lower_class_from_ast(
         decl_stmt: None,
         alloc_width_hint: 0,
         specialized_from: None,
-    })
+    };
+    install_stream_constructor(ctx, &mut result, class.span.lo.0);
+    Ok(result)
 }

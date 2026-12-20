@@ -187,15 +187,25 @@ pub(super) unsafe fn dispatch_explicit_this_call(
     // For native compilation, function values are stored as NaN-boxed pointers
     let closure: *const ClosureHeader = if jsval.is_pointer() {
         jsval.as_pointer()
-    } else if jsval.is_undefined() || jsval.is_null() || func_value.is_nan() {
-        // TAG_UNDEFINED, TAG_NULL, or other NaN values are not callable
+    } else if jsval.is_undefined() || jsval.is_null() {
+        // TAG_UNDEFINED, TAG_NULL are not callable
+        return f64::from_bits(JSValue::undefined().bits());
+    } else if is_primitive_never_callable(func_value.to_bits()) {
+        // A string (heap or inline), a boolean, a BigInt or a NaN is a
+        // NaN-boxed word, so the `is_nan()` arm below used to answer
+        // `undefined` for it: `Object.name(o)` (the value "Object") returned
+        // undefined. EvaluateCall throws a TypeError for every value that is
+        // not callable (ECMA-262 13.3.6.2 step 4, 7.2.3 IsCallable).
+        throw_not_callable();
+    } else if func_value.is_nan() {
+        // Runtime-internal words (hole, TDZ, the by-name markers) and native
+        // handles: not values a call of a primitive produces.
         return f64::from_bits(JSValue::undefined().bits());
     } else {
-        // A genuine double (bits outside the NaN-box tag space), a string, or
-        // a boolean is never callable — `fn.length()` must throw a TypeError,
-        // not get reinterpreted as a raw pointer. Raw-i64 heap pointers
-        // (top 16 bits zero) and INT32/class-ref/bigint tags keep the legacy
-        // pointer treatment below.
+        // A genuine double (bits outside the NaN-box tag space) is never
+        // callable — `fn.length()` must throw a TypeError, not get
+        // reinterpreted as a raw pointer. Raw-i64 heap pointers (top 16 bits
+        // zero) keep the legacy pointer treatment below.
         let bits = func_value.to_bits();
         let top = (bits >> 48) & 0x7FFF;
         if (top != 0 && (top & 0x7FF8) != 0x7FF8) || top == 0x7FFF || top == 0x7FFC {
@@ -261,6 +271,16 @@ pub(super) unsafe fn dispatch_explicit_this_call(
         return crate::object::js_new_function_construct(func_value, args_ptr, args_len);
     }
     call_closure_body(closure, info, func_ptr, this, args_ptr, args_len)
+}
+
+/// Is `bits` a primitive JS value that IsCallable (ECMA-262 7.2.3) rejects
+/// whatever its payload: a string (heap or inline), a boolean, a BigInt or a
+/// Number. A raw 64-bit heap pointer (top 16 bits zero) is no JS value and is
+/// not answered here.
+#[inline]
+pub(crate) fn is_primitive_never_callable(bits: u64) -> bool {
+    let v = crate::value::JSValue::from_bits(bits);
+    v.is_any_string() || v.is_bool() || v.is_bigint() || (v.is_number() && bits >> 48 != 0)
 }
 
 /// [`call_compiled_closure_this`] for a caller that already holds the

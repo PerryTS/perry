@@ -148,6 +148,7 @@ pub(super) fn optimize_and_emit(
     // backend that can root an `invoke`, and since #7302 every call inside a
     // `try` is one — 26% of the gap suite (128 of 479 files) contains a `try`,
     // which the explicit bridge refuses outright (#7327/#7330).
+    let mut inline_chains = String::new();
     if native_roots {
         // Remove unused pure reload chains before deciding which memory homes
         // survive. DCE does not promote an alloca or forward a live root load.
@@ -190,12 +191,28 @@ pub(super) fn optimize_and_emit(
                     )
                 })
         };
+        // The same passes as `STATEPOINT_REWRITE_PASSES`, always in parts:
+        // around the dominated stack checks (`stack_checks`, after the
+        // inlining that duplicates them, before the rewrite turns their
+        // overflow arms into statepoints), and around the inline-chain
+        // stamps (`inline_frames`: the forwarders inlined first, scopes
+        // before the inlining of the bodies, the stamp directly before the
+        // rewrite).
+        let scopes = super::inline_frames::inline_forwarders(module, &|| {
+            rewrite(crate::linker::STATEPOINT_INLINE_PASS)
+        })?;
+        let frames = super::inline_frames::prepare(module, scopes);
+        rewrite(crate::linker::STATEPOINT_INLINE_PASS)?;
         if super::stack_checks::prologue_cost_enabled() {
-            rewrite(crate::linker::STATEPOINT_INLINE_PASS)?;
             super::stack_checks::apply(module);
-            rewrite(crate::linker::STATEPOINT_REWRITE_AFTER_INLINE)?;
-        } else {
-            rewrite(STATEPOINT_REWRITE_PASSES)?;
+        }
+        rewrite(crate::linker::STATEPOINT_PRE_REWRITE_CLEANUP)?;
+        if let Some(frames) = frames.as_ref() {
+            inline_chains = super::inline_frames::stamp(module, frames, emit_asm)?;
+        }
+        rewrite(crate::linker::STATEPOINT_REWRITE_ONLY)?;
+        if let Some(frames) = frames {
+            super::inline_frames::finish(module, frames);
         }
         // Verify the rewritten module before it reaches the backend. RS4GC
         // has produced verifier-invalid IR in the wild (#8121: it wrapped an
@@ -304,7 +321,16 @@ pub(super) fn optimize_and_emit(
             .map(copy_emission_bytes)
             .map_err(|e| anyhow!("{kind:?} emission failed:\n{}", e.to_string()))
     };
-    let pieces = vec![emit(&tm, module)?];
+    let mut piece = emit(&tm, module)?;
+    // The chain table rides on the assembly to the compact-map rewrite
+    // (`gc_map::INLINE_CHAIN_LINE`), which removes it.
+    if !inline_chains.is_empty() {
+        if piece.last().is_some_and(|b| *b != b'\n') {
+            piece.push(b'\n');
+        }
+        piece.extend_from_slice(inline_chains.as_bytes());
+    }
+    let pieces = vec![piece];
     if let Some(stats) = stats {
         stats.emit_secs = emit_started.elapsed().as_secs_f64();
     }

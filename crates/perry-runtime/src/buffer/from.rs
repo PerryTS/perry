@@ -994,8 +994,6 @@ pub extern "C" fn js_buffer_alloc(size: i32, fill: i32) -> *mut BufferHeader {
 }
 
 /// Allocate a buffer and repeat/truncate a Node-compatible fill value.
-/// Numeric fills use the low byte; string/Buffer/Uint8Array/array fills reuse
-/// the same coercion path as `Buffer.from(value, encoding)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_alloc_fill_value(
     size: i32,
@@ -1084,33 +1082,44 @@ pub extern "C" fn js_buffer_fill_value_range(
             buf
         }
     };
-    let handles = crate::gc::RuntimeHandleScope::new();
-    let target = handles.root_raw_mut_ptr(buf);
     let value = crate::JSValue::from_bits(fill_value.to_bits());
-    let byte = if value.is_number() {
-        Some(fill_value as i64 as u8)
-    } else if value.is_bool() {
-        Some(u8::from(value.as_bool()))
-    } else if value.is_undefined() || value.is_null() {
-        Some(0)
-    } else {
-        None
-    };
-    let source = byte
-        .is_none()
-        .then(|| js_buffer_from_value(fill_value.to_bits() as i64, encoding));
-    let source = source.map(|ptr| {
+    // Node repeats encoded strings and the raw byte window of a view.
+    // Everything else goes through ToNumber once, before borrowing the
+    // destination: a coercion hook can throw, collect or mutate the buffer.
+    let source = if let Some(bytes) = crate::string::with_string_value_bytes(fill_value, |s| {
+        if s.is_empty() {
+            vec![0]
+        } else {
+            buffer_string_bytes_for_encoding(s, encoding)
+        }
+    }) {
+        bytes
+    } else if value.is_pointer()
+        && crate::object::view_brand::view_brand(fill_value)
+            .is_some_and(|brand| brand.has_storage())
+    {
+        // Snapshot the view before a possibly overlapping write.
         super::bytes::no_gc(|scope| {
-            super::bytes::bytes(crate::value::js_nanbox_pointer(ptr as i64), scope)
+            super::bytes::bytes(fill_value, scope)
                 .unwrap_or(&[])
                 .to_vec()
         })
-    });
+    } else {
+        let handles = crate::gc::RuntimeHandleScope::new();
+        let target = handles.root_raw_mut_ptr(buf);
+        let number = crate::builtins::js_number_coerce(fill_value);
+        let bits = crate::value::dyn_to_int32(number);
+        return target.with_mut_ptr(|buf| js_buffer_fill_range(buf, bits, start, end));
+    };
+    if source.is_empty() {
+        if start < end && unsafe { super::store::validated_length(buf as usize) } != 0 {
+            let received = crate::builtins::format_jsvalue(fill_value, 0);
+            crate::validators::throw_invalid_arg_value("value", "is invalid", &received);
+        }
+        return buf;
+    }
     super::bytes::no_gc(|scope| unsafe {
-        let current = target.with_mut_ptr::<BufferHeader, _>(|current| {
-            crate::value::js_nanbox_pointer(current as i64)
-        });
-        let dst = super::bytes::bytes_mut(current, scope)?;
+        let dst = super::bytes::bytes_mut(crate::value::js_nanbox_pointer(buf as i64), scope)?;
         let clamp = |x: i32| {
             if x < 0 {
                 (dst.len() as i64 + x as i64).max(0) as usize
@@ -1121,22 +1130,14 @@ pub extern "C" fn js_buffer_fill_value_range(
         let start = clamp(start);
         let end = clamp(end);
         if start < end {
-            let dst = &mut dst[start..end];
-            let src = source.as_deref().unwrap_or(&[]);
-            if let Some(byte) = byte {
-                dst.fill(byte);
-            } else if src.is_empty() {
-                dst.fill(0);
-            } else {
-                for (i, byte) in dst.iter_mut().enumerate() {
-                    *byte = src[i % src.len()];
-                }
+            for (i, byte) in dst[start..end].iter_mut().enumerate() {
+                *byte = source[i % source.len()];
             }
         }
         Ok::<_, super::bytes::NotBytes>(())
     })
     .unwrap_or_else(|_| super::store::invalid_view());
-    target.with_mut_ptr(|target| target)
+    buf
 }
 
 /// Allocate an uninitialized buffer

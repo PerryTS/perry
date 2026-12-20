@@ -200,7 +200,7 @@ unsafe fn adopt_cjs_exports(ns: f64) -> f64 {
     current(&ns_h)
 }
 
-fn build_namespace_object(
+pub(super) fn build_namespace_object(
     n: i32,
     keys: *const *const u8,
     key_lens: *const i32,

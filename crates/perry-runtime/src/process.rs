@@ -453,11 +453,13 @@ fn process_exec_argv_value() -> f64 {
 }
 
 pub(crate) fn module_set_value(items: &[&str]) -> f64 {
-    let mut set = crate::set::js_set_alloc(items.len() as u32);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let set = scope.root_raw_mut_ptr(crate::set::js_set_alloc(items.len() as u32));
     for item in items {
-        set = crate::set::js_set_add(set, module_string_value(item));
+        let value = module_string_value(item);
+        set.with_mut_ptr(|p| crate::set::js_set_add(p, value));
     }
-    crate::value::js_nanbox_pointer(set as i64)
+    set.with_mut_ptr(|p: *mut crate::set::SetHeader| crate::value::js_nanbox_pointer(p as i64))
 }
 
 /// The process's arguments, decoded the way Node decodes them: every byte that

@@ -257,6 +257,8 @@ fn lower_stmts_list(
     // Statements before this index had their closures born by one birth
     // table (`closure_births::try_lower_let_run`).
     let mut born_until = 0;
+    // The declarations of this list that may hold a lane pair (R-U8-ARITH).
+    let mut lane_lets = Vec::new();
     while i < stmts.len() {
         // N2: the held suffix of a method body starts here.
         fn_base::at_stmt(ctx, stmts, i)?;
@@ -275,6 +277,7 @@ fn lower_stmts_list(
             && limit == stmts.len()
             && class_first_loop::try_lower_versioned_tail(ctx, &stmts[i..], i, emit_shadow_clears)?
         {
+            crate::expr::u8_arith::end_lets(ctx, &lane_lets);
             return Ok(());
         }
         // Channel-reduction fusion: detect a length-3-or-4 sequence of
@@ -370,7 +373,11 @@ fn lower_stmts_list(
         crate::expr::class_guard_memo::before_stmt(ctx, stmts, i);
         crate::expr::map_entry_fusion::before_stmt(ctx, stmts, i);
         crate::layout_desc::create_families::before_stmt(ctx, stmts, i);
+        let lane_let = crate::expr::u8_arith::lane_only_let(stmts, i);
+        ctx.u8_lane_let = lane_let;
         let lowered = lower_stmt(ctx, &stmts[i]);
+        ctx.u8_lane_let = None;
+        lane_lets.extend(lane_let);
         crate::layout_desc::create_families::after_stmt(ctx);
         crate::expr::class_guard_memo::after_stmt(ctx);
         crate::expr::map_entry_fusion::after_stmt(ctx, stmts, i);
@@ -416,6 +423,7 @@ fn lower_stmts_list(
         }
         i += 1;
     }
+    crate::expr::u8_arith::end_lets(ctx, &lane_lets);
     Ok(())
 }
 
@@ -719,9 +727,11 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
             lowered?;
             // A `charCodeAt` cursor follows this binding's new string.
             crate::lower_string_method::reset_utf16_cursor(ctx, *id);
-            // A `const` the body uses as a bitwise operand: its ToInt32 once.
+            // A `const` the body uses as a bitwise operand: its ToInt32 once;
+            // as an arithmetic operand: its ToNumber once.
             if !*mutable && init.is_some() {
                 crate::expr::int32_shadow::materialize(ctx, *id)?;
+                crate::expr::number_shadow::materialize(ctx, *id)?;
             }
             // Object model step 1: a family prototype's birth.
             crate::layout_desc::create_families::lower_binding(ctx, *id)?;
@@ -1023,6 +1033,8 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
         // read-before-declaration throws a spec ReferenceError. See the HIR
         // `Stmt::PreallocateTdzBoxes` doc and the runtime `js_box_get_bits`
         // choke point.
+        // A second writer of TAG_TDZ into a slot a `LocalGet` reads must also
+        // enter its ids in `tdz_seeded`: `u8_arith::runs_no_code` relies on it.
         Stmt::PreallocateTdzBoxes(ids) => emit_preallocate_boxes(ctx, ids, true),
 
         // #7933 follow-up (async-state RSS accumulation): a plain-async
@@ -1045,11 +1057,26 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
 fn emit_preallocate_boxes(ctx: &mut FnCtx<'_>, ids: &[u32], tdz: bool) -> Result<()> {
     // Scope context object: the ids of this statement that `ScopeMap` groups
     // share ONE allocation and ONE root (`crate::scope_env`).
-    let scoped: Vec<u32> = ids
+    let mut scoped: Vec<u32> = ids
         .iter()
         .copied()
         .filter(|id| crate::scope_env::access::slot(ctx, *id).is_some())
         .collect();
+    if let Some(slot) = scoped
+        .first()
+        .and_then(|id| crate::scope_env::access::slot(ctx, *id))
+    {
+        // A body's top-level group also holds its captured-and-mutated
+        // parameters, which the statement does not name.
+        let params: Vec<u32> = ctx
+            .scope_map
+            .members(slot.rep)
+            .iter()
+            .copied()
+            .filter(|id| crate::scope_env::is_seeded_param(ctx.scope_map, *id))
+            .collect();
+        scoped.extend(params);
+    }
     if !scoped.is_empty() {
         emit_scope_object(ctx, &scoped, tdz);
     }
@@ -1137,10 +1164,24 @@ fn emit_preallocate_boxes(ctx: &mut FnCtx<'_>, ids: &[u32], tdz: bool) -> Result
 /// copied onto two paths, a loop body clone) allocates again, exactly as the
 /// per-binding cells did: each execution creates a fresh environment.
 fn emit_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool) {
-    use crate::types::I64;
+    use crate::types::{DOUBLE, I64};
     let slot0 = crate::scope_env::access::slot(ctx, members[0]).expect("scoped");
     let rep = slot0.rep;
-    let root = if let Some(root) = ctx.locals.get(&rep) {
+    // Parameters still in their entry value slots (not yet moved into an
+    // object by this statement): the object is seeded from them.
+    let params: Vec<(u32, String)> = members
+        .iter()
+        .filter(|id| {
+            crate::scope_env::is_seeded_param(ctx.scope_map, **id)
+                && !ctx.prealloc_boxes.contains(*id)
+        })
+        .filter_map(|id| ctx.locals.get(id).map(|slot| (*id, slot.clone())))
+        .collect();
+    let root = if let Some(root) = ctx
+        .locals
+        .get(&rep)
+        .filter(|_| !params.iter().any(|(id, _)| *id == rep))
+    {
         root.clone()
     } else {
         let root = ctx.func.alloca_entry(I64);
@@ -1153,9 +1194,25 @@ fn emit_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool) {
         root
     };
     let base = binding_cell::mint_scope_object(ctx, members, tdz);
+    // The allocation can collect: read each parameter from its rooted entry
+    // slot after it, then clear the slot so it retains nothing.
+    let seeds: Vec<(u32, String)> = params
+        .iter()
+        .map(|(id, slot)| {
+            let value = ctx.block().load(DOUBLE, slot);
+            let undefined =
+                crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+            ctx.block().store(DOUBLE, &undefined, slot);
+            (*id, ctx.block().bitcast_double_to_i64(&value))
+        })
+        .collect();
     ctx.block().store(I64, &base, &root);
     ctx.ready_cell_roots.note_stored(rep);
     record_boxed_slot_js_value_bits(ctx, rep, &base, "scope_object.root_slot");
+    for (id, bits) in &seeds {
+        let slot = crate::scope_env::access::slot(ctx, *id).expect("scoped");
+        crate::scope_env::access::write_cell_bits(ctx, *id, slot, &base, bits);
+    }
     for id in members {
         ctx.locals.insert(*id, root.clone());
         ctx.prealloc_boxes.insert(*id);

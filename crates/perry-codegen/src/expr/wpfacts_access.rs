@@ -1008,8 +1008,25 @@ pub(crate) fn prove(
         );
     }
     let guarded = checked;
+    // R-WORD-UNSTABLE: the selector's last class is its default arm, the
+    // only arm that needs no identity.
+    let unstable: Vec<bool> = recv
+        .class_ids
+        .iter()
+        .map(|&c| ctx.program_layouts.word_unstable(c))
+        .collect();
+    let Some(order) = selector_order(&slots, &unstable, selector_sabotage()) else {
+        crate::fallback_diag::refuse(
+            "receiver classes without a class id hold the key at different slots",
+        );
+        return None;
+    };
+    let class_ids: Vec<u32> = order.iter().map(|&i| recv.class_ids[i]).collect();
+    let names: Vec<String> = order.iter().map(|&i| names[i].clone()).collect();
+    let slots: Vec<u32> = order.iter().map(|&i| slots[i]).collect();
+    let slot = slots.first().copied().or(slot);
     let proof = FieldProof {
-        class_ids: recv.class_ids.clone(),
+        class_ids,
         class_names: names,
         slot: slot.or_else(|| {
             crate::fallback_diag::refuse("receiver has no class");
@@ -1306,12 +1323,48 @@ pub(crate) fn emit_slot_ptr(
     super::receiver_range::emit_field_ptr(blk, &biased, header + i64::from(slot) * 8)
 }
 
+/// The order of a proof's classes in its slot selector (R-WORD-UNSTABLE):
+/// the classes told by their class id first, in their order, then the
+/// word-unstable ones (`ProgramLayouts::word_unstable`). The selector's last
+/// class is its default arm, and an arm whose slot is the default's is no
+/// arm, so the word-unstable classes are never tested when they hold the key
+/// at one slot: the proof says the receiver is one of the classes, and one
+/// that carries none of the tested class ids reads that slot. `None` when
+/// they hold it at different slots: nothing constant tells them apart, and
+/// the site takes its complete generic operation.
+///
+/// `sabotage` (`PERRY_FACTS_SABOTAGE=wordsel`, negative control) puts the
+/// word-unstable classes first and refuses nothing: their objects read the
+/// default arm's slot, another class's.
+pub(crate) fn selector_order(
+    slots: &[u32],
+    unstable: &[bool],
+    sabotage: bool,
+) -> Option<Vec<usize>> {
+    let of = |want: bool| (0..slots.len()).filter(move |&i| unstable[i] == want);
+    if sabotage {
+        return Some(of(true).chain(of(false)).collect());
+    }
+    let mut held = of(true).map(|i| slots[i]);
+    if let Some(first) = held.next() {
+        if held.any(|s| s != first) {
+            return None;
+        }
+    }
+    Some(of(false).chain(of(true)).collect())
+}
+
+fn selector_sabotage() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("wordsel"))
+}
+
 /// `i32` `arm(slot)` of the receiver's class (§3.7 case 2): the header's
 /// class id against the proof's class ids, constants of the compile. The
 /// last class is the default arm: the proof says the receiver is one of
-/// them. A literal family's objects name class 0 and carry the family's
-/// layout word instead, so that class is also told by the word, as the
-/// guard admits it.
+/// them. No arm is selected by a layout word: a class whose objects carry
+/// no class id is word-unstable, and `prove` ([`selector_order`]) leaves
+/// such classes to the default arm.
 fn select_by_class(
     ctx: &mut FnCtx<'_>,
     biased: &str,
@@ -1319,20 +1372,15 @@ fn select_by_class(
     arm: impl Fn(u32) -> String,
 ) -> String {
     let n = p.class_ids.len();
-    let words: Vec<Option<String>> = (0..n)
-        .map(|i| {
-            let c = p.class_ids[i];
-            if i + 1 < n
-                && p.slots[i] != p.slots[n - 1]
-                && ctx.program_layouts.literal_families.contains(&c)
-            {
-                crate::lower_call::direct_method_guard::family_layout_id(ctx, c)
-            } else {
-                None
-            }
-        })
-        .collect();
-    select_arms(ctx.block(), biased, &p.class_ids, &p.slots, &words, arm)
+    debug_assert!(
+        selector_sabotage()
+            || (0..n).all(|i| p.slots[i] == p.slots[n - 1]
+                || !ctx.program_layouts.word_unstable(p.class_ids[i])),
+        "a word-unstable class on a selector arm: {:?} {:?}",
+        p.class_ids,
+        p.slots
+    );
+    select_arms(ctx.block(), biased, &p.class_ids, &p.slots, arm)
 }
 
 fn select_arms(
@@ -1340,7 +1388,6 @@ fn select_arms(
     biased: &str,
     class_ids: &[u32],
     slots: &[u32],
-    family_words: &[Option<String>],
     arm: impl Fn(u32) -> String,
 ) -> String {
     let hdr = super::receiver_range::emit_field_ptr(blk, biased, 0);
@@ -1351,16 +1398,7 @@ fn select_arms(
         if slots[i] == slots[n - 1] {
             continue;
         }
-        let mut eq = blk.icmp_eq(I32, &cid, &class_ids[i].to_string());
-        if let Some(id) = &family_words[i] {
-            let word_ptr = super::receiver_range::emit_field_ptr(blk, biased, 4);
-            let word = blk.load(I32, &word_ptr);
-            let by_word = blk.icmp_eq(I32, &word, id);
-            // 0: the runtime could not register the layout.
-            let registered = blk.icmp_ne(I32, id, "0");
-            let by_word = blk.and(crate::types::I1, &by_word, &registered);
-            eq = blk.or(crate::types::I1, &eq, &by_word);
-        }
+        let eq = blk.icmp_eq(I32, &cid, &class_ids[i].to_string());
         v = blk.select(crate::types::I1, &eq, I32, &arm(slots[i]), &v);
     }
     v
@@ -2056,7 +2094,52 @@ pub(crate) fn try_lower_proven_getter(
     if nullable && !tested_in_block(ctx, object) {
         emit_nullish_throw_test(ctx, object, &recv, property, offset, None);
     }
+    if crate::verify_facts::enabled() {
+        witness_proven_accessor(ctx, &recv, property, &fn_name, false);
+    }
     Ok(Some(ctx.block().call(DOUBLE, &fn_name, &[(DOUBLE, &recv)])))
+}
+
+/// VFSUITE1: a facts-verification build checks what a proven accessor call
+/// relies on, at the call, after the receiver (and its nullish test) and
+/// before the getter runs (a setter: after the value, before the setter):
+/// the receiver `recv` is an object, has no own `property`, and its
+/// prototype chain gives an accessor whose getter (`setter`: setter) is
+/// exactly the body `fn_name`. A miss is a false proof
+/// (`perry_verify_facts_accessor`).
+pub(crate) fn witness_proven_accessor(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    property: &str,
+    fn_name: &str,
+    setter: bool,
+) {
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::AccessorCall,
+        || serde_json::json!({ "key": property, "callee": fn_name, "setter": setter }),
+    );
+    let idx = ctx.strings.intern(property);
+    let key_handle = format!("@{}", ctx.strings.entry(idx).handle_global);
+    let key = ctx.block().load(DOUBLE, &key_handle);
+    let entry = format!("ptrtoint (ptr @{fn_name} to i64)");
+    let half = if setter { "setter" } else { "getter" };
+    let what =
+        format!("the receiver of .{property} is an object whose {property} {half} is {fn_name}");
+    let site =
+        crate::verify_facts::site_arg(ctx, &what, crate::verify_facts::Fact::AccessorCall, &[]);
+    let len = site.len.clone().expect("verification site metadata");
+    ctx.block().call(
+        I32,
+        "perry_verify_facts_accessor",
+        &[
+            (DOUBLE, recv),
+            (DOUBLE, &key),
+            (I64, &entry),
+            (I32, if setter { "1" } else { "0" }),
+            (I64, &site.pointer),
+            (I64, &len),
+        ],
+    );
 }
 
 /// A named read proven to call a `URL.prototype` attribute getter

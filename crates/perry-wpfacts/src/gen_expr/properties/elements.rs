@@ -200,7 +200,8 @@ impl<'a> Gen<'a> {
                     // rooted as any element store (DECISIONS 149b).
                     let site = self.store_site(fx.module, fx.f, "[]=".into(), None, false);
                     self.mark_rooted(e, site);
-                    if let Some(nm) = self.same_key_proto_src(fx, index, value) {
+                    let named = self.same_key_proto_src(fx, index, value);
+                    if let Some((nm, _)) = named {
                         self.m.stores[site as usize].proto_named = true;
                         let ps = self.store_site(fx.module, fx.f, "[]=-proto".into(), None, false);
                         self.m.stores[ps as usize].proto_of = Some(site);
@@ -216,8 +217,8 @@ impl<'a> Gen<'a> {
                             },
                         );
                     }
-                    let subj = self.enum_key_subject(fx, index);
-                    let copy = self.same_key_copy(fx, index, value);
+                    let mut subj = self.enum_key_subject(fx, index);
+                    let copy = self.same_key_copy(fx, index, value, named, &mut subj);
                     self.m.cons(
                         kp,
                         Cons::StoreKeyed {

@@ -1520,3 +1520,33 @@ pub(crate) fn alloc_runtime_string(s: &str) -> *mut crate::StringHeader {
     // Use the standard string allocator which sets both utf16_len and byte_len
     crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32)
 }
+
+/// Returns bytes including the trailing NUL. Only an immutable executable
+/// image can outlive a moving collection without copying.
+///
+/// # Safety
+/// The input is a live JS value.
+pub unsafe fn stable_utf8_z(value: f64) -> Option<std::borrow::Cow<'static, [u8]>> {
+    let js = crate::JSValue::from_bits(value.to_bits());
+    if js.is_string() {
+        let s = js.as_string_ptr();
+        if !s.is_null() && is_image_string(s) {
+            let bytes =
+                std::slice::from_raw_parts(s.add(1).cast::<u8>(), (*s).byte_len as usize + 1);
+            if std::str::from_utf8(bytes).is_ok() {
+                return Some(std::borrow::Cow::Borrowed(bytes));
+            }
+        }
+    }
+    with_string_value_bytes(value, |b| {
+        let mut out = if std::str::from_utf8(b).is_ok() {
+            let mut out = Vec::with_capacity(b.len() + 1);
+            out.extend_from_slice(b);
+            out
+        } else {
+            wtf8::to_string_lossy(b).into_bytes()
+        };
+        out.push(0);
+        std::borrow::Cow::Owned(out)
+    })
+}

@@ -12,21 +12,33 @@ pub fn realm() -> &'static [RealmEntry] {
     // and prototype methods): `new` of it is the opaque builtin's again.
     static OFF: std::sync::OnceLock<Option<&'static [RealmEntry]>> = std::sync::OnceLock::new();
     let off = OFF.get_or_init(|| {
-        std::env::var("PERRY_FACTS_ASYNCRES")
-            .is_ok_and(|v| v == "0")
-            .then(|| {
-                let v: Vec<RealmEntry> = perry_realm_table::REALM
-                    .iter()
-                    .map(|e| {
-                        let mut e = *e;
-                        if e.name.starts_with("node:async_hooks.AsyncResource") {
-                            e.effects = &[];
-                        }
-                        e
-                    })
-                    .collect();
-                &*Box::leak(v.into_boxed_slice())
-            })
+        let async_off = std::env::var("PERRY_FACTS_ASYNCRES").is_ok_and(|v| v == "0");
+        let bs3 = perry_hir::bs3_owner();
+        (async_off || !bs3).then(|| {
+            let v: Vec<RealmEntry> = perry_realm_table::REALM
+                .iter()
+                .filter(|e| bs3 || !e.name.starts_with("node:better-sqlite3."))
+                .map(|e| {
+                    let mut e = *e;
+                    if !bs3 && e.name == "node:better-sqlite3" {
+                        // The typed extension exposes the legacy opaque
+                        // native namespace. Its births precede the owner
+                        // references in the generated, sorted list.
+                        e.own = &[];
+                        e.proto = None;
+                        e.facts = "{}";
+                        e.births = &e.births[..e
+                            .births
+                            .partition_point(|name| !name.starts_with("node:better-sqlite3."))];
+                    }
+                    if async_off && e.name.starts_with("node:async_hooks.AsyncResource") {
+                        e.effects = &[];
+                    }
+                    e
+                })
+                .collect();
+            &*Box::leak(v.into_boxed_slice())
+        })
     });
     off.unwrap_or(perry_realm_table::REALM)
 }
@@ -42,6 +54,10 @@ pub fn constructible(e: &RealmEntry) -> bool {
     use perry_hir::realm_manifest::RealmKind;
     match e.kind {
         RealmKind::Constructor => true,
+        // These ordinary JS getter halves can also be newTarget.
+        RealmKind::Function if e.name.starts_with("node:better-sqlite3.") => {
+            own_key_order(e.facts).any(|k| k == "prototype")
+        }
         RealmKind::Method => own_key_order(e.facts).any(|k| k == "prototype"),
         _ => false,
     }
@@ -129,5 +145,43 @@ mod tests {
         assert!(super::realm()
             .iter()
             .any(|e| e.facts.contains("\"body\"") && e.effects.is_empty()));
+    }
+
+    #[test]
+    fn bs3_solver_uses_the_compilers_resolved_provider() {
+        // Change the environment after resolution in an isolated child. Reading
+        // it a second time in the solver would model a different native object.
+        if std::env::var_os("BS3_TEST_CHILD").is_some() {
+            let on = perry_hir::bs3_owner();
+            // SAFETY: this test runs alone in the fresh child, before starting
+            // any compiler workers.
+            unsafe { std::env::set_var("PERRY_BS3_OWNER", if on { "0" } else { "1" }) };
+            let row = super::realm()
+                .iter()
+                .find(|e| e.name == "node:better-sqlite3")
+                .unwrap();
+            assert_eq!(row.own.iter().any(|p| p.key == "default"), on);
+            let shapes = crate::builtins::realm_shapes::Declarations::build(true);
+            assert_eq!(shapes.names().contains(&"node:better-sqlite3.Database"), on);
+            assert_eq!(
+                super::realm()
+                    .iter()
+                    .any(|e| e.name == "node:better-sqlite3.Database"),
+                on
+            );
+            return;
+        }
+        for value in ["1", "0"] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("BS3_TEST_CHILD", "1")
+                .env("PERRY_BS3_OWNER", value)
+                .args([
+                    "--exact",
+                    "native_effects::tests::bs3_solver_uses_the_compilers_resolved_provider",
+                ])
+                .status()
+                .unwrap();
+            assert!(child.success());
+        }
     }
 }

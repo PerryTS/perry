@@ -174,13 +174,21 @@ pub(crate) fn emit_u8_cached_get_i32(
     };
 
     ctx.current_block = slow_idx;
-    let (slow_val, slow_end) = {
-        let blk = ctx.block();
-        let val = blk.call(I32, slow_fn, &[(I64, &raw), (I32, idx_i32)]);
-        let end = ctx.block().label.clone();
-        ctx.block().br(&merge_label);
-        (val, end)
+    let slow_val = if super::ta_element_read::byte_receiver_is_proven(ctx, object) {
+        ctx.block()
+            .call(I32, slow_fn, &[(I64, &raw), (I32, idx_i32)])
+    } else {
+        // ToNumber then ToInt32 of the complete [[Get]]: the i32 consumer's
+        // conversion, exact for any element kind (`4e9 | 0` wraps) and for an
+        // absent element (`undefined` -> 0).
+        let value = emit_unproven_byte_read_miss(ctx, obj_box, idx_i32);
+        let number = ctx
+            .block()
+            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &value)]);
+        ctx.block().toint32_wrap_branchless(&number)
     };
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
     ctx.block().phi(
@@ -192,11 +200,31 @@ pub(crate) fn emit_u8_cached_get_i32(
     )
 }
 
+/// The miss of a byte read whose receiver only a declaration names
+/// (`ta_element_read::byte_receiver_is_proven` is false): the complete
+/// dynamic `[[Get]]` with the boxed receiver and the key as a Number. The
+/// handle helpers see an untagged address, so `null` and `undefined` read
+/// `undefined` / `0` instead of throwing; the tag keeps RequireObjectCoercible
+/// and the ordinary `[[Get]]` of any other receiver.
+fn emit_unproven_byte_read_miss(ctx: &mut FnCtx<'_>, obj_box: &str, idx_i32: &str) -> String {
+    let _fallback_decision = crate::fallback_diag::decision(
+        "typed element guard declined; complete dynamic indexed semantics required",
+        "receiver brand/index/value admissibility",
+    );
+    let key = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+    ctx.block().call(
+        DOUBLE,
+        "js_dyn_index_get",
+        &[(DOUBLE, obj_box), (DOUBLE, &key)],
+    )
+}
+
 /// Guarded inline byte read yielding a JS value: the byte as a Number in
 /// bounds, else `slow_fn(handle, idx) -> double` (`js_uint8array_index_get_value`
 /// / `js_buffer_index_get_value`, which answer `undefined` out of range).
 pub(crate) fn emit_u8_cached_get_value(
     ctx: &mut FnCtx<'_>,
+    object: &Expr,
     obj_box: &str,
     idx_i32: &str,
     slow_fn: &str,
@@ -242,13 +270,14 @@ pub(crate) fn emit_u8_cached_get_value(
         None,
     );
     ctx.current_block = fallback_idx;
-    let (slow_val, slow_end) = {
-        let blk = ctx.block();
-        let val = blk.call(DOUBLE, slow_fn, &[(I64, &raw), (I32, idx_i32)]);
-        let end = blk.label.clone();
-        blk.br(&merge_label);
-        (val, end)
+    let slow_val = if super::ta_element_read::byte_receiver_is_proven(ctx, object) {
+        ctx.block()
+            .call(DOUBLE, slow_fn, &[(I64, &raw), (I32, idx_i32)])
+    } else {
+        emit_unproven_byte_read_miss(ctx, obj_box, idx_i32)
     };
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
     ctx.block().phi(
@@ -336,17 +365,33 @@ pub(crate) fn emit_u8_cached_dyn_set(
     ctx.current_block = merge_idx;
 }
 
+/// What the miss arm of [`emit_u8_cached_set_i32`] runs.
+pub(crate) enum ByteSetMiss<'a> {
+    /// `helper(handle, idx, value)` (`js_uint8array_set` / `js_buffer_set`):
+    /// only for a receiver proven a byte view
+    /// (`ta_element_read::byte_receiver_is_proven`), whose handle is its value.
+    Helper(&'a str),
+    /// The complete dynamic `[[Set]]` with the boxed receiver and the key and
+    /// value as Numbers: a byte declaration alone does not prove the receiver
+    /// (`null`, `undefined`, another object), so the miss keeps its tag and a
+    /// nullish base throws.
+    Dynamic {
+        idx_d: &'a str,
+        val_d: &'a str,
+        strict: bool,
+    },
+}
+
 /// Guarded inline byte WRITE in the runtime helper's i32 ABI: `val_i32` is
 /// already ToInt32'd by the caller, and the store keeps its low byte exactly
-/// as `js_buffer_set` does (`value & 0xFF`). Misses call
-/// `slow_fn(handle, idx, value)` (`js_uint8array_set` / `js_buffer_set`).
+/// as `js_buffer_set` does (`value & 0xFF`). Misses run `miss`.
 pub(crate) fn emit_u8_cached_set_i32(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     obj_box: &str,
     idx_i32: &str,
     val_i32: &str,
-    slow_fn: &str,
+    miss: ByteSetMiss<'_>,
 ) {
     let chk_idx = ctx.new_block("u8c.set.chk");
     let store_idx = ctx.new_block("u8c.set.store");
@@ -356,7 +401,6 @@ pub(crate) fn emit_u8_cached_set_i32(
     let store_label = ctx.block_label(store_idx);
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
-    let raw = super::unbox_to_i64(ctx.block(), obj_box);
     let access = super::byte_cell::resolve_indexed_write(
         ctx,
         object,
@@ -384,11 +428,21 @@ pub(crate) fn emit_u8_cached_set_i32(
     }
 
     ctx.current_block = slow_idx;
-    {
-        let blk = ctx.block();
-        blk.call_void(slow_fn, &[(I64, &raw), (I32, idx_i32), (I32, val_i32)]);
-        ctx.block().br(&merge_label);
+    match miss {
+        ByteSetMiss::Helper(slow_fn) => {
+            let blk = ctx.block();
+            let raw = super::unbox_to_i64(blk, obj_box);
+            blk.call_void(slow_fn, &[(I64, &raw), (I32, idx_i32), (I32, val_i32)]);
+        }
+        ByteSetMiss::Dynamic {
+            idx_d,
+            val_d,
+            strict,
+        } => super::index_set_typed_array::emit_dyn_index_set_full(
+            ctx, obj_box, idx_d, val_d, strict,
+        ),
     }
+    ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;
 }
 

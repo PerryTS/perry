@@ -23,6 +23,22 @@ pub enum JavaScriptPlatform {
     Bun,
 }
 
+/// How the whole-program analysis (the facts) is used (`--facts`, owner
+/// 2026-12-17). See docs/src/cli/whole-program-analysis.md.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum FactsMode {
+    /// The default: the analysis runs within its work budget
+    /// (`--facts-budget`, default none); past it the program is compiled
+    /// without whole-program optimization and the build still finishes.
+    Production,
+    /// No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
+    Off,
+    /// For perry's developers: no budget, and the analysis stops at the
+    /// first value it cannot know (`--facts-stop-at`), naming it; with
+    /// `--facts-list-unknown` it lists every such value instead.
+    Dev,
+}
+
 /// Browser parser/evaluation goal, explicit and independent of path syntax.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum NativeBrowserCodeType {
@@ -460,6 +476,31 @@ pub struct CompileArgs {
     /// See `docs/src/cli/fast-math.md` for the full behavior contract.
     #[arg(long)]
     pub fast_math: bool,
+
+    /// How the whole-program analysis is used. `production` (the default):
+    /// it runs within its work budget (`--facts-budget`, default none); past the budget the
+    /// program is compiled without whole-program optimization (correct,
+    /// slower) and the build still finishes. `off`: no whole-program
+    /// analysis. `dev` runs without limits and stops at the first unknown value. See
+    /// `docs/src/cli/whole-program-analysis.md`.
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub facts: Option<FactsMode>,
+
+    /// The whole-program analysis's work budget, in work units, or
+    /// `unlimited` (the default for now). Counted in work, not seconds, so a build gives the same
+    /// binary on every machine. Also `PERRY_FACTS_MAX_WORK` (0 = unlimited).
+    #[arg(long, value_name = "UNITS|unlimited")]
+    pub facts_budget: Option<String>,
+
+    /// With `--facts dev`: stop at the n-th value the analysis cannot know
+    /// (default 1). Also `PERRY_FACTS_STOP_AT_UNKNOWN`.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "facts_list_unknown")]
+    pub facts_stop_at: Option<u64>,
+
+    /// With `--facts dev`: do not stop; list every value the analysis cannot
+    /// know, in the order it met them. Also `PERRY_FACTS_UNKNOWN_SEEDS=1`.
+    #[arg(long)]
+    pub facts_list_unknown: bool,
 
     /// Turn off the prototype-pollution assumption (DECISIONS 217): by
     /// default perry assumes that a property write whose key is not the
@@ -1865,13 +1906,17 @@ pub struct NativeAddonModule {
 pub struct NativeLibraryManifest {
     /// Package module name (e.g., "@honeide/editor")
     pub module: String,
-    /// `perry.nativeLibrary.abiVersion` — semver range the wrapper
-    /// declares it was built against. Validated against the bundled
-    /// `perry-ffi`'s version (#466 Phase 2). `None` is permitted
-    /// during the v0.5.x cycle but emits a warning; from v0.6.0 it
-    /// becomes a hard resolution error. See
-    /// `docs/src/native-libraries/manifest-v1.md`.
+    /// `perry.nativeLibrary.abiVersion` — semver range of the manifest ABI
+    /// the wrapper declares it was built against. Validated against the
+    /// ABIs this build implements, `perry_api_manifest::NativeAbiVersion`
+    /// (#466 Phase 2). `None` warns and reads as the oldest supported ABI.
+    /// See `docs/src/native-libraries/manifest-v1.md`.
     pub abi_version: Option<String>,
+    /// `perry.nativeLibrary.programAccess: "handed"`: the library reaches
+    /// program values only through what its calls are handed (jsvalue
+    /// arguments, and the arguments of closures it was handed). The facts
+    /// read it (`NativeSignature::handed`); the link stage verifies it.
+    pub handed_only: bool,
     /// FFI function declarations
     pub functions: Vec<NativeFunctionDecl>,
     /// Target-specific build configuration

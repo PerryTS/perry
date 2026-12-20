@@ -93,6 +93,9 @@ impl Model {
                 }
             }
         }
+        if self.is_native_value(t) {
+            return self.foreign_call(call, t, this_tok);
+        }
         self.diagnostic_callee(call, t);
         if !self.named_own_member(call, t, this_tok) {
             crate::family_reach::callee(self, t);
@@ -437,6 +440,9 @@ impl Model {
             crate::builtins::drain_ns_pair_replay(self);
         }
         let foreign = self.foreign_calls.contains(&call) || (t == TOP && self.foreign_fn_value);
+        if t == TOP && !foreign {
+            self.top_plain_calls.push((call, sink_this));
+        }
         let r = if foreign && t == TOP && self.diagnostic.is_some() {
             // ROOTS2: the escape names its call, as below for a call of ⊤
             // that is not foreign code: the unknown callee decides.
@@ -664,16 +670,7 @@ impl Model {
             let s = self.calls[c].spread[j];
             // Spread arrays: their elements may be any parameter. A spread
             // yields elements, never a method a computed key could name.
-            let elems = self.node_l("spread-elems");
-            let ek = self.elem_key();
-            self.cons(
-                s,
-                Cons::Load {
-                    key: ek,
-                    dst: elems,
-                    region: self.read_region(),
-                },
-            );
+            let elems = self.binding_spread(s, self.read_region());
             let pos: Vec<(usize, NodeId)> = (0..nparams)
                 .filter(|&i| caps[i].is_none())
                 .map(|i| (i, self.funcs[f].params[i]))
@@ -974,38 +971,54 @@ impl Model {
     /// (D2) makes its own: its load waits for the body's activation, and a
     /// reader outside it must not wait with it.
     pub(crate) fn spread_elems_of(&mut self, s: NodeId) -> NodeId {
+        self.spread_read(SpreadProjection::Builtin(s))
+    }
+
+    pub(crate) fn binding_spread(&mut self, s: NodeId, region: NodeId) -> NodeId {
+        self.spread_read(SpreadProjection::Elements(s, region))
+    }
+
+    fn share_spread(&self) -> bool {
         #[cfg(test)]
-        let packet = self.packet_scope.is_some();
-        #[cfg(not(test))]
-        let packet = false;
-        // A summary packet records the load as its own operation.
-        if packet || self.gen_inert(self.cur_fn) {
-            let e = self.node_l("spread-elems");
-            let key = self.elem_key();
-            self.cons(
-                s,
-                Cons::Load {
-                    key,
-                    dst: e,
-                    region: self.read_region(),
-                },
-            );
+        if self.packet_scope.is_some() {
+            return false;
+        }
+        !self.gen_inert(self.cur_fn)
+    }
+
+    fn spread_read(&mut self, projection: SpreadProjection) -> NodeId {
+        let (s, exclude, region) = match projection {
+            SpreadProjection::Builtin(s) => (s, None, self.read_region()),
+            SpreadProjection::Elements(s, r) => (s, None, r),
+            SpreadProjection::Foreign(s, tm, r) => (s, Some(tm), r),
+            SpreadProjection::Suffix(..) | SpreadProjection::Argument(..) => {
+                unreachable!("rest store input")
+            }
+        };
+        let share = self.share_spread();
+        if share && let Some(&e) = self.spread_elems.get(&projection) {
             return e;
         }
-        if let Some(&e) = self.spread_elems.get(&s) {
-            return e;
-        }
+        let source = if let Some(tm) = exclude {
+            let other = self.node_l("spread-foreign");
+            self.cons(s, Cons::SpreadForeign { tm, dst: other });
+            other
+        } else {
+            s
+        };
         let e = self.node_l("spread-elems");
         let key = self.elem_key();
         self.cons(
-            s,
+            source,
             Cons::Load {
                 key,
                 dst: e,
-                region: self.read_region(),
+                region,
             },
         );
-        self.spread_elems.insert(s, e);
+        if share {
+            self.spread_elems.insert(projection, e);
+        }
         e
     }
 
@@ -1025,24 +1038,8 @@ impl Model {
         sp: crate::model::SpreadPosArgs,
         params: &[(usize, NodeId)],
     ) {
-        let other = self.node_l("spread-foreign");
-        self.cons(
-            s,
-            Cons::SpreadForeign {
-                tm: sp.tm,
-                dst: other,
-            },
-        );
-        let elems = self.node_l("spread-elems");
-        let ek = self.elem_key();
-        self.cons(
-            other,
-            Cons::Load {
-                key: ek,
-                dst: elems,
-                region: self.read_region(),
-            },
-        );
+        let region = self.read_region();
+        let elems = self.spread_read(SpreadProjection::Foreign(s, sp.tm, region));
         for &(_, p) in params {
             self.edge(elems, p);
         }
@@ -1077,27 +1074,68 @@ impl Model {
     /// (`Model::index_slot`), when the call has no spread argument before
     /// it; `None`: any element.
     pub(crate) fn rest_elem_node(&mut self, arr_node: NodeId, at: Option<u32>) -> NodeId {
-        let ek = match at {
-            Some(i) => Key::Named(self.internal_atom(&format!("[[Index{i}]]"))),
-            None => self.elem_key(),
-        };
+        let ek = self.rest_key(at);
         // Elements of whatever array the node holds: a store relay. A rest
         // array is made from the arguments at indices 0..n: the store is an
         // element store (`elem_key`), which no named non-index key of the
         // array reads (`is_elem_array`), so an argument is never its
         // `indexOf` or `@@iterator`.
         let relay = self.node_named("elems-into", || format!("elems-into({arr_node})"));
+        self.rest_store(arr_node, ek, relay);
+        relay
+    }
+
+    /// One input per caller projection. An exact input has just args[i],
+    /// regardless of the index i - first that the destination writes.
+    /// A suffix has args[first..] and the spread elements, or the call's
+    /// shifted argument projection at first. The call fixes which it is.
+    /// Each destination keeps its own index, Store and anonymous site.
+    pub(crate) fn binding_rest_input(
+        &mut self,
+        call: CallId,
+        first: usize,
+        argument: Option<usize>,
+        rest: NodeId,
+    ) -> NodeId {
+        let at = argument.map(|i| (i - first) as u32);
+        if !self.share_spread() {
+            return self.rest_elem_node(rest, at);
+        }
+        let projection = match argument {
+            Some(i) => SpreadProjection::Argument(call, i),
+            None => SpreadProjection::Suffix(call, first),
+        };
+        let relay = match self.spread_elems.get(&projection) {
+            Some(&n) => n,
+            None => {
+                let n = self.node_l("elems-into");
+                self.spread_elems.insert(projection, n);
+                n
+            }
+        };
+        let key = self.rest_key(at);
+        self.rest_store(rest, key, relay);
+        relay
+    }
+
+    fn rest_key(&mut self, at: Option<u32>) -> Key {
+        match at {
+            Some(i) => Key::Named(self.internal_atom(&format!("[[Index{i}]]"))),
+            None => self.elem_key(),
+        }
+    }
+
+    fn rest_store(&mut self, arr_node: NodeId, key: Key, relay: NodeId) {
         let site = self.anon_store_site();
         self.cons(
             arr_node,
             Cons::Store {
-                key: ek,
+                key,
                 src: relay,
                 site,
                 region: self.thrown,
             },
         );
-        relay
     }
 
     pub fn anon_store_site(&mut self) -> SiteId {
@@ -1225,6 +1263,9 @@ impl Model {
     }
 
     pub fn construct(&mut self, call: CallId, t: Tok) {
+        if self.is_native_value(t) {
+            return self.foreign_call(call, t, None);
+        }
         self.diagnostic_callee(call, t);
         if !self.sum.ready {
             self.defer(crate::summary::Deferred::Construct(call, t));
@@ -1233,6 +1274,8 @@ impl Model {
         if !self.construct_done.insert((call, t)) {
             return;
         }
+        // R-DV-READONLY (a): a watched `new DataView` runs another callee.
+        crate::dv_watch::construct(self, call, t);
         // `new` of a bare marker: of an unknown constructor (DECISIONS 119).
         if self.bare_marker(t) {
             self.mark_escape_why(t, &|_| "new: of a marker".into());
@@ -1551,7 +1594,15 @@ impl Model {
                                     let pts = &self.nodes[pv as usize].pts;
                                     pts.len() == 1 && pts.contains_tok(pt)
                                 })
-                        })) => {}
+                        })) =>
+            {
+                // The constructor runs no program code, but its instance is
+                // still the capability's promise the static returns.
+                let ctx = self.birth_ctx(call);
+                let inst = self.site_tok(tm, ctx);
+                let ret = self.calls[call as usize].ret;
+                self.add_tok(ret, inst);
+            }
             TokKind::ClassObj(_) | TokKind::Func(_, _) => self.construct(call, t),
             TokKind::Bound(b) => {
                 if !self.construct_done.insert((call, t)) {
@@ -1986,6 +2037,9 @@ impl Model {
 
     /// `recv.key(args)` on token `t`.
     pub(super) fn method_on(&mut self, t: Tok, key: Key, call: CallId) {
+        if self.is_native_value(t) {
+            return self.native_value_method(t, key, call);
+        }
         // A name-keyed fold's dispatch (`Gen::name_fold_call`): the helper
         // serves a receiver of its own kind itself, with no lookup: the body
         // the prototype method calls too (`name_fold_own`).
@@ -2008,6 +2062,13 @@ impl Model {
         // `Cons::IterNext`'s: the runtime makes no such call on an array,
         // whatever its chain holds.
         if let Key::Named(a) = key {
+            // Negative control: omit the protocol through which a record iterates.
+            if self.iter_record_sabotage
+                && self.protocol_calls.contains(&call)
+                && self.atoms[a as usize] == builtins::WK_ITERATOR
+            {
+                return;
+            }
             if self.protocol_calls.contains(&call)
                 && matches!(self.atoms[a as usize].as_str(), "next" | "return")
                 && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
@@ -2133,6 +2194,13 @@ impl Model {
                 {
                     let callee = self.member_value(t, key);
                     self.bind_via(callee, call, t);
+                    return;
+                }
+            }
+        }
+        if self.ns_prim_call_wrong {
+            if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key) {
+                if builtins::ns_prim_member(*ns, &self.atoms[a as usize]) {
                     return;
                 }
             }

@@ -144,7 +144,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
             let expr = lower_expr(ctx, &expr_stmt.expr)?;
             if matches!(
                 &expr,
-                Expr::SyntaxErrorNew(msg)
+                Expr::SyntaxErrorNew(msg, _)
                     if matches!(msg.as_ref(), Expr::String(s) if s.starts_with("eval var declaration conflicts with"))
             ) {
                 result.push(Stmt::Throw(expr));

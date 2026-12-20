@@ -212,9 +212,10 @@ fn delegate_result_object_check(result_id: LocalId, byte_offset: u32) -> Vec<Stm
     };
     vec![Stmt::If {
         condition: not_object,
-        then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(Box::new(Expr::String(
-            "Iterator result is not an object".to_string(),
-        ))))],
+        then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
+            Box::new(Expr::String("Iterator result is not an object".to_string())),
+            0,
+        ))],
         else_branch: None,
     }]
 }

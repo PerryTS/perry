@@ -48,8 +48,14 @@ pub(crate) const STATEPOINT_REWRITE_PASSES: &str =
 /// works on inlined bodies before their calls become statepoints
 /// (`inprocess/stack_checks.rs`). Same passes, same order.
 pub(crate) const STATEPOINT_INLINE_PASS: &str = "always-inline";
+#[cfg(test)]
 pub(crate) const STATEPOINT_REWRITE_AFTER_INLINE: &str =
     "function(mem2reg,sccp,dce),rewrite-statepoints-for-gc";
+/// [`STATEPOINT_REWRITE_AFTER_INLINE`] in two runs, so the inline-chain
+/// stamps (`inprocess/inline_frames.rs`) are the last change before the
+/// rewrite. Same passes, same order.
+pub(crate) const STATEPOINT_PRE_REWRITE_CLEANUP: &str = "function(mem2reg,sccp,dce)";
+pub(crate) const STATEPOINT_REWRITE_ONLY: &str = "rewrite-statepoints-for-gc";
 
 /// Cached result of the pre-flight clang probe — evaluated once per process.
 /// `Some(default_triple)` if the probe succeeded, `None` if it failed.

@@ -59,6 +59,13 @@ pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
     callee.starts_with("llvm.")
         || callee.starts_with("js_shadow_")
         || callee.starts_with("js_write_barrier")
+        // The module's own `memory(none)` gc-leaf index helper
+        // (`expr/index_key.rs`): it reads no heap, writes none, never
+        // collects and runs no JavaScript.
+        || callee == crate::expr::index_key::NORMALIZE
+        // The view hold refresh helper itself (a GC leaf that only reads;
+        // its caller stores the pair it returns: `expr::ta_hold::emit_refresh`).
+        || callee.starts_with(crate::expr::ta_hold::VIEW_REFRESH_PREFIX)
         || (matches!(
             crate::module::helper_memory_effect(callee),
             crate::module::HelperMemoryEffect::None | crate::module::HelperMemoryEffect::ReadOnly
@@ -147,6 +154,15 @@ impl LlBlock {
 
     pub fn is_terminated(&self) -> bool {
         self.terminated
+    }
+
+    /// True if this block's terminator can branch to `label`.
+    pub fn branches_to(&self, label: &str) -> bool {
+        match self.instructions.last() {
+            Some(crate::inst::LlInst::Br { label: l, .. }) => l == label,
+            Some(crate::inst::LlInst::CondBr { t, f, .. }) => t == label || f == label,
+            _ => false,
+        }
     }
 
     /// Mark the block terminated after emitting a terminator through
@@ -947,6 +963,20 @@ impl LlBlock {
     }
 
     pub fn fptosi(&mut self, from_ty: LlvmType, val: &str, to_ty: LlvmType) -> String {
+        // INTSUM1: a double an exact integer chain made is its i64 exactly.
+        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I64 {
+            if let Some(int) = self.counter.exact_double_source(val) {
+                return int;
+            }
+        }
+        // Where the conversion to i32 is defined (the double is an int32)
+        // it is the low half of that i64. LLVM does not fold
+        // `fptosi (sitofp i64)`.
+        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I32 {
+            if let Some(int) = self.counter.exact_double_source(val) {
+                return self.trunc(crate::types::I64, &int, crate::types::I32);
+            }
+        }
         let r = self.reg();
         self.push_inst(crate::inst::LlInst::Cast {
             dst: r.clone(),
@@ -1066,7 +1096,48 @@ impl LlBlock {
     /// i32 exactly (the same bits, for `uitofp`), so a conversion of a value
     /// that just left the int32 domain — a `| 0` result entering an i32 slot
     /// — needs no instructions at all.
+    /// INTSUM1: record that `double` is exactly the i64 `int`
+    /// ([`RegCounter::note_exact_double`]).
+    pub(crate) fn note_exact_double(&self, double: &str, int: &str) {
+        self.counter.note_exact_double(double, int);
+    }
+
+    /// The `i32` `index` is an array index read unsigned
+    /// ([`RegCounter::note_unsigned_index`]).
+    pub(crate) fn note_unsigned_index(&self, index: &str) {
+        self.counter.note_unsigned_index(index);
+    }
+
+    /// The Number of the element key `index` (an `i32`): `uitofp` of an
+    /// unsigned index ([`Self::note_unsigned_index`]), else `sitofp`.
+    pub(crate) fn index_key_double(&mut self, index: &str) -> String {
+        use crate::types::{DOUBLE, I32};
+        if self.counter.is_unsigned_index(index) {
+            self.uitofp(I32, index, DOUBLE)
+        } else {
+            self.sitofp(I32, index, DOUBLE)
+        }
+    }
+
+    /// The i64 an exact-chain double was made beside, anywhere in this
+    /// function ([`RegCounter::exact_double_source`]).
+    pub(crate) fn exact_double_source(&self, double: &str) -> Option<String> {
+        self.counter.exact_double_source(double)
+    }
+
     pub fn widened_i32_source(&self, val: &str) -> Option<String> {
+        self.i32_widening(val).map(|(_, int)| int)
+    }
+
+    /// The i32 this block widened `val` from with `sitofp`: `val` is that
+    /// signed int32 exactly (a `uitofp` source, unsigned, is `None`).
+    pub(crate) fn signed_i32_source(&self, val: &str) -> Option<String> {
+        self.i32_widening(val)
+            .and_then(|(op, int)| (op == "sitofp").then_some(int))
+    }
+
+    /// The cast (`sitofp` / `uitofp`) and the i32 this block made `val` from.
+    fn i32_widening(&self, val: &str) -> Option<(&'static str, String)> {
         use crate::types::{DOUBLE, I32};
         // Only `sitofp`/`uitofp` make such a double, and both name it with
         // `reg()`: `%r<digits>`. A constant or a parameter cannot be one, so
@@ -1086,12 +1157,12 @@ impl LlBlock {
             .find(|inst| inst.defines(val))?;
         match def {
             crate::inst::LlInst::Cast {
-                op: "sitofp" | "uitofp",
+                op: op @ ("sitofp" | "uitofp"),
                 from,
                 v,
                 to,
                 ..
-            } if *from == I32 && *to == DOUBLE => Some(v.clone()),
+            } if *from == I32 && *to == DOUBLE => Some((*op, v.clone())),
             _ => None,
         }
     }

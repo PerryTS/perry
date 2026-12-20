@@ -97,7 +97,7 @@ pub(super) fn resolve_date_time_locale(
         .filter(|value| numbering_system::is_supported_numbering_system(value));
     let numbering_system = opt_numbering
         .or_else(|| ext_numbering.clone())
-        .unwrap_or_else(|| "latn".to_string());
+        .unwrap_or_else(|| numbering_system::default_numbering_system(requested));
 
     let ext_hour_cycle = unicode_extension_keyword(requested, "hc")
         .as_deref()

@@ -5,17 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub(crate) fn open_node_sqlite_connection(db: &BunSqliteDbHandle) -> rusqlite::Result<Connection> {
-    let mut flags = OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    if db.read_only {
-        flags |= OpenFlags::SQLITE_OPEN_READ_ONLY;
-    }
-    if db.read_write {
-        flags |= OpenFlags::SQLITE_OPEN_READ_WRITE;
-    }
-    if db.create {
-        flags |= OpenFlags::SQLITE_OPEN_CREATE;
-    }
-
+    let flags = OpenFlags::from_bits_retain(open_flags(db.read_only, db.read_write, db.create));
     let conn = if db.path == ":memory:" {
         Connection::open_in_memory_with_flags(flags)?
     } else {

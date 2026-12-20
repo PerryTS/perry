@@ -212,7 +212,15 @@ fn typed_plan_or(
     // VR-3b: not for a record function. Without its `$sig` the
     // record crosses boxed (a birth at each call and key reads in the
     // body), which no subsumed tier's precision pays for.
-    let all = |want: FactsRep| sig.params.iter().all(|r| at_least(*r, want));
+    // A parameter the facts prove an int32 Number is that precise whatever
+    // its slot: its web (wpfacts `int_webs`) may carry it as a double, which
+    // is a choice of representation, not a weaker proof.
+    let proves = |i: usize, want: FactsRep| {
+        at_least(sig.params[i], want)
+            || (sig.params[i].encoding() == FactsEnc::F64
+                && cm.wpfacts.int32_inputs.contains(&f.params[i].id))
+    };
+    let all = |want: FactsRep| (0..sig.params.len()).all(|i| proves(i, want));
     if !record_fn
         && (cm.typed_i32_functions.contains(&f.id) && !all(FactsRep::I32)
             || cm.typed_f64_functions.contains(&f.id) && !all(FactsRep::F64))
@@ -228,11 +236,11 @@ fn typed_plan_or(
             return Err("a spec tuple with a typed-array or number-array slot");
         }
         if !record_fn
-            && !sig
-                .params
+            && !plan
+                .reps
                 .iter()
-                .zip(plan.reps.iter())
-                .all(|(have, clone)| at_least(*have, spec_rep(*clone)))
+                .enumerate()
+                .all(|(i, clone)| i >= sig.params.len() || proves(i, spec_rep(*clone)))
         {
             return Err("a spec tuple more precise than the signature");
         }
@@ -360,6 +368,133 @@ pub(crate) fn select(
         }
         cm.spec_abi_functions.insert(id, plan);
     }
+}
+
+/// R-CLOSURE-SIG: a closure gets the typed body a function gets. A closure
+/// whose signature (wpfacts, from the same facts as a function's) is not all
+/// Boxed and that a same-module typed call reaches is compiled as `C$sig`,
+/// the one body, behind its public entry `C`, a boxed entry for the
+/// dispatcher and every untyped call (`closure::emit_closure_boxed_entry`).
+/// A direct call the facts name typed enters `C$sig` (`try_emit_typed_closure_call`).
+/// Async, generator and `new.target`-reading bodies, argument-count bodies,
+/// split regions and state-machine step closures keep their one body. The
+/// closure's older typed clones (`typed_f64_closures` ...) are dropped for it.
+pub(crate) fn select_closures(hir: &perry_hir::Module, cm: &mut CrossModuleCtx) {
+    let facts = cm.wpfacts.clone();
+    if facts.signatures.is_empty() {
+        return;
+    }
+    let reached: HashSet<u32> = facts.typed_calls.values().copied().collect();
+    for (id, c) in perry_hir::emitted_closures(hir) {
+        if !reached.contains(&id) {
+            continue;
+        }
+        let Some(sig) = facts.signatures.get(&id) else {
+            continue;
+        };
+        let Expr::Closure {
+            params,
+            body,
+            is_arrow,
+            captures_new_target,
+            is_async,
+            is_generator,
+            ..
+        } = c
+        else {
+            continue;
+        };
+        if *is_async
+            || *is_generator
+            || sig.record_ret.is_some()
+            || !sig.record_params.is_empty()
+            || sig.params.len() != params.len()
+            || (!*is_arrow
+                && !*captures_new_target
+                && perry_hir::analysis::body_reads_new_target(body))
+            || super::arguments::reads_only_argument_count(params, body)
+            || cm.async_step_closures.contains(&id)
+            || cm.local_generator_funcs.contains(&id)
+            || cm.region_closures.contains(&id)
+        {
+            continue;
+        }
+        if sig.ret.encoding() == FactsEnc::Boxed {
+            continue;
+        }
+        cm.typed_f64_closures.remove(&id);
+        cm.typed_i32_closures.remove(&id);
+        cm.typed_i1_closures.remove(&id);
+        cm.typed_string_closures.remove(&id);
+        cm.closure_signatures.insert(id, sig.clone());
+    }
+}
+
+/// The name of closure body `public`'s typed body.
+pub(crate) fn closure_sig_name(public: &str) -> String {
+    format!("{public}$sig")
+}
+
+/// The call being lowered is a typed call of closure `func_id` with `argc`
+/// arguments: its site offset and the closure's signature.
+fn typed_closure_call(
+    ctx: &FnCtx<'_>,
+    func_id: u32,
+    argc: usize,
+) -> Option<(u32, super::FactsSignature)> {
+    let offset = direct_call_offset()?;
+    if ctx.wpfacts_off || ctx.wpfacts.typed_calls.get(&offset) != Some(&func_id) {
+        return None;
+    }
+    let sig = ctx.closure_signatures.get(&func_id)?;
+    (argc == sig.params.len()).then(|| (offset, sig.clone()))
+}
+
+/// The symbol a direct call of closure `func_id` (body `closure_fn`) with
+/// `argc` arguments enters when it takes no typed clone: `C$sig` for a typed
+/// call, else the public body.
+pub(crate) fn closure_call_target(
+    ctx: &FnCtx<'_>,
+    func_id: u32,
+    closure_fn: &str,
+    argc: usize,
+) -> String {
+    if typed_closure_call(ctx, func_id, argc).is_some() {
+        closure_sig_name(closure_fn)
+    } else {
+        closure_fn.to_string()
+    }
+}
+
+/// R-CLOSURE-SIG at a direct call of closure `func_id` (body symbol
+/// `closure_fn`): when the facts name this call a typed call of that body and
+/// the body has `C$sig`, enter it with the closure handle, `this` and the
+/// arguments, and return the result as a JS value (an I32 result is
+/// `sitofp`).
+pub(crate) fn try_emit_typed_closure_call(
+    ctx: &mut FnCtx<'_>,
+    func_id: u32,
+    closure_fn: &str,
+    closure_handle: &str,
+    this_bits: &str,
+    lowered_args: &[String],
+) -> Option<String> {
+    let (offset, sig) = typed_closure_call(ctx, func_id, lowered_args.len())?;
+    crate::verify_facts::consumed(Fact::Signature, || serde_json::json!({ "call": offset }));
+    crate::facts_consumed::used();
+    let mut call_args: Vec<(LlvmType, String)> = vec![
+        (I64, closure_handle.to_string()),
+        (I64, this_bits.to_string()),
+    ];
+    call_args.extend(lowered_args.iter().map(|v| (DOUBLE, v.clone())));
+    let sig_name = closure_sig_name(closure_fn);
+    let args: Vec<(LlvmType, &str)> = call_args.iter().map(|(t, v)| (*t, v.as_str())).collect();
+    let value = ctx.block().call(sig_llvm_ty(sig.ret), &sig_name, &args);
+    Some(if sig.ret == FactsRep::I32 {
+        ctx.block().sitofp(I32, &value, DOUBLE)
+    } else {
+        value
+    })
 }
 
 /// A typed class method (§3.2): its plan, and the proven-`this` layout
@@ -592,7 +727,12 @@ pub(crate) fn select_methods(
             // clones, the index clone's non-negative int32 indices, the
             // proven-`this` layout, and the proven-argument clone's proven argument shapes
             // (which no representation carries).
-            let all = |want: FactsRep| sig.params.iter().all(|r| at_least(*r, want));
+            let all = |want: FactsRep| {
+                sig.params.iter().zip(m.params.iter()).all(|(r, p)| {
+                    at_least(*r, want)
+                        || (r.encoding() == FactsEnc::F64 && facts.int32_inputs.contains(&p.id))
+                })
+            };
             let signed_index = signed_index_params();
             let number_index = number_index_params();
             let index_ok = cm.nonnegative_index_methods.get(&key).is_none_or(|ids| {
@@ -602,6 +742,10 @@ pub(crate) fn select_methods(
                     .all(|(p, (rep, range))| {
                         !ids.contains(&p.id)
                             || index_param_covered(*rep, *range, signed_index, number_index)
+                            // A proven non-negative int32 its web carries as
+                            // a double (`typed_plan_or`).
+                            || (rep.encoding() == FactsEnc::F64
+                                && facts.nonneg_int32_inputs.contains(&p.id))
                     })
             });
             let less_precise = if cm.typed_i32_methods.contains(&key) && !all(FactsRep::I32)
@@ -882,6 +1026,7 @@ pub(crate) fn try_lower_typed_method_call(
 ) -> anyhow::Result<Option<String>> {
     let Expr::PropertyGet {
         object,
+        property,
         byte_offset,
         ..
     } = callee
@@ -922,6 +1067,15 @@ pub(crate) fn try_lower_typed_method_call(
     let mut roots = crate::rooting::open_rooted_group(1 + args.len());
     let recv_collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
     let recv_idx = roots.lower(ctx, object, recv_collects)?;
+    // VFRECV2: the typed entry is a direct call of the one body `M`, as a
+    // proven method call is: a facts-verification build checks the receiver
+    // and the callee it resolves to (`witness_proven_method`).
+    if crate::verify_facts::enabled() {
+        let recv_box = roots.reread(ctx, recv_idx)?;
+        crate::lower_call::property_get::witness_proven_method(
+            ctx, &recv_box, property, &public, false,
+        );
+    }
     let mut arg_idxs = Vec::with_capacity(args.len());
     for (i, a) in args.iter().enumerate() {
         let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());

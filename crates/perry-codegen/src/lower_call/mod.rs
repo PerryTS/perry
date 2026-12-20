@@ -37,6 +37,8 @@ mod atomics;
 pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
+#[cfg(test)]
+mod nested_new_this_tests;
 pub(crate) mod buffer_intrinsic;
 mod builtin;
 mod builtin_table_gate;
@@ -226,7 +228,10 @@ pub(crate) use new_helpers::{
 };
 // `extract_options_fields` is consumed by `expr.rs` as
 // `crate::lower_call::extract_options_fields` — keep that path stable.
-pub(crate) use options::extract_options_fields;
+pub(crate) use options::{
+    branch_values, config_defined, config_or, config_reads_of, config_typeof_is,
+    extract_literal_options, extract_options_fields, if_config_defined, with_config_reads,
+};
 // `iter_native_module_table` is consumed by `lib.rs`'s public manifest
 // API as `lower_call::iter_native_module_table` — keep that path stable.
 pub(crate) use native_table::iter_native_module_table;
@@ -800,6 +805,10 @@ fn lower_call_ordinary(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Res
     {
         return Ok(value);
     }
+    if let Some(value) = crate::expr::method_site::try_lower_proven_blob_method(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
     // HASOWN6: a call the facts prove is `hasOwnProperty.call(a0, a1)`.
     if let Some(value) = crate::expr::method_site::try_lower_proven_has_own_call(ctx, callee, args)?
     {
@@ -960,6 +969,9 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
 
     // Cross-module function call via ExternFuncRef.
     if let Some(v) = extern_func::try_lower_extern_func_call(ctx, callee, args)? {
+        if crate::verify_facts::enabled() {
+            crate::verify_facts::native_return(ctx, callee, &v);
+        }
         return Ok(v);
     }
 

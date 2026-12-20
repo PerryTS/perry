@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Param, Stmt};
 
-use crate::types::DOUBLE;
+use crate::types::{DOUBLE, I1, I64};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -95,6 +95,44 @@ pub(crate) fn facts_number_lets(
     lets
 }
 
+/// R-NUM-UNDEF-LOCAL: `PERRY_FACTS_NUM_UNDEF_LOCALS=0` turns the
+/// Number-or-`undefined` local proof off for A/B comparison (it is also off
+/// with `PERRY_FACTS_NUMBER_LOCALS=0`).
+pub(crate) fn undef_locals_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    enabled()
+        && *ON.get_or_init(|| {
+            !matches!(
+                std::env::var("PERRY_FACTS_NUM_UNDEF_LOCALS").as_deref(),
+                Ok("0") | Ok("off") | Ok("false")
+            )
+        })
+}
+
+/// R-NUM-UNDEF-LOCAL: the `let` bindings declared in `body` whose facts node
+/// holds only Number and `undefined` (`ElisionFacts::undef_number_inputs`).
+/// Neither kind is a heap pointer, so such a binding owns no root slot. Its
+/// reads keep their lowering; an IEEE operand of one converts with the
+/// element reads' test (`expr::facts_number::operand`).
+pub(crate) fn number_or_undefined_lets(
+    facts: &super::ElisionFacts,
+    body: &[Stmt],
+    boxed_vars: &HashSet<u32>,
+    module_globals: &HashMap<u32, String>,
+) -> HashSet<u32> {
+    if !undef_locals_enabled() || facts.undef_number_inputs.is_empty() {
+        return HashSet::new();
+    }
+    let mut lets = HashSet::new();
+    crate::collectors::collect_let_ids(body, &mut lets);
+    lets.retain(|id| {
+        facts.undef_number_inputs.contains(id)
+            && !boxed_vars.contains(id)
+            && !module_globals.contains_key(id)
+    });
+    lets
+}
+
 /// Record that this body consumes the facts' Number proof for `id`.
 fn note_consumed(id: u32) {
     crate::verify_facts::consumed(
@@ -151,8 +189,11 @@ pub(crate) fn accept_let_value(
     // clears a destructuring temp with `x = undefined` after its last read)
     // is not a value of the binding: wpfacts skips exactly this write
     // (`gen_expr/bindings.rs`, `LocalSet` of `Undefined` into an initialized const).
+    // The other is a `var`'s hoisted placeholder (`Let { init: Some(Undefined) }`)
+    // that no read observes: wpfacts leaves it out (R-VAR-INIT,
+    // `webs::var_init_dead`), and the slot is written again before any read.
     // Any other `undefined` write would have put UNDEF in the binding's node,
-    // so a proven binding meets a literal `undefined` only here.
+    // so a proven binding meets a literal `undefined` only in these two.
     if matches!(source, perry_hir::Expr::Undefined) {
         return value;
     }
@@ -163,6 +204,89 @@ pub(crate) fn accept_let_value(
     note_consumed(id);
     emit_witness(ctx, &value, id);
     value
+}
+
+/// R-NUM-CELL: `PERRY_FACTS_NUMBER_CELLS=0` turns the cell proof off for A/B
+/// comparison (it is also off with `PERRY_FACTS_NUMBER_LOCALS=0`).
+pub(crate) fn cells_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    enabled()
+        && *ON.get_or_init(|| {
+            !matches!(
+                std::env::var("PERRY_FACTS_NUMBER_CELLS").as_deref(),
+                Ok("0") | Ok("off") | Ok("false")
+            )
+        })
+}
+
+/// R-NUM-CELL: the boxed or captured bindings of a body whose facts node
+/// holds the Number primitive, alone or with `undefined` (`undef_number_inputs`;
+/// a hoisted `var` holds `undefined` before its initializer runs, and wpfacts
+/// keeps that placeholder in the node). wpfacts' node for a binding is shared by
+/// the declaring function and every closure that captures it, and it takes
+/// every write the program can make through any of them (and the `undefined`
+/// of a declaration without an initializer), so the cell holds a Number at
+/// every read, wherever it is read. The cell keeps its storage (box, scope
+/// slot or capture); only the code around it changes: a read is the cell's
+/// raw double, `++`/`--` is a load, an add and a store, and a store needs no
+/// write barrier, since neither the value it drops nor the value it writes is
+/// ever a heap pointer. A cell that may hold `undefined` steps through the
+/// exact ToNumeric of its two kinds (`undefined` gives NaN) and is not a Number
+/// at a read (`cell_is_number`). Module globals keep their own storage and path.
+pub(crate) fn facts_number_cells(
+    facts: &super::ElisionFacts,
+    cells: impl IntoIterator<Item = u32>,
+    module_globals: &HashMap<u32, String>,
+    scope_map: &crate::scope_env::ScopeMap,
+) -> HashSet<u32> {
+    if !cells_enabled() || facts.undef_number_inputs.is_empty() {
+        return HashSet::new();
+    }
+    // An int cell (R-INT-CELL) holds its i32 word, not a raw double.
+    cells
+        .into_iter()
+        .filter(|id| {
+            facts.undef_number_inputs.contains(id)
+                && !module_globals.contains_key(id)
+                && !scope_map.slot(*id).is_some_and(|s| s.int32)
+        })
+        .collect()
+}
+
+/// The cell holds a Number at every read (not `undefined` too).
+pub(crate) fn cell_is_number(ctx: &crate::expr::FnCtx<'_>, id: u32) -> bool {
+    ctx.facts_number_cells.contains(&id) && ctx.wpfacts.number_inputs.contains(&id)
+}
+
+/// A value read from or stored into a cell of `facts_number_cells`: records
+/// the consumed proof; a verification build checks the value is a plain
+/// Number, or `undefined` when the facts admit it.
+pub(crate) fn accept_cell_value(ctx: &mut crate::expr::FnCtx<'_>, id: u32, value: &str) {
+    note_consumed(id);
+    if !crate::verify_facts::enabled() {
+        return;
+    }
+    let bits = ctx.block().bitcast_double_to_i64(value);
+    let mut ok = super::emit_plain_number_bits_test(ctx.block(), &bits);
+    if !cell_is_number(ctx, id) {
+        let undef = ctx
+            .block()
+            .icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+        ok = ctx.block().or(I1, &ok, &undef);
+    }
+    crate::stmt::indexed_owner_loop::verify_number_input(ctx, &ok, value, id);
+}
+
+/// ToNumeric of a cell value proven Number or `undefined`: the Number itself,
+/// NaN for `undefined` (whose NaN-box is a NaN with a payload). Exact on the
+/// proven set; no other kind reaches it.
+pub(crate) fn cell_to_number(ctx: &mut crate::expr::FnCtx<'_>, id: u32, value: &str) -> String {
+    if cell_is_number(ctx, id) {
+        return value.to_string();
+    }
+    let blk = ctx.block();
+    let nan = blk.fcmp("uno", value, value);
+    blk.select(I1, &nan, DOUBLE, "0x7FF8000000000000", value)
 }
 
 /// The empty set, for bodies that take no facts-proven `let`s.

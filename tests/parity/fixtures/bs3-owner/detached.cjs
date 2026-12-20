@@ -1,0 +1,11 @@
+const Database = require("better-sqlite3");
+const storage = new ArrayBuffer(16);
+const buffer = Buffer.from(storage);
+structuredClone(storage, { transfer: [storage] });
+console.log(buffer.length);
+const db = new Database(":memory:");
+console.log(db.prepare("select length(?) as n").get(buffer).n);
+const image = new Database(buffer);
+console.log(image.memory);
+image.close();
+db.close();

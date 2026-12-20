@@ -4,12 +4,27 @@
 //! that reads or writes it runs, instead of re-deriving them from the cell
 //! header at every access.
 //!
-//! **Which bindings.** A binding `id` read only at proven owner element
-//! sites of one kind (no site of it may receive a view: R-TA-VIEW
-//! `ta_view_elements`), where `id` is a parameter (not boxed, not rest, not
-//! mapped by a sloppy `arguments` object, never written in the body) or a module global
-//! (no transfer, never written in the body). A sloppy `arguments[i] = x`
-//! writes the parameter it maps, so a mapped parameter counts as written.
+//! **Which bindings.** A binding `id` read only at proven element sites of
+//! one kind (every receiver value an owner of the kind, or with R-TA-VIEW
+//! `ta_view_elements` also a `subarray` view of such an owner: a view hold,
+//! `emit_compute_view`), or owner-or-nullish sites (R-TA-HOLD-NULLISH: the
+//! hold of `null` or `undefined` is length 0 (**Total** below), so every
+//! access of it fails the kept bounds test and its exit's `[[Get]]`/`[[Set]]`
+//! throws the TypeError at that access, as the unheld site's receiver test
+//! does), where `id` is a parameter (not boxed, not rest, not
+//! mapped by a sloppy `arguments` object, never written in the body), a module global
+//! (no transfer, never written in the body), or a body local (R-TA-HOLD-LOCAL:
+//! not boxed, not a closure capture, and no declaration or assignment of it
+//! inside any loop of the body, `for` heads included). A sloppy
+//! `arguments[i] = x` writes the parameter it maps, so a mapped parameter
+//! counts as written. A live region is a loop, so a local written only outside
+//! loops never changes while one is open: each region's entry takes the value
+//! the binding has then (`undefined` before its declaration ran: length 0),
+//! read from the local's plain boxed slot (`local_home`; a local in any other
+//! representation is not held). A site is an element read or store whose
+//! receiver is the binding, an untyped `a[i] = v` (`PutValueSet`) included.
+//! A `const` local (VIEWHOLD1 Q4: `const buf = out.buf`) is a body local
+//! written outside loops only, so R-TA-HOLD-LOCAL holds it already.
 //!
 //! **Which bodies.** Plain functions, methods and closures. Never a body
 //! that can be suspended and resumed in the middle of a loop: async and
@@ -38,20 +53,26 @@
 //!   the lowering turns into inline code (`view.getUint32(..)`,
 //!   `Math.imul(..)`) is not a call. A refresh after each such call would
 //!   cost more than the header loads it saves;
-//! - a hold is served only if one iteration can reach at least two of its
-//!   sites (a site in a nested loop counts twice): the entry computation is
-//!   paid on every entry of the loop, and a short loop with one access per
-//!   iteration does not repay it.
+//! - a hold is served once one iteration reaches one of its sites: with no
+//!   call on the main path (above) nothing refreshes it, so the entry
+//!   computation (a few loads, paid once per entry) replaces the receiver
+//!   test, length load and base select of every access after the first.
 //!
 //! **Refresh.** While a region is open, on the returning edge of every call
 //! that may collect or write (`LlBlock::refresh_ta_holds_after_call`, reached
 //! from the direct-call, void-call and indirect-call emitters, with the callee
 //! filter `block::ta_hold_call_skips`): the binding is reloaded from its
-//! GC-updated home (parameter root slot or module global) and both slots are
-//! recomputed inline (plain loads, no call). Most such calls are slow exits
-//! of fast paths, so the refresh is cold code. (An out-of-line shared helper
-//! pair measured smaller, +66 KB instead of +143 KB of oxipng text, but 0.8%
-//! slower.)
+//! GC-updated home (parameter or local slot, or module global) and both slots are
+//! recomputed: an owner hold inline (plain loads, no call), a view hold by
+//! one call of its shape's helper (`publish_view_refresh`: the view
+//! computation out of line, a GC leaf with no call that only reads; the
+//! caller stores the pair it returns, so the region proof sees the stores,
+//! and `block::ta_hold_call_skips` lists the helper). Most such calls are
+//! slow exits of fast paths, so the refresh is cold code. (For owner holds
+//! an out-of-line shared helper pair measured smaller, +66 KB instead of
+//! +143 KB of oxipng text, but 0.8% slower. For view holds the inline
+//! refresh made oxipng filterLine 68 -> 145 KB; with the helper it is
+//! 70 KB, at +0.24% instructions over the inline refresh, VIEWSIZE1.)
 //!
 //! **Proof.** Once the function is lowered, `prove_regions` walks the emitted
 //! IR of each region (from its entry marker, and every block made while it
@@ -100,11 +121,21 @@ const _: () =
     assert!(crate::runtime_abi::BYTES_LEN as i64 + 4 + EMPTY_HANDLE_OFFSET <= EMPTY_BYTES as i64);
 
 /// A served hold must be reachable this many times in one iteration.
-const MIN_SITES_PER_ITERATION: u32 = 2;
+const MIN_SITES_PER_ITERATION: u32 = 1;
 
 pub(crate) fn enabled() -> bool {
     !matches!(
         std::env::var("PERRY_TA_HOLD").ok().as_deref(),
+        Some("0") | Some("off") | Some("false")
+    )
+}
+
+/// `PERRY_TA_HOLD_CONST=0`: no `const` local holds, no reference-store
+/// (`PutValueSet`) sites and the old serve rule (every served hold needs two
+/// sites per iteration): the admission of main (A/B arm).
+fn const_enabled() -> bool {
+    !matches!(
+        std::env::var("PERRY_TA_HOLD_CONST").ok().as_deref(),
         Some("0") | Some("off") | Some("false")
     )
 }
@@ -120,6 +151,27 @@ pub(crate) fn sabotaged_norefresh() -> bool {
 
 /// An element site `id[..]` with its element offset.
 fn site(e: &Expr) -> Option<(u32, u32)> {
+    // `id[k] = v` spelled as a reference store (an unannotated binding):
+    // the same element site when the receiver is the binding itself. Part of
+    // the `const` hold change: `PERRY_TA_HOLD_CONST=0` keeps such a store a
+    // generic `[[Set]]` (a call that refuses the region), as before.
+    if let Expr::PutValueSet {
+        target,
+        receiver,
+        element_offset,
+        ..
+    } = e
+    {
+        if !const_enabled() {
+            return None;
+        }
+        return match (target.as_ref(), receiver.as_ref()) {
+            (Expr::LocalGet(id), Expr::LocalGet(r)) if id == r && *element_offset != 0 => {
+                Some((*id, *element_offset))
+            }
+            _ => None,
+        };
+    }
     let (object, offset) = match e {
         Expr::IndexGet {
             object,
@@ -151,6 +203,20 @@ fn site(e: &Expr) -> Option<(u32, u32)> {
             element_offset,
             ..
         } => (object, *element_offset),
+        // `a[i] = v` where `a` has no static type: the computed store keeps
+        // its PutValue form and reaches the same proven element store
+        // (`proxy_reflect` -> `index_set`) with `target` as the receiver.
+        Expr::PutValueSet {
+            target,
+            key,
+            receiver,
+            element_offset,
+            ..
+        } if matches!((target.as_ref(), receiver.as_ref()), (Expr::LocalGet(a), Expr::LocalGet(b)) if a == b)
+            && !matches!(key.as_ref(), Expr::String(_)) =>
+        {
+            (target, *element_offset)
+        }
         _ => return None,
     };
     match object.as_ref() {
@@ -167,6 +233,31 @@ fn element_receiver(e: &Expr) -> Option<&Expr> {
         | Expr::PutValueSet { target: object, .. } => Some(object),
         _ => None,
     }
+}
+
+/// A loop statement somewhere in `stmts` (not inside a closure body).
+fn has_loop(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => true,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => has_loop(then_branch) || else_branch.as_ref().is_some_and(|b| has_loop(b)),
+        Stmt::Switch { cases, .. } => cases.iter().any(|c| has_loop(&c.body)),
+        Stmt::Labeled { body, .. } => has_loop(std::slice::from_ref(body.as_ref())),
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+            ..
+        } => {
+            has_loop(body)
+                || catch.as_ref().is_some_and(|c| has_loop(&c.body))
+                || finally.as_ref().is_some_and(|f| has_loop(f))
+        }
+        _ => false,
+    })
 }
 
 fn has_try(stmts: &[Stmt]) -> bool {
@@ -186,7 +277,7 @@ fn has_try(stmts: &[Stmt]) -> bool {
     })
 }
 
-fn brands(kind: u8) -> Vec<u8> {
+pub(crate) fn brands(kind: u8) -> Vec<u8> {
     if kind == 1 {
         super::u8_buffer_read::U8_BRANDS.to_vec()
     } else {
@@ -216,26 +307,37 @@ pub(crate) fn install(
         .map(|(_, param)| param)
         .collect();
     let mut kinds: BTreeMap<u32, Option<u8>> = BTreeMap::new();
+    let mut views: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     {
         let c: &FnCtx<'_> = ctx;
         crate::collectors::for_each_expr_in_stmts(body, &mut |e| {
             if let Some((id, offset)) = site(e) {
-                if let Some(kind) = super::typed_element::site_kind(c, offset) {
-                    // A site that may receive a view (R-TA-VIEW) is not an
-                    // owner-only site: the binding is not held (the owner
-                    // compute would give a view length 0 and send every
-                    // access to the slow exit).
-                    let view = c.wpfacts.ta_view_elements.contains(&offset);
+                if let Some(kind) = super::typed_element::hold_site_kind(c, offset) {
+                    // A site that may receive a view (R-TA-VIEW) makes the
+                    // hold a view hold (`emit_compute_view`).
+                    if c.wpfacts.ta_view_elements.contains(&offset) {
+                        views.insert(id);
+                    }
                     let entry = kinds.entry(id).or_insert(Some(kind));
-                    if *entry != Some(kind) || view {
+                    if *entry != Some(kind) {
                         *entry = None;
                     }
                 }
             }
         });
     }
-    let mut empty: Option<String> = None;
     for (id, kind) in kinds {
+        if diag() && !params.iter().any(|p| p.id == id) && !ctx.module_globals.contains_key(&id) {
+            eprintln!(
+                "[perry ta hold local] fn={} id={id} kind={kind:?} const_once={} boxed={} rooted={} rep={} written={}",
+                ctx.func.name,
+                const_let_once(body, id),
+                ctx.boxed_vars.contains(&id),
+                ctx.receiver_descriptors.rooted_box_slot(id).is_some(),
+                ctx.local_slot_reps.contains_key(&id),
+                written_by_expr(body, id)
+            );
+        }
         let Some(kind) = kind else { continue };
         let source = if let Some(global) = ctx.module_globals.get(&id) {
             if ctx.module_global_transfers.contains_key(&id) {
@@ -251,48 +353,120 @@ pub(crate) fn install(
                 Some(slot) => slot.clone(),
                 None => continue,
             }
+        } else if !params.iter().any(|p| p.id == id)
+            && !ctx.boxed_vars.contains(&id)
+            && !ctx.closure_captures.contains_key(&id)
+            && written_outside_loops_only(body, id)
+        {
+            // R-TA-HOLD-LOCAL: resolved at each region's entry (`local_home`),
+            // once the declaration has made the binding's slot.
+            String::new()
         } else {
             continue;
         };
-        if binding_written(body, id) {
+        if !source.is_empty() && binding_written(body, id) {
             continue;
         }
-        let empty = empty
-            .get_or_insert_with(|| {
-                let cell = ctx.func.alloca_entry_bytes_aligned(EMPTY_BYTES, 8);
-                ctx.func
-                    .entry_allocas_push_store("[64 x i8]", "zeroinitializer", &cell);
-                cell
-            })
-            .clone();
-        let len_slot = ctx.func.alloca_entry(I32);
-        ctx.func.entry_allocas_push_store(I32, "0", &len_slot);
-        let data_slot = ctx.func.alloca_entry(I64);
-        ctx.func.entry_allocas_push_store(I64, "0", &data_slot);
+        // The frame slots are made when a region first serves the hold
+        // (`enter_loop`): a hold no loop serves costs the frame nothing.
         let hold = TaHold {
             source,
             brands: brands(kind),
-            len_slot,
-            data_slot,
-            empty,
+            len_slot: String::new(),
+            data_slot: String::new(),
+            empty: String::new(),
+            view: views.contains(&id),
         };
-        ctx.ta_held.insert(id, (kind, hold));
         if diag() {
-            eprintln!("[perry ta hold] fn={} id={id} kind={kind}", ctx.func.name);
+            eprintln!(
+                "[perry ta hold] fn={} id={id} kind={kind} view={}",
+                ctx.func.name, hold.view
+            );
         }
+        ctx.ta_held.insert(id, (kind, hold));
     }
 }
 
 /// The binding itself is assigned somewhere in the body (element writes are
 /// not binding writes).
 fn binding_written(body: &[Stmt], id: u32) -> bool {
+    written_by_expr(body, id) || has_let(body, id)
+}
+
+fn written_by_expr(body: &[Stmt], id: u32) -> bool {
     let mut written = false;
     crate::collectors::for_each_expr_in_stmts(body, &mut |e| match e {
         Expr::LocalSet(target, _) if *target == id => written = true,
         Expr::Update { id: target, .. } if *target == id => written = true,
         _ => {}
     });
-    written || has_let(body, id)
+    written
+}
+
+/// `id` is declared exactly once in `stmts`, by a `const` (`mutable: false`).
+fn const_let_once(stmts: &[Stmt], id: u32) -> bool {
+    fn count(stmts: &[Stmt], id: u32, consts: &mut u32, others: &mut u32) {
+        for s in stmts {
+            match s {
+                Stmt::Let {
+                    id: target,
+                    mutable,
+                    ..
+                } if *target == id => {
+                    if *mutable {
+                        *others += 1;
+                    } else {
+                        *consts += 1;
+                    }
+                }
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    count(then_branch, id, consts, others);
+                    if let Some(b) = else_branch {
+                        count(b, id, consts, others);
+                    }
+                }
+                Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                    count(body, id, consts, others)
+                }
+                Stmt::For { init, body, .. } => {
+                    if let Some(i) = init.as_deref() {
+                        count(std::slice::from_ref(i), id, consts, others);
+                    }
+                    count(body, id, consts, others);
+                }
+                Stmt::Switch { cases, .. } => {
+                    for c in cases {
+                        count(&c.body, id, consts, others);
+                    }
+                }
+                Stmt::Labeled { body, .. } => {
+                    count(std::slice::from_ref(body.as_ref()), id, consts, others)
+                }
+                Stmt::Try {
+                    body,
+                    catch,
+                    finally,
+                    ..
+                } => {
+                    count(body, id, consts, others);
+                    if let Some(c) = catch {
+                        count(&c.body, id, consts, others);
+                    }
+                    if let Some(f) = finally {
+                        count(f, id, consts, others);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (mut consts, mut others) = (0, 0);
+    count(stmts, id, &mut consts, &mut others);
+    consts == 1 && others == 0
 }
 
 fn has_let(stmts: &[Stmt], id: u32) -> bool {
@@ -323,6 +497,129 @@ fn has_let(stmts: &[Stmt], id: u32) -> bool {
         }
         _ => false,
     })
+}
+
+/// R-TA-HOLD-LOCAL: no declaration or assignment of `id` lies inside a loop
+/// of the body (a `for` head included). A live region is a loop, so the
+/// binding never changes while one is open; each region's entry reads the
+/// value the binding has then. (A `var` is a hoisted `Let` of `undefined`
+/// plus the `Let` of its declarator.)
+fn written_outside_loops_only(body: &[Stmt], id: u32) -> bool {
+    /// Any `Let` of `id` inside a loop; every outermost loop statement.
+    fn walk<'a>(
+        stmts: &'a [Stmt],
+        id: u32,
+        in_loop: bool,
+        looped_let: &mut bool,
+        loops: &mut Vec<&'a Stmt>,
+    ) {
+        for s in stmts {
+            match s {
+                Stmt::Let { id: target, .. } if *target == id => *looped_let |= in_loop,
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    walk(then_branch, id, in_loop, looped_let, loops);
+                    if let Some(b) = else_branch {
+                        walk(b, id, in_loop, looped_let, loops);
+                    }
+                }
+                Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                    if !in_loop {
+                        loops.push(s);
+                    }
+                    walk(body, id, true, looped_let, loops);
+                }
+                Stmt::For { init, body, .. } => {
+                    if !in_loop {
+                        loops.push(s);
+                    }
+                    if let Some(i) = init {
+                        walk(
+                            std::slice::from_ref(i.as_ref()),
+                            id,
+                            true,
+                            looped_let,
+                            loops,
+                        );
+                    }
+                    walk(body, id, true, looped_let, loops);
+                }
+                Stmt::Switch { cases, .. } => {
+                    for c in cases {
+                        walk(&c.body, id, in_loop, looped_let, loops);
+                    }
+                }
+                Stmt::Labeled { body, .. } => walk(
+                    std::slice::from_ref(body.as_ref()),
+                    id,
+                    in_loop,
+                    looped_let,
+                    loops,
+                ),
+                Stmt::Try {
+                    body,
+                    catch,
+                    finally,
+                    ..
+                } => {
+                    walk(body, id, in_loop, looped_let, loops);
+                    if let Some(c) = catch {
+                        walk(&c.body, id, in_loop, looped_let, loops);
+                    }
+                    if let Some(f) = finally {
+                        walk(f, id, in_loop, looped_let, loops);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (mut looped_let, mut loops) = (false, Vec::new());
+    walk(body, id, false, &mut looped_let, &mut loops);
+    !looped_let
+        && loops
+            .iter()
+            .all(|l| writes_of(std::slice::from_ref(*l), id) == 0)
+}
+
+/// Assignments of the binding (`LocalSet`, `Update`) in `stmts`.
+fn writes_of(stmts: &[Stmt], id: u32) -> u32 {
+    let mut n = 0;
+    crate::collectors::for_each_expr_in_stmts(stmts, &mut |e| match e {
+        Expr::LocalSet(target, _) if *target == id => n += 1,
+        Expr::Update { id: target, .. } if *target == id => n += 1,
+        _ => {}
+    });
+    n
+}
+
+/// The slot a held body local is read from: its plain boxed home, the one
+/// `literals_vars` loads for a `LocalGet` with no other representation.
+/// `None` (not held in this region) when the declaration was not lowered yet
+/// or the binding lives in any other representation: a value record, a
+/// stack array record, a scoped temp, an i32 or f64 numeric slot, a receiver
+/// descriptor, a scalar-replaced object, array or uppercase source (their
+/// `locals` entry is a dummy slot), or a box made after `install` (boxes,
+/// scope objects, TDZ boxes).
+fn local_home(ctx: &FnCtx<'_>, id: u32) -> Option<String> {
+    let slot = ctx.locals.get(&id)?;
+    let other_rep = ctx.pod_records.contains_key(&id)
+        || ctx.array_stack_records.contains_key(&id)
+        || ctx.scoped_temp_roots.iter().any(|(t, _)| *t == id)
+        || super::slot_rep::canonical_local_i32_slot(ctx, id).is_some()
+        || ctx.i32_counter_slots.contains_key(&id)
+        || ctx.numeric_accumulator_f64_slots.contains_key(&id)
+        || ctx.receiver_descriptors.rooted_box_slot(id).is_some()
+        || ctx.scalar_replaced.contains_key(&id)
+        || ctx.scalar_replaced_arrays.contains_key(&id)
+        || ctx.scalar_replaced_uppercase_sources.contains_key(&id)
+        || ctx.boxed_vars.contains(&id)
+        || ctx.prealloc_boxes.contains(&id)
+        || ctx.tdz_boxes.contains(&id);
+    (!other_rep).then(|| slot.clone())
 }
 
 /// A call the loop's main path makes (module docs, admission).
@@ -371,7 +668,7 @@ fn generic_receiver(ctx: &FnCtx<'_>, e: &Expr, object: &Expr) -> bool {
     let Expr::LocalGet(id) = object else {
         return false;
     };
-    if site(e).is_some_and(|(_, offset)| super::typed_element::site_kind(ctx, offset).is_some()) {
+    if site(e).is_some_and(|(_, offset)| super::typed_element::hold_site_kind(ctx, offset).is_some()) {
         return false;
     }
     if ctx.module_globals.contains_key(id) {
@@ -531,11 +828,18 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
             }
             if let Some((id, offset)) = site(e) {
                 if let (Some(kind), Some((held_kind, hold))) = (
-                    super::typed_element::site_kind(c, offset),
+                    super::typed_element::hold_site_kind(c, offset),
                     c.ta_held.get(&id),
                 ) {
                     if *held_kind == kind && !candidates.iter().any(|(i, _)| *i == id) {
-                        candidates.push((id, hold.clone()));
+                        let mut hold = hold.clone();
+                        if hold.source.is_empty() {
+                            match local_home(c, id) {
+                                Some(slot) => hold.source = slot,
+                                None => return,
+                            }
+                        }
+                        candidates.push((id, hold));
                     }
                 }
             }
@@ -544,11 +848,46 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     if candidates.is_empty() {
         return false;
     }
-    let serving: Vec<TaHold> = candidates
+    // A loop with a loop inside: a hold reached once per iteration would stay
+    // live (two registers) across the inner loop for one saved header decode
+    // per outer iteration (FLCODE2: insertTreeRange's tree walk, +2.0 G on
+    // oxipng). Such a hold joins the region only on its own two sites.
+    let nested = match stmt {
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
+            has_loop(body)
+        }
+        _ => false,
+    };
+    let strong = candidates
         .iter()
-        .filter(|(id, _)| per_iteration(stmt, *id) >= MIN_SITES_PER_ITERATION)
-        .map(|(_, hold)| hold.clone())
+        .any(|(id, _)| per_iteration(stmt, *id) >= MIN_SITES_PER_ITERATION);
+    let serving_ids: Vec<u32> = candidates
+        .iter()
+        .filter(|(id, _)| {
+            let n = per_iteration(stmt, *id);
+            n >= MIN_SITES_PER_ITERATION || (strong && n >= 1 && !nested && const_enabled())
+        })
+        .map(|(id, _)| *id)
         .collect();
+    let admitted = !serving_ids.is_empty() && call.is_none() && !ctx.block().is_terminated();
+    let mut serving: Vec<TaHold> = Vec::new();
+    for id in &serving_ids {
+        if admitted {
+            materialize_slots(ctx, *id);
+        }
+        // The candidate's hold carries this region's home (R-TA-HOLD-LOCAL:
+        // `local_home` at this entry); the frame slots are the binding's.
+        let Some((_, cand)) = candidates.iter().find(|(c, _)| c == id) else {
+            continue;
+        };
+        let mut hold = cand.clone();
+        if let Some((_, held)) = ctx.ta_held.get(id) {
+            hold.len_slot = held.len_slot.clone();
+            hold.data_slot = held.data_slot.clone();
+            hold.empty = held.empty.clone();
+        }
+        serving.push(hold);
+    }
     if diag() {
         eprintln!(
             "[perry ta hold loop] fn={} candidates={} serving={} per_iter={:?} call={}",
@@ -568,6 +907,9 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     for hold in &serving {
         ctx.block().emit_raw("; ta.hold.entry");
         emit_compute(ctx.block(), hold);
+        if hold.view {
+            publish_view_refresh(ctx, &hold.brands);
+        }
     }
     // The region starts here; `prove_regions` finds it by this marker.
     let marker = format!("; ta.hold.region {}", ctx.ta_hold_regions.len());
@@ -590,6 +932,36 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     }
     counter.set_ta_hold_depth(1);
     true
+}
+
+/// The frame slots of the hold of `id`, made on its first served region. One
+/// zeroed empty cell per function, shared by every hold.
+fn materialize_slots(ctx: &mut FnCtx<'_>, id: u32) {
+    if ctx
+        .ta_held
+        .get(&id)
+        .is_none_or(|(_, h)| !h.len_slot.is_empty())
+    {
+        return;
+    }
+    let empty = match ctx.ta_held.values().find(|(_, h)| !h.empty.is_empty()) {
+        Some((_, h)) => h.empty.clone(),
+        None => {
+            let cell = ctx.func.alloca_entry_bytes_aligned(EMPTY_BYTES, 8);
+            ctx.func
+                .entry_allocas_push_store("[64 x i8]", "zeroinitializer", &cell);
+            cell
+        }
+    };
+    let len_slot = ctx.func.alloca_entry(I32);
+    ctx.func.entry_allocas_push_store(I32, "0", &len_slot);
+    let data_slot = ctx.func.alloca_entry(I64);
+    ctx.func.entry_allocas_push_store(I64, "0", &data_slot);
+    if let Some((_, h)) = ctx.ta_held.get_mut(&id) {
+        h.len_slot = len_slot;
+        h.data_slot = data_slot;
+        h.empty = empty;
+    }
 }
 
 /// Close one loop of a live region; closing the outermost one records the
@@ -812,6 +1184,9 @@ pub(crate) fn live_slots(ctx: &FnCtx<'_>, id: u32, kind: u8) -> Option<(String, 
 /// Compute one hold from its binding's current value (module docs: total),
 /// branch-free: the region's entry and every refresh.
 fn emit_compute(blk: &mut crate::block::LlBlock, hold: &TaHold) {
+    if hold.view {
+        return emit_compute_view(blk, hold);
+    }
     let value = blk.load(DOUBLE, &hold.source);
     let bits = blk.bitcast_double_to_i64(&value);
     let receiver = emit_fused_receiver_test(blk, &bits);
@@ -841,6 +1216,114 @@ fn emit_compute(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     blk.store(I64, &data, &hold.data_slot);
 }
 
+/// R-TA-VIEW-HOLD: the hold of a binding whose proven values are owners or
+/// `subarray` views of the brands (R-TA-VIEW), total and branch-free like
+/// `emit_compute`. Admitted: an owner of the brands (its length and
+/// storage), or a view whose type byte is a brand with `BYTES_TYPE_VIEW` and
+/// without `BYTES_LENGTH_TRACKING` (header bit 23), whose owner is plain
+/// (`byte_cell::plain_owner`: attached, not resizable, not shared, not
+/// arena) and non-empty: the view's length and its owner's storage plus the
+/// view's byte offset (`BYTES_AUX`). Both are written once, at the view's
+/// birth (perry-runtime buffer/store.rs `new_view`); only the owner's
+/// storage can move, at a call, and every call in the live region is
+/// followed by the refresh. Anything else: length 0 (every access takes the
+/// one slow exit). Every load addresses a cell the previous select admitted
+/// or the zeroed frame cell (a zero link and a zero owner word select the
+/// frame cell again), so nothing dereferences a non-cell.
+fn emit_compute_view(blk: &mut crate::block::LlBlock, hold: &TaHold) {
+    let value = blk.load(DOUBLE, &hold.source);
+    let (len, data) = view_pair(blk, &value, &hold.empty, &hold.brands);
+    blk.store(I32, &len, &hold.len_slot);
+    blk.store(I64, &data, &hold.data_slot);
+}
+
+/// The `(length, element base)` pair of `emit_compute_view` for the binding
+/// value `value` (a double), with `empty` the zeroed cell a non-cell
+/// addresses: the inline entry computation and the body of the shape's
+/// out-of-line refresh helper (`publish_view_refresh`).
+fn view_pair(
+    blk: &mut crate::block::LlBlock,
+    value: &str,
+    empty: &str,
+    brands: &[u8],
+) -> (String, String) {
+    use crate::runtime_abi::{BYTES_AUX, BYTES_LINK, BYTES_TYPE_VIEW, BYTES_VIEW_BAG_OWNER};
+    let header = crate::target_layout::GC_HEADER_SIZE_BYTES as i64;
+    let bits = blk.bitcast_double_to_i64(value);
+    let receiver = emit_fused_receiver_test(blk, &bits);
+    let empty_addr = blk.ptrtoint(empty, I64);
+    let empty_raw = blk.add(I64, &empty_addr, &EMPTY_HANDLE_OFFSET.to_string());
+    let empty_biased = blk.sub(I64, &empty_raw, &(HANDLE_FLOOR as i64).to_string());
+    let first = blk.select(
+        I1,
+        &receiver.is_object_pointer,
+        I64,
+        &receiver.biased,
+        &empty_biased,
+    );
+    let word_ptr = emit_field_ptr(blk, &first, -header);
+    let word = blk.load(I64, &word_ptr);
+    let type_byte = blk.trunc(I64, &word, I8);
+    let own_hit = brand_hit(blk, &type_byte, brands);
+    let role = blk.and(I64, &word, &(0xffu64 | (1 << 23)).to_string());
+    let mut view_hit = "false".to_string();
+    for brand in brands {
+        let v = blk.icmp_eq(I64, &role, &((*brand | BYTES_TYPE_VIEW) as u64).to_string());
+        view_hit = blk.or(I1, &view_hit, &v);
+    }
+    let own = blk.and(I1, &receiver.is_object_pointer, &own_hit);
+    let is_view = blk.and(I1, &receiver.is_object_pointer, &view_hit);
+    // The view's owner: its link, or the bag's fixed first slot.
+    let vcell = blk.select(I1, &is_view, I64, &receiver.biased, &empty_biased);
+    let link_ptr = emit_field_ptr(blk, &vcell, BYTES_LINK as i64);
+    let link = blk.load(I64, &link_ptr);
+    let has_link = blk.icmp_ne(I64, &link, "0");
+    let link = blk.select(I1, &has_link, I64, &link, &empty_raw);
+    let lword_addr = blk.sub(I64, &link, &header.to_string());
+    let lword_ptr = blk.inttoptr(I64, &lword_addr);
+    let lword = blk.load(I64, &lword_ptr);
+    let ltype = blk.and(I64, &lword, "255");
+    let bagged = crate::target_layout::emit_object_has_meta_word(blk, I64, &ltype);
+    let bag_slot = blk.add(I64, &link, &BYTES_VIEW_BAG_OWNER.to_string());
+    let link_addr = blk.ptrtoint(&link_ptr, I64);
+    let owner_addr = blk.select(I1, &bagged, I64, &bag_slot, &link_addr);
+    let owner_ptr = blk.inttoptr(I64, &owner_addr);
+    let owner_bits = blk.load(I64, &owner_ptr);
+    let owner_raw = blk.and(I64, &owner_bits, crate::nanbox::POINTER_MASK_I64);
+    let has_owner = blk.icmp_ne(I64, &owner_raw, "0");
+    let owner_raw = blk.select(I1, &has_owner, I64, &owner_raw, &empty_raw);
+    let oword_addr = blk.sub(I64, &owner_raw, &header.to_string());
+    let oword_ptr = blk.inttoptr(I64, &oword_addr);
+    let oword = blk.load(I64, &oword_ptr);
+    let plain = super::byte_cell::plain_owner(blk, &oword);
+    let owner_biased = blk.sub(I64, &owner_raw, &(HANDLE_FLOOR as i64).to_string());
+    let olen = load_len(blk, &owner_biased);
+    let ofull = blk.icmp_ne(I32, &olen, "0");
+    let vlen = load_len(blk, &vcell);
+    let vfull = blk.icmp_ne(I32, &vlen, "0");
+    let view_ok = blk.and(I1, &is_view, &has_owner);
+    let view_ok = blk.and(I1, &view_ok, &plain);
+    let view_ok = blk.and(I1, &view_ok, &ofull);
+    let view_ok = blk.and(I1, &view_ok, &vfull);
+    // Owner arm: as `emit_compute`.
+    let ocell = blk.select(I1, &own, I64, &receiver.biased, &empty_biased);
+    let own_len = load_len(blk, &ocell);
+    let own_full = blk.icmp_ne(I32, &own_len, "0");
+    let own_ok = blk.and(I1, &own, &own_full);
+    // One data-base computation over the selected storage cell.
+    let store_cell = blk.select(I1, &view_ok, I64, &owner_biased, &empty_biased);
+    let store_cell = blk.select(I1, &own_ok, I64, &receiver.biased, &store_cell);
+    let base = super::typed_element::emit_data_base(blk, &store_cell);
+    let aux_ptr = emit_field_ptr(blk, &vcell, BYTES_AUX as i64);
+    let aux = blk.load(I32, &aux_ptr);
+    let aux = blk.zext(I32, &aux, I64);
+    let aux = blk.select(I1, &view_ok, I64, &aux, "0");
+    let data = blk.add(I64, &base, &aux);
+    let len = blk.select(I1, &view_ok, I32, &vlen, "0");
+    let len = blk.select(I1, &own_ok, I32, &own_len, &len);
+    (len, data)
+}
+
 fn load_type_byte(blk: &mut crate::block::LlBlock, biased: &str) -> String {
     let type_ptr = emit_field_ptr(
         blk,
@@ -866,8 +1349,82 @@ fn load_len(blk: &mut crate::block::LlBlock, biased: &str) -> String {
 
 /// The refresh after a call (`LlBlock::refresh_ta_holds_after_call`): the
 /// binding reloaded from its GC-updated home, both slots recomputed. Plain
-/// loads and arithmetic only: no call, nothing that collects.
+/// loads and arithmetic only: nothing that collects. An owner hold
+/// recomputes inline (a short sequence); a view hold calls its shape's
+/// helper (`publish_view_refresh`: the same computation out of line, one
+/// definition per brand set, a GC leaf that only reads) and stores the pair
+/// it returns, so the stores the region proof asks for stay in the caller.
+/// Most refreshes follow slow exits: the view computation inline at each
+/// one made oxipng filterLine 68 -> 145 KB of text (VIEWSIZE1).
 pub(crate) fn emit_refresh(blk: &mut crate::block::LlBlock, hold: &TaHold) {
     blk.emit_raw("; ta.hold.refresh");
-    emit_compute(blk, hold);
+    if !hold.view {
+        return emit_compute(blk, hold);
+    }
+    let value = blk.load(DOUBLE, &hold.source);
+    let pair = blk.next_reg();
+    blk.emit_raw(format!(
+        "{pair} = call preserve_mostcc <2 x i64> @{}(double {value}, ptr {}) nounwind willreturn memory(read) \"gc-leaf-function\"",
+        view_refresh_name(&hold.brands),
+        hold.empty
+    ));
+    let data = blk.next_reg();
+    blk.emit_raw(format!("{data} = extractelement <2 x i64> {pair}, i32 0"));
+    let wide = blk.next_reg();
+    blk.emit_raw(format!("{wide} = extractelement <2 x i64> {pair}, i32 1"));
+    let len = blk.trunc(I64, &wide, I32);
+    blk.store(I32, &len, &hold.len_slot);
+    blk.store(I64, &data, &hold.data_slot);
+}
+
+/// Name prefix of the view refresh helpers (`publish_view_refresh`): the
+/// region proof's skip list (`block::ta_hold_call_skips`) admits it, since
+/// the helper is a GC leaf that reads only and the caller stores its pair.
+pub(crate) const VIEW_REFRESH_PREFIX: &str = "perry_ta_view_hold_";
+
+fn view_refresh_name(brands: &[u8]) -> String {
+    let mut name = VIEW_REFRESH_PREFIX.to_string();
+    for (i, brand) in brands.iter().enumerate() {
+        if i > 0 {
+            name.push('_');
+        }
+        name.push_str(&format!("{brand:02x}"));
+    }
+    name
+}
+
+/// Publish the refresh helper of a view hold's shape (its brand set) once
+/// per function context; the module keeps one definition per name
+/// (`LlModule::add_outlined_helper`, `linkonce_odr` across modules).
+/// `<2 x i64> (double value, ptr empty)`: element 0 the element base,
+/// element 1 the length (zero-extended). No call in it: nothing collects.
+fn publish_view_refresh(ctx: &mut FnCtx<'_>, brands: &[u8]) {
+    let name = view_refresh_name(brands);
+    if ctx.pending_helpers.iter().any(|f| f.name == name) {
+        return;
+    }
+    let mut f = crate::function::LlFunction::new(
+        &name,
+        "<2 x i64>",
+        vec![
+            (DOUBLE, "%value".into()),
+            (crate::types::PTR, "%empty".into()),
+        ],
+    );
+    f.set_gc_effects(ctx.func.gc_effects());
+    f.linkage = "linkonce_odr".into();
+    f.no_inline = true;
+    let b = f.create_block("entry");
+    let (len, data) = view_pair(b, "%value", "%empty", brands);
+    let wide = b.zext(I32, &len, I64);
+    let first = b.next_reg();
+    b.emit_raw(format!(
+        "{first} = insertelement <2 x i64> <i64 0, i64 0>, i64 {data}, i32 0"
+    ));
+    let pair = b.next_reg();
+    b.emit_raw(format!(
+        "{pair} = insertelement <2 x i64> {first}, i64 {wide}, i32 1"
+    ));
+    b.ret("<2 x i64>", &pair);
+    ctx.pending_helpers.push(f);
 }

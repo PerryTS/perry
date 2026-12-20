@@ -661,6 +661,47 @@ entry:
     }
 }
 
+/// A view hold's refresh (`expr/ta_hold.rs` `emit_refresh`) calls its shape
+/// helper as a read-only GC leaf. A module split into codegen units builds
+/// that call from its line: the effects must be the text reader's.
+#[test]
+fn view_hold_refresh_call_attributes_survive_native_construction() {
+    let skeleton = "declare preserve_mostcc <2 x i64> @perry_ta_view_hold_4c_40(double, ptr)\n";
+    let function = r#"define i64 @refresh(double %value, ptr %empty) {
+entry:
+  %pair = call preserve_mostcc <2 x i64> @perry_ta_view_hold_4c_40(double %value, ptr %empty) nounwind willreturn memory(read) "gc-leaf-function"
+  %data = extractelement <2 x i64> %pair, i32 0
+  ret i64 %data
+}
+"#;
+    let ctx = Context::create();
+    let text = crate::inprocess::parse_ir_text(
+        &ctx,
+        &format!("{skeleton}{function}"),
+        "view_refresh_text",
+    )
+    .expect("text parses");
+    let native = crate::inprocess::parse_ir_text(&ctx, skeleton, "view_refresh_native")
+        .expect("skeleton parses");
+    predeclare_function_from_text(&ctx, &native, function).expect("predeclare");
+    add_function_from_text(&ctx, &native, function).unwrap_or_else(|e| panic!("{e:#}"));
+    native.verify().expect("native module verifies");
+    let attrs = |m: &inkwell::module::Module<'_>| {
+        let printed = m.print_to_string().to_string();
+        printed
+            .lines()
+            .find(|l| l.starts_with("attributes #") && l.contains("gc-leaf-function"))
+            .map(|l| l[l.find('{').expect("attribute group")..].to_string())
+            .unwrap_or_else(|| panic!("no callsite attribute group: {printed}"))
+    };
+    assert!(
+        attrs(&native).contains("memory(read)"),
+        "{}",
+        attrs(&native)
+    );
+    assert_eq!(attrs(&native), attrs(&text));
+}
+
 /// #9050: Apple arm64's hot-TLS reader is value-returning inline asm, not the
 /// void-only loop barrier. Keep both forms live, plus an operand-bearing form that proves the
 /// constructed function signature follows the inline-asm argument list.

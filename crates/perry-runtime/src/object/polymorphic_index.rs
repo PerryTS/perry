@@ -285,21 +285,45 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
                     return f64::from_bits(v.bits());
                 }
             }
-            if let Some(name) = buffer_key_name(idx) {
-                if let Some(v) = crate::buffer::buffer_read_own_prop(raw as usize, &name) {
-                    return v;
-                }
-                // The bound closure keeps the name POINTER and re-reads it at
-                // call time, so it must not borrow from `name` — a local
-                // `String` freed the moment this returns.
-                if let Some(method) =
-                    crate::object::buffer_dispatch::buffer_method_name_static(&name)
-                {
-                    return crate::object::js_class_method_bind(
-                        crate::value::js_nanbox_pointer(raw as i64),
-                        method.as_ptr(),
-                        method.len(),
-                    );
+            let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            if let Some(bytes) = unsafe {
+                crate::string::js_string_key_bytes(
+                    crate::value::JSValue::from_bits(idx.to_bits()),
+                    &mut short,
+                )
+            } {
+                if let Ok(name) = std::str::from_utf8(bytes) {
+                    if let Some(v) = crate::buffer::buffer_read_own_prop(raw as usize, name) {
+                        return v;
+                    }
+                    if let Some(member) =
+                        crate::object::buffer_dispatch::buffer_written_member(raw as usize, name)
+                    {
+                        return f64::from_bits(member.bits());
+                    }
+                    // #10527: return the canonical `Buffer.prototype` closure
+                    // without allocating a bound closure or key String per read.
+                    if let Some(method) =
+                        crate::object::buffer_dispatch::buffer_prototype_method(raw as usize, name)
+                    {
+                        return f64::from_bits(method.bits());
+                    }
+                    // The bound closure keeps the name POINTER and re-reads it at
+                    // call time, so it must not borrow from `bytes` (stack/GC).
+                    if let Some(method) =
+                        crate::object::buffer_dispatch::buffer_method_name_static(name)
+                    {
+                        return crate::object::js_class_method_bind(
+                            crate::value::js_nanbox_pointer(raw as i64),
+                            method.as_ptr(),
+                            method.len(),
+                        );
+                    }
+                } else {
+                    let name = String::from_utf8_lossy(bytes);
+                    if let Some(v) = crate::buffer::buffer_read_own_prop(raw as usize, &name) {
+                        return v;
+                    }
                 }
             }
             return f64::from_bits(crate::value::TAG_UNDEFINED);

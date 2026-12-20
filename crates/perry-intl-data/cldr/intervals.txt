@@ -13,6 +13,8 @@ af	MMM	MMMM–MMM
 af	MMMEd	dE d MMM – E d MMMM
 af	MMMd	dd–d MMMMd MMM – d MMM
 af	Md	dd/M – d/MM
+af	available/Ehm	E hh:mm a
+af	available/Ehms	E hh:mm:ss a
 af	dateFormat/full	EEEE dd MMMM y
 af	dateFormat/long	dd MMMM y
 af	dateFormat/medium	dd MMM y
@@ -105,6 +107,8 @@ am	MEd	dE d/M – E d/MME፣ d/M – E፣ d/M
 am	MMM	MMMM–MMM
 am	MMMEd	dE d – E d፣ MMMMMMM d, E – MMM d, E
 am	Md	dd–d/MMd/M – d/M
+am	available/Ehm	E a h:mm
+am	available/Ehms	E a h:mm:ss
 am	dateFormat/full	EEEE d MMMM y
 am	dateFormat/long	d MMMM y
 am	dateFormat/medium	d MMM y
@@ -191,6 +195,8 @@ as	MEd	dE, dd-MM – E, dd-MMM
 as	MMMEd	dE, d MMM – E, d MMMM
 as	MMMd	dd – d MMMMd MMM – d MMM
 as	Md	ddd-MM – dd-MMM
+as	available/Ehm	E a h:mm
+as	available/Ehms	E a h:mm:ss
 as	dateFormat/full	EEEE, d MMMM, y
 as	dateFormat/long	d MMMM, y
 as	dateFormat/medium	dd-MM-y
@@ -235,6 +241,8 @@ ast	MMM	MLLL – LLL
 ast	MMMEd	dE, d MMM – E, d MMMM
 ast	MMMd	dd – d MMMMd/MM – d/MM
 ast	Md	ddd – dd/MMMdd/MM – dd/MM
+ast	available/Ehm	E h:mm a
+ast	available/Ehms	E h:mm:ss a
 ast	buddhist/H	HHH – HH
 ast	buddhist/Hm	HHH:mm – HH:mmm
 ast	buddhist/Hmv	HHH:mm – HH:mm vm
@@ -305,6 +313,8 @@ az	MEd	ddd.MM, E – dd.MM, EM
 az	MMMEd	dd MMM, E – d MMM, EM
 az	MMMd	dd–d MMMMd MMM – d MMM
 az	Md	ddd.MM – dd.MMM
+az	available/Ehm	E h:mm a
+az	available/Ehms	E h:mm:ss a
 az	dateFormat/full	d MMMM y, EEEE
 az	dateFormat/long	d MMMM y
 az	dateFormat/medium	d MMM y
@@ -370,6 +380,10 @@ ba	MEd	ddd.MM, E – dd.MM, EM
 ba	MMMEd	dd MMM, E – d MMM, EM
 ba	MMMd	dd–d MMMMd MMM – d MMM
 ba	Md	ddd.MM – dd.MMM
+ba	available/EHm	E, HH:mm
+ba	available/EHms	E, HH:mm:ss
+ba	available/Ehm	E h:mm a
+ba	available/Ehms	E h:mm:ss a
 ba	dateFormat/full	d MMMM, EEEE, y 'й'.
 ba	dateFormat/long	d MMMM, y 'й'.
 ba	dateFormat/medium	d MMM, y 'й'.
@@ -443,6 +457,8 @@ be	MEd	dE, d.M – E, d.MM
 be	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 be	MMMd	dd–d MMMMd MMM – d MMM
 be	Md	dd.M – d.MM
+be	available/Ehm	E h:mm a
+be	available/Ehms	E h:mm:ss a
 be	dateFormat/full	EEEE, d MMMM y 'г'.
 be	dateFormat/long	d MMMM y 'г'.
 be	dateFormat/medium	d MMM y 'г'.
@@ -511,6 +527,10 @@ bg	MMMMEd	dE, d MMMM – E, d MMMMM
 bg	MMMMd	dd – d MMMMMd MMMM – d MMMM
 bg	MMMd	dd.MM – d.MMM
 bg	Md	dd.MM – d.MMM
+bg	available/EHm	E, HH:mm 'ч'.
+bg	available/EHms	E, HH:mm:ss 'ч'.
+bg	available/Ehm	E, h:mm 'ч'. a
+bg	available/Ehms	E, h:mm:ss 'ч'. a
 bg	d	dd – d
 bg	dateFormat/full	EEEE, d MMMM y 'г'.
 bg	dateFormat/long	d MMMM y 'г'.
@@ -575,6 +595,8 @@ blo	MMM	MMMM – MMM
 blo	MMMEd	dE, MMM d – E, MMM dM
 blo	MMMd	dMMM d – dMMMM d – MMM d
 blo	Md	dM/d – M/dM
+blo	available/Ehm	E h:mm a
+blo	available/Ehms	E h:mm:ss a
 blo	d	dd – d
 blo	dateFormat/full	EEEE, MMMM d/y
 blo	dateFormat/medium	MMM d/y
@@ -669,6 +691,8 @@ br	MEd	dE dd/MM – E dd/MMM
 br	MMMEd	dE d MMM – E d MMMM
 br	MMMd	dd–d MMMMd MMM – d MMM
 br	Md	ddd/MM – dd/MMM
+br	available/Ehm	E h:mm a
+br	available/Ehms	E h:mm:ss a
 br	dateFormat/full	EEEE d MMMM y
 br	dateFormat/long	d MMMM y
 br	dateFormat/medium	d MMM y
@@ -722,6 +746,8 @@ brx	MMM	MMMM – MMM
 brx	MMMEd	dd MMM, E – d MMM, EM
 brx	MMMd	dd–d MMMMd MMM – d MMM
 brx	Md	dd/M – d/MM
+brx	available/Ehm	a h:mm, E
+brx	available/Ehms	a h:mm:ss, E
 brx	dateFormat/full	d MMMM y, EEEE
 brx	dateFormat/long	d MMMM, y
 brx	dateFormat/medium	d MMM, y
@@ -785,6 +811,8 @@ bs	MEd	dE, d. M – E, d. M.ME, d. M – E, d. M.
 bs	MMMEd	dE, d – E, d. MMMME, d. MMM – E, d. MMM
 bs	MMMd	dd–d. MMMMd. MMM – d. MMM
 bs	Md	dd. M – d. M.M
+bs	available/Ehm	E h:mm a
+bs	available/Ehms	E h:mm:ss a
 bs	d	dd–d.
 bs	dateFormat/full	EEEE, d. MMMM y.
 bs	dateFormat/long	d. MMMM y.
@@ -890,6 +918,10 @@ ca	MMM	MLLL – LLL
 ca	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 ca	MMMd	dd–d MMMMd MMM – d MMM
 ca	Md	dd/M – d/MM
+ca	available/EHm	E H:mm
+ca	available/EHms	E H:mm:ss
+ca	available/Ehm	E h:mm a
+ca	available/Ehms	E h:mm:ss a
 ca	dateFormat/full	EEEE, d MMMM 'del' y
 ca	dateFormat/long	d MMMM 'del' y
 ca	dateFormat/medium	d MMM y
@@ -970,6 +1002,8 @@ ceb	MMM	MMMM – MMM
 ceb	MMMEd	dE, MMM d – E, MMM dM
 ceb	MMMd	dMMM d – dMMMM d – MMM d
 ceb	Md	dM/d – M/dM
+ceb	available/Ehm	E h:mm a
+ceb	available/Ehms	E h:mm:ss a
 ceb	d	dd – d
 ceb	dateFormat/full	EEEE, MMMM d, y
 ceb	dateFormat/long	MMMM d, y
@@ -1101,6 +1135,10 @@ cs	MEd	dE d. M. – E d. M.M
 cs	MMMEd	dE d. M. – E d. M.M
 cs	MMMd	dd.–d. M.Md. M. – d. M.
 cs	Md	dd. M. – d. M.M
+cs	available/EHm	E H:mm
+cs	available/EHms	E H:mm:ss
+cs	available/Ehm	E h:mm a
+cs	available/Ehms	E h:mm:ss a
 cs	d	dd.–d.
 cs	dateFormat/full	EEEE d. MMMM y
 cs	dateFormat/long	d. MMMM y
@@ -1143,6 +1181,10 @@ cv	MMM	MMMM – MMM
 cv	MMMEd	dMMM, d, E – MMM, d, EM
 cv	MMMd	dMMM, d–dMMMM, d – MMM, d
 cv	Md	dMM.dd – MM.ddM
+cv	available/EHm	E, HH:mm
+cv	available/EHms	E, HH:mm:ss
+cv	available/Ehm	E, a h:mm
+cv	available/Ehms	E, a h:mm:ss
 cv	buddhist/Hv	HHH–HH (v)
 cv	dateFormat/full	y, MMMM, d, EEEE
 cv	dateFormat/long	y, MMMM, d
@@ -1200,6 +1242,10 @@ cy	MMMEd	dE, d MMM – E, d MMMM
 cy	MMMM	MLLLL–LLLL
 cy	MMMd	dd – d MMMMd MMM – d MMM
 cy	Md	dd/M – d/MM
+cy	available/EHm	E, HH:mm
+cy	available/EHms	E, HH:mm:ss
+cy	available/Ehm	E, h:mm a
+cy	available/Ehms	E, h:mm:ss a
 cy	dateFormat/full	EEEE, d MMMM y
 cy	dateFormat/long	d MMMM y
 cy	dateFormat/medium	d MMM y
@@ -1248,6 +1294,10 @@ da	MMM	MMMM–MMM
 da	MMMEd	dE d.–E d. MMMME d. MMM–E d. MMM
 da	MMMd	dd.–d. MMMMd. MMM–d. MMM
 da	Md	ddd.MM–dd.MMM
+da	available/EHm	E HH.mm
+da	available/EHms	E HH.mm.ss
+da	available/Ehm	E h.mm a
+da	available/Ehms	E h.mm.ss a
 da	d	dd.–d.
 da	dateFormat/full	EEEE 'den' d. MMMM y
 da	dateFormat/long	d. MMMM y
@@ -1304,6 +1354,10 @@ de	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 de	MMMM	MLLLL–LLLL
 de	MMMd	dd.–d. MMMMd. MMM – d. MMM
 de	Md	ddd.–dd.MM.Mdd.MM. – dd.MM.
+de	available/EHm	E, HH:mm
+de	available/EHms	E, HH:mm:ss
+de	available/Ehm	E h:mm a
+de	available/Ehms	E, h:mm:ss a
 de	d	dd.–d.
 de	dateFormat/full	EEEE, d. MMMM y
 de	dateFormat/long	d. MMMM y
@@ -1434,6 +1488,10 @@ dsb	MMM	MLLL – LLL
 dsb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 dsb	MMMd	dd. – d. MMMMd. MMM – d. MMM
 dsb	Md	dd.M. – d.M.M
+dsb	available/EHm	E, 'zeg'. H:mm
+dsb	available/EHms	E, HH:mm:ss
+dsb	available/Ehm	E, h:mm a
+dsb	available/Ehms	E, h:mm:ss a
 dsb	d	dd. – d.
 dsb	dateFormat/full	EEEE, d. MMMM y
 dsb	dateFormat/long	d. MMMM y
@@ -1510,6 +1568,10 @@ ee	MMM	MMMM–MMM
 ee	MMMEd	dE, MMM d 'lia' – E, MMM d 'lia'M
 ee	MMMd	dMMM d 'lia' – d 'lia'MMMM d 'lia' – MMM d 'lia'
 ee	Md	dM/d – M/dM
+ee	available/EHm	E 'ga' HH:mm
+ee	available/EHms	E 'ga' HH:mm:ss
+ee	available/Ehm	E a 'ga' h:mm
+ee	available/Ehms	E a 'ga' h:mm:ss
 ee	dateFormat/full	EEEE, MMMM d 'lia' y
 ee	dateFormat/long	MMMM d 'lia' y
 ee	dateFormat/medium	MMM d 'lia', y
@@ -1555,6 +1617,8 @@ el	MMM	MMMM–MMM
 el	MMMEd	dE d MMM – E d MMMM
 el	MMMd	dd–d MMMMd MMM – d MMM
 el	Md	dd/M – d/MM
+el	available/Ehm	E h:mm a
+el	available/Ehms	E h:mm:ss a
 el	dateFormat/full	EEEE d MMMM y
 el	dateFormat/long	d MMMM y
 el	dateFormat/medium	d MMM y
@@ -1609,6 +1673,8 @@ en	MMM	MMMM – MMM
 en	MMMEd	dE, MMM d – E, MMM dM
 en	MMMd	dMMM d – dMMMM d – MMM d
 en	Md	dM/d – M/dM
+en	available/Ehm	E h:mm a
+en	available/Ehms	E h:mm:ss a
 en	d	dd – d
 en	dateFormat/full	EEEE, MMMM d, y
 en	dateFormat/long	MMMM d, y
@@ -1803,6 +1869,14 @@ en-CA	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
 en-CA	yMMMd	dMMM d–d, yMMMM d–MMM d, yyMMM d, y–MMM d, y
 en-CA	yMd	dM/d/y–M/d/yd-alt-variantd/M/y – d/M/yMM/d/y–M/d/yM-alt-variantd/M/y – d/M/yyM/d/y–M/d/yy-alt-variantd/M/y – d/M/y
 en-CH	dateFormat/short	dd.MM.y
+en-DK	available/EHm	E HH.mm
+en-DK	available/EHms	E HH.mm.ss
+en-DK	available/Ehm	E h.mm a
+en-DK	available/Ehms	E h.mm.ss a
+en-FI	available/EHm	E H.mm
+en-FI	available/EHms	E H.mm.ss
+en-FI	available/Ehm	E h.mm a
+en-FI	available/Ehms	E h.mm.ss a
 en-GB	GyMMMEEEEd	dEEEE d MMM – EEEE d MMM y GGEEEE d MMM y G – EEEE d MMM y GMEEEE d MMM – EEEE d MMM y GyEEEE d MMM y – EEEE d MMM y G
 en-GB	M	MM – M
 en-GB	MMMEd	dE d MMM – E d MMMM
@@ -1842,6 +1916,10 @@ en-HK	yMd	dd/M/y – d/M/yMy
 en-ID	Bhm	Bh.mm B – h.mm Bhh.mm – h.mm Bm
 en-ID	Hm	HHH.mm–HH.mmm
 en-ID	Hmv	HHH.mm–HH.mm vm
+en-ID	available/EHm	E HH.mm
+en-ID	available/EHms	E HH.mm.ss
+en-ID	available/Ehm	E h.mm a
+en-ID	available/Ehms	E h.mm.ss a
 en-ID	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
 en-ID	generic/hm	ah:mm a – h:mm ahh:mm – h:mm am
 en-ID	generic/hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
@@ -1858,10 +1936,16 @@ en-IE	japanese/yMMMEd	dE, d – E, d MMM y GME, d MMM – E, d MMM y 
 en-IE	japanese/yMd	ddd/MM/y – dd/MM/y GGGGGMy
 en-IE	yMEd	dE dd/MM/y – E dd/MM/yMy
 en-IE	yMMMEd	dE d – E d MMM yME d MMM – E d MMM yyE d MMM y – E d MMM y
+en-IL	available/EHm	E H:mm
+en-IL	available/EHms	E H:mm:ss
 en-IN	GyMMMEEEEd	dEEEE d MMM – EEEE d MMM y GGEEEE d MMM y G – EEEE d MMM y GMEEEE d MMM – EEEE d MMM y GyEEEE d MMM y – EEEE d MMM y G
 en-IN	MEd	dE, dd/MM – E, dd/MMM
 en-IN	MMMEEEEd	dEEEE d – EEEE d MMMMEEEE d MMM – EEEE d MMM
 en-IN	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
+en-IN	available/EHm	E, HH:mm
+en-IN	available/EHms	E, HH:mm:ss
+en-IN	available/Ehm	E, h:mm a
+en-IN	available/Ehms	E, h:mm:ss a
 en-IN	dateFormat/short	dd/MM/yy
 en-IN	generic/GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
 en-IN	generic/GyMMMEEEEd	dEEEE d MMM – EEEE d MMM, y GGEEEE d MMM y G – EEEE d MMM, y GMEEEE d MMM – EEEE d MMM, y GyEEEE d MMM y – EEEE d MMM, y G
@@ -1987,6 +2071,8 @@ eo	MEd	dE, MM-dd – E, MM-ddM
 eo	MMM	MMMM–MMM
 eo	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 eo	MMMd	dd – d MMMMd MMM – d MMM
+eo	available/Ehm	E h:mm a
+eo	available/Ehms	E h:mm:ss a
 eo	d	dd – d
 eo	dateFormat/full	EEEE, 'la' d-'a' 'de' MMMM y
 eo	dateFormat/long	y-MMMM-dd
@@ -2047,6 +2133,10 @@ es	MMMMEd	dE, d 'de' MMMM – E, d 'de' MMMMM
 es	MMMMd	dd–d 'de' MMMMMd 'de' MMMM – d 'de' MMMM
 es	MMMd	dd–d MMMMd MMM – d MMM
 es	Md	dd/M – d/MM
+es	available/EHm	E, H:mm
+es	available/EHms	E, H:mm:ss
+es	available/Ehm	E, h:mm a
+es	available/Ehms	E, h:mm:ss a
 es	dateFormat/full	EEEE, d 'de' MMMM 'de' y
 es	dateFormat/long	d 'de' MMMM 'de' y
 es	dateFormat/medium	d MMM y
@@ -2098,6 +2188,8 @@ es-419	MEd	dE, d/M–E, d/MM
 es-419	MMMEd	dE, d 'de' MMM – E, d 'de' MMMM
 es-419	MMMd	dd – d 'de' MMMMd 'de' MMM – d 'de' MMM
 es-419	Md	dd/M–d/MM
+es-419	available/EHm	E, HH:mm
+es-419	available/EHms	E, HH:mm:ss
 es-419	generic/Gy	Gy G – y Gyy–y G
 es-419	generic/GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGyMM/y – MM/y GGGGG
 es-419	generic/MMMEd	dE, d 'de' MMM–E, d 'de' MMMM
@@ -2235,6 +2327,10 @@ es-MX	MEd	dE, d/M – E, d/MME, d/M–E, d/M
 es-MX	MMMEd	dE d 'de' MMM – E d 'de' MMMM
 es-MX	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
 es-MX	Md	dd/M – d/MM
+es-MX	available/EHm	E HH:mm
+es-MX	available/EHms	E HH:mm:ss
+es-MX	available/Ehm	E h:mm a
+es-MX	available/Ehms	E h:mm:ss a
 es-MX	dateFormat/short	dd/MM/yy
 es-MX	generic/MEd	dE, d/M–E, d/MM
 es-MX	generic/fallback	{0} – {1}
@@ -2282,6 +2378,10 @@ es-US	Hmv	HHH:mm–HH:mm vm
 es-US	Hv	HHH–HH v
 es-US	MEd	dE, d/M – E, d/MM
 es-US	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
+es-US	available/EHm	E HH:mm
+es-US	available/EHms	E HH:mm:ss
+es-US	available/Ehm	E h:mm a
+es-US	available/Ehms	E h:mm:ss a
 es-US	dateFormat/short	d/M/y
 es-US	generic/GyMEd	dE, dd/MM/y – E, dd/MM/y GGGGGGE, dd/MM/y GGGGG – E, dd/MM/y GGGGGME, dd/MM/y – E, dd/MM/y GGGGGy
 es-US	generic/MEd	dE, d/M–E, d/MM
@@ -2307,6 +2407,8 @@ et	MMM	MMMM–MMM
 et	MMMEd	dE, d. MMM – E, d. MMMM
 et	MMMd	dd.–d. MMMMd. MMM – d. MMM
 et	Md	ddd.MM–dd.MMM
+et	available/Ehm	E h:mm a
+et	available/Ehms	E h:mm:ss a
 et	dateFormat/full	EEEE, d. MMMM y
 et	dateFormat/long	d. MMMM y
 et	dateFormat/medium	d. MMM y
@@ -2345,6 +2447,8 @@ eu	MMM	MMMM–MMM
 eu	MMMEd	dMMM d('a'), E – MMM d('a'), EM
 eu	MMMd	dMMM d–dMMMM d('a') – MMM d('a')
 eu	Md	dM/d – M/dM
+eu	available/Ehm	E h:mm a
+eu	available/Ehms	E h:mm:ss a
 eu	buddhist/GyM	GGGGGG y-MM – GGGGG y-MMMGGGGG y-MM – y-MMy
 eu	buddhist/GyMEd	dGGGGG y-MM-dd, E – y-MM-dd, EGGGGGG y-MM-dd, E – GGGGG y-MM-dd, EMGGGGG y-MM-dd, E – y-MM-dd, Ey
 eu	buddhist/GyMd	dGGGGG y-MM-dd – y-MM-ddGGGGGG y-MM-dd – GGGGG y-MM-ddMGGGGG y-MM-dd – y-MM-ddy
@@ -2437,6 +2541,8 @@ fa	MMM	MLLL تا LLL
 fa	MMMEd	dE d LLL تا E d LLLM
 fa	MMMd	dd تا d LLLMd LLL تا d LLL
 fa	Md	dM/d تا M/dM
+fa	available/EHm	E H:mm
+fa	available/EHms	E H:mm:ss
 fa	d	dd تا d
 fa	dateFormat/full	EEEE d MMMM y
 fa	dateFormat/long	d MMMM y
@@ -2479,6 +2585,8 @@ fa	yMMMEd	dE d LLL تا E d MMM yMyE d MMM y تا E d MMM y
 fa	yMMMM	MMMMM تا MMMM yyMMMM y تا MMMM y
 fa	yMMMd	dd تا d MMM yMd LLL تا d MMM yyd MMM y تا d MMM y
 fa	yMd	dy/M/d تا y/M/dMy
+fa-AF	available/EHm	E HH:mm
+fa-AF	available/EHms	E HH:mm:ss
 ff	dateFormat/full	EEEE d MMMM y
 ff	dateFormat/long	d MMMM y
 ff	dateFormat/medium	d MMM, y
@@ -2552,6 +2660,10 @@ fi	MMMMEd	dE d. – E d. MMMMME d. MMMM – E d. MMMM
 fi	MMMMd	dd.–d. MMMMMd. MMMM – d. MMMM
 fi	MMMd	dd.–d. MMMMMd. MMMM – d. MMMM
 fi	Md	dd.–d.M.Md.M.–d.M.
+fi	available/EHm	E H.mm
+fi	available/EHms	E H.mm.ss
+fi	available/Ehm	E h.mm a
+fi	available/Ehms	E h.mm.ss a
 fi	d	dd.–d.
 fi	dateFormat/full	cccc d. MMMM y
 fi	dateFormat/long	d. MMMM y
@@ -2594,6 +2706,8 @@ fil	MEd	dE, M/d – E, M/dM
 fil	MMM	MMMM–MMM
 fil	MMMEd	dE, MMM d – E, MMM dM
 fil	Md	dM/d – M/dM
+fil	available/Ehm	E h:mm a
+fil	available/Ehms	E h:mm:ss a
 fil	dateFormat/full	EEEE, MMMM d, y
 fil	dateFormat/long	MMMM d, y
 fil	dateFormat/medium	MMM d, y
@@ -2643,6 +2757,8 @@ fo	MMM	MMMM–MMM
 fo	MMMEd	dE d. MMM–E d. MMMM
 fo	MMMd	dd.–d. MMMMd. MMM–d. MMM
 fo	Md	ddd.MM–dd.MMM
+fo	available/Ehm	E h:mm a
+fo	available/Ehms	E h:mm:ss a
 fo	d	dd.–d.
 fo	dateFormat/full	EEEE, d. MMMM y
 fo	dateFormat/long	d. MMMM y
@@ -2695,6 +2811,8 @@ fr	MMM	MMMM–MMM
 fr	MMMEd	dE d – E d MMMME d MMM – E d MMM
 fr	MMMd	dd–d MMMMd MMM – d MMM
 fr	Md	ddd/MM – dd/MMM
+fr	available/Ehm	E h:mm a
+fr	available/Ehms	E h:mm:ss a
 fr	dateFormat/full	EEEE d MMMM y
 fr	dateFormat/long	d MMMM y
 fr	dateFormat/medium	d MMM y
@@ -2752,6 +2870,10 @@ fr-CA	MMM	MMMM – MMM
 fr-CA	MMMEd	dE d MMM – E d MMMM
 fr-CA	MMMd	dd – d MMMMd MMM – d MMM
 fr-CA	Md	dMM-dd – MM-ddM
+fr-CA	available/EHm	E HH 'h' mm
+fr-CA	available/EHms	E HH 'h' mm 'min' ss 's'
+fr-CA	available/Ehm	E h 'h' mm a
+fr-CA	available/Ehms	E h 'h' mm 'min' ss 's' a
 fr-CA	d	dd – d
 fr-CA	dateFormat/short	y-MM-dd
 fr-CA	generic/GyM	Gy-MM GGGGG – y-MM GGGGGMy-MM – y-MM GGGGGy
@@ -2802,6 +2924,8 @@ fr-CH	generic/yMd	ddd.MM.y – dd.MM.y GGGGGMy
 fr-CH	yM	MMM.y – MM.yy
 fr-CH	yMEd	dE, dd.MM.y – E, dd.MM.yMy
 fr-CH	yMd	ddd.MM.y – dd.MM.yMy
+fr-CM	available/Ehm	E h:mm
+fr-CM	available/Ehms	E h:mm:ss
 fr-CM	generic/h	ah a – h ahh – h a
 fr-CM	generic/hm	ah:mm a – h:mm ahh:mm – h:mm am
 fr-CM	generic/hmv	ah:mm a – h:mm a vhh:mm – h:mm a vm
@@ -2845,6 +2969,8 @@ fy	MMMEd	dE d – E d MMMME d MMM – E d MMM
 fy	MMMM	MMMMM–MMMM
 fy	MMMd	dd–d MMMMd MMM – d MMM
 fy	Md	ddd-MM – dd-MMM
+fy	available/Ehm	E h:mm a
+fy	available/Ehms	E h:mm:ss a
 fy	dateFormat/full	EEEE d MMMM y
 fy	dateFormat/long	d MMMM y
 fy	dateFormat/medium	d MMM y
@@ -2885,6 +3011,8 @@ ga	MMM	MMMM – MMM
 ga	MMMEd	dE d MMM – E d MMMM
 ga	MMMd	dd – d MMMMd MMM – d MMM
 ga	Md	ddd/MM – dd/MMM
+ga	available/Ehm	E h:mm a
+ga	available/Ehms	E h:mm:ss a
 ga	buddhist/h	ah a – h ahh – h a
 ga	d	dd – d
 ga	dateFormat/full	EEEE d MMMM y
@@ -2934,6 +3062,10 @@ gd	MMM	MLLL – LLL
 gd	MMMEd	dE, d MMM – E, d MMMME, d MMM – E, d MMM
 gd	MMMd	dd – d MMMMd MMM – d MMM
 gd	Md	dd/M – d/MM
+gd	available/EHm	E, HH:mm
+gd	available/EHms	E, HH:mm:ss
+gd	available/Ehm	E, h:mma
+gd	available/Ehms	E, h:mm:ss a
 gd	d	dd – d
 gd	dateFormat/full	EEEE, d'mh' MMMM y
 gd	dateFormat/long	d'mh' MMMM y
@@ -2976,6 +3108,10 @@ gl	MMM	MMMM–MMM
 gl	MMMEd	dE, d 'de' MMM – E, d 'de' MMMM
 gl	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
 gl	Md	dd/M – d/MMd/M – d/M
+gl	available/EHm	E, HH:mm
+gl	available/EHms	E, HH:mm:ss
+gl	available/Ehm	E, h:mm a
+gl	available/Ehms	E, h:mm:ss a
 gl	dateFormat/full	EEEE, d 'de' MMMM 'de' y
 gl	dateFormat/long	d 'de' MMMM 'de' y
 gl	dateFormat/medium	d 'de' MMM 'de' y
@@ -3105,6 +3241,8 @@ ha	glue/short	{1}, {0}
 ha	hm	ah:mm a – h:mm ahh:mm–h:mm am
 ha	yM	MMM/y – MM/yy
 ha	yMd	ddd/MM/y – dd/MM/yMyy-MM-dd – y-MM-dd
+haw	available/Ehm	E h:mm a
+haw	available/Ehms	E h:mm:ss a
 haw	dateFormat/full	EEEE, d MMMM y
 haw	dateFormat/long	d MMMM y
 haw	dateFormat/medium	d MMM y
@@ -3131,6 +3269,8 @@ he	MMMEd	dEEEE, d בMMM – EEEE, d בMMMM
 he	MMMM	MLLLL–LLLL
 he	MMMd	dd–d בMMMMd בMMM–d בMMM
 he	Md	dd.M–d.MM
+he	available/EHm	E H:mm
+he	available/EHms	E H:mm:ss
 he	buddhist/yMMMEd	dE, d בMMM – E, d בMMM y GMEEEE d MMM – EEEE d MMM yyE, d, בMMM, y – E, d בMMM, y G
 he	buddhist/yMMMd	dd–d בMMM y GMd בMMM – d בMMM y Gyd בMMM y – d בMMM y G
 he	dateFormat/full	EEEE, d בMMMM y
@@ -3270,6 +3410,8 @@ hr	MMM	MLLL – LLL
 hr	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
 hr	MMMd	ddd. – dd. MMMMdd. MMM – dd. MMM
 hr	Md	ddd. MM. – dd. MM.M
+hr	available/Ehm	E h:mm a
+hr	available/Ehms	E h:mm:ss a
 hr	d	ddd. – dd.
 hr	dateFormat/full	EEEE, d. MMMM y.
 hr	dateFormat/long	d. MMMM y.
@@ -3327,6 +3469,10 @@ hsb	MMM	MLLL – LLL
 hsb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 hsb	MMMd	dd. – d. MMMMd. MMM – d. MMM
 hsb	Md	dd.M. – d.M.M
+hsb	available/EHm	E, H:mm 'hodź'.
+hsb	available/EHms	E, HH:mm:ss
+hsb	available/Ehm	E, h:mm a
+hsb	available/Ehms	E, h:mm:ss a
 hsb	d	dd. – d.
 hsb	dateFormat/full	EEEE, d. MMMM y
 hsb	dateFormat/long	d. MMMM y
@@ -3371,6 +3517,8 @@ hu	MMM	MMMM–MMM
 hu	MMMEd	dMMM d., E – d., EMMMM d., E – MMM d., E
 hu	MMMd	dMMM d–d.MMMM d. – MMM d.
 hu	Md	dM. d–d.MM. d. – M. d.
+hu	available/Ehm	E h:mm a
+hu	available/Ehms	E h:mm:ss a
 hu	d	dd–d.
 hu	dateFormat/full	y. MMMM d., EEEE
 hu	dateFormat/long	y. MMMM d.
@@ -3417,6 +3565,10 @@ hy	MMM	MMMM–MMM
 hy	MMMEd	dE, MMM dd – E, MMM ddM
 hy	MMMd	dMMM dd–ddMMMM dd – MMM dd
 hy	Md	ddd.MM – dd.MMM
+hy	available/EHm	E, HH:mm
+hy	available/EHms	E, HH:mm:ss
+hy	available/Ehm	E, h:mm a
+hy	available/Ehms	E, h:mm:ss a
 hy	dateFormat/full	y թ. MMMM d, EEEE
 hy	dateFormat/long	dd MMMM, y թ.
 hy	dateFormat/medium	dd MMM, y թ.
@@ -3468,6 +3620,8 @@ ia	MEd	dE MM-dd – E MM-ddM
 ia	MMM	MMMM – MMM
 ia	MMMEd	dE d MMM – E d MMMM
 ia	MMMd	dd – d MMMMd MMM – d MMM
+ia	available/Ehm	E h:mm a
+ia	available/Ehms	E h:mm:ss a
 ia	d	dd – d
 ia	dateFormat/full	EEEE 'le' d 'de' MMMM y
 ia	dateFormat/long	d 'de' MMMM y
@@ -3529,6 +3683,10 @@ id	MMM	MMMM–MMM
 id	MMMEd	dE, d MMM – E, d MMMM
 id	MMMd	dd–d MMMMd MMM – d MMM
 id	Md	dd/M – d/MM
+id	available/EHm	E HH.mm
+id	available/EHms	E HH.mm.ss
+id	available/Ehm	E h.mm a
+id	available/Ehms	E h.mm.ss a
 id	buddhist/Hm	HHH.mm – HH.mmm
 id	buddhist/Hmv	HHH.mm – HH.mm vm
 id	buddhist/M	MM – M
@@ -3637,6 +3795,10 @@ is	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 is	MMMM	MLLLL–LLLL
 is	MMMd	dd.–d. MMMMd. MMM – d. MMM
 is	Md	dd.M.–d.M.M
+is	available/EHm	E, HH:mm
+is	available/EHms	E, HH:mm:ss
+is	available/Ehm	E, h:mm a
+is	available/Ehms	E, h:mm:ss a
 is	d	dd.–d.
 is	dateFormat/full	EEEE, d. MMMM y
 is	dateFormat/long	d. MMMM y
@@ -3683,6 +3845,8 @@ it	MMM	MMMM–MMM
 it	MMMEd	dE dd – E dd MMMME dd MMM – E dd MMM
 it	MMMd	ddd–dd MMMMdd MMM – dd MMM
 it	Md	ddd/MM – dd/MMM
+it	available/Ehm	E h:mm a
+it	available/Ehms	E h:mm:ss a
 it	dateFormat/full	EEEE d MMMM y
 it	dateFormat/long	d MMMM y
 it	dateFormat/medium	d MMM y
@@ -3738,6 +3902,10 @@ ja	MMMEd	dM月d日(E)～d日(E)MM月d日(E)～M月d日(E)
 ja	MMMM	MM月～M月
 ja	MMMd	dM月d日～d日MM月d日～M月d日
 ja	Md	dMM/dd～MM/ddM
+ja	available/EHm	H:mm (E)
+ja	available/EHms	H:mm:ss (E)
+ja	available/Ehm	aK:mm (E)
+ja	available/Ehms	aK:mm:ss (E)
 ja	d	dd日～d日
 ja	dateFormat/full	y年M月d日EEEE
 ja	dateFormat/long	y年M月d日
@@ -3784,6 +3952,8 @@ jv	MEd	dE, dd/MM – E, dd/MMM
 jv	MMMEd	dE, d MMM – E, d MMMM
 jv	MMMd	dMMM d–dMd MMM – d MMM
 jv	Md	ddd/MM – dd/MMM
+jv	available/Ehm	E h:mm a
+jv	available/Ehms	E h:mm:ss a
 jv	d	dd – d
 jv	dateFormat/full	EEEE, d MMMM y
 jv	dateFormat/long	d MMMM y
@@ -3836,6 +4006,10 @@ ka	MMM	MMMM–MMM
 ka	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 ka	MMMd	dd–d MMMMd MMM – d MMM
 ka	Md	ddd.MM. – dd.MM.M
+ka	available/EHm	E, HH:mm
+ka	available/EHms	E, HH:mm:ss
+ka	available/Ehm	E, h:mm a
+ka	available/Ehms	E, h:mm:ss a
 ka	dateFormat/full	EEEE, dd MMMM, y
 ka	dateFormat/long	d MMMM, y
 ka	dateFormat/medium	d MMM. y
@@ -3894,6 +4068,10 @@ kea	MMM	MLLL – LLL
 kea	MMMEd	dE, dd/MM – E, dd/MMM
 kea	MMMd	dd – d MMMMdd/MM – dd/MM
 kea	Md	ddd/MM – dd/MMM
+kea	available/EHm	E, HH:mm
+kea	available/EHms	E, HH:mm:ss
+kea	available/Ehm	E, h:mm a
+kea	available/Ehms	E, h:mm:ss a
 kea	d	dd – d
 kea	dateFormat/full	EEEE, d 'di' MMMM 'di' y
 kea	dateFormat/long	d 'di' MMMM 'di' y
@@ -3954,6 +4132,10 @@ kgp	MMM	MMMM – MMM
 kgp	MMMEd	dE, d – E, d 'ne' MMMME, d 'ne' MMM – E, d 'ne' MMM
 kgp	MMMd	dd – d 'ne' MMMMd 'ne' MMM – d 'ne' MMM
 kgp	Md	ddd/MM – dd/MMM
+kgp	available/EHm	E, HH:mm
+kgp	available/EHms	E, HH:mm:ss
+kgp	available/Ehm	E, h:mm a
+kgp	available/Ehms	E, h:mm:ss a
 kgp	d	dd – d
 kgp	dateFormat/full	EEEE, d 'ne' MMMM, y
 kgp	dateFormat/long	d 'ne' MMMM, y
@@ -4006,6 +4188,8 @@ kk	MMM	MMMM–MMM
 kk	MMMEd	dd MMM, E – d MMM, EM
 kk	MMMd	dd–d MMMMd MMM – d MMM
 kk	Md	ddd.MM – dd.MMM
+kk	available/Ehm	E h:mm a
+kk	available/Ehms	E h:mm:ss a
 kk	dateFormat/full	y 'ж'. d MMMM, EEEE
 kk	dateFormat/long	y 'ж'. d MMMM
 kk	dateFormat/medium	y 'ж'. dd MMM
@@ -4215,6 +4399,10 @@ ko	MMMEd	dMMM d일 (E)~d일 (E)MMMM d일 (E)~MMM d일 (E)
 ko	MMMM	MLLLL–LLLL
 ko	MMMd	dMMM d일~d일MMMM d일~MMM d일
 ko	Md	dM/d ~ M/dM
+ko	available/EHm	(E) HH:mm
+ko	available/EHms	(E) HH:mm:ss
+ko	available/Ehm	(E) a h:mm
+ko	available/Ehms	(E) a h:mm:ss
 ko	d	dd일~d일
 ko	dateFormat/full	y년 MMMM d일 EEEE
 ko	dateFormat/long	y년 MMMM d일
@@ -4336,6 +4524,8 @@ kok-Latn	MMM	MMMM – MMM
 kok-Latn	MMMEd	dE, d MMM – E, d MMMM
 kok-Latn	MMMd	dd – d MMMMd MMM – d MMM
 kok-Latn	Md	dd/M – d/MM
+kok-Latn	available/Ehm	E a h:mm
+kok-Latn	available/Ehms	E a h:mm:ss
 kok-Latn	d	dd – d
 kok-Latn	dateFormat/full	EEEE, d MMMM, y
 kok-Latn	dateFormat/long	d MMMM, y
@@ -4475,6 +4665,8 @@ ku	MMM	MMMM – MMM
 ku	MMMEd	dd MMM, E – d MMM, EMd MMM, E – d MMM, E
 ku	MMMd	dd – d MMMMd MMM – d MMM
 ku	Md	dd/M – d/MM
+ku	available/Ehm	E h:mm a
+ku	available/Ehms	E h:mm:ss a
 ku	dateFormat/full	EEEE, d'ê' MMMM'a' y'an'
 ku	dateFormat/long	d'ê' MMMM'a' y'an'
 ku	dateFormat/medium	d MMM, y
@@ -4520,6 +4712,8 @@ kxv	MMM	MMMM–MMM
 kxv	MMMEd	dE, d MMM – E, d MMMM
 kxv	MMMd	dd–d MMMMd MMM – d MMM
 kxv	Md	dd/M – d/MM
+kxv	available/Ehm	E h:mm a
+kxv	available/Ehms	E h:mm:ss a
 kxv	dateFormat/full	EEEE, d MMMM y
 kxv	dateFormat/long	d MMMM y
 kxv	dateFormat/medium	d MMM y
@@ -4643,6 +4837,8 @@ ky	MMM	MMMM–MMM
 ky	MMMEd	dd-MMM, E – d-MMM, EM
 ky	MMMd	dd–d-MMMMd-MMM – d-MMM
 ky	Md	ddd.MM – dd.MMM
+ky	available/Ehm	E h:mm a
+ky	available/Ehms	E h:mm:ss a
 ky	dateFormat/full	y-'ж'., d-MMMM, EEEE
 ky	dateFormat/long	y-'ж'., d-MMMM
 ky	dateFormat/medium	y-'ж'., d-MMM
@@ -4687,6 +4883,10 @@ lb	MMM	MMMM–MMM
 lb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 lb	MMMd	dd.–d. MMMMd. MMM – d. MMM
 lb	Md	ddd.MM. – dd.MM.M
+lb	available/EHm	E, HH:mm
+lb	available/EHms	E, HH:mm:ss
+lb	available/Ehm	E, h:mm a
+lb	available/Ehms	E, h:mm:ss a
 lb	d	dd.–d.
 lb	dateFormat/full	EEEE, d. MMMM y
 lb	dateFormat/long	d. MMMM y
@@ -4733,6 +4933,10 @@ lld	MEd	dE, dd.MM. – E, dd.MM.M
 lld	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 lld	MMMd	dd–d MMMMd MMM – d MMM
 lld	Md	ddd.MM. – dd.MM.M
+lld	available/EHm	E, HH:mm
+lld	available/EHms	E, HH:mm:ss
+lld	available/Ehm	E, h:mm a
+lld	available/Ehms	E, h:mm:ss a
 lld	dateFormat/full	EEEE, d MMMM 'dl' y
 lld	dateFormat/long	d MMMM y
 lld	dateFormat/medium	d MMM y
@@ -4817,6 +5021,10 @@ lt	Bhm	Bhh:mm B–hh:mm Bhhh:mm–hh:mm Bm
 lt	MMMM	MLLLL–LLLL
 lt	MMMMEd	dMMMM d, E – MMMM d, EM
 lt	MMMMd	dMMMM d–dMMMMM d – MMMM d
+lt	available/EHm	HH:mm, E
+lt	available/EHms	HH:mm:ss, E
+lt	available/Ehm	hh:mm a, E
+lt	available/Ehms	hh:mm:ss a, E
 lt	d	ddd–dd
 lt	dateFormat/full	y 'm'. MMMM d 'd'., EEEE
 lt	dateFormat/long	y 'm'. MMMM d 'd'.
@@ -4868,6 +5076,10 @@ lv	MEd	dE, dd.MM. – E, dd.MM.M
 lv	MMMEd	dE, d. MMM – E, d. MMMM
 lv	MMMd	dd.–d. MMMMd. MMM – d. MMM
 lv	Md	ddd.MM.–dd.MM.M
+lv	available/EHm	E, HH:mm
+lv	available/EHms	E, HH:mm:ss
+lv	available/Ehm	E, h:mm a
+lv	available/Ehms	E, h:mm:ss a
 lv	d	dd.–d.
 lv	dateFormat/full	EEEE, y. 'gada' d. MMMM
 lv	dateFormat/long	y. 'gada' d. MMMM
@@ -4928,6 +5140,8 @@ mfe	dateFormat/full	EEEE d MMMM y
 mfe	dateFormat/long	d MMMM y
 mfe	dateFormat/medium	d MMM, y
 mfe	dateFormat/short	d/M/y
+mg	available/Ehm	E h:mm a
+mg	available/Ehms	E h:mm:ss a
 mg	dateFormat/full	EEEE d MMMM y
 mg	dateFormat/long	d MMMM y
 mg	generic/hm	ah:mm a – h:mm ahh:mm–h:mm am
@@ -4940,6 +5154,8 @@ mgh	dateFormat/medium	d MMM y
 mgh	dateFormat/short	dd/MM/y
 mgo	dateFormat/full	EEEE, y MMMM dd
 mi	Gy	Gy G – y Gyy–y G
+mi	available/Ehm	E h:mm a
+mi	available/Ehms	E h:mm:ss a
 mi	dateFormat/full	EEEE, d MMMM y
 mi	dateFormat/long	d MMMM y
 mi	dateFormat/medium	d MMM y
@@ -4969,6 +5185,8 @@ mk	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 mk	MMMM	MLLLL – LLLL
 mk	MMMd	dd – d MMMMd MMM – d MMM
 mk	Md	dd.M – d.MM
+mk	available/Ehm	E h:mm a
+mk	available/Ehms	E h:mm:ss a
 mk	buddhist/M	MM–M
 mk	buddhist/MEd	dE, dd.M – E, dd.MM
 mk	buddhist/MMM	MMMM–MMM
@@ -5118,6 +5336,10 @@ mn	MMM	MMMMMM – MMMMM 'сар'
 mn	MMMEd	dMMMMM/d E – MMMMM/d EM
 mn	MMMd	dMMMMM/d – dMMMMMM/d – MMMMM/d
 mn	Md	dMMMMM/d – MMMMM/dM
+mn	available/EHm	E. HH:mm
+mn	available/EHms	E. HH:mm:ss
+mn	available/Ehm	E. h:mm a
+mn	available/Ehms	E. h:mm:ss a
 mn	d	dd – d
 mn	dateFormat/full	y 'оны' MMMM'ын' d, EEEE 'гараг'
 mn	dateFormat/long	y 'оны' MMMM'ын' d
@@ -5230,6 +5452,8 @@ ms	MMM	MMMM–MMM
 ms	MMMEd	dE, d MMM – E, d MMMM
 ms	MMMd	dd–d MMMMd MMM – d MMM
 ms	Md	dd/M – d/MM
+ms	available/Ehm	E h:mm a
+ms	available/Ehms	E h:mm:ss a
 ms	dateFormat/full	EEEE, d MMMM y
 ms	dateFormat/long	d MMMM y
 ms	dateFormat/medium	d MMM y
@@ -5292,6 +5516,10 @@ ms-BN	dateFormat/full	dd MMMM y
 ms-ID	Bhm	Bh.mm B – h.mm Bhh.mm – h.mm Bm
 ms-ID	Hm	HHH.mm–HH.mmm
 ms-ID	Hmv	HHH.mm–HH.mm vm
+ms-ID	available/EHm	E HH.mm
+ms-ID	available/EHms	E HH.mm.ss
+ms-ID	available/Ehm	E h.mm a
+ms-ID	available/Ehms	E h.mm.ss a
 ms-ID	dateFormat/full	EEEE, dd MMMM y
 ms-ID	dateFormat/short	dd/MM/yy
 ms-ID	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
@@ -5306,6 +5534,8 @@ mt	MMM	MMMM – MMM
 mt	MMMEd	dE, d – E d MMMME, d 'ta'’ MMM – E, d 'ta'’ MMM
 mt	MMMd	dd – d MMMMd 'ta'’ MMM – d 'ta'’ MMM
 mt	Md	ddd/MM – dd/MMM
+mt	available/Ehm	E h:mm a
+mt	available/Ehms	E h:mm:ss a
 mt	dateFormat/full	EEEE, d 'ta'’ MMMM y
 mt	dateFormat/long	d 'ta'’ MMMM y
 mt	dateFormat/medium	dd MMM y
@@ -5358,6 +5588,8 @@ my	MMM	MMMM – MMM
 my	MMMEd	dMMM d E – MMM d EM
 my	MMMd	dMMM d – dMMMM d – MMM d
 my	Md	dd/M – d/MM
+my	available/Ehm	E a h:mm
+my	available/Ehms	E a h:mm:ss
 my	d	dd – d
 my	dateFormat/full	y MMMM d EEEE
 my	dateFormat/short	d/M/yy
@@ -5501,6 +5733,8 @@ nmg	dateFormat/long	d MMMM y
 nmg	dateFormat/medium	d MMM y
 nmg	dateFormat/short	d/M/y
 nn	Md	ddd.MM–dd.MMM
+nn	available/EHm	E HH:mm
+nn	available/EHms	E HH:mm:ss
 nn	glue/full	{1} {0}
 nn	glue/long	{1} 'kl'. {0}
 nnh	dateFormat/full	EEEE , 'lyɛ'̌ʼ d 'na' MMMM, y
@@ -5525,6 +5759,10 @@ no	MMM	MMMM–MMM
 no	MMMEd	dE d.–E d. MMMME d. MMM–E d. MMM
 no	MMMd	dd.–d. MMMMd. MMM–d. MMM
 no	Md	ddd.MM.–dd.MM.M
+no	available/EHm	E 'kl'. HH:mm
+no	available/EHms	E 'kl'. HH:mm:ss
+no	available/Ehm	E h:mm a
+no	available/Ehms	E h:mm:ss a
 no	buddhist/h	ah a–h ahh–h a
 no	buddhist/hv	ah a–h a vhh–h a v
 no	coptic/h	ah a–h ahh–h a
@@ -5584,6 +5822,8 @@ no	yMMMEd	dE d.–E d. MMM yME d. MMM–E d. MMM yyE d. MMM y–E d. MMM y
 no	yMMMM	MMMMM–MMMM yyMMMM y–MMMM y
 no	yMMMd	dd.–d. MMM yMd. MMM–d. MMM yyd. MMM y–d. MMM y
 no	yMd	ddd.MM.y–dd.MM.yMy
+nso	available/Ehm	E h:mm a
+nso	available/Ehms	E h:mm:ss a
 nso	generic/glue/full	{1} {0}
 nso	generic/glue/long	{1} {0}
 nso	generic/glue/medium	{1} {0}
@@ -5615,6 +5855,8 @@ om	M	MM – M
 om	MEd	dE, M/d – E, M/dM
 om	MMMEd	dMMM d, E – MMM d, EME, MMM d – E, MMM d
 om	Md	dM/d – M/dM
+om	available/Ehm	E h:mm a
+om	available/Ehms	E h:mm:ss a
 om	dateFormat/full	EEEE, MMMM d, y
 om	dateFormat/long	MMMM d, y
 om	dateFormat/medium	MMM d, y
@@ -5754,6 +5996,8 @@ pcm	MEd	dE, dd/MM – E, dd/MMME, dd-MM – E, dd/MM
 pcm	MMMEd	dE, d MMM – E, d MMMM
 pcm	MMMd	dd–d MMMMd MMM – d MMM
 pcm	Md	ddd/MM – dd/MMM
+pcm	available/Ehm	E h:mm a
+pcm	available/Ehms	E h:mm:ss a
 pcm	dateFormat/full	EEEE, d MMMM y
 pcm	dateFormat/long	d MMMM y
 pcm	dateFormat/medium	d MMM y
@@ -5793,6 +6037,10 @@ pl	MMMMEd	dE, d MMMM – E, d MMMMM
 pl	MMMMd	dd–d MMMMMd MMMM – d MMMM
 pl	MMMd	dd–d MMMMd MMM–d MMM
 pl	Md	ddd.MM–dd.MMM
+pl	available/EHm	E, HH:mm
+pl	available/EHms	E, HH:mm:ss
+pl	available/Ehm	E, h:mm a
+pl	available/Ehms	E, h:mm:ss a
 pl	dateFormat/full	EEEE, d MMMM y
 pl	dateFormat/long	d MMMM y
 pl	dateFormat/medium	d MMM y
@@ -5863,6 +6111,10 @@ pt	MMM	MMMM – MMM
 pt	MMMEd	dE, d 'de' MMM – E, d 'de' MMMM
 pt	MMMd	dd – d 'de' MMMMd 'de' MMM – d 'de' MMM
 pt	Md	ddd/MM – dd/MMM
+pt	available/EHm	E, HH:mm
+pt	available/EHms	E, HH:mm:ss
+pt	available/Ehm	E, h:mm a
+pt	available/Ehms	E, h:mm:ss a
 pt	d	dd – d
 pt	dateFormat/full	EEEE, d 'de' MMMM 'de' y
 pt	dateFormat/long	d 'de' MMMM 'de' y
@@ -5958,6 +6210,8 @@ qu	MEd	dE, d/M – E, d/MM
 qu	MMMEd	dE, d MMM – E, d MMMM
 qu	MMMd	dd – d MMMMd MMM – d MMM
 qu	Md	dd/M – d/MM
+qu	available/Ehm	E h:mm a
+qu	available/Ehms	E h:mm:ss a
 qu	dateFormat/full	EEEE, d MMMM, y
 qu	dateFormat/long	d MMMM y
 qu	dateFormat/medium	d MMM y
@@ -6007,6 +6261,8 @@ rm	MMMMEd	dE d. – E d MMMMME d MMMM – E d MMMM
 rm	MMMMd	dd – d MMMMMd MMMM – d MMMM
 rm	MMMd	dd–d MMMMd MMM – d MMM
 rm	Md	ddd – dd-MMMdd-MM – dd-MM
+rm	available/Ehm	E h:mm a
+rm	available/Ehms	E h:mm:ss a
 rm	dateFormat/full	EEEE, 'ils' d MMMM y
 rm	dateFormat/long	d MMMM y
 rm	dateFormat/medium	dd-MM-y
@@ -6056,6 +6312,8 @@ ro	MMM	MMMM–MMM
 ro	MMMEd	dE, d MMM – E, d MMMM
 ro	MMMd	dd–d MMMMd MMM – d MMM
 ro	Md	ddd.MM – dd.MMM
+ro	available/Ehm	E h:mm a
+ro	available/Ehms	E h:mm:ss a
 ro	dateFormat/full	EEEE, d MMMM y
 ro	dateFormat/long	d MMMM y
 ro	dateFormat/medium	d MMM y
@@ -6104,6 +6362,10 @@ root	MMM	MLLL–LLL
 root	MMMEd	dMMM d, E – MMM d, EM
 root	MMMd	dMMM d–dMMMM d – MMM d
 root	Md	dMM-dd – MM-ddM
+root	available/EHm	E HH:mm
+root	available/EHms	E HH:mm:ss
+root	available/Ehm	E h:mm a
+root	available/Ehms	E h:mm:ss a
 root	d	dd–d
 root	dateFormat/full	y MMMM d, EEEE
 root	dateFormat/long	y MMMM d
@@ -6150,6 +6412,8 @@ ru	MMMEd	dE, d MMM – E, d MMMM
 ru	MMMM	MLLLL – LLLL
 ru	MMMd	dd–d MMMMd MMM – d MMM
 ru	Md	ddd.MM–dd.MMM
+ru	available/Ehm	E h:mm a
+ru	available/Ehms	E h:mm:ss a
 ru	dateFormat/full	EEEE, d MMMM y 'г'.
 ru	dateFormat/long	d MMMM y 'г'.
 ru	dateFormat/medium	d MMM y 'г'.
@@ -6213,6 +6477,8 @@ rw	MEd	dE, dd-MM – E, dd-MMM
 rw	MMMEd	dE, d MMM – E, d MMMM
 rw	MMMd	dd–d MMMMd MMM – d MMM
 rw	Md	ddd-MM – dd-MMM
+rw	available/Ehm	E h:mm a
+rw	available/Ehms	E h:mm:ss a
 rw	generic/Gy	GG y – G yyG y–y
 rw	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
 rw	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
@@ -6249,6 +6515,8 @@ sa	glue/full	{1}, {0}
 sa	glue/long	{1}, {0}
 sa	glue/medium	{1}, {0}
 sa	glue/short	{1}, {0}
+sah	available/Ehm	E h:mm a
+sah	available/Ehms	E h:mm:ss a
 sah	dateFormat/full	y 'сыл' MMMM d 'күнэ', EEEE
 sah	dateFormat/long	y, MMMM d
 sah	dateFormat/medium	y, MMM d
@@ -6337,6 +6605,8 @@ scn	MEd	dE M/d – E M/dM
 scn	MMMEd	dE d MMM – E d MMMM
 scn	MMMd	dd–d MMMMd MMM – d MMM
 scn	Md	dM/d – M/dM
+scn	available/Ehm	E h:mm a
+scn	available/Ehms	E h:mm:ss a
 scn	dateFormat/full	EEEE d MMMM y
 scn	dateFormat/long	d MMMM y
 scn	dateFormat/medium	d MMM y
@@ -6396,6 +6666,8 @@ sd-Deva	glue/full	{1}, {0}
 sd-Deva	glue/long	{1}, {0}
 sd-Deva	glue/medium	{1}, {0}
 sd-Deva	glue/short	{1}, {0}
+se	available/Ehm	E h:mm a
+se	available/Ehms	E h:mm:ss a
 se	generic/hm	ah:mm a – h:mm ahh:mm–h:mm am
 se	generic/hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 se	hm	ah:mm a – h:mm ahh:mm–h:mm am
@@ -6477,6 +6749,10 @@ si	M	MM–M
 si	MEd	dM-d, E – M-d, EM
 si	MMMEd	dMMM-d, E – MMM-d, EMMMM-dd, E – MMM-dd, E
 si	Md	dM-d – M-dM
+si	available/EHm	E HH.mm
+si	available/EHms	E HH.mm.ss
+si	available/Ehm	E a h.mm
+si	available/Ehms	E a h.mm.ss
 si	fallback	{0} – {1}
 si	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
 si	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
@@ -6516,6 +6792,8 @@ sk	MMMEd	dE d. – E d. M.ME d. M. – E d. M.
 sk	MMMM	MLLLL – LLLL
 sk	MMMd	dd. – d. M.Md. M. – d. M.
 sk	Md	dd. M. – d. M.Md. M. – d. M.
+sk	available/Ehm	E h:mm a
+sk	available/Ehms	E h:mm:ss a
 sk	d	dd. – d.
 sk	dateFormat/full	EEEE d. MMMM y
 sk	dateFormat/long	d. MMMM y
@@ -6566,6 +6844,10 @@ sl	MMM	MMMM–MMM
 sl	MMMEd	dE, d.–E, d. MMMME, d. MMM–E, d. MMM
 sl	MMMd	dd.–d. MMMMd. MMM–d. MMM
 sl	Md	dd.–d. M.Md. M.–d. M.
+sl	available/EHm	E, HH:mm
+sl	available/EHms	E, HH:mm:ss
+sl	available/Ehm	E, h:mm a
+sl	available/Ehms	E, h:mm:ss a
 sl	d	dd.–d.
 sl	dateFormat/full	EEEE, d. MMMM y
 sl	dateFormat/long	d. MMMM y
@@ -6612,6 +6894,10 @@ smn	MMM	MLLL–LLLL
 smn	MMMEd	dMMMM E d. – E d.MMMMM E d. – MMMM E d.
 smn	MMMd	dMMM d.–d.MMMM d. – MMM d.
 smn	Md	dd.–d.M.Md.M.–d.M.
+smn	available/EHm	E H.mm
+smn	available/EHms	E H.mm.ss
+smn	available/Ehm	E h.mm a
+smn	available/Ehms	E h.mm.ss a
 smn	d	dd.–d.
 smn	dateFormat/full	cccc, MMMM d. y
 smn	dateFormat/long	MMMM d. y
@@ -6643,6 +6929,8 @@ smn	yMMMEd	dMMMM E d. – E d. yMMMMM E d. – MMMM E d. yyMMMM E d
 smn	yMMMM	MLLL–LLLL yyLLLL y – LLLL y
 smn	yMMMd	dMMMM d.–d. yMMMMM d. – MMMM d. yyMMMM d. y – MMMM d. y
 smn	yMd	dd. – d.M.yMd.M.–d.M.yyd.M.y–d.M.y
+sn	available/Ehm	E h:mm a
+sn	available/Ehms	E h:mm:ss a
 sn	generic/hm	ah:mm a – h:mm ahh:mm–h:mm am
 sn	generic/hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 sn	hm	ah:mm a – h:mm ahh:mm–h:mm am
@@ -6714,6 +7002,10 @@ sq	MMM	MMMM – MMM
 sq	MMMEd	dE, d MMM – E, d MMMM
 sq	MMMd	dd – d MMMMd MMM – d MMM
 sq	Md	dd.M – d.MM
+sq	available/EHm	E, HH:mm
+sq	available/EHms	E, HH:mm:ss
+sq	available/Ehm	E, h:mm a
+sq	available/Ehms	E, h:mm:ss a
 sq	d	dd – d
 sq	dateFormat/full	EEEE, d MMMM y
 sq	dateFormat/long	d MMMM y
@@ -6756,6 +7048,8 @@ sr	MMM	MMMM–MMM
 sr	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
 sr	MMMd	ddd.–dd. MMMMdd. MMM – dd. MMM
 sr	Md	dd. M. – d. M.M
+sr	available/Ehm	E h:mm a
+sr	available/Ehms	E h:mm:ss a
 sr	dateFormat/full	EEEE, d. MMMM y.
 sr	dateFormat/long	d. MMMM y.
 sr	dateFormat/medium	d. M. y.
@@ -6791,6 +7085,8 @@ sr-Latn	MMM	MMMM–MMM
 sr-Latn	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
 sr-Latn	MMMd	ddd.–dd. MMMMdd. MMM – dd. MMM
 sr-Latn	Md	dd. M. – d. M.M
+sr-Latn	available/Ehm	E h:mm a
+sr-Latn	available/Ehms	E h:mm:ss a
 sr-Latn	dateFormat/full	EEEE, d. MMMM y.
 sr-Latn	dateFormat/long	d. MMMM y.
 sr-Latn	dateFormat/medium	d. M. y.
@@ -6817,10 +7113,15 @@ sr-Latn	yMMMd	ddd.–dd. MMM y.Mdd. MMM – dd. MMM y.ydd. MMM y. –
 sr-Latn	yMd	dd. M. y. – d. M. y.My
 sr-Latn-ME	generic/MMMEd	dE, d. MMM – E, d. MMMM
 sr-Latn-XK	generic/MMMEd	dE, d – E, d. MMMME, d. MMM – E, d. MMM
+st	available/Ehm	E h:mm a
+st	available/Ehms	E h:mm:ss a
 st	generic/hm	ah:mm a – h:mm ahh:mm–h:mm am
 st	generic/hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 st	hm	ah:mm a – h:mm ahh:mm–h:mm am
 st	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+su	available/EHm	E HH.mm
+su	available/Ehm	E h.mm a
+su	available/Ehms	E h.mm.ss a
 su	dateFormat/full	EEEE, d MMMM y
 su	dateFormat/long	d MMMM y
 su	dateFormat/medium	d MMM y
@@ -6844,6 +7145,8 @@ sv	MMM	MMMM–MMM
 sv	MMMEd	dE d–E d MMMME d MMM–E d MMM
 sv	MMMd	dd–d MMMMd MMM–d MMM
 sv	Md	dd–d/MMd/M–d/M
+sv	available/Ehm	E h:mm a
+sv	available/Ehms	E h:mm:ss a
 sv	buddhist/GyM	Gy-MM GGGGG – y-MM GGGGGMy-MM – y-MM GGGGGy
 sv	buddhist/GyMEd	dE y-MM-dd – E y-MM-dd GGGGGGE y-MM-dd GGGG – E y-MM-dd GGGGME d/M y – E d/M y GGGGGyE y-MM-dd – E y-MM-dd GGGGG
 sv	buddhist/GyMd	dy-MM-dd – y-MM-dd GGGGGGy-MM-dd GGGGG – y-MM-dd GGGGGMy-MM-dd – y-MM-dd GGGGGy
@@ -6903,6 +7206,10 @@ sv-FI	Hm	HH.mm–H.mmmHH.mm–HH.mm
 sv-FI	Hmv	HHH.mm–HH.mm vm
 sv-FI	MEd	dE d.M–E d.MM
 sv-FI	Md	dd–d.MMd.M–d.M
+sv-FI	available/EHm	E HH.mm
+sv-FI	available/EHms	E HH.mm.ss
+sv-FI	available/Ehm	E h.mm a
+sv-FI	available/Ehms	E h.mm.ss a
 sv-FI	dateFormat/short	d.M.y
 sv-FI	generic/Md	dd–d/MMd/M–d/M
 sv-FI	hm	ah.mm a–h.mm ahh.mm–h.mm am
@@ -6926,6 +7233,8 @@ sw	MEd	dE, d/M – E, d/MM
 sw	MMMEd	dE, d MMM – E, d MMMM
 sw	MMMd	dd – d MMMMd MMM – d MMM
 sw	Md	dd/M – d/MM
+sw	available/Ehm	E h:mm a
+sw	available/Ehms	E h:mm:ss a
 sw	d	dd – d
 sw	dateFormat/full	EEEE, d MMMM y
 sw	dateFormat/long	d MMMM y
@@ -7122,6 +7431,8 @@ tg	MMM	MMMM – MMM
 tg	MMMEd	dE, MMM d – E, MMM dM
 tg	MMMd	dMMM d – dMMMM d – MMM d
 tg	Md	dM/d – M/dM
+tg	available/Ehm	E h:mm a
+tg	available/Ehms	E h:mm:ss a
 tg	d	dd – d
 tg	dateFormat/full	EEEE, dd MMMM y
 tg	dateFormat/long	dd MMMM y
@@ -7184,6 +7495,7 @@ th	MMMEEEEd	dEEEEที่ d – EEEEที่ d MMMMEEEEที่ d MMM – 
 th	MMMEd	dE d – E d MMMME d MMM – E d MMM
 th	MMMd	dd–d MMMMd MMM – d MMM
 th	Md	dd/M – d/MM
+th	available/EHm	E HH:mm น.
 th	buddhist/Hm	HH:mm–H:mmm
 th	buddhist/MEd	dE d – E d/MM
 th	buddhist/MMMEd	dE d – E d MMMME d MMM – E d MMM
@@ -7247,6 +7559,10 @@ ti	MMM	MMMM–MMM
 ti	MMMEd	dE፣ d MMM – E፣ d MMMM
 ti	MMMd	dd–d MMMMd MMM – d MMM
 ti	Md	dd/M – d/MM
+ti	available/EHm	E፣ HH:mm
+ti	available/EHms	E፣ HH:mm:ss
+ti	available/Ehm	E፣ h:mm a
+ti	available/Ehms	E፣ h:mm:ss a
 ti	dateFormat/full	EEEE፣ d MMMM y
 ti	dateFormat/long	MMMM d, y
 ti	dateFormat/medium	MMM d, y
@@ -7295,6 +7611,8 @@ tk	MMM	MMMM–MMM
 tk	MMMEd	dd MMM E – d MMM EM
 tk	MMMd	dd – d MMMMd MMM – d MMM
 tk	Md	ddd.MM – dd.MMM
+tk	available/Ehm	E h:mm a
+tk	available/Ehms	E h:mm:ss a
 tk	dateFormat/full	d MMMM y EEEE
 tk	dateFormat/long	d MMMM y
 tk	dateFormat/medium	d MMM y
@@ -7326,6 +7644,8 @@ tk	yMMMEd	dd MMM y E – d MMM y EMy
 tk	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
 tk	yMMMd	dd – d MMM yMd MMM – d MMM yyd MMM y – d MMM y
 tk	yMd	ddd.MM.y – dd.MM.yMy
+tn	available/Ehm	E h:mm a
+tn	available/Ehms	E h:mm:ss a
 tn	generic/glue/full	{1} {0}
 tn	generic/glue/long	{1} {0}
 tn	generic/glue/medium	{1} {0}
@@ -7354,6 +7674,8 @@ to	MMM	MLLL – LLL
 to	MMMEd	dE d MMM – E d MMMM
 to	MMMd	dd – d MMMMd MMM – d MMM
 to	Md	dd/M – d/MM
+to	available/Ehm	E h:mm a
+to	available/Ehms	E h:mm:ss a
 to	d	dd – d
 to	dateFormat/full	EEEE d MMMM y
 to	dateFormat/long	d MMMM y
@@ -7408,6 +7730,8 @@ tr	MMM	MMMM–MMM
 tr	MMMEd	dd MMM E – d MMM EM
 tr	MMMd	dd – d MMMMd MMM – d MMM
 tr	Md	dd.M – d.MM
+tr	available/Ehm	E a h:mm
+tr	available/Ehms	E a h:mm:ss
 tr	dateFormat/full	d MMMM y EEEE
 tr	dateFormat/long	d MMMM y
 tr	dateFormat/medium	d MMM y
@@ -7441,6 +7765,8 @@ tr	yMMMEd	dd MMM y E – d MMM y EMy
 tr	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
 tr	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
 tr	yMd	ddd.MM.y – dd.MM.yMy
+ts	available/Ehm	E h:mm a
+ts	available/Ehms	E h:mm:ss a
 ts	generic/hm	ah:mm a – h:mm ahh:mm–h:mm am
 ts	generic/hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 ts	hm	ah:mm a – h:mm ahh:mm–h:mm am
@@ -7456,6 +7782,8 @@ tt	MEd	ddd.MM, E – dd.MM, EM
 tt	MMMEd	dd MMM, E – d MMM, EM
 tt	MMMd	dd–d MMMMd MMM – d MMM
 tt	Md	ddd.MM – dd.MMM
+tt	available/EHm	E, HH:mm
+tt	available/EHms	E, HH:mm:ss
 tt	dateFormat/full	d MMMM, y 'ел', EEEE
 tt	dateFormat/long	d MMMM, y 'ел'
 tt	dateFormat/medium	d MMM, y 'ел'
@@ -7498,6 +7826,8 @@ twq	dateFormat/short	d/M/y
 tyv	Gy	GG y'ч' – G y'ч'yG y–y'чч'
 tyv	H	HHH–HH'ш'
 tyv	Hv	HHH–HH'ш' v
+tyv	available/Ehm	E, h:mm a
+tyv	available/Ehms	E, h:mm:ss a
 tyv	dateFormat/full	y'ч' MMMM d, EEEE
 tyv	dateFormat/long	y'ч' MMMM d
 tyv	dateFormat/medium	y'ч' MMM d
@@ -7578,6 +7908,8 @@ uk	MEd	dE, dd.MM – E, dd.MMM
 uk	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 uk	MMMd	dd–d MMMMd MMM – d MMM
 uk	Md	ddd.MM – dd.MMM
+uk	available/Ehm	E h:mm a
+uk	available/Ehms	E h:mm:ss a
 uk	dateFormat/full	EEEE, d MMMM y 'р'.
 uk	dateFormat/long	d MMMM y 'р'.
 uk	dateFormat/medium	d MMM y 'р'.
@@ -7659,6 +7991,10 @@ uz	MMM	MMMM–MMM
 uz	MMMEd	dE, d-MMM – E, d-MMMM
 uz	MMMd	dd – d-MMMMd-MMM – d-MMM
 uz	Md	ddd/MM – dd/MMM
+uz	available/EHm	E, HH:mm
+uz	available/EHms	E, HH:mm:ss
+uz	available/Ehm	E, h:mm a
+uz	available/Ehms	E, h:mm:ss a
 uz	dateFormat/full	EEEE, d-MMMM, y
 uz	dateFormat/long	d-MMMM, y
 uz	dateFormat/medium	d-MMM, y
@@ -7706,6 +8042,10 @@ uz-Cyrl	MMM	MMMM–MMM
 uz-Cyrl	MMMEd	dE, d MMM – E, d MMMM
 uz-Cyrl	MMMd	dd – d MMMMd MMM – d MMM
 uz-Cyrl	Md	ddd/MM – dd/MMM
+uz-Cyrl	available/EHm	E, HH:mm
+uz-Cyrl	available/EHms	E, HH:mm:ss
+uz-Cyrl	available/Ehm	E, h:mm a
+uz-Cyrl	available/Ehms	E, h:mm:ss a
 uz-Cyrl	dateFormat/full	EEEE, dd MMMM, y
 uz-Cyrl	dateFormat/long	d MMMM, y
 uz-Cyrl	dateFormat/medium	d MMM, y
@@ -7820,6 +8160,10 @@ vi	MMM	MMMM – MMM
 vi	MMMEd	dE, d MMM – E, d MMMM
 vi	MMMd	dd – d MMMMd MMM – d MMM
 vi	Md	dd/M – d/MM
+vi	available/EHm	HH:mm E
+vi	available/EHms	HH:mm:ss E
+vi	available/Ehm	h:mm a E
+vi	available/Ehms	h:mm:ss a E
 vi	buddhist/Bh	Bh B – h Bhh – h B
 vi	buddhist/GyMEd	dE, dd-MM-y – E, dd-MM-y GGGGGGE, dd-MM-y GGGGG – E, dd-MM-y GGGGGME, dd-MM-y – E, dd-MM-y GGGGGy
 vi	buddhist/GyMd	ddd-MM-y – dd-MM-y GGGGGGdd-MM-y GGGGG – dd-MM-y GGGGGMdd-MM-y – dd-MM-y GGGGGy
@@ -7907,6 +8251,8 @@ wae	MMM	MMMM – MMM
 wae	MMMEd	dE, d. MMM – E, d. MMMM
 wae	MMMd	dd. – d. MMMM
 wae	Md	dd. MMM – d. MMMM
+wae	available/Ehm	E h:mm a
+wae	available/Ehms	E h:mm:ss a
 wae	d	dd – d
 wae	dateFormat/full	EEEE, d. MMMM y
 wae	dateFormat/long	d. MMMM y
@@ -7929,6 +8275,8 @@ wae	yMMM	MMMM – MMM yyMMM y – MMM y
 wae	yMMMEd	dE, d. – E, d. MMM yME, d. MMM – E, d. MMM yyE, d. MMM y – E, d. MMM y
 wae	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
 wae	yMMMd	dd. – d. MMM yMd. MMM – d. MMM yyd. MMM y – d. MMM y
+wo	available/Ehm	E h:mm a
+wo	available/Ehms	E h:mm:ss a
 wo	dateFormat/full	EEEE, d MMM, y
 wo	dateFormat/long	d MMMM, y
 wo	dateFormat/medium	d MMM, y
@@ -7943,6 +8291,8 @@ xh	MMM	MMMM – MMM
 xh	MMMEd	dE, MMM d – E, MMM dM
 xh	MMMd	dMMM d – dMMMM d – MMM d
 xh	Md	dM/d – M/dM
+xh	available/Ehm	E h:mm a
+xh	available/Ehms	E h:mm:ss a
 xh	d	dd – d
 xh	dateFormat/full	EEEE, MMMM d, y
 xh	dateFormat/long	MMMM d, y
@@ -8047,6 +8397,8 @@ yo	GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
 yo	GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
 yo	GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
 yo	GyMd	dM/d/y – M/d/y GGM/d/y G – M/d/y GMM/d/y – M/d/y Gy
+yo	available/Ehm	E h:mm a
+yo	available/Ehms	E h:mm:ss a
 yo	dateFormat/full	EEEE, d MMM y
 yo	dateFormat/long	d MMM y
 yo	dateFormat/medium	d MM y
@@ -8086,6 +8438,10 @@ yrl	MMM	MMMM – MMM
 yrl	MMMEd	dE, d – E, d MMMME, d MMM – E, d MMM
 yrl	MMMd	dd – d MMMMd MMM – d MMM
 yrl	Md	ddd/MM – dd/MMM
+yrl	available/EHm	E, HH:mm
+yrl	available/EHms	E, HH:mm:ss
+yrl	available/Ehm	E, h:mm a
+yrl	available/Ehms	E, h:mm:ss a
 yrl	d	dd – d
 yrl	dateFormat/full	EEEE, d MMMM y
 yrl	dateFormat/long	d MMMM y
@@ -8148,6 +8504,8 @@ yue	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 yue	MMMM	MLLLL至LLLL
 yue	MMMd	dM月d日至d日MM月d日至M月d日
 yue	Md	dM/d至M/dM
+yue	available/Ehm	E ah:mm
+yue	available/Ehms	E ah:mm:ss
 yue	d	dd日至d日
 yue	dateFormat/full	y年M月d日 EEEE
 yue	dateFormat/long	y年M月d日
@@ -8203,6 +8561,8 @@ yue-Hans	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 yue-Hans	MMMM	MLLLL至LLLL
 yue-Hans	MMMd	dM月d日至d日MM月d日至M月d日
 yue-Hans	Md	dM/d至M/dM
+yue-Hans	available/Ehm	E ah:mm
+yue-Hans	available/Ehms	E ah:mm:ss
 yue-Hans	d	dd日至d日
 yue-Hans	dateFormat/full	y年M月d日 EEEE
 yue-Hans	dateFormat/long	y年M月d日
@@ -8260,6 +8620,10 @@ zh	MMM	MMMM – MMM
 zh	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 zh	MMMd	dM月d日至d日MM月d日至M月d日
 zh	Md	dM/d – M/dM
+zh	available/EHm	EHH:mm
+zh	available/EHms	EHH:mm:ss
+zh	available/Ehm	Eah:mm
+zh	available/Ehms	Eah:mm:ss
 zh	buddhist/MMM	MMMM – MMM
 zh	d	dd–d日
 zh	dateFormat/full	y年M月d日EEEE
@@ -8366,6 +8730,8 @@ zh-Hant	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 zh-Hant	MMMM	MLLLL至LLLL
 zh-Hant	MMMd	dM月d日至d日MM月d日至M月d日
 zh-Hant	Md	dM/d至M/dM
+zh-Hant	available/Ehm	EBh:mm
+zh-Hant	available/Ehms	EBh:mm:ss
 zh-Hant	d	dd日至d日
 zh-Hant	dateFormat/full	y年M月d日 EEEE
 zh-Hant	dateFormat/long	y年M月d日
@@ -8413,6 +8779,8 @@ zh-Hant	yMMMd	dy年M月d日至d日My年M月d日至M月d日yy年M月d日至y
 zh-Hant	yMd	dy/M/d至y/M/dMy
 zh-Hant-HK	MEd	dd/M（E） 至 d/M（E）M
 zh-Hant-HK	Md	dd/M 至 d/MM
+zh-Hant-HK	available/Ehm	E ah:mm
+zh-Hant-HK	available/Ehms	E ah:mm:ss
 zh-Hant-HK	dateFormat/full	y年M月d日EEEE
 zh-Hant-HK	dateFormat/short	d/M/y
 zh-Hant-HK	generic/MEd	dd/M（E） 至 d/M（E）M
@@ -8444,6 +8812,8 @@ zu	MEd	dE, M/d – E, M/dM
 zu	MMM	MMMM – MMM
 zu	MMMEd	dE, MMM d – E, MMM dM
 zu	Md	dM/d – M/dM
+zu	available/Ehm	E h:mm a
+zu	available/Ehms	E h:mm:ss a
 zu	buddhist/GyM	GGGGGG y-MM – GGGGG y-MMMGGGGG y-MM – y-MMy
 zu	buddhist/GyMEd	dGGGGG y-MM-dd, E – y-MM-dd, EGGGGGG y-MM-dd, E – GGGGG y-MM-dd, EMGGGGG y-MM-dd, E – y-MM-dd, Ey
 zu	buddhist/GyMd	dGGGGG y-MM-dd – y-MM-ddGGGGGG y-MM-dd – GGGGG y-MM-ddMGGGGG y-MM-dd – y-MM-ddy

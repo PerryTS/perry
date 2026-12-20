@@ -1278,8 +1278,70 @@ export function widgetSetOnMouseUp(widget: Widget, callback: (e: PointerEvent) =
  * Fire continuously while the pointer is over the widget. On macOS,
  * duplicate same-position events are coalesced to one call per
  * (x, y) pair. See `widgetSetOnMouseDown`.
+ *
+ * While a button is held after a press on the widget, its moves and
+ * the release keep coming to that widget, also outside it (with x/y
+ * outside its bounds), as a browser captures a drag. macOS.
  */
 export function widgetSetOnMouseMove(widget: Widget, callback: (e: PointerEvent) => void): void;
+
+/**
+ * Fire when the wheel or a trackpad scrolls over the widget. `dx`/`dy`
+ * are the scroll in points as the web's `WheelEvent.deltaX`/`deltaY`
+ * give it: positive is right and down. A wheel that scrolls by lines
+ * counts 40 points a line, as Chrome does. `x`/`y` are where the pointer
+ * is in the widget, from its top left. Setting it again replaces the
+ * callback.
+ *
+ * macOS. On the other platforms the callback is kept but not called yet.
+ */
+export function widgetSetOnWheel(widget: Widget, callback: (dx: number, dy: number, x: number, y: number) => void): void;
+
+/**
+ * Fire with the widget's size in points: once with the size it has
+ * (after the current event, when the layout has run), then each time the
+ * size changes, as a `ResizeObserver` does. A move that keeps the size
+ * does not fire. Setting it again replaces the callback, and the new one
+ * hears the current size too. The size is in points: multiply by the
+ * screen's scale for pixels.
+ *
+ * macOS. On the other platforms the callback is kept but not called yet.
+ */
+export function widgetSetOnResize(widget: Widget, callback: (width: number, height: number) => void): void;
+
+/**
+ * Lock the pointer to the widget, as the web's `requestPointerLock`:
+ * the cursor is hidden and held in the middle of the widget, and moves
+ * arrive through `onPointerDelta`. Returns `true` when the pointer is
+ * locked. It is `false` when the widget's window is not the focused
+ * window, and on platforms that cannot lock the pointer yet (all but
+ * macOS).
+ *
+ * The lock ends with `unlockPointer`, or when the window loses the
+ * focus (then `onPointerLockLost` fires).
+ */
+export function widgetLockPointer(widget: Widget): boolean;
+
+/** End a pointer lock: the cursor shows and moves again. Does nothing when nothing is locked. */
+export function unlockPointer(): void;
+
+/**
+ * Fire on every move of the pointer, locked or not, with how far it
+ * moved in points: `dx`/`dy` as the web's `movementX`/`movementY`
+ * (positive is right and down). While the pointer is locked this is
+ * the only way to follow it. One callback for the app; setting it again
+ * replaces it.
+ *
+ * macOS. On the other platforms the callback is kept but not called yet.
+ */
+export function onPointerDelta(callback: (dx: number, dy: number) => void): void;
+
+/**
+ * Fire when a pointer lock ends without `unlockPointer`: the window lost
+ * the focus (another app, Cmd-Tab). One callback for the app; setting it
+ * again replaces it.
+ */
+export function onPointerLockLost(callback: () => void): void;
 /** Animate opacity to `target` over `durationSecs` seconds. */
 export function widgetAnimateOpacity(widget: Widget, target: number, durationSecs: number): void;
 /** Animate position by `(dx, dy)` pixels over `durationSecs` seconds. */

@@ -5774,6 +5774,7 @@ dependencies = [
  "x25519-dalek",
  "x448",
  "x509-cert",
+ "zeroize",
  "zstd",
 ]
 
@@ -5794,7 +5795,10 @@ dependencies = [
 name = "perry-tls-session"
 version = "0.5.1663"
 dependencies = [
+ "ring",
+ "rustls-webpki",
  "turnloop-tls",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -6114,6 +6118,7 @@ name = "perry-wpfacts"
 version = "0.5.1663"
 dependencies = [
  "perry-abi",
+ "perry-api-manifest",
  "perry-dispatch",
  "perry-hir",
  "perry-parser",

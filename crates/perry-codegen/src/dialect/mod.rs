@@ -212,54 +212,43 @@ fn parse_header(header: &str) -> Result<ParsedHeader> {
         .ok_or_else(|| anyhow!("define line missing open brace"))?
         .trim_end();
 
-    let mut toks = rest.split_whitespace().peekable();
-    let mut linkage = None;
-    if let Some(&t) = toks.peek() {
-        match t {
-            "internal" => {
-                linkage = Some(Linkage::Internal);
-                toks.next();
-            }
-            "private" => {
-                linkage = Some(Linkage::Private);
-                toks.next();
-            }
-            "linkonce_odr" => {
-                linkage = Some(Linkage::LinkOnceODR);
-                toks.next();
-            }
-            "weak_odr" => {
-                linkage = Some(Linkage::WeakODR);
-                toks.next();
-            }
-            "available_externally" => {
-                linkage = Some(Linkage::AvailableExternally);
-                toks.next();
-            }
-            // Explicit default linkage (init_body functions carry it).
-            "external" => {
-                toks.next();
-            }
-            _ => {}
-        }
-    }
-    let mut preserve_none = false;
-    if toks.peek() == Some(&crate::inst::PRESERVE_NONE_CC) {
-        preserve_none = true;
-        toks.next();
-    }
-    let preserve_most = toks.peek() == Some(&"preserve_mostcc");
-    if preserve_most {
-        toks.next();
-    }
-    let ret_tok = toks
-        .next()
-        .ok_or_else(|| anyhow!("define line missing return type"))?
-        .to_string();
-
+    // Linkage, calling convention and return type stand before the name.
+    // The return type is all of the text left there: a type can hold
+    // spaces (`<2 x i64>`, the pair a view hold's refresh helper returns;
+    // `ptr addrspace(1)`), so it is not one whitespace token.
     let at = rest
         .find('@')
         .ok_or_else(|| anyhow!("define line missing @name"))?;
+    let mut head = rest[..at].trim();
+    let mut word = |w: &str| match head.strip_prefix(w) {
+        Some(tail) if tail.is_empty() || tail.starts_with(char::is_whitespace) => {
+            head = tail.trim_start();
+            true
+        }
+        _ => false,
+    };
+    let linkage = if word("internal") {
+        Some(Linkage::Internal)
+    } else if word("private") {
+        Some(Linkage::Private)
+    } else if word("linkonce_odr") {
+        Some(Linkage::LinkOnceODR)
+    } else if word("weak_odr") {
+        Some(Linkage::WeakODR)
+    } else if word("available_externally") {
+        Some(Linkage::AvailableExternally)
+    } else {
+        // Explicit default linkage (init_body functions carry it).
+        word("external");
+        None
+    };
+    let preserve_none = word(crate::inst::PRESERVE_NONE_CC);
+    let preserve_most = word("preserve_mostcc");
+    if head.is_empty() {
+        bail!("define line missing return type");
+    }
+    let ret_tok = head.to_string();
+
     let after = &rest[at + 1..];
     let paren = after
         .find('(')
@@ -1007,6 +996,10 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         }
         // Pure numeric helpers use the same callsite effects on the text
         // and native construction paths, including in split codegen units.
+        // `memory(read)`: LLVM 22's MemoryEffects holds two bits per
+        // location (argument, inaccessible, errno, other and the two target
+        // memories), `Ref` = 1 in each.
+        const MEMORY_EFFECTS_READ: u64 = 0b0101_0101_0101;
         let mut trailing_attr = trailing_attr;
         loop {
             let (attr, rest) = trailing_attr
@@ -1015,6 +1008,9 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
             let (kind, value) = match attr {
                 "nounwind" | "willreturn" | "noinline" => (attr, 0),
                 "memory(none)" => ("memory", 0),
+                // The view hold refresh helper (`expr/ta_hold.rs`
+                // `emit_refresh`) only reads.
+                "memory(read)" => ("memory", MEMORY_EFFECTS_READ),
                 _ => break,
             };
             let id = inkwell::attributes::Attribute::get_named_enum_kind_id(kind);

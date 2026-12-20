@@ -323,6 +323,24 @@ cp -R /tmp/snap/. tests/parity/snapshots/linux-fast/
 New entries land as `category: untriaged`; give each an issue and a reason before
 merging. A crash is never accepted into a snapshot (`parity.py` refuses).
 
+To generate or re-baseline the Windows `fast`-mode gap snapshot
+(`tests/parity/snapshots/windows-fast/`, #10406), dispatch the isolated
+`windows-parity-snapshots` suite on `test.yml`:
+
+```bash
+gh workflow run test.yml --ref <branch> -f suite=windows-parity-snapshots
+# wait for the run, then:
+gh run download <run-id> -n windows-parity-snapshots -D /tmp/win-snap
+cp -R /tmp/win-snap/. tests/parity/snapshots/
+# resolve any unaccepted crashes reported by `windows-parity-snapshots / accept`,
+# fill in `issue` / `reason` for every new entry, then commit
+```
+
+This suite runs only on `workflow_dispatch` (never on PR, sweep, or full tiers)
+and uploads `tests/parity/snapshots/windows*` even if `parity.py accept` exits 1
+due to unparkable crashes so the non-crash baseline and crash list can be
+inspected together.
+
 The full tier's `parity` job is judged by `tests/parity/snapshots/linux-auto/`.
 Re-baseline it from a full run's shard reports:
 

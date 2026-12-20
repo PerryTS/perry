@@ -138,6 +138,44 @@ enum Admission {
     Proven,
 }
 
+/// R-DV-LANE: `PERRY_DV_LANE=0` (`off`, `false`) restores the lowering
+/// without the lane note and without the ToInt32 operand leaf.
+pub(crate) fn lane_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_DV_LANE").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// R-DV-LANE: `e` is `dv.getInt8/Uint8/Int16/Uint16/Int32/Uint32(..)` at a
+/// facts-proven site ([`Admission::Proven`]: every receiver is a DataView
+/// birth and the member is the intrinsic). Such a call returns an integer
+/// Number of the element type's range or throws (ECMA-262 25.3.1.5
+/// GetViewValue step 13, 25.1.3.17 RawBytesToNumeric), whichever lowering
+/// takes it: ToNumeric of it is the identity and its ToInt32 (7.1.6) is its
+/// low 32 bits. `Some(bits)`: the value `v` satisfies `|v| < 2^bits`.
+pub(crate) fn int_read_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    if !lane_enabled() {
+        return None;
+    }
+    let Expr::Call { callee, .. } = e else {
+        return None;
+    };
+    let Expr::PropertyGet { property, .. } = callee.as_ref() else {
+        return None;
+    };
+    let (false, kind_code @ 0..=5) = classify_data_view_accessor(property)? else {
+        return None;
+    };
+    if !crate::builtin_proto::native_member_proven(ctx, callee) {
+        return None;
+    }
+    inline_width(kind_code).map(|bytes| bytes * 8)
+}
+
 /// Does the receiver's declared type name `DataView` (alone, or beside
 /// `null` / `undefined`)? Only a selector: the cell test decides.
 pub(crate) fn declared_data_view(ctx: &FnCtx<'_>, object: &Expr) -> bool {
@@ -419,14 +457,26 @@ fn emit_inline(
     let blk = ctx.block();
     // Step 3: an exact integer offset in [0, 2^31) with offset + width <= length.
     let key = &lowered[0];
-    let converted = blk.fptosi(DOUBLE, key, I32);
-    // Out of range or NaN, `fptosi` is poison; frozen, it is some i32 that
-    // cannot convert back to the key, so the round trip rejects it.
-    let index = blk.freeze(I32, &converted);
-    let back = blk.sitofp(I32, &index, DOUBLE);
-    let exact = blk.fcmp("oeq", &back, key);
-    let non_negative = blk.icmp_sge(I32, &index, "0");
-    let index = blk.zext(I32, &index, I64);
+    let (exact, non_negative, index) = match blk.exact_double_source(key) {
+        // The key is `sitofp` of an exact i64 (an integer chain, an
+        // i64-slot local): an offset iff `0 <= k < 2^31`, one unsigned
+        // compare, and no conversion back.
+        Some(k) => {
+            let in_range = blk.icmp_ult(I64, &k, "2147483648");
+            (String::from("true"), in_range, k)
+        }
+        None => {
+            let converted = blk.fptosi(DOUBLE, key, I32);
+            // Out of range or NaN, `fptosi` is poison; frozen, it is some
+            // i32 that cannot convert back to the key, so the round trip
+            // rejects it.
+            let index = blk.freeze(I32, &converted);
+            let back = blk.sitofp(I32, &index, DOUBLE);
+            let exact = blk.fcmp("oeq", &back, key);
+            let non_negative = blk.icmp_sge(I32, &index, "0");
+            (exact, non_negative, blk.zext(I32, &index, I64))
+        }
+    };
     let end = blk.add(I64, &index, &width.to_string());
     let len = blk.zext(I32, &cell.len, I64);
     let in_bounds = blk.icmp_ule(I64, &end, &len);
@@ -560,9 +610,16 @@ fn emit_inline(
         // the element type's range (GetViewValue, RawBytesToNumeric) or
         // throws: its i32 bits are exact (`fptoui` for Uint32). Frozen, a
         // conversion can never be poison. The merged lane converts to a Number
-        // once, so a ToInt32 / ToUint32 consumer (`Math.imul`, `|`, `&`, `^`,
-        // the shifts, an Int32Array store) reads the integer bits directly:
-        // `fptosi (uitofp i32 x)` folds to `x`.
+        // once.
+        //
+        // R-DV-LANE: that Number is exactly the lane's integer, and the
+        // function says so (`note_exact_double`, INTSUM1's record: an i64
+        // with |v| < 2^53 defined beside its double). A ToInt32 / ToUint32
+        // consumer (`Math.imul`, `|`, `&`, `^`, the shifts, an integer
+        // typed-array store or key) in any later block then takes the
+        // integer: `toint32_wrap` is `trunc` of it, the lane itself. Without
+        // the record the consumer ran the complete inline ToInt32 on the
+        // double (LLVM folds `fptosi (uitofp x)`, not the guarded tower).
         let blk = ctx.block();
         let converted = if kind_code == 5 {
             blk.fptoui(DOUBLE, &slow_value, I32)
@@ -575,10 +632,21 @@ fn emit_inline(
         ctx.current_block = done;
         let blk = ctx.block();
         let merged = blk.phi(I32, &[(&fast, &fast_end), (&slow_lane, &slow_end)]);
-        return match kind_code {
-            1 | 3 | 5 => blk.uitofp(I32, &merged, DOUBLE),
-            _ => blk.sitofp(I32, &merged, DOUBLE),
+        let unsigned = matches!(kind_code, 1 | 3 | 5);
+        if !lane_enabled() {
+            return if unsigned {
+                blk.uitofp(I32, &merged, DOUBLE)
+            } else {
+                blk.sitofp(I32, &merged, DOUBLE)
+            };
+        }
+        let (wide, number) = if unsigned {
+            (blk.zext(I32, &merged, I64), blk.uitofp(I32, &merged, DOUBLE))
+        } else {
+            (blk.sext(I32, &merged, I64), blk.sitofp(I32, &merged, DOUBLE))
         };
+        blk.note_exact_double(&number, &wide);
+        return number;
     }
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);

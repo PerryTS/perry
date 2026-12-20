@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@opentui/solid": "0.9.13",
-    "solid-js": "1.9.12"
+    "solid-js": "1.9.20"
   },
   "perry": {
     "packageAliases": { "@opentui/solid": "./host.ts" }

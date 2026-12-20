@@ -395,7 +395,7 @@ pub(crate) fn builtin_member_name(name: &str) -> bool {
 }
 
 /// The families of a primitive mask (`null`/`undefined` have none).
-pub(super) fn prim_families(p: u16) -> impl Iterator<Item = Family> {
+pub(crate) fn prim_families(p: u16) -> impl Iterator<Item = Family> {
     [
         (prim::STR, Family::Str),
         (prim::NUM, Family::Num),
@@ -785,6 +785,13 @@ pub(super) enum NsProto {
     Constructor(BuiltinNs),
     /// An undescribed chain; the family only preserves generic call summaries.
     Unknown(Family),
+    /// An ordinary object (never callable) whose [[Prototype]] is the realm
+    /// prototype its declaration names (`RealmEntry::proto`:
+    /// `node:crypto.webcrypto`'s is `Crypto.prototype`, a host array's
+    /// `Array.prototype`): its [[Prototype]] value is that prototype's token
+    /// (`stand_in_proto_value`); the members of that chain are not described
+    /// here.
+    Realm(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -934,20 +941,24 @@ fn proto_inherited(
 }
 
 /// `Worker.prototype`'s realm declaration when a Worker's member `name` is
-/// neither one of the Worker's own keys nor `Worker.prototype`'s (the
-/// runtime's declaration, perry-runtime-manifest `worker_shape`): the
+/// neither one of the Worker's own keys (the runtime's list,
+/// perry-runtime-manifest `worker_shape`) nor an accessor that
+/// `Worker.prototype`'s realm declaration gives it (its metadata getters): the
 /// runtime Worker (`worker_object_with_id`) has the worker_threads
 /// constructor's prototype as its [[Prototype]], whose declared chain is
 /// `EventEmitter.prototype`, then `Object.prototype`.
 pub(super) fn worker_inherited(name: &str) -> Option<&'static RealmEntry> {
-    use perry_runtime_manifest::worker_shape::{WORKER_OWN_KEYS, WORKER_PROTOTYPE_ACCESSORS};
+    use perry_hir::realm_manifest::RealmOwnValue;
+    use perry_runtime_manifest::worker_shape::WORKER_OWN_KEYS;
+    let proto = realm_entry("node:worker_threads.Worker.prototype")
+        .filter(|e| e.kind == RealmKind::Prototype)?;
     let own = name.starts_with(super::WK_PREFIX)
         || WORKER_OWN_KEYS.contains(&name)
-        || WORKER_PROTOTYPE_ACCESSORS.contains(&name);
-    if own {
-        return None;
-    }
-    realm_entry("node:worker_threads.Worker.prototype").filter(|e| e.kind == RealmKind::Prototype)
+        || proto
+            .own
+            .iter()
+            .any(|p| realm_key_is(p, name) && matches!(p.value, RealmOwnValue::Accessor { .. }));
+    (!own).then_some(proto)
 }
 
 /// The lookup of `name` (spelled as atoms are) on the chain of `born`
@@ -1128,6 +1139,22 @@ pub(crate) fn realm_declared_own(ns: BuiltinNs) -> Option<&'static [RealmOwn]> {
     match ns_statics(ns).members {
         Some(Own::Realm(own)) => Some(own),
         _ => None,
+    }
+}
+
+/// The [[Prototype]] the realm declares for host object `name`
+/// (`RealmEntry::proto`): `Object.prototype`, or another prototype the realm
+/// declares (`NsProto::Realm`). No declaration, or none of its prototype:
+/// `Object.prototype`, as every module object is born.
+fn declared_object_proto(name: &str) -> NsProto {
+    match realm_entry(name).and_then(|e| e.proto) {
+        Some(p)
+            if p != "Object.prototype"
+                && realm_entry(p).is_some_and(|e| e.kind == RealmKind::Prototype) =>
+        {
+            NsProto::Realm(p)
+        }
+        _ => NsProto::Object,
     }
 }
 
@@ -1404,9 +1431,10 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         BuiltinNs::ReadlineStdinHandle => (NsProto::Unknown(Family::Object), None),
         // `Other`, the HIR global sentinel (what a bare global name is read
         // off), is the global object: an ordinary object, not callable.
-        BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process | BuiltinNs::Module(_) => {
-            (NsProto::Object, None)
-        }
+        BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process => (NsProto::Object, None),
+        // A host object the realm declares: its [[Prototype]] is the one its
+        // declaration names, `Object.prototype` for a module object.
+        BuiltinNs::Module(name) => (declared_object_proto(name), None),
         BuiltinNs::Require => (NsProto::Unknown(Family::Function), None),
     };
     NsStatics {
@@ -1895,7 +1923,7 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
         NsProto::Function => Some(member(Family::Function, name)),
         NsProto::Object => Some(member(Family::Object, name)),
         NsProto::Constructor(parent) => described_member(ns_statics(parent), name),
-        NsProto::Unknown(_) => None,
+        NsProto::Unknown(_) | NsProto::Realm(_) => None,
     }
 }
 
@@ -1918,7 +1946,7 @@ pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
         match d.prototype {
             NsProto::Function => return true,
             NsProto::Constructor(parent) => at = parent,
-            NsProto::Object | NsProto::Unknown(_) => return false,
+            NsProto::Object | NsProto::Unknown(_) | NsProto::Realm(_) => return false,
         }
     }
 }
@@ -1930,7 +1958,7 @@ pub(super) fn ns_chain(ns: BuiltinNs) -> Family {
     loop {
         match prototype {
             NsProto::Function => return Family::Function,
-            NsProto::Object => return Family::Object,
+            NsProto::Object | NsProto::Realm(_) => return Family::Object,
             NsProto::Constructor(parent) => prototype = ns_statics(parent).prototype,
             NsProto::Unknown(family) => return family,
         }
@@ -1941,12 +1969,15 @@ pub(super) fn ns_chain(ns: BuiltinNs) -> Family {
 /// describes its [[Prototype]] as `Object.prototype` (`NsProto::Object`:
 /// `Reflect`, `JSON`, `Math`, the global object, `process`, a node module
 /// namespace object, a host object declared with that prototype such as
-/// `console`). Every realm function object has `Function.prototype` or a
+/// `console`) or as another declared prototype object (`NsProto::Realm`). Every realm function object has `Function.prototype` or a
 /// constructor as its [[Prototype]] (CreateBuiltinFunction, ECMA-262
 /// 10.3.4), and [[Call]] is fixed at birth. An undescribed chain
 /// (`NsProto::Unknown`) may be a function.
 pub(super) fn ns_ordinary_object(ns: BuiltinNs) -> bool {
-    matches!(ns_statics(ns).prototype, NsProto::Object)
+    matches!(
+        ns_statics(ns).prototype,
+        NsProto::Object | NsProto::Realm(_)
+    )
 }
 
 /// What a key that may name any member reads on the family's chain
@@ -1982,7 +2013,7 @@ pub(super) fn described(fam: Family) -> bool {
 /// The names on family `fam`'s intrinsic chain: its own prototype's, then
 /// the `Object.prototype` ones it does not shadow (`member`'s order).
 /// `None`: the family has no member table.
-pub(super) fn chain_names(fam: Family) -> Option<impl Iterator<Item = &'static str>> {
+pub(crate) fn chain_names(fam: Family) -> Option<impl Iterator<Item = &'static str>> {
     let own = own_table(fam)?;
     let object = OBJECT.iter().filter(move |(n, _)| find(own, n).is_none());
     Some(own.iter().chain(object).map(|(n, _)| *n))
@@ -1999,7 +2030,7 @@ pub(super) fn ns_static_names(ns: BuiltinNs) -> Option<Vec<String>> {
         match d.prototype {
             NsProto::Function | NsProto::Object => return Some(out),
             NsProto::Constructor(parent) => d = ns_statics(parent),
-            NsProto::Unknown(_) => return None,
+            NsProto::Unknown(_) | NsProto::Realm(_) => return None,
         }
     }
 }
@@ -2041,7 +2072,7 @@ fn runtime_member_description() {
             }
             NsProto::Object => out.extend(OBJECT.iter().map(|(key, _)| key.to_string())),
             NsProto::Constructor(parent) => return keys(ns_statics(parent), out),
-            NsProto::Unknown(_) => return false,
+            NsProto::Unknown(_) | NsProto::Realm(_) => return false,
         }
         true
     }

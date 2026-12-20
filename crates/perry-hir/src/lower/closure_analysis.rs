@@ -372,7 +372,9 @@ fn widen_mutable_captures_expr(
         Expr::ArrayPush { value, .. } | Expr::ArrayPushSpread { source: value, .. } => {
             widen_mutable_captures_expr(value, scope_mutable);
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children_mut(expr, &mut |child| {
+            widen_mutable_captures_expr(child, scope_mutable)
+        }),
     }
 }
 
@@ -684,7 +686,9 @@ fn collect_closure_assigned_expr(expr: &Expr, out: &mut std::collections::HashSe
             }
         }
         Expr::JsCreateCallback { closure, .. } => collect_closure_assigned_expr(closure, out),
-        _ => {}
+        _ => crate::walker::walk_expr_children(expr, &mut |child| {
+            collect_closure_assigned_expr(child, out)
+        }),
     }
 }
 
@@ -981,7 +985,9 @@ fn collect_closure_captures_expr(expr: &Expr, out: &mut std::collections::HashSe
                 collect_closure_captures_expr(e, out);
             }
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children(expr, &mut |child| {
+            collect_closure_captures_expr(child, out)
+        }),
     }
 }
 
@@ -1109,7 +1115,9 @@ fn collect_scope_level_assigns_expr(expr: &Expr, out: &mut std::collections::Has
             collect_scope_level_assigns_expr(then_expr, out);
             collect_scope_level_assigns_expr(else_expr, out);
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children(expr, &mut |child| {
+            collect_scope_level_assigns_expr(child, out)
+        }),
     }
 }
 
@@ -1464,6 +1472,12 @@ fn collect_closure_assigned_in_body_expr(
                 collect_closure_assigned_in_body_expr(item, out);
             }
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children(expr, &mut |child| {
+            collect_closure_assigned_in_body_expr(child, out)
+        }),
     }
 }
+
+#[cfg(test)]
+#[path = "closure_analysis_tests.rs"]
+mod tests;

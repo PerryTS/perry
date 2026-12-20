@@ -1,4 +1,4 @@
-//! `require(...)` namespace binding plus fetch/Web-Streams/Blob native-instance
+//! `require(...)` namespace binding plus fetch/Web-Streams native-instance
 //! registration for a simple `let/const/var` identifier binding (extracted from
 //! `var_decl.rs`'s `Pat::Ident` arm).
 
@@ -12,7 +12,7 @@ use crate::lower::LoweringContext;
 use crate::destructuring::helpers::{get_fetch_module, is_member_fetch_call};
 
 /// Handles the `require(...)` namespace-binding fast path and the fetch /
-/// Web-Streams / Blob native-instance registrations. May refine `ty`.
+/// Web-Streams native-instance registrations. May refine `ty`.
 ///
 /// Returns `true` when the caller must early-return `Ok(result)` (the
 /// `require`-of-a-resolvable-native-module case binds nothing observable).
@@ -178,12 +178,7 @@ pub(crate) fn register_native_fetch_and_streams(
                 // Web-API constructor name (`class Headers { ... }`) lexically
                 // shadows the global — `new Headers()` constructs the USER
                 // class, so tagging the binding as a native instance here
-                // would reroute every method call (`h.set(...)`) through the
-                // native FFI and silently skip the user's methods. Same
-                // shadowing rule as #5912's `new URL()` fix. The alias arm
-                // below checks the RESOLVED name instead: the alias local
-                // (`const B = Blob`) is itself a binding, but the name that
-                // must be unshadowed is the underlying constructor.
+                // would reroute every method call through the native FFI.
                 let ctor_shadowed = ctx.shadows_unqualified_global(class_ident.sym.as_ref());
                 match class_ident.sym.as_ref() {
                     "Response" if !ctor_shadowed => {
@@ -215,45 +210,6 @@ pub(crate) fn register_native_fetch_and_streams(
                             name.to_string(),
                             "FormData".to_string(),
                             "FormData".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    // Issue #1211: `new Blob([...])` / `new File([...], name)`.
-                    // File shares the Blob runtime registry — the codegen
-                    // `module == "blob"` arm dispatches `.name` /
-                    // `.lastModified` regardless of class tag, so File
-                    // tracks as a Blob instance with the class tag
-                    // available for future File-only property checks.
-                    "Blob" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "blob".to_string(),
-                            "Blob".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    "File" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "blob".to_string(),
-                            "File".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    other
-                        if ctx
-                            .resolve_class_alias(other)
-                            .as_deref()
-                            .is_some_and(|resolved| {
-                                matches!(resolved, "Blob" | "File")
-                                    && !ctx.shadows_unqualified_global(resolved)
-                            }) =>
-                    {
-                        let resolved = ctx.resolve_class_alias(other).unwrap();
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "blob".to_string(),
-                            resolved,
                         );
                         ctx.uses_fetch = true;
                     }
@@ -318,32 +274,6 @@ pub(crate) fn register_native_fetch_and_streams(
                         }
                     }
                 }
-            } else if let ast::Expr::Member(member) = new_expr.callee.as_ref() {
-                let class_name = match &member.prop {
-                    ast::MemberProp::Ident(prop_ident) => Some(prop_ident.sym.as_ref()),
-                    ast::MemberProp::Computed(prop) => match prop.expr.as_ref() {
-                        ast::Expr::Lit(ast::Lit::Str(s)) => s.value.as_str(),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let is_blob_file_ctor = match member.obj.as_ref() {
-                    ast::Expr::Ident(obj_ident) if obj_ident.sym.as_ref() == "globalThis" => true,
-                    ast::Expr::Ident(obj_ident) => ctx
-                        .lookup_native_module(obj_ident.sym.as_ref())
-                        .is_some_and(|(module, _)| module == "buffer" || module == "node:buffer"),
-                    _ => false,
-                };
-                if is_blob_file_ctor {
-                    if let Some(class_name @ ("Blob" | "File")) = class_name {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "blob".to_string(),
-                            class_name.to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                }
             }
         }
         // Response.json(...) / Response.redirect(...) static factories
@@ -397,78 +327,25 @@ pub(crate) fn register_native_fetch_and_streams(
                 }
             }
         }
-        // Issue #234 / fetch body helpers: const blob = await <res|req>.blob()
-        // registers Blob results; const form = await <res|req>.formData()
-        // registers FormData results so follow-up calls dispatch through
-        // the typed fetch lowering instead of the generic handle path.
-        if let ast::Expr::Await(await_expr) = init_expr.as_ref() {
-            if let ast::Expr::Call(call_expr) = await_expr.arg.as_ref() {
-                if let ast::Callee::Expr(callee) = &call_expr.callee {
-                    if let ast::Expr::Member(member) = callee.as_ref() {
-                        if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                                match prop_ident.sym.as_ref() {
-                                    "blob" => {
-                                        if let Some((_, c)) =
-                                            ctx.lookup_native_instance(obj_ident.sym.as_ref())
-                                        {
-                                            if c == "Response" || c == "Request" {
-                                                ctx.register_native_instance(
-                                                    name.to_string(),
-                                                    "blob".to_string(),
-                                                    "Blob".to_string(),
-                                                );
-                                            }
-                                        }
-                                    }
-                                    "formData" => {
-                                        if let Some((_, c)) =
-                                            ctx.lookup_native_instance(obj_ident.sym.as_ref())
-                                        {
-                                            if c == "Response" || c == "Request" {
-                                                ctx.register_native_instance(
-                                                    name.to_string(),
-                                                    "FormData".to_string(),
-                                                    "FormData".to_string(),
-                                                );
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        // A form returned by a native body reader retains its FormData binding.
+        if let ast::Expr::Await(await_expr) = init_expr.as_ref()
+            && let ast::Expr::Call(call) = await_expr.arg.as_ref()
+            && let ast::Callee::Expr(callee) = &call.callee
+            && let ast::Expr::Member(member) = callee.as_ref()
+            && let (ast::Expr::Ident(obj), ast::MemberProp::Ident(prop)) =
+                (member.obj.as_ref(), &member.prop)
+            && prop.sym.as_ref() == "formData"
+            && matches!(
+                ctx.lookup_native_instance(obj.sym.as_ref()),
+                Some((_, "Response" | "Request"))
+            )
+        {
+            ctx.register_native_instance(
+                name.to_string(),
+                "FormData".to_string(),
+                "FormData".to_string(),
+            );
         }
-        // Issue #234: const b2 = blob.slice(...) — chained slicing
-        // returns a new Blob. Detect when the receiver is already a
-        // blob::Blob native instance.
-        if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-            if let ast::Callee::Expr(callee) = &call_expr.callee {
-                if let ast::Expr::Member(member) = callee.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                            if prop_ident.sym.as_ref() == "slice" {
-                                if let Some((_, c)) =
-                                    ctx.lookup_native_instance(obj_ident.sym.as_ref())
-                                {
-                                    if c == "Blob" {
-                                        ctx.register_native_instance(
-                                            name.to_string(),
-                                            "blob".to_string(),
-                                            "Blob".to_string(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // Issue #237: Web Streams chained-typed-method bindings.
         // Recognize chained method/property forms that return a new
         // streams native instance so subsequent dispatch routes to
@@ -483,13 +360,6 @@ pub(crate) fn register_native_fetch_and_streams(
                                 .lookup_native_instance(obj_ident.sym.as_ref())
                                 .map(|(_, c)| c.to_string());
                             if let Some(c) = class_owned {
-                                if m == "stream" && c == "Blob" {
-                                    ctx.register_native_instance(
-                                        name.to_string(),
-                                        "readable_stream".to_string(),
-                                        "ReadableStream".to_string(),
-                                    );
-                                }
                                 if m == "getReader" && c == "ReadableStream" {
                                     ctx.register_native_instance(
                                         name.to_string(),

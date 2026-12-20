@@ -106,6 +106,8 @@ mod class_gc_roots;
 mod class_handles;
 pub mod class_image;
 mod class_registry;
+#[cfg(test)]
+pub(crate) use class_registry::clear_class_identity_word;
 /// A perry/thread worker realm inheriting its spawner's class evaluations.
 pub(crate) use class_registry::inherited_evaluation;
 mod class_super_chain;
@@ -156,6 +158,7 @@ pub(crate) use gc_slots::{
     gc_field_slot_range, gc_shape_keys_edge_slot, gc_shape_prototype_edge_slot,
     rebuild_array_layout_from_slots, rebuild_object_field_layout,
 };
+pub mod blob_options;
 pub(crate) mod global_fetch;
 pub(crate) use global_fetch::scan_pending_fetch_signal_root_mut;
 pub(crate) mod global_this;
@@ -472,6 +475,7 @@ pub(crate) use field_get_set::{
     private_member_access_hints_check_marks, private_member_access_hints_unwind_to,
     scan_private_lexical_brand_roots_mut,
 };
+pub use global_fetch::register_blob_prototype;
 #[cfg(test)]
 pub(crate) use this_binding::derived_super_scope_push_at;
 #[cfg(test)]
@@ -495,7 +499,7 @@ pub(crate) use to_string_tag::fetch_handle_constructor_value;
 pub(crate) use to_string_tag::typed_array_to_string_tag_name;
 pub(crate) use to_string_tag::web_builtin_to_string_tag;
 pub(crate) use to_string_tag::web_stream_interface_name;
-pub use to_string_tag::web_stream_prototype_value;
+pub use to_string_tag::{fetch_handle_property, web_stream_prototype_value};
 pub use to_string_tag::{js_object_to_string, object_prototype_to_string};
 /// An atomic GC root whose backing slot belongs to the calling Perry agent.
 ///

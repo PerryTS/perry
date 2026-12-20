@@ -24,7 +24,7 @@ use crate::types::{DOUBLE, I1, I64};
 mod builtin_kind_guard;
 pub(crate) mod completed_object;
 mod dynamic_dispatch;
-pub(crate) use dynamic_dispatch::try_lower_proven_method_call;
+pub(crate) use dynamic_dispatch::{try_lower_proven_method_call, witness_proven_method};
 pub(crate) use dynamic_dispatch::{
     lower_function_spread_call, method_target_is_cased, try_lower_instance_method_spread_call,
 };
@@ -429,7 +429,7 @@ fn lower_method_call_chain(
     }
 
     // Number `.toFixed`/`.toPrecision`/`.toExponential`, Buffer/Number
-    // `.toString(encoding|radix)`, and the universal `.toString()` arms.
+    // `.toString(encoding|radix)`, and numeric `.toString()`.
     if let Some(value) =
         number_string::try_lower_number_string_methods(ctx, object, property, args)?
     {

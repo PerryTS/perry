@@ -151,13 +151,13 @@ fn throw_operand_cannot_unwind(
         | Expr::Bool(_)
         | Expr::Null
         | Expr::Undefined => true,
-        Expr::ErrorNew(message) => message
+        Expr::ErrorNew(message, _) => message
             .as_ref()
             .is_none_or(|m| expr_is_coercion_free_primitive(ctx, m, arr_id, counter_id)),
-        Expr::TypeErrorNew(message)
-        | Expr::RangeErrorNew(message)
-        | Expr::ReferenceErrorNew(message)
-        | Expr::SyntaxErrorNew(message) => {
+        Expr::TypeErrorNew(message, _)
+        | Expr::RangeErrorNew(message, _)
+        | Expr::ReferenceErrorNew(message, _)
+        | Expr::SyntaxErrorNew(message, _) => {
             expr_is_coercion_free_primitive(ctx, message, arr_id, counter_id)
         }
         Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {

@@ -49,6 +49,47 @@
 use super::*;
 use std::sync::OnceLock;
 
+#[cfg(all(
+    any(target_vendor = "apple", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+#[path = "error_debug_lines.rs"]
+mod debug_lines;
+
+/// CALLLOC1: `    at <file>:<line>` of the innermost compiled-JS frame on the
+/// current stack, read from the DWARF line table of a `--debug-symbols`
+/// build; `None` in any other build (no reader installed, nothing walked) or
+/// when the table has no line there.
+///
+/// That frame's return address minus one is the call instruction that left
+/// it: the dispatch (or allocation) whose call site #5247 used to store in a
+/// thread-local before every call. The walk is unfiltered: it must see frames
+/// the JS-only capture leaves out (closures, getters and async bodies carry no
+/// registered name and, on x86-64 Linux, sit outside the JS text section).
+/// Runtime frames lie in no Perry line sequence and are passed over.
+#[cfg(all(
+    any(target_vendor = "apple", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+#[inline(never)]
+fn innermost_js_frame_line() -> Option<String> {
+    if !debug_lines::installed() {
+        return None;
+    }
+    let mut pcs = [0usize; MAX_REPORTED_FRAMES];
+    let n = walk::capture(&mut pcs);
+    debug_lines::innermost_js_line(&pcs[..n])
+}
+
+/// Targets whose capture walks no frames have no frame to look up.
+#[cfg(not(all(
+    any(target_vendor = "apple", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+)))]
+fn innermost_js_frame_line() -> Option<String> {
+    None
+}
+
 #[cfg(all(test, unix))]
 static STATIC_SYMBOL_SPAWN_ATTEMPTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -805,6 +846,9 @@ fn symbol_for_ip(
     Some((start, name))
 }
 
+#[path = "error_inline_frames.rs"]
+mod inline_frames;
+
 fn name_for_ip(
     names: &crate::builtins::BundleFunctionNames<'_>,
     ip: usize,
@@ -845,6 +889,43 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
         let mut out = String::new();
         let mut rendered = 0usize;
         for pc in &pcs {
+            if rendered >= limit {
+                break;
+            }
+            // R-INLINE-FRAMES: the frames of the functions inlined at this
+            // call come first, each named as its own physical frame would be
+            // (an address at its entry; a function the registry does not name
+            // is dropped, as its frame would have been).
+            inline_frames::inlined_at(*pc, |entry| {
+                if rendered >= limit {
+                    return;
+                }
+                // An exact function entry: the registry names it exactly when
+                // it has a record at that address (no containment question,
+                // so no unwind-table check: a body without calls of its own
+                // may have no unwind entry at all).
+                let Some((start, name)) = names.predecessor(entry) else {
+                    return;
+                };
+                let Ok(name) = std::str::from_utf8(name) else {
+                    return;
+                };
+                if start != entry || name.is_empty() {
+                    return;
+                }
+                if rendered > 0 {
+                    out.push('\n');
+                }
+                out.push_str("    at ");
+                out.push_str(&crate::install_root::resolve_frame_label(
+                    name,
+                    entry as *const u8,
+                ));
+                if !name.starts_with("Object.<anonymous> (") && !name.starts_with("file://") {
+                    out.push_str(" (<anonymous>)");
+                }
+                rendered += 1;
+            });
             if rendered >= limit {
                 break;
             }
@@ -963,7 +1044,9 @@ fn capture_frames_payload_from(origin: walk::Origin) -> Vec<u8> {
         return vec![ALPHABET[0]];
     }
     let (blob, len) = capture_encoded(origin, limit);
-    let recorded = recorded_stack_frame();
+    // CALLLOC1: where frames are walked nothing is stored per call; the
+    // innermost frame's line takes the stored call site's place.
+    let recorded = recorded_stack_frame().or_else(innermost_js_frame_line);
     if len == 0 && recorded.is_none() {
         return Vec::new();
     }

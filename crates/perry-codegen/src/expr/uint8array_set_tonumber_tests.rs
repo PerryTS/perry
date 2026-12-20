@@ -59,3 +59,28 @@ fn a_store_of_an_unproven_value_takes_the_byte_store_for_a_number() {
     assert_eq!(calls.len(), 1, "{blocks:?}");
     assert!(calls[0].starts_with("u8d.set.slow"), "{calls:?}");
 }
+
+#[test]
+fn an_unproven_receiver_keeps_its_tag_on_the_byte_store_miss() {
+    let ir = ir(r#"
+function put(b: Uint8Array): void { b[1] = 7; }
+const receivers: any[] = [new Uint8Array(4), undefined, null];
+for (const b of receivers) put(b);
+"#);
+    let blocks = blocks(&ir, "__put");
+    // The declared receiver keeps its guarded byte store (and the hoisted
+    // proof); the miss hands the boxed receiver to the dynamic `[[Set]]`.
+    assert!(
+        blocks.iter().any(|(label, body)| {
+            label.starts_with("u8c.set.slow") && body.contains("@js_dyn_index_set_strict(double ")
+        }),
+        "{blocks:?}"
+    );
+    // No miss passes the untagged handle to an element helper.
+    assert!(
+        blocks
+            .iter()
+            .all(|(_, body)| !body.contains("@js_uint8array_set(")),
+        "{blocks:?}"
+    );
+}

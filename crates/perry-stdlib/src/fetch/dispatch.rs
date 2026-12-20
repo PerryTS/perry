@@ -690,7 +690,9 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
             "get" => Some(js_form_data_get(form_f64, str_arg(0))),
             "getAll" => Some(js_form_data_get_all(form_f64, str_arg(0))),
             "has" => Some(js_form_data_has(form_f64, str_arg(0))),
-            "entries" | "Symbol.iterator" | "@@iterator" => Some(js_form_data_entries(form_f64)),
+            "entries" | "Symbol.iterator" | "@@iterator" => Some(
+                perry_runtime::array::array_values_iter(js_form_data_entries(form_f64)),
+            ),
             "keys" => Some(js_form_data_keys(form_f64)),
             "values" => Some(js_form_data_values(form_f64)),
             "forEach" => {
@@ -705,69 +707,37 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
     }
 }
 
-/// Try to dispatch a method call on a Blob handle. Returns `None` for unknown
-/// ids or methods.
-#[doc(hidden)]
-pub fn dispatch_blob_method(blob_id: usize, method: &str, args: &[f64]) -> Option<f64> {
-    let _fetch_roots = lifecycle::pin_handles(&[handle_to_f64(blob_id)]);
-    {
-        let guard = BLOB_REGISTRY.lock().unwrap();
-        guard.get(&blob_id)?;
-    }
-    let blob_f64 = handle_to_f64(blob_id);
-    unsafe {
-        match method {
-            "text" => {
-                let promise = js_blob_text(blob_f64);
-                Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
-            }
-            "arrayBuffer" => {
-                let promise = js_blob_array_buffer(blob_f64);
-                Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
-            }
-            "bytes" => {
-                let promise = js_blob_bytes(blob_f64);
-                Some(f64::from_bits(JSValue::pointer(promise as *mut u8).bits()))
-            }
-            "slice" => {
-                let start = args.first().copied().unwrap_or(f64::NAN);
-                let end = args.get(1).copied().unwrap_or(f64::NAN);
-                Some(js_blob_slice(blob_f64, start, end, std::ptr::null()))
-            }
-            _ => None,
+impl BlobData {
+    fn interface(&self) -> &'static str {
+        if self.file_name.is_some() {
+            "File"
+        } else {
+            "Blob"
         }
     }
 }
 
-/// Try to read a property off a Blob handle by registry id.
-/// Returns `None` if the id isn't a known Blob or the property is unknown.
-#[doc(hidden)]
+pub fn dispatch_blob_method(blob_id: usize, method: &str, args: &[f64]) -> Option<f64> {
+    let interface = BLOB_REGISTRY.lock().unwrap().get(&blob_id)?.interface();
+    let handle = handle_to_f64(blob_id);
+    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let args = scope.root_nanbox_f64_slice(args);
+    let callee =
+        perry_runtime::object::fetch_handle_property(blob_id, interface, method.as_bytes());
+    let args = perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+    Some(unsafe {
+        perry_runtime::closure::js_native_call_value(
+            f64::from_bits(callee.bits()),
+            perry_runtime::JsThis::from_f64(handle),
+            args.as_ptr(),
+            args.len(),
+        )
+    })
+}
+
 pub fn dispatch_blob_property(blob_id: usize, prop: &str) -> Option<f64> {
     let _fetch_roots = lifecycle::pin_handles(&[handle_to_f64(blob_id)]);
-    // Membership only; every allocating arm below runs with the guard dropped
-    // (a collection triggered by the allocation locks this registry).
-    if !BLOB_REGISTRY.lock().unwrap().contains_key(&blob_id) {
-        return None;
-    }
-    if matches!(prop, "text" | "arrayBuffer" | "bytes" | "slice") {
-        unsafe extern "C" {
-            fn js_class_method_bind(
-                instance: f64,
-                method_name_ptr: *const u8,
-                method_name_len: usize,
-            ) -> f64;
-        }
-        let name: &'static [u8] = match prop {
-            "text" => b"text",
-            "arrayBuffer" => b"arrayBuffer",
-            "bytes" => b"bytes",
-            "slice" => b"slice",
-            _ => unreachable!(),
-        };
-        return Some(unsafe {
-            js_class_method_bind(handle_to_f64(blob_id), name.as_ptr(), name.len())
-        });
-    }
     let text = {
         let guard = BLOB_REGISTRY.lock().unwrap();
         let blob = guard.get(&blob_id)?;
@@ -776,7 +746,16 @@ pub fn dispatch_blob_property(blob_id: usize, prop: &str) -> Option<f64> {
             "type" => blob.content_type.clone(),
             "name" => blob.file_name.clone()?,
             "lastModified" => return blob.last_modified_ms,
-            _ => return None,
+            _ => {
+                let interface = blob.interface();
+                drop(guard);
+                let value = perry_runtime::object::fetch_handle_property(
+                    blob_id,
+                    interface,
+                    prop.as_bytes(),
+                );
+                return Some(f64::from_bits(value.bits()));
+            }
         }
     };
     let p = js_string_from_bytes(text.as_ptr(), text.len() as u32);

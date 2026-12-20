@@ -1713,7 +1713,9 @@ fn writable_write_callback_error_emits_error_and_destroys() {
         write_cb_value,
         f64::from_bits(TAG_UNDEFINED),
     );
-    assert_eq!(result.to_bits(), TAG_TRUE);
+    // Node: writeOrBuffer returns `ret && !state.errored && !state.destroyed`,
+    // and a synchronous `cb(err)` has already set `errored`.
+    assert_eq!(result.to_bits(), TAG_FALSE);
 
     let _ = crate::promise::js_promise_run_microtasks();
 

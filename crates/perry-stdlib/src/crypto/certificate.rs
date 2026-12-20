@@ -129,13 +129,23 @@ unsafe fn bytes_from_value(value: f64) -> Vec<u8> {
     if JSValue::from_bits(value.to_bits()).is_any_string() {
         bytes_from_ptr(perry_runtime::js_get_string_pointer_unified(value) as i64)
     } else {
-        bytes_from_ptr(perry_runtime::js_nanbox_get_pointer(value))
+        perry_runtime::buffer::bytes::no_gc(|scope| {
+            perry_runtime::buffer::bytes::bytes(value, scope)
+                .ok()
+                .map(<[u8]>::to_vec)
+        })
+        .unwrap_or_else(|| {
+            perry_runtime::validators::throw_invalid_arg_type(
+                "spkac",
+                "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+                value,
+            )
+        })
     }
 }
 
-fn empty_buffer_value() -> f64 {
-    let buf = unsafe { alloc_buffer_from_slice(&[]) };
-    f64::from_bits(JSValue::pointer(buf as *const u8).bits())
+fn empty_result() -> f64 {
+    perry_runtime::js_nanbox_string(js_string_from_bytes(b"".as_ptr(), 0) as i64)
 }
 
 fn pem_from_spki_der(spki_der: &[u8]) -> String {
@@ -151,7 +161,11 @@ fn pem_from_spki_der(spki_der: &[u8]) -> String {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_certificate_verify_spkac(input: f64) -> f64 {
-    let Some(der) = decode_spkac_input(bytes_from_value(input)) else {
+    let bytes = bytes_from_value(input);
+    if bytes.is_empty() {
+        return empty_result();
+    }
+    let Some(der) = decode_spkac_input(bytes) else {
         return js_bool(false);
     };
     let Some(parts) = parse_spkac(&der) else {
@@ -210,10 +224,10 @@ fn verify_md5_rsa_pkcs1v15(public_key: &RsaPublicKey, data: &[u8], signature: &[
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_certificate_export_public_key(input: f64) -> f64 {
     let Some(der) = decode_spkac_input(bytes_from_value(input)) else {
-        return empty_buffer_value();
+        return empty_result();
     };
     let Some(parts) = parse_spkac(&der) else {
-        return empty_buffer_value();
+        return empty_result();
     };
     let pem = pem_from_spki_der(parts.spki_der);
     let buf = alloc_buffer_from_slice(pem.as_bytes());
@@ -223,10 +237,10 @@ pub unsafe extern "C" fn js_crypto_certificate_export_public_key(input: f64) -> 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_certificate_export_challenge(input: f64) -> f64 {
     let Some(der) = decode_spkac_input(bytes_from_value(input)) else {
-        return empty_buffer_value();
+        return empty_result();
     };
     let Some(parts) = parse_spkac(&der) else {
-        return empty_buffer_value();
+        return empty_result();
     };
     let buf = alloc_buffer_from_slice(parts.challenge);
     f64::from_bits(JSValue::pointer(buf as *const u8).bits())

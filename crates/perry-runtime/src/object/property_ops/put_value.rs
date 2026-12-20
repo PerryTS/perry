@@ -325,15 +325,7 @@ pub extern "C" fn js_put_value_set(
     }
 
     if target_bits == TAG_NULL || target_bits == TAG_UNDEFINED {
-        let key_name = key_to_rust_string(property_key).unwrap_or_else(|| "property".to_string());
-        // Node's wording names which nullish value the base was.
-        let base = if target_bits == TAG_NULL {
-            "null"
-        } else {
-            "undefined"
-        };
-        let msg = format!("Cannot set properties of {base} (setting '{key_name}')");
-        return throw_type_error(&msg);
+        return throw_nullish_base_access(target_bits, property_key, true);
     }
     let ok = if lookup(target).is_some() {
         // A proxy in the prototype chain is the [[Set]] target, but the
@@ -1459,3 +1451,36 @@ pub extern "C" fn js_object_array_numeric_write2_guard(
 #[cfg(test)]
 #[path = "put_value/numeric_write_constfn_tests.rs"]
 mod numeric_write_constfn_tests;
+
+/// The TypeError of a property read or write on a `null` / `undefined` base
+/// (ToObject inside GetValue / PutValue, 7.1.18; strict or sloppy alike), in
+/// node's wording: `Cannot read properties of undefined (reading '0')`,
+/// `Cannot set properties of null (setting 'k')`. A primitive key is named by
+/// its string (a Symbol by its descriptive string, `Symbol(x)`); an object
+/// key is not converted, so no user code runs, and node names none.
+pub(crate) fn throw_nullish_base_access(base_bits: u64, key: f64, write: bool) -> f64 {
+    let base = if base_bits == TAG_NULL {
+        "null"
+    } else {
+        "undefined"
+    };
+    let jv = crate::JSValue::from_bits(key.to_bits());
+    let name = if unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+        let text = unsafe { crate::symbol::js_symbol_to_string(key) };
+        key_to_rust_string(crate::value::js_nanbox_string(text))
+    } else if jv.is_pointer() && !jv.is_any_string() && !jv.is_bigint() {
+        None
+    } else {
+        key_to_rust_string(key)
+    };
+    let (verb, doing) = if write {
+        ("set", "setting")
+    } else {
+        ("read", "reading")
+    };
+    let msg = match name {
+        Some(name) => format!("Cannot {verb} properties of {base} ({doing} '{name}')"),
+        None => format!("Cannot {verb} properties of {base}"),
+    };
+    throw_type_error(&msg)
+}

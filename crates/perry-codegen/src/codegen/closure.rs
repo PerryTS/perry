@@ -133,6 +133,40 @@ fn emit_public_typed_closure_trampoline(
     Ok(())
 }
 
+/// R-CLOSURE-SIG: the second symbol of a typed closure. With `typed_body`
+/// the body is `C$sig` and this emits the public `C`, the boxed entry the
+/// dispatcher and every untyped call enter: it passes its parameters through
+/// and returns the result as a JS value. Otherwise the body kept the public
+/// name and this emits `C$sig` as a forwarder to it.
+fn emit_closure_sig_pair(
+    llmod: &mut LlModule,
+    public: &str,
+    sig: &super::FactsSignature,
+    params: &[(LlvmType, String)],
+    typed_body: bool,
+) {
+    let sig_name = super::signature_entry::closure_sig_name(public);
+    let ret_ty = super::signature_entry::sig_llvm_ty(sig.ret);
+    let (name, callee, ty, callee_ty) = if typed_body {
+        (public.to_string(), sig_name, DOUBLE, ret_ty)
+    } else {
+        (sig_name, public.to_string(), ret_ty, DOUBLE)
+    };
+    let wf = llmod.define_function(&name, ty, params.to_vec());
+    if !typed_body {
+        wf.linkage = "internal".to_string();
+    }
+    let blk = wf.create_block("entry");
+    let args: Vec<(LlvmType, &str)> = params.iter().map(|(t, v)| (*t, v.as_str())).collect();
+    let value = blk.call(callee_ty, &callee, &args);
+    let value = match (sig.ret == super::FactsRep::I32, typed_body) {
+        (true, true) => blk.sitofp(I32, &value, DOUBLE),
+        (true, false) => blk.fptosi(DOUBLE, &value, I32),
+        _ => value,
+    };
+    blk.ret(ty, &value);
+}
+
 /// Capture word `index` of the running closure (`%this_closure`), one inline
 /// load at entry. The body's own capture layout puts `index` in range: every
 /// closure that reaches this body was born for it with every slot filled
@@ -396,8 +430,10 @@ fn returned_capture(
     if !ctx.boxed_vars.contains(id) {
         return Some(crate::fn_info::ReturnedCapture { index, cell: 0 });
     }
+    // R-INT-CELL: an int cell's word is not a value; no fact hands it out.
     if crate::expr::is_compiler_private_async_i32_control_local(ctx, *id)
         || crate::expr::is_compiler_private_async_i1_control_local(ctx, *id)
+        || crate::scope_env::int_cell::is_int_cell(ctx, *id)
     {
         return None;
     }
@@ -422,7 +458,7 @@ pub(super) fn compile_closure(
     enums: &HashMap<(String, String), perry_hir::EnumValue>,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool, bool)>,
+    func_signatures: &HashMap<u32, (usize, bool, bool)>,
     func_synthetic_arguments: &std::collections::HashSet<u32>,
     module_prefix: &str,
     module_boxed_vars: &std::collections::HashSet<u32>,
@@ -568,10 +604,30 @@ pub(super) fn compile_closure(
     } else {
         public_llvm_name.clone()
     };
+    // R-CLOSURE-SIG (`signature_entry::select_closures`): the ordinary body
+    // is `C$sig`, returning in its signature's representation, behind the
+    // boxed public entry emitted below. A body variant that cannot be typed
+    // (a resume frame, a continuation) keeps its body and gets a `C$sig`
+    // forwarder, so every typed call still links.
+    let closure_sig = cross_module
+        .closure_signatures
+        .get(&func_id)
+        .filter(|_| !trusted_box_captures && !versioned_loop_callback);
+    let sig_body = closure_sig.filter(|_| {
+        typed_public_trampoline.is_none()
+            && !private_resume_frame
+            && !private_async_resume_frame
+            && !continuation
+            && !counts_arguments
+            && !is_async
+            && !is_generator
+    });
     let llvm_name = if versioned_loop_callback {
         format!("{ordinary_body_name}$trusted_boxes$versioned_loop")
     } else if trusted_box_captures {
         format!("{ordinary_body_name}$trusted_boxes")
+    } else if sig_body.is_some() {
+        super::signature_entry::closure_sig_name(&public_llvm_name)
     } else {
         ordinary_body_name
     };
@@ -590,7 +646,15 @@ pub(super) fn compile_closure(
     let ic_base = llmod.ic_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     let closure_function_index = llmod.function_count();
-    let lf = llmod.define_function(&llvm_name, DOUBLE, llvm_params);
+    let entry_params = llvm_params.clone();
+    let lf = llmod.define_function(
+        &llvm_name,
+        super::signature_entry::sig_llvm_ty(sig_body.map_or(super::FactsRep::Boxed, |s| s.ret)),
+        llvm_params,
+    );
+    if sig_body.is_some() {
+        lf.linkage = "internal".to_string();
+    }
     lf.private_resume_entry = private_resume_frame || private_async_resume_frame;
     lf.continuation = continuation;
     // #7908: closures live outside `hir.functions`, so they do not pass
@@ -681,7 +745,7 @@ pub(super) fn compile_closure(
     super::arguments::add_arguments_mapped_boxes(params, Some(body), &mut closure_boxed_vars);
     // The region proofs that hold for the whole body: the parameter is never
     // rebound (a Number one also normalized at entry, below).
-    let region_entry_proofs: HashMap<u32, perry_hir::types::Type> = if region_closure {
+    let mut region_entry_proofs: HashMap<u32, perry_hir::types::Type> = if region_closure {
         let mut m = crate::collectors::typed_locals::stable_param_proofs(
             &region_proofs,
             body,
@@ -700,6 +764,28 @@ pub(super) fn compile_closure(
     } else {
         HashMap::new()
     };
+
+    // R-CLOSURE-SIG parameters: the parameters the whole-program facts prove
+    // Number on every entry bind as a function's do (`compile_function`):
+    // one raw double for the whole body, witnessed at entry in check mode.
+    // A versioned-loop clone's first parameter is its scratch context, and a
+    // resume frame's parameters are its frame's.
+    let facts_number_params: HashSet<u32> =
+        if versioned_loop_callback || private_resume_frame || private_async_resume_frame {
+            HashSet::new()
+        } else {
+            super::facts_number_locals::facts_number_params(
+                &cross_module.wpfacts,
+                params,
+                body,
+                &closure_boxed_vars,
+            )
+        };
+    for id in &facts_number_params {
+        region_entry_proofs
+            .entry(*id)
+            .or_insert(perry_hir::types::Type::Number);
+    }
 
     // Allocate slots for the closure's own params (captures don't get
     // alloca slots — they're accessed via the runtime).
@@ -721,7 +807,13 @@ pub(super) fn compile_closure(
                 private_resume_frame,
                 private_async_resume_frame,
             );
-            let slot = super::arguments::store_param_slot(blk, p, &closure_boxed_vars, &arg_name);
+            let slot = super::arguments::store_param_slot(
+                blk,
+                p,
+                &closure_boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             if let Some(slot_idx) = shadow_slot_map
                 .get(&p.id)
                 .copied()
@@ -925,6 +1017,49 @@ pub(super) fn compile_closure(
             .return_shape_class(func_id)
             .is_some(),
     );
+    // R-CLOSURE-LETS: the closure's own `let`s take the facts' Number and
+    // int32 proofs exactly as a function body's do (`codegen/function.rs`).
+    // wpfacts' node for a binding takes every write through the declaring
+    // body and every closure capturing it, so a plain local of this body is
+    // the same object as a function's. Boxed bindings and the bindings this
+    // closure captures keep their cells (R-NUM-CELL); `collect_let_ids`
+    // stops at expressions, so a nested closure's `let`s are its own. A
+    // versioned-loop clone, a resume frame, a generator wrapper and an async
+    // body keep their locals generic (resumable or scratch state).
+    let closure_lets_proven = !(versioned_loop_callback
+        || private_resume_frame
+        || private_async_resume_frame
+        || is_async
+        || is_generator
+        || cross_module.local_generator_funcs.contains(&func_id)
+        || cross_module.async_step_closures.contains(&func_id));
+    let (facts_number_lets, facts_int32_lets, number_or_undefined_lets) = if closure_lets_proven {
+        let mut number = super::facts_number_locals::facts_number_lets(
+            &cross_module.wpfacts,
+            body,
+            &closure_boxed_vars,
+            module_globals,
+        );
+        let mut int32 = super::facts_int32_locals::lets(
+            &cross_module.wpfacts,
+            body,
+            &closure_boxed_vars,
+            module_globals,
+        );
+        // R-NUM-UNDEF-LOCAL (`facts_number_locals::number_or_undefined_lets`).
+        let mut number_or_undefined = super::facts_number_locals::number_or_undefined_lets(
+            &cross_module.wpfacts,
+            body,
+            &closure_boxed_vars,
+            module_globals,
+        );
+        number.retain(|id| !closure_captures.contains_key(id));
+        int32.retain(|id| !closure_captures.contains_key(id));
+        number_or_undefined.retain(|id| !closure_captures.contains_key(id));
+        (number, int32, number_or_undefined)
+    } else {
+        (HashSet::new(), HashSet::new(), HashSet::new())
+    };
     let mut native_facts = crate::collectors::collect_native_region_fact_graph(
         body,
         &[],
@@ -940,7 +1075,7 @@ pub(super) fn compile_closure(
         &cross_module.module_dispatch,
         // #9363: a closure body reads the same module-scope views.
         &cross_module.module_global_proven_types,
-        crate::codegen::facts_int32_locals::none(),
+        &facts_int32_lets,
     );
     if !versioned_loop_callback {
         if let Some(callback_shapes) = cross_module.array_callback_shapes.get(&func_id) {
@@ -968,6 +1103,10 @@ pub(super) fn compile_closure(
         &mut shadow_slot_map,
         native_facts.number_by_construction_locals(),
     );
+    // A facts-proven Number `let` never holds a pointer either, nor does a
+    // Number-or-`undefined` one (R-NUM-UNDEF-LOCAL).
+    shadow_slot_map
+        .retain(|id, _| !facts_number_lets.contains(id) && !number_or_undefined_lets.contains(id));
     let shadow_slot_clears_after_stmt = crate::collectors::collect_shadow_slot_clear_points(
         body,
         &shadow_slot_map,
@@ -1121,8 +1260,70 @@ pub(super) fn compile_closure(
         HashMap::new()
     };
 
-    let entry_param_cells =
-        super::arguments::box_rooted_parameter_slots(lf, params, &closure_boxed_vars, &locals);
+    // R-SCOPE-BASE-ROOT: each captured scope group's base comes from a frame
+    // root loaded once at entry (as the defining frame reads its own root),
+    // not from the capture slot at every access. The capture slot is written
+    // once at the closure's birth and rewritten only by the collector, so the
+    // root holds the same word; a cell store goes through the object and
+    // cannot change it, so LLVM keeps the base, and the cells it reads, across
+    // the stores of a body. The gate and the "repays its root" admission are
+    // the entry-cell cache's above; a group admits writes, because its cells
+    // are loaded and stored per use through the base. A group that cache
+    // already roots reuses that root.
+    let scope_capture_bases = if !trusted_box_captures
+        && crate::expr::box_capture_entry_cells_enabled()
+        && !is_async
+        && !cross_module.local_generator_funcs.contains(&func_id)
+        && !cross_module.async_step_closures.contains(&func_id)
+    {
+        let scoped: Vec<(u32, u32)> = closure_captures
+            .iter()
+            .filter(|(id, _)| {
+                !module_globals.contains_key(id) && cross_module.scope_map.slot(**id).is_some()
+            })
+            .map(|(id, index)| (*id, *index))
+            .collect();
+        let mut bases: HashMap<u32, String> = HashMap::new();
+        let mut uses_by_index: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
+        if !scoped.is_empty() {
+            let uses =
+                super::closure_collect::collect_capture_use(body, scoped.iter().map(|(id, _)| *id));
+            for (id, index) in &scoped {
+                // Reuse only a rooted base: an unrooted one serves reads
+                // today, and writes would go through it here.
+                if let Some(cached) = trusted_box_capture_ptrs.get(id).filter(|c| c.rooted) {
+                    bases.insert(*index, cached.bits.clone());
+                }
+                let u = uses.get(id).copied().unwrap_or_default();
+                let e = uses_by_index.entry(*index).or_default();
+                e.0 += u.reads + u.writes;
+                e.1 += u.loop_reads;
+            }
+        }
+        let groups: Vec<u32> = uses_by_index
+            .iter()
+            .filter(|(index, (accesses, loop_reads))| {
+                !bases.contains_key(index) && (*accesses >= 2 || *loop_reads >= 1)
+            })
+            .map(|(index, _)| *index)
+            .collect();
+        bases.extend(super::closure_capture_cells::cache_scope_bases(
+            lf,
+            &groups,
+            &cross_module.target_triple,
+        ));
+        bases
+    } else {
+        HashMap::new()
+    };
+
+    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
+        lf,
+        params,
+        &closure_boxed_vars,
+        &cross_module.scope_map,
+        &locals,
+    );
 
     let mut fixed_generator_state = false;
     lf.block_mut(0)
@@ -1131,6 +1332,25 @@ pub(super) fn compile_closure(
             fixed_generator_state = facts.fixed_generator_state;
         });
 
+    // R-NUM-CELL (`codegen/facts_number_locals.rs`): the closure's own boxed
+    // bindings and the bindings it captures. Generator wrappers, CPS async
+    // steps and async bodies keep their cells generic (resumable state).
+    let facts_number_cells = if is_async
+        || cross_module.local_generator_funcs.contains(&func_id)
+        || cross_module.async_step_closures.contains(&func_id)
+    {
+        HashSet::new()
+    } else {
+        super::facts_number_locals::facts_number_cells(
+            &cross_module.wpfacts,
+            closure_boxed_vars
+                .iter()
+                .chain(closure_captures.keys())
+                .copied(),
+            module_globals,
+            &cross_module.scope_map,
+        )
+    };
     let mut ctx = FnCtx {
         compound_get: None,
         for_in_facts: Default::default(),
@@ -1146,7 +1366,7 @@ pub(super) fn compile_closure(
         performance_now_is_clock: cross_module.performance_now_is_clock,
         process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
-        func: lf,
+        func: lf.owning_js_frame(),
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
         source_function: format!("closure_{}", func_id),
         source_function_slug: crate::expr::native_region_slug(&format!("closure_{}", func_id)),
@@ -1288,6 +1508,7 @@ pub(super) fn compile_closure(
         scope_map: &cross_module.scope_map,
         string_accumulator_locals: &cross_module.string_accumulator_locals,
         contents_stable_bindings: &cross_module.contents_stable_bindings,
+        option_stable_bindings: &cross_module.option_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
@@ -1304,6 +1525,7 @@ pub(super) fn compile_closure(
         resume_locals: None,
         versioned_loop_deopt_context,
         trusted_box_capture_ptrs,
+        scope_capture_bases,
         ready_cell_roots: crate::stmt::binding_cell::ReadyCellRoots::with_entry_cells(
             entry_param_cells,
         ),
@@ -1350,8 +1572,9 @@ pub(super) fn compile_closure(
         int_valued_i64_locals: native_facts.int_valued_i64_locals(),
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
-        facts_number_locals: crate::codegen::facts_number_locals::none(),
-        facts_int32_locals: crate::codegen::facts_int32_locals::none(),
+        facts_number_locals: &facts_number_lets,
+        facts_number_cells: &facts_number_cells,
+        facts_int32_locals: &facts_int32_lets,
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         // Conservative: treat every slot as possibly-bound (param binds are
         // emitted before FnCtx exists here), so clears never get skipped.
@@ -1393,6 +1616,10 @@ pub(super) fn compile_closure(
         nopoll_region_sites: Default::default(),
         call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
+        i64_local_slots: std::collections::HashMap::new(),
+        u8_lane_locals: std::collections::HashMap::new(),
+        u8_lane_let: None,
+        u8_miss_arm: None,
         local_slot_reps: HashMap::new(),
         repsel_context_allows_canonical_i32: repsel_allows,
         // #7109 split the FIELD out of `repsel_context_allows_canonical_i32`;
@@ -1417,8 +1644,8 @@ pub(super) fn compile_closure(
         ),
         spec_i32_params: std::collections::HashSet::new(),
         spec_bool_params: std::collections::HashSet::new(),
-        sig_return: None,
-        sig_return_zero_tol: false,
+        sig_return: sig_body.map(|s| s.ret),
+        sig_return_zero_tol: sig_body.is_some_and(|s| s.ret_zero_tol),
         sig_record_return: None,
         typed_methods: &cross_module.typed_methods,
         typed_element_locals: std::collections::HashSet::new(),
@@ -1504,6 +1731,7 @@ pub(super) fn compile_closure(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
         typed_i1_closure_param_reps: &cross_module.typed_i1_closure_param_reps,
@@ -1527,6 +1755,8 @@ pub(super) fn compile_closure(
         int_range_aliases: HashMap::new(),
         int32_shadow_plan: std::collections::HashSet::new(),
         int32_shadows: std::collections::HashMap::new(),
+        number_shadow_plan: std::collections::HashSet::new(),
+        number_shadows: std::collections::HashMap::new(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),
@@ -1619,6 +1849,8 @@ pub(super) fn compile_closure(
     crate::expr::numeric_order::parameters_ready(&mut ctx, params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
+    super::facts_number_locals::emit_param_witnesses(&mut ctx, &facts_number_params);
+    super::facts_rep::bind_params(&mut ctx, &facts_number_params);
     crate::expr::resume_locals::enter(&mut ctx, params, body)?;
     // R-TA-HOLD: never in a state-machine closure (a generator wrapper's or
     // an async step's body, a continuation, a resume frame): it is suspended
@@ -1643,6 +1875,12 @@ pub(super) fn compile_closure(
         "a checked loop copy was left open"
     );
 
+    if !ctx.block().is_terminated() && ctx.sig_return == Some(super::FactsRep::I32) {
+        // The facts prove an I32 body never completes normally.
+        let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        super::signature_entry::witness_return(&mut ctx, super::FactsRep::I32, &undef);
+        ctx.block().unreachable();
+    }
     if !ctx.block().is_terminated() {
         let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
         if is_async {
@@ -1659,7 +1897,7 @@ pub(super) fn compile_closure(
     // The public body of a closure that is exactly `return <captured
     // binding>` says so in its info: a read of an accessor whose getter it is
     // loads the binding instead of calling (layout_probe `accessor_answer`).
-    let returns_capture = (llvm_name == public_llvm_name
+    let returns_capture = ((llvm_name == public_llvm_name || sig_body.is_some())
         && !trusted_box_captures
         && !versioned_loop_callback
         && typed_public_trampoline.is_none()
@@ -1701,6 +1939,36 @@ pub(super) fn compile_closure(
     for raw in &typed_parse_rodata {
         llmod.add_raw_global(raw.clone());
     }
+    // R-CLOSURE-INLINE (B): the ordinary body (its `C$sig` when it has one)
+    // is a closed target of every guard-free direct call (`closed_targets`):
+    // it joins the early inliner when it fits the guarded-specialization IR
+    // budget (16 KiB, without the source-small arm) and no call in it can
+    // record frames (`closed_targets::apply`). A body that may throw stays a
+    // call.
+    if !trusted_box_captures
+        && !versioned_loop_callback
+        && typed_public_trampoline.is_none()
+        && !private_resume_frame
+        && !private_async_resume_frame
+        && !continuation
+        && !counts_arguments
+        && !is_async
+        && !is_generator
+        && !params.iter().any(|p| p.arguments_object.is_some())
+        && (llvm_name == public_llvm_name || sig_body.is_some())
+    {
+        // R-INLINE-FRAMES: where the inlined body keeps its frames, its
+        // throw arms (blocks ending in `unreachable`) are not hot bytes.
+        let chains = super::closed_targets::inline_frames_supported(&llmod.target_triple);
+        if let Some(lowered) = llmod.function_mut(closure_function_index) {
+            let fits = super::helpers::guarded_specialization_fits_preinline_budget;
+            let full = fits(lowered.estimated_ir_bytes());
+            let hot = chains && fits(lowered.estimated_hot_ir_bytes());
+            lowered.closed_target_preinline = full || hot;
+            // Admitted by its hot bytes alone: an R-INLINE-PAYS body.
+            lowered.inline_pays = hot && !full;
+        }
+    }
     // Step 5C: a compact public body that a completed shape's ConstFn lane
     // names is called DIRECTLY by static method lanes; admit it to the early
     // (pre-statepoint) inliner so those calls flatten like a class method's
@@ -1725,6 +1993,15 @@ pub(super) fn compile_closure(
                 lowered.guarded_preinline = true;
             }
         }
+    }
+    if let Some(sig) = closure_sig {
+        emit_closure_sig_pair(
+            llmod,
+            &public_llvm_name,
+            sig,
+            &entry_params,
+            sig_body.is_some(),
+        );
     }
     if !trusted_box_captures {
         if let Some(kind) = typed_public_trampoline {

@@ -181,6 +181,7 @@ pub use native_protocol::sentinel_user_global;
 pub(crate) use native_protocol::{anon_tmpl, ee_store, unresolved_namespace};
 pub(crate) use native_protocol::{
     array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
+    write_covered,
 };
 pub use native_protocol::{
     canonical_native_proto, cjs_linked, global_any_field, global_any_names, global_any_new,
@@ -261,3 +262,9 @@ pub(crate) fn protocol_native_call(
 /// The template kind of a CreateAsyncFromSyncIterator wrapper
 /// (`%AsyncFromSyncIteratorPrototype%`).
 pub(crate) const ASYNC_FROM_SYNC_ITERATOR_KIND: &str = members::ASYNC_FROM_SYNC_ITERATOR;
+
+/// R-NS-PRIM-CALL: namespace `ns` declares member `name` as a primitive
+/// (`Mem::Prim`): a call of it throws a TypeError unless a store replaced it.
+pub(crate) fn ns_prim_member(ns: BuiltinNs, name: &str) -> bool {
+    matches!(members::ns_member(ns, name), Some(Some(members::Mem::Prim(_))))
+}

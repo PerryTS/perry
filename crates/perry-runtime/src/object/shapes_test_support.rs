@@ -152,6 +152,7 @@ pub(crate) fn test_clear_shape_table() {
     unsafe { table.slab_mut().clear() };
     drop(inner);
     table.adopt_builtin_records();
+    table.seeded.set(false);
 }
 
 #[cfg(test)]

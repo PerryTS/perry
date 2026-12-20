@@ -289,6 +289,8 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         }
         Expr::LocalGet(id) => {
             local_is_number(ctx, *id)
+                || crate::codegen::facts_number_locals::cell_is_number(ctx, *id)
+                || crate::scope_env::int_cell::is_int_cell(ctx, *id)
                 || ctx.integer_locals.contains(id)
                 || ctx.unsigned_i32_locals.contains(id)
                 || ctx.int_valued_i64_locals.contains_key(id)
@@ -666,9 +668,9 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 _ => false,
             }
         }
-        // User function calls returning Number: skip js_number_coerce.
-        // Without this, `fib(n-1) + fib(n-2)` wraps both results in
-        // js_number_coerce — ~4 billion wasted runtime calls on fib(40).
+        // A call PROVEN to return a Number, by the whole-program facts
+        // (`closed_number_call`: methods, direct calls, calls of a value) or
+        // by the callee's body: the result is a raw double, no ToNumber.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
             if crate::stmt::numeric_callbacks::returns_number(ctx, callee, args.len()) {
                 return true;
@@ -692,14 +694,9 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                     return true;
                 }
             }
-            if let Expr::FuncRef(fid) = callee.as_ref() {
-                ctx.func_signatures
-                    .get(fid)
-                    .map(|(_, _, returns_number, _)| *returns_number)
-                    .unwrap_or(false)
-            } else {
-                false
-            }
+            // The declared (or inferred) return type is no proof: the body may
+            // return any value, or complete without a `return` (`undefined`).
+            matches!(callee.as_ref(), Expr::FuncRef(id) if function_returns_literal_number(ctx, *id))
         }
         _ => false,
     }

@@ -201,41 +201,24 @@ pub(crate) fn lower_new_non_ident(
         object, property, ..
     } = callee.as_ref()
     {
-        if is_global_object_expr(ctx, object.as_ref())
-            && matches!(property.as_str(), "Symbol" | "BigInt" | "Math")
-        {
-            return Ok(nonconstructable_builtin_throw_expr(
-                property,
-                args,
-                new_expr.span.lo.0,
-            ));
-        }
-        if is_global_object_expr(ctx, object.as_ref())
-            && matches!(
-                property.as_str(),
-                "Blob" | "File" | "FormData" | "Headers" | "Request" | "Response" | "WebSocket"
-            )
-        {
-            if is_fetch_constructor_name(property) {
-                ctx.uses_fetch = true;
+        if is_global_object_expr(ctx, object.as_ref()) {
+            if matches!(property.as_str(), "Symbol" | "BigInt" | "Math") {
+                return Ok(nonconstructable_builtin_throw_expr(
+                    property,
+                    args,
+                    new_expr.span.lo.0,
+                ));
             }
-            // #10359: a same-named user binding would capture the by-name
-            // `Expr::New`; construct the global property's value instead.
-            if global_name_has_user_binding(ctx, property) {
+            let is_fetch = is_fetch_constructor_name(property);
+            if is_fetch || property == "WebSocket" {
+                ctx.uses_fetch |= is_fetch;
+                // Normalize globalThis aliases while keeping the constructor lookup live.
                 return Ok(global_property_new_dynamic(property, args, new_byte_offset));
             }
-            return Ok(Expr::New {
-                byte_end: 0,
-                class_name: property.clone(),
-                args,
-                type_args: Vec::new(),
-                byte_offset: new_byte_offset,
-                cap_args_appended: 0,
-            });
         }
         if matches!(object.as_ref(), Expr::NativeModuleRef(module)
             if module == "buffer" || module == "node:buffer")
-            && matches!(property.as_str(), "Blob" | "File")
+            && crate::lower::buffer_constructor_options_index(property).is_some()
         {
             ctx.uses_fetch = true;
             return Ok(Expr::New {

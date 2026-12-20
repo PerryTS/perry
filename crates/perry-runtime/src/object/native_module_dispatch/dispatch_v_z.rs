@@ -68,44 +68,32 @@ pub(crate) unsafe fn nm_dispatch_v8(ctx: &NmCtx, module_name: &str, method_name:
             crate::node_v8::js_v8_gc_profiler_stop(recv)
         }
 
-        // node:repl non-interactive server and constructor surface.
-        ("v8.Serializer", m) | ("v8.DefaultSerializer", m) => {
-            let recv = crate::value::js_nanbox_pointer(obj as i64);
-            match m {
-                "writeHeader" => crate::node_v8::v8_serializer_write_header(recv),
-                "writeValue" => crate::node_v8::v8_serializer_write_value(recv, arg(0)),
-                "writeUint32" => crate::node_v8::v8_serializer_write_uint32(recv, arg(0)),
-                "writeUint64" => crate::node_v8::v8_serializer_write_uint64(recv, arg(0), arg(1)),
-                "writeDouble" => crate::node_v8::v8_serializer_write_double(recv, arg(0)),
-                "writeRawBytes" => crate::node_v8::v8_serializer_write_raw_bytes(recv, arg(0)),
-                "transferArrayBuffer" => {
-                    crate::node_v8::v8_serializer_transfer_array_buffer(recv, arg(0), arg(1))
-                }
-                "releaseBuffer" => crate::node_v8::v8_serializer_release_buffer(recv),
-                // `_setTreatArrayBufferViewsAsHostObjects` is a no-op for us
-                // (our writer always treats them as host objects).
-                _ => f64::from_bits(JSValue::undefined().bits()),
-            }
-        }
-
-        // #3680: `v8.Deserializer` / `v8.DefaultDeserializer` instance methods.
-        ("v8.Deserializer", m) | ("v8.DefaultDeserializer", m) => {
-            let recv = crate::value::js_nanbox_pointer(obj as i64);
-            match m {
-                "readHeader" => crate::node_v8::v8_deserializer_read_header(recv),
-                "readValue" => crate::node_v8::v8_deserializer_read_value(recv),
-                "readUint32" => crate::node_v8::v8_deserializer_read_uint32(recv),
-                "readUint64" => crate::node_v8::v8_deserializer_read_uint64(recv),
-                "readDouble" => crate::node_v8::v8_deserializer_read_double(recv),
-                "readRawBytes" => crate::node_v8::v8_deserializer_read_raw_bytes(recv, arg(0)),
-                "transferArrayBuffer" => {
-                    crate::node_v8::v8_deserializer_transfer_array_buffer(recv, arg(0), arg(1))
-                }
-                "getWireFormatVersion" => {
-                    crate::node_v8::v8_deserializer_get_wire_format_version(recv)
-                }
-                _ => f64::from_bits(JSValue::undefined().bits()),
-            }
+        // Serializer instances are native holders, but their prototype
+        // owns the methods. Honor replacements and inherited callables too.
+        (
+            "v8.Serializer" | "v8.DefaultSerializer" | "v8.Deserializer" | "v8.DefaultDeserializer",
+            m,
+        ) => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let recv = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
+            let args = if args_len == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(args_ptr, args_len)
+            };
+            let args = scope.root_nanbox_f64_slice(args);
+            let key = crate::string::js_string_from_bytes(m.as_ptr(), m.len() as u32);
+            let method = crate::object::property_ops::reflect::canonical_get(
+                recv.get_nanbox_f64(),
+                crate::value::js_nanbox_string(key as i64),
+                recv.get_nanbox_f64(),
+            );
+            let args: Vec<_> = args.iter().map(|arg| arg.get_nanbox_f64()).collect();
+            crate::object::property_ops::call_with_this_and_args(
+                method,
+                recv.get_nanbox_f64(),
+                &args,
+            )
         }
 
         // #3679: `v8.startupSnapshot` namespace methods. Perry never builds a

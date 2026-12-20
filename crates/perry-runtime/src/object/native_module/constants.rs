@@ -276,22 +276,19 @@ pub(crate) unsafe fn selected_normalized_constant(
         module_name
     };
 
-    // #3906/#3679: node:v8 lifecycle namespaces. `v8.startupSnapshot` /
-    // `v8.promiseHooks` are object-valued exports; resolve them to dedicated
-    // native-module namespace objects so `typeof === "object"` and their
-    // methods dispatch through `dispatch_native_module_method`. Handled here
-    // (rather than only in the codegen `js_native_module_property_by_name`
-    // path) so dynamic reads — `v8["promiseHooks"]`, `const { promiseHooks } =
-    // v8` — resolve to the same object instead of `undefined`.
+    // Default and named reads share the export's existing live binding,
+    // whichever form initializes the namespace first.
     if module_name == "v8" && matches!(property, "startupSnapshot" | "promiseHooks") {
-        let submodule = if property == "startupSnapshot" {
-            "v8.startupSnapshot"
+        let (member, namespace) = if property == "startupSnapshot" {
+            ("startupSnapshot", "v8.startupSnapshot")
         } else {
-            "v8.promiseHooks"
+            ("promiseHooks", "v8.promiseHooks")
         };
-        return Some(js_create_native_module_namespace(
-            submodule.as_ptr(),
-            submodule.len(),
+        return Some(super::selected_native_export_value(
+            "v8",
+            member,
+            false,
+            || js_create_native_module_namespace(namespace.as_ptr(), namespace.len()),
         ));
     }
 
@@ -711,15 +708,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "subtle" => Some(subtle_crypto_namespace()),
             _ => None,
         },
-        "crypto.webcrypto" => match property {
-            "subtle" => Some(subtle_crypto_namespace()),
-            "constructor" => Some(crate::object::builtin_constructor_value("Crypto")),
-            _ => None,
-        },
-        "crypto.subtle" => match property {
-            "constructor" => Some(crate::object::builtin_constructor_value("SubtleCrypto")),
-            _ => None,
-        },
+        // WebCrypto instance members (including the subtle accessor)
+        // are inherited from their actual prototypes.
         "crypto.constants" => crypto_const(property).or_else(|| {
             matches!(property, "defaultCoreCipherList" | "defaultCipherList")
                 .then(|| str_val(DEFAULT_CORE_CIPHER_LIST))
@@ -1229,20 +1219,12 @@ pub(crate) unsafe fn nm_const_inspector(
             "DOMStorage" => Some(cached_inspector_object("DOMStorage", || {
                 create_sub_namespace("inspector.DOMStorage")
             })),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector", "Session");
-                crate::node_inspector::install_session_prototype(value, false);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_session_export(0)),
             _ => None,
         },
         "inspector/promises" => match property {
             "default" if !is_cjs_default_object => cjs_default_export_value("inspector/promises"),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector/promises", "Session");
-                crate::node_inspector::install_session_prototype(value, true);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_promises_session_export(0)),
             // Node's promise entry point spreads the callback namespace and
             // replaces only Session, so read the callback export itself.
             _ => {

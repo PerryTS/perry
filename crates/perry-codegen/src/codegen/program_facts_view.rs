@@ -24,6 +24,8 @@ pub struct ProgramFactsView {
     /// Known body classifications; absent without the verification mode.
     pub verification_bodies:
         Option<std::sync::Arc<std::collections::BTreeMap<(u32, String), bool>>>,
+    pub verification_native:
+        std::sync::Arc<std::collections::BTreeMap<u32, perry_api_manifest::NativeSignature>>,
     pub verification_module: Option<String>,
     pub verification_sites: Option<std::sync::Arc<Vec<crate::verify_facts::SiteClaim>>>,
     pub dynamic_code_reach: perry_hir::dynamic_code::DynamicCodeReach,
@@ -129,6 +131,9 @@ pub struct FactsIndexedOwner {
     pub kind: u8,
     pub min_len: u32,
     pub exact_len: Option<u32>,
+    /// R-TA-INBOUNDS (wpfacts `IndexedOwner::fixed_len`, rule TA-LEN): every
+    /// value of the binding keeps at least this length for its whole life.
+    pub fixed_len: Option<u32>,
     pub allocations: Vec<String>,
 }
 
@@ -208,6 +213,9 @@ pub enum FactsRep {
     Boxed,
     F64,
     I32,
+    /// wpfacts `Rep::I64`: a local of integers inside ±(2^53 - 1) that its
+    /// body holds as an i64 (`expr::int64_local`). Its encoding is `F64`.
+    I64,
     /// Only plain program Arrays (wpfacts `Rep::Arr`, DESIGN-p4l1 §2.1):
     /// the slot holds the NaN-boxed pointer word, as a Boxed one does.
     Arr(FactsArrRep),
@@ -339,7 +347,7 @@ impl FactsRep {
     pub fn encoding(self) -> FactsEnc {
         match self {
             FactsRep::Boxed | FactsRep::Arr(_) => FactsEnc::Boxed,
-            FactsRep::F64 => FactsEnc::F64,
+            FactsRep::F64 | FactsRep::I64 => FactsEnc::F64,
             FactsRep::I32 => FactsEnc::I32,
         }
     }
@@ -416,6 +424,11 @@ pub struct ElisionFacts {
     /// Number bindings whose every value is an int32 (the wpfacts interval
     /// proof, `BindingFacts::int_range`), never an observable `-0`.
     pub int32_inputs: std::collections::BTreeSet<u32>,
+    /// R-TOINT-USES (wpfacts `toint_uses`): bindings that hold integer
+    /// Numbers inside the int32 range, `undefined` or `null`, and whose every
+    /// read is a use ToInt32 of the value answers alike (a bitwise operand, a
+    /// truthiness test, `==`/`===` against a nonzero int32 literal).
+    pub toint32_inputs: std::collections::BTreeSet<u32>,
     /// −0 tolerance (wpfacts PR D): the `int32_inputs` whose values may hold
     /// a `-0` no use observes (`BindingFacts::zero_tol`). Check mode admits
     /// `-0` entering their slot, and a sign-observing operation reading one
@@ -450,6 +463,15 @@ pub struct ElisionFacts {
     /// in it. Codegen's range proofs read it for a proven int32 `let`
     /// (`expr::range_facts::facts_local_range`).
     pub int32_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    /// The interval of each local the facts give `I64` (wpfacts
+    /// `BindingFacts::int_range`, inside ±(2^53 - 1)).
+    pub int64_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    /// R-KEY-INTEGRAL: Number bindings with an interval proof that reaches
+    /// past ±2^53 (wpfacts `BindingFacts::int_range`, a bound is ±`BIG`): every
+    /// value is an integer Number, finite; never NaN or an infinity. A
+    /// typed-array key of one converts once (`expr::typed_element`
+    /// `integral_key`).
+    pub integral_inputs: std::collections::BTreeSet<u32>,
     /// Local id → it holds only strings and ordinary Arrays: `x.length` is a
     /// Number.
     pub length_number_inputs: std::collections::BTreeSet<u32>,
@@ -473,6 +495,15 @@ pub struct ElisionFacts {
     /// (wpfacts `BindingFacts::nullish_booleans`): the truthiness of a read
     /// is one compare (`expr::booleans`).
     pub nullish_boolean_locals: std::collections::BTreeSet<u32>,
+    /// Rule R-TYPEOF-SET (wpfacts `BindingFacts::typeof_kinds`): locals
+    /// whose every object is a plain program object (a `POINTER_TAG` word
+    /// without [[Call]]), with their primitive kinds (wpfacts `model::prim`
+    /// bits): `typeof` of a read is a tag test (`expr::typeof_set`).
+    pub typeof_locals: std::collections::BTreeMap<u32, u16>,
+    /// Rule R-SITE-ARR-NULLISH (wpfacts `site_reps`): by `element_offset`,
+    /// the `Arr` rep of an element read's receiver at the site, and whether
+    /// it may also be `undefined`/`null` (`index_get::proven_array`).
+    pub site_arr_reps: std::collections::BTreeMap<u32, (FactsArrRep, bool)>,
     /// Locals whose Arrays keep their length while the function that
     /// declares them runs (wpfacts `BindingFacts::stable_length`), with
     /// `stable_front` (`expr::held_len`).
@@ -498,7 +529,8 @@ pub struct ElisionFacts {
     pub quiet_elements: std::collections::BTreeSet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
-    /// has (`expr::typed_element`).
+    /// has, with bit 0x80 when it may also be `null` or `undefined`
+    /// (R-TA-SITE-NULLISH; `expr::typed_element::site_proof`).
     pub ta_elements: std::collections::BTreeMap<u32, u8>,
     /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
     /// `subarray` view of an owner of the site's kind
@@ -801,6 +833,7 @@ impl ElisionFacts {
             && self.ta_elements.is_empty()
             && self.number_inputs.is_empty()
             && self.int32_inputs.is_empty()
+            && self.toint32_inputs.is_empty()
             && self.local_reps.is_empty()
             && self.length_number_inputs.is_empty()
             && self.arguments_locals.is_empty()
@@ -808,6 +841,8 @@ impl ElisionFacts {
             && self.immutable_arrays.is_empty()
             && self.boolean_locals.is_empty()
             && self.nullish_boolean_locals.is_empty()
+            && self.typeof_locals.is_empty()
+            && self.site_arr_reps.is_empty()
             && self.stable_length_locals.is_empty()
             && self.named_length_locals.is_empty()
             && self.generator_sources.is_empty()

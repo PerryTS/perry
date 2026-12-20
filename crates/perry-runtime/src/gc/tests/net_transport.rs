@@ -578,9 +578,17 @@ fn n9_a_stale_resolve_leaves_the_new_plan_and_backlog_alone() {
         0,
     )
     .unwrap();
-    // Deliver the stale resolver's completion deterministically, after the
-    // new resolver is live: the late terminal completion must leave the new
+    unsafe {
+        let c = core(socket.get_nanbox_f64());
+        transport::tcp_connect(c, link, "localhost", port, true).unwrap();
+        transport::write(c, link, b"pre-connect".to_vec(), 1).unwrap();
+    }
+    // Deliver the stale resolver's completion deterministically, while the
+    // new resolver's plan is live: the late terminal completion must leave the new
     // plan and backlog untouched (#12994).
+    let new_op = unsafe { transport::pending_resolve_for_test(cell) }
+        .expect("the new resolver owes one pending resolve op");
+    assert_ne!(new_op, stale_op, "the new plan owns a fresh resolve op");
     unsafe {
         transport::replay_resolve_for_test(
             cell,
@@ -588,11 +596,16 @@ fn n9_a_stale_resolve_leaves_the_new_plan_and_backlog_alone() {
             vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))],
         );
     }
-    unsafe {
-        let c = core(socket.get_nanbox_f64());
-        transport::tcp_connect(c, link, "localhost", port, true).unwrap();
-        transport::write(c, link, b"pre-connect".to_vec(), 1).unwrap();
-    }
+    assert_eq!(
+        unsafe { transport::pending_resolve_for_test(cell) },
+        Some(new_op),
+        "a stale resolve must leave the new plan's pending op alone"
+    );
+    assert_eq!(
+        count(NET_CONNECT, link),
+        0,
+        "a stale resolve must not start a connect for the new plan"
+    );
     crate::turnloop_net::close_phase();
     assert_eq!(
         count(NET_CLOSED, link),

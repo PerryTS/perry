@@ -78,9 +78,14 @@ fn receivers(n: usize, pre: &str, body: &str) -> String {
 
 /// C: one `Error.prepareStackTrace` hook node for the program. One stack
 /// getter (installed on `base`) runs once per receiver token (objects
-/// inheriting from `base`); its hook call is keyed by the one hook node, so
-/// more receivers make no more solver calls. A hook node per run made a
-/// hook call per receiver.
+/// inheriting from `base`). Rule R-ACC-RECV: each receiver's read is the
+/// getter's own call on that receiver (ECMA-262 10.1.8.1 step 7), and the
+/// getter's run calls the hook with that receiver and its own structured
+/// stack, so the hook is called once per receiver: one solver call each,
+/// keyed by the one hook node, and no more (a hook node per run of one call
+/// made a new hook call per run, and the calls never settled). Before the
+/// rule the group's one call ran the getter for every receiver, so the hook
+/// was one call that joined the receivers.
 #[test]
 fn one_stack_hook_per_program() {
     let src = |n: usize| {
@@ -99,11 +104,18 @@ fn one_stack_hook_per_program() {
         assert!(!pf.stats.aborted, "the solve finishes: {:?}", pf.stats);
         (pf.stats.solver_calls, pf.stats.nodes)
     };
-    let (c1, c4) = (calls(1), calls(4));
-    eprintln!("SH4C {c1:?} {c4:?}");
+    let (c1, c4, c8) = (calls(1), calls(4), calls(8));
+    eprintln!("SH4C {c1:?} {c4:?} {c8:?}");
     assert_eq!(
-        c1.0, c4.0,
-        "solver calls: {c1:?} for 1 receiver, {c4:?} for 4"
+        (c1.0, c4.0, c8.0),
+        (1, 4, 8),
+        "one hook call per receiver: {c1:?} for 1 receiver, {c4:?} for 4, {c8:?} for 8"
+    );
+    // What a receiver adds is the same for each one.
+    assert_eq!(
+        (c4.1 - c1.1) * 4,
+        (c8.1 - c4.1) * 3,
+        "nodes per receiver: {c1:?} {c4:?} {c8:?}"
     );
 }
 

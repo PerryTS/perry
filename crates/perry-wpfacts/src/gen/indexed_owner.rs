@@ -7,7 +7,10 @@ impl<'a> Gen<'a> {
             let mut sites = Vec::new();
             let mut ordinal = 0;
             self.walked(mi).each_expr(&mut |e| {
-                if matches!(e, Expr::TypedArrayNew { .. } | Expr::Uint8ArrayNew(_)) {
+                if matches!(
+                    e,
+                    Expr::TypedArrayNew { .. } | Expr::Uint8ArrayNew(_) | Expr::BufferAlloc { .. }
+                ) {
                     sites.push(((mi as u32, e as *const Expr as usize), ordinal));
                     ordinal += 1;
                 }
@@ -25,6 +28,12 @@ impl<'a> Gen<'a> {
                 arg: Some(arg),
             } => Some((*kind, self.owner_extent(mi, arg))),
             Expr::Uint8ArrayNew(Some(len)) => Some((1, self.owner_extent(mi, len))),
+            // R-TA-OWNER-BUFFER: `Buffer.alloc(size)` is a Uint8 owner over
+            // its own zero-filled buffer of `size` bytes (lib/buffer.js
+            // `alloc`: `new FastBuffer(size)`, never the pool; perry-runtime
+            // `js_buffer_alloc` places its own cell with the Buffer brand).
+            // `allocUnsafe` and `from` may view the pool and stay views.
+            Expr::BufferAlloc { size, .. } => Some((1, self.owner_extent(mi, size))),
             _ => None,
         };
         // Source/view constructors are not owner proofs merely because

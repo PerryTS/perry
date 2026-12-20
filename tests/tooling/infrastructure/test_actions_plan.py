@@ -41,13 +41,25 @@ class PathPatternTests(unittest.TestCase):
 
 
 class CategoryRoutingTests(unittest.TestCase):
-    def test_workflow_contract_has_39_owned_modules_and_six_parents(self):
+    def test_workflow_contract_has_40_owned_modules_and_six_parents(self):
         categories = CATALOG["categories"]
         self.assertEqual(len(categories), 10)
         self.assertEqual(len({category['entrypoint'] for category in categories.values()}), 6)
         files = [module["file"] for c in categories.values() for module in c["modules"]]
-        self.assertEqual(len(files), 39)
-        self.assertEqual(len(set(files)), 39)
+        self.assertEqual(len(files), 40)
+        self.assertEqual(len(set(files)), 40)
+
+    def test_windows_parity_snapshots_is_an_isolated_manual_suite(self):
+        result = select("ci", "workflow_dispatch", {}, suite="windows-parity-snapshots", catalog=CATALOG)
+        self.assertEqual(result["run_core"], "false")
+        self.assertEqual(selected("ci", "workflow_dispatch", {}, suite="windows-parity-snapshots"),
+                         ["windows-parity-snapshots"])
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "workflow_dispatch", {}, suite="core"))
+        event = {"action": "synchronize", "pull_request": {"base": {"ref": "main"}}}
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "pull_request", event,
+                         paths=["scripts/parity.py"]))
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "push", {"ref": "refs/heads/main"}))
+        self.assertNotIn("windows-parity-snapshots", selected("ci", "schedule", {"schedule": "0 4 * * *"}))
 
     def test_native_host_qualification_is_an_isolated_manual_suite(self):
         result = select("ci", "workflow_dispatch", {}, suite="wasi-hosts", catalog=CATALOG)
@@ -180,6 +192,7 @@ class CategoryRoutingTests(unittest.TestCase):
             "native-result-ledger": "native-result-ledger / suite result",
             "npm-launcher": "npm-launcher / suite result",
             "wasi-hosts": "wasi-hosts / suite result",
+            "windows-parity-snapshots": "windows-parity-snapshots / suite result",
         }.items():
             self.assertEqual(jobs[module]["name"], display_name)
 

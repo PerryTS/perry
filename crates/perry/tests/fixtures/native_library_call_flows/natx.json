@@ -1,0 +1,160 @@
+{
+ "name": "natx",
+ "version": "1.0.0",
+ "main": "src/index.ts",
+ "types": "src/index.ts",
+ "perry": {
+  "nativeLibrary": {
+   "abiVersion": "0.6",
+   "programAccess": "handed",
+   "functions": [
+    {
+     "name": "js_natx_v",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_echo",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_take",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_keep",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "void"
+    },
+    {
+     "name": "js_natx_kept",
+     "params": [],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_h",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise"
+    },
+    {
+     "name": "js_natx_num",
+     "params": [
+      "f64"
+     ],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natx_arr",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_err",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_pj",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_rec",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_fail",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_sum",
+     "params": [
+      "bytes"
+     ],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natx_opt",
+     "params": [
+      "number?"
+     ],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natx_ps",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pn",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<f64>"
+    },
+    {
+     "name": "js_natx_prej",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pjson",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<json>"
+    },
+    {
+     "name": "js_natx_plie",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pjlie",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<json>"
+    }
+   ],
+   "targets": {
+    "linux": {
+     "prebuilt": "./libnatx.a"
+    },
+    "macos": {
+     "prebuilt": "./libnatx.a"
+    }
+   }
+  }
+ }
+}

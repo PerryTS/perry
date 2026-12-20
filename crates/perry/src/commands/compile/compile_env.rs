@@ -7,6 +7,7 @@
 /// The object key hashes the tools PATH resolves to instead of PATH itself
 /// (`object_cache::compute_object_cache_key`).
 pub(super) const COMPILE_ENV_VARS: &[&str] = &[
+    "PERRY_BS3_OWNER",
     "ANDROID_NDK_HOME",
     "DYLD_LIBRARY_PATH",
     "HARMONYOS_SDK_HOME",
@@ -140,6 +141,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_FROMARGS",
     "PERRY_FACTS_GENERATOR_SOURCES",
     "PERRY_FACTS_GIVENOP",
+    "PERRY_FACTS_GUARD_BACKEDGE",
     "PERRY_FACTS_GUARD_PRESENCE",
     "PERRY_FACTS_GUARD_RANGES",
     "PERRY_FACTS_GUARD_REGIONS",
@@ -170,6 +172,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_MAP_VALUES",
     "PERRY_FACTS_MAX_PTS",
     "PERRY_FACTS_MAX_WORK",
+    "PERRY_FACTS_MODE",
     "PERRY_FACTS_NAMED_LENGTHS",
     "PERRY_FACTS_NATIVE_EXTERN",
     "PERRY_FACTS_NEWTFN",
@@ -201,6 +204,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_RXMATCHALL",
     "PERRY_FACTS_SABOTAGE",
     "PERRY_FACTS_SITE_ARGS",
+    "PERRY_FACTS_SITE_ARR_REPS",
     "PERRY_FACTS_SLICE_BIRTHS",
     "PERRY_FACTS_SPAWN",
     "PERRY_FACTS_STDOUTCHAIN",
@@ -209,6 +213,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_STOP_SOLVE",
     "PERRY_FACTS_STRING_CALL",
     "PERRY_FACTS_STRRX",
+    "PERRY_FACTS_SUM_GUARD",
     "PERRY_FACTS_SUPPRESS_BIRTH",
     "PERRY_FACTS_SYMCHAIN",
     "PERRY_FACTS_SYMDEF",
@@ -218,6 +223,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_TYPED_ARRAY_SITES",
     "PERRY_FACTS_TYPED_SIGNATURES",
     "PERRY_FACTS_TYPEOF_CALL",
+    "PERRY_FACTS_TYPEOF_KINDS",
     "PERRY_FACTS_TYPEOF_OBJECT",
     "PERRY_FACTS_U8OWN",
     "PERRY_FACTS_URLFRESH",
@@ -227,6 +233,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_WEBS_SABOTAGE",
     "PERRY_FACTS_WIDEN",
     "PERRY_FACTS_WIDE_KEYS",
+    "PERRY_FACTS_WIDE_RUNGS",
     "PERRY_FACTS_WORKERVAL",
     "PERRY_FACTS_WRAPPROTO",
     "PERRY_FACTS_WRAP_GETTER",
@@ -274,6 +281,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_INLINE_PURE_ARGS",
     "PERRY_INT32_OPERANDS",
     "PERRY_INT32_SHADOWS",
+    "PERRY_INT_CMP_SABOTAGE",
     "PERRY_INT_PRODUCTS",
     "PERRY_INT_RANGE_EXACT",
     "PERRY_INT_VALUED_LOCALS",
@@ -452,7 +460,11 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
 /// Some("") denotes a present empty value (var_os presence gates distinguish it).
 pub(super) fn compile_env_value(name: &str) -> Option<String> {
     use std::fmt::Write;
-    std::env::var_os(name).map(|value| {
+    let value = match name {
+        "PERRY_BS3_OWNER" => perry_hir::bs3_owner().then(|| std::ffi::OsString::from("1")),
+        _ => std::env::var_os(name),
+    };
+    value.map(|value| {
         let bytes = value.as_encoded_bytes();
         let mut encoded = String::with_capacity(bytes.len() * 2);
         for byte in bytes {

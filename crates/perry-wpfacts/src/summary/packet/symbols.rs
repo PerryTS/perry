@@ -59,6 +59,7 @@ impl Model {
             Cons::GreaterThan { left, right, dst } => format!("GreaterThan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("IntegerEqual {value} {dst}"),
             Cons::PrimEqual { lit, ne, dst } => format!("PrimEqual {lit} {ne} {dst}"),
+            Cons::PrimNoneOf { kinds, strs, dst } => format!("PrimNoneOf {kinds} {strs} {dst}"),
             Cons::TypeofValue { dst } => format!("TypeofValue {dst}"),
             Cons::ProxyArmTarget {
                 owner,
@@ -190,6 +191,7 @@ impl Model {
                 format!("FieldTruthy key={:?} test={} dst={:?}", key, test, dst)
             }
             Cons::Fulfil { dst } => format!("Fulfil dst={:?}", dst),
+            Cons::IterSelf { dst } => format!("IterSelf dst={:?}", dst),
             Cons::Falsy { dst } => format!("Falsy dst={:?}", dst),
             Cons::NotUndefined { dst } => format!("NotUndefined dst={:?}", dst),
             Cons::NotNull { dst } => format!("NotNull dst={:?}", dst),

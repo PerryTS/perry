@@ -708,8 +708,7 @@ pub extern "C" fn js_headers_values(handle: f64) -> f64 {
     )
 }
 
-/// `headers.entries()` / `headers[Symbol.iterator]()` — sorted `[name,
-/// value]` pairs, as an (iterable) array.
+/// Sorted entry snapshot for the native array path and the prototype iterator.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_headers_entries(handle: f64) -> f64 {
     let entries = snapshot_sorted(handle);
@@ -779,7 +778,7 @@ extern "C" fn proto_values(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { js_headers_values(receiver(this)) }
 }
 extern "C" fn proto_entries(_: *const ClosureHeader, this: JsThis) -> f64 {
-    unsafe { js_headers_entries(receiver(this)) }
+    perry_runtime::array::array_values_iter(unsafe { js_headers_entries(receiver(this)) })
 }
 extern "C" fn proto_for_each(
     _: *const ClosureHeader,
@@ -793,7 +792,7 @@ extern "C" fn proto_for_each(
 /// WebIDL operations: `{ writable, enumerable, configurable }`.
 const OPERATION: u8 = 0x07;
 
-fn define(
+pub(super) fn define(
     proto: *mut perry_runtime::ObjectHeader,
     name: &str,
     info: *const JsFunctionInfo,

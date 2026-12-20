@@ -385,3 +385,245 @@ fn hand_formatted_time_uses_the_resolved_hour_cycle() {
         assert!(parts.contains(hour), "{cycle}: {parts}");
     }
 }
+
+/// `resolvedOptions().numberingSystem` of a fresh DateTimeFormat.
+fn resolved_numbering_system(locale: &str, options: &str) -> String {
+    let global = crate::object::js_get_global_this();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = get(get(global, "Intl"), "DateTimeFormat");
+    let ctor = JSValue::from_bits(ctor.to_bits()).as_pointer::<ClosureHeader>();
+    let locales = scope.root_nanbox_f64(string_value(locale));
+    let options = scope.root_nanbox_f64(json_parse(options));
+    let dtf = scope.root_nanbox_f64(make_instance(
+        ctor,
+        KIND_DATE_TIME,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let resolved = scope.root_nanbox_f64(call(dtf.get_nanbox_f64(), "resolvedOptions", &[]));
+    value_to_string(get(resolved.get_nanbox_f64(), "numberingSystem"))
+}
+
+/// A `numberingSystem` option the locale does not default to draws every
+/// field in it, though the resolved locale carries no `nu` keyword (#16433).
+#[test]
+fn numbering_system_option_replaces_the_locale_default() {
+    let at = 1709647620000.0; // 2024-03-05T14:07Z
+    check(&[
+        (
+            "ar-EG",
+            r#"{"numberingSystem":"latn","hour":"numeric","minute":"2-digit","timeZone":"UTC"}"#,
+            at,
+            "2:07 م",
+            "hour=2;literal=:;minute=07;literal= ;dayPeriod=م",
+        ),
+        (
+            "ar-EG",
+            r#"{"numberingSystem":"latn","timeZone":"UTC"}"#,
+            at,
+            "5\u{200f}/3\u{200f}/2024",
+            "day=5;literal=\u{200f}/;month=3;literal=\u{200f}/;year=2024",
+        ),
+        (
+            "ar-EG",
+            r#"{"numberingSystem":"latn","dateStyle":"long","timeZone":"UTC"}"#,
+            at,
+            "5 مارس 2024",
+            "day=5;literal= ;month=مارس;literal= ;year=2024",
+        ),
+        (
+            "ar-EG",
+            r#"{"timeZone":"UTC"}"#,
+            at,
+            "٥\u{200f}/٣\u{200f}/٢٠٢٤",
+            "day=٥;literal=\u{200f}/;month=٣;literal=\u{200f}/;year=٢٠٢٤",
+        ),
+        (
+            "en-US",
+            r#"{"numberingSystem":"arab","year":"numeric","month":"numeric","day":"numeric","timeZone":"UTC"}"#,
+            at,
+            "٣/٥/٢٠٢٤",
+            "month=٣;literal=/;day=٥;literal=/;year=٢٠٢٤",
+        ),
+    ]);
+    assert_eq!(
+        resolved_numbering_system("ar-EG", r#"{"numberingSystem":"latn"}"#),
+        "latn"
+    );
+    assert_eq!(resolved_numbering_system("ar-EG", "{}"), "arab");
+    assert_eq!(resolved_numbering_system("en-US", "{}"), "latn");
+}
+
+/// `shortOffset` / `longOffset` write the zone's offset at the formatted
+/// instant, for named and offset zones alike (#16434).
+#[test]
+fn offset_time_zone_names_carry_the_offset() {
+    let at = 1709647620000.0; // 2024-03-05T14:07Z
+    let short = |tz: &str| {
+        format!(
+            r#"{{"hour":"numeric","minute":"2-digit","timeZoneName":"shortOffset","timeZone":"{tz}"}}"#
+        )
+    };
+    let long = |tz: &str| format!(r#"{{"timeZoneName":"longOffset","timeZone":"{tz}"}}"#);
+    let cases = [
+        (
+            short("America/New_York"),
+            "9:07 AM GMT-5",
+            "hour=9;literal=:;minute=07;literal= ;dayPeriod=AM;literal= ;timeZoneName=GMT-5",
+        ),
+        (
+            short("Asia/Kolkata"),
+            "7:37 PM GMT+5:30",
+            "hour=7;literal=:;minute=37;literal= ;dayPeriod=PM;literal= ;timeZoneName=GMT+5:30",
+        ),
+        (
+            short("UTC"),
+            "2:07 PM GMT+0",
+            "hour=2;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=GMT+0",
+        ),
+        (
+            short("+03:00"),
+            "5:07 PM GMT+3",
+            "hour=5;literal=:;minute=07;literal= ;dayPeriod=PM;literal= ;timeZoneName=GMT+3",
+        ),
+        (
+            long("America/New_York"),
+            "3/5/2024, GMT-05:00",
+            "month=3;literal=/;day=5;literal=/;year=2024;literal=, ;timeZoneName=GMT-05:00",
+        ),
+        (
+            long("Asia/Kolkata"),
+            "3/5/2024, GMT+05:30",
+            "month=3;literal=/;day=5;literal=/;year=2024;literal=, ;timeZoneName=GMT+05:30",
+        ),
+        (
+            long("UTC"),
+            "3/5/2024, GMT+00:00",
+            "month=3;literal=/;day=5;literal=/;year=2024;literal=, ;timeZoneName=GMT+00:00",
+        ),
+    ];
+    let cases: Vec<_> = cases
+        .iter()
+        .map(|(options, text, parts)| ("en-US", options.as_str(), at, *text, *parts))
+        .collect();
+    check(&cases);
+    // Paris local mean time, +00:09:21, keeps its seconds.
+    let lmt = -2208988800000.0; // 1900-01-01T00:00Z
+    check(&[
+        (
+            "en-US",
+            r#"{"timeZoneName":"shortOffset","timeZone":"Europe/Paris"}"#,
+            lmt,
+            "1/1/1900, GMT+0:09:21",
+            "month=1;literal=/;day=1;literal=/;year=1900;literal=, ;timeZoneName=GMT+0:09:21",
+        ),
+        (
+            "en-US",
+            r#"{"timeZoneName":"longOffset","timeZone":"Europe/Paris"}"#,
+            lmt,
+            "1/1/1900, GMT+00:09:21",
+            "month=1;literal=/;day=1;literal=/;year=1900;literal=, ;timeZoneName=GMT+00:09:21",
+        ),
+    ]);
+}
+
+/// A `numberingSystem` option reaches the date a range rebuilds, not only
+/// its endpoints (#16433).
+#[test]
+fn numbering_system_option_reaches_a_range() {
+    let cases: &[(&str, f64, &str, &str)] = &[
+        (
+            r#"{"numberingSystem":"arab","dateStyle":"medium","timeStyle":"short","timeZone":"UTC"}"#,
+            3600000.0,
+            "Jan ١, ١٩٧٠, ١٢:٠٠\u{2009}–\u{2009}١:٠٠ AM",
+            "shared:month=Jan;shared:literal= ;shared:day=١;shared:literal=, ;shared:year=١٩٧٠;shared:literal=, ;startRange:hour=١٢;startRange:literal=:;startRange:minute=٠٠;shared:literal=\u{2009}–\u{2009};endRange:hour=١;endRange:literal=:;endRange:minute=٠٠;shared:literal= ;shared:dayPeriod=AM",
+        ),
+        (
+            r#"{"numberingSystem":"arab","hour":"numeric","minute":"numeric","timeZone":"UTC"}"#,
+            90000000.0,
+            "١/١/١٩٧٠, ١٢:٠٠ AM\u{2009}–\u{2009}١/٢/١٩٧٠, ١:٠٠ AM",
+            "startRange:month=١;startRange:literal=/;startRange:day=١;startRange:literal=/;startRange:year=١٩٧٠;startRange:literal=, ;startRange:hour=١٢;startRange:literal=:;startRange:minute=٠٠;startRange:literal= ;startRange:dayPeriod=AM;shared:literal=\u{2009}–\u{2009};endRange:month=١;endRange:literal=/;endRange:day=٢;endRange:literal=/;endRange:year=١٩٧٠;endRange:literal=, ;endRange:hour=١;endRange:literal=:;endRange:minute=٠٠;endRange:literal= ;endRange:dayPeriod=AM",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for &(options, end, text, parts) in cases {
+        let got = range_and_parts("en-US", options, end);
+        if got != (text.to_string(), parts.to_string()) {
+            failures.push(format!(
+                "{options}\n  node  {text:?} {parts:?}\n  perry {got:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `(format(t), formatToParts(t) joined)` for `Temporal.PlainTime.from(time)`.
+#[cfg(feature = "temporal")]
+fn format_plain_time(locale: &str, options: &str, time: &str) -> (String, String) {
+    let global = crate::object::js_get_global_this();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let plain_time = scope.root_nanbox_f64(get(get(global, "Temporal"), "PlainTime"));
+    let text = scope.root_nanbox_f64(string_value(time));
+    let value = scope.root_nanbox_f64(call(
+        plain_time.get_nanbox_f64(),
+        "from",
+        &[text.get_nanbox_f64()],
+    ));
+    let ctor = get(get(global, "Intl"), "DateTimeFormat");
+    let ctor = JSValue::from_bits(ctor.to_bits()).as_pointer::<ClosureHeader>();
+    let locales = scope.root_nanbox_f64(string_value(locale));
+    let options = scope.root_nanbox_f64(json_parse(options));
+    let dtf = scope.root_nanbox_f64(make_instance(
+        ctor,
+        KIND_DATE_TIME,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let formatted = value_to_string(call(
+        dtf.get_nanbox_f64(),
+        "format",
+        &[value.get_nanbox_f64()],
+    ));
+    let parts = scope.root_nanbox_f64(call(
+        dtf.get_nanbox_f64(),
+        "formatToParts",
+        &[value.get_nanbox_f64()],
+    ));
+    let arr = array_ptr_from_value(parts.get_nanbox_f64()).expect("formatToParts array");
+    let joined = (0..crate::array::js_array_length(arr))
+        .map(|i| value_to_string(get(crate::array::js_array_get_f64(arr, i), "value")))
+        .collect::<String>();
+    (formatted, joined)
+}
+
+/// A Temporal value reads the `hourCycle` option only as a 12- or 24-hour
+/// clock, in the locale's own cycle of that kind; a `-u-hc` keyword keeps its
+/// exact cycle (#16435).
+#[test]
+#[cfg(feature = "temporal")]
+fn temporal_values_take_the_locale_cycle_for_an_hour_cycle_option() {
+    let hm = |hc: &str| format!(r#"{{"hour":"numeric","minute":"2-digit","hourCycle":"{hc}"}}"#);
+    let mut failures = Vec::new();
+    for (locale, options, time, node) in [
+        ("en-US", hm("h11"), "00:30", "12:30 AM"),
+        ("en-US", hm("h11"), "12:30", "12:30 PM"),
+        ("en-US", hm("h12"), "00:30", "12:30 AM"),
+        ("en-US", hm("h23"), "00:30", "00:30"),
+        ("en-US", hm("h24"), "00:30", "00:30"),
+        ("ja", hm("h12"), "00:30", "午前0:30"),
+        (
+            "en-US-u-hc-h11",
+            r#"{"hour":"numeric","minute":"numeric"}"#.to_string(),
+            "00:30",
+            "0:30 AM",
+        ),
+    ] {
+        let got = format_plain_time(locale, &options, time);
+        if got != (node.to_string(), node.to_string()) {
+            failures.push(format!(
+                "{locale} {options} {time}: node {node:?}, perry {got:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

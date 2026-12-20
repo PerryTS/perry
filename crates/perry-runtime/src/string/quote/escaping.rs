@@ -23,10 +23,10 @@ pub(crate) unsafe fn write_escaped_string(buf: &mut String, s: &str) {
     write_escaped_bytes_from(buf, bytes, first_escape);
 }
 
-/// Quote a key rejected by the UTF-8 key decoder. Validate its WTF-8 first so
-/// malformed internal bytes cannot enter the Rust output String unchanged.
-#[inline(never)]
-pub(crate) unsafe fn write_wtf8_key(buf: &mut String, bytes: &[u8]) -> bool {
+/// Validate generalized WTF-8 (UTF-8 plus 3-byte surrogate code points
+/// `0xED 0xA0..=0xBF 0x80..=0xBF`).
+#[inline]
+pub(crate) fn is_valid_wtf8(bytes: &[u8]) -> bool {
     let mut rest = bytes;
     while let Err(error) = std::str::from_utf8(rest) {
         rest = &rest[error.valid_up_to()..];
@@ -38,6 +38,42 @@ pub(crate) unsafe fn write_wtf8_key(buf: &mut String, bytes: &[u8]) -> bool {
             return false;
         }
         rest = &rest[3..];
+    }
+    true
+}
+
+/// Quote a possibly-WTF-8 byte slice without constructing an invalid `&str`.
+/// `wtf8_validated` carries `STRING_FLAG_WTF8_VALIDATED`; without it the bytes
+/// are checked here, and bytes that are not WTF-8 are quoted lossily.
+#[inline]
+pub(crate) unsafe fn write_escaped_wtf8_bytes(
+    buf: &mut String,
+    bytes: &[u8],
+    wtf8_validated: bool,
+) {
+    if !wtf8_validated && !is_valid_wtf8(bytes) {
+        write_escaped_string(buf, &String::from_utf8_lossy(bytes));
+        return;
+    }
+    match super::simd::find_string_escape(bytes) {
+        // `find_string_escape` stops at every 0xED byte, so WTF-8 it passes
+        // whole holds no surrogate and is UTF-8.
+        None => {
+            buf.reserve(bytes.len() + 2);
+            buf.push('"');
+            super::stringify_copy::push_str(buf, std::str::from_utf8_unchecked(bytes));
+            buf.push('"');
+        }
+        Some(first_escape) => write_escaped_bytes_from(buf, bytes, first_escape),
+    }
+}
+
+/// Quote a key rejected by the UTF-8 key decoder. Validate its WTF-8 first so
+/// malformed internal bytes cannot enter the Rust output String unchanged.
+#[inline(never)]
+pub(crate) unsafe fn write_wtf8_key(buf: &mut String, bytes: &[u8]) -> bool {
+    if !is_valid_wtf8(bytes) {
+        return false;
     }
     let Some(first_escape) = super::simd::find_string_escape(bytes) else {
         return false;
@@ -59,21 +95,11 @@ fn json_wtf8_key_fallback_validates_before_writing() {
 unsafe fn write_escaped_bytes_from(buf: &mut String, bytes: &[u8], first_escape: usize) {
     buf.push('"');
     let mut start = 0;
-    // Issue #548: `s` reaches us via `str_from_header`, which uses
-    // `from_utf8_unchecked` — a misclassified pointer (e.g. an
-    // ArrayHeader interpreted as a StringHeader through the GC-type
-    // fallback heuristic) can produce a `&str` whose bytes are not
-    // valid UTF-8. The original `&s[start..i]` slice operation
-    // panics in `core::str::is_char_boundary` whenever `i` lands
-    // mid-multibyte (or on a stray continuation byte). Switching to
-    // byte-level `extend_from_slice` writes the raw bytes through and
-    // never inspects char boundaries; the JSON output stays
-    // byte-identical for valid UTF-8 inputs and degrades gracefully
-    // (non-UTF-8 bytes pass through verbatim) instead of aborting the
-    // whole process. The String we hand back is technically
-    // ill-formed in the worst case, but every consumer in this
-    // codebase treats stringify output as a byte stream — and an
-    // ill-formed result is strictly preferable to a SIGABRT.
+    // Operate at the byte level so WTF-8 lone surrogate sequences (`0xED
+    // 0xA0..=0xBF 0x80..=0xBF`) are escaped to `\uXXXX` (or paired into 4-byte
+    // UTF-8) without ever constructing a `&str` over non-UTF-8 bytes (#16299).
+    // Callers guarantee `bytes` is valid UTF-8 or valid generalized WTF-8, so
+    // every slice written to `buf_vec` preserves `buf`'s UTF-8 invariant.
     let buf_vec = buf.as_mut_vec();
     let mut i = first_escape;
     while i < bytes.len() {

@@ -33,3 +33,15 @@ compiles and for itself. `cc` prints `rerun-if-env-changed` lines, after which c
 script only when those variables changed, so an edit of the vendored sources was not rebuilt.
 
 The regression test is `crates/perry-runtime/src/alloc_tls_tests.rs` (Apple only).
+
+`build.rs`, marked `Perry:`: `MI_DEFAULT_ARENA_RESERVE` is 64 MiB (`65536` KiB) instead of
+upstream's 1 GiB on 64-bit. An arena's bitmaps are sized for its whole reservation and written
+when it is created, on the process's first allocation; at 1 GiB that was 47 of the ~115 page
+faults mimalloc costs a Perry program's startup. A compile-time default is in effect before
+that first allocation (a `mi_option_set` can come after it and then silently changes nothing,
+#6882), and it is only a default: `MIMALLOC_ARENA_RESERVE` in the environment still wins. Later
+arenas scale up as upstream's do (x2 every 8 arenas) and a large request gets an arena that
+fits it. The test is `crates/perry-runtime/src/alloc_arena_tests.rs` (64-bit mimalloc builds):
+it reads back the size of the first arena mimalloc actually created. The test calls two internal
+mimalloc symbols, `mi_arena_from_index` (`arena.c`) and `_mi_subproc_main` (`init.c`): an
+update of the vendored sources must keep them or change the test with it.

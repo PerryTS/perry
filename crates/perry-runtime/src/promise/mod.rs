@@ -588,14 +588,20 @@ pub struct Promise {
     /// its rejection is never reported as unhandled. It is a bit on the promise
     /// itself, so it moves with the promise when a collection relocates it.
     pub(crate) internally_handled: u8,
-    /// RULE 3 (single-path object model): the five bytes between
-    /// `internally_handled` and `value` are struct padding, and payload `+4` — the
+    /// VFPROM1, verify-facts builds only: the payload kind a native
+    /// `promise<T>` result declares while it is pending, or 0. Its settlement
+    /// checks the value (`wpfacts_check::native_promise_settles`); every other
+    /// promise pays one load of this byte, on `state`'s cache line. Byte 3,
+    /// below the ShapeId word.
+    pub(crate) vf_payload: u8,
+    /// RULE 3 (single-path object model): the four bytes between
+    /// `vf_payload` and `value` are struct padding, and payload `+4` — the
     /// word the emitted read path loads as a ShapeId — falls inside them.
     /// Neither `gc_malloc` nor the arena zeroes reused memory and Rust does
     /// not guarantee writing implicit padding, so a Promise born at a dead
     /// shaped object's address inherited that object's LIVE ShapeId there.
     /// Naming the padding makes `ptr::write(p, Promise::new())` zero it.
-    pub(crate) _shape_word_pad: [u8; 5],
+    pub(crate) _shape_word_pad: [u8; 4],
     /// The resolved value (if fulfilled). During rejection settlement this
     /// carries the producer completion until it is called and cleared.
     pub(crate) value: f64,
@@ -636,7 +642,8 @@ impl Promise {
             state: PromiseState::Pending,
             native_pinned: 0,
             internally_handled: 0,
-            _shape_word_pad: [0; 5],
+            vf_payload: 0,
+            _shape_word_pad: [0; 4],
             value: 0.0,
             reason: 0.0,
             on_fulfilled: ptr::null(),

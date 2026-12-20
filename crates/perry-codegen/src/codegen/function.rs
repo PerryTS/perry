@@ -656,7 +656,7 @@ pub(super) fn compile_function(
     enums: &HashMap<(String, String), perry_hir::EnumValue>,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool, bool)>,
+    func_signatures: &HashMap<u32, (usize, bool, bool)>,
     func_synthetic_arguments: &std::collections::HashSet<u32>,
     module_boxed_vars: &std::collections::HashSet<u32>,
     closure_rest_params: &HashMap<u32, usize>,
@@ -1005,7 +1005,13 @@ pub(super) fn compile_function(
                 }
                 _ => {}
             }
-            let slot = super::arguments::store_param_slot(blk, p, &boxed_vars, &arg_name);
+            let slot = super::arguments::store_param_slot(
+                blk,
+                p,
+                &boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             param_roots.push((p.id, slot.clone()));
             map.insert(p.id, slot);
         }
@@ -1037,8 +1043,13 @@ pub(super) fn compile_function(
     };
     // A parameter cell allocation can collect. Root the receiver before the
     // first such allocation so a moving collection rewrites its entry slot.
-    let entry_param_cells =
-        super::arguments::box_rooted_parameter_slots(lf, &f.params, &boxed_vars, &locals);
+    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
+        lf,
+        &f.params,
+        &boxed_vars,
+        &cross_module.scope_map,
+        &locals,
+    );
 
     // Param types feed local_types so type-aware dispatch (e.g. string
     // concat detection on a `: string` parameter) works inside the body.
@@ -1322,6 +1333,14 @@ pub(super) fn compile_function(
     });
     // A facts-proven Number `let` never holds a pointer either.
     shadow_slot_map.retain(|id, _| !facts_number_lets.contains(id));
+    // R-NUM-UNDEF-LOCAL: nor does a Number-or-`undefined` `let`.
+    let number_or_undefined_lets = super::facts_number_locals::number_or_undefined_lets(
+        &cross_module.wpfacts,
+        &f.body,
+        &boxed_vars,
+        module_globals,
+    );
+    shadow_slot_map.retain(|id, _| !number_or_undefined_lets.contains(id));
     // A parameter the entry contract proved Number holds a plain double for
     // the whole body when the body never rebinds or mutates it, exactly as in
     // a typed closure body (`codegen/closure.rs`, Closed World 5d): it owns no
@@ -1424,6 +1443,18 @@ pub(super) fn compile_function(
         None
     };
 
+    // R-NUM-CELL: generator and async bodies keep their cells generic
+    // (their locals may live in resumable state).
+    let facts_number_cells = if f.is_async || f.is_generator {
+        HashSet::new()
+    } else {
+        super::facts_number_locals::facts_number_cells(
+            &cross_module.wpfacts,
+            boxed_vars.iter().copied(),
+            module_globals,
+            &cross_module.scope_map,
+        )
+    };
     let mut ctx = FnCtx {
         compound_get: None,
         for_in_facts: Default::default(),
@@ -1439,7 +1470,7 @@ pub(super) fn compile_function(
         performance_now_is_clock: cross_module.performance_now_is_clock,
         process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
-        func: lf,
+        func: lf.owning_js_frame(),
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
         source_function: f.name.clone(),
         source_function_slug: crate::expr::native_region_slug(&f.name),
@@ -1541,6 +1572,7 @@ pub(super) fn compile_function(
         scope_map: &cross_module.scope_map,
         string_accumulator_locals: &cross_module.string_accumulator_locals,
         contents_stable_bindings: &cross_module.contents_stable_bindings,
+        option_stable_bindings: &cross_module.option_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
@@ -1557,6 +1589,7 @@ pub(super) fn compile_function(
         resume_locals: None,
         versioned_loop_deopt_context: None,
         trusted_box_capture_ptrs: HashMap::new(),
+        scope_capture_bases: HashMap::new(),
         ready_cell_roots: crate::stmt::binding_cell::ReadyCellRoots::with_entry_cells(
             entry_param_cells,
         ),
@@ -1604,6 +1637,7 @@ pub(super) fn compile_function(
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
         facts_number_locals: &facts_number_lets,
+        facts_number_cells: &facts_number_cells,
         facts_int32_locals: &facts_int32_lets,
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         shadow_slot_map,
@@ -1627,6 +1661,10 @@ pub(super) fn compile_function(
         element_shape_loop_facts: Vec::new(),
         // Specialized entries seed the canonical-i32 registry with their raw
         // i32 params (empty otherwise — identical to the pre-phase behavior).
+        i64_local_slots: std::collections::HashMap::new(),
+        u8_lane_locals: std::collections::HashMap::new(),
+        u8_lane_let: None,
+        u8_miss_arm: None,
         local_slot_reps: spec_i32_param_slots
             .keys()
             .map(|id| (*id, crate::expr::SlotRep::I32))
@@ -1753,6 +1791,7 @@ pub(super) fn compile_function(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
         typed_i1_closure_param_reps: &cross_module.typed_i1_closure_param_reps,
@@ -1776,6 +1815,8 @@ pub(super) fn compile_function(
         int_range_aliases: HashMap::new(),
         int32_shadow_plan: crate::expr::int32_shadow::plan(&f.body),
         int32_shadows: std::collections::HashMap::new(),
+        number_shadow_plan: crate::expr::number_shadow::plan(&f.body),
+        number_shadows: std::collections::HashMap::new(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),

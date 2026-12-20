@@ -197,6 +197,7 @@ pub(in crate::stmt::loops) fn lower_strided_tagged_fill_loop(
         let final_i32 = ctx.block().trunc(I64, &result, I32);
         ctx.block().store(I32, &final_i32, &slot);
     }
+    crate::expr::int64_local::store_int(ctx, matched.counter_id, I64, &result);
     ctx.block().br(&merge_label);
 
     ctx.current_block = fallback_idx;

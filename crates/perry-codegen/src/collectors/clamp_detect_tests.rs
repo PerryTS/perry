@@ -3,7 +3,7 @@
 
 use super::clamp_detect::{returns_int_stmts, returns_integer};
 use perry_hir::types::Type;
-use perry_hir::{CatchClause, Expr, Function, Stmt, SwitchCase};
+use perry_hir::{BinaryOp, CatchClause, Expr, Function, Stmt, SwitchCase, UnaryOp};
 
 fn ret(e: Expr) -> Stmt {
     Stmt::Return(Some(e), 0)
@@ -177,6 +177,56 @@ fn function(body: Vec<Stmt>) -> Function {
     }
 }
 
+/// `if (v < 0) return 0; if (v > 255) return 255; <tail>` over parameter 1.
+fn byte_clamp(tail: Expr) -> Function {
+    use perry_hir::CompareOp;
+    let edge = |op, bound: i64| Stmt::If {
+        condition: Expr::Compare {
+            op,
+            left: Box::new(Expr::LocalGet(1)),
+            right: Box::new(Expr::Integer(bound)),
+            byte_offset: 0,
+        },
+        then_branch: vec![ret(Expr::Integer(bound))],
+        else_branch: None,
+    };
+    let mut f = function(vec![
+        edge(CompareOp::Lt, 0),
+        edge(CompareOp::Gt, 255),
+        ret(tail),
+    ]);
+    f.params = vec![perry_hir::Param {
+        id: 1,
+        name: "v".into(),
+        ty: Type::Number,
+        default: None,
+        decorators: Vec::new(),
+        is_rest: false,
+        arguments_object: None,
+        byte_offset: 0,
+    }];
+    f
+}
+
+/// The call is replaced by the clamp of its argument, so the tail must be
+/// `v | 0` itself: `v & 15` or `7` is another function.
+#[test]
+fn only_a_to_int32_tail_is_a_byte_clamp() {
+    use super::clamp_detect::detect_clamp_u8;
+    use perry_hir::BinaryOp;
+    let tail = |op, right| Expr::Binary {
+        byte_offset: 0,
+        op,
+        left: Box::new(Expr::LocalGet(1)),
+        right: Box::new(Expr::Integer(right)),
+    };
+    assert!(detect_clamp_u8(&byte_clamp(tail(BinaryOp::BitOr, 0))));
+    assert!(!detect_clamp_u8(&byte_clamp(tail(BinaryOp::BitOr, 1))));
+    assert!(!detect_clamp_u8(&byte_clamp(tail(BinaryOp::BitAnd, 15))));
+    assert!(!detect_clamp_u8(&byte_clamp(Expr::Integer(7))));
+    assert!(!detect_clamp_u8(&byte_clamp(Expr::LocalGet(1))));
+}
+
 #[test]
 fn a_body_that_can_fall_off_its_end_is_not_an_integer_return() {
     assert!(!returns_integer(&function(vec![])));
@@ -198,4 +248,43 @@ fn a_body_that_can_fall_off_its_end_is_not_an_integer_return() {
         else_branch: Some(vec![ret(Expr::Integer(2))]),
     };
     assert!(returns_integer(&function(vec![both_arms])));
+}
+
+/// `a & b` of two parameters is a BigInt when both are: the declared `number`
+/// excludes nothing. One operand that is no BigInt by form makes it an int32
+/// (or a throw).
+#[test]
+fn a_bitwise_return_needs_an_operand_that_is_no_bigint() {
+    let bin = |op, left: Expr, right: Expr| Expr::Binary {
+        byte_offset: 0,
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    let (a, b) = (|| Expr::LocalGet(1), || Expr::LocalGet(2));
+    let admits = |e: Expr| returns_integer(&function(vec![ret(e)]));
+    for op in [
+        BinaryOp::BitAnd,
+        BinaryOp::BitOr,
+        BinaryOp::BitXor,
+        BinaryOp::Shl,
+        BinaryOp::Shr,
+    ] {
+        assert!(!admits(bin(op, a(), b())), "{op:?} of two unknowns");
+        assert!(admits(bin(op, a(), Expr::Integer(5))), "{op:?} literal");
+    }
+    let sum = bin(
+        BinaryOp::Add,
+        bin(BinaryOp::Shl, a(), Expr::Integer(5)),
+        b(),
+    );
+    assert!(admits(bin(BinaryOp::BitXor, b(), sum)));
+    assert!(!admits(bin(
+        BinaryOp::BitAnd,
+        a(),
+        Expr::Unary {
+            op: UnaryOp::BitNot,
+            operand: Box::new(b()),
+        }
+    )));
 }

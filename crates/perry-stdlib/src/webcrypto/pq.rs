@@ -6,6 +6,7 @@
 //! key, SubjectPublicKeyInfo for a public key. That is also what node exports.
 
 use super::*;
+use zeroize::Zeroizing;
 
 use ml_dsa::pkcs8::{
     DecodePrivateKey as MlDsaDecodePrivateKey, DecodePublicKey as MlDsaDecodePublicKey,
@@ -236,10 +237,14 @@ fn pem_decode(label: &str, pem: &str) -> Option<Vec<u8>> {
     let end = format!("-----END {label}-----");
     let start = pem.find(&begin)? + begin.len();
     let stop = pem[start..].find(&end)? + start;
-    let body: String = pem[start..stop]
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace())
-        .collect();
+    // Sized up front so no grown-out-of allocation of a private key's base64
+    // is left behind uncleared.
+    let mut body = Zeroizing::new(String::with_capacity(stop - start));
+    body.extend(
+        pem[start..stop]
+            .chars()
+            .filter(|c| !c.is_ascii_whitespace()),
+    );
     perry_base64::engine::general_purpose::STANDARD
         .decode(body.as_bytes())
         .ok()
@@ -312,8 +317,8 @@ pub(super) fn akp_key_algo_for_key_object(name: &str, asym_type: u8) -> Option<K
 }
 
 /// The private key in `pem`, if it is an ML-KEM / ML-DSA `PRIVATE KEY`.
-pub(crate) fn pq_private_key_from_pem(pem: &str) -> Option<(PqAlgorithm, Vec<u8>)> {
-    let der = pem_decode("PRIVATE KEY", pem)?;
+pub(crate) fn pq_private_key_from_pem(pem: &str) -> Option<(PqAlgorithm, Zeroizing<Vec<u8>>)> {
+    let der = Zeroizing::new(pem_decode("PRIVATE KEY", pem)?);
     PQ_ALGORITHMS
         .into_iter()
         .find(|algo| akp_private_seed_and_public_from_der(*algo, &der).is_some())
@@ -342,8 +347,9 @@ pub(crate) fn pq_public_pem(public_der: &[u8]) -> String {
 pub(crate) fn pq_encapsulate(
     algorithm: PqAlgorithm,
     public_der: &[u8],
-) -> Option<(Vec<u8>, Vec<u8>)> {
+) -> Option<(Vec<u8>, Zeroizing<Vec<u8>>)> {
     super::encapsulation::ml_kem_encapsulate(algorithm.0, public_der)
+        .map(|(ciphertext, shared)| (ciphertext, Zeroizing::new(shared)))
 }
 
 /// ML-KEM.Decaps. `None` for a ciphertext of the wrong length.
@@ -351,8 +357,9 @@ pub(crate) fn pq_decapsulate(
     algorithm: PqAlgorithm,
     private_der: &[u8],
     ciphertext: &[u8],
-) -> Option<Vec<u8>> {
+) -> Option<Zeroizing<Vec<u8>>> {
     super::encapsulation::ml_kem_decapsulate(algorithm.0, private_der, ciphertext)
+        .map(Zeroizing::new)
 }
 
 pub(crate) fn pq_sign(

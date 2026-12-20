@@ -96,10 +96,17 @@ fn baseline() -> usize {
 
 #[test]
 fn a_key_built_from_a_ranged_int32_let_is_an_i32_key() {
+    // Without an interval `k * 2 + 1` is an exact i64 sum (R-EXACT-SUM) and
+    // needs no normalizer either; only `u[i]` keeps one.
+    let unranged = ir_of_f(None);
+    assert!(
+        !unranged.contains("mul i32") && !unranged.contains("shl i32"),
+        "{unranged}"
+    );
     // `k` in [-3, 12]: `k * 2 + 1` is in [-5, 25], an int32 of either sign:
-    // its normalizer call is gone, and the key is an i32 chain.
+    // the key is an i32 chain, and no normalizer call comes back.
     let f = ir_of_f(Some((-3, 12)));
-    assert_eq!(normalizer_calls(&f) + 1, baseline(), "{f}");
+    assert_eq!(normalizer_calls(&f), baseline(), "{f}");
     assert!(f.contains("mul i32") || f.contains("shl i32"), "{f}");
 }
 

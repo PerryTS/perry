@@ -615,8 +615,34 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 /// seed whose canonical key list is an image cell is linked into the agent's
 /// trie and published without allocating; one whose keys the driver could
 /// not image is minted from its names.
+///
+/// Once per agent ([`ShapeTable::claim_static_seed`]): an embedder runs it
+/// when it sets up the agent's heap, before its native realm bootstrap
+/// allocates, and the compiled entry it calls next (`perry_module_init`, a
+/// browser `__eval_v2`) runs it again; the later call returns here. It must:
+/// the first run keyed the function family records and adopted the band,
+/// so the built-in records are no longer the ones table creation adopted.
+///
+/// Every call in one agent reads the same image, so the later call has
+/// nothing left to publish:
+/// - the program table is `layout_image().program` (below), the agent's
+///   bound image: `bind_layout_image` (class_image.rs:700) stores it once
+///   (`get_or_init`, :710) and asserts that a repeated bind names the same
+///   image (:722), so a second entry of another program image aborts in its
+///   own `js_gc_init_with_layouts` (gc/mod.rs:1336) before it reaches this
+///   call; the one exception, a catalog-only image (`--native-dynamic-layouts`:
+///   no seed, no lazy span, `is_catalog_only_image`), has nothing to seed. A
+///   first seed run before any bind binds the runtime image the same way, so
+///   a later program bind asserts too. The agent's slab is sized from that
+///   same image (`ShapeSlab::new_agent`, shapes_store/slab.rs:22).
+/// - the seed image and the static band are the link-time symbols
+///   `PROGRAM_SEED_IMAGE` and `PROGRAM_STATIC_BAND` (below): one definition
+///   per link, the same for every image linked into the binary.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
+    if !crate::state::state().shapes.claim_static_seed() {
+        return;
+    }
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
     let walk_skipped;
@@ -658,6 +684,9 @@ pub extern "C" fn js_shape_run_static_seed() {
             _ => false,
         };
     }
+    // R-CLASS-DECL-IMAGE: the surfaced compiled classes' unbuilt holder words,
+    // in every agent, before module init.
+    super::class_registry::declarations::publish_image_holders(program);
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
     crate::state::state()

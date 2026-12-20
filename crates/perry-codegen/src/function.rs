@@ -55,6 +55,10 @@ pub(crate) enum PreinlineAfterNaming {
     },
 }
 
+/// The attribute of a function that owns a JS stack frame
+/// ([`LlFunction::js_frame`]).
+pub(crate) const JS_FRAME_ATTR: &str = "perry-js-frame";
+
 pub struct LlFunction {
     pub name: String,
     pub return_type: LlvmType,
@@ -92,6 +96,10 @@ pub struct LlFunction {
     /// It joins the early inliner only when the facts prove a call site closed
     /// over it (`codegen/closed_targets.rs`).
     pub closed_target_preinline: bool,
+    /// R-INLINE-PAYS: only inline-frame chains admit this body to the early
+    /// inliner (`closed_targets::apply`), so it carries `"perry-inline-pays"`
+    /// and `inline_frames::prepare` keeps only the inline sites that pay.
+    pub inline_pays: bool,
     /// The bodies the facts close this function's call sites over
     /// (`codegen/closed_targets.rs`). It travels with the function, so a body
     /// lowered on a callable worker reports its sites like any other.
@@ -122,6 +130,14 @@ pub struct LlFunction {
     /// run reaches its body through the closure it creates, not a call, and
     /// the layout pass places that body in the run beside it.
     pub continuation: bool,
+    /// The function is the lowering of a JS body (a function, method,
+    /// closure or module body: one that an `FnCtx` lowered), so a call of it
+    /// is one JS call and it owns that call's stack frame. Everything else
+    /// codegen defines (a boxed entry, a guarded trampoline, a forwarder, a
+    /// helper) runs on behalf of a body's call and has no frame of its own.
+    /// Rendered as the [`JS_FRAME_ATTR`] attribute, which R-INLINE-FRAMES
+    /// reads (`inprocess/inline_frames.rs`): an inline chain lists bodies.
+    pub js_frame: bool,
     /// When true (and `force_inline` is not), emit the `inlinehint` attribute.
     /// Unlike `alwaysinline`, `inlinehint` only *raises* LLVM's inline
     /// threshold for this callee — LLVM keeps its `-O3` growth budget and can
@@ -357,6 +373,13 @@ struct ShadowFramePush {
 }
 
 impl LlFunction {
+    /// Mark this function as the lowering of a JS body ([`Self::js_frame`]):
+    /// what every `FnCtx` is built over.
+    pub(crate) fn owning_js_frame(&mut self) -> &mut Self {
+        self.js_frame = true;
+        self
+    }
+
     pub fn new(
         name: impl Into<String>,
         return_type: LlvmType,
@@ -383,12 +406,14 @@ impl LlFunction {
             frame_gated_preinline: false,
             frame_gated_inline: false,
             closed_target_preinline: false,
+            inline_pays: false,
             closed_callees: Vec::new(),
             no_inline: false,
             disable_tail_calls: false,
             nanbox_operands: false,
             startup: false,
             continuation: false,
+            js_frame: false,
             inline_hint: false,
             hot_loop_callee: false,
             has_indexed_owner_region: false,
@@ -1176,6 +1201,29 @@ impl LlFunction {
         body + allocas + self.name.len() + 64 + usize::from(self.staging_values.is_some()) * 48
     }
 
+    /// [`Self::estimated_ir_bytes`] without the blocks that end in
+    /// `unreachable` (a throw's arm, which inlining copies but never runs on
+    /// the hot path). The R-INLINE-FRAMES admission of a body that may throw
+    /// counts these bytes against the guarded-specialization budget.
+    pub fn estimated_hot_ir_bytes(&self) -> usize {
+        if self.spooled_body.is_some() {
+            return self.estimated_ir_bytes();
+        }
+        let cold: usize = self
+            .blocks
+            .iter()
+            .filter(|b| {
+                b.insts().last().is_some_and(|i| {
+                    let mut text = String::new();
+                    i.render_into(&mut text);
+                    text.trim_start().starts_with("unreachable")
+                })
+            })
+            .map(|b| b.insts().iter().map(|i| i.text_len() + 1).sum::<usize>() + b.label.len() + 4)
+            .sum();
+        self.estimated_ir_bytes().saturating_sub(cold)
+    }
+
     /// The `define ... {` line, and the ONLY place it is rendered.
     ///
     /// **#7982.** The in-process native path shares this renderer; a second copy drifts and
@@ -1298,21 +1346,32 @@ impl LlFunction {
             Some(p) => format!(" personality ptr @{}", p),
             None => String::new(),
         };
-        let tail_calls = if self.disable_tail_calls {
+        // CALLLOC1: a `--debug-symbols` build reads an `Error`'s source line
+        // from the innermost JS frame's return address, so no JS frame may
+        // leave the stack by a sibling call before the callee throws (a
+        // getter whose last act is a throwing read would vanish, and the
+        // caller's line would print instead).
+        let tail_calls = if self.disable_tail_calls || crate::codegen::helpers::debug_frames_kept() {
             " \"disable-tail-calls\"=\"true\""
         } else {
             ""
         };
-        let nanbox_operands = if self.nanbox_operands {
-            " \"perry-nanbox-operands\""
-        } else {
-            ""
+        let nanbox_operands = match (self.nanbox_operands, self.inline_pays && self.pre_statepoint_inline) {
+            (true, true) => " \"perry-nanbox-operands\" \"perry-inline-pays\"",
+            (true, false) => " \"perry-nanbox-operands\"",
+            (false, true) => " \"perry-inline-pays\"",
+            (false, false) => "",
         };
         let startup = match (self.startup, self.continuation) {
             (true, true) => " \"perry-startup\" \"perry-continuation\"",
             (true, false) => " \"perry-startup\"",
             (false, true) => " \"perry-continuation\"",
             (false, false) => "",
+        };
+        let js_frame = if self.js_frame {
+            format!(" \"{JS_FRAME_ATTR}\"")
+        } else {
+            String::new()
         };
         // On x86_64 Linux every named JS body lives in the JS text section
         // (`helpers::js_text_section`): the `Error` capture tells a JS frame
@@ -1323,7 +1382,7 @@ impl LlFunction {
             _ => String::new(),
         };
         format!(
-            "define {}{}{} @{}({}){}{}{}{}{}{}{}{}{} {{",
+            "define {}{}{} @{}({}){}{}{}{}{}{}{}{}{}{} {{",
             linkage,
             cconv,
             self.return_type,
@@ -1335,6 +1394,7 @@ impl LlFunction {
             tail_calls,
             nanbox_operands,
             startup,
+            js_frame,
             section,
             gc_strategy,
             personality

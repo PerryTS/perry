@@ -44,6 +44,7 @@ use perry_hir::{Class, ClassFieldOrigin, Expr, Module as HirModule, Stmt};
 
 #[path = "layout_families/literal.rs"]
 mod literal;
+pub use literal::FactsLate;
 
 /// One key of a family layout. Only a [`FamilyKey::Name`] is a property: it
 /// alone compares equal to a property name (`== "x"`), so no consumer that
@@ -289,6 +290,20 @@ pub struct ProgramLayouts {
 }
 
 impl ProgramLayouts {
+    /// R-WORD-UNSTABLE: an object of this class cannot be told by a constant
+    /// of the compile for its whole life. A literal family's objects name
+    /// class 0, so their only identity is the layout word, and that word is
+    /// the family's only until a mutation the layout admits: a late key
+    /// filled out of order moves the object to the fill-last sibling word
+    /// (`shapes_fill_last`: same slots, another key order), an overflow
+    /// install shadows the word. Every key keeps its slot through both, so a
+    /// slot proof holds; "the receiver is of this class" is not a word
+    /// compare. Every other class is told by its class id, which no store
+    /// changes.
+    pub fn word_unstable(&self, class_id: u32) -> bool {
+        self.literal_families.contains(&class_id)
+    }
+
     /// Without a program-wide owner, preserve module-local descriptor emission.
     pub fn owns_family(&self, class_id: u32, module: &str) -> bool {
         self.family_owner
@@ -2202,6 +2217,20 @@ pub fn compute_image<'a>(
     colour: bool,
     reexports: &BTreeMap<(String, String), String>,
 ) -> ProgramLayouts {
+    compute_image_with_facts(modules, families, colour, reexports, &BTreeMap::new())
+}
+
+/// [`compute_image`] where the whole-program facts name literal classes'
+/// late keys (R-LATE-SLOTS, LAYOUT2's one layout authority): such a literal
+/// family's late keys are the facts' list, in its order, and a literal the
+/// facts saw a delete on keeps its family ([`FactsLate`]).
+pub fn compute_image_with_facts<'a>(
+    modules: impl IntoIterator<Item = (&'a str, &'a HirModule)>,
+    families: bool,
+    colour: bool,
+    reexports: &BTreeMap<(String, String), String>,
+    facts_late: &BTreeMap<u32, literal::FactsLate>,
+) -> ProgramLayouts {
     let program: Vec<(&str, &HirModule)> = modules.into_iter().collect();
     let modules: Vec<&HirModule> = program.iter().map(|(_, m)| *m).collect();
     let literal_keys: BTreeMap<u32, Vec<String>> = modules
@@ -2229,6 +2258,7 @@ pub fn compute_image<'a>(
         .take_while(|f| !literal_ids.contains(&f.class_id))
         .count();
     let mut owns: Vec<usize> = fams.iter().map(|f| f.keys.len()).collect();
+    let mut kept = BTreeSet::new();
     let late = if fams.is_empty() || late_budget() == 0 {
         0
     } else {
@@ -2246,6 +2276,7 @@ pub fn compute_image<'a>(
             .cloned()
             .collect();
         add_late_keys(literals, &creations);
+        kept = literal::facts_late(literals, &owns[nominal_count..], facts_late);
         fams.iter().map(|f| f.keys.len()).sum::<usize>() - before
     };
     // A family that neither stores nor receives a key has the empty layout:
@@ -2256,7 +2287,7 @@ pub fn compute_image<'a>(
     // `symbolLinks[id] ?? (symbolLinks[id] = new SymbolLinks())`) gets its
     // keys through loads no census here follows, so its class keeps the
     // runtime birth that learns them.
-    literal::retain_late(&mut fams, &mut owns, &literal_ids);
+    literal::retain_late(&mut fams, &mut owns, &literal_ids, &kept);
     let filled = filled_records(&modules);
     let names: HashMap<u32, &str> = modules
         .iter()

@@ -90,6 +90,9 @@ impl Model {
         )) {
             return;
         }
+        if self.is_native_value(t) {
+            return self.native_value_get(t, key, dst);
+        }
         if let Some(a) = self.internal_read_atom(key, dst) {
             // A missing internal slot contributes no value. A present slot
             // contributes exactly its contents, including a stored undefined.
@@ -137,6 +140,18 @@ impl Model {
         if self.is_iter_key(key) {
             match self.toks[t as usize] {
                 TokKind::Top | TokKind::Builtin(_) | TokKind::NativeProto(..) => {}
+                // JSON records have no internal iteration. Both makers of
+                // #iter follow the iterator protocol separately. Array-like
+                // consumers such as Array.from also issue their own #elem.
+                TokKind::Obj(tm, _)
+                    if !self.is_marker(t)
+                        && matches!(
+                            self.tmpls[tm as usize].kind,
+                            TmplKind::BObj { what: "json", .. }
+                        ) =>
+                {
+                    return;
+                }
                 TokKind::Obj(_, _) if self.is_array_like(t) => {}
                 // A program object/function iterates only through its
                 // protocol, which `Gen::iterate` follows separately. So does
@@ -149,11 +164,11 @@ impl Model {
             // An Array's iteration reads each index below its length: an
             // element, or `undefined` at a hole (`hole`); never past the end.
             if t != TOP && self.is_arr(t) {
-                let all = self.all_fields(t);
-                self.edge(all, dst);
+                let indices = self.num_fields(t);
+                self.edge(indices, dst);
                 let h = self.hole(t);
                 self.edge(h, dst);
-                self.index_accessors(origin, t, ChainAct::Load(dst, self.read_region()));
+                self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
                 return;
             }
             // A Map's iteration yields a fresh `[key, value]` array per entry
@@ -172,7 +187,15 @@ impl Model {
             if self.iterates_internal(t) {
                 let all = self.all_fields(t);
                 self.edge(all, dst);
-                self.add_prim(dst, prim::UNDEF);
+                // A builtin iterator yields its `#elems`, the values its
+                // `next` gives on a step that is not done
+                // (`builtins::iterator_method`); the done step's `undefined`
+                // is no iterated value (ECMA-262 7.4.8 IteratorStepValue).
+                // A for-of record's payload holds the iterator GetIterator
+                // returned (R-ITER-SELF): its loop value never takes it.
+                if !self.sync_builtin_iterator(t) {
+                    self.add_prim(dst, prim::UNDEF);
+                }
                 return;
             }
             let ek = self.elem_key();
@@ -182,6 +205,25 @@ impl Model {
             // An element read is [[Get]] of an index: an accessor under a
             // numeric name runs (an HIR array operation's read, as the
             // native's in `native_index_access`).
+            // Array.from's array-like arm reads the numeric names below
+            // length (23.1.2.1). A JSON record can have such properties,
+            // but its other named data are never array elements.
+            if t != TOP
+                && !self.is_marker(t)
+                && (self.is_arr(t)
+                    || self.tmpl_of(t).is_some_and(|tm| {
+                        matches!(
+                            self.tmpls[tm as usize].kind,
+                            TmplKind::BObj { what: "json", .. }
+                        )
+                    }))
+            {
+                let indices = self.num_fields(t);
+                self.edge(indices, dst);
+                self.add_prim(dst, prim::UNDEF);
+                self.plain_key_from(origin, t, ChainAct::Load(dst, self.read_region()));
+                return;
+            }
             if t != TOP && self.is_array_like(t) {
                 let all = self.all_fields(t);
                 self.edge(all, dst);
@@ -478,9 +520,12 @@ impl Model {
                 // the solve (`accessor_installed` replays `visits`).
                 // `tok_load` no longer counts it as an unmodeled write
                 // (`global_value_stored`).
+                // GLOBGET: the accessor is the global object's, whichever
+                // token the read was made on (`global_holder`).
+                let (origin, holder) = (self.global_holder(origin), self.global_holder(t));
                 let act = ChainAct::Load(dst, self.read_region());
-                self.visit_insert(t, (origin, key, act));
-                self.accessor_hit(origin, t, key, act);
+                self.visit_insert(holder, (origin, key, act));
+                self.accessor_hit(origin, holder, key, act);
             }
             if builtins::namespace_owns(self, t, a) || realm {
                 return;
@@ -667,10 +712,41 @@ impl Model {
         );
     }
 
+    /// Rule GLOBGET: the token whose accessors a lookup on `t` finds and
+    /// whose value a getter or setter it runs receives as `this`. The HIR
+    /// global sentinel (`BuiltinNs::Other`, the receiver a bare global name
+    /// is read, called or stored on) is no object of its own: a bare name
+    /// resolves in the global environment's object record, whose binding
+    /// object is the global object (ECMA-262 9.1.1.4.6 GetBindingValue ->
+    /// 9.1.1.2.6 -> [[Get]](globalObject, N, globalObject); a store:
+    /// 9.1.1.2.5 SetMutableBinding -> [[Set]]). An accessor the program
+    /// defines on the global object (`Object.defineProperty(globalThis,
+    /// "Map", { get })`, 10.1.6.3) is installed on the global object's token
+    /// (`Cons::AccessorInstall`, `Model::accessors`), so a lookup made on the
+    /// sentinel visits that token and runs the accessor with the global
+    /// object as receiver (10.1.8.1 OrdinaryGet step 7, 10.1.9.2 step 6).
+    /// Keyed on the sentinel, the lookup found no accessor: the getter's
+    /// body stayed inactive and the read kept the realm's declared value
+    /// alone. Whole program only: a unit sees no other unit's defines.
+    /// `PERRY_FACTS_SABOTAGE=globget`: the sentinel keeps its own table.
+    pub(crate) fn global_holder(&mut self, t: Tok) -> Tok {
+        if t == TOP
+            || self.unit_mode
+            || self.globget_sabotage
+            || !matches!(self.toks[t as usize], TokKind::Builtin(BuiltinNs::Other))
+        {
+            return t;
+        }
+        self.tok(TokKind::Builtin(BuiltinNs::GlobalThis))
+    }
+
     /// Accessors run with the receiver as `this`. Named keys an accessor
     /// may be defined under walk the chain per receiver; computed keys
     /// visit, through the prototype closure, only holders with accessors.
     pub(crate) fn accessor_walk(&mut self, origin: Tok, t: Tok, key: Key, act: ChainAct) {
+        // GLOBGET: a walk that starts at the global sentinel starts at the
+        // global object, which is also its receiver (`global_holder`).
+        let (origin, t) = (self.global_holder(origin), self.global_holder(t));
         self.symbol_access(origin, t, key, act);
         if !self.symbol_descriptors.is_empty() {
             if let Key::Named(a) = key {
@@ -877,6 +953,16 @@ impl Model {
     /// A builtin object whose iteration is not Array iteration: every
     /// builtin object template but the arrays the runtime makes
     /// (`builtins::iterates_indices`).
+    /// A builtin sync iterator (`members::Family::Iterator`, but not the
+    /// async-from-sync wrapper, whose `next` settles a promise).
+    fn sync_builtin_iterator(&self, t: Tok) -> bool {
+        use builtins::members::{bobj_family, Family, ASYNC_FROM_SYNC_ITERATOR};
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(self.tmpls[tm as usize].kind,
+                TmplKind::BObj { what, .. }
+                    if what != ASYNC_FROM_SYNC_ITERATOR && bobj_family(what) == Family::Iterator))
+    }
+
     fn iterates_internal(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind,

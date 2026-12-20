@@ -113,6 +113,8 @@ pub enum MetaOp {
 /// read (FORIN-SAMEKEY-ENUM: always, unless switched off).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SameKey {
+    /// For a path subject, the node carrying it once F-A loses stability.
+    pub path_gate: Option<NodeId>,
     pub shape: KeyShapeId,
     pub enumerable: bool,
 }
@@ -162,6 +164,22 @@ pub enum Cons {
     /// holds only the Booleans the values give, so an arm the compare
     /// guards opens when a value that may equal `lit` arrives, not before.
     PrimEqual { lit: u32, ne: bool, dst: NodeId },
+    /// Rule R-SWITCH-TOTAL: the node is the discriminant of a `switch`
+    /// without a `default` clause whose case tests are the literals
+    /// `kinds` (the `prim` bits of its `undefined`, `null`, `true` and
+    /// `false` tests) and `strs` (the set of its String tests), and which
+    /// a body leaves only by `return` or `throw` once a clause is entered.
+    /// No clause is entered exactly when the value is strictly equal to no
+    /// case value (ECMA-262 14.12.2 CaseBlockEvaluation, 14.12.3
+    /// CaseClauseIsSelected, 7.2.15 IsStrictlyEqual); only then the body
+    /// completes normally and returns `undefined` (10.2.1.4). `dst`, the
+    /// body's result, gains `undefined` when a value of the node may be
+    /// such a value, per value, not before.
+    PrimNoneOf {
+        kinds: u16,
+        strs: StrSet,
+        dst: NodeId,
+    },
     /// Rule R-TYPEOF-STR: `typeof x` (ECMA-262 13.5.3) is the String set of
     /// the type names of `x`'s values, not any String.
     TypeofValue { dst: NodeId },
@@ -460,6 +478,19 @@ pub enum Cons {
     /// (`builtins::adopt`: its [[PromiseResult]], its `then` called with
     /// resolve functions). One predicate for every resolution.
     Fulfil { dst: NodeId },
+    /// R-ITER-SELF: the value GetIterator leaves as its own iterator. The
+    /// runtime's `js_get_iterator` returns a value itself (the for-of then
+    /// steps `v.next()` on it) only where its `@@iterator` read finds
+    /// `undefined` (perry-runtime symbol/iterator.rs `iterator_from_method`;
+    /// any other non-callable value throws, and a method whose closure
+    /// pointer is null, a non-pointer callable such as a class ref, also
+    /// leaves the value). Its primitives, ⊤, markers and array-likes (the
+    /// array arm's, or a for-of record's payload) flow into `dst`; an
+    /// object token flows once its `@@iterator` read (own field, chain,
+    /// accessor; `Model::load_from`) may hold a value that is no program,
+    /// native or bound function (`guard::ITER_SELF`), re-checked as the
+    /// read grows (monotone). A Proxy always flows (its get trap decides).
+    IterSelf { dst: NodeId },
     /// The left operand of `l && r`: its falsy part flows into `dst` (the
     /// result is `l` only when it is falsy, and every object is truthy):
     /// its primitive kinds that have a falsy value, ⊤ as those kinds only,
@@ -1286,6 +1317,8 @@ pub enum Cons {
     /// made `tok` (`Model::regexp_pattern`).
     RegExpPattern { tok: Tok },
     Plus {
+        /// Direct sum operands in source order, independent of which side woke.
+        nested: [bool; 2],
         str: NodeId,
         num: NodeId,
         other: NodeId,
@@ -1489,6 +1522,7 @@ impl Cons {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
@@ -1506,6 +1540,7 @@ impl Cons {
                 | Cons::TypeIs { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
         )
     }
 
@@ -1553,6 +1588,7 @@ impl Cons {
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
                 | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
                 | Cons::DeclaredArm { .. }
@@ -1567,6 +1603,7 @@ impl Cons {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
                 | Cons::StackOverride { .. }
@@ -1633,6 +1670,7 @@ impl Cons {
             Cons::SameObject { .. } => "sameobject",
             Cons::IntegerEqual { .. } => "integerequal",
             Cons::PrimEqual { .. } => "primequal",
+            Cons::PrimNoneOf { .. } => "primnoneof",
             Cons::TypeofValue { .. } => "typeofvalue",
             Cons::GreaterThan { .. } => "greaterthan",
             Cons::ProxyArmTarget { .. } => "proxyarmtarget",
@@ -1642,6 +1680,7 @@ impl Cons {
             Cons::NotNullish { .. } => "notnullish",
             Cons::FieldTruthy { .. } => "fieldtruthy",
             Cons::Fulfil { .. } => "fulfil",
+            Cons::IterSelf { .. } => "iterself",
             Cons::Falsy { .. } => "falsy",
             Cons::NotUndefined { .. } => "notundefined",
             Cons::NotNull { .. } => "notnull",
@@ -1789,6 +1828,7 @@ impl Cons {
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
             | Cons::PrimEqual { .. }
+            | Cons::PrimNoneOf { .. }
             | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }
@@ -1998,6 +2038,7 @@ impl Cons {
             // Proxy `this` (AnnexBDefine: the defineProperty trap; AnnexBLookup: the
             // getOwnPropertyDescriptor and getPrototypeOf traps).
             Cons::Fulfil { .. }
+            | Cons::IterSelf { .. }
             | Cons::ProtoKey { .. }
             | Cons::DefineDesc { .. }
             | Cons::EnumLoad { .. }

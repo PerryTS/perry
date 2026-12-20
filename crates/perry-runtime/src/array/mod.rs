@@ -56,6 +56,8 @@ mod literal_descriptor;
 mod strict_dense_test_helpers;
 #[cfg(test)]
 pub(crate) use indexing::test_element_accessor_calls;
+#[cfg(test)]
+pub(crate) use indexing::test_strict_dense_number_store;
 /// Arrays born on a native host heap take the default chain once the realm is published.
 #[cfg(all(test, feature = "native-host-objects"))]
 mod host_born_tests;
@@ -92,7 +94,7 @@ mod shift_queue_tests;
 #[cfg(test)]
 mod small_capacity_tests;
 mod sort;
-pub(crate) use sort::ScratchWorkspace;
+pub(crate) use sort::{sort_lanes, sort_numbers, ComparatorCall, ScratchWorkspace};
 mod sort_numeric;
 pub use sort_numeric::{js_array_sort_key_order, js_array_sort_numeric_order};
 #[cfg(test)]

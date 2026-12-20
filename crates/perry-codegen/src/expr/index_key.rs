@@ -5,7 +5,7 @@ use crate::function::LlFunction;
 use crate::types::{DOUBLE, I1, I32, I64};
 use perry_hir::Expr;
 
-const NORMALIZE: &str = "perry_array_index_normalize_i32";
+pub(crate) const NORMALIZE: &str = "perry_array_index_normalize_i32";
 
 /// The builtin `String.prototype.charCodeAt` returns a UTF-16 code unit or
 /// NaN, so this is a fact about values produced while `Pristine(String)`
@@ -106,13 +106,22 @@ pub(crate) fn unsigned_bound() -> bool {
 /// ([`exact_i32`]) is the key exactly below 2^31 and negative from there
 /// on, and a site hands a negative `i32` to its property-key arm with the
 /// original value, as it does for any int32 key that may be negative.
+///
+/// A wide key whose interval ends at or below 2^32 - 2 (`for (i = 0; i <
+/// a.length; i++) a[i]`: R-END-RELAY gives the counter [0, 2^32 - 1], the
+/// test narrows it) is an **array index** at every evaluation: `nonneg`
+/// too. Its `i32` is the index read unsigned (the element tier's bound is
+/// `icmp ult`), its Number the `uitofp` of it
+/// ([`crate::block::LlBlock::index_key_double`]), and the site has no
+/// property-key arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyFact {
     /// Its interval is inside int32 with `lo >= 0`: the key is an array
     /// index below 2^31. The site needs no sign test and no property-key
     /// arm.
     pub(crate) nonneg: bool,
-    /// A wide key (never `nonneg`: the site keeps its property-key arm).
+    /// A wide key. With `nonneg` it is an array index below 2^32 - 1;
+    /// without, the site keeps its property-key arm.
     pub(crate) wide: bool,
 }
 
@@ -146,6 +155,18 @@ pub(crate) fn key_fact(ctx: &FnCtx<'_>, element_offset: u32) -> Option<KeyFact> 
     })
 }
 
+/// The integer interval of the key of element site `element_offset` (the
+/// same fact and gates as [`key_fact`]): at every copy the key is an
+/// integer Number in `[lo, hi]`, inside the int32 range.
+pub(crate) fn key_interval(ctx: &FnCtx<'_>, element_offset: u32) -> Option<(i64, i64)> {
+    key_fact(ctx, element_offset)?;
+    ctx.wpfacts.key_signs.get(&element_offset).copied()
+}
+
+/// The largest array index, 2^32 - 2 (ECMA-262 §10.4.2: an array index is
+/// below 2^32 - 1).
+const MAX_INDEX: i64 = 4_294_967_294;
+
 /// `PERRY_FACTS_WIDE_KEYS=0` (`off`, `false`): no element site consumes a
 /// wide key; each keeps its normalizer.
 pub(crate) fn wide_keys_enabled() -> bool {
@@ -172,9 +193,9 @@ pub(crate) fn split_key_fact(ctx: &FnCtx<'_>, element_offset: u32) -> Option<Key
     if matches!(ctx.rest_b1, Some((o, _)) if o == element_offset) {
         return None;
     }
-    let &(lo, _) = ctx.wpfacts.wide_keys.get(&element_offset)?;
+    let &(lo, hi) = ctx.wpfacts.wide_keys.get(&element_offset)?;
     (lo >= 0).then_some(KeyFact {
-        nonneg: false,
+        nonneg: hi <= MAX_INDEX,
         wide: true,
     })
 }
@@ -200,7 +221,7 @@ pub(crate) fn store_key_fact(ctx: &FnCtx<'_>, e: &Expr) -> Option<KeyFact> {
 /// holds the original key.
 pub(crate) fn exact_i32(ctx: &mut FnCtx<'_>, key: &str, fact: KeyFact) -> String {
     if fact.wide {
-        return wide_i32(ctx, key);
+        return wide_i32(ctx, key, fact.nonneg);
     }
     crate::verify_facts::consumed(
         crate::verify_facts::Fact::KeySign,
@@ -220,11 +241,14 @@ pub(crate) fn exact_i32(ctx: &mut FnCtx<'_>, key: &str, fact: KeyFact) -> String
 }
 
 /// [`exact_i32`] of a wide key.
-fn wide_i32(ctx: &mut FnCtx<'_>, key: &str) -> String {
-    crate::verify_facts::consumed(crate::verify_facts::Fact::WideKey, || serde_json::json!({}));
+fn wide_i32(ctx: &mut FnCtx<'_>, key: &str, index: bool) -> String {
+    crate::verify_facts::consumed(
+        crate::verify_facts::Fact::WideKey,
+        || serde_json::json!({ "index": index }),
+    );
     crate::facts_consumed::used();
     if crate::verify_facts::enabled() {
-        witness_wide(ctx, key);
+        witness_wide(ctx, key, index);
     }
     let source = ctx
         .func
@@ -234,6 +258,27 @@ fn wide_i32(ctx: &mut FnCtx<'_>, key: &str) -> String {
         .find_map(|b| b.widened_i32_source(key));
     if let Some(index) = source {
         return index;
+    }
+    // An array index (below 2^32 - 1): its low 32 bits, read unsigned. No
+    // clamp: the key is never the clamp value.
+    if index {
+        let blk = ctx.block();
+        let i = match blk.exact_double_source(key) {
+            Some(int) => blk.trunc(I64, &int, I32),
+            None => blk.fptoui(DOUBLE, key, I32),
+        };
+        blk.note_unsigned_index(&i);
+        return i;
+    }
+    // A key made from an exact i64 (an i64-slot local, an exact chain): the
+    // same clamp and conversion in integers. The key is not negative, so
+    // the unsigned minimum with 2^32 - 1 is the clamp and its low half the
+    // `i32`: no double is converted.
+    if let Some(int) = ctx.block().exact_double_source(key) {
+        let blk = ctx.block();
+        let below = blk.icmp_ult(I64, &int, "4294967295");
+        let clamped = blk.select(I1, &below, I64, &int, "4294967295");
+        return blk.trunc(I64, &clamped, I32);
     }
     let blk = ctx.block();
     // Ordered: the key is never NaN, so the select is `min(key, 2^32 - 1)`.
@@ -245,11 +290,16 @@ fn wide_i32(ctx: &mut FnCtx<'_>, key: &str) -> String {
 /// Check mode: the wide key `key` is a non-negative integer Number (a
 /// finite double with no fraction; `-0` is none). A miss reports the false
 /// proof ("wide key") and exits 86.
-fn witness_wide(ctx: &mut FnCtx<'_>, key: &str) {
-    crate::verify_facts::covered(crate::verify_facts::Fact::WideKey, || serde_json::json!({}));
+fn witness_wide(ctx: &mut FnCtx<'_>, key: &str, index: bool) {
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::WideKey,
+        || serde_json::json!({ "index": index }),
+    );
     let blk = ctx.block();
     let ge = blk.fcmp("oge", key, "0.0");
-    let finite = blk.fcmp("olt", key, "0x7FF0000000000000");
+    // An array index is also below 2^32 - 1.
+    let top = if index { "4294967295.0" } else { "0x7FF0000000000000" };
+    let finite = blk.fcmp("olt", key, top);
     let inside = blk.and(I1, &ge, &finite);
     // A double at or past 2^53 has no fraction; below it the round trip
     // through i64 is exact for an integer only. Sanitize before `fptosi`.
@@ -333,6 +383,16 @@ fn witness_sign(ctx: &mut FnCtx<'_>, key: &str, fact: KeyFact) {
 }
 
 fn normalize_keyed(ctx: &mut FnCtx<'_>, key: &str, expr: Option<&Expr>, wrap: bool) -> String {
+    // INTSUM1 R-EXACT-SUM: `key` is `sitofp` of an exact integer `k`
+    // (|k| < 2^53). It is an index below 2^31 iff `0 <= k < 2^31`, one
+    // unsigned compare; every other key is -1, as the normalizer gives.
+    if let Some(k) = super::i32_fast_path::exact::source_of(ctx, key) {
+        let _ = wrap;
+        let blk = ctx.block();
+        let valid = blk.icmp_ult(I64, &k, "2147483648");
+        let index = blk.trunc(I64, &k, I32);
+        return blk.select(I1, &valid, I32, &index, "-1");
+    }
     let source = ctx
         .func
         .blocks()

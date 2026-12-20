@@ -373,14 +373,14 @@ fn cross_module_arrow_callback_dispatch_is_resolved_once_and_fails_closed() {
             && trusted_callback.contains("load i64, ptr")
             && trusted_callback.contains("store i64")
             && trusted_callback.contains("call i64 @js_box_get_bits_trusted(")
-            && trusted_callback.contains("call void @js_write_barrier("),
+            && trusted_callback.contains("capture_set.barrier.")
+            && !trusted_callback.contains("call void @js_write_barrier("),
         "the private body must inline normal trusted-box access and retain its cold fallback:\n{trusted_callback}"
     );
     assert!(
         !trusted_callback.contains("@js_closure_get_capture_bits(")
             && !trusted_callback.contains("@js_box_get_bits(")
-            && !trusted_callback.contains("@js_box_set_bits(")
-            && !trusted_callback.contains("@js_box_set_bits_trusted_no_barrier("),
+            && !trusted_callback.contains("@js_box_set_bits("),
         "the private body must not reintroduce generic or superseded trusted-box access:\n{trusted_callback}"
     );
 

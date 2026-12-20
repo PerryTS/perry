@@ -247,11 +247,48 @@ console.log(out);
     .expect("a signature")
 }
 
+/// The interval the facts give `h`'s parameter in `negative_zero_slot`'s
+/// program, whatever its representation.
+fn negative_zero_interval(body: &str, cfg: Option<&str>) -> Option<(i64, i64)> {
+    let src = format!(
+        r#"
+function h(x: number): number {{ if ((x | 0) === 7) return 1; {body} }}
+let out = "";
+for (let i = 0; i < 3; i++) out += Object.is(h(i * -1), -0) + " ";
+console.log(out);
+"#
+    );
+    let m = hir(&src);
+    let x = m.functions.iter().find(|f| f.name == "h").expect("h").params[0].id;
+    let pf = crate::compute(
+        &[("t.ts".to_string(), &foreign_code(m))],
+        &crate::FactsConfig {
+            max_work: Some(50_000_000),
+            sabotage: cfg.map(Into::into),
+            ..Default::default()
+        },
+    );
+    pf.bindings
+        .iter()
+        .flat_map(|b| b.locals.iter())
+        .find(|(id, _)| *id == x)
+        .and_then(|(_, b)| b.int_range)
+}
+
 /// NEGZERO1 negative controls: every use of `x` absorbs the sign of its
 /// zero (or hands it to a result no use observes, or to an integer typed
-/// array), so `x` stays I32 with an interval by the tolerance.
+/// array), so `x` keeps its interval by the tolerance.
+///
+/// Whether the parameter is then an I32 is its web's decision (`int_webs`,
+/// INT64D). One body (`PINNED`: four int32 uses, each a ToInt32 the I32
+/// form saves) pins it to I32, so the signature branch runs: an I32
+/// parameter's signature carries the interval; an F64 one keeps it in the
+/// facts.
+/// A NEGZERO1 body whose web is an I32 by its price (four ToInt32 uses).
+const PINNED: &str = "return ((x | 0) + (x >>> 0) + (x & 3) + (x ^ 1)) | 0;";
+
 #[test]
-fn t1_a_slot_whose_zero_sign_no_use_observes_keeps_i32() {
+fn t1_a_slot_whose_zero_sign_no_use_observes_keeps_its_interval() {
     for body in [
         "return x | 0;",
         "return x >>> 0;",
@@ -260,18 +297,26 @@ fn t1_a_slot_whose_zero_sign_no_use_observes_keeps_i32() {
         "return Math.abs(x);",
         "return x * 0.5 < 1 ? 1 : 0;",
         "const t = new Int32Array(1); t[0] = x; return t[0];",
+        PINNED,
     ] {
         let s = negative_zero_slot(body, None);
-        assert_eq!(s.params, vec![I32], "{body}: {s:?}");
-        assert!(s.ranges[0].is_some_and(|(lo, hi)| lo < 0 && hi == 0), "{body}: {s:?}");
+        let range = negative_zero_interval(body, None);
+        assert!(range.is_some_and(|(lo, hi)| lo < 0 && hi == 0), "{body}: {range:?}");
+        if body == PINNED {
+            assert_eq!(s.params, vec![I32], "{body}: {s:?}");
+        }
+        if s.params == vec![I32] {
+            assert_eq!(s.ranges[0], range, "{body}: {s:?}");
+        }
     }
-    // Observed: `x * 0.5` is returned, `Object.is` reads it.
+    // Observed: `x * 0.5` is returned, `Object.is` reads it: no interval.
     let s = negative_zero_slot("return x * 0.5;", None);
     assert_eq!(s.ranges[0], None, "{s:?}");
+    assert_eq!(negative_zero_interval("return x * 0.5;", None), None);
     // The negative control `zerosign-top` (the rule before NEGZERO1): the
-    // ⊤ product absorbs the demand, and the slot keeps a wrong interval.
-    let s = negative_zero_slot("return x * 0.5;", Some("zerosign-top"));
-    assert!(s.ranges[0].is_some(), "{s:?}");
+    // ⊤ product absorbs the demand, and the facts keep a wrong interval.
+    // (The parameter is an F64 by its web, so the signature shows none.)
+    assert!(negative_zero_interval("return x * 0.5;", Some("zerosign-top")).is_some());
 }
 
 #[test]

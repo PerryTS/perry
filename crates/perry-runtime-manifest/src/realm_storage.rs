@@ -72,15 +72,19 @@ pub(super) fn resolve(
     }
     at += 1;
     let mut entries = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     while body.get(at).is_some_and(|t| t.text != "]") {
         let text = body[at]
             .string
             .as_ref()
             .ok_or("storage entry is not a string literal")?;
-        entries.push(Value::Object(BTreeMap::from([
-            ("kind".into(), Value::String("string".into())),
-            ("value".into(), Value::String(text.clone())),
-        ])));
+        // Set insertion keeps the first occurrence, in source order.
+        if seen.insert(text) {
+            entries.push(Value::Object(BTreeMap::from([
+                ("kind".into(), Value::String("string".into())),
+                ("value".into(), Value::String(text.clone())),
+            ])));
+        }
         at += 1;
         match body.get(at).map(|t| t.text) {
             Some(",") => at += 1,
@@ -128,7 +132,7 @@ mod tests {
     #[test]
     fn entries_are_read_from_the_named_birth_without_a_second_list() {
         let mut d = declaration();
-        resolve(r##"const FLAGS: &[&str] = &["wrong"]; fn birth() { const FLAGS: &[&str] = &["--a", /* ] */ r#"--b"#]; use_flags(FLAGS) }"##, &mut d).unwrap();
+        resolve(r##"const FLAGS: &[&str] = &["wrong"]; fn birth() { const FLAGS: &[&str] = &["--a", /* ] */ r#"--b"#, "--a"]; use_flags(FLAGS) }"##, &mut d).unwrap();
         let entries = d["storage"].get("entries").unwrap().array().unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].get("value").and_then(Value::string), Some("--a"));

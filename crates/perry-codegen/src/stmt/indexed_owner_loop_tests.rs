@@ -60,7 +60,34 @@ fn ir_loop(
     body: Vec<Stmt>,
     facts: crate::codegen::ElisionFacts,
 ) -> String {
+    ir_loop_init(receiver, start, op, bound, body, facts, false)
+}
+/// As [`ir_loop`]; `assign`: `var v3; for (v3 = start; ...)` (R-REGION-ASSIGN).
+fn ir_loop_init(
+    receiver: Type,
+    start: Expr,
+    op: CompareOp,
+    bound: Expr,
+    body: Vec<Stmt>,
+    facts: crate::codegen::ElisionFacts,
+    assign: bool,
+) -> String {
     let kind = receiver;
+    let mut prelude = Vec::new();
+    let init = if assign {
+        prelude.push(Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 3,
+            name: "v3".into(),
+            ty: Type::Any,
+            mutable: true,
+            init: None,
+        });
+        Stmt::Expr(Expr::LocalSet(3, Box::new(start)))
+    } else {
+        let_(3, start, true)
+    };
     let mut m = Module::new("indexed_owner_contract");
     let param = |id, name: &str, ty| Param {
         byte_offset: 0,
@@ -85,9 +112,10 @@ fn ir_loop(
             param(9, "hi", Type::Any),
         ],
         return_type: Type::Any,
-        body: vec![
-            Stmt::For {
-                init: Some(Box::new(let_(3, start, true))),
+        body: prelude
+            .into_iter()
+            .chain([Stmt::For {
+                init: Some(Box::new(init)),
                 condition: Some(Expr::Compare {
                     byte_offset: 0,
                     op,
@@ -100,9 +128,9 @@ fn ir_loop(
                     prefix: false,
                 }),
                 body,
-            },
-            Stmt::Return(Some(index(1, Expr::Integer(0))), 0),
-        ],
+            }])
+            .chain([Stmt::Return(Some(index(1, Expr::Integer(0))), 0)])
+            .collect(),
         is_async: false,
         is_generator: false,
         is_strict: true,
@@ -307,6 +335,7 @@ fn static_allocation_range_and_numeric_proofs_remove_all_admission_checks() {
             kind: 7,
             min_len: 4,
             exact_len: Some(4),
+            fixed_len: None,
             allocations: vec!["birth:a".into()],
         },
     );
@@ -731,6 +760,7 @@ fn u8_owner(id: u32, len: u32) -> crate::codegen::ElisionFacts {
             kind: 1,
             min_len: len,
             exact_len: Some(len),
+            fixed_len: None,
             allocations: vec![format!("birth:{id}")],
         },
     );
@@ -1021,4 +1051,66 @@ fn proven_clamped_and_bigint_owners_keep_their_stores_out_of_the_region() {
             "kind {kind}: store stays semantic"
         );
     }
+}
+
+/// `a[v3] = a[v3] + scale` (not a fill: no earlier loop tier takes it).
+fn add_store() -> Vec<Stmt> {
+    vec![store_at(
+        1,
+        get(3),
+        bin(BinaryOp::Add, index(1, get(3)), get(2)),
+    )]
+}
+#[test]
+fn an_assign_init_loop_is_admitted_only_as_a_proof_only_region() {
+    let assign = |start: Expr, facts| {
+        ir_loop_init(
+            Type::Named("Uint8Array".into()),
+            start,
+            CompareOp::Lt,
+            Expr::Integer(4),
+            add_store(),
+            facts,
+            true,
+        )
+    };
+    // Owner, extent, start, window and the stored input all proven: the
+    // region has no entry check, and the exit writes the extent into v3.
+    let mut proven = u8_owner(1, 4);
+    proven.number_inputs.insert(2);
+    let ir = assign(Expr::Integer(0), proven.clone());
+    assert_eq!(fast_blocks(&ir).len(), 1, "proof-only assign-init region");
+    assert!(
+        !ir.contains("indexed.owner.admitted"),
+        "no entry check, so the original copy is unreachable"
+    );
+    // The same loop without the facts would need entry checks: not admitted
+    // for an assign init (no guarded copy), still admitted for a `let` init.
+    let ir = assign(Expr::Integer(0), Default::default());
+    assert!(
+        fast_blocks(&ir).is_empty(),
+        "a guarded assign-init region is refused"
+    );
+    let ir = ir_loop(
+        Type::Named("Uint8Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::Integer(4),
+        add_store(),
+        Default::default(),
+    );
+    assert_eq!(
+        fast_blocks(&ir).len(),
+        1,
+        "a `let` init keeps its guarded region"
+    );
+    // A start of unknown sign needs an entry check: refused.
+    let ir = assign(get(8), proven.clone());
+    assert!(fast_blocks(&ir).is_empty(), "an unproven start is refused");
+    // A start that reads the counter is not invariant: refused.
+    let ir = assign(bin(BinaryOp::Add, get(3), Expr::Integer(0)), proven);
+    assert!(
+        fast_blocks(&ir).is_empty(),
+        "a self-reading start is refused"
+    );
 }

@@ -19,6 +19,13 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 /// lowered) with the offset the dispatcher captured at entry — before any
 /// nested-call argument overwrote the shared pending offset — so the location
 /// reflects the OUTER call, not its last-lowered argument.
+///
+/// CALLLOC1: where the runtime's `Error` capture walks native frames, nothing
+/// is stored per call. The call's line marker is dropped here instead, so the
+/// dispatch instruction that follows carries THIS call's line in the DWARF
+/// line table (and not the line of its last-lowered argument), and the runtime
+/// reads it back from the innermost frame's return address when a stack is
+/// rendered (`perry-runtime/src/error_debug_lines.rs`).
 pub(crate) fn emit_call_location_at(ctx: &mut FnCtx<'_>, byte_offset: u32) {
     let Some((file, line)) = ctx
         .strings
@@ -27,6 +34,10 @@ pub(crate) fn emit_call_location_at(ctx: &mut FnCtx<'_>, byte_offset: u32) {
     else {
         return;
     };
+    if crate::codegen::helpers::error_frames_walked() {
+        crate::debug_info::mark_location(ctx, &file, line);
+        return;
+    }
     let file_label = emit_string_literal_global(ctx, &file);
     let file_len = file.len();
     let blk = ctx.block();

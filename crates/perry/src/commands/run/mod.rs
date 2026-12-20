@@ -289,6 +289,10 @@ pub fn run(
         // `perry.cacheDir`.
         cache_dir: None,
         fast_math: false,
+        facts: None,
+        facts_budget: None,
+        facts_stop_at: None,
+        facts_list_unknown: false,
         allow_computed_proto_writes: false,
         fp_contract: None,
         verify_native_regions: false,

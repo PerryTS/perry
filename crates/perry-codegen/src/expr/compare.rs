@@ -17,6 +17,11 @@ mod short_string;
 
 #[path = "compare_typeof_literal.rs"]
 mod typeof_literal;
+#[path = "compare_typeof_set.rs"]
+mod typeof_set;
+
+#[path = "compare_null_test.rs"]
+mod null_test;
 use typeof_literal::lower_typeof_literal_inline;
 
 #[cfg(all(test, feature = "llvm-inprocess"))]
@@ -1418,9 +1423,14 @@ fn lower_facts_number_compare(
     r: &str,
 ) -> Result<Option<String>> {
     use super::facts_canonical::{self, Num};
-    if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
-        return Ok(None);
-    }
+    // Between Numbers and `undefined` loose equality is strict equality
+    // (7.2.14 IsLooselyEqual: the same type compares strictly; `undefined`
+    // equals only `null` and `undefined`, never a Number).
+    let op = match op {
+        CompareOp::LooseEq => CompareOp::Eq,
+        CompareOp::LooseNe => CompareOp::Ne,
+        op => op,
+    };
     let fl = facts_canonical::of(ctx, left);
     let fr = facts_canonical::of(ctx, right);
     if fl.is_none() && fr.is_none() {
@@ -1529,6 +1539,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
         Expr::Compare {
             op, left, right, ..
         } => {
+            // R-DEAD-NULLTEST: a proven Number against `null`/`undefined`.
+            if let Some(value) = null_test::try_lower(ctx, *op, left, right)? {
+                return Ok(value);
+            }
             // An integer product, sum or difference the intervals bound is
             // compared as integers (`int_product`).
             if let Some(bit) = crate::try_lower!(
@@ -1563,7 +1577,12 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                             Some(value) => value,
                             None => lower_expr(ctx, operand)?,
                         };
-                    let bit = lower_typeof_literal_inline(ctx, &value, expected_tag, negate);
+                    // R-TYPEOF-SET: a local of plain objects is a tag test.
+                    let bit =
+                        match typeof_set::try_lower(ctx, operand, &value, expected_tag, negate) {
+                            Some(bit) => bit,
+                            None => lower_typeof_literal_inline(ctx, &value, expected_tag, negate),
+                        };
                     let tagged = ctx.block().select(
                         I1,
                         &bit,
@@ -2175,6 +2194,13 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 // which handles cross-type coercion (null==undefined,
                 // "1"==1, false==0, etc.). Strict === already handled
                 // above by the typed fast paths.
+                // Between Numbers and `undefined` the facts' compare is exact
+                // for `==` too (`lower_facts_number_compare`).
+                if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
+                    if let Some(v) = lower_facts_number_compare(ctx, *op, left, right, &l, &r)? {
+                        return Ok(v);
+                    }
+                }
                 if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
                     let result_bits = lower_loose_eq_inline_any(ctx, &l, &r);
                     let blk = ctx.block();

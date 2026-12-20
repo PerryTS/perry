@@ -153,6 +153,8 @@ pub(crate) use shapes_store::ConstFnSlotInfo;
 ))]
 use shapes_store::DYNAMIC_BASE_ROWS;
 pub(crate) use shapes_store::PERRY_EMPTY_SHAPE_DIR;
+pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr};
+pub(crate) use shapes_prototype::agent_word_dir_hot_addr;
 use shapes_store::{
     IdList, ShapeRecord, ShapeSlab, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER,
     RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,
@@ -1301,6 +1303,8 @@ pub(crate) struct ShapeTable {
     /// Records are cells; every access goes through a short-lived pointer.
     slab: std::cell::UnsafeCell<ShapeSlab>,
     inner: RefCell<ShapeTableInner>,
+    /// This agent's static seed has run ([`Self::claim_static_seed`]).
+    seeded: std::cell::Cell<bool>,
 }
 
 impl ShapeTable {
@@ -1311,6 +1315,7 @@ impl ShapeTable {
     /// `slot` is valid for writes and holds no live value.
     pub(crate) unsafe fn init_in(slot: *mut Self) {
         (&raw mut (*slot).slab).write(std::cell::UnsafeCell::new(ShapeSlab::new_agent()));
+        (&raw mut (*slot).seeded).write(std::cell::Cell::new(false));
         (&raw mut (*slot).inner).write(RefCell::new(ShapeTableInner {
             owned_indices: crate::fast_hash::new_ptr_hash_map(),
             by_facts: shapes_facts_index::FactsIndex::with_capacity(
@@ -1332,6 +1337,17 @@ impl ShapeTable {
             created,
             "the native records rehashed the exact-facts index"
         );
+    }
+
+    /// The static seed is the agent's: it runs once, at the first
+    /// [`super::static_shapes::js_shape_run_static_seed`] of the agent, and
+    /// what it publishes (atoms, seeds, the keyed function family records,
+    /// the startup walk) is this table's for the agent's life. True for that
+    /// first call only. An embedder seeds the agent when it sets up its heap
+    /// and then calls the compiled entry, which seeds again; that second call
+    /// finds every row it would publish already published.
+    pub(crate) fn claim_static_seed(&self) -> bool {
+        !self.seeded.replace(true)
     }
 
     /// R-SEED-IMAGE P1: room for `records` more exact-facts entries, sized by

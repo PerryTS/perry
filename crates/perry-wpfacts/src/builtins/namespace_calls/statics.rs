@@ -7,10 +7,12 @@ mod array_from;
 mod json;
 mod promise_combinators;
 mod timers;
+mod typed_array_from;
 use array_from::array_from;
 use json::{json_parse, json_stringify};
 use promise_combinators::promise_combinator;
 use timers::{clear_timer, timer_call};
+use typed_array_from::{this_kind, typed_array_from};
 
 /// %Promise%.resolve / %Promise%.reject with this = %Promise% (ECMA-262
 /// 27.2.4.7 PromiseResolve, 27.2.4.6 NewPromiseCapability and its reject
@@ -38,25 +40,33 @@ fn promise_resolve_reject(m: &mut Model, name: &str, call: CallId) {
 /// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
 /// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
 /// the modeled capability executor so `resolve`/`reject` callbacks receive the
-/// `settled` value and the `rejected` reason without leaking `TOP`.
-fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId, rejected: NodeId) {
+/// `settled` value and the `rejected` reason without leaking `TOP`. Returns
+/// the node holding the capability's promise, the object `new C` made, which
+/// `resolve`, `reject` and the combinators return (27.2.4.7.1 PromiseResolve,
+/// 27.2.4.1 step 9); `None` when `this` is `%Promise%`.
+fn promise_capability_this(
+    m: &mut Model,
+    call: CallId,
+    settled: NodeId,
+    rejected: NodeId,
+) -> Option<NodeId> {
     let promise_tok = m.tok(TokKind::Builtin(BuiltinNs::Promise));
     let c = m.calls[call as usize].clone();
     let this = match (m.cur_this, c.this) {
-        (Some(t), _) if t == promise_tok => return,
+        (Some(t), _) if t == promise_tok => return None,
         (Some(t), _) => {
             let n = m.node_l("promise-cap-this");
             m.add_tok(n, t);
             n
         }
-        (None, ThisArg::Tok(t)) if t == promise_tok => return,
+        (None, ThisArg::Tok(t)) if t == promise_tok => return None,
         (None, ThisArg::Tok(t)) => {
             let n = m.node_l("promise-cap-this");
             m.add_tok(n, t);
             n
         }
         (None, ThisArg::Node(n)) => n,
-        (None, ThisArg::Undef) => return,
+        (None, ThisArg::Undef) => return None,
     };
     let executor = collections::capability_executor(m, call, settled, rejected);
     let ex = m.node_l("promise-cap-executor");
@@ -84,6 +94,7 @@ fn promise_capability_this(m: &mut Model, call: CallId, settled: NodeId, rejecte
         m.promise_cap_calls.insert(mc);
         m.cons(this, Cons::NewProgram { call: mc });
     }
+    Some(made)
 }
 
 pub(in crate::builtins) fn ns_method(
@@ -921,7 +932,10 @@ pub(in crate::builtins) fn ns_method_inner(
             } else {
                 (m.node_l("promise-cap-unresolved"), a)
             };
-            promise_capability_this(m, call, settled, rejected);
+            if let Some(made) = promise_capability_this(m, call, settled, rejected) {
+                let ret = m.calls[call as usize].ret;
+                m.edge(made, ret);
+            }
         }
         (BuiltinNs::Promise, "all" | "allSettled" | "race" | "any") => {
             promise_combinator(m, call, name);
@@ -932,7 +946,10 @@ pub(in crate::builtins) fn ns_method_inner(
             let r = promise_reason(m, p);
             m.edge(r, rejected);
             m.edge(m.caught, rejected);
-            promise_capability_this(m, call, settled, rejected);
+            if let Some(made) = promise_capability_this(m, call, settled, rejected) {
+                let ret = m.calls[call as usize].ret;
+                m.edge(made, ret);
+            }
         }
         (BuiltinNs::Promise, "withResolvers" | "try") => {
             let settled = m.node_l("promise-cap-any");
@@ -1069,6 +1086,13 @@ pub(in crate::builtins) fn ns_method_inner(
         // runs, nothing is handed on, the realm is not held.
         (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
             if this_no_constructor(m, call) => {}
+        // The realm's own concrete constructor as `this` (`Float32Array.from`).
+        (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
+            if m.calls[call as usize].spread.is_empty() && this_kind(m, call).is_some() =>
+        {
+            let k = this_kind(m, call).unwrap();
+            typed_array_from(m, call, k, name == "of")
+        }
         // `process.nextTick` called as its function value (`const nt =
         // process.nextTick; nt(cb, x)`, a member call the HIR does not lower
         // to `Expr::ProcessNextTick`): the native's contract, the job
@@ -1076,6 +1100,17 @@ pub(in crate::builtins) fn ns_method_inner(
         // is the [[Get]] of the key first (the arm below), which reads this
         // value or what the program stored there.
         (BuiltinNs::Process, "nextTick") if identified => timer_call(m, call, "nextTick"),
+        // R-NS-PRIM-CALL: a member the namespace description declares as a
+        // primitive (`Mem::Prim`: `Object.name`, `Object.length`, a stdio
+        // stream's `columns`), called as a method (a program call, or a
+        // protocol's call of a runtime key such as the formatter's `name`):
+        // EvaluateCall (ECMA-262 13.3.6.2 step 4) finds no [[Call]] on the
+        // realm's value and throws a TypeError before any argument is handed
+        // anywhere; the call has no result. What a program stored under the
+        // key is bound by the method lookup itself (`method_on`: the own
+        // field), and a write unknown code may have made is the replaced arm
+        // above.
+        (_, n) if !m.ns_prim_call_sabotage && ns_prim_member(ns, n) => {}
         // A host object no namespace model describes (`ns_statics` lists no
         // members: the global object, `process`, `require`, a host namespace
         // or node module object such as `Atomics`, `Intl`, `node:fs`), under

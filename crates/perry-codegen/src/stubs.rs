@@ -1613,8 +1613,13 @@ pub fn static_shape_seed_ll_with_plan(
             shape.constfn.len()
         ));
     }
+    // R-CLASS-DECL-IMAGE: the compiled classes' declaration array and the
+    // ids whose holder word every agent writes after its seeds.
+    for global in plan.class_declaration_globals() {
+        llmod.add_raw_global(global);
+    }
     llmod.insert_raw_global(mark, format!(
-        "@perry_static_seeds = constant {{ i32, i32, i32, i32, i64, ptr, [{n} x {SEED_TY}] }} {{ i32 {n}, {}, [{n} x {SEED_TY}] [{}] }}, align 8",
+        "@perry_static_seeds = constant {{ i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, [{n} x {SEED_TY}] }} {{ i32 {n}, {}, [{n} x {SEED_TY}] [{}] }}, align 8",
         plan.table_span_initializer(),
         rows.join(", "),
         n = rows.len()
@@ -2869,7 +2874,7 @@ mod tests {
         );
         assert!(ll.contains("@perry_seed_list_75007600 = global { i8, i8, i16, i32, i32, i32, ptr, i32, i32, { i64, i64 } } { i8 1, i8 13, i16 40960, i32 48, i32 2, i32 2, ptr null, i32 0, i32 0, { i64, i64 } { i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_75, i64 8) to i64), i64 9223090561878065152), i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_76, i64 8) to i64), i64 9223090561878065152) } }, section \"perry_realm\""), "{ll}");
         assert!(
-            ll.contains("@perry_static_seeds = constant { i32, i32, i32, i32, i64, ptr, [1 x"),
+            ll.contains("@perry_static_seeds = constant { i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, [1 x"),
             "{ll}"
         );
         // A literal born with F64 lanes is seeded with its birth rep.

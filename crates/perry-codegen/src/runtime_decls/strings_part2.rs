@@ -577,6 +577,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // #5247: source-location tracking for the dynamic call-dispatch throw
     // path. Emitted before a call's dispatch only under `--debug-symbols`.
     module.declare_function("js_set_call_location", VOID, &[PTR, I64, I32]);
+    module.declare_function("js_debug_lines_install", VOID, &[]);
     module.declare_function(
         "js_runtime_validate_crypto_key_arg",
         VOID,
@@ -1286,8 +1287,15 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_blob_text", I64, &[DOUBLE]);
     module.declare_function("js_blob_slice", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     // Issue #1211: Blob / File constructors + object-URL registry.
-    module.declare_function("js_blob_new", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_file_new", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function("js_blob_new", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_file_new",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+    );
+    module.declare_function("js_blob_options_endings", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_blob_options_type", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_blob_prepare", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_file_name", I64, &[DOUBLE]);
     module.declare_function("js_file_last_modified", DOUBLE, &[DOUBLE]);
     module.declare_function("js_url_create_object_url", I64, &[DOUBLE]);
@@ -1448,28 +1456,22 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_streams_strategy_high_water_mark", DOUBLE, &[DOUBLE]);
     module.declare_function("js_count_queuing_strategy_new", DOUBLE, &[DOUBLE]);
     module.declare_function("js_byte_length_queuing_strategy_new", DOUBLE, &[DOUBLE]);
-    // Issue #562: stream subclassing (`class X extends WritableStream` etc.).
-    // The unwrap helper is wrapped around every stream-FFI receiver so a
-    // subclass instance (NaN-boxed object pointer with the registry id
-    // stashed under `__perry_stream_handle__`) and a bare numeric
-    // handle are interchangeable. The `*_subclass_init` shims are
-    // invoked from `Expr::SuperCall` codegen for the three Web Stream
-    // base classes.
+    // Web Stream super() takes the receiver, options and queuing strategies.
     module.declare_function("js_stream_unwrap_handle", DOUBLE, &[DOUBLE]);
     module.declare_function(
         "js_readable_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     module.declare_function(
         "js_writable_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     module.declare_function(
         "js_transform_stream_subclass_init",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, PTR, I64],
     );
     // `class X extends Request` / `extends Response`: `super(...)` shims that
     // allocate the underlying native fetch handle and stash it on `this`.

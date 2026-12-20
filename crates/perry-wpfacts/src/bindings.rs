@@ -274,6 +274,11 @@ pub enum Rep {
     F64,
     /// Only int32 Numbers (never `-0`) with int demand (`demand`).
     I32,
+    /// Only integer Numbers inside ±(2^53 - 1), not all of them int32, that
+    /// the body's integer web holds as integers (`int_webs`). A local's
+    /// representation only: across a border (a parameter, a result, a field,
+    /// an element) the value is its double, so the encoding is `F64`.
+    I64,
     /// Only plain program Arrays (DESIGN-p4l1 §2.1-2.2, `arr_rep`).
     Arr(ArrRep),
     /// Only instances of one admitted value-record template, or (`opt`)
@@ -391,11 +396,16 @@ impl Rep {
     /// and an Array have no common representation but Boxed.
     pub fn join(a: Rep, b: Rep) -> Rep {
         match (a, b) {
-            (Rep::Boxed, Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_)) => Rep::Boxed,
-            (Rep::F64 | Rep::I32 | Rep::Arr(_), Rep::Boxed) => Rep::Boxed,
-            (Rep::F64, Rep::F64 | Rep::I32) | (Rep::I32, Rep::F64) => Rep::F64,
+            (Rep::Boxed, Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_)) => Rep::Boxed,
+            (Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_), Rep::Boxed) => Rep::Boxed,
+            // I32 ⊑ I64 ⊑ F64.
+            (Rep::F64, Rep::F64 | Rep::I64 | Rep::I32) | (Rep::I64 | Rep::I32, Rep::F64) => {
+                Rep::F64
+            }
+            (Rep::I64, Rep::I64 | Rep::I32) | (Rep::I32, Rep::I64) => Rep::I64,
             (Rep::I32, Rep::I32) => Rep::I32,
-            (Rep::F64 | Rep::I32, Rep::Arr(_)) | (Rep::Arr(_), Rep::F64 | Rep::I32) => Rep::Boxed,
+            (Rep::F64 | Rep::I64 | Rep::I32, Rep::Arr(_))
+            | (Rep::Arr(_), Rep::F64 | Rep::I64 | Rep::I32) => Rep::Boxed,
             (Rep::Arr(x), Rep::Arr(y)) => Rep::Arr(ArrRep::join(x, y)),
             // A Record joins: one template joins with itself (`opt` OR'd).
             (Rep::Record(x), Rep::Record(y)) if x.tmpl == y.tmpl => Rep::Record(RecRep {
@@ -407,8 +417,10 @@ impl Rep {
             // else; over several nodes (a signature slot's copies) the
             // join is Boxed, a slot the typed signature does not carry.
             (Rep::Record(_), Rep::Record(_))
-            | (Rep::Record(_), Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_))
-            | (Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_), Rep::Record(_)) => Rep::Boxed,
+            | (Rep::Record(_), Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_))
+            | (Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_), Rep::Record(_)) => {
+                Rep::Boxed
+            }
         }
     }
 
@@ -417,7 +429,8 @@ impl Rep {
         match self {
             Rep::Boxed | Rep::Arr(_) => Enc::Boxed,
             Rep::Record(_) => Enc::Record,
-            Rep::F64 => Enc::F64,
+            // An I64 local crosses every border as its double.
+            Rep::F64 | Rep::I64 => Enc::F64,
             Rep::I32 => Enc::I32,
         }
     }
@@ -430,6 +443,7 @@ impl Rep {
             Rep::Boxed => "boxed".into(),
             Rep::F64 => "f64".into(),
             Rep::I32 => "i32".into(),
+            Rep::I64 => "i64".into(),
             Rep::Arr(r) => format!(
                 "arr<{},{}{}{}{}{}{}>",
                 r.elem.name(),
@@ -523,6 +537,10 @@ pub struct BindingFacts {
     /// It holds only sync generator objects whose for-of protocol is the
     /// intrinsic one (`gen_sources`): for-of over it resumes their bodies.
     pub generator_source: bool,
+    /// Rule R-TYPEOF-SET (`typeof_kinds`): every object it holds is a
+    /// plain program object (a `POINTER_TAG` word without [[Call]]); its
+    /// primitive kinds (`model::prim`). `None`: no such proof.
+    pub typeof_kinds: Option<u16>,
 }
 
 /// Storage proof over all values a binding can hold. Allocation identities
@@ -532,6 +550,12 @@ pub struct IndexedOwner {
     pub kind: u8,
     pub min_len: u32,
     pub exact_len: Option<u32>,
+    /// R-TA-INBOUNDS: a length every value keeps for its whole life, the
+    /// least over the values: rule TA-LEN (`Model::ta_fixed_len`, a fresh
+    /// owner never escaped nor HARD over buffers that are never exposed, so
+    /// no `transfer`, transfer list or resize reaches them). Not
+    /// `exact_len`: that is the birth length, which a detach drops to 0.
+    pub fixed_len: Option<u32>,
     pub allocations: Vec<String>,
 }
 
@@ -720,6 +744,7 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
         };
         let len = *m.ta_min_len.get(&tm).unwrap_or(&0);
         let exact_len = m.ta_exact_len.get(&tm).copied();
+        let fixed_len = m.ta_fixed_len(t).and_then(|l| u32::try_from(l).ok());
         let d = m.tmpls[tm as usize].display.clone();
         match &mut out {
             Some(o) if o.kind == kind => {
@@ -727,6 +752,10 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                 if o.exact_len != exact_len {
                     o.exact_len = None;
                 }
+                o.fixed_len = match (o.fixed_len, fixed_len) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    _ => None,
+                };
                 o.allocations.push(d);
             }
             Some(_) => return None,
@@ -735,6 +764,7 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                     kind,
                     min_len: len,
                     exact_len,
+                    fixed_len,
                     allocations: vec![d],
                 })
             }
@@ -759,6 +789,10 @@ pub struct ModuleBindings {
     /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
     /// their writes `| 0` (`perry_hir::trunc_writes`) before codegen.
     pub trunc_locals: Vec<u32>,
+    /// R-TOINT-USES locals (`toint_uses`), sorted: each holds integer
+    /// Numbers inside the int32 range, `undefined` or `null`, and every read
+    /// of it is a use that ToInt32 of its value answers alike.
+    pub toint_locals: Vec<u32>,
     /// Numeric leaf functions: evaluating the expression on numeric arguments
     /// has no calls, allocation, mutation or user coercion.
     pub numeric_functions: Vec<(u32, Vec<u32>, perry_hir::Expr)>,
@@ -824,6 +858,10 @@ pub struct ModuleBindings {
     /// Module-scope bindings (by local id) whose every value is this one
     /// integer Number, sorted (`const_numbers`, N6).
     pub const_numbers: Vec<(u32, i64)>,
+    /// Rule R-SWITCH-TOTAL, for the dump: the functions (`func_id`) whose
+    /// `undefined` result is decided by the values of a `switch`
+    /// discriminant, and whether some value opened it; sorted.
+    pub switch_totals: Vec<(u32, bool)>,
     /// PR-C2: element reads by `element_offset` whose key is an integer
     /// Number at every copy, with the hull of its interval; sorted
     /// (`element_keys`).
@@ -850,8 +888,17 @@ pub struct ModuleBindings {
     pub quiet_elements: Vec<u32>,
     /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
     /// `element_offset`, the one owner kind every receiver value has at
-    /// every copy. Sorted.
+    /// every copy, with bit `ta_elements::NULLISH` when the receiver may
+    /// also be `null` or `undefined` (R-TA-SITE-NULLISH). Sorted.
     pub ta_elements: Vec<(u32, u8)>,
+    /// Rule R-SITE-ARR-NULLISH (`site_reps`): by `element_offset`, the
+    /// `Arr` rep of an element read's receiver at every copy of the site,
+    /// and whether it may also be `undefined` or `null`. Sorted.
+    pub site_arr_reps: Vec<(u32, ArrRep, bool)>,
+    /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
+    /// `subarray` view of an owner of the site's kind (codegen's
+    /// owner-or-view address arm). Sorted.
+    pub ta_view_elements: Vec<u32>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
     /// Index stores by `element_offset` whose key the facts took to be at
@@ -1010,6 +1057,11 @@ pub(crate) fn rep_of_node(g: &Gen, n: u32) -> Rep {
     facts_of(g, &[n]).rep
 }
 
+/// The integral interval the values of `nodes` share, when they have one.
+pub(crate) fn int_range_of_nodes(g: &Gen, nodes: &[NodeId]) -> Option<(i64, i64)> {
+    facts_of(g, nodes).int_range
+}
+
 /// The facts of the binding whose shared node is `n`: `facts_of` over its
 /// nodes (`BindingNodes::of`).
 pub(crate) fn facts_of_binding(g: &Gen, nodes: &BindingNodes<'_>, n: NodeId) -> BindingFacts {
@@ -1110,6 +1162,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.class_object = class_object_of(m, nodes);
     out.booleans = crate::booleans::holds(m, nodes);
     out.nullish_booleans = crate::booleans::holds_or_nullish(m, nodes);
+    out.typeof_kinds = crate::typeof_kinds::of(m, nodes);
     out.rep = match arr_rep(m, nodes) {
         Some(r) => Rep::Arr(r),
         None => match record_rep(m, nodes) {
@@ -1432,6 +1485,13 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                 b.int_demand as u8,
                 node.int_use() as u8,
             ));
+            // R-KEY-INTEGRAL: a Number binding the solve leaves a double
+            // whose interval still says "an integer, finite".
+            if b.rep == Rep::F64
+                && b.int_range.is_some_and(|(lo, hi)| lo < -(1 << 53) || hi > 1 << 53)
+            {
+                out.push(format!("# integral module={mi} local={id} range={range}"));
+            }
         }
     }
     out.extend(rest_probe(m));

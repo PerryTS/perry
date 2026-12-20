@@ -4,10 +4,15 @@
 //! machine whose returns no longer mean what the pattern matchers assume.
 
 use super::i32_locals::integer_literal_fits_i32;
-use perry_hir::{BinaryOp, Expr, Function, Stmt};
+use perry_hir::{BinaryOp, Expr, Function, Stmt, UnaryOp};
 
 pub fn detect_clamp3(f: &Function) -> Option<(u32, u32, u32)> {
-    if f.is_async || f.is_generator || f.was_plain_async || f.params.len() != 3 {
+    if f.is_async
+        || f.is_generator
+        || f.was_plain_async
+        || f.params.len() != 3
+        || f.params[2].is_rest
+    {
         return None;
     }
     if !matches!(f.return_type, perry_hir::types::Type::Number) {
@@ -82,12 +87,9 @@ pub fn detect_clamp3(f: &Function) -> Option<(u32, u32, u32)> {
 
 /// Detect a 1-param clampU8 pattern: `if (v < 0) return 0; if (v > 255) return 255; return v|0;`
 ///
-/// The third statement must actually coerce (`v | 0`, another bitwise op, or
-/// an integer literal). A body ending in bare `return v;` passes a fractional
-/// in-range `v` through unchanged, so treating its callers' results as
-/// int-producing (clamp_u8_functions feeds `clamp_fn_ids` as an
-/// argument-INdependent admission in `collect_integer_locals`) would put a
-/// truncating i32 shadow slot on a non-integer value.
+/// The third statement must be exactly `v | 0`: the call is replaced by the
+/// clamp of its argument, so any other tail (`return v & 15`) is another
+/// function.
 pub fn detect_clamp_u8(f: &Function) -> bool {
     if f.is_async || f.is_generator || f.was_plain_async || f.params.len() != 1 {
         return false;
@@ -150,8 +152,13 @@ pub fn detect_clamp_u8(f: &Function) -> bool {
     } else {
         return false;
     }
-    // [2] Return of an int-coercing expression (`v | 0`, bitwise, Integer).
-    matches!(&f.body[2], Stmt::Return(Some(e), _) if returns_int_expr(e))
+    // [2] Return(v | 0)
+    matches!(
+        &f.body[2],
+        Stmt::Return(Some(Expr::Binary { op: BinaryOp::BitOr, left, right, .. }), _)
+            if matches!(left.as_ref(), Expr::LocalGet(id) if *id == v_id)
+                && matches!(right.as_ref(), Expr::Integer(0))
+    )
 }
 
 // No whole-function i64 specialization admission rule lives here: one would admit `number`
@@ -266,6 +273,37 @@ fn returns_int_stmt(s: &Stmt) -> bool {
         | Stmt::ReleaseBoxes(_) => true,
     }
 }
+/// `e` cannot evaluate to a BigInt or an object, by its form alone. A binary
+/// operator with one such operand yields no BigInt: the other operand being a
+/// BigInt throws (ECMA-262 13.15.3), except under `+` beside a String, where
+/// the result is a String.
+fn never_bigint(e: &Expr) -> bool {
+    match e {
+        Expr::Integer(_)
+        | Expr::Number(_)
+        | Expr::Bool(_)
+        | Expr::String(_)
+        | Expr::Null
+        | Expr::Undefined
+        | Expr::NumberCoerce(_)
+        | Expr::MathImul(..)
+        | Expr::Compare { .. } => true,
+        Expr::Unary { op, operand } => {
+            matches!(op, UnaryOp::Pos | UnaryOp::Not) || never_bigint(operand)
+        }
+        Expr::Binary {
+            op: BinaryOp::UShr, ..
+        } => true,
+        Expr::Binary { left, right, .. } => never_bigint(left) || never_bigint(right),
+        Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        } => never_bigint(then_expr) && never_bigint(else_expr),
+        _ => false,
+    }
+}
+
 pub fn returns_int_expr(e: &Expr) -> bool {
     match e {
         Expr::Integer(n) => integer_literal_fits_i32(*n),
@@ -280,10 +318,16 @@ pub fn returns_int_expr(e: &Expr) -> bool {
         // Other bitwise ops (BitAnd / BitOr / BitXor / Shl / Shr) all
         // produce SIGNED i32 per JS spec — safe to round-trip through
         // an i32 slot.
-        Expr::Binary { op, .. } => matches!(
-            op,
-            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr
-        ),
+        //
+        // Over two BigInts they produce a BigInt, whatever the declared types
+        // say: one operand must be no BigInt by construction.
+        Expr::Binary {
+            op:
+                BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr,
+            left,
+            right,
+            ..
+        } => never_bigint(left) || never_bigint(right),
         Expr::MathImul(_, _) => true,
         // `c ? 1 : -1`: one of two integers. `PERRY_UNBOXED_CLASS_FIELDS=0`
         // keeps the selection out.

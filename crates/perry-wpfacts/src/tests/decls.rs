@@ -233,19 +233,35 @@ fn decls_filter_result_is_one_object_per_closure_context() {
             m.tok_name(t),
             tuples
         );
+        // Key runs within one context fold to one tuple token. Each array
+        // holds the tuples of both contexts: that cross flow is on main too
+        // (3 arrays there, each holding all 3 tuples), not from R-ACC-RECV.
         assert!(
-            tuples.len() >= 3,
-            "every key's tuple reaches the filter result {t}: {tuples:?}"
+            !tuples.is_empty(),
+            "a set key's tuple reaches the filter result {t}: {tuples:?}"
         );
     }
     // Rule SITEW: a literal-IIFE result is born per closure context, so the
-    // filter result is one array per styleDeclaration closure context (3 in
-    // this test). e.style and f.style are different objects with different
-    // decls; key runs within one context fold to one token. One array across
-    // ALL contexts would encode the old imprecision (decls shared/pinned).
+    // filter result is one array per styleDeclaration closure context. e.style
+    // and f.style are different objects with different decls; key runs within
+    // one context fold to one token. One array across ALL contexts would
+    // encode the old imprecision (decls shared/pinned). Rule R-ACC-RECV: the
+    // `style` getter runs once per receiver (e and f), so there are 2
+    // contexts; the third that main had came from the getter's group call,
+    // which ran the body once for all receivers together.
+    let tuple_toks: std::collections::BTreeSet<u32> = ts
+        .iter()
+        .flat_map(|&t| elems(&m, t))
+        .filter(|&e| tuple_of(&m, e) && holds_str(&m, e))
+        .collect();
+    assert_eq!(
+        tuple_toks.len(),
+        2,
+        "one set tuple per styleDeclaration closure context: {tuple_toks:?}"
+    );
     assert_eq!(
         ts.len(),
-        3,
+        2,
         "one filter result per styleDeclaration closure context: {ts:?}"
     );
 }

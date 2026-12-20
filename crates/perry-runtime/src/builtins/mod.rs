@@ -239,7 +239,7 @@ pub(crate) use globals::{
     test_seed_queued_microtask, test_seed_queued_microtask_previous_context,
 };
 
-pub(crate) use globals::clone_with_transfers;
+pub(crate) use globals::{clone_with_transfers, js_structured_clone_with_options};
 
 mod number_locale;
 pub use number_locale::js_number_to_locale_string;

@@ -81,6 +81,10 @@ def main():
         assert value.returncode == 0, value.stderr
         return value.stdout
 
+    # Each activation arm turns off every route the one transfer that
+    # reaches the body activates it by: a call binds its arguments ("call")
+    # and its receiver ("this"), and a summarized callee's run for the call,
+    # the accessor read or the escape ("instance", wpfacts summary/bind.rs).
     for name, wrong_claim in json.loads((fixtures / "cases.json").read_text()).items():
         source = (native if name == "activation-escape" else fixtures) / (name + ".ts")
         expected = oracle(source)
@@ -253,13 +257,25 @@ def main():
         ("wide-key-negative", "widekey", "wide key"),
         ("boolean-negative", "bools", "boolean"),
         ("held-length-negative", "heldlen", "held length"),
-        ("instance-literal-negative", "instlit", "array constant length"),
+        # `instlit` alone is sound since R-OBS-BIRTH (the shared birth slot
+        # observes every instance's birth); `sharedalone` turns both off.
+        ("instance-literal-negative", "sharedalone", "array constant length"),
         ("named-length-negative", "namedlen", "named length"),
         ("quiet-sites-negative", "quiet", "quiet sites"),
         ("quiet-strings-negative", "quiet-strings", "quiet sites"),
         ("typed-array-site-negative", "tasite", "method site"),
         ("array-site-negative", "arraysite", "method site"),
         ("collection-site-negative", "collsite", "method site"),
+        # VFRECV1: a direct method call checks its receiver and callee at
+        # the call: a null, a Number and another class's instance.
+        ("method-call-null-negative", "methodcall-wrong", "proven method call"),
+        ("method-call-number-negative", "methodcall-wrong", "proven method call"),
+        ("method-call-class-negative", "methodcall-wrong", "proven method call"),
+        # VFSUITE1: a direct getter / setter call checks its receiver and
+        # the accessor's body at the call: a null receiver of a getter and
+        # of a setter.
+        ("accessor-get-null-negative", "accessorcall-wrong", "proven accessor call"),
+        ("accessor-set-null-negative", "accessorcall-wrong", "proven accessor call"),
         ("number-call-negative", "numbercall", "numeric result"),
         ("number-call-direct-negative", "numbercall", "numeric result"),
         ("field-read-call-negative", "fieldreadcall", "field read call"),
@@ -305,10 +321,9 @@ def main():
         ("birth-image-negative", "birthimage", "birth image"),
         ("string-call-negative", "stringcall", "call kinds"),
         ("loop-trip-negative", "looptrip", "loop trip bound"),
-        # Activation reach, members on a built-in prototype (class H): each
-        # arm turns one rule off, and the body the program enters through
+        # Activation reach, members on a built-in prototype (class H): the
+        # arm turns the rule off, and the body the program enters through
         # the member reports "inactive body".
-        ("reach-held-keys-negative", "noreachheldkeys", "inactive body"),
         ("reach-proto-accessor-negative", "noreachprotoaccessors", "inactive body"),
     ]:
         source = fixtures / (name + ".ts")
@@ -333,6 +348,18 @@ def main():
             else:
                 assert observed.returncode == 0 and observed.stdout == oracle(source), observed
             save(arm, status=observed.returncode)
+
+    # Class H, held rows (TESTRULE1 B2): without the realm table's `held`
+    # rows the store onto `Temporal.Duration.prototype` still reaches the
+    # body: the prototype is the realm's native object, and a store there
+    # escapes the value (E20). `noreachheldkeys` opens no hole any more;
+    # the program runs as Node runs it with the rule on and off.
+    source = fixtures / "reach-held-keys-negative.ts"
+    for arm, claim in [("reach-held-keys-correct", ""), ("reach-held-keys-off", "noreachheldkeys")]:
+        exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim)
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
+        save(arm, status=observed.returncode)
 
     # Value records (VR-2): check mode keeps records on and
     # claims every instance of an admitted template at birth; the facts say
@@ -463,21 +490,21 @@ def main():
     # A class with reservations (#14485): a reserved key's witness admits
     # the hole at its slot behind the read's hole compare, and a key added
     # out of the layout's order through its overflow entry
-    # (WPF_MAYBE_ABSENT, `slot_ref`). A real false slot claim on such a class
-    # still reports: with the facts' constructor order check off
-    # (`PERRY_FACTS_CTOR_ORDER=0`), `d`'s store after an out-of-order add
-    # bypasses the overflow and its slot holds a key the object does not
-    # name.
+    # (WPF_MAYBE_ABSENT, `slot_ref`). With the facts' constructor order
+    # check off (`PERRY_FACTS_CTOR_ORDER=0`) `d` is claimed definite, but
+    # its constructor store is the family-admitted store-or-put
+    # (`perry_family_run_admits`, `perry_store_or_put`), which installs the
+    # key through the overflow: the claim makes no wrong store, in check
+    # mode or in a normal build. Both arms run as Node runs the program and
+    # the read's slot witness passes.
     source = fixtures / "slot-key-reserved.ts"
-    exe, e = compile_(source, "slot-key-reserved-false", PERRY_FACTS_CTOR_ORDER="0")
-    value = report(observe(exe, e))
-    assert value["predicate"] == "F3 slot" and value["key"] == "d", value
-    exe, e = compile_(source, "slot-key-reserved-correct")
-    observed = observe(exe, e)
-    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-    save("slot-key-reserved", status=86, key=value["key"])
+    for arm, extra in [("slot-key-reserved-correct", {}), ("slot-key-reserved-order-off", {"PERRY_FACTS_CTOR_ORDER": "0"})]:
+        exe, e = compile_(source, arm, **extra)
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
+    save("slot-key-reserved", status=0)
 
-    for name, wrong_claim in [("copy-store", "kind:Box.v=num"), ("copy-body", "activation:call"), ("copy-inline", "activation:this")]:
+    for name, wrong_claim in [("copy-store", "kind:Box.v=num"), ("copy-body", "activation:call+this+instance"), ("copy-inline", "activation:this")]:
         source = fixtures / (name + ".ts")
         exe, e = compile_(source, name, PERRY_FACTS_SABOTAGE=wrong_claim)
         values = [report(observe(exe, e, branch)) for branch in ["first", "second"]]

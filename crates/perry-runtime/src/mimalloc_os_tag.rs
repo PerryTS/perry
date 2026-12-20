@@ -11,7 +11,7 @@
 //! only "regions mapped before this call (early Rust startup)" would keep tag
 //! 100. That is wrong on a per-mapping basis and catastrophically wrong in
 //! aggregate: mimalloc does not `mmap` per allocation, it reserves an *arena*
-//! — `mi_option_arena_reserve`, 1 GiB on 64-bit — on the very first
+//! — `mi_option_arena_reserve`, 64 MiB in Perry's build (`third_party/libmimalloc-sys/build.rs`) — on the very first
 //! allocation, and then satisfies everything afterwards by committing pages
 //! *inside* that existing reservation. Committing does not re-tag: the tag is
 //! fixed by the `mmap` that created the region. So the one mapping that

@@ -200,23 +200,18 @@ pub(crate) unsafe fn sqlite_serialize_to_buffer(
     db: *mut ffi::sqlite3,
     schema: &CStr,
 ) -> *mut BufferHeader {
-    let mut size = 0;
-    let image = ffi::sqlite3_serialize(db, schema.as_ptr(), &mut size, 0);
-    if image.is_null() || size < 0 {
-        throw_sqlite_error_from_db(db);
-    }
-    let len = size as usize;
-    let buffer = JSValue::from_bits(
-        perry_runtime::buffer::bytes::from_slice(
-            perry_runtime::buffer::bytes::Brand::Uint8Array,
-            std::slice::from_raw_parts(image, len),
+    with_serialized_image(db, schema, |bytes| {
+        JSValue::from_bits(
+            perry_runtime::buffer::bytes::from_slice(
+                perry_runtime::buffer::bytes::Brand::Uint8Array,
+                bytes,
+            )
+            .to_bits(),
         )
-        .to_bits(),
-    )
-    .as_pointer::<perry_runtime::buffer::BufferHeader>()
-    .cast_mut();
-    ffi::sqlite3_free(image.cast());
-    buffer
+        .as_pointer::<BufferHeader>()
+        .cast_mut()
+    })
+    .unwrap_or_else(|| throw_sqlite_error_from_db(db))
 }
 
 /// The bytes of a `deserialize()` image argument (a Uint8Array or Buffer).
@@ -535,12 +530,13 @@ pub(crate) unsafe fn sqlite_columns_array(raw_stmt: *mut ffi::sqlite3_stmt) -> *
     for index in 0..column_count {
         let mut values = Vec::with_capacity(5);
         let mut roots = Vec::with_capacity(5);
+        let meta = column_metadata(raw_stmt, index);
         for ptr in [
-            ffi::sqlite3_column_origin_name(raw_stmt, index),
-            ffi::sqlite3_column_database_name(raw_stmt, index),
-            ffi::sqlite3_column_name(raw_stmt, index),
-            ffi::sqlite3_column_table_name(raw_stmt, index),
-            ffi::sqlite3_column_decltype(raw_stmt, index),
+            meta.column,
+            meta.database,
+            meta.name,
+            meta.table,
+            meta.declared_type,
         ] {
             roots.push(scope.root_nanbox_u64(sqlite_c_string_value(ptr).bits()));
         }

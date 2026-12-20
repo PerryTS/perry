@@ -755,6 +755,7 @@ pub(crate) fn lower_member_tail(
             _ => false,
         };
         if !obj_is_named_import
+            && !crate::is_bs3_owner(module)
             && perry_api_manifest::module_lacks_member(module, prop)
             // #wall4: a method that is unmistakably a `String.prototype` member
             // (`endsWith`, `startsWith`, `slice`, …) called on an identifier that
@@ -770,19 +771,10 @@ pub(crate) fn lower_member_tail(
             // `buffer.hasOwnProperty(k)` (safer-buffer) is an ordinary inherited
             // read, not a missing module export (#13963).
             && !super::super::array_fold::is_known_object_prototype_method(prop)
+            // The manifest describes exports. An absent export can still be
+            // inherited or supplied by a user write on the CommonJS object.
+            && (member_is_call_callee || !perry_api_manifest::is_node_core_module(module))
         {
-            // #3896: a bare *value read* of an absent member on a Node
-            // builtin module namespace/default object is an ordinary
-            // property miss → `undefined` (e.g. `dns/promises.ADDRCONFIG`,
-            // which Node also doesn't export but reads as undefined). Calls
-            // (`ns.foo()`) keep going through the gate — `lower_call` set the
-            // callee marker, so `member_is_call_callee` is true there. Only
-            // Node core modules relax; unenumerated npm packages keep the gate.
-            // This is independent of #463/#5245 strict-unimplemented mode (it's
-            // a real Node semantic, not a degraded surface).
-            if !member_is_call_callee && perry_api_manifest::is_node_core_module(module) {
-                return Ok(Expr::Undefined);
-            }
             return super::super::unimpl_hints::gate_unimplemented_member(
                 ctx,
                 module,

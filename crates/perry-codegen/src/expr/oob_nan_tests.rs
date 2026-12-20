@@ -159,19 +159,51 @@ fn element_sum_of_every_integer_kind_is_one_fadd() {
     }
 }
 
-#[test]
-fn element_compare_is_one_ordered_fcmp() {
-    let cmp = Expr::Compare {
+fn less_than() -> Expr {
+    Expr::Compare {
         byte_offset: 0,
         op: CompareOp::Lt,
         left: Box::new(read(1, 3)),
         right: Box::new(read(2, 4)),
-    };
-    let text = ir(&module("Uint8Array", "Uint32Array", cmp));
-    let f = body(&text);
+    }
+}
+
+fn assert_one_ordered_fcmp(f: &str) {
     assert_number_form(f, "h[i] < g[j]", "@js_rel_lt(");
     assert!(block(f, "oobnan.fast").contains("fcmp olt"), "no ordered fcmp:\n{f}");
     assert!(!f.contains("relnum."), "the generic relational sequence is still emitted:\n{f}");
+    assert!(!f.contains("dyncmp."), "the generic dynamic compare is still emitted:\n{f}");
+}
+
+#[test]
+fn element_compare_is_one_ordered_fcmp() {
+    // A float kind on either side keeps the Number compare.
+    let text = ir(&module("Uint8Array", "Float64Array", less_than()));
+    let f = body(&text);
+    assert_one_ordered_fcmp(f);
+    assert!(!f.contains("tael.icmp."), "a float kind compares as a Number:\n{f}");
+}
+
+/// Two integer kinds compare as integers when both reads hit (R-INT-CMP-U8).
+/// A miss of either read takes the dynamic compare, in the slow arm only: the
+/// number form is not emitted, both reads give `undefined` there, and the
+/// relational helper is called at one site, for operands that are no two
+/// Numbers.
+#[test]
+fn a_miss_of_an_integer_compare_is_the_dynamic_compare() {
+    for (h, g) in [("Uint8Array", "Uint32Array"), ("Int8Array", "Uint8Array")] {
+        let text = ir(&module(h, g, less_than()));
+        let f = body(&text);
+        assert!(f.contains("icmp slt i64"), "{h}/{g}: the hit is no integer compare:\n{f}");
+        assert!(!f.contains("oobnan."), "{h}/{g}:\n{f}");
+        assert!(!f.contains("@js_number_coerce("), "{h}/{g}: undefined must not be coerced:\n{f}");
+        assert_eq!(f.matches("[ 0x7FFC000000000001, %ta.read.oob").count(), 2, "{h}/{g}: a missing element is undefined:\n{f}");
+        assert_eq!(f.matches("@js_rel_lt(").count(), 1, "{h}/{g}:\n{f}");
+        assert!(block(f, "dyncmp.coerce").contains("@js_rel_lt("), "{h}/{g}:\n{f}");
+        // The hit reaches the single result without the slow arm.
+        let done = block(f, "tael.icmp.done");
+        assert!(done.contains("phi i1") && done.contains("%ta.read.load"), "{h}/{g}: one result:\n{done}");
+    }
 }
 
 #[test]

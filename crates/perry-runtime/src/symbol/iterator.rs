@@ -212,15 +212,8 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
     result
 }
 
-/// #1831: resolve the iterator for a `yield*` operand.
-///
-/// `yield* X` must drive `X[Symbol.iterator]()` — for a generator **call** the
-/// result already *is* its iterator (perry's generator object is
-/// `{next,return,throw}` with no `Symbol.iterator`), but for an arbitrary
-/// iterable (effect's `EffectPrimitive`, custom `[Symbol.iterator]` objects)
-/// the iterator must first be obtained by invoking the well-known-symbol
-/// method. This helper returns that iterator, or `val` unchanged when `val` is
-/// already an iterator / not iterable.
+/// GetIterator for synchronous consumers. Only the result of @@iterator
+/// can supply `next`, even when the receiver itself has a next method.
 ///
 /// An array whose iterator is the intrinsic one routes through `array_values_iter` (an
 /// overridden one is invoked instead, `array_shape_iterator`) — the runtime has a real
@@ -394,14 +387,14 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     // The `class_ref_id` registry probe (an RwLock read + hash lookup) is paid
     // ONLY by values this guard was already about to throw on — every pointer /
     // string receiver, i.e. every array, object and string for-of, skips it.
-    let mut is_registered_class_ref = false;
     {
-        let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
-        if !jsv.is_reference() && !jsv.is_any_string() {
-            is_registered_class_ref = crate::object::class_ref_id(val_h.get_nanbox_f64()).is_some();
-            if !is_registered_class_ref {
-                throw_value_not_iterable(val_h.get_nanbox_f64());
-            }
+        let value = val_h.get_nanbox_f64();
+        let jsv = crate::value::JSValue::from_bits(value.to_bits());
+        if !jsv.is_reference()
+            && !jsv.is_any_string()
+            && crate::object::class_ref_id(value).is_none()
+        {
+            throw_value_not_iterable(value);
         }
     }
     // A string PRIMITIVE (heap STRING_TAG or inline SSO short string) iterates
@@ -428,48 +421,8 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             return crate::string::string_values_iter(sptr);
         }
     }
-    if let Some(iter) = get_iterator_from_method(val_h.get_nanbox_f64()) {
-        return iter;
-    }
-    // We reach here only when NO `[Symbol.iterator]` method resolved. A
-    // pointer-tagged value whose payload lies in the small-handle band
-    // (`< HANDLE_BAND_MAX`, e.g. a near-null `POINTER_TAG | 1`) is NOT a
-    // dereferenceable heap object, and with no iterator method it cannot be
-    // iterable. Returning it `val_f64` below would manufacture the bogus value
-    // as its own "iterator"; the lazy for-of then calls `.next()` on it, gets
-    // `undefined`, and throws a misleading late "Iterator result is not an
-    // object" far from the real fault. Throw the correct "not iterable" here
-    // instead. Genuinely-iterable handle-backed values (fetch `Headers`,
-    // proxies, …) resolve their `@@iterator` via the small-handle dispatch in
-    // `js_object_get_symbol_property` above and already returned — only a
-    // corrupt/non-iterable handle reaches this point.
-    {
-        if crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits()).is_handle() {
-            throw_value_not_iterable(val_h.get_nanbox_f64());
-        }
-    }
-    // #6454: the class ref admitted past the primitive guard above resolved no
-    // `[Symbol.iterator]`, so it is genuinely not iterable — `class C {}` with no
-    // iterator, or (because the encodings are bit-identical) a plain number whose
-    // value collides with a registered class id. Returning it would hand the
-    // caller an INT32 as its own "iterator" and surface a misleading
-    // "next is not a function" later; throw here, as for every other non-pointer value.
-    if is_registered_class_ref {
-        throw_value_not_iterable(val_h.get_nanbox_f64());
-    }
-    let async_iter_wk = well_known_symbol("asyncIterator");
-    if !async_iter_wk.is_null() {
-        let sym_f64 =
-            f64::from_bits(crate::value::JSValue::pointer(async_iter_wk as *const u8).bits());
-        let async_iter_fn =
-            unsafe { js_object_get_symbol_property(val_h.get_nanbox_f64(), sym_f64) };
-        if async_iter_fn.to_bits() != TAG_UNDEFINED
-            && async_iter_fn.to_bits() != crate::value::TAG_NULL
-        {
-            throw_value_not_iterable(val_h.get_nanbox_f64());
-        }
-    }
-    val_h.get_nanbox_f64()
+    get_iterator_from_method(val_h.get_nanbox_f64())
+        .unwrap_or_else(|| throw_value_not_iterable(val_h.get_nanbox_f64()))
 }
 
 /// `ToPrimitive(value, hint)` step 1.b (§7.1.1) — if `value` is an object with
@@ -629,7 +582,7 @@ pub(crate) fn get_iterator_from_method(val_f64: f64) -> Option<f64> {
 }
 
 pub(crate) fn iterator_from_method(value: f64, method: f64) -> Option<f64> {
-    if method.to_bits() == TAG_UNDEFINED {
+    if crate::collection_iter::is_null_or_undefined(method) {
         return None;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -650,10 +603,7 @@ pub(crate) fn iterator_from_method(value: f64, method: f64) -> Option<f64> {
         fn_ptr,
         crate::closure::JsThis::from_f64(value.get_nanbox_f64()),
     );
-    // Host-backed entries methods return arrays; protocol consumers require next().
-    if crate::array::js_array_is_array(iter).to_bits() == crate::value::TAG_TRUE {
-        return Some(crate::array::array_values_iter(iter));
-    }
+    // The returned object supplies [[NextMethod]] even when it is itself an Array.
     if !is_object_value(iter) {
         throw_iterator_result_not_object();
     }

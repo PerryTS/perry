@@ -7,6 +7,19 @@ use crate::builtins::*;
 /// compiled code: array-like elements, then the protocol
 /// `v[Symbol.iterator]().next().value` (and `v.next().value`).
 pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> NodeId {
+    let region = m.calls[call as usize].region;
+    iterate_in(m, call, v, region)
+}
+
+/// [`iterate`], with what the protocol calls (`[Symbol.iterator]()`,
+/// `next()`, `return()`) throw going to `region`: a consumer that catches
+/// them, as a Promise combinator turns them into its rejection.
+pub(in crate::builtins) fn iterate_in(
+    m: &mut Model,
+    call: CallId,
+    v: NodeId,
+    region: NodeId,
+) -> NodeId {
     let site = m.calls[call as usize].site;
     let out = m.node_l("b-iterated");
     m.set_native_frame(out, m.call_run(call));
@@ -36,7 +49,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
                 spread: vec![],
                 ret,
                 site,
-                region: m.calls[call as usize].region,
+                region,
                 fwd_of: None,
                 top_recv: false,
             },
@@ -51,7 +64,12 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
     let it = sub(m, v, wk, 0);
     let na = Key::Named(m.atom("next"));
     let r1 = sub(m, it, na, 1);
-    let r2 = sub(m, v, na, 2);
+    // R-ITER-SELF (`Cons::IterSelf`): only a value whose `@@iterator` read
+    // may find no function is its own iterator.
+    let own = m.node_l("b-iter-self");
+    m.set_native_frame(own, m.call_run(call));
+    m.cons(v, Cons::IterSelf { dst: own });
+    let r2 = sub(m, own, na, 2);
     let va = m.yield_key();
     m.cons(
         r1,
@@ -77,7 +95,7 @@ pub(in crate::builtins) fn iterate(m: &mut Model, call: CallId, v: NodeId) -> No
     if m.reach_iter_close {
         let ra = Key::Named(m.atom("return"));
         let _ = sub(m, it, ra, 3);
-        let _ = sub(m, v, ra, 4);
+        let _ = sub(m, own, ra, 4);
     }
     out
 }

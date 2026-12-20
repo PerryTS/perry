@@ -95,18 +95,31 @@ fn changing_the_receivers_descriptor_or_chain_refuses_the_certificate() {
              const sibling = {{ source: 3, target: 4 }};
              {mutation} console.log(privateRecord.target);"
         ));
-        // A delete leaves `target` absent (OWNABS1): own data or absent, a
-        // claim without a slot certificate.
+        // A named delete of a laid-out literal's key keeps the layout
+        // (R-DEL-HOLE: a family object's delete writes the hole into the
+        // key's own slot, no slot moves). The certificate of a definite own
+        // data field is still refused: `target` is present-unknown, a
+        // reserved slot read behind the hole test, not read-only. (Before
+        // R-DEL-HOLE the delete was a HARD mark and the read the slot-free
+        // own-data-or-absent claim.)
         let v = &target(&pf).verdict;
-        assert!(
-            if mutation.starts_with("delete") {
-                *v == Verdict::OwnDataOrAbsent
-            } else {
-                matches!(v, Verdict::No(_))
-            },
-            "{mutation}\n{}",
-            pf.dump_text()
-        );
+        if mutation.starts_with("delete") {
+            assert_eq!(*v, Verdict::T0Mono, "{mutation}\n{}", pf.dump_text());
+            let field = pf
+                .templates
+                .iter()
+                .filter(|t| t.deleted == ["target"])
+                .flat_map(|t| &t.fields)
+                .find(|f| f.key == "target")
+                .unwrap_or_else(|| panic!("no deleted row\n{}", pf.dump_text()));
+            assert!(
+                field.slot == Some(1) && field.reserved && !field.definite && !field.readonly,
+                "{mutation}\n{}",
+                pf.dump_text()
+            );
+        } else {
+            assert!(matches!(v, Verdict::No(_)), "{mutation}\n{}", pf.dump_text());
+        }
     }
 }
 

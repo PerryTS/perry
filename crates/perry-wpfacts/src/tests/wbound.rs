@@ -87,6 +87,7 @@ fn wbound_holds_inside_one_fill_and_replay() {
                 Some(act),
                 crate::Hold::Midway,
                 std::time::Instant::now(),
+                0,
             );
             let gen_work = graph.m.work.get();
             graph.m.solve();

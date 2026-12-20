@@ -282,22 +282,23 @@ fn cp_init_async_resources(
     crate::async_hook_slots::AsyncResourceIds,
     [crate::async_hook_slots::AsyncResourceIds; 3],
 ) {
+    // An `init` hook is user code and can collect: the pipe objects are
+    // rooted across each resource's init and read back for the next one.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stdio = [stdin_obj, Some(stdout_obj), Some(stderr_obj)]
+        .map(|object| object.map(|object| scope.root_nanbox_f64(object)));
     let process_ids = crate::async_hook_slots::init_resource("PROCESSWRAP", cp, true);
     // A slot that is not a pipe (`null` on unix) has no pipe resource.
-    let pipe = |object: Option<f64>| match object {
-        Some(object) if cp_object_ptr(object).is_some() => {
-            crate::async_hook_slots::init_resource("PIPEWRAP", object, true)
+    let pipe = |object: &Option<crate::gc::RuntimeHandle<'_>>| match object {
+        Some(object) if cp_object_ptr(object.get_nanbox_f64()).is_some() => {
+            crate::async_hook_slots::init_resource("PIPEWRAP", object.get_nanbox_f64(), true)
         }
         _ => crate::async_hook_slots::AsyncResourceIds {
             async_id: 0,
             trigger_async_id: 0,
         },
     };
-    let pipe_ids = [
-        pipe(stdin_obj),
-        pipe(Some(stdout_obj)),
-        pipe(Some(stderr_obj)),
-    ];
+    let pipe_ids = [pipe(&stdio[0]), pipe(&stdio[1]), pipe(&stdio[2])];
     (process_ids, pipe_ids)
 }
 
@@ -627,7 +628,14 @@ fn cp_register_live_child_parts(
     kill_signal: i32,
     #[cfg(windows)] win_proc_handle: isize,
 ) -> u64 {
-    cp_set_field(cp, b"pid", pid as f64);
+    // Every field store allocates its key, and each async-hooks `init` can run
+    // user code: the ChildProcess and its stdio objects are rooted, and the
+    // live-child record takes their current values after the last of them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
+    let [stdin_obj, stdout_obj, stderr_obj] =
+        [stdin_obj, stdout_obj, stderr_obj].map(|object| scope.root_nanbox_f64(object));
+    cp_set_field(cp.get_nanbox_f64(), b"pid", pid as f64);
     #[cfg(not(unix))]
     let stdout_open = stdout_pipe.is_some();
     #[cfg(not(unix))]
@@ -637,25 +645,29 @@ fn cp_register_live_child_parts(
     #[cfg(unix)]
     let readers = 0;
     let closes_needed = 1 + readable_sockets + readers + ipc.is_some() as u32;
-    cp_set_field(cp, b"_closesNeeded", closes_needed as f64);
-    cp_set_field(cp, b"_closesGot", 0.0);
+    cp_set_field(cp.get_nanbox_f64(), b"_closesNeeded", closes_needed as f64);
+    cp_set_field(cp.get_nanbox_f64(), b"_closesGot", 0.0);
 
     let handle = CP_NEXT_LIVE_ID.fetch_add(1, Ordering::SeqCst);
     let handle_f = handle as f64;
-    cp_set_field(cp, b"__cpHandle", handle_f);
+    cp_set_field(cp.get_nanbox_f64(), b"__cpHandle", handle_f);
     // The reader/writer stream objects find their child by this key; a pipe
     // socket (unix) is the socket's own and carries none.
     #[cfg(not(unix))]
     {
-        cp_set_field(stdin_obj, b"__cpHandle", handle_f);
-        cp_set_field(stdout_obj, b"__cpHandle", handle_f);
-        cp_set_field(stderr_obj, b"__cpHandle", handle_f);
+        cp_set_field(stdin_obj.get_nanbox_f64(), b"__cpHandle", handle_f);
+        cp_set_field(stdout_obj.get_nanbox_f64(), b"__cpHandle", handle_f);
+        cp_set_field(stderr_obj.get_nanbox_f64(), b"__cpHandle", handle_f);
         for (_, stream, _) in &extra_pipes {
             cp_set_field(*stream, b"__cpHandle", handle_f);
         }
     }
-    let (process_ids, pipe_ids) =
-        cp_init_async_resources(cp, Some(stdin_obj), stdout_obj, stderr_obj);
+    let (process_ids, pipe_ids) = cp_init_async_resources(
+        cp.get_nanbox_f64(),
+        Some(stdin_obj.get_nanbox_f64()),
+        stdout_obj.get_nanbox_f64(),
+        stderr_obj.get_nanbox_f64(),
+    );
 
     // For fork, keep a clone of the IPC socket for send/disconnect; the reader
     // thread owns the original.
@@ -675,13 +687,13 @@ fn cp_register_live_child_parts(
             handle,
             LiveChild {
                 owner: crate::agent::current_agent(),
-                cp_bits: cp.to_bits(),
+                cp_bits: cp.get_nanbox_u64(),
                 process_ids,
                 pipe_ids,
                 pipe_bits: [
-                    stdin_obj.to_bits(),
-                    stdout_obj.to_bits(),
-                    stderr_obj.to_bits(),
+                    stdin_obj.get_nanbox_u64(),
+                    stdout_obj.get_nanbox_u64(),
+                    stderr_obj.get_nanbox_u64(),
                 ],
                 pid: pid as i32,
                 #[cfg(not(unix))]
@@ -761,31 +773,44 @@ pub(super) fn cp_install_abort_signal(handle: u64, signal: Option<f64>, opts_val
     let Some(signal) = signal else {
         return;
     };
-    let Some(signal_ptr) = crate::event_target_hook_slots::abort_signal_ptr_from_value(signal)
-    else {
+    if crate::event_target_hook_slots::abort_signal_ptr_from_value(signal).is_none() {
         return;
-    };
+    }
+    // The listener closure, the `killSignal` Get (a getter) and the event name
+    // can each collect: the signal, the options and the listener are rooted,
+    // and what the live-child record and the signal receive is read from the
+    // roots after the last of them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let signal = scope.root_nanbox_f64(signal);
+    let opts = scope.root_nanbox_f64(opts_val);
 
     let listener = js_closure_alloc(crate::fn_info!(cp_abort_listener, 0; with_declared(0)), 1);
     crate::closure::closure_set_capture_word(listener, 0, handle as i64);
-    let listener_val = cp_box_ptr(listener as *const u8);
-    let kill_signal = cp_read_abort_kill_signal(opts_val);
+    let listener = scope.root_nanbox_f64(cp_box_ptr(listener as *const u8));
+    let kill_signal = cp_read_abort_kill_signal(opts.get_nanbox_f64());
+    let event = scope.root_nanbox_f64(cp_box_string("abort"));
 
+    // From here on nothing allocates: the record's slots are roots of their
+    // own, and the signal's address is derived from the root now.
     if let Some(map) = cp_live_lock().as_mut() {
         if let Some(lc) = map.get_mut(&handle) {
-            lc.abort_signal_bits = signal.to_bits();
-            lc.abort_listener_bits = listener_val.to_bits();
+            lc.abort_signal_bits = signal.get_nanbox_u64();
+            lc.abort_listener_bits = listener.get_nanbox_u64();
             lc.abort_kill_signal = kill_signal;
         }
     }
-
+    let Some(signal_ptr) =
+        crate::event_target_hook_slots::abort_signal_ptr_from_value(signal.get_nanbox_f64())
+    else {
+        return;
+    };
     if crate::event_target_hook_slots::js_abort_signal_is_aborted(signal_ptr) != 0 {
         cp_push_event(CpEvent::Abort { handle });
     } else {
         crate::event_target_hook_slots::js_abort_signal_add_listener(
             signal_ptr,
-            cp_box_string("abort"),
-            listener_val,
+            event.get_nanbox_f64(),
+            listener.get_nanbox_f64(),
         );
     }
 }
@@ -834,15 +859,22 @@ fn cp_cleanup_abort_listener(signal_bits: u64, listener_bits: u64) {
     if signal_bits == 0 || listener_bits == 0 {
         return;
     }
-    let signal = f64::from_bits(signal_bits);
-    let Some(signal_ptr) = crate::event_target_hook_slots::abort_signal_ptr_from_value(signal)
+    // The bits left the live-child record (no longer a root) and the event
+    // name allocates: both are rooted across it, and the signal's address is
+    // derived after it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let signal = scope.root_nanbox_u64(signal_bits);
+    let listener = scope.root_nanbox_u64(listener_bits);
+    let event = cp_box_string("abort");
+    let Some(signal_ptr) =
+        crate::event_target_hook_slots::abort_signal_ptr_from_value(signal.get_nanbox_f64())
     else {
         return;
     };
     crate::event_target_hook_slots::js_abort_signal_remove_listener(
         signal_ptr,
-        cp_box_string("abort"),
-        f64::from_bits(listener_bits),
+        event,
+        listener.get_nanbox_f64(),
     );
 }
 
@@ -1054,36 +1086,48 @@ crate::realm_decl! { "node:child_process.spawn", effects = { coerce(arg(0), ToPr
 pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, options: f64) -> f64 {
     cp_require_process_support();
     let cmd_str = unsafe { cp_read_string_header(cmd_ptr) };
-    let arg_strs = cp_args_from_value(args);
+    // Every argument and option read is a Get that can run a getter and
+    // collect, and every object built below allocates: the operands, the
+    // option bag, the signal and the ChildProcess are rooted here and read
+    // back from their roots at each use, as `spawn_sync` does.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_nanbox_f64(args);
+    let options = scope.root_nanbox_f64(options);
+    let arg_strs = cp_args_from_value(args.get_nanbox_f64());
     validate::cp_validate_no_null_bytes("file", &cmd_str);
-    let args = validate::cp_validate_args(args);
+    args.set_nanbox_f64(validate::cp_validate_args(args.get_nanbox_f64()));
 
-    let opts_val = cp_options_from_args(args, options);
-    let abort_signal = cp_read_abort_signal(opts_val);
+    let opts = scope.root_nanbox_f64(cp_options_from_args(
+        args.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let abort_signal =
+        cp_read_abort_signal(opts.get_nanbox_f64()).map(|signal| scope.root_nanbox_f64(signal));
 
     // stdout/stderr Readable + stdin Writable sub-objects (unix: pipe
     // sockets, built once the spawn succeeded).
     #[cfg(not(unix))]
-    let (stdout_obj, stderr_obj, stdin_obj) = (
-        cp_build_readable(),
-        cp_build_readable(),
-        cp_build_writable(),
-    );
-    let stdio_count = cp_array_ptr(cp_get_field(opts_val, b"stdio"))
+    let stdout_obj = scope.root_nanbox_f64(cp_build_readable());
+    #[cfg(not(unix))]
+    let stderr_obj = scope.root_nanbox_f64(cp_build_readable());
+    #[cfg(not(unix))]
+    let stdin_obj = scope.root_nanbox_f64(cp_build_writable());
+    let stdio_count = cp_array_ptr(cp_get_field(opts.get_nanbox_f64(), b"stdio"))
         .map(|arr| crate::array::js_array_length(arr) as usize)
         .unwrap_or(3)
         .max(3);
-    let stdio_kinds = cp_read_stdio(opts_val, stdio_count);
-    let timeout = cp_read_timeout(opts_val);
-    let kill_signal = cp_read_kill_signal(opts_val);
+    let stdio_kinds = cp_read_stdio(opts.get_nanbox_f64(), stdio_count);
+    let timeout = cp_read_timeout(opts.get_nanbox_f64());
+    let kill_signal = cp_read_kill_signal(opts.get_nanbox_f64());
 
     // spawnargs = [argv0 ?? command, ...args]
-    let mut spawnargs = crate::array::js_array_alloc((arg_strs.len() + 1) as u32);
-    let argv0 = cp_spawnargs_argv0(&cmd_str, opts_val);
-    spawnargs = crate::array::js_array_push_f64(spawnargs, cp_box_string(&argv0));
-    for a in &arg_strs {
-        spawnargs = crate::array::js_array_push_f64(spawnargs, cp_box_string(a));
-    }
+    let argv0 = cp_spawnargs_argv0(&cmd_str, opts.get_nanbox_f64());
+    let spawnargs = {
+        let items: Vec<&str> = std::iter::once(argv0.as_str())
+            .chain(arg_strs.iter().map(String::as_str))
+            .collect();
+        scope.root_nanbox_f64(cp_box_string_array(&items))
+    };
 
     let cp_methods: [(&str, CpFn); 11] = [
         ("on", crate::fn_info!(cp_method_on, 2; with_declared(2))),
@@ -1117,24 +1161,33 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
         ),
     ];
     let cp_obj = cp_build_object(&cp_methods, CP_SHAPE_ID + cp_methods.len() as u32);
-    let cp = cp_box_ptr(cp_obj as *const u8);
-    cp_install_dispose(cp);
+    let cp = scope.root_nanbox_f64(cp_box_ptr(cp_obj as *const u8));
+    cp_install_dispose(cp.get_nanbox_f64());
 
     #[cfg(not(unix))]
-    cp_set_field(cp, b"stdout", cp_stdio_js_value(stdio_kinds[1], stdout_obj));
-    #[cfg(not(unix))]
-    cp_set_field(cp, b"stderr", cp_stdio_js_value(stdio_kinds[2], stderr_obj));
-    #[cfg(not(unix))]
-    cp_set_field(cp, b"stdin", cp_stdio_js_value(stdio_kinds[0], stdin_obj));
+    for (key, kind, object) in [
+        (&b"stdout"[..], stdio_kinds[1], &stdout_obj),
+        (b"stderr", stdio_kinds[2], &stderr_obj),
+        (b"stdin", stdio_kinds[0], &stdin_obj),
+    ] {
+        let value = cp_stdio_js_value(kind, object.get_nanbox_f64());
+        cp_set_field(cp.get_nanbox_f64(), key, value);
+    }
     #[cfg(not(unix))]
     let extra_streams = {
         let mut stdio = crate::array::js_array_alloc(stdio_count as u32);
-        stdio =
-            crate::array::js_array_push_f64(stdio, cp_stdio_js_value(stdio_kinds[0], stdin_obj));
-        stdio =
-            crate::array::js_array_push_f64(stdio, cp_stdio_js_value(stdio_kinds[1], stdout_obj));
-        stdio =
-            crate::array::js_array_push_f64(stdio, cp_stdio_js_value(stdio_kinds[2], stderr_obj));
+        stdio = crate::array::js_array_push_f64(
+            stdio,
+            cp_stdio_js_value(stdio_kinds[0], stdin_obj.get_nanbox_f64()),
+        );
+        stdio = crate::array::js_array_push_f64(
+            stdio,
+            cp_stdio_js_value(stdio_kinds[1], stdout_obj.get_nanbox_f64()),
+        );
+        stdio = crate::array::js_array_push_f64(
+            stdio,
+            cp_stdio_js_value(stdio_kinds[2], stderr_obj.get_nanbox_f64()),
+        );
         let mut extra_streams = Vec::new();
         for (fd, kind) in stdio_kinds.iter().copied().enumerate().skip(3) {
             let stream = if kind == CpStdio::Pipe {
@@ -1147,19 +1200,28 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             }
             stdio = crate::array::js_array_push_f64(stdio, cp_stdio_js_value(kind, stream));
         }
-        cp_set_field(cp, b"stdio", cp_box_ptr(stdio as *const u8));
+        cp_set_field(
+            cp.get_nanbox_f64(),
+            b"stdio",
+            cp_box_ptr(stdio as *const u8),
+        );
         extra_streams
     };
 
-    cp_set_field(cp, b"exitCode", TAG_NULL_F64);
-    cp_set_field(cp, b"signalCode", TAG_NULL_F64);
-    cp_set_field(cp, b"killed", TAG_FALSE_F64);
-    cp_set_field(cp, b"connected", TAG_FALSE_F64);
-    cp_set_field(cp, b"spawnargs", cp_box_ptr(spawnargs as *const u8));
-    cp_set_field(cp, b"spawnfile", cp_box_string(&cmd_str));
+    cp_set_field(cp.get_nanbox_f64(), b"exitCode", TAG_NULL_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"signalCode", TAG_NULL_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"killed", TAG_FALSE_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"connected", TAG_FALSE_F64);
+    cp_set_field(
+        cp.get_nanbox_f64(),
+        b"spawnargs",
+        spawnargs.get_nanbox_f64(),
+    );
+    let spawnfile = cp_box_string(&cmd_str);
+    cp_set_field(cp.get_nanbox_f64(), b"spawnfile", spawnfile);
 
     // Build + launch the child (honoring `shell`/`cwd`/`env`), non-blocking.
-    let mut command = cp_build_command(&cmd_str, &arg_strs, opts_val);
+    let mut command = cp_build_command(&cmd_str, &arg_strs, opts.get_nanbox_f64());
     // A failed launch keeps the pipes it made: Node wraps them anyway.
     let launch = cp_apply_live_stdio(&mut command, &stdio_kinds)
         .map_err(|error| (error, Vec::new()))
@@ -1173,9 +1235,10 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             let launch = super::windows_child::spawn(
                 &mut command,
                 &stdio_kinds,
-                super::options::cp_read_argv0(opts_val).as_deref(),
-                cp_object_ptr(cp_get_field(opts_val, b"env")).is_some(),
-                cp_get_field(opts_val, b"detached").to_bits() == TAG_TRUE_F64.to_bits(),
+                super::options::cp_read_argv0(opts.get_nanbox_f64()).as_deref(),
+                cp_object_ptr(cp_get_field(opts.get_nanbox_f64(), b"env")).is_some(),
+                cp_get_field(opts.get_nanbox_f64(), b"detached").to_bits()
+                    == TAG_TRUE_F64.to_bits(),
             );
             match launch {
                 Ok(child) => Ok((child, pipes)),
@@ -1186,9 +1249,10 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
     match launch {
         #[cfg(unix)]
         Ok((child, parents)) => {
-            let sockets = cp_attach_pipe_sockets(cp, &stdio_kinds, parents);
+            let sockets =
+                cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &stdio_kinds, parents);
             let handle = cp_register_live_child(
-                cp,
+                cp.get_nanbox_f64(),
                 sockets.slot(1),
                 sockets.slot(2),
                 sockets.slot(0),
@@ -1200,15 +1264,19 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
                 kill_signal,
             );
             cp_watch_pipe_closes(handle, &sockets);
-            cp_install_abort_signal(handle, abort_signal, opts_val);
+            cp_install_abort_signal(
+                handle,
+                abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
+                opts.get_nanbox_f64(),
+            );
         }
         #[cfg(not(unix))]
         Ok((child, extra_readers)) => {
             let handle = cp_register_live_child(
-                cp,
-                stdout_obj,
-                stderr_obj,
-                stdin_obj,
+                cp.get_nanbox_f64(),
+                stdout_obj.get_nanbox_f64(),
+                stderr_obj.get_nanbox_f64(),
+                stdin_obj.get_nanbox_f64(),
                 extra_readers
                     .into_iter()
                     .filter_map(|(fd, pipe)| {
@@ -1225,7 +1293,11 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
                 timeout,
                 kill_signal,
             );
-            cp_install_abort_signal(handle, abort_signal, opts_val);
+            cp_install_abort_signal(
+                handle,
+                abort_signal.as_ref().map(|signal| signal.get_nanbox_f64()),
+                opts.get_nanbox_f64(),
+            );
         }
         Err((e, pipes)) => {
             // Spawn failure (e.g. ENOENT): Node emits a single `error` event and
@@ -1233,7 +1305,7 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             // handler is present. The error carries Node's errno shape:
             // `code`/`errno`/`syscall`/`path`/`spawnargs`, message
             // `spawn <cmd> <CODE>`.
-            cp_set_field(cp, b"pid", cp_undefined());
+            cp_set_field(cp.get_nanbox_f64(), b"pid", cp_undefined());
             let code = super::cp_io_error_code(&e);
             let syscall = format!("spawn {cmd_str}");
             // A spawn an embedding host refused names the reason.
@@ -1244,37 +1316,33 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             };
             // Node's error `spawnargs` excludes argv0 (internally `slice(1)`
             // of the handle's spawnargs), unlike `child.spawnargs`.
-            let mut err_args = crate::array::js_array_alloc(arg_strs.len() as u32);
-            for a in &arg_strs {
-                err_args = crate::array::js_array_push_f64(err_args, cp_box_string(a));
-            }
-            let err = super::cp_make_error(
-                &message,
-                &[
-                    ("errno", super::cp_errno_number(code)),
-                    ("code", cp_box_string(code)),
-                    ("syscall", cp_box_string(&syscall)),
-                    ("path", cp_box_string(&cmd_str)),
-                    ("spawnargs", cp_box_ptr(err_args as *const u8)),
-                ],
+            let err =
+                super::cp_make_launch_error(&message, code, &syscall, &cmd_str, Some(&arg_strs));
+            cp_set_field(cp.get_nanbox_f64(), b"__cpError", err);
+            cp_set_field(
+                cp.get_nanbox_f64(),
+                b"__cpSpawnErrno",
+                super::cp_errno_number(code),
             );
-            cp_set_field(cp, b"__cpError", err);
-            cp_set_field(cp, b"__cpSpawnErrno", super::cp_errno_number(code));
-            cp_set_field(cp, b"exitCode", super::cp_errno_number(code));
+            cp_set_field(
+                cp.get_nanbox_f64(),
+                b"exitCode",
+                super::cp_errno_number(code),
+            );
             #[cfg(unix)]
-            cp_attach_failed_pipe_sockets(cp, &stdio_kinds, pipes, false);
+            cp_attach_failed_pipe_sockets(cp.get_nanbox_f64(), &stdio_kinds, pipes, false);
             #[cfg(not(unix))]
             drop(pipes);
             let emit_closure = crate::closure::js_closure_alloc(
                 crate::fn_info!(super::failed_spawn::emit_error_then_close, 0; with_declared(0)),
                 1,
             );
-            crate::closure::js_closure_set_capture_ptr(emit_closure, 0, cp.to_bits() as i64);
+            crate::closure::js_closure_set_capture_ptr(emit_closure, 0, cp.get_nanbox_u64() as i64);
             crate::builtins::js_queue_next_tick(emit_closure as i64);
         }
     }
 
-    cp
+    cp.get_nanbox_f64()
 }
 
 /// Deferred single-`error` emit for the spawn/fork failure path. Slot 0
@@ -1316,9 +1384,13 @@ pub(super) fn cp_destroy_stdin(cp: f64) {
 /// stdio; perry's `stdio` option takes no streams, so none is.)
 #[cfg(unix)]
 fn cp_queue_flush_stdio(cp: f64) {
+    // The closure allocates and may collect: the ChildProcess is rooted across
+    // it and captured from the root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
     let closure =
         crate::closure::js_closure_alloc(crate::fn_info!(cp_flush_stdio, 0; with_declared(0)), 1);
-    crate::closure::js_closure_set_capture_ptr(closure, 0, cp.to_bits() as i64);
+    crate::closure::js_closure_set_capture_ptr(closure, 0, cp.get_nanbox_u64() as i64);
     crate::builtins::js_queue_next_tick(closure as i64);
 }
 
@@ -1688,7 +1760,25 @@ fn cp_reactor_pump_inner() {
         }
         out
     };
-    for item in to_finish {
+    // The taken values left the live table (no longer scanned) and each item
+    // runs user code (exit/close listeners, exec callbacks) that allocates:
+    // every item's abort signal, listener and exec callback is rooted for the
+    // whole drain and handed on from the roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let held: Vec<_> = to_finish
+        .iter()
+        .map(|item| {
+            let cb_bits = item.exec.as_ref().map_or(0, |exec| exec.cb_bits);
+            [item.abort_signal_bits, item.abort_listener_bits, cb_bits]
+                .map(|bits| scope.root_nanbox_u64(bits))
+        })
+        .collect();
+    for (mut item, held) in to_finish.into_iter().zip(&held) {
+        item.abort_signal_bits = held[0].get_nanbox_u64();
+        item.abort_listener_bits = held[1].get_nanbox_u64();
+        if let Some(exec) = item.exec.as_mut() {
+            exec.cb_bits = held[2].get_nanbox_u64();
+        }
         if !item.close {
             // `close` (or the exec callback) is this child's next pump, and no
             // producer will wake the loop for it: every pipe is at EOF and the
@@ -1698,23 +1788,27 @@ fn cp_reactor_pump_inner() {
             let Some(cp_bits) = cp_lookup_cp_bits(item.handle) else {
                 continue;
             };
-            let cp = f64::from_bits(cp_bits);
+            // The signal name, the field keys and the listeners allocate: the
+            // ChildProcess and the signal name are rooted across them.
+            let item_scope = crate::gc::RuntimeHandleScope::new();
+            let cp = item_scope.root_nanbox_u64(cp_bits);
             let code_f = item.code.map(|c| c as f64).unwrap_or(TAG_NULL_F64);
-            let signal_f = item
-                .signal
-                .map(|s| cp_box_string(cp_signal_name(s)))
-                .unwrap_or(TAG_NULL_F64);
+            let signal_f = item_scope.root_nanbox_f64(
+                item.signal
+                    .map(|s| cp_box_string(cp_signal_name(s)))
+                    .unwrap_or(TAG_NULL_F64),
+            );
             // Node populates exitCode/signalCode before emitting `exit`, and
             // destroys stdin first (`onexit`: `this.stdin.destroy()`).
-            cp_set_field(cp, b"exitCode", code_f);
-            cp_set_field(cp, b"signalCode", signal_f);
+            cp_set_field(cp.get_nanbox_f64(), b"exitCode", code_f);
+            cp_set_field(cp.get_nanbox_f64(), b"signalCode", signal_f.get_nanbox_f64());
             #[cfg(unix)]
-            cp_destroy_stdin(cp);
+            cp_destroy_stdin(cp.get_nanbox_f64());
             cp_loop_turn(|| {
-                cp_emit(cp, "exit", &[code_f, signal_f]);
+                cp_emit(cp.get_nanbox_f64(), "exit", &[code_f, signal_f.get_nanbox_f64()]);
             });
             #[cfg(unix)]
-            cp_queue_flush_stdio(cp);
+            cp_queue_flush_stdio(cp.get_nanbox_f64());
             cp_count_close(item.handle);
             continue;
         }
@@ -1743,11 +1837,18 @@ fn cp_finish_close(item: CpCloseItem) {
         crate::async_hook_slots::leave_resource_scope(ids.async_id);
     }
     if let Some(cp_bits) = cp_lookup_cp_bits(item.handle) {
-        let cp = f64::from_bits(cp_bits);
-        let code_f = cp_get_field(cp, b"exitCode");
-        let signal_f = cp_get_field(cp, b"signalCode");
+        // Each field key allocates: the ChildProcess and the values read are
+        // rooted across the reads.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let cp = scope.root_nanbox_u64(cp_bits);
+        let code_f = scope.root_nanbox_f64(cp_get_field(cp.get_nanbox_f64(), b"exitCode"));
+        let signal_f = scope.root_nanbox_f64(cp_get_field(cp.get_nanbox_f64(), b"signalCode"));
         cp_loop_turn(|| {
-            cp_emit(cp, "close", &[code_f, signal_f]);
+            cp_emit(
+                cp.get_nanbox_f64(),
+                "close",
+                &[code_f.get_nanbox_f64(), signal_f.get_nanbox_f64()],
+            );
         });
     }
     // Release any loop entry still carrying one of this child's pipes

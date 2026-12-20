@@ -368,6 +368,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 true => site_tmpl(m, call, what),
                 false => site_view(m, call, what),
             };
+            if ns == BuiltinNs::DataView {
+                if let TokKind::Obj(tm, _) = m.toks[o as usize] {
+                    crate::dv_watch::born(m, call, tm);
+                }
+            }
+            if let BuiltinNs::TypedArrayKind(name) = ns {
+                if let TokKind::Obj(tm, _) = m.toks[o as usize] {
+                    crate::ta_slice::site_kind(m, tm, name);
+                }
+            }
             // A view's buffer: an ArrayBuffer argument (23.2.5.1.3
             // InitializeTypedArrayFromArrayBuffer, 25.3.2.1 DataView), else
             // one AllocateTypedArray allocates (a DataView needs one).
