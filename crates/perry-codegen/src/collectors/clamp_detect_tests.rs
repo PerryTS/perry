@@ -3,7 +3,7 @@
 
 use super::clamp_detect::{returns_int_stmts, returns_integer};
 use perry_hir::types::Type;
-use perry_hir::{CatchClause, Expr, Function, Stmt, SwitchCase};
+use perry_hir::{BinaryOp, CatchClause, Expr, Function, Stmt, SwitchCase, UnaryOp};
 
 fn ret(e: Expr) -> Stmt {
     Stmt::Return(Some(e), 0)
@@ -198,4 +198,43 @@ fn a_body_that_can_fall_off_its_end_is_not_an_integer_return() {
         else_branch: Some(vec![ret(Expr::Integer(2))]),
     };
     assert!(returns_integer(&function(vec![both_arms])));
+}
+
+/// `a & b` of two parameters is a BigInt when both are: the declared `number`
+/// excludes nothing. One operand that is no BigInt by form makes it an int32
+/// (or a throw).
+#[test]
+fn a_bitwise_return_needs_an_operand_that_is_no_bigint() {
+    let bin = |op, left: Expr, right: Expr| Expr::Binary {
+        byte_offset: 0,
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    let (a, b) = (|| Expr::LocalGet(1), || Expr::LocalGet(2));
+    let admits = |e: Expr| returns_integer(&function(vec![ret(e)]));
+    for op in [
+        BinaryOp::BitAnd,
+        BinaryOp::BitOr,
+        BinaryOp::BitXor,
+        BinaryOp::Shl,
+        BinaryOp::Shr,
+    ] {
+        assert!(!admits(bin(op, a(), b())), "{op:?} of two unknowns");
+        assert!(admits(bin(op, a(), Expr::Integer(5))), "{op:?} literal");
+    }
+    let sum = bin(
+        BinaryOp::Add,
+        bin(BinaryOp::Shl, a(), Expr::Integer(5)),
+        b(),
+    );
+    assert!(admits(bin(BinaryOp::BitXor, b(), sum)));
+    assert!(!admits(bin(
+        BinaryOp::BitAnd,
+        a(),
+        Expr::Unary {
+            op: UnaryOp::BitNot,
+            operand: Box::new(b()),
+        }
+    )));
 }
