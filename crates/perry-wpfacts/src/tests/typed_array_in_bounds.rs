@@ -198,11 +198,7 @@ fn a_message_port_transfer_option_detaches_the_buffer() {
     assert_eq!(e, ElemRep::Boxed);
 }
 
-/// The runtime reads a transfer list through `@@iterator` (perry-runtime
-/// thread/transfer_list.rs), so what detaches is every value the list
-/// yields, whatever the list is: a Set, an object with its own iterator
-/// protocol, an Array whose `@@iterator` was replaced (it holds no
-/// element), or the options form holding one of them.
+/// Non-Array lists follow @@iterator, including in the options form.
 #[test]
 fn a_message_port_transfer_list_as_a_set_detaches_the_buffer() {
     let e = elem(
@@ -305,9 +301,8 @@ fn a_worker_post_of_a_set_without_the_buffer_keeps_the_length() {
     assert_eq!(e, ElemRep::F64);
 }
 
-/// `new Worker(file, { transferList })` reads an Array by index, or the
-/// `transfer` Array of an object (perry-stdlib worker_threads/clone.rs
-/// `legacy_constructor_transfer`).
+/// The constructor reads the list by index. The model conservatively
+/// includes nested option values as well.
 #[test]
 fn a_worker_constructor_transfer_list_detaches_the_buffer() {
     let e = elem(
@@ -331,6 +326,64 @@ fn a_worker_constructor_without_the_buffer_keeps_the_length() {
         "const ta = new Float32Array([1, 2, 3, 4]); const other = new ArrayBuffer(8); fill(a, ta, 0); new Worker(\"./w.js\", { workerData: 0, transferList: [other] });",
     );
     assert_eq!(e, ElemRep::F64);
+}
+
+#[test]
+fn post_message_detaches_indexed_buffers_even_when_the_iterator_yields_nothing() {
+    for post in [
+        "new MessageChannel().port1.postMessage(0, list);",
+        "new MessageChannel().port1.postMessage(0, { transfer: list });",
+        "new Worker(\"./w.js\").postMessage(0, list);",
+    ] {
+        let e = elem(&format!(
+            "const ta = new Float32Array([1, 2, 3, 4]);
+             fill(a, ta, 0);
+             const list: any = [ta.buffer];
+             list[Symbol.iterator] = function () {{ return [].values(); }};
+             {post}"
+        ));
+        assert_eq!(e, ElemRep::Boxed, "{post}");
+    }
+}
+
+#[test]
+fn structured_clone_detaches_a_buffer_yielded_only_by_the_iterator() {
+    let e = elem(
+        "const ta = new Float32Array([1, 2, 3, 4]);
+         fill(a, ta, 0);
+         const list: any = [];
+         list[Symbol.iterator] = function () { return [ta.buffer].values(); };
+         structuredClone(0, { transfer: list });",
+    );
+    assert_eq!(e, ElemRep::Boxed);
+}
+
+/// `structuredClone` reached as a value is a call of the native, not the
+/// direct-call form: every route detaches what the list yields.
+#[test]
+fn an_indirect_structured_clone_detaches_the_buffer() {
+    for call in [
+        "const f: any = structuredClone; f(0, { transfer: list });",
+        "structuredClone.call(null, 0, { transfer: list });",
+        "structuredClone.apply(undefined, [0, { transfer: list }]);",
+        "const g: any = structuredClone.bind(null, 0); g({ transfer: list });",
+        "Reflect.apply(structuredClone, null, [0, { transfer: list }]);",
+        "((c: any) => c(0, { transfer: list }))(structuredClone);",
+    ] {
+        for list in [
+            "const list: any = [ta.buffer];",
+            "const list: any = []; list[Symbol.iterator] = function () { return [ta.buffer].values(); };",
+            "const list: any = new Set([ta.buffer]);",
+        ] {
+            let e = elem(&format!(
+                "const ta = new Float32Array([1, 2, 3, 4]);
+                 fill(a, ta, 0);
+                 {list}
+                 {call}"
+            ));
+            assert_eq!(e, ElemRep::Boxed, "{list} {call}");
+        }
+    }
 }
 
 /// Control: a post whose transfer list does not hold the buffer keeps the

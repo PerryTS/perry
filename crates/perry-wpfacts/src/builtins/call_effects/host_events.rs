@@ -122,10 +122,8 @@ pub(crate) fn worker_options<S: WorkerSite>(s: &mut S, o: NodeId, region: NodeId
             reason: rb,
         },
     );
-    // `transferList` is read as an Array by index, or as an object whose
-    // `transfer` is that Array (perry-stdlib worker_threads/clone.rs
-    // `legacy_constructor_transfer`; no `@@iterator` read): the second
-    // form's items are transferred as well.
+    // The constructor reads array-like indices (covered by item above).
+    // Keep the conservative nested edge for option values that alias lists.
     let list = s.node("load");
     let listed = s.node("load");
     let m = s.model();

@@ -747,18 +747,9 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
     ret_prim(m, call, prim::UNDEF);
 }
 
-/// The transfer list `tl` of a structured clone with transfer (HTML
-/// StructuredSerializeWithTransfer), as the runtime reads it
-/// (perry-runtime thread/transfer_list.rs `js_worker_transfer_sequence`):
-/// the values iterating `tl` yields, or those iterating the `transfer` of
-/// an options object yields. The list is read through `@@iterator`, so a
-/// Set, a generator or an Array whose `@@iterator` was replaced are lists
-/// like an Array ([`iterate`]: the elements of an array-like and what the
-/// protocol's `next()` gives; the protocol's calls are the call's own).
-/// Each value is transferred (B3): an ArrayBuffer is detached, so every
-/// view of it loses its length and elements. Used by `worker_post_message`
-/// and by the declared effect `transfer_list(slot)`
-/// (`MessagePort.prototype.postMessage`).
+/// Worker and MessagePort postMessage read an Array by index and iterate
+/// other lists. A node can carry both kinds, directly or in options.transfer.
+/// Join both reads for B3, even when an Array replaces its iterator.
 pub(in crate::builtins) fn transfer_list(m: &mut Model, call: CallId, tl: NodeId) {
     let rb = m.reason("B3 transfer list");
     let ta = m.atom("transfer");
@@ -773,6 +764,15 @@ pub(in crate::builtins) fn transfer_list(m: &mut Model, call: CallId, tl: NodeId
     );
     for list in [tl, option] {
         let items = iterate(m, call, list);
+        let key = m.elem_key();
+        m.cons(
+            list,
+            Cons::Load {
+                key,
+                dst: items,
+                region: m.thrown,
+            },
+        );
         m.cons(
             items,
             Cons::Hard {
