@@ -830,6 +830,10 @@ pub(crate) fn int32_checked(id: u32) {
     coverage::int32(id);
 }
 
+pub(crate) fn integral_checked(id: u32) {
+    coverage::integral(id);
+}
+
 pub(crate) fn const_length_checked(id: u32) {
     coverage::const_length(id);
 }

@@ -1485,6 +1485,13 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                 b.int_demand as u8,
                 node.int_use() as u8,
             ));
+            // R-KEY-INTEGRAL: a Number binding the solve leaves a double
+            // whose interval still says "an integer, finite".
+            if b.rep == Rep::F64
+                && b.int_range.is_some_and(|(lo, hi)| lo < -(1 << 53) || hi > 1 << 53)
+            {
+                out.push(format!("# integral module={mi} local={id} range={range}"));
+            }
         }
     }
     out.extend(rest_probe(m));

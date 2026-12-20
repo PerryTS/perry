@@ -466,6 +466,12 @@ pub struct ElisionFacts {
     /// The interval of each local the facts give `I64` (wpfacts
     /// `BindingFacts::int_range`, inside ±(2^53 - 1)).
     pub int64_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    /// R-KEY-INTEGRAL: Number bindings with an interval proof that reaches
+    /// past ±2^53 (wpfacts `BindingFacts::int_range`, a bound is ±`BIG`): every
+    /// value is an integer Number, finite; never NaN or an infinity. A
+    /// typed-array key of one converts once (`expr::typed_element`
+    /// `integral_key`).
+    pub integral_inputs: std::collections::BTreeSet<u32>,
     /// Local id → it holds only strings and ordinary Arrays: `x.length` is a
     /// Number.
     pub length_number_inputs: std::collections::BTreeSet<u32>,
