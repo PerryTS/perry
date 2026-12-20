@@ -1747,7 +1747,11 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
     }
     queue_read_end(owner.get());
     match chunk {
-        Some((bytes, encoding)) => chunk_value(&bytes, encoding),
+        Some((bytes, encoding)) => {
+            let value = scope.root_nanbox(chunk_value(&bytes, encoding));
+            events::emit(owner.get(), "data", &[value.get()]);
+            value.get()
+        }
         None => f64::from_bits(JsValue::NULL.bits()),
     }
 }
@@ -2115,16 +2119,69 @@ pub(crate) fn set_paused(owner: f64, paused: bool) -> f64 {
     let _account = p::AccountSocket(socket);
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
-    unsafe {
-        if let Ok(payload) = p::socket_ptr(socket) {
-            (*payload).ext.paused = paused;
-            (*payload).ext.flowing = Some(!paused);
+    let changed = unsafe {
+        p::socket_ptr(socket).is_ok_and(|payload| {
+            let fields = &mut (*payload).ext;
+            let changed = fields.flowing != Some(!paused);
+            fields.paused = paused;
+            fields.flowing = Some(!paused);
+            changed
+        })
+    };
+    if changed {
+        if paused {
+            events::emit(owner.get(), "pause", &[]);
+        } else {
+            schedule_resume(owner.get());
+            flow(owner.get());
         }
     }
-    if !paused {
-        flow(owner.get());
-    }
     owner.get()
+}
+
+unsafe extern "C" fn resume_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    // SAFETY: schedule_resume captures a traced socket. Release the borrow
+    // before JS, which may pause, resume or destroy it again.
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let resource = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
+        if provider::resource(owner.get()).to_bits() == resource.get().to_bits()
+            && let Ok(payload) = p::socket_ptr(link(owner.get()))
+        {
+            (*payload).ext.resume_scheduled = false;
+        }
+        events::emit_in(resource.get(), owner.get(), "resume", &[]);
+        if provider::resource(owner.get()).to_bits() == resource.get().to_bits() {
+            flow(owner.get());
+        }
+    }
+    p::undefined()
+}
+
+fn schedule_resume(owner: f64) {
+    // SAFETY: No allocation or JS while borrowing the live transport.
+    unsafe {
+        let Ok(payload) = p::socket_ptr(link(owner)) else {
+            return;
+        };
+        if std::mem::replace(&mut (*payload).ext.resume_scheduled, true) {
+            return;
+        }
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let resource = scope.root_nanbox(provider::resource(owner.get()));
+    let job = perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(resume_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        2,
+    );
+    // SAFETY: these are the two capture slots allocated above.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(job, 0, owner.get());
+        perry_ffi::set_closure_capture_f64(job, 1, resource.get());
+        js_queue_next_tick(job as i64);
+    }
 }
 
 /// Listener registration and resume use the same path. Read buffers belong
@@ -2135,20 +2192,22 @@ pub(crate) fn flow(owner: f64) {
     let socket = link(owner.get());
     let _account = p::AccountSocket(socket);
     let listeners = events::listener_count(owner.get(), "data");
+    let readable = listeners != 0 && events::listener_count(owner.get(), "readable") != 0;
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let action = unsafe {
         p::socket_ptr(socket).ok().map(|payload| {
             let fields = &mut (*payload).ext;
-            let consume = !fields.paused && !fields.raw_consumer;
-            if consume && listeners != 0 {
+            let consume = !fields.paused && !fields.raw_consumer && !readable;
+            let resume = consume && listeners != 0 && fields.flowing != Some(true);
+            if resume {
                 fields.flowing = Some(true);
             }
-            let bytes = if consume && (listeners != 0 || fields.flowing == Some(true)) {
-                fields.read_buffer.drain(..).collect::<Vec<u8>>()
-            } else {
-                Vec::new()
-            };
+            let drain = consume
+                && fields.flowing == Some(true)
+                && !resume
+                && !fields.resume_scheduled
+                && !fields.read_buffer.is_empty();
             // Pausing keeps a read already started; only an unpaused socket starts one.
             let start = fields.opened
                 && !fields.read_started
@@ -2157,19 +2216,27 @@ pub(crate) fn flow(owner: f64) {
             if start {
                 fields.read_started = true;
             }
-            (start || read_again(fields), bytes)
+            let restart = fields.read_stopped && consume && fields.flowing == Some(true);
+            if restart {
+                fields.read_stopped = false;
+            }
+            (start || restart || read_again(fields), drain, resume)
         })
     };
-    let Some((start, bytes)) = action else {
+    let Some((start, drain, resume)) = action else {
         return;
     };
+    if resume {
+        schedule_resume(owner.get());
+    }
     if start && !start_read(owner.get(), socket) {
         return;
     }
-    if !bytes.is_empty() {
-        data(owner.get(), &bytes);
+    if drain {
+        read(owner.get(), p::undefined());
+    } else {
+        queue_read_end(owner.get());
     }
-    queue_read_end(owner.get());
 }
 
 /// Node's `_read`: a read the high-water mark stopped restarts once the
@@ -2215,6 +2282,12 @@ unsafe extern "C" fn readable_tick(closure: *const RawClosureHeader, _: JsThis) 
 /// Node's `on('readable')`: on the next tick the socket reads (`read(0)`)
 /// and, with bytes already buffered, emits `'readable'` for them.
 pub(crate) fn readable_listener(owner: f64) {
+    // Readable listeners put the socket in pull mode even with a data
+    // listener. Explicit read() will deliver the data event.
+    // SAFETY: this live projection ends before the tick allocation.
+    if let Ok(payload) = unsafe { p::socket_ptr(link(owner)) } {
+        unsafe { (*payload).ext.flowing = Some(false) };
+    }
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let job = scope.root_addr(perry_ffi::alloc_closure(

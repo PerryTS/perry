@@ -1019,6 +1019,7 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
         let fields = &mut (*payload).ext;
         fields.opened = true;
         fields.paused = pause_on_connect;
+        fields.flowing = pause_on_connect.then_some(false);
     }
     socket::update_addresses(child_link);
     let child_state = scope.root_nanbox(socket::state(child.get()));
