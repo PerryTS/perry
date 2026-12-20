@@ -122,57 +122,6 @@ pub(super) fn init_static_fields_early(
             &[(crate::types::I32, &cid_str), (I64, &func_ptr_i64)],
         );
     }
-    // Uninitialized, non-computed static fields (`static foo;`, `static "g";`,
-    // `static 0;`) are own data properties of the constructor with value
-    // `undefined` per ClassDefinitionEvaluation. Their value is a compile-time
-    // constant (`undefined`) with no dependency on user lets, and a class name
-    // is in TDZ before its declaration, so registering them here — before user
-    // code — is observably identical to registering at the class-decl position
-    // and earlier than the `init_static_fields_late` fallback, which runs AFTER user
-    // statements, so `Object.keys(C)` / `getOwnPropertyDescriptor(C, "foo")` right after the
-    // declaration would see nothing. test262 class/elements static-as-valid-
-    // static-field & friends. Initialized and computed-key fields are emitted
-    // inline at their source position elsewhere and are skipped here.
-    for c in &hir.classes {
-        // Next.js wall 54: a nested class (declared inside a function) has its
-        // static-field initializers run when the enclosing function evaluates
-        // the class, NOT at module init — skip them here.
-        if c.is_nested {
-            continue;
-        }
-        let Some(&class_id) = ctx.class_ids.get(&c.name) else {
-            continue;
-        };
-        if class_id == 0 {
-            continue;
-        }
-        for sf in &c.static_fields {
-            if sf.key_expr.is_some() || sf.init.is_some() || sf.name.starts_with('#') {
-                continue;
-            }
-            let idx = ctx.strings.intern(&sf.name);
-            let entry = ctx.strings.entry(idx);
-            let bytes_ref = format!("@{}", entry.bytes_global);
-            let len_str = entry.byte_len.to_string();
-            let cid_str = class_id.to_string();
-            let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-            let global_slot = ctx
-                .static_field_globals
-                .get(&(c.name.clone(), sf.name.clone()))
-                .map(|name| format!("@{name}"))
-                .unwrap_or_else(|| "null".to_string());
-            ctx.block().call_void(
-                "js_class_register_static_field",
-                &[
-                    (crate::types::I32, &cid_str),
-                    (crate::types::PTR, &bytes_ref),
-                    (crate::types::I64, &len_str),
-                    (DOUBLE, &undef),
-                    (crate::types::PTR, &global_slot),
-                ],
-            );
-        }
-    }
     Ok(())
 }
 
@@ -181,7 +130,7 @@ pub(super) fn init_static_fields_early(
 /// run AFTER `stmt::lower_stmts` so module-level lets referenced by
 /// these initializers (e.g. `static [TypeId] = variance` where both
 /// `TypeId` and `variance` are top-level `const`s) read their populated
-/// global slots rather than the zero default.
+/// global slots rather than the `undefined` default.
 ///
 /// Issue #894: effect's `make(ast)` factory returns `class { static [TypeId] = variance }`;
 /// `TypeId` and `variance` are top-level lets, so registration must run after user init.
@@ -201,7 +150,7 @@ pub(super) fn init_static_fields_late(
     // `<module>__init`, before any user code runs.
     //
     // Skip such inits at module level — the static field's storage
-    // remains the zero default, which is wrong but harmless (the class
+    // remains the `undefined` default, which is wrong but harmless (the class
     // is built fresh on each factory invocation and the static slot
     // would need re-emitting per-invocation to be correct). The full
     // fix is to emit the init at the class-expression site inside the
@@ -288,8 +237,7 @@ pub(super) fn init_static_fields_late(
             // Register the field in the runtime CLASS_DYNAMIC_PROPS side
             // table (mirroring the StaticFieldSet lowering) so dynamic
             // class-ref reads and `getOwnPropertyDescriptor(C, name)` see an
-            // own data property. Uninitialized fields (`static h;`) register
-            // `undefined` — per spec they are still own properties.
+            // own data property.
             let emit_static_field_registration = |ctx: &mut crate::expr::FnCtx<'_>, value: &str| {
                 if let Some(&class_id) = ctx.class_ids.get(&c.name) {
                     if class_id != 0 {
@@ -359,12 +307,9 @@ pub(super) fn init_static_fields_late(
                 crate::expr::emit_root_nanbox_store_for_expr(ctx, &v, &g_ref, init_expr);
                 emit_static_field_registration(ctx, &v);
             }
-            // Uninitialized non-computed static fields are now registered in
-            // `init_static_fields_early` (before user code) with value
-            // `undefined`. Re-registering here — after user statements — would
-            // clobber any `C.foo = …` the program performed between the class
-            // declaration and module-init end, so the no-init `else` branch was
-            // intentionally removed.
+            // A field without an initializer is defined by its `StaticFieldSet`
+            // of `undefined` at the class's evaluation
+            // (`build_interleaved_static_init_stmts`).
         }
     }
     // Static blocks — emitted as synthetic static methods with the
