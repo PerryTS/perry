@@ -364,3 +364,138 @@ fn sabotage_keeps_an_open_switch_shut() {
         "the sabotage says the result is never undefined"
     );
 }
+
+/// The functions the rule decided in `src`, each with the number of
+/// summary instances (runs) the solve made of it; 0 for a body that has no
+/// summary (one a rule touching another body's node refuses).
+fn decided_runs(src: &str) -> Vec<usize> {
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = Box::leak(Box::new(foreign_code(
+        perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"),
+    )));
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    g.m.max_work = 50_000_000;
+    g.register_all();
+    g.link_exports();
+    g.walk_all();
+    g.feed_parent_values();
+    g.m.summarize_and_replay();
+    g.m.solve();
+    assert!(!g.m.switch_totals.is_empty(), "the rule decided no body");
+    g.m.switch_totals
+        .iter()
+        .map(|&(_, f, _)| {
+            if g.m.sum.of.contains_key(&f) {
+                g.m.sum.insts.iter().filter(|it| it.f == f).count()
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
+/// A discriminant that is another body's node, read by a body that runs
+/// as a summary instance for each of two callers: the rule belongs to
+/// each instance's own copy of the read and feeds that instance's own
+/// result. On the shared node it would feed one result, and the other
+/// caller would be told `undefined` cannot come back.
+#[test]
+fn a_module_discriminant_decides_each_instance_of_the_body() {
+    let head = r#"
+let mode: any = "gray";
+function pick(o: any): any {
+  if (o) return o;
+  switch (mode) {
+    case "gray":
+      return 1;
+    case "rgb":
+      return 3;
+  }
+}
+if (pick(0) === undefined) holder.a = { h: 1 };
+if (pick(null) === undefined) holder.b = { h: 1 };
+"#;
+    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    // Every value `mode` holds matches a case: neither caller gets `undefined`.
+    assert_eq!(arms(head), "");
+    // A value no case equals reaches `mode`: both callers may.
+    let open = format!("{head}\nfunction set(m: any) {{ mode = m; }}\nset(\"cmyk\");");
+    assert_eq!(arms(&open), "ab");
+    assert!(decided_runs(&src(&open)).iter().all(|&n| n >= 2));
+}
+
+#[test]
+fn a_captured_discriminant_decides_each_instance_of_the_closure() {
+    // Each caller is its own closure over its own `kind`, called twice.
+    let head = r#"
+function mk(kind: any): any {
+  return (o: any): any => {
+    if (o) return o;
+    switch (kind) {
+      case "gray":
+        return 1;
+      case "rgb":
+        return 3;
+    }
+  };
+}
+const g = mk("gray");
+const r = mk("cmyk");
+if (g(0) === undefined) holder.a = { h: 1 };
+if (g(null) === undefined) holder.b = { h: 1 };
+if (r(0) === undefined) holder.c = { h: 1 };
+if (r(null) === undefined) holder.d = { h: 1 };
+"#;
+    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    // `g` holds a matching kind; `r` holds one no case equals.
+    assert_eq!(arms(head), "cd");
+}
+
+#[test]
+fn a_grandparent_discriminant_decides_each_instance_of_the_closure() {
+    let head = r#"
+function mk(kind: any): any {
+  return () => (o: any): any => {
+    if (o) return o;
+    switch (kind) {
+      case "gray":
+        return 1;
+      case "rgb":
+        return 3;
+    }
+  };
+}
+const g = mk("gray")();
+const r = mk("cmyk")();
+if (g(0) === undefined) holder.a = { h: 1 };
+if (g(null) === undefined) holder.b = { h: 1 };
+if (r(0) === undefined) holder.c = { h: 1 };
+if (r(null) === undefined) holder.d = { h: 1 };
+"#;
+    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    assert_eq!(arms(head), "cd");
+}
+
+#[test]
+fn a_method_reads_a_module_discriminant_per_receiver() {
+    let head = r#"
+let mode: any = "gray";
+class K {
+  m(o: any): any {
+    if (o) return o;
+    switch (mode) {
+      case "gray":
+        return 1;
+      case "rgb":
+        return 3;
+    }
+  }
+}
+const x = new K();
+const y = new K();
+if (x.m(0) === undefined) holder.a = { h: 1 };
+if (y.m(null) === undefined) holder.b = { h: 1 };
+"#;
+    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    assert_eq!(arms(head), "");
+}
