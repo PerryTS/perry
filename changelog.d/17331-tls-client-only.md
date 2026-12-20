@@ -1,0 +1,1 @@
+- Programs that only make outbound TLS connections (fetch, SMTP, ws clients) no longer link private-key loading, QUIC keys or the CRL parser (Freehand: 115 KB smaller); servers and APIs that accept a key keep the full provider (#17331).
