@@ -6,6 +6,7 @@
 use super::super::*;
 use super::support::*;
 
+mod exact_edge;
 mod refill;
 
 const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0

@@ -152,6 +152,76 @@ impl CopyingPointerSet {
             .or_else(|| self.classify_malloc(addr))
     }
 
+    /// R-EXACT-EDGE: the classification of a word that carries a POINTER,
+    /// STRING or BIGINT tag, when it names a young object this minor moves.
+    ///
+    /// A tagged word in a traced slot names an object start or a cell outside
+    /// this heap: NaN-boxing produces no interior tagged pointer. So the
+    /// guards `classify_inline` keeps against a fabricated header (type
+    /// table, size bounds, the Map start bit, the range base) have nothing to
+    /// reject, and two questions remain, both answered by the heap's own
+    /// state: is the region owned by this heap and published as eden or as
+    /// the from-survivor, and not a large extent; and does the header carry
+    /// `GC_FLAG_ARENA` (a malloc-tracked cell can sit at an address a nursery
+    /// range covers, #6179). `None` is not a verdict: every other word, and
+    /// every raw word, is `classify_inline`'s to answer.
+    #[inline(always)]
+    pub(super) fn classify_exact_young(&self, addr: usize) -> Option<CopyingPointer> {
+        #[cfg(not(test))]
+        let space = crate::arena::classify_small_block_space_by(addr, self.owner)?;
+        #[cfg(test)]
+        let space = if exact_edge_sabotage::is(exact_edge_sabotage::LARGE_AS_EDEN) {
+            crate::arena::classify_heap_storage_in_range_by(addr, self.owner)?.0
+        } else {
+            crate::arena::classify_small_block_space_by(addr, self.owner)?
+        };
+        let kind = match space {
+            crate::arena::HeapSpace::NurseryEden => CopyingPointerKind::Eden,
+            crate::arena::HeapSpace::Survivor0 | crate::arena::HeapSpace::Survivor1
+                if space == crate::arena::active_survivor_space() =>
+            {
+                CopyingPointerKind::FromSurvivor
+            }
+            _ => return None,
+        };
+        let header = (addr - GC_HEADER_SIZE) as *mut GcHeader;
+        #[cfg(not(test))]
+        let arena = unsafe { (*header).gc_flags } & GC_FLAG_ARENA != 0;
+        #[cfg(test)]
+        let arena = unsafe { (*header).gc_flags } & GC_FLAG_ARENA != 0
+            || exact_edge_sabotage::is(exact_edge_sabotage::SKIP_ARENA);
+        if !arena {
+            return None;
+        }
+        #[cfg(test)]
+        exact_edge_sabotage::note_hit();
+        #[cfg(test)]
+        let cross_check = !exact_edge_sabotage::is(exact_edge_sabotage::UNCHECKED);
+        #[cfg(all(not(test), debug_assertions))]
+        let cross_check = true;
+        #[cfg(any(test, debug_assertions))]
+        if cross_check {
+            self.assert_exact_is_full(addr, CopyingPointer { header, kind });
+        }
+        Some(CopyingPointer { header, kind })
+    }
+
+    /// The premise of [`Self::classify_exact_young`], re-derived: the full
+    /// classifier names the same header and the same kind. Asked for every
+    /// exact answer in test and debug builds, and by the diagnostic collector
+    /// under `PERRY_GC_VERIFY_EVACUATION`.
+    #[inline(never)]
+    pub(super) fn assert_exact_is_full(&self, addr: usize, exact: CopyingPointer) {
+        let full = self.classify_inline(addr);
+        assert!(
+            full.is_some_and(|full| full.header == exact.header && full.kind == exact.kind),
+            "R-EXACT-EDGE: the exact classification of {addr:#x} ({:?}) differs from the \
+             full classifier's ({:?})",
+            exact.kind,
+            full.map(|full| full.kind)
+        );
+    }
+
     #[inline(always)]
     fn classify_arena_inline(&self, addr: usize) -> Option<CopyingPointer> {
         if addr < GC_HEADER_SIZE {
@@ -314,6 +384,55 @@ impl CopyingPointerSet {
             c.get()
                 .saturating_sub(self.malloc_registry_rebuild_count_start)
         })
+    }
+}
+
+/// Test-only sabotage and a hit counter for R-EXACT-EDGE
+/// (`CopyingPointerSet::classify_exact_young`). Witness: `gc::tests::exact_edge`.
+#[cfg(test)]
+pub(crate) mod exact_edge_sabotage {
+    use std::cell::Cell;
+
+    /// The header's `GC_FLAG_ARENA` is not asked.
+    pub(crate) const SKIP_ARENA: u8 = 1;
+    /// A large extent published as eden answers as an eden block.
+    pub(crate) const LARGE_AS_EDEN: u8 = 2;
+    /// Raw words are offered to the exact classification too.
+    pub(crate) const RAW_FAST: u8 = 4;
+    /// The cross-check against the full classifier is off, so a sabotaged
+    /// answer reaches the mark.
+    pub(crate) const UNCHECKED: u8 = 8;
+
+    thread_local! {
+        static MODE: Cell<u8> = const { Cell::new(0) };
+        static HITS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn is(what: u8) -> bool {
+        MODE.with(|m| m.get() & what != 0)
+    }
+
+    pub(super) fn note_hit() {
+        HITS.with(|h| h.set(h.get() + 1));
+    }
+
+    /// Exact classifications answered on this thread so far.
+    pub(crate) fn hits() -> u64 {
+        HITS.with(|h| h.get())
+    }
+
+    pub(crate) struct Guard(u8);
+
+    impl Guard {
+        pub(crate) fn arm(what: u8) -> Self {
+            Self(MODE.with(|m| m.replace(m.get() | what)))
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            MODE.with(|m| m.set(self.0));
+        }
     }
 }
 
