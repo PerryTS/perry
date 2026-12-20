@@ -1,0 +1,1 @@
+- perf(runtime): a method call on a typed array (`copyWithin`, `set`, `subarray`, `slice`, `fill`, `sort`, ...) whose prototype chain is unmodified runs the builtin directly, without the generic method lookup.
