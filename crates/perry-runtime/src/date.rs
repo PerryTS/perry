@@ -451,10 +451,13 @@ pub extern "C" fn js_date_utc(args_ptr: *const f64, argc: i32) -> f64 {
     if argc == 0 {
         return f64::NAN;
     }
-    let args = unsafe { std::slice::from_raw_parts(args_ptr, argc) };
+    // Every conversion can run a `valueOf` that collects: each field is read
+    // from its root right before its own conversion.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = unsafe { scope.root_args_raw(args_ptr, argc) };
     let get = |i: usize, default: f64| -> f64 {
         if i < argc {
-            jsvalue_to_number(args[i])
+            jsvalue_to_number(args.at(i))
         } else {
             default
         }
@@ -739,13 +742,18 @@ pub extern "C" fn js_date_new_local_components(
     // ToNumber on each — a *present* `undefined` (e.g. `new Date(1899, 11,
     // undefined)` or `DateValue(1899, 11)` where the wrapper forwards all seven
     // params) coerces to NaN and produces an Invalid Date, matching Node.
-    let y = jsvalue_to_number(year);
-    let m = jsvalue_to_number(month);
-    let d = jsvalue_to_number(day);
-    let h = jsvalue_to_number(hour);
-    let mi = jsvalue_to_number(minute);
-    let s = jsvalue_to_number(second);
-    let ms = jsvalue_to_number(millisecond);
+    // Every conversion can run a `valueOf` that collects: the operands are
+    // rooted before the first one and each is read from its root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let fields =
+        scope.root_args(&[year, month, day, hour, minute, second, millisecond]);
+    let y = jsvalue_to_number(fields.at(0));
+    let m = jsvalue_to_number(fields.at(1));
+    let d = jsvalue_to_number(fields.at(2));
+    let h = jsvalue_to_number(fields.at(3));
+    let mi = jsvalue_to_number(fields.at(4));
+    let s = jsvalue_to_number(fields.at(5));
+    let ms = jsvalue_to_number(fields.at(6));
     // MakeDay/MakeTime yield NaN for any non-finite component (Infinity as well
     // as NaN), so reject all non-finite values before assembling.
     if !y.is_finite()
