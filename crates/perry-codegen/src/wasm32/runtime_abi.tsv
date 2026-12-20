@@ -494,6 +494,7 @@ js_blob_from_raw_bytes_v1	f64	ptr,usize,ptr,usize
 js_blob_new	f64	f64,f64,f64
 js_blob_options_endings	f64	f64
 js_blob_options_type	f64	f64
+js_blob_prepare	f64	f64,f64
 js_blob_size	f64	f64
 js_blob_slice	f64	f64,f64,f64,ptr
 js_blob_stream	f64	f64

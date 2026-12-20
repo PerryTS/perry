@@ -1291,6 +1291,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_file_new", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_blob_options_endings", DOUBLE, &[DOUBLE]);
     module.declare_function("js_blob_options_type", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_blob_prepare", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_file_name", I64, &[DOUBLE]);
     module.declare_function("js_file_last_modified", DOUBLE, &[DOUBLE]);
     module.declare_function("js_url_create_object_url", I64, &[DOUBLE]);
