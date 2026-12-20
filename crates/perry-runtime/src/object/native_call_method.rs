@@ -1442,6 +1442,16 @@ unsafe fn native_call_method_tower_keyed(
             return result;
         }
     }
+    // R-DECL-CALL: a builtin method of a typed array on its declared chain
+    // (`typed_array_chain::try_declared_chain_call`): as for the plain Buffer
+    // above, no probe below claims such a receiver.
+    if let Some(name) = key.text() {
+        if let Some(result) =
+            super::typed_array_chain::try_declared_chain_call(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
     if key.text.is_none() {
         if let Some(result) = call_invalid_utf8_method_exact(
             object,
