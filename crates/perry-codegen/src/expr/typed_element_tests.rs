@@ -432,6 +432,7 @@ fn a_proven_owner_binding_selects_the_inline_element_arm_without_owner_tests() {
                 exact_len: None,
                 fixed_len: None,
                 allocations: vec!["birth:a".into()],
+                named: false,
             },
         );
         let ir = binding_ir(Type::Any, facts);

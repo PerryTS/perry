@@ -252,14 +252,16 @@ pub(crate) fn inert_operation(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 
 /// `object` is a local codegen or the facts prove a native byte view: an
 /// owned sealed buffer, a proven view, or a binding whose every value is
-/// such an allocation (`indexed_owners`).
+/// such an allocation (`indexed_owners`). An owner written under a name its
+/// chain does not declare (R-SEAL-NAME, `named`) is none: a store under a
+/// key that may be that name may run a setter.
 fn native_view(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     let Expr::LocalGet(id) = object else {
         return false;
     };
     ctx.sealed_buffer_locals.contains(id)
         || crate::expr::proven_view_receiver(ctx, object).is_some()
-        || facts(ctx).is_some_and(|f| f.indexed_owners.contains_key(id))
+        || facts(ctx).is_some_and(|f| f.indexed_owners.get(id).is_some_and(|o| !o.named))
 }
 
 /// The facts' store rule for `object.key = v` (`wpfacts_access::quiet_store`),

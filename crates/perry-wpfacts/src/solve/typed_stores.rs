@@ -12,6 +12,44 @@ pub(super) fn canonical(name: &str) -> bool {
 }
 
 impl Model {
+    /// Rule R-SEAL-NAME (TASEAL1): a store of exact name `a` into typed
+    /// array `t` leaves its owner seal (`bindings::owner_metadata_written`)
+    /// in a whole-program solve when `a` is a String name that is no
+    /// CanonicalNumericIndexString (the caller) and that no object on the
+    /// chain declares. TypedArray [[Set]] (10.4.5.5) under it is
+    /// OrdinarySet (10.1.9): it runs a setter, defines an own data property
+    /// or fails. None changes [[ArrayLength]], [[ByteOffset]],
+    /// [[ContentType]] or [[ViewedArrayBuffer]]: only a setter's code can
+    /// detach the buffer, and the store's chain walk (`accessor_walk`,
+    /// `chain_set_rule`, below the key match) calls the setter, whose
+    /// `.buffer` read is HARD. A unit's owner entry is read by other units
+    /// (`gen::export::leave`), which see no stores: there every name refuses.
+    pub(super) fn seal_name(&self, t: Tok, a: Atom) -> bool {
+        if !self.typed_array_elements(t) {
+            return false;
+        }
+        if self.seal_name_sabotage {
+            return true;
+        }
+        let name = &self.atoms[a as usize];
+        !self.unit_mode
+            && !self.is_internal_atom(a)
+            && !self.is_private_atom(a)
+            && !self.atom_is_mark(a)
+            && !name.starts_with("@@")
+            && !crate::solve::numeric_key(name)
+            && crate::builtins::typed_array_chain_absent(self, t, name)
+    }
+
+    /// Negative control `PERRY_FACTS_SABOTAGE=sealname`, second half: the
+    /// seal of a typed array written under a kept name ignores what refuses
+    /// it otherwise (HARD, escape, a buffer that is no fresh one), as if
+    /// the setter of that name that reads `.buffer` were not there.
+    pub(crate) fn seal_setter_sabotage(&self, t: Tok) -> bool {
+        self.seal_name_sabotage
+            && matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.seal_named.contains(&tm))
+    }
+
     /// The family walk starts at %TypedArray%.prototype. A concrete
     /// prototype's own accessors are mirrored on ObjectProto, but its
     /// [[Prototype]] can change independently. ObjectProto is immutable

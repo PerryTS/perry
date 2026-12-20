@@ -135,6 +135,10 @@ pub struct FactsIndexedOwner {
     /// value of the binding keeps at least this length for its whole life.
     pub fixed_len: Option<u32>,
     pub allocations: Vec<String>,
+    /// R-SEAL-NAME (wpfacts `IndexedOwner::named`): a value was written under
+    /// a name its chain does not declare; a store under a primitive key may
+    /// run a setter of that name (`quiet::native_view` refuses it).
+    pub named: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

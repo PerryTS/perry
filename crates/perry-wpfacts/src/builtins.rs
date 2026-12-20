@@ -25,6 +25,7 @@ pub(crate) use global_copy::{global_copy_declared, global_own_copy, global_token
 mod builtin_resolver;
 mod intrinsic;
 mod loads;
+pub(crate) use loads::typed_array_chain_absent;
 pub(crate) mod members;
 mod methods;
 mod namespace_calls;
