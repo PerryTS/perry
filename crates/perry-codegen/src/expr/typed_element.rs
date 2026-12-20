@@ -2159,6 +2159,15 @@ enum IntOperand<'e> {
     /// integer (`facts_const_number`), whose read is still lowered in order
     /// (its dead-zone check).
     Constant(i64, Option<&'e Expr>),
+    /// R-INT-CMP-U8: `object[index]` of an integer kind where `object` is a
+    /// binding the declaration-selected tier reads (`ta_element_read`: a
+    /// declared `Uint8Array`, `Buffer`, `Int8Array`, ... local, parameter or
+    /// module binding). The read keeps that tier's admission.
+    Declared {
+        object: &'e Expr,
+        index: &'e Expr,
+        kind: u8,
+    },
 }
 
 /// Re-evaluating it is unobservable and yields the same value: a binding
@@ -2167,30 +2176,89 @@ fn reevaluable(e: &Expr) -> bool {
     matches!(e, Expr::LocalGet(_) | Expr::Integer(_) | Expr::Number(_))
 }
 
+/// A sum or difference of binding reads and literals, nested to any depth.
+fn sum_of_reevaluable(e: &Expr) -> bool {
+    match e {
+        Expr::Binary {
+            op: BinaryOp::Add | BinaryOp::Sub,
+            left,
+            right,
+            ..
+        } => {
+            (reevaluable(left) || sum_of_reevaluable(left))
+                && (reevaluable(right) || sum_of_reevaluable(right))
+        }
+        _ => false,
+    }
+}
+
+/// A key whose second evaluation is unobservable: [`reevaluable`], or a sum
+/// or difference of such parts that is Number arithmetic on every evaluation
+/// (`key_is_number`: no operand can be a string or an object, so neither
+/// evaluation runs user code or allocates).
+fn reevaluable_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    reevaluable(index)
+        || (sum_of_reevaluable(index) && super::ta_element_read::key_is_number(ctx, index))
+}
+
+/// Negative control for the R-INT-CMP-U8 fixtures
+/// (`tests/parity/language/typed-array/int-cmp-*.ts`):
+/// `PERRY_INT_CMP_SABOTAGE=unsigned` compares every kind unsigned (the
+/// Int8Array case must differ from node), `=bounds` drops the declared
+/// read's bounds test (the out-of-bounds case must differ).
+fn int_cmp_sabotage(rule: &str) -> bool {
+    std::env::var("PERRY_INT_CMP_SABOTAGE").as_deref() == Ok(rule)
+}
+
 const SAFE_INTEGER: f64 = 9_007_199_254_740_992.0;
 
 fn int_operand<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<IntOperand<'e>> {
-    match e {
+    let read = match e {
         Expr::IndexGet {
             object,
             index,
             element_offset,
             ..
-        } => {
-            if !reevaluable(object) || !reevaluable(index) {
-                return None;
-            }
-            let (kind, proven) = selected_kind(ctx, object, *element_offset)?;
+        }
+        | Expr::Uint8ArrayGet {
+            array: object,
+            index,
+            element_offset,
+        }
+        | Expr::BufferIndexGet {
+            buffer: object,
+            index,
+            element_offset,
+        } => Some((object.as_ref(), index.as_ref(), *element_offset)),
+        _ => None,
+    };
+    if let Some((object, index, element_offset)) = read {
+        if !reevaluable(object) || !reevaluable_key(ctx, index) {
+            return None;
+        }
+        if let Some((kind, proven)) = selected_kind(ctx, object, element_offset) {
             if !is_int_kind(kind) || !key_is_element_candidate(ctx, index) {
                 return None;
             }
-            Some(IntOperand::Element {
+            return Some(IntOperand::Element {
                 object,
                 index,
                 kind,
                 proven,
-            })
+            });
         }
+        // The declaration-selected tier (`ta_element_read::applies`).
+        let kind = super::ta_element_read::receiver_kind(ctx, object)?;
+        if !is_int_kind(kind) || super::compare::is_proven_symbol_expr(ctx, index) {
+            return None;
+        }
+        return Some(IntOperand::Declared {
+            object,
+            index,
+            kind,
+        });
+    }
+    match e {
         Expr::Integer(n) if (*n as f64).abs() <= SAFE_INTEGER => {
             Some(IntOperand::Constant(*n, None))
         }
@@ -2282,6 +2350,29 @@ pub(crate) fn try_lower_int_compare<'f>(
                 notes.push(format!("kind={kind}"));
                 notes.push(proof_note(*proven).to_string());
             }
+            IntOperand::Declared {
+                object,
+                index,
+                kind,
+            } => {
+                let integer_index =
+                    super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+                let boxed = super::lower_expr(ctx, object)?;
+                let key = super::lower_expr(ctx, index)?;
+                let ptr = super::ta_element_read::emit_address_or_miss(
+                    ctx,
+                    object,
+                    &boxed,
+                    &key,
+                    *kind,
+                    integer_index,
+                    &slow_l,
+                    sabotaged("r2") || int_cmp_sabotage("bounds"),
+                );
+                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
+                notes.push(format!("kind={kind}"));
+                notes.push("declared".to_string());
+            }
             IntOperand::Constant(value, read) => {
                 if let Some(read) = read {
                     super::lower_expr(ctx, read)?;
@@ -2290,6 +2381,11 @@ pub(crate) fn try_lower_int_compare<'f>(
             }
         }
     }
+    let pred = if int_cmp_sabotage("unsigned") {
+        pred.replace('s', "u")
+    } else {
+        pred.to_string()
+    };
     let blk = ctx.block();
     let bit = blk.fresh_reg();
     blk.emit_raw(format!(
@@ -2299,8 +2395,8 @@ pub(crate) fn try_lower_int_compare<'f>(
     let fast_end = blk.label.clone();
     blk.br(&done_l);
     ctx.current_block = slow;
-    // The slow path is the generic compare: it must not take this rule
-    // again (it would re-enter here for the same compare and never end).
+    // The slow path is the compare's lowering without this rule: it must not
+    // take the rule again (it would re-enter here for the same compare and never end).
     let was_off = std::mem::replace(&mut ctx.ta_int_cmp_off, true);
     let boxed = slow_boxed(ctx);
     ctx.ta_int_cmp_off = was_off;

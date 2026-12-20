@@ -408,35 +408,61 @@ pub(crate) fn emit_get_any_key(ctx: &mut FnCtx<'_>, object: &str, key: &str, kin
     emit_get(ctx, object, key, kind, None, Want::Value, false, false).num
 }
 
-fn emit_get(
+/// The blocks of one admission ([`emit_admission`]), in the order it fills
+/// them.
+struct AdmissionBlocks {
+    guard: usize,
+    index: usize,
+    bounds: usize,
+    storage: usize,
+    load: usize,
+}
+
+fn admission_blocks(ctx: &mut FnCtx<'_>) -> AdmissionBlocks {
+    AdmissionBlocks {
+        guard: ctx.new_block("ta.read.guard"),
+        index: ctx.new_block("ta.read.index"),
+        bounds: ctx.new_block("ta.read.bounds"),
+        storage: ctx.new_block("ta.read.storage"),
+        load: ctx.new_block("ta.read.load"),
+    }
+}
+
+/// Where each failing test of an admission goes.
+struct Misses<'a> {
+    /// The receiver is no cell of the expected kind (or its hoisted proof
+    /// does not hold).
+    receiver: &'a str,
+    /// A Number key that is no index below the live length: the read is
+    /// `undefined`.
+    no_element: &'a str,
+    /// The key may be no Number: a NaN-boxed key goes here (the complete
+    /// `[[Get]]`). `None`: every key outside the index range takes
+    /// `no_element`.
+    boxed_key: Option<&'a str>,
+}
+
+/// The admission of the element read `object[key]` for a receiver of `kind`:
+/// the receiver test (the brand/owner header, or the hoisted loop proof), the
+/// Number-key range and exactness tests and the live-length bounds test.
+/// Returns the element's address; the current block is the one that loads it.
+#[allow(clippy::too_many_arguments)]
+fn emit_admission(
     ctx: &mut FnCtx<'_>,
+    blocks: &AdmissionBlocks,
     object: &str,
     key: &str,
     kind: u8,
     proof: Option<&crate::collectors::ByteViewParamAccess>,
-    want: Want,
     integer_index: bool,
-    number_key: bool,
-) -> NumberRead {
-    let number_context = want != Want::Value;
-    let guard = ctx.new_block("ta.read.guard");
-    let index = ctx.new_block("ta.read.index");
-    let bounds = ctx.new_block("ta.read.bounds");
-    let storage = ctx.new_block("ta.read.storage");
-    let load = ctx.new_block("ta.read.load");
-    let oob = ctx.new_block("ta.read.oob");
-    let other_kind = ctx.new_block("ta.read.other_kind");
-    let slow = ctx.new_cold_block("ta.read.slow");
-    let done = ctx.new_block("ta.read.done");
-    let guard_l = ctx.block_label(guard);
-    let index_l = ctx.block_label(index);
-    let bounds_l = ctx.block_label(bounds);
-    let storage_l = ctx.block_label(storage);
-    let load_l = ctx.block_label(load);
-    let oob_l = ctx.block_label(oob);
-    let other_kind_l = ctx.block_label(other_kind);
-    let slow_l = ctx.block_label(slow);
-    let done_l = ctx.block_label(done);
+    misses: &Misses<'_>,
+    drop_bounds: bool,
+) -> String {
+    let guard_l = ctx.block_label(blocks.guard);
+    let index_l = ctx.block_label(blocks.index);
+    let bounds_l = ctx.block_label(blocks.bounds);
+    let storage_l = ctx.block_label(blocks.storage);
+    let load_l = ctx.block_label(blocks.load);
     let brand = [super::byte_cell::brand_for_kind(kind)];
     let brands = if kind == 1 {
         &super::u8_buffer_read::U8_BRANDS[..]
@@ -447,7 +473,7 @@ fn emit_get(
         let admitted = ctx.new_block("ta.read.hoisted");
         let admitted_l = ctx.block_label(admitted);
         ctx.block()
-            .cond_br(&param.valid_i1, &admitted_l, &other_kind_l);
+            .cond_br(&param.valid_i1, &admitted_l, misses.receiver);
         ctx.current_block = admitted;
         let len = ctx.block().load(I32, &param.length_slot);
         super::byte_cell::Access {
@@ -458,11 +484,11 @@ fn emit_get(
             len,
         }
     } else {
-        super::byte_cell::resolve(ctx, object, brands, &other_kind_l)
+        super::byte_cell::resolve(ctx, object, brands, misses.receiver)
     };
     let admitted_storage = "true".to_owned();
     ctx.block().br(&guard_l);
-    ctx.current_block = guard;
+    ctx.current_block = blocks.guard;
     let range = if integer_index {
         "true".to_owned()
     } else {
@@ -477,24 +503,20 @@ fn emit_get(
     // (negative, fractional, NaN, infinite, past 2^32 - 2) reads `undefined`
     // like an index past the length: the out-of-bounds arm, no call. Only
     // a key that may be no Number keeps the complete `[[Get]]`.
-    let not_index_l = if number_key {
-        oob_l.clone()
-    } else {
-        let not_index = ctx.new_block("ta.read.not_index");
-        let not_index_l = ctx.block_label(not_index);
-        ctx.block().cond_br(&range, &index_l, &not_index_l);
-        ctx.current_block = not_index;
-        let bits = ctx.block().bitcast_double_to_i64(key);
-        let abs = ctx.block().and(I64, &bits, "9223372036854775807");
-        let boxed = ctx.block().icmp_ugt(I64, &abs, "9221120237041090560");
-        ctx.block().cond_br(&boxed, &slow_l, &oob_l);
-        ctx.current_block = guard;
-        String::new()
-    };
-    if number_key {
-        ctx.block().cond_br(&range, &index_l, &not_index_l);
+    match misses.boxed_key {
+        None => ctx.block().cond_br(&range, &index_l, misses.no_element),
+        Some(slow_l) => {
+            let not_index = ctx.new_block("ta.read.not_index");
+            let not_index_l = ctx.block_label(not_index);
+            ctx.block().cond_br(&range, &index_l, &not_index_l);
+            ctx.current_block = not_index;
+            let bits = ctx.block().bitcast_double_to_i64(key);
+            let abs = ctx.block().and(I64, &bits, "9223372036854775807");
+            let boxed = ctx.block().icmp_ugt(I64, &abs, "9221120237041090560");
+            ctx.block().cond_br(&boxed, slow_l, misses.no_element);
+        }
     }
-    ctx.current_block = index;
+    ctx.current_block = blocks.index;
     let idx = ctx.block().fptosi(DOUBLE, key, I64);
     let exact = if integer_index {
         "true".to_owned()
@@ -503,14 +525,19 @@ fn emit_get(
         ctx.block().fcmp("oeq", key, &back)
     };
     // `range` held: the key is a Number, so an inexact one is a fraction.
-    ctx.block().cond_br(&exact, &bounds_l, &oob_l);
-    ctx.current_block = bounds;
+    ctx.block().cond_br(&exact, &bounds_l, misses.no_element);
+    ctx.current_block = blocks.bounds;
     let len = ctx.block().zext(I32, &access.len, I64);
     let in_bounds = ctx.block().icmp_ult(I64, &idx, &len);
-    ctx.block().cond_br(&in_bounds, &storage_l, &oob_l);
-    ctx.current_block = storage;
+    let in_bounds = if drop_bounds {
+        "true".to_owned()
+    } else {
+        in_bounds
+    };
+    ctx.block().cond_br(&in_bounds, &storage_l, misses.no_element);
+    ctx.current_block = blocks.storage;
     ctx.block().br(&load_l);
-    ctx.current_block = load;
+    ctx.current_block = blocks.load;
     let data = access.data;
     let width: u32 = match kind {
         0 | 1 | 8 => 1,
@@ -522,7 +549,88 @@ fn emit_get(
         .block()
         .shl(I64, &idx, &width.trailing_zeros().to_string());
     let addr = ctx.block().add(I64, &data, &off);
-    let ptr = ctx.block().inttoptr(I64, &addr);
+    ctx.block().inttoptr(I64, &addr)
+}
+
+/// R-INT-CMP-U8: the address of the element `object[key]` this tier reads
+/// for the binding `object` (`receiver_kind` named `kind`), for a consumer
+/// that has its own lowering of every miss. The tests are [`emit_get`]'s
+/// (the same admission); each one that fails goes to `miss`. `boxed` and
+/// `key` are the lowered receiver and key. `drop_bounds` is a negative
+/// control only.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_address_or_miss(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    boxed: &str,
+    key: &str,
+    kind: u8,
+    integer_index: bool,
+    miss: &str,
+    drop_bounds: bool,
+) -> String {
+    let brand = [super::byte_cell::brand_for_kind(kind)];
+    let brands = if kind == 1 {
+        &super::u8_buffer_read::U8_BRANDS[..]
+    } else {
+        &brand[..]
+    };
+    let proof = super::u8_buffer_read::byte_view_param_for(ctx, object, boxed, brands);
+    let blocks = admission_blocks(ctx);
+    let misses = Misses {
+        receiver: miss,
+        no_element: miss,
+        boxed_key: None,
+    };
+    emit_admission(
+        ctx,
+        &blocks,
+        boxed,
+        key,
+        kind,
+        proof.as_ref(),
+        integer_index,
+        &misses,
+        drop_bounds,
+    )
+}
+
+fn emit_get(
+    ctx: &mut FnCtx<'_>,
+    object: &str,
+    key: &str,
+    kind: u8,
+    proof: Option<&crate::collectors::ByteViewParamAccess>,
+    want: Want,
+    integer_index: bool,
+    number_key: bool,
+) -> NumberRead {
+    let number_context = want != Want::Value;
+    let blocks = admission_blocks(ctx);
+    let oob = ctx.new_block("ta.read.oob");
+    let other_kind = ctx.new_block("ta.read.other_kind");
+    let slow = ctx.new_cold_block("ta.read.slow");
+    let done = ctx.new_block("ta.read.done");
+    let oob_l = ctx.block_label(oob);
+    let other_kind_l = ctx.block_label(other_kind);
+    let slow_l = ctx.block_label(slow);
+    let done_l = ctx.block_label(done);
+    let misses = Misses {
+        receiver: &other_kind_l,
+        no_element: &oob_l,
+        boxed_key: (!number_key).then_some(slow_l.as_str()),
+    };
+    let ptr = emit_admission(
+        ctx,
+        &blocks,
+        object,
+        key,
+        kind,
+        proof,
+        integer_index,
+        &misses,
+        false,
+    );
     let value = emit_element(ctx.block(), &ptr, kind);
     let load_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
