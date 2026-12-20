@@ -363,7 +363,7 @@ pub(crate) fn try_lower_pod_field_set(
     ctx.current_block = native_idx;
     let is_compatible = pod_field_write_compatibility_guard(ctx, &value_js, &field);
     let checked_native_idx = ctx.new_block("pod.set.native.checked");
-    let dynamic_idx = ctx.new_block("pod.set.native.dynamic");
+    let dynamic_idx = ctx.new_cold_block("pod.set.native.dynamic");
     let checked_native_label = ctx.block_label(checked_native_idx);
     let dynamic_label = ctx.block_label(dynamic_idx);
     ctx.block()

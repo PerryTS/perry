@@ -257,6 +257,8 @@ pub(super) fn optimize_and_emit(
         stats.optimize_secs = optimize_started.elapsed().as_secs_f64();
     }
     super::equivalent_shape_bodies::apply(module);
+    // After every pass that rewrites branches: the slow arms' weights.
+    super::cold_paths::reassert(module);
     if native_roots {
         // After the optimizer, which is what shows the last constants.
         super::constant_relocates::fold(module);

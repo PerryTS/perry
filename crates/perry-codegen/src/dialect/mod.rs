@@ -1006,7 +1006,7 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                 .split_once(char::is_whitespace)
                 .unwrap_or((trailing_attr, ""));
             let (kind, value) = match attr {
-                "nounwind" | "willreturn" | "noinline" => (attr, 0),
+                "nounwind" | "willreturn" | "noinline" | "cold" => (attr, 0),
                 "memory(none)" => ("memory", 0),
                 // The view hold refresh helper (`expr/ta_hold.rs`
                 // `emit_refresh`) only reads.
@@ -1818,6 +1818,7 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                 cconv,
                 gc_leaf,
                 no_inline,
+                cold,
             } => {
                 let mut argv: Vec<BasicMetadataValueEnum> = Vec::with_capacity(args.len());
                 let mut argtys: Vec<inkwell::types::BasicMetadataTypeEnum> =
@@ -1856,6 +1857,13 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                     // not something to normalize away silently.
                     Some(cc) => bail!("unknown calling-convention token `{cc}`"),
                 }
+                if *cold {
+                    let id = inkwell::attributes::Attribute::get_named_enum_kind_id("cold");
+                    site.add_attribute(
+                        inkwell::attributes::AttributeLoc::Function,
+                        self.ctx.create_enum_attribute(id, 0),
+                    );
+                }
                 if *no_inline {
                     let id = inkwell::attributes::Attribute::get_named_enum_kind_id("noinline");
                     site.add_attribute(
@@ -1883,6 +1891,7 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                 fptr,
                 args,
                 gc_leaf,
+                cold,
             } => {
                 let mut argv: Vec<BasicMetadataValueEnum> = Vec::with_capacity(args.len());
                 let mut argtys: Vec<inkwell::types::BasicMetadataTypeEnum> =
@@ -1900,6 +1909,13 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                     .builder
                     .build_indirect_call(fn_ty, fp, &argv, dst.trim_start_matches('%'))
                     .map_err(be)?;
+                if *cold {
+                    let id = inkwell::attributes::Attribute::get_named_enum_kind_id("cold");
+                    site.add_attribute(
+                        inkwell::attributes::AttributeLoc::Function,
+                        self.ctx.create_enum_attribute(id, 0),
+                    );
+                }
                 if *gc_leaf {
                     site.add_attribute(
                         inkwell::attributes::AttributeLoc::Function,

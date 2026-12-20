@@ -119,7 +119,7 @@ fn lower_typeof_number_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) ->
 /// symbol registry knows), so every other word answers inline and a pointer
 /// keeps the classifier.
 fn lower_typeof_symbol_inline(ctx: &mut FnCtx<'_>, value: &str, negate: bool) -> String {
-    let slow_idx = ctx.new_block("typeof.sym.slow");
+    let slow_idx = ctx.new_cold_block("typeof.sym.slow");
     let merge_idx = ctx.new_block("typeof.sym.merge");
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);

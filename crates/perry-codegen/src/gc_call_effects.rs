@@ -418,6 +418,62 @@ fn line_is_call_like(line: &str) -> bool {
         || t.contains(" = invoke ")
 }
 
+/// The call-site attribute of a slow arm's call, as the emitter writes it
+/// directly after the argument list (`LlBlock::push_inst`, `LlInst::Call`).
+pub(crate) const COLD_SITE: &str = " cold";
+
+/// `head` (a call line, or an invoke line before ` to label`) without the
+/// `cold` of a slow arm. Every text reader that looks past a call's `)` goes
+/// through this or [`call_site_end`]: with the attribute or without, it is
+/// the same call.
+pub(crate) fn before_cold_site(head: &str) -> &str {
+    head.strip_suffix(COLD_SITE).unwrap_or(head)
+}
+
+/// The end of the call site that closes its argument list at `close`: past
+/// the `)` and the `cold` of a slow arm. A string attribute goes here (the
+/// dialect reads enum attributes first, then one string attribute).
+pub(crate) fn call_site_end(line: &str, close: usize) -> usize {
+    let tail = &line[close + 1..];
+    match tail.strip_prefix(COLD_SITE) {
+        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+            close + 1 + COLD_SITE.len()
+        }
+        _ => close + 1,
+    }
+}
+
+/// The native-roots directives `call void @js_shadow_slot_bind(i32 N, ptr P)`
+/// and `call void @js_shadow_slot_set(i32 N, i64 V)`: no calls, the lowering
+/// in `function/precise_roots.rs` reads them as written and erases them.
+pub(crate) const SHADOW_SLOT_BIND: &str = "js_shadow_slot_bind";
+pub(crate) const SHADOW_SLOT_SET: &str = "js_shadow_slot_set";
+
+/// Whether a direct call of `callee` never carries [`COLD_SITE`], even in a
+/// slow arm: an LLVM intrinsic is no call, and a `js_shadow_*` callee is
+/// shadow-frame bookkeeping, the root directives among them. The one
+/// predicate of the emitter (`LlBlock::push_inst` and its invoke paths) and
+/// of the directive reader ([`directive_args`]).
+pub(crate) fn site_never_cold(callee: &str) -> bool {
+    callee.starts_with("llvm.") || callee.starts_with("js_shadow_")
+}
+
+/// The argument list of the root directive `name` on `line`, or `None` when
+/// the line is another instruction. The line ends at the directive's `)`:
+/// [`site_never_cold`] holds for every directive, so the emitter never puts
+/// a site attribute behind it.
+pub(crate) fn directive_args<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    debug_assert!(
+        site_never_cold(name),
+        "directive @{name} may be emitted with `cold`"
+    );
+    line.trim()
+        .strip_prefix("call void @")?
+        .strip_prefix(name)?
+        .strip_prefix('(')?
+        .strip_suffix(')')
+}
+
 fn matching_call_paren(line: &str, open: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut quoted = false;
@@ -469,11 +525,11 @@ pub(crate) fn annotate_transitive_leaf_calls(
                 if !known_leaf_callees.contains(callee) || line.contains("\"gc-leaf-function\"") {
                     return None;
                 }
-                let close = matching_call_paren(line, open)?;
+                let end = call_site_end(line, matching_call_paren(line, open)?);
                 let mut marked = String::with_capacity(line.len() + 19);
-                marked.push_str(&line[..=close]);
+                marked.push_str(&line[..end]);
                 marked.push_str(" \"gc-leaf-function\"");
-                marked.push_str(&line[close + 1..]);
+                marked.push_str(&line[end..]);
                 Some(marked)
             });
         out.push_str(rewritten.as_deref().unwrap_or(line));
@@ -708,6 +764,19 @@ fn leaf_closure(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn root_directives_are_never_cold_sites() {
+        for name in [SHADOW_SLOT_BIND, SHADOW_SLOT_SET] {
+            assert!(site_never_cold(name), "{name}");
+        }
+        let bind = "  call void @js_shadow_slot_bind(i32 0, ptr %slot)";
+        assert_eq!(
+            directive_args(bind, SHADOW_SLOT_BIND),
+            Some("i32 0, ptr %slot")
+        );
+        assert_eq!(directive_args(bind, SHADOW_SLOT_SET), None);
+    }
+
     use super::*;
 
     // The unit tests have no compilation to take a table from: they read the
@@ -1067,4 +1136,26 @@ mod tests {
         assert!(test_effects().proven_rows() > 0);
         assert_ne!(u.digest(), test_effects().digest());
     }
+
+    /// A slow arm's call says `cold` after its argument list; the transitive
+    /// leaf mark goes behind it, on a call and on an invoke, so the dialect
+    /// reads both attributes.
+    #[test]
+    fn transitive_leaf_mark_goes_behind_a_cold_site() {
+        let leaves: HashSet<String> = ["pure".to_string()].into_iter().collect();
+        let ir = "  %a = call double @pure(ptr addrspace(1) %p) cold\n  \
+                  %b = invoke double @pure(double %a) cold to label %k unwind label %u\n  \
+                  %c = call double @pure(double %b)\n";
+        let marked = annotate_transitive_leaf_calls(ir, &leaves);
+        assert!(
+            marked.contains("@pure(ptr addrspace(1) %p) cold \"gc-leaf-function\"\n"),
+            "{marked}"
+        );
+        assert!(
+            marked.contains("@pure(double %a) cold \"gc-leaf-function\" to label %k"),
+            "{marked}"
+        );
+        assert!(marked.contains("@pure(double %b) \"gc-leaf-function\"\n"), "{marked}");
+    }
+
 }

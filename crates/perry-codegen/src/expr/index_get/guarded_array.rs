@@ -535,13 +535,13 @@ fn lower_guarded_array_index_get_with_index(
     // Shape is the authority. Own non-hole elements need no prototype test.
     // Forwarding, descriptors, sparse indices and holes use the same cold ABI.
     let fast_idx = ctx.new_block(&format!("{}.fast", block_prefix));
-    let fallback_idx = ctx.new_block(&format!("{}.fallback", block_prefix));
+    let fallback_idx = ctx.new_cold_block(&format!("{}.fallback", block_prefix));
     let merge_idx = ctx.new_block(&format!("{}.merge", block_prefix));
     let fast_label = ctx.block_label(fast_idx);
     let fallback_label = ctx.block_label(fallback_idx);
     let merge_label = ctx.block_label(merge_idx);
-    let exotic_idx = ctx.new_block(&format!("{}.cold.exact_args", block_prefix));
-    let absence_idx = ctx.new_block(&format!("{}.cold.absent_args", block_prefix));
+    let exotic_idx = ctx.new_cold_block(&format!("{}.cold.exact_args", block_prefix));
+    let absence_idx = ctx.new_cold_block(&format!("{}.cold.absent_args", block_prefix));
     let exotic_label = ctx.block_label(exotic_idx);
     let absence_label = ctx.block_label(absence_idx);
     let deref_idx = ctx.new_block(&format!("{}.guard.deref", block_prefix));

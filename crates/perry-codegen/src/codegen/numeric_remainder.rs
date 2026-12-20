@@ -35,7 +35,7 @@ pub(crate) fn define_checked_number_remainder_if_used(module: &mut LlModule) {
     f.pre_statepoint_inline = true;
     f.create_block("entry");
     let integer = f.create_block("mod.i32.integer").label.clone();
-    let fallback = f.create_block("mod.f64.fallback").label.clone();
+    let fallback = f.create_cold_block("mod.f64.fallback").label.clone();
     let (li, ri) = {
         let blk = f.block_mut(0).unwrap();
         // fptosi outside i32 produces poison, not immediate UB. Freeze makes

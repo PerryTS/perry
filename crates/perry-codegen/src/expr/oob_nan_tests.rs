@@ -212,3 +212,39 @@ fn string_concat_of_an_element_is_untouched() {
     let f = body(&text);
     assert!(!f.contains("oobnan."), "h[i] + \"\" must keep undefined:\n{f}");
 }
+
+/// R-COLD-ARM on the typed-array read and the guarded add: the arms that
+/// call a helper are cold arms. Their calls say `cold` at the site and every
+/// conditional branch into one of them weighs it 1 : 2000.
+#[test]
+fn the_helper_arms_of_a_read_and_an_add_are_cold() {
+    if !crate::module::cold_paths_enabled() {
+        return;
+    }
+    let text = ir(&module("Uint8Array", "Int32Array", add(read(1, 3), read(2, 4))));
+    let f = body(&text);
+    let mut arms = 0;
+    for stem in ["ta.read.any_kind", "guarded_add.dynamic", "tael.get.slow", "ta.read.slow"] {
+        for (at, _) in f.match_indices(&format!("\n{stem}.")) {
+            let label = f[at + 1..].split(':').next().unwrap();
+            let arm = block(f, label);
+            let calls: Vec<&str> = arm
+                .lines()
+                .filter(|l| l.contains("call ") && !l.contains("@llvm."))
+                .collect();
+            assert!(!calls.is_empty(), "{label} makes no call:\n{arm}");
+            for call in calls {
+                assert!(call.contains(") cold"), "{label}: {call}");
+            }
+            for br in f.lines().filter(|l| l.contains("br i1") && l.contains(&format!("%{label},"))
+                || l.contains("br i1") && l.trim_end().split(", !prof").next().unwrap().ends_with(&format!("%{label}")))
+            {
+                let cold_first = br.contains(&format!("br i1 ")) && br.split("label %").nth(1).unwrap().starts_with(label);
+                let want = if cold_first { "i32 1, i32 2000}" } else { "i32 2000, i32 1}" };
+                assert!(br.ends_with(want), "{label}: {br}");
+            }
+            arms += 1;
+        }
+    }
+    assert!(arms >= 2, "no cold arm found:\n{f}");
+}

@@ -48,7 +48,7 @@ fn allocate(
     };
     let fits = blk.icmp_ule(I64, &next, &limit);
     let fast = ctx.new_block("fixed_birth.fast");
-    let refused = ctx.new_block("fixed_birth.runtime");
+    let refused = ctx.new_cold_block("fixed_birth.runtime");
     let merge = ctx.new_block("fixed_birth.ready");
     let fast_label = ctx.block_label(fast);
     let refused_label = ctx.block_label(refused);
