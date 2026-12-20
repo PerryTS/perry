@@ -3625,6 +3625,12 @@ pub struct Model {
     /// receiver's kind (`subarray`, 23.2.3.29, default species), and the
     /// receiver tokens it was made from (`typed_array_methods`).
     pub ta_views: FxHashMap<TmplId, (bool, Vec<Tok>)>,
+    /// R-TA-VIEW: the `constructor` and `@@species` loads of each `subarray`
+    /// view template (23.2.4.1 TypedArraySpeciesCreate).
+    pub ta_view_species: FxHashMap<TmplId, Vec<NodeId>>,
+    /// `PERRY_FACTS_SABOTAGE=taproto`: writes onto a kind's own prototype and
+    /// the species of a `subarray` are not seen.
+    pub ta_proto_sabotage: bool,
     /// R-TA-VIEW: templates of typed arrays, Buffers and DataViews a read
     /// that may name `buffer` or `parent` reached (`builtins::loads::
     /// tok_read`; a named `byteOffset` / `offset` read is a Number):

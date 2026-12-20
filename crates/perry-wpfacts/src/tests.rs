@@ -490,6 +490,7 @@ mod sync_require;
 mod ta_birth_prim;
 mod ta_elements;
 mod ta_kind_read;
+mod ta_protos;
 mod ta_views;
 mod tdz_seed;
 mod text_site_runs;

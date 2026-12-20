@@ -1,0 +1,1 @@
+Typed arrays: `a.subarray(..)` with a changed species (`a.constructor = K2`, a store on the kind's prototype, `@@species`) reads and writes its elements in the species constructor's kind. A kind prototype given another `[[Prototype]]` (`Object.setPrototypeOf(Float64Array.prototype, p)`) no longer keeps proofs about the members it lost: `t.length` is what `p` holds, not a Number.

@@ -32,7 +32,7 @@
 //! `PERRY_FACTS_SABOTAGE=sliceowner` skips S1-S3 and the receiver checks and
 //! drops the species construct (its result tokens). The dump prints
 //! `# ta_slice tm= kind=` or `refused=<why>`.
-use crate::model::{Atom, BuiltinNs, Model, NodeId, Tok, TokKind, TmplId, TOP};
+use crate::model::{Atom, BuiltinNs, Model, NodeId, TmplId, Tok, TokKind, TOP};
 use std::collections::HashMap;
 
 /// The typed-array kinds by constructor name.
@@ -149,6 +149,48 @@ pub(crate) fn record(m: &mut Model, out: Tok, t: Tok, species: Option<(NodeId, N
     }
 }
 
+/// `subarray` made view `out` (23.2.3.30 step 19, TypedArraySpeciesCreate);
+/// `sp`: the `constructor` / `@@species` nodes of the call.
+pub(crate) fn note_view_species(m: &mut Model, out: Tok, sp: (NodeId, NodeId)) {
+    let TokKind::Obj(tm, _) = m.toks[out as usize] else {
+        return;
+    };
+    guards(m);
+    let e = m.ta_view_species.entry(tm).or_default();
+    for n in [sp.0, sp.1] {
+        if !e.contains(&n) {
+            e.push(n);
+        }
+    }
+}
+
+/// Post-solve: the `subarray` view templates that keep their receivers'
+/// kind: SpeciesConstructor(O, default) (7.3.22) gives the intrinsic of O's
+/// own kind for every receiver, by S1-S3 as for a `slice`.
+pub(crate) fn kept_views(m: &Model) -> std::collections::HashSet<TmplId> {
+    if m.ta_views.is_empty() {
+        return Default::default();
+    }
+    let sabotage = m.ta_proto_sabotage;
+    let global = sabotage || species_default(m).is_ok();
+    m.ta_views
+        .iter()
+        .filter(|(tm, (keeps, srcs))| {
+            *keeps
+                && global
+                && (sabotage
+                    || m.ta_view_species
+                        .get(tm)
+                        .is_some_and(|ns| ns.iter().all(|&n| intrinsic_ctors(m, n)))
+                        && srcs.iter().all(|&t| {
+                            matches!(m.toks[t as usize], TokKind::Obj(rtm, _)
+                                if !m.is_escaped(t) && !own_constructor(m, rtm))
+                        }))
+        })
+        .map(|(&tm, _)| tm)
+        .collect()
+}
+
 /// Post-solve: S1/S2 over the intrinsics (one answer for the program).
 fn species_default(m: &Model) -> Result<(), &'static str> {
     for &(t, a) in &m.ta_slice_guards.keys {
@@ -171,7 +213,11 @@ fn intrinsic_ctors(m: &Model, n: NodeId) -> bool {
     let node = &m.nodes[n as usize];
     !node.pts.contains_tok(TOP)
         && node.pts.to_sorted().into_iter().all(|t| {
-            !m.is_marker(t) && matches!(m.toks[t as usize], TokKind::Builtin(BuiltinNs::TypedArrayKind(_)))
+            !m.is_marker(t)
+                && matches!(
+                    m.toks[t as usize],
+                    TokKind::Builtin(BuiltinNs::TypedArrayKind(_))
+                )
         })
 }
 
@@ -280,8 +326,7 @@ pub(crate) fn kinds(
                             if diag {
                                 eprintln!(
                                     "[ta_slice] tm={tm} recv tm={rtm} ({}) kind={:?}",
-                                    m.tmpls[rtm as usize].display,
-                                    m.tmpls[rtm as usize].kind
+                                    m.tmpls[rtm as usize].display, m.tmpls[rtm as usize].kind
                                 );
                             }
                             verdict = Err("recv:kind");

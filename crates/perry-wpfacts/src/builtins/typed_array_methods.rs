@@ -218,7 +218,8 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                     // Internal [[ViewedArrayBuffer]], offset and length:
                     // represented by the same shared owner token.
                     // A length-tracking view can omit length.
-                    species(m, t, call, vec![recv, num, num], ArgList::Projected);
+                    let sp = species(m, t, call, vec![recv, num, num], ArgList::Projected);
+                    crate::ta_slice::note_view_species(m, out, sp);
                 }
             }
         }
