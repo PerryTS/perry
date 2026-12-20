@@ -1102,6 +1102,20 @@ mod tests_1802 {
     }
 }
 
+/// `header` carries `CAPTURES_THIS_FLAG`. An arrow never does: its captured
+/// `this` is lexical, so codegen births it without the flag and no reader of
+/// the flag asks whether the body is an arrow.
+///
+/// # Safety
+/// `header` is a live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn debug_assert_flagged_is_no_arrow(header: *const ClosureHeader) {
+    debug_assert!(
+        !crate::closure::closure_is_arrow(header),
+        "an arrow was born with CAPTURES_THIS_FLAG"
+    );
+}
+
 /// Does `header`'s body read `this` from its reserved last capture slot, so
 /// that calling it with a receiver other than the one captured needs
 /// [`clone_closure_rebind_this`]? When this is false the body binds `this`
@@ -1113,21 +1127,15 @@ mod tests_1802 {
 /// `header` passed `is_closure_ptr`.
 #[inline]
 pub(crate) unsafe fn closure_reads_this_from_capture(header: *const ClosureHeader) -> bool {
-    // Arrow functions bind `this` lexically: their `this` capture slot holds
-    // the enclosing instance and must NEVER be overwritten with a call-time
-    // receiver (proxy handler, getter receiver, method-call object, …).
-    // They still carry CAPTURES_THIS_FLAG (the body reads `this`), so the
-    // flag check below does not exclude them — guard explicitly. Without this,
-    // an arrow used as a proxy trap / accessor would observe the rebind
-    // receiver and lose its captured instance's data fields (#wall11).
-    if crate::closure::closure_is_arrow(header) {
-        return false;
-    }
     let raw_count = (*header).capture_count;
-    // No CAPTURES_THIS_FLAG → the closure body doesn't read `this`, no rebind needed.
+    // No CAPTURES_THIS_FLAG: no rebind needed. An arrow is born without it
+    // even when its last capture slot holds its lexical `this`: that slot must
+    // NEVER be overwritten with a call-time receiver (proxy handler, getter
+    // receiver, method-call object, ...) (#wall11).
     if raw_count & CAPTURES_THIS_FLAG == 0 {
         return false;
     }
+    debug_assert_flagged_is_no_arrow(header);
     // Generator state-machine step closures (`next`/`return`/`throw`) capture
     // the generator BODY's `this` lexically — it is fixed at generator
     // creation and must NOT be re-bound by `.call`/method dispatch. The
