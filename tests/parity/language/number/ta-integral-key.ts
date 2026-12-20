@@ -188,3 +188,64 @@ for (const step of [4294967286, 9007199254740992 - 4294967301, 5, 45035996273704
   const at = o.len;
   console.log(at, o.put(3, 200), o.len, o.len - at, Array.from(o.buf).join(","), Object.keys(o.buf).length);
 }
+
+// 7. Cursors that a counted loop holds as int32s (R-KEY-I32-SOURCE): the
+// keys of its integer copy are those int32s. From below 0 across 0, read and
+// written, from the last int32 values across 2^31, and from starts that are
+// no int32. The trip count is a Number of no known range, so the loop has an
+// integer and a Number copy.
+class Pump {
+  from: Uint8Array;
+  to: Uint8Array;
+  i: number;
+  j: number;
+  constructor(n: number) {
+    this.from = new Uint8Array(n);
+    this.to = new Uint8Array(n + 2);
+    this.i = 0;
+    this.j = 0;
+    for (let k = 0; k < n; k++) this.from[k] = 11 + k;
+  }
+  move(si: number, sj: number): void {
+    let i = this.i;
+    let j = this.j;
+    i += si;
+    j += sj;
+    this.i = i;
+    this.j = j;
+  }
+}
+function run(p: Pump, n: number, alpha: boolean): number {
+  const from = p.from;
+  const to = p.to;
+  let i = p.i;
+  let j = p.j;
+  let seen = 0;
+  for (let x = 0; x < n; x++) {
+    const r = from[i++];
+    const g = from[++i];
+    if (r === undefined) seen++;
+    if (g === undefined) seen += 100;
+    to[j++] = r;
+    to[j++] = g;
+    if (alpha) to[j++] = 255;
+  }
+  p.i = i;
+  p.j = j;
+  return seen;
+}
+function pump(si: number, sj: number, n: number, alpha: boolean): void {
+  const p = new Pump(8);
+  p.move(si, sj);
+  console.log("pump", si, sj, run(p, n, alpha), p.i, p.j, Array.from(p.to).join(","), Object.keys(p.to).length);
+}
+const trips: number[] = JSON.parse("[2,3,4,5]");
+pump(0, 0, trips[1], true);
+pump(-5, -4, trips[2], true);
+pump(-3, 2, trips[3], false);
+pump(2147483640, 2147483641, trips[2], true);
+pump(2147483640, 1, trips[1], false);
+pump(1, 2147483645, trips[1], true);
+pump(-2147483648, -2147483648, trips[0], false);
+pump(4294967296, 3, trips[0], false);
+pump(-4294967295, 4294967295, trips[0], true);
