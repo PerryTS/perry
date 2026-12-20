@@ -341,8 +341,12 @@ fn widened_i32_source_stops_at_the_definition_of_the_value() {
     // Defined here by a widening: its source, from either cast.
     assert_eq!(block.widened_i32_source(&signed).as_deref(), Some("%a"));
     assert_eq!(block.widened_i32_source(&unsigned).as_deref(), Some("%b"));
+    // Only `sitofp` gives a signed int32.
+    assert_eq!(block.signed_i32_source(&signed).as_deref(), Some("%a"));
+    assert_eq!(block.signed_i32_source(&unsigned), None);
     // Defined here by something else: the scan ends at that definition.
     assert_eq!(block.widened_i32_source(&sum), None);
+    assert_eq!(block.signed_i32_source(&sum), None);
     // Not defined here: another block's register, a constant, a parameter.
     assert_eq!(block.widened_i32_source(&foreign), None);
     assert_eq!(block.widened_i32_source("1.0"), None);

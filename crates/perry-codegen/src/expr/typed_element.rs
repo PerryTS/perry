@@ -661,10 +661,24 @@ fn integral_key(ctx: &FnCtx<'_>, index: &Expr) -> Option<u32> {
 /// The lowered Number key `value` of `index` in its lane: R-KEY-INTEGRAL
 /// where [`integral_key`] holds (check mode tests the claim here, where it
 /// is consumed), else the Number lane.
+///
+/// R-KEY-I32-SOURCE: where that double is itself `sitofp` of an i32 (the
+/// `x++` of a binding that lives in an i32 slot in this region: the integer
+/// copy of a counted loop), the key is that i32. Nothing converts, and the
+/// binding's double stays unused: an i64 conversion of it would be one LLVM
+/// cannot fold back (`cvttsd2si` is opaque), so it would keep the int ->
+/// double -> int trip alive at every access. The value is exact by
+/// construction; no fact is consumed.
 fn number_key(ctx: &mut FnCtx<'_>, index: &Expr, value: String) -> Lane {
     let Some(id) = integral_key(ctx, index) else {
         return Lane::Num(value);
     };
+    if int_lane_enabled() {
+        let blocks = ctx.func.blocks();
+        if let Some(int) = blocks.iter().rev().find_map(|b| b.signed_i32_source(&value)) {
+            return Lane::Int(int);
+        }
+    }
     crate::verify_facts::consumed(
         crate::verify_facts::Fact::IntegralInput,
         || serde_json::json!({ "local": id }),

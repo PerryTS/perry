@@ -1126,6 +1126,18 @@ impl LlBlock {
     }
 
     pub fn widened_i32_source(&self, val: &str) -> Option<String> {
+        self.i32_widening(val).map(|(_, int)| int)
+    }
+
+    /// The i32 this block widened `val` from with `sitofp`: `val` is that
+    /// signed int32 exactly (a `uitofp` source, unsigned, is `None`).
+    pub(crate) fn signed_i32_source(&self, val: &str) -> Option<String> {
+        self.i32_widening(val)
+            .and_then(|(op, int)| (op == "sitofp").then_some(int))
+    }
+
+    /// The cast (`sitofp` / `uitofp`) and the i32 this block made `val` from.
+    fn i32_widening(&self, val: &str) -> Option<(&'static str, String)> {
         use crate::types::{DOUBLE, I32};
         // Only `sitofp`/`uitofp` make such a double, and both name it with
         // `reg()`: `%r<digits>`. A constant or a parameter cannot be one, so
@@ -1145,12 +1157,12 @@ impl LlBlock {
             .find(|inst| inst.defines(val))?;
         match def {
             crate::inst::LlInst::Cast {
-                op: "sitofp" | "uitofp",
+                op: op @ ("sitofp" | "uitofp"),
                 from,
                 v,
                 to,
                 ..
-            } if *from == I32 && *to == DOUBLE => Some(v.clone()),
+            } if *from == I32 && *to == DOUBLE => Some((*op, v.clone())),
             _ => None,
         }
     }
