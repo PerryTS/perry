@@ -23,7 +23,7 @@ fn data_delivery<'a>(
     listeners: usize,
 ) -> DataDelivery<'a> {
     let fields = &mut payload.ext;
-    if fields.paused || fields.raw_consumer || (listeners == 0 && fields.flowing != Some(true)) {
+    if fields.flowing == Some(false) || fields.raw_consumer || listeners == 0 {
         fields.read_buffer.extend(bytes.iter().copied());
         if fields.raw_consumer {
             return DataDelivery::Silent;
@@ -34,19 +34,15 @@ fn data_delivery<'a>(
         }
         return DataDelivery::Readable;
     }
-    if listeners == 0 {
+    let end = fields.read_ended;
+    let ready = match fields.encoding {
+        Some(tag) => perry_ffi::take_decodable(&mut fields.undecoded, bytes, tag, end),
+        None => bytes.into(),
+    };
+    if ready.is_empty() {
         DataDelivery::Silent
     } else {
-        let end = fields.read_ended;
-        let ready = match fields.encoding {
-            Some(tag) => perry_ffi::take_decodable(&mut fields.undecoded, bytes, tag, end),
-            None => bytes.into(),
-        };
-        if ready.is_empty() {
-            DataDelivery::Silent
-        } else {
-            DataDelivery::Chunk(ready, fields.encoding)
-        }
+        DataDelivery::Chunk(ready, fields.encoding)
     }
 }
 
@@ -100,6 +96,19 @@ fn deliver_data(
         DataDelivery::Silent => return,
         DataDelivery::Readable => {
             events::emit_rooted(scope, resource, owner, "readable", &[]);
+            // With resume() but no data listener, Node buffers the push and
+            // flows through read(). Recheck after the readable callback.
+            let socket = link(owner.get());
+            // SAFETY: project again after JS; no borrow crosses read().
+            if unsafe {
+                p::socket_ptr(socket).is_ok_and(|payload| {
+                    let fields = &(*payload).ext;
+                    fields.flowing == Some(true) && !fields.resume_scheduled
+                })
+            } && provider::resource(owner.get()).to_bits() == resource.get().to_bits()
+            {
+                super::payload_socket::read(owner.get(), p::undefined());
+            }
             return;
         }
         DataDelivery::Chunk(bytes, encoding) => (bytes, encoding),
@@ -134,11 +143,4 @@ pub(crate) fn flush_undecoded(owner: f64, undecoded: Vec<u8>) {
         }
     }
     flow(owner.get());
-    // SAFETY: As above.
-    let buffered = unsafe {
-        p::socket_ptr(socket).is_ok_and(|payload| !(*payload).ext.read_buffer.is_empty())
-    };
-    if buffered {
-        events::emit(owner.get(), "readable", &[]);
-    }
 }

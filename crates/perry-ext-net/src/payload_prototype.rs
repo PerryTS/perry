@@ -393,19 +393,148 @@ pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
         let mut proto = PayloadPrototype::from_raw(raw);
         // The canonical net.Socket constructor already links this prototype to
         // Duplex.prototype. Keep that exact chain and its EventEmitter parent.
-        methods!(proto;
-            "connect" => connect/3/0, "write" => write/3/3, "end" => end/3/3,
-            "destroy" => destroy/1/1, "resetAndDestroy" => reset_destroy/0/0,
-            "read" => read/1/1, "cork" => cork/0/0, "uncork" => uncork/0/0,
-            "ref" => reference/0/0, "unref" => unreference/0/0,
-            "pause" => pause/0/0, "resume" => resume/0/0, "isPaused" => is_paused/0/0,
-            "address" => address/0/0, "setTimeout" => timeout/2/2,
-            "setEncoding" => encoding/1/1, "setTypeOfService" => tos/1/1,
-            "getTypeOfService" => get_tos/0/0, "setNoDelay" => no_delay/1/0,
-            "setKeepAlive" => keep_alive/3/0, "pipe" => pipe/2/2, "unpipe" => unpipe/1/1,
-            "on" => on/2/2, "addListener" => on/2/2, "once" => once/2/2,
-            "prependListener" => prepend/2/2, "prependOnceListener" => prepend_once/2/2
-        );
+        proto.method("connect", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.connect", effects = {
+                reads(field(arg(0), path), field(arg(0), port), field(arg(0), host), field(arg(0), hostname), field(arg(0), lookup), field(arg(0), family), field(arg(0), autoSelectFamily), field(arg(0), autoSelectFamilyAttemptTimeout));
+                bind(last_arg);
+                when(local(0), callable, {
+                    calls(native("node:events.EventEmitter.prototype.once"), this = this, args = [str("connect"), local(0)]);
+                });
+                calls(field(this, emit), this = this, args = [str("lookup"), prim(null | undefined) | fresh(Error.prototype), prim(str | undefined), prim(num | undefined), prim(str)], throws = host);
+                calls(field(this, emit), this = this, args = [str("connectionAttempt"), prim(str), prim(num), prim(num)], throws = host);
+                calls(field(this, emit), this = this, args = [str("connectionAttemptFailed"), prim(str), prim(num), prim(num), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("connectionAttemptTimeout"), prim(str), prim(num), prim(num)], throws = host);
+                calls(field(this, emit), this = this, args = [str("connect")], throws = host);
+                calls(field(this, emit), this = this, args = [str("ready")], throws = host);
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                calls(field(this, emit), this = this, args = [str("readable")], throws = host);
+                calls(field(this, emit), this = this, args = [str("end")], throws = host);
+                reads(field(this, allowHalfOpen));
+                calls(field(this, emit), this = this, args = [str("prefinish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("finish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
+                returns(this)
+            })] reference export crate::payload_prototype::connect, 3; with_length(0), with_flags(perry_ffi::FN_BUILTIN)), 0);
+        proto.method("write", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.write", effects = {
+                calls(field(this, emit), this = this, args = [str("drain")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
+                returns(prim(bool))
+            })] reference export crate::payload_prototype::write, 3; with_length(3), with_flags(perry_ffi::FN_BUILTIN)), 3);
+        proto.method("end", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.end", effects = {
+                calls(field(this, emit), this = this, args = [str("drain")], throws = host);
+                calls(field(this, emit), this = this, args = [str("prefinish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("finish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::end, 3; with_length(3), with_flags(perry_ffi::FN_BUILTIN)), 3);
+        proto.method("destroy", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.destroy", effects = {
+                calls(field(this, emit), this = this, args = [str("connectionAttemptFailed"), prim(str), prim(num), prim(num), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), arg(0)], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::destroy, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)), 1);
+        proto.method("resetAndDestroy", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.resetAndDestroy", effects = {
+                calls(field(this, emit), this = this, args = [str("connectionAttemptFailed"), prim(str), prim(num), prim(num), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::reset_destroy, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)), 0);
+        proto.method("read", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.read", effects = {
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                calls(field(this, emit), this = this, args = [str("end")], throws = host);
+                calls(field(this, emit), this = this, args = [str("prefinish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("finish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                returns(prim(str | null) | fresh(Buffer.prototype))
+            })] reference export crate::payload_prototype::read, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)), 1);
+        methods!(proto; "cork" => cork/0/0);
+        proto.method("uncork", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.uncork", effects = {
+                calls(field(this, emit), this = this, args = [str("drain")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                returns(prim(undefined))
+            })] reference export crate::payload_prototype::uncork, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)), 0);
+        methods!(proto; "ref" => reference/0/0);
+        methods!(proto; "unref" => unreference/0/0);
+        proto.method("pause", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.pause", effects = {
+                calls(field(this, emit), this = this, args = [str("pause")], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::pause, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)), 0);
+        proto.method("resume", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.resume", effects = {
+                calls(field(this, emit), this = this, args = [str("resume")], throws = host);
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                calls(field(this, emit), this = this, args = [str("readable")], throws = host);
+                calls(field(this, emit), this = this, args = [str("end")], throws = host);
+                calls(field(this, emit), this = this, args = [str("prefinish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("finish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::resume, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)), 0);
+        methods!(proto; "isPaused" => is_paused/0/0);
+        methods!(proto; "address" => address/0/0);
+        proto.method("setTimeout", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.setTimeout", effects = {
+                bind(arg(1));
+                when(local(0), callable, {
+                    calls(native("node:events.EventEmitter.prototype.once"), this = this, args = [str("timeout"), local(0)]);
+                });
+                calls(field(this, emit), this = this, args = [str("timeout")], throws = host);
+                throws(fresh(TypeError.prototype) | fresh(RangeError.prototype));
+                returns(this)
+            })] reference export crate::payload_prototype::timeout, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
+        methods!(proto; "setEncoding" => encoding/1/1);
+        methods!(proto; "setTypeOfService" => tos/1/1);
+        methods!(proto; "getTypeOfService" => get_tos/0/0);
+        methods!(proto; "setNoDelay" => no_delay/1/0);
+        methods!(proto; "setKeepAlive" => keep_alive/3/0);
+        proto.method("pipe", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.pipe", effects = {
+                calls(field(arg(0), emit), this = arg(0), args = [str("pipe"), this], throws = host);
+                calls(field(this, emit), this = this, args = [str("resume")], throws = host);
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                calls(field(this, emit), this = this, args = [str("pause")], throws = host);
+                returns(arg(0))
+            })] reference export crate::payload_prototype::pipe, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
+        proto.method("unpipe", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.unpipe", effects = {
+                calls(field(arg(0), emit), this = arg(0), args = [str("unpipe"), this, fresh(null, fields = {hasUnpiped: prim(bool)})], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::unpipe, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)), 1);
+        let on_info = perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.on", effects = {
+                calls(native("node:events.EventEmitter.prototype.addListener"), this = this, args = [arg(0), arg(1)]);
+                calls(field(this, emit), this = this, args = [str("resume")], throws = host);
+                calls(field(this, emit), this = this, args = [str("readable")], throws = host);
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::on, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN));
+        proto.method("on", on_info, 2);
+        proto.method("addListener", on_info, 2);
+        proto.method("once", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.once", effects = {
+                calls(native("node:events.EventEmitter.prototype.once"), this = this, args = [arg(0), arg(1)]);
+                calls(field(this, emit), this = this, args = [str("resume")], throws = host);
+                calls(field(this, emit), this = this, args = [str("readable")], throws = host);
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::once, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
+        proto.method("prependListener", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.prependListener", effects = {
+                calls(native("node:events.EventEmitter.prototype.prependListener"), this = this, args = [arg(0), arg(1)]);
+                calls(field(this, emit), this = this, args = [str("resume")], throws = host);
+                calls(field(this, emit), this = this, args = [str("readable")], throws = host);
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::prepend, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
+        proto.method("prependOnceListener", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.prependOnceListener", effects = {
+                calls(native("node:events.EventEmitter.prototype.prependOnceListener"), this = this, args = [arg(0), arg(1)]);
+                calls(field(this, emit), this = this, args = [str("resume")], throws = host);
+                calls(field(this, emit), this = this, args = [str("readable")], throws = host);
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                returns(this)
+            })] reference export crate::payload_prototype::prepend_once, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
         getters!(proto;
             "destroyed" => destroyed, "connecting" => connecting, "pending" => pending,
             "writable" => writable, "readable" => readable, "writableEnded" => writable_ended,
@@ -501,7 +630,20 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 calls(field(this, emit), this = this, args = [str("listening")], throws = host);
                 reads(field(this, _connections), field(this, maxConnections));
                 stores(prim(num) -> field(this, _connections));
-                calls(field(this, emit), this = this, args = [str("connection"), fresh(node:net.Socket.prototype)], throws = host);
+                // Accept starts reads independently of listener registration. The connection
+                // handler can replace emit on this child before the loop delivers its events.
+                bind(fresh(node:net.Socket.prototype));
+                calls(field(this, emit), this = this, args = [str("connection"), local(0)], throws = host);
+                calls(field(local(0), emit), this = local(0), args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                calls(field(local(0), emit), this = local(0), args = [str("readable")], throws = host);
+                calls(field(local(0), emit), this = local(0), args = [str("end")], throws = host);
+                reads(field(local(0), allowHalfOpen));
+                calls(field(local(0), emit), this = local(0), args = [str("prefinish")], throws = host);
+                calls(field(local(0), emit), this = local(0), args = [str("finish")], throws = host);
+                calls(field(local(0), emit), this = local(0), args = [str("error"), fresh(Error.prototype, fields = {
+                    code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined),
+                    address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(local(0), emit), this = local(0), args = [str("close"), prim(bool)], throws = host);
                 calls(field(this, emit), this = this, args = [str("drop"), fresh(null, fields = {
                     localAddress: prim(str), localPort: prim(num), localFamily: prim(str),
                     remoteAddress: prim(str), remotePort: prim(num), remoteFamily: prim(str)})], throws = host);

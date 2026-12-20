@@ -201,7 +201,16 @@ pub(crate) fn unpipe(owner: f64, dest: f64) -> f64 {
             listen(owner.get(), "end", on_end.get(), true);
         }
         listen(target.get(), "drain", on_drain.get(), true);
-        events::emit(target.get(), "unpipe", &[owner.get()]);
+        // Each destination gets its own cleanup marker.
+        let info = scope.root_nanbox(p::boxed_addr(
+            unsafe { js_object_alloc_null_proto(0, 1) } as i64
+        ));
+        p::own_set(
+            info.get(),
+            "hasUnpiped",
+            f64::from_bits(JsValue::FALSE.bits()),
+        );
+        events::emit(target.get(), "unpipe", &[owner.get(), info.get()]);
     }
     owner.get()
 }

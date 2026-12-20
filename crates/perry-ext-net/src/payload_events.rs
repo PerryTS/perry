@@ -23,7 +23,6 @@ unsafe extern "C" {
         args: *const f64,
         len: usize,
     ) -> f64;
-    fn js_perry_event_emit_in_resource(resource: f64, owner: f64, event: f64, args: f64) -> f64;
     fn js_perry_event_emit_method_in_resource(
         resource: f64,
         owner: f64,
@@ -186,36 +185,44 @@ pub(crate) fn queue_server_in(
 }
 
 unsafe extern "C" fn emit_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    // SAFETY: queue_emit captures the provider, receiver, argument count
+    // and all values (including the name). No allocation in JS until the
+    // runtime has rooted the arguments.
     unsafe {
-        let scope = TransientRootScope::enter();
-        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-        let event = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-        let args = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
-        let resource = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 3));
-        let terminal = perry_ffi::closure_capture_f64(closure, 4) == 1.0;
-        js_perry_event_emit_in_resource(resource.get(), owner.get(), event.get(), args.get());
-        if terminal {
-            super::payload_provider::retire(resource.get());
-        }
-        undefined()
+        let resource = perry_ffi::closure_capture_f64(closure, 0);
+        let owner = perry_ffi::closure_capture_f64(closure, 1);
+        let count = perry_ffi::closure_capture_f64(closure, 2) as u32;
+        let values: Vec<_> = (0..count)
+            .map(|i| perry_ffi::closure_capture_f64(closure, 3 + i))
+            .collect();
+        js_perry_event_emit_method_in_resource(resource, owner, values.as_ptr(), values.len());
     }
+    undefined()
 }
 
-/// Synthetic events have no driver completion to keep the owner alive. The
-/// nextTick closure supplies the ordinary traced owner edge instead.
+/// Capture the owner and arguments, never the method: a replacement
+/// installed before nextTick must see the event.
 pub(crate) fn queue_emit(owner: f64, event: &str, args: &[f64]) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let resource = scope.root_nanbox(super::payload_provider::resource(owner.get()));
-    let args = argument_array(&scope, args);
-    schedule_emit(
+    let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
+    let event = scope.root_nanbox(string(event));
+    let callback = perry_ffi::alloc_closure(
         perry_ffi::js_function_info!(emit_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        resource.get(),
-        owner.get(),
-        event,
-        boxed_addr(args.get()),
-        false,
+        4 + args.len() as u32,
     );
+    // SAFETY: all captures fit the freshly allocated closure.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(callback, 0, resource.get());
+        perry_ffi::set_closure_capture_f64(callback, 1, owner.get());
+        perry_ffi::set_closure_capture_f64(callback, 2, (1 + args.len()) as f64);
+        perry_ffi::set_closure_capture_f64(callback, 3, event.get());
+        for (i, arg) in args.iter().enumerate() {
+            perry_ffi::set_closure_capture_f64(callback, 4 + i as u32, arg.get());
+        }
+        js_queue_next_tick(callback as i64);
+    }
 }
 
 fn schedule_emit(
