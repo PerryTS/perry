@@ -43,7 +43,8 @@ pub(in crate::lower_call) fn lower_notification_schedule(
         props.iter().any(|(k, v)| {
             k == "trigger"
                 && extract_literal_options(ctx, v).is_some_and(|t| {
-                    t.iter().any(|(k, v)| k == "type" && matches!(v, Expr::String(_)))
+                    t.iter()
+                        .any(|(k, v)| k == "type" && matches!(v, Expr::String(_)))
                 })
         })
     });
@@ -255,8 +256,16 @@ pub(in crate::lower_call) fn lower_notification_schedule(
 /// type that is none of the three schedules nothing.
 fn lower_notification_schedule_runtime(ctx: &mut FnCtx<'_>, options: &Expr) -> Result<String> {
     const TRIGGERS: &[(&str, &str, &[&str])] = &[
-        ("interval", "perry_system_notification_schedule_interval", &["seconds", "repeats"]),
-        ("calendar", "perry_system_notification_schedule_calendar", &["date"]),
+        (
+            "interval",
+            "perry_system_notification_schedule_interval",
+            &["seconds", "repeats"],
+        ),
+        (
+            "calendar",
+            "perry_system_notification_schedule_calendar",
+            &["date"],
+        ),
         (
             "location",
             "perry_system_notification_schedule_location",
@@ -315,10 +324,15 @@ fn lower_notification_schedule_runtime(ctx: &mut FnCtx<'_>, options: &Expr) -> R
         )?;
         Ok(())
     }
-    with_config_reads(ctx, options, &["id", "title", "body", "trigger"], |ctx, r| {
-        config_reads_of(ctx, &r[3], &["type"], |ctx, t| {
-            schedule(ctx, &r[..3], &r[3], &t[0], TRIGGERS)
-        })
-    })?;
+    with_config_reads(
+        ctx,
+        options,
+        &["id", "title", "body", "trigger"],
+        |ctx, r| {
+            config_reads_of(ctx, &r[3], &["type"], |ctx, t| {
+                schedule(ctx, &r[..3], &r[3], &t[0], TRIGGERS)
+            })
+        },
+    )?;
     Ok(double_literal(0.0))
 }

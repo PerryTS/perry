@@ -48,7 +48,11 @@ pub(super) fn image(ctx: &mut FnCtx<'_>, arg: &Expr) -> Result<String> {
             &[DOUBLE],
             |ctx| {
                 let positional = [x.clone(), Expr::String(String::new())];
-                Ok(vec![lower_perry_ui_table_call(ctx, image_sig, &positional)?])
+                Ok(vec![lower_perry_ui_table_call(
+                    ctx,
+                    image_sig,
+                    &positional,
+                )?])
             },
             |ctx| {
                 with_config_reads(ctx, &x, &keys, |ctx, r| {
@@ -78,7 +82,11 @@ pub(super) fn image(ctx: &mut FnCtx<'_>, arg: &Expr) -> Result<String> {
                                 byte_offset: 0,
                             };
                             let positional = [url.clone(), alt];
-                            Ok(vec![lower_perry_ui_table_call(ctx, image_sig, &positional)?])
+                            Ok(vec![lower_perry_ui_table_call(
+                                ctx,
+                                image_sig,
+                                &positional,
+                            )?])
                         },
                     )
                 })
@@ -92,7 +100,12 @@ pub(super) fn image(ctx: &mut FnCtx<'_>, arg: &Expr) -> Result<String> {
 pub(super) fn webview(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
     let keys = row_keys("WebView");
     with_config_reads(ctx, config, &keys, |ctx, r| {
-        let get = |k: &str| keys.iter().position(|key| *key == k).map(|i| r[i].clone()).unwrap();
+        let get = |k: &str| {
+            keys.iter()
+                .position(|key| *key == k)
+                .map(|i| r[i].clone())
+                .unwrap()
+        };
         for (name, params) in [
             ("perry_ui_webview_create", vec![I64, DOUBLE, DOUBLE, DOUBLE]),
             ("perry_ui_webview_set_user_agent", vec![I64, I64]),
@@ -101,7 +114,11 @@ pub(super) fn webview(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
             ("perry_ui_webview_set_on_loaded", vec![I64, DOUBLE]),
             ("perry_ui_webview_set_on_error", vec![I64, DOUBLE]),
         ] {
-            let ret = if name == "perry_ui_webview_create" { I64 } else { VOID };
+            let ret = if name == "perry_ui_webview_create" {
+                I64
+            } else {
+                VOID
+            };
             ctx.pending_declares.push((name.to_string(), ret, params));
         }
         ctx.pending_declares
@@ -120,14 +137,21 @@ pub(super) fn webview(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
         let handle = ctx.block().call(
             I64,
             "perry_ui_webview_create",
-            &[(I64, &url), (DOUBLE, &width), (DOUBLE, &height), (DOUBLE, &eph_hint)],
+            &[
+                (I64, &url),
+                (DOUBLE, &width),
+                (DOUBLE, &height),
+                (DOUBLE, &eph_hint),
+            ],
         );
         let ua = get("userAgent");
         if_config_defined(ctx, &ua, |ctx| {
             let v = lower_expr(ctx, &ua)?;
             let p = crate::expr::unbox_str_handle(ctx.block(), &v);
-            ctx.block()
-                .call_void("perry_ui_webview_set_user_agent", &[(I64, &handle), (I64, &p)]);
+            ctx.block().call_void(
+                "perry_ui_webview_set_user_agent",
+                &[(I64, &handle), (I64, &p)],
+            );
             Ok(())
         })?;
         let domains = get("allowedDomains");
@@ -142,14 +166,18 @@ pub(super) fn webview(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
             Ok(())
         })?;
         for (setter, key) in [
-            ("perry_ui_webview_set_on_should_navigate", "onShouldNavigate"),
+            (
+                "perry_ui_webview_set_on_should_navigate",
+                "onShouldNavigate",
+            ),
             ("perry_ui_webview_set_on_loaded", "onLoaded"),
             ("perry_ui_webview_set_on_error", "onError"),
         ] {
             let cb = get(key);
             if_config_defined(ctx, &cb, |ctx| {
                 let v = lower_expr(ctx, &cb)?;
-                ctx.block().call_void(setter, &[(I64, &handle), (DOUBLE, &v)]);
+                ctx.block()
+                    .call_void(setter, &[(I64, &handle), (DOUBLE, &v)]);
                 Ok(())
             })?;
         }
@@ -165,9 +193,17 @@ pub(super) fn webview(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
 pub(super) fn app(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
     let keys = row_keys("App");
     with_config_reads(ctx, config, &keys, |ctx, r| {
-        let get = |k: &str| keys.iter().position(|key| *key == k).map(|i| r[i].clone()).unwrap();
-        ctx.pending_declares
-            .push(("perry_ui_app_create".to_string(), I64, vec![I64, DOUBLE, DOUBLE]));
+        let get = |k: &str| {
+            keys.iter()
+                .position(|key| *key == k)
+                .map(|i| r[i].clone())
+                .unwrap()
+        };
+        ctx.pending_declares.push((
+            "perry_ui_app_create".to_string(),
+            I64,
+            vec![I64, DOUBLE, DOUBLE],
+        ));
         for (name, params) in [
             ("perry_ui_app_set_icon", vec![I64]),
             ("perry_ui_app_set_window_state", vec![I64, I64]),
@@ -177,7 +213,10 @@ pub(super) fn app(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
             ("perry_ui_app_set_transparent", vec![I64, DOUBLE]),
             ("perry_ui_app_set_vibrancy", vec![I64, I64]),
             ("perry_ui_app_set_activation_policy", vec![I64, I64]),
-            ("perry_ui_app_set_quit_on_last_window_close", vec![I64, DOUBLE]),
+            (
+                "perry_ui_app_set_quit_on_last_window_close",
+                vec![I64, DOUBLE],
+            ),
             ("perry_ui_app_set_body", vec![I64, I64]),
             ("perry_ui_app_run", vec![I64]),
         ] {
@@ -205,9 +244,21 @@ pub(super) fn app(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
             ("perry_ui_app_set_level", "level", true),
             ("perry_ui_app_set_transparent", "transparent", false),
             ("perry_ui_app_set_vibrancy", "vibrancy", true),
-            ("perry_ui_app_set_activation_policy", "activationPolicy", true),
-            ("perry_ui_app_set_quit_on_last_window_close", "quitOnLastWindowClose", false),
-            ("perry_ui_app_set_frame_autosave_name", "frameAutosaveName", true),
+            (
+                "perry_ui_app_set_activation_policy",
+                "activationPolicy",
+                true,
+            ),
+            (
+                "perry_ui_app_set_quit_on_last_window_close",
+                "quitOnLastWindowClose",
+                false,
+            ),
+            (
+                "perry_ui_app_set_frame_autosave_name",
+                "frameAutosaveName",
+                true,
+            ),
         ] {
             let opt = get(key);
             if_config_defined(ctx, &opt, |ctx| {
@@ -327,7 +378,13 @@ pub(super) fn tui_text(ctx: &mut FnCtx<'_>, args: &[Expr]) -> Result<String> {
                     });
                 }
                 let blk = ctx.block();
-                let on = blk.select(I1, &any.expect("a flag"), DOUBLE, &double_literal(bit), "0.0");
+                let on = blk.select(
+                    I1,
+                    &any.expect("a flag"),
+                    DOUBLE,
+                    &double_literal(bit),
+                    "0.0",
+                );
                 bits = blk.fadd(&bits, &on);
             }
             let fg = or_default(&r[0], or_default(&r[1], Expr::String(String::new())));

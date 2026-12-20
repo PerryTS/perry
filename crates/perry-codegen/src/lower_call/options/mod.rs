@@ -102,7 +102,12 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
         Expr::Object(props) => Expr::Object(
             props
                 .iter()
-                .map(|(key, v)| (key.clone(), option_value_at(ctx, v, property_of(at.clone(), key))))
+                .map(|(key, v)| {
+                    (
+                        key.clone(),
+                        option_value_at(ctx, v, property_of(at.clone(), key)),
+                    )
+                })
                 .collect(),
         ),
         Expr::Array(elems, layout) => Expr::Array(
@@ -136,7 +141,12 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
                     names
                         .iter()
                         .zip(args.iter())
-                        .map(|(key, v)| (key.clone(), option_value_at(ctx, v, property_of(at.clone(), key))))
+                        .map(|(key, v)| {
+                            (
+                                key.clone(),
+                                option_value_at(ctx, v, property_of(at.clone(), key)),
+                            )
+                        })
                         .collect(),
                 ),
                 None => at,
@@ -255,7 +265,13 @@ pub(crate) fn if_config_defined(
     f: impl FnOnce(&mut FnCtx<'_>) -> Result<()>,
 ) -> Result<()> {
     let cond = config_defined(ctx, value)?;
-    branch_values(ctx, &cond, &[], |ctx| f(ctx).map(|()| Vec::new()), |_| Ok(Vec::new()))?;
+    branch_values(
+        ctx,
+        &cond,
+        &[],
+        |ctx| f(ctx).map(|()| Vec::new()),
+        |_| Ok(Vec::new()),
+    )?;
     Ok(())
 }
 

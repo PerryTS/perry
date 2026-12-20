@@ -33,16 +33,15 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 // fire from children — `use super::name` (no `pub`) keeps the item
 // scoped to mod.rs only and `super::*` from siblings can't see it.
 pub(super) use super::{
-    apply_inline_style, branch_values, collect_closure_introduced_ids, config_defined,
-    config_or, config_reads_of, config_typeof_is, extract_literal_options, if_config_defined,
-    with_config_reads,
-    find_outer_writes_stmt, find_thread_hazard_in_body, get_raw_string_ptr,
-    hazardous_module_global_ids, lower_fetch_native_method, lower_native_module_dispatch,
-    lower_notification_schedule, lower_perry_ui_table_call, native_module_lookup,
-    perry_audio_table_lookup, perry_i18n_table_lookup, perry_ios_table_lookup,
-    perry_media_table_lookup, perry_plugin_instance_method_lookup, perry_plugin_table_lookup,
-    perry_system_table_lookup, perry_ui_instance_method_lookup, perry_ui_table_lookup,
-    perry_updater_table_lookup, ThreadClosureHazard,
+    apply_inline_style, branch_values, collect_closure_introduced_ids, config_defined, config_or,
+    config_reads_of, config_typeof_is, extract_literal_options, find_outer_writes_stmt,
+    find_thread_hazard_in_body, get_raw_string_ptr, hazardous_module_global_ids, if_config_defined,
+    lower_fetch_native_method, lower_native_module_dispatch, lower_notification_schedule,
+    lower_perry_ui_table_call, native_module_lookup, perry_audio_table_lookup,
+    perry_i18n_table_lookup, perry_ios_table_lookup, perry_media_table_lookup,
+    perry_plugin_instance_method_lookup, perry_plugin_table_lookup, perry_system_table_lookup,
+    perry_ui_instance_method_lookup, perry_ui_table_lookup, perry_updater_table_lookup,
+    with_config_reads, ThreadClosureHazard,
 };
 
 mod box_style;
