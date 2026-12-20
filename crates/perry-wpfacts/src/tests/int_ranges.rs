@@ -800,3 +800,75 @@ fn a_write_in_the_body_ends_the_end_relay() {
     );
     assert!(!covers(&bad, "iw", 0, U32_MAX + 2), "iw: {:?}", bad["iw"]);
 }
+
+/// `name` has an interval that reaches `range::BIG`: an integer of any
+/// magnitude (what R-KEY-INTEGRAL consumes).
+fn integral(r: &HashMap<String, Option<(i64, i64)>>, name: &str) -> bool {
+    use crate::model::range::BIG;
+    match r.get(name) {
+        Some(Some((lo, hi))) => *lo <= -BIG || *hi >= BIG,
+        Some(None) => false,
+        None => panic!("no binding {name} in {r:?}"),
+    }
+}
+
+/// R-KEY-INTEGRAL rests on this: an interval with a `BIG` bound still says
+/// integer and finite. A binding that can reach an infinity (a doubling
+/// product or sum), a fraction or NaN has no interval at all.
+#[test]
+fn a_big_bound_is_finite_and_integral() {
+    let r = ranges(
+        "function c(): boolean { return Math.random() < 2; }\n\
+         class Cur { len = 0; }\n\
+         function f(cur: Cur, t: number): number {\n\
+           let cursor = cur.len; for (let i = 0; i < t; i++) cursor++; cur.len = cursor;\n\
+           let pm = 1; while (c()) pm *= 2;\n\
+           let pa = 1; while (c()) pa += pa;\n\
+           let pf = 1; for (let i = 0; i < 2000; i++) pf += pf;\n\
+           let ps = 1; for (let i = 0; i < 2000; i++) ps = ps * ps + 1;\n\
+           let pc = cur.len; pc = pc + pc;\n\
+           let pd = cur.len; pd = pd * 3;\n\
+           let pe = cur.len; pe = pe - (0 - pe);\n\
+           let half = cur.len; half = half / 2;\n\
+           let frac = cur.len; if (c()) frac = 1.5;\n\
+           let nan = cur.len; if (c()) nan = NaN;\n\
+           let inf = cur.len; if (c()) inf = Infinity;\n\
+           let ninf = cur.len; if (c()) ninf = -Infinity;\n\
+           let big = cur.len; if (c()) big = 1e300;\n\
+           console.log(pm, pa, pf, ps, pc, pd, pe, half, frac, nan, inf, ninf, big);\n\
+           return cursor;\n\
+         }\n\
+         console.log(f(new Cur(), 3), f(new Cur(), 4));",
+    );
+    assert!(integral(&r, "cursor"), "cursor: {:?}", r["cursor"]);
+    for name in [
+        "pm", "pa", "pf", "ps", "pc", "pd", "pe", "half", "frac", "nan", "inf", "ninf", "big",
+    ] {
+        assert_eq!(r[name], None, "{name} can leave the finite integers");
+    }
+}
+
+/// A `-0` some use can observe never has an interval, also beside a `BIG`
+/// bound. (An unobserved one may keep it, `zero_sign`: an index key reads
+/// `-0` as index 0.)
+#[test]
+fn an_observed_negative_zero_has_no_interval() {
+    let r = ranges(
+        "function c(): boolean { return Math.random() < 2; }\n\
+         class Cur { len = 0; }\n\
+         function f(cur: Cur, t: number): void {\n\
+           const neg = c() ? -3 : -5;\n\
+           let za = cur.len; if (c()) za = neg * 0;\n\
+           let zb = cur.len; if (c()) zb = Math.round(-0.4);\n\
+           let zc = cur.len; if (c()) zc = -0;\n\
+           let zd = cur.len; if (c()) zd = 0 * -1;\n\
+           let ze = cur.len; if (c()) ze = -(t & 0);\n\
+           const zf = neg * 0; const zg = Math.round(-0.4); const zh = -0; const zi = 0 * -1;\n\
+           console.log(za, zb, zc, zd, ze, zf, zg, zh, zi, Object.is(za, -0), 1 / zf);\n\
+         }\n\
+         f(new Cur(), 3); f(new Cur(), 4);",
+    );
+    for name in ["za", "zb", "zc", "zd", "ze", "zf", "zg", "zh", "zi"] {
+        assert_eq!(r[name], None, "{name} can be an observed -0");
+    }
+}
