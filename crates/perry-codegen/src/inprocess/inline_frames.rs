@@ -58,10 +58,14 @@ use llvm_sys::prelude::*;
 use llvm_sys::LLVMAttributeFunctionIndex;
 use std::collections::{HashMap, HashSet};
 
+/// Scope (subprogram or lexical block) -> its function's name. By name: the
+/// function may be deleted before [`stamp`] asks (its metadata lives as long
+/// as the context).
+pub(super) type Scopes = HashMap<usize, String>;
+
 /// What [`prepare`] did, for [`stamp`] and [`finish`].
 pub(super) struct Prepared {
-    /// Scope (subprogram or lexical block) -> its function's name.
-    scopes: HashMap<usize, String>,
+    scopes: Scopes,
     /// The functions that own a JS frame ([`owns_frame`]), by name: an
     /// inlined body may be deleted before [`stamp`] asks.
     frames: HashSet<String>,
@@ -215,10 +219,16 @@ fn has_stack_maps(f: LLVMValueRef) -> bool {
 ///
 /// `inline` runs `always-inline`; the bodies with a frame or with stack maps
 /// are not inlinable while it runs.
+///
+/// Returns the scopes of the module's own debug info ([`own_scopes`]), read
+/// before that first inlining: it deletes a local forwarder whose every call
+/// it inlined, and a body that follows the forwarder into a caller has the
+/// deleted function's scope in its `inlinedAt` chain.
 pub(super) fn inline_forwarders(
     module: &Module<'_>,
     inline: &dyn Fn() -> Result<()>,
-) -> Result<()> {
+) -> Result<Scopes> {
+    let scopes = own_scopes(module);
     let always = enum_kind("alwaysinline");
     let inlinable: Vec<LLVMValueRef> = functions(module)
         .into_iter()
@@ -237,7 +247,7 @@ pub(super) fn inline_forwarders(
             .any(|c| held.contains(&(c as usize)))
     });
     if !routes {
-        return Ok(());
+        return Ok(scopes);
     }
     for &f in &bodies {
         unsafe { LLVMRemoveEnumAttributeAtIndex(f, LLVMAttributeFunctionIndex, always) };
@@ -248,11 +258,38 @@ pub(super) fn inline_forwarders(
     for &f in &bodies {
         unsafe { LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, attr) };
     }
-    ran
+    ran.map(|()| scopes)
 }
 
-/// Before `always-inline`. `None` when no body can be inlined at all.
-pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
+/// The scopes of a module that already has debug info: each definition's
+/// subprogram, and the lexical blocks its own instructions name. Empty for a
+/// module without debug info ([`prepare`] makes those scopes itself).
+fn own_scopes(module: &Module<'_>) -> Scopes {
+    let mut scopes = Scopes::new();
+    for f in functions(module) {
+        let sp = unsafe { LLVMGetSubprogram(f) };
+        if !is_definition(f) || sp.is_null() {
+            continue;
+        }
+        let name = name_of(f);
+        scopes.insert(sp as usize, name.clone());
+        for inst in instructions(f) {
+            unsafe {
+                let loc = LLVMInstructionGetDebugLoc(inst);
+                if !loc.is_null() && LLVMDILocationGetInlinedAt(loc).is_null() {
+                    scopes
+                        .entry(LLVMDILocationGetScope(loc) as usize)
+                        .or_insert_with(|| name.clone());
+                }
+            }
+        }
+    }
+    scopes
+}
+
+/// Before `always-inline`, with the scopes [`inline_forwarders`] read. `None`
+/// when no body can be inlined at all.
+pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepared> {
     let always = enum_kind("alwaysinline");
     let all = functions(module);
     let inlinable: HashSet<usize> = all
@@ -478,13 +515,12 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
         );
     }
 
-    // Scopes. A module with debug symbols keeps its own; the scope map then
-    // also learns its lexical blocks from the locations already present.
+    // Scopes. A module with debug symbols keeps its own, which `scopes`
+    // already holds (`own_scopes`).
     let had_debug = unsafe {
         let name = "llvm.dbg.cu";
         !LLVMGetNamedMetadata(module.as_mut_ptr(), name.as_ptr().cast(), name.len()).is_null()
     };
-    let mut scopes: HashMap<usize, String> = HashMap::new();
     unsafe {
         let builder = LLVMCreateDIBuilderDisallowUnresolved(module.as_mut_ptr());
         let mut file: LLVMMetadataRef = std::ptr::null_mut();
@@ -563,11 +599,6 @@ pub(super) fn prepare(module: &Module<'_>) -> Option<Prepared> {
             for inst in instructions(f) {
                 let loc = LLVMInstructionGetDebugLoc(inst);
                 if !loc.is_null() {
-                    if LLVMDILocationGetInlinedAt(loc).is_null() {
-                        scopes
-                            .entry(LLVMDILocationGetScope(loc) as usize)
-                            .or_insert_with(|| name.clone());
-                    }
                     continue;
                 }
                 if line_zero.is_null() {
