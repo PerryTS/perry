@@ -672,7 +672,7 @@ pub extern "C" fn js_uint8array_new(val: f64) -> *mut BufferHeader {
     // Plain IEEE double (upper16 < 0x7FFC or > 0x7FFF) — numeric length.
     // Node applies ToIndex (NaN → 0, truncate toward zero) and throws a
     // RangeError on a negative / out-of-range length (#3662).
-    if !(0x7FFC..=0x7FFF).contains(&top16) {
+    if crate::value::JSValue::from_bits(bits).is_number() {
         // `uint8array_length_or_throw` already throws for lengths above
         // `i32::MAX` (#5067), so the cast is in range here.
         let len = uint8array_length_or_throw(val);
