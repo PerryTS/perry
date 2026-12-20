@@ -39,6 +39,13 @@ const w = new Writer(4);
 w.put(1, 2);
 w.grow(process.argv.length * 9);
 w.put(9, 3);
+function emit(sink: any, v: number): void { const bytes = sink.bytes; bytes[1] = v; }
+class Sink { bytes: any; constructor() { this.bytes = new Uint8Array(8); } }
+class Counter { total = 0; }
+function emitAll(sink: Sink | Counter): void { emit(sink, 3); }
+emitAll(new Sink());
+function only(x: any): void { x[2] = 1; }
+try { emitAll(new Counter()); only(undefined); } catch (e) { console.log("threw"); }
 console.log(un.length, nu.length, bo.length, st.length, mi.length, ex.length, bf.length,
   cp.length, vo.length, ab.length, ua.length, ub.length, tp.length, w.buf.length);
 "#;
@@ -114,6 +121,16 @@ fn a_birth_from_any_primitive_is_an_owner() {
 #[test]
 fn the_writer_shape_is_a_nullish_owner_site() {
     assert_eq!(solve(None).site("out[i]"), "kind=1 nullish");
+}
+
+/// A copy of a site whose receiver is `undefined` alone (a sink without the
+/// field) adds the nullish bit and no more; a site with no other copy has no
+/// kind.
+#[test]
+fn a_nullish_only_copy_adds_the_bit() {
+    let s = solve(None);
+    assert_eq!(s.site("bytes[1] = v"), "kind=1 nullish");
+    assert_eq!(s.site("x[2]"), "refused=receiver:nullish-only");
 }
 
 #[test]

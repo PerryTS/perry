@@ -104,3 +104,31 @@ attempt("partial loop", () => {
   }
 });
 console.log("end", out[5], out[63]);
+
+// One call of the writer passes an object whose `bytes` is undefined: that
+// copy of the site always throws, the other keeps the owner's kind.
+class Sink {
+  bytes: Uint8Array;
+  n = 0;
+  constructor(size?: number) {
+    this.bytes = new Uint8Array(size as any);
+  }
+}
+class Counter {
+  n = 0;
+}
+function emit(sink: any, count: number): void {
+  const bytes = sink.bytes;
+  for (let i = 0; i < count; i++) {
+    sink.n++;
+    bytes[i] = i + 250;
+  }
+}
+const sink = new Sink(6);
+const none = new Sink();
+const counter = new Counter();
+attempt("sink", () => emit(sink, 8));
+attempt("empty sink", () => emit(none, 8));
+attempt("counter", () => emit(counter, 8));
+attempt("counter, no store", () => emit(counter, 0));
+console.log(sink.bytes.join(), sink.n, none.bytes.length, none.n, counter.n);

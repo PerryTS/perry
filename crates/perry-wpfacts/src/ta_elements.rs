@@ -23,6 +23,9 @@
 //! [`NULLISH`]: codegen tests the receiver for a heap pointer (any pointer
 //! is such an owner) and sends `null` and `undefined` to the site's runtime
 //! exit, which throws. No other primitive is admitted.
+//! This is a property of the union of the site's copies: a copy (an inlined
+//! call, a summary instance) whose receiver is `null` / `undefined` alone
+//! only sets the bit. A site all of whose copies are so stays refused.
 //!
 //! What the fact does not cover stays with codegen's run-time tests: the key
 //! (an integral Number below the cell's live length; a detached owner has
@@ -290,6 +293,9 @@ impl Views {
     }
 }
 
+/// `node_kind` of a copy whose receiver holds `null` / `undefined` alone.
+const NULLISH_ONLY: &str = "receiver:nullish-only";
+
 /// The kind every object value of node `n` has, whether the node also
 /// holds `null` or `undefined` (and no other primitive), and whether a view
 /// is among its values (R-TA-VIEW), or why not.
@@ -302,7 +308,7 @@ fn node_kind(m: &Model, views: &Views, n: NodeId) -> Result<(u8, bool, bool), &'
     if node.pts.is_empty() {
         // `null` / `undefined` alone: every access throws.
         return Err(if nullish {
-            "receiver:primitive"
+            NULLISH_ONLY
         } else {
             "receiver:empty"
         });
@@ -403,6 +409,11 @@ pub(crate) fn collect(
     let mut sites: BTreeMap<(u32, u32), Result<(u8, bool, bool), &'static str>> = BTreeMap::new();
     let mut seen: BTreeMap<(u32, u32), u8> = BTreeMap::new();
     for (key, copies) in recvs {
+        // R-TA-SITE-NULLISH holds for the union of the copies' values: a copy
+        // whose receiver is `null` / `undefined` alone adds only the nullish
+        // bit to what the other copies hold (each access there throws). A
+        // site with no other copy has no kind.
+        let mut nullish_copy = false;
         for n in m.dead_copies_dropped(copies) {
             let here = node_kind(m, &views, n);
             if sabotage {
@@ -410,12 +421,22 @@ pub(crate) fn collect(
                     seen.entry(key).or_insert(k);
                 }
             }
+            if here == Err(NULLISH_ONLY) {
+                nullish_copy = true;
+                continue;
+            }
             let slot = sites.entry(key).or_insert(here);
             *slot = match (*slot, here) {
                 (Err(why), _) | (Ok(_), Err(why)) => Err(why),
                 (Ok((a, x, va)), Ok((b, y, vb))) if a == b => Ok((a, x || y, va || vb)),
                 (Ok(_), Ok(_)) => Err("receiver:mixed-kinds"),
             };
+        }
+        if nullish_copy {
+            match sites.entry(key).or_insert(Err(NULLISH_ONLY)) {
+                Ok((_, nullish, _)) => *nullish = true,
+                Err(_) => {}
+            }
         }
     }
     for ((mi, offset), verdict) in sites {
