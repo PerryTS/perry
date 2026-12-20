@@ -58,6 +58,7 @@ mod await_site;
 mod binding_write_gap;
 mod birth_elements;
 mod birth_site;
+mod buf_inherited;
 mod body_activation;
 mod body_identity;
 mod body_packets;
