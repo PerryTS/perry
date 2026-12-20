@@ -187,6 +187,12 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
             }
             _ => return f64::from_bits(crate::value::TAG_UNDEFINED),
         }
+    } else if (obj_handle as u64) >> 48 != 0 {
+        // A Number: codegen hands a receiver that is no heap pointer over
+        // with its own bits (`classref_preserving_handle`), and a positive
+        // double has top bits below the NaN-box band. No heap address has
+        // them, so its low 48 bits are no object; a Number has no own index.
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     } else {
         obj_handle as u64
     };
