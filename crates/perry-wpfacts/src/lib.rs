@@ -52,6 +52,7 @@ pub mod host;
 mod imported_consts;
 mod k3_census;
 mod ledger;
+mod laps;
 pub mod list_caps;
 mod member_ops;
 mod method_sites;
@@ -327,6 +328,9 @@ pub struct Stats {
     pub gen_ms: f64,
     pub solve_ms: f64,
     pub derive_ms: f64,
+    /// Wall time of each step of the derive, in the order they ran
+    /// (`laps::Laps`).
+    pub derive_steps: Vec<(&'static str, f64)>,
     pub pops: u64,
     /// Summary instances, the shared ones among them, and calls expanded
     /// into their caller's summary.
@@ -1520,6 +1524,7 @@ fn compute_act<'a>(
         g.m.aborted = true;
     }
     let t2 = std::time::Instant::now();
+    let mut laps = laps::Laps::new();
     g.resolve_param_guards();
     // I32 at rest (PR A): a field's representation (`FieldFacts::rep`, a
     // Number field's I32 or an `Arr` field's `elem`) reads int demand, so
@@ -1544,10 +1549,11 @@ fn compute_act<'a>(
     if demand_first && !g.m.aborted && g.int_ranges && demand::enabled() {
         demand::solve(&mut g.m);
     }
+    laps.lap("zero-sign+demand");
     let (mut templates, mut sites) = if g.m.aborted {
         (Vec::new(), Vec::new())
     } else {
-        derive::derive(&mut g)
+        derive::derive(&mut g, &mut laps)
     };
     k3_census::write(&g);
     // Value records: a verdict per literal template, after
@@ -1565,6 +1571,7 @@ fn compute_act<'a>(
         .map(|a| (a.tmpl, a.elems_of))
         .collect();
     records::mark_fields(&g.m, &mut templates);
+    laps.lap("records");
     if g.m.value_records && std::env::var("PERRY_VALUE_RECORDS_TRACE").as_deref() == Ok("1") {
         for l in records::ledger_lines(&templates, &record_arrays) {
             eprintln!("perry: wpfacts: {}", l.trim_start_matches("# "));
@@ -1575,6 +1582,7 @@ fn compute_act<'a>(
     } else {
         derive::element_facts(&g)
     };
+    laps.lap("elements");
     if !demand_first && !g.m.aborted && g.int_ranges && demand::enabled() {
         demand::solve(&mut g.m);
     }
@@ -1585,7 +1593,9 @@ fn compute_act<'a>(
         (g.m.rest_tmpls, g.m.rest_refused) = (rest, refused);
         rest_elems::mark_fields(&g.m, &mut templates);
     }
+    laps.lap("rest-elems");
     let mut bindings = bindings::collect(&g, cfg.verify_facts);
+    laps.lap("bindings");
     // NXETAG1: TRUNC-ONLY locals take the facts of the program whose
     // writes of them are `| 0` (`trunc_locals`); before every pass that
     // reads a binding's representation.
@@ -1616,6 +1626,7 @@ fn compute_act<'a>(
         );
     }
     rest_elems::export(&g, &mut bindings);
+    laps.lap("int-webs");
     records::export(&g, &mut bindings);
     fill_births::export(&g.m, &mut bindings);
     push_fills::export(&g.m, &mut bindings);
@@ -1626,6 +1637,7 @@ fn compute_act<'a>(
         rest_fields::admit(&g, &mut templates)
     };
     rest_fields::export_reads(&g, &templates, &mut bindings);
+    laps.lap("rest-fields");
     let mut rep_probe = if cfg.diagnostics && !g.m.aborted {
         let mut p = bindings::rep_probe(&g);
         p.extend(rest_lanes);
@@ -1646,6 +1658,7 @@ fn compute_act<'a>(
             cfg.sabotage.as_deref() == Some("fieldreadcall"),
             cfg.sabotage.as_deref() == Some("arrb1"),
         );
+        laps.lap("field-read-calls");
     }
     if canonical_numbers::enabled() {
         canonical_numbers::collect(
@@ -1654,6 +1667,7 @@ fn compute_act<'a>(
             cfg.sabotage.as_deref(),
             cfg.diagnostics.then_some(&mut rep_probe),
         );
+        laps.lap("canonical-numbers");
     }
     if call_kinds::enabled() {
         call_kinds::collect(
@@ -1662,11 +1676,15 @@ fn compute_act<'a>(
             cfg.sabotage.as_deref(),
             cfg.diagnostics.then_some(&mut rep_probe),
         );
+        laps.lap("call-kinds");
     }
     list_caps::collect(&g, &mut bindings, cfg.diagnostics.then_some(&mut rep_probe));
+    laps.lap("list-caps");
     if cfg.verify_facts {
         element_floors::collect(&g, &mut bindings);
+        laps.lap("element-floors");
         let (on_sites, flagged) = zero_absorbs::collect(&g, &mut bindings);
+        laps.lap("zero-absorbs");
         if cfg.diagnostics && g.m.zero_sign {
             let [binary, step, other] = g.m.zs_absorb_kinds;
             rep_probe.push(format!(
@@ -1677,6 +1695,7 @@ fn compute_act<'a>(
     }
     if g.m.const_numbers {
         const_numbers::collect(&g, &mut bindings);
+        laps.lap("const-numbers");
     }
     for &(mi, f, ret) in &g.m.switch_totals {
         let open = g.m.nodes[ret as usize].prim & model::prim::UNDEF != 0;
@@ -1689,24 +1708,28 @@ fn compute_act<'a>(
         b.switch_totals.dedup();
     }
     const_arrays::collect(&g, &mut bindings);
+    laps.lap("const-arrays");
     held_lengths::collect(
         &g,
         &mut bindings,
         cfg.sabotage.as_deref() == Some("heldlen"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    laps.lap("held-lengths");
     named_lengths::collect(
         &g,
         &mut bindings,
         cfg.sabotage.as_deref() == Some("namedlen"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    laps.lap("named-lengths");
     gen_sources::collect(
         &g,
         &mut bindings,
         cfg.sabotage.as_deref() == Some("gensrc"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    laps.lap("gen-sources");
     quiet_sites::collect(
         &g,
         &sites,
@@ -1714,29 +1737,38 @@ fn compute_act<'a>(
         cfg.sabotage.as_deref(),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    laps.lap("quiet-sites");
     method_sites::collect(
         &g,
         &mut bindings,
         cfg.sabotage.as_deref(),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    laps.lap("method-sites");
     ta_elements::collect(
         &g,
         &mut bindings,
         cfg.sabotage.as_deref() == Some("taelement"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    laps.lap("ta-elements");
     site_reps::collect(
         &g,
         &mut bindings,
         cfg.sabotage.as_deref() == Some("sitearr"),
         cfg.diagnostics.then_some(&mut rep_probe),
     );
+    laps.lap("site-reps");
     element_keys::collect(&g, &mut bindings);
+    laps.lap("element-keys");
     element_keys::collect_signs(&g, &mut bindings);
+    laps.lap("element-keys-signs");
     element_keys::collect_wide(&g, &mut bindings);
+    laps.lap("element-keys-wide");
     r#gen::in_bounds::collect(&g, &mut bindings);
+    laps.lap("in-bounds");
     r#gen::in_bounds::collect_reads(&g, &mut bindings);
+    laps.lap("in-bounds-reads");
     if !g.m.aborted && signatures::enabled() {
         signatures::collect(
             &g,
@@ -1745,10 +1777,12 @@ fn compute_act<'a>(
             cfg.sabotage.as_deref(),
             cfg.diagnostics.then_some(&mut rep_probe),
         );
+        laps.lap("signatures");
     }
     // Last: the linked names take the facts every pass above gave the
     // exporters' bindings.
     imported_consts::collect(&g, &mut bindings);
+    laps.lap("imported-consts");
     if g.m.aborted {
         // Over budget: claim nothing (sound), keep the shapes for the dump.
         templates.clear();
@@ -1777,6 +1811,7 @@ fn compute_act<'a>(
         gen_ms,
         solve_ms,
         derive_ms,
+        derive_steps: laps.steps,
         pops: g.m.pops,
         instances: g.m.sum.insts.len() as u64,
         shared_instances: g
