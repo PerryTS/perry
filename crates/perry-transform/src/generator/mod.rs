@@ -52,8 +52,9 @@ pub(crate) use lower::{
     transform_generator_function_with_extra_captures,
 };
 pub(crate) use per_iteration::{
-    collect_per_iteration_ids, collect_written_suspended_loop_captures,
-    rewrite_written_captures_to_cells, snapshot_suspended_loop_captures,
+    bind_catch_params_per_entry, collect_per_iteration_ids,
+    collect_written_suspended_loop_captures, rewrite_written_captures_to_cells,
+    snapshot_suspended_loop_captures,
 };
 pub(crate) use rewrite_returns::{
     body_contains_return, is_iter_result, prepend_done_before_returns,
