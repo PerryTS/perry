@@ -976,7 +976,7 @@ pub(crate) fn collect_type_facts(
             int_valued_i64_locals,
             unsigned_i32_locals,
             u32_lane_locals: super::i32_locals::collect_u32_lane_locals(stmts),
-            bigint64_locals: super::bigint64_locals::collect(stmts, params, &integer_locals),
+            bigint64_locals: super::bigint64_locals::collect(stmts, params, &integer_locals, None),
             not_bigint_locals,
             int_valued_ta_locals,
             loop_bounded_i32_locals,

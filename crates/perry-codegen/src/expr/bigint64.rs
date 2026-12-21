@@ -28,8 +28,14 @@ impl Env for Ctx<'_, '_> {
     fn local(&self, id: u32) -> Option<Fit> {
         super::int64_local::bigint_fit(self.0, id)
     }
-    fn int32_local(&self, id: u32) -> bool {
-        self.0.native_facts.integer_locals().contains(&id)
+    fn int_local(&self, id: u32) -> Option<(i64, i64)> {
+        if self.0.native_facts.integer_locals().contains(&id) {
+            return Some((i32::MIN.into(), i32::MAX.into()));
+        }
+        if self.0.wpfacts_off {
+            return None;
+        }
+        proof::program_int_range(&self.0.wpfacts, id)
     }
     fn elements(&self, object: &Expr) -> Option<Fit> {
         let Expr::LocalGet(id) = object else {
