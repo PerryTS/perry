@@ -324,10 +324,62 @@ impl Model {
     /// or a Symbol). Named: that string (or the well-known symbol); else any
     /// string or symbol. A computed key's value is never passed itself: a
     /// Number index reaches the trap as its string (`p[2]` passes `"2"`).
+    ///
+    /// Rule PX-KEY-NUM (ECMA-262 10.5.5-10.5.10: each trap gets P itself;
+    /// 7.1.19 ToPropertyKey of a Number is its ToString, 6.1.6.1.20, a
+    /// canonical numeric String, 7.1.21): the key of a Number-keyed access
+    /// is a String of the Number key's names (`number_key_strs`), never a
+    /// Symbol and never a name such as "join" or "length". A computed read
+    /// under it in the trap (`t[k]`, `Reflect.get( t, k, r )`) is an element
+    /// read, not a read of every member of the target's chain. A computed
+    /// key node gives its key per value (monotone): a String or a Symbol
+    /// is itself (with its entries, its identity), a Number its text, any
+    /// other value (`guard::KEY_COERCED`) some String or Symbol. Negative
+    /// control `PERRY_FACTS_SABOTAGE=px_key_num`: any String or Symbol.
     fn proxy_key_arg(&mut self, key: Key, idx: NodeId) -> NodeId {
         let k = self.node_l("proxy-key");
         if idx != NO_NODE {
-            self.add_prim(k, prim::STR | prim::SYMBOL);
+            if self.px_key_num_sabotage {
+                self.add_prim(k, prim::STR | prim::SYMBOL);
+                return k;
+            }
+            self.cons(
+                idx,
+                Cons::TypeIs {
+                    mask: prim::STR | prim::SYMBOL,
+                    dst: k,
+                },
+            );
+            let num = self.node_l("proxy-key-number");
+            let names = self.number_key_strs();
+            self.add_s(num, &[], prim::STR, names);
+            self.cons(
+                idx,
+                Cons::Guard {
+                    test: crate::model::guard::IS_NUM,
+                    from: num,
+                    dst: k,
+                },
+            );
+            let other = self.node_l("proxy-key-coerced");
+            self.add_prim(other, prim::STR | prim::SYMBOL);
+            self.cons(
+                idx,
+                Cons::Guard {
+                    test: crate::model::guard::KEY_COERCED,
+                    from: other,
+                    dst: k,
+                },
+            );
+            return k;
+        }
+        let number = !self.px_key_num_sabotage
+            && (key == Key::Any(self.number_key_shape())
+                || self.is_elem_key(key)
+                || self.is_digits_key(key));
+        if number {
+            let names = self.number_key_strs();
+            self.add_s(k, &[], prim::STR, names);
             return k;
         }
         match key {
@@ -345,6 +397,16 @@ impl Model {
             {
                 let syms = self.str_set(&[a]);
                 self.add_sy(k, &[], prim::SYMBOL, STRS_NONE, syms);
+            }
+            // A constant index (`[[Index i]]`, rule R-NUM-KEY: the store or
+            // read of the one Number `i`) is the key ToString( i ), its
+            // decimal digits (7.1.19, 6.1.6.1.20): the trap gets that
+            // String, never the internal name of the slot.
+            Key::Named(a) if self.index_slot_atom(a).is_some() => {
+                let i = self.index_slot_atom(a).unwrap_or(0);
+                let digits = self.atom(&i.to_string());
+                let s = self.str_set(&[digits]);
+                self.add_s(k, &[], prim::STR, s);
             }
             // The String and its one entry arrive together, as at a string
             // literal (`Gen::str_literal`): a String added without an entry
