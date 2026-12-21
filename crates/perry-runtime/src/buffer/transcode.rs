@@ -1,14 +1,9 @@
 //! Issue #1210: `buffer.transcode(source, fromEnc, toEnc)`.
 //!
 //! Node's `node:buffer` module exports a `transcode` helper that
-//! re-encodes the bytes of a Buffer from one supported encoding into
-//! another. The Node implementation accepts a wide encoding matrix
-//! (icu-backed); we land a deterministic subset that covers the
-//! published Deno node-compat fixtures and the common JS-string-bridge
-//! use cases without taking an icu dependency:
-//!
-//!   - `utf16le` / `ucs2` / `ucs-2` / `utf-16le` → `utf8` / `utf-8`
-//!   - `utf8` / `utf-8` / `ascii` / `latin1` / `binary` → `utf16le` / `ucs2`
+//! re-encodes the bytes of a Buffer from one encoding into another. Node's
+//! matrix is ICU-backed; this covers every pair of `utf8`, `utf16le`,
+//! `latin1` and `ascii` (and their aliases) without an ICU dependency.
 //!
 //! Unsupported encodings/pairs throw Node's ICU-style
 //! `U_ILLEGAL_ARGUMENT_ERROR`, while invalid sources throw
@@ -16,11 +11,12 @@
 
 use super::*;
 
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
 enum TranscodeEnc {
     Utf8,
     Utf16Le,
     Latin1,
+    Ascii,
     Other,
 }
 
@@ -44,7 +40,8 @@ fn classify_encoding(value: f64) -> TranscodeEnc {
         match lower {
             b"utf8" | b"utf-8" => TranscodeEnc::Utf8,
             b"utf16le" | b"utf-16le" | b"ucs2" | b"ucs-2" => TranscodeEnc::Utf16Le,
-            b"latin1" | b"binary" | b"ascii" => TranscodeEnc::Latin1,
+            b"latin1" | b"binary" => TranscodeEnc::Latin1,
+            b"ascii" => TranscodeEnc::Ascii,
             _ => TranscodeEnc::Other,
         }
     }
@@ -113,16 +110,15 @@ fn buffer_from_bytes(out: &[u8]) -> *mut BufferHeader {
     .cast_mut()
 }
 
-fn utf16le_to_utf8(bytes: &[u8]) -> Vec<u8> {
+fn utf16le_decode(bytes: &[u8]) -> String {
     // Walk u16 code units, lossy-decode (unpaired surrogates → U+FFFD)
     // to mirror Node/ICU's "lossy" default for the buffer.transcode
     // path. Odd-length input drops the trailing byte, matching Node.
     let chunks = bytes.chunks_exact(2);
     let u16_iter = chunks.map(|c| u16::from_le_bytes([c[0], c[1]]));
-    let decoded: String = char::decode_utf16(u16_iter)
+    char::decode_utf16(u16_iter)
         .map(|r| r.unwrap_or('\u{FFFD}'))
-        .collect();
-    decoded.into_bytes()
+        .collect()
 }
 
 fn utf8_to_utf16le(bytes: &[u8]) -> Vec<u8> {
@@ -138,21 +134,6 @@ fn latin1_to_utf16le(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() * 2);
     for &b in bytes {
         out.extend_from_slice(&(b as u16).to_le_bytes());
-    }
-    out
-}
-
-fn latin1_to_utf8(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    for &b in bytes {
-        if b < 0x80 {
-            out.push(b);
-        } else {
-            // Latin-1 maps 0x80..0xFF → U+0080..U+00FF, which is a
-            // 2-byte UTF-8 sequence.
-            out.push(0xC0 | (b >> 6));
-            out.push(0x80 | (b & 0x3F));
-        }
     }
     out
 }
@@ -175,39 +156,45 @@ pub extern "C" fn js_buffer_transcode(
         throw_transcode_error();
     }
 
-    if from == to {
-        return buffer_from_bytes(&src_bytes);
-    }
+    buffer_from_bytes(&transcode_bytes(&src_bytes, from, to))
+}
 
-    let out: Vec<u8> = match (from, to) {
-        (TranscodeEnc::Utf16Le, TranscodeEnc::Utf8) => utf16le_to_utf8(&src_bytes),
-        (TranscodeEnc::Utf8, TranscodeEnc::Utf16Le) => utf8_to_utf16le(&src_bytes),
-        (TranscodeEnc::Latin1, TranscodeEnc::Utf16Le) => latin1_to_utf16le(&src_bytes),
-        (TranscodeEnc::Latin1, TranscodeEnc::Utf8) => latin1_to_utf8(&src_bytes),
-        // utf8/utf16le → latin1: lossy narrow per Node — only the low byte
-        // of each code unit is kept; code points > 0xFF emit '?'.
-        (TranscodeEnc::Utf16Le, TranscodeEnc::Latin1) => {
-            let chunks = src_bytes.chunks_exact(2);
-            let mut out = Vec::with_capacity(chunks.len());
-            for c in chunks {
-                let unit = u16::from_le_bytes([c[0], c[1]]);
-                out.push(if unit > 0xFF { b'?' } else { unit as u8 });
+/// Decodes `src_bytes` to code points and re-encodes them, as ICU does, so
+/// invalid input becomes U+FFFD (or `?` in a single-byte target) even when
+/// both encodings are the same. Latin-1 and ASCII sources widen byte for byte
+/// into UTF-16LE, and only a UTF-16LE target keeps an odd trailing byte (as
+/// U+FFFD).
+fn transcode_bytes(src_bytes: &[u8], from: TranscodeEnc, to: TranscodeEnc) -> Vec<u8> {
+    use TranscodeEnc::*;
+    let text: String = match (from, to) {
+        (Latin1 | Ascii, Utf16Le) => return latin1_to_utf16le(src_bytes),
+        (Utf8, _) => String::from_utf8_lossy(src_bytes).into_owned(),
+        (Latin1, _) => src_bytes.iter().map(|&b| b as char).collect(),
+        (Ascii, _) => src_bytes
+            .iter()
+            .map(|&b| if b < 0x80 { b as char } else { '\u{FFFD}' })
+            .collect(),
+        (Utf16Le, _) => {
+            let mut text = utf16le_decode(src_bytes);
+            if to == Utf16Le && src_bytes.len() % 2 == 1 {
+                text.push('\u{FFFD}');
             }
-            out
+            text
         }
-        (TranscodeEnc::Utf8, TranscodeEnc::Latin1) => {
-            let cow = String::from_utf8_lossy(&src_bytes);
-            let mut out = Vec::with_capacity(cow.len());
-            for ch in cow.chars() {
-                let cp = ch as u32;
-                out.push(if cp > 0xFF { b'?' } else { cp as u8 });
-            }
-            out
-        }
-        _ => throw_transcode_error(),
+        (Other, _) => throw_transcode_error(),
     };
-
-    buffer_from_bytes(&out)
+    let narrow = |max: u32| -> Vec<u8> {
+        text.chars()
+            .map(|ch| if ch as u32 <= max { ch as u8 } else { b'?' })
+            .collect()
+    };
+    match to {
+        Utf8 => text.into_bytes(),
+        Utf16Le => utf8_to_utf16le(text.as_bytes()),
+        Latin1 => narrow(0xFF),
+        Ascii => narrow(0x7F),
+        Other => throw_transcode_error(),
+    }
 }
 
 #[cfg(test)]
@@ -218,15 +205,15 @@ mod tests {
     fn utf16le_to_utf8_basic() {
         // "Hi" as UTF-16LE: H=0x48 0x00, i=0x69 0x00
         let bytes = [0x48u8, 0x00, 0x69, 0x00];
-        let out = utf16le_to_utf8(&bytes);
-        assert_eq!(out, b"Hi");
+        let out = utf16le_decode(&bytes);
+        assert_eq!(out, "Hi");
     }
 
     #[test]
     fn utf16le_to_utf8_odd_length_drops_trailing() {
         let bytes = [0x48u8, 0x00, 0x69];
-        let out = utf16le_to_utf8(&bytes);
-        assert_eq!(out, b"H");
+        let out = utf16le_decode(&bytes);
+        assert_eq!(out, "H");
     }
 
     #[test]
@@ -235,10 +222,39 @@ mod tests {
         assert_eq!(out, [0x48, 0x00, 0x69, 0x00]);
     }
 
+    /// Expected bytes are Node 26.12.1's `transcode(...).toString("hex")`.
     #[test]
-    fn latin1_to_utf8_high_byte() {
-        // 0xE9 = 'é' in Latin-1 → 0xC3 0xA9 in UTF-8.
-        let out = latin1_to_utf8(&[0xE9]);
-        assert_eq!(out, [0xC3, 0xA9]);
+    fn transcode_matches_node_on_invalid_and_narrowed_input() {
+        use TranscodeEnc::*;
+        let cases: &[(&[u8], TranscodeEnc, TranscodeEnc, &[u8])] = &[
+            (&[0xff], Utf8, Utf8, &[0xef, 0xbf, 0xbd]),
+            (
+                &[0x61, 0xff, 0x62],
+                Utf8,
+                Utf8,
+                &[0x61, 0xef, 0xbf, 0xbd, 0x62],
+            ),
+            (&[0x00, 0xd8], Utf16Le, Utf16Le, &[0xfd, 0xff]),
+            (
+                &[0x61, 0x00, 0x00],
+                Utf16Le,
+                Utf16Le,
+                &[0x61, 0x00, 0xfd, 0xff],
+            ),
+            (&[0x3d, 0xd8, 0x00, 0xde], Utf16Le, Latin1, b"?"),
+            (&[0x48, 0x00, 0x69], Utf16Le, Latin1, b"H"),
+            (&[0xff], Latin1, Latin1, &[0xff]),
+            (&[0xe9], Latin1, Utf8, &[0xc3, 0xa9]),
+            (&[0x41, 0x80], Ascii, Ascii, b"A?"),
+            (&[0xff, 0x41], Ascii, Utf8, &[0xef, 0xbf, 0xbd, 0x41]),
+            (&[0xff, 0x41], Ascii, Utf16Le, &[0xff, 0x00, 0x41, 0x00]),
+            (&[0xff, 0x41], Ascii, Latin1, b"?A"),
+            (&[0xff, 0x41], Latin1, Ascii, b"?A"),
+            (&[0xc3, 0xa9], Utf8, Ascii, b"?"),
+            (&[0xe9, 0x00], Utf16Le, Ascii, b"?"),
+        ];
+        for &(src, from, to, want) in cases {
+            assert_eq!(transcode_bytes(src, from, to), want, "{src:02x?}");
+        }
     }
 }

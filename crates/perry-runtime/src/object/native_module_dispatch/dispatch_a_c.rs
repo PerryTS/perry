@@ -472,6 +472,12 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
         }
         ("buffer", "isAscii") => crate::buffer::js_buffer_is_ascii(arg(0)),
         ("buffer", "isUtf8") => crate::buffer::js_buffer_is_utf8(arg(0)),
+        ("buffer", "atob" | "btoa") if args_len == 0 => {
+            crate::fs::validate::throw_type_error_with_code(
+                "The \"input\" argument must be specified",
+                "ERR_MISSING_ARGS",
+            )
+        }
         ("buffer", "atob") => crate::value::js_nanbox_string(crate::string::js_atob(arg(0)) as i64),
         ("buffer", "btoa") => crate::value::js_nanbox_string(crate::string::js_btoa(arg(0)) as i64),
         ("buffer", "resolveObjectURL") => {
