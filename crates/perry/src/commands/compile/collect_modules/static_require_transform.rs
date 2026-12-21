@@ -632,7 +632,58 @@ fn collect_create_require_aliases(source: &str) -> HashSet<String> {
     for inline in inline_re.find_iter(source) {
         aliases.insert(inline.as_str().to_string());
     }
+    collect_builtin_module_create_require_aliases(source, &mut aliases);
     aliases
+}
+
+/// `process.getBuiltinModule("module")` is the same module object as
+/// `require("module")`, so its `createRequire`, inline or through a binding,
+/// is one more alias. The alias text keeps the receiver it is written with,
+/// because the declaration and call patterns match it at the start of an
+/// expression.
+fn collect_builtin_module_create_require_aliases(source: &str, aliases: &mut HashSet<String>) {
+    if !source.contains("getBuiltinModule") {
+        return;
+    }
+    const MODULE: &str = r#"['"](?:node:)?module['"]"#;
+    const ID: &str = r"[A-Za-z_$][A-Za-z0-9_$]*";
+    const DOT: &str = r"\s*\??\.\s*";
+    static LOADER_DECL_RE: OnceLock<Regex> = OnceLock::new();
+    let loader_decl_re = LOADER_DECL_RE.get_or_init(|| {
+        Regex::new(&format!(
+            r"(?m)^[^\S\n]*(?:const|let|var)\s+(?P<name>{ID})(?:\s*:\s*[^=;\n]+)?\s*=\s*[^;\n]*?{DOT}getBuiltinModule\s*;?\s*$"
+        ))
+        .expect("getBuiltinModule binding regex")
+    });
+    let mut loaders = vec!["getBuiltinModule".to_string()];
+    for cap in loader_decl_re.captures_iter(source) {
+        if let Some(name) = cap.name("name").map(|m| m.as_str()) {
+            if !loaders.iter().any(|loader| loader == name) {
+                loaders.push(name.to_string());
+            }
+        }
+    }
+    for loader in loaders {
+        let receiver = format!(r"(?:\([^()\n]*\){DOT})?(?:{ID}{DOT})*");
+        let call = format!(
+            r"{receiver}\b{}\s*(?:\?\.\s*)?\(\s*{MODULE}\s*\)",
+            perry_perex::tooling::escape(&loader)
+        );
+        let inline_re = Regex::new(&format!(r"{call}{DOT}createRequire"))
+            .expect("getBuiltinModule createRequire regex");
+        for inline in inline_re.find_iter(source) {
+            aliases.insert(inline.as_str().to_string());
+        }
+        let binding_re = Regex::new(&format!(
+            r"(?m)^[^\S\n]*(?:const|let|var)\s+(?P<ns>{ID})(?:\s*:\s*[^=;\n]+)?\s*=\s*{call}\s*;?\s*$"
+        ))
+        .expect("getBuiltinModule module binding regex");
+        for cap in binding_re.captures_iter(source) {
+            if let Some(namespace) = cap.name("ns") {
+                aliases.insert(format!("{}.createRequire", namespace.as_str()));
+            }
+        }
+    }
 }
 
 fn collect_create_require_aliases_from_decls(
@@ -1168,6 +1219,11 @@ const { answer } = NodeModule.createRequire(import.meta.url)("demo-js");
             "const { createRequire: make } = require(\"node:module\");\nmake(__filename)(\"plain-cjs\");\n",
             "const NodeModule = require(\"node:module\");\nconst req = NodeModule.createRequire(__filename);\nreq(\"plain-cjs\");\n",
             "const req = require(\"node:module\").createRequire(__filename);\nreq(\"plain-cjs\");\n",
+            "const getBuiltinModule = (globalThis as any).process?.getBuiltinModule;\nconst req = getBuiltinModule('module').createRequire(import.meta.url);\ntry { req(\"plain-cjs\"); } catch {}\n",
+            "const load = process.getBuiltinModule;\nload(\"node:module\").createRequire(import.meta.url)(\"plain-cjs\");\n",
+            "const req = process.getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const req = (globalThis as any).process.getBuiltinModule(\"module\").createRequire(__filename);\nreq(\"plain-cjs\");\n",
+            "const NodeModule = process.getBuiltinModule(\"node:module\");\nconst req = NodeModule.createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
         ];
         for source in forms {
             let got = transform_static_literal_requires(source, &HashSet::new(), dir.path());

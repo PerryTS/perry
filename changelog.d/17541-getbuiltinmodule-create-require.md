@@ -1,0 +1,1 @@
+A literal `require` through `process.getBuiltinModule("module").createRequire(import.meta.url)`, inline, through a binding of the module or through a local alias of `getBuiltinModule`, makes the package part of the program like every other `createRequire` form, so a package that `resolve()` finds also loads (#17168).
