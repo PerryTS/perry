@@ -1,0 +1,1 @@
+The native gate benchmark runs K2 and K3 long enough to measure (their old counts were below Perry's start-up noise) and stops when a kernel's count is too low. K2's C loop addresses the array by byte offset, as Perry does, so LLVM vectorizes both sides alike. C is built with Homebrew's `llvm@23` when installed.
