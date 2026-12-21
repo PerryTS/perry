@@ -188,12 +188,12 @@ unsafe fn page_call(
     let id = page_id(callee)?;
     let scope = RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
-    let array = if count == 0 {
-        crate::array::js_array_alloc(0)
+    let words = if count == 0 {
+        &[][..]
     } else {
-        crate::array::js_array_from_f64(args, count as u32)
+        std::slice::from_raw_parts(args, count)
     };
-    let array = scope.root_nanbox_f64(js_nanbox_pointer(array as i64));
+    let array = scope.root_nanbox_f64(crate::closure::build_rest_array(words, false));
     let bits = perry_page_call(
         id,
         this.get_nanbox_u64(),
