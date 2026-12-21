@@ -19,6 +19,12 @@ const STRING_KIND: u8 = 12;
 #[path = "indexed_owner_sarray.rs"]
 mod sarray;
 const SARRAY_KIND: u8 = 13;
+#[path = "indexed_owner_lane.rs"]
+mod lane;
+use lane::Lane;
+#[path = "indexed_owner_number.rs"]
+mod number;
+use number::Number;
 
 #[derive(Default)]
 struct Plan {
@@ -31,7 +37,7 @@ struct Plan {
     inputs: BTreeSet<u32>,
     writes: BTreeSet<u32>,
     stores: BTreeSet<u32>,
-    i32_writes: BTreeMap<u32, bool>,
+    int_writes: BTreeMap<u32, Lane>,
     nested: BTreeMap<u32, i64>,
     carried: BTreeSet<u32>,
     depth: u32,
@@ -247,21 +253,15 @@ impl Plan {
                 if self.nested.contains_key(id) || !self.numeric(ctx, value) {
                     return false;
                 }
-                let signed = matches!(
-                    value.as_ref(),
-                    Expr::Binary {
-                        op: BinaryOp::BitAnd
-                            | BinaryOp::BitOr
-                            | BinaryOp::BitXor
-                            | BinaryOp::Shl
-                            | BinaryOp::Shr,
-                        ..
-                    }
-                );
-                self.i32_writes
+                let lane = Lane::of_write(value);
+                self.int_writes
                     .entry(*id)
-                    .and_modify(|v| *v &= signed)
-                    .or_insert(signed);
+                    .and_modify(|v| {
+                        if *v != lane {
+                            *v = Lane::F64;
+                        }
+                    })
+                    .or_insert(lane);
                 if self.depth != 0 {
                     self.carried.insert(*id);
                 }
@@ -676,89 +676,6 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
     Some((r.min, r.max))
 }
 
-#[derive(Clone)]
-enum Number {
-    F(String),
-    /// Finite Number interval entirely representable by signed i64 truncation.
-    Ranged {
-        value: String,
-        min: f64,
-        max: f64,
-    },
-    I(String),
-    U(String),
-    Index {
-        wide: String,
-        boxed: Box<Number>,
-    },
-    /// `cond ? a : b` of arms with different representations, converted per
-    /// use: ToInt32/ToNumber of a select is the select of the converted arms,
-    /// so a loop-invariant arm keeps its conversion invariant (hoistable).
-    Select {
-        cond: String,
-        a: Box<Number>,
-        b: Box<Number>,
-    },
-}
-impl Number {
-    fn range(&self) -> Option<(f64, f64)> {
-        match self {
-            Self::Ranged { min, max, .. } => Some((*min, *max)),
-            Self::I(_) => Some((i32::MIN as f64, i32::MAX as f64)),
-            Self::U(_) => Some((0.0, u32::MAX as f64)),
-            Self::Index { boxed, .. } => boxed.range(),
-            Self::Select { a, b, .. } => {
-                let ((p, q), (r, t)) = a.range().zip(b.range())?;
-                Some((p.min(r), q.max(t)))
-            }
-            Self::F(_) => None,
-        }
-    }
-    fn bounded(value: String, range: Option<(f64, f64)>) -> Self {
-        if let Some((min, max)) = range {
-            // i64::MAX rounds UP to 2^63 as f64: the upper bound is strict.
-            if min.is_finite()
-                && max.is_finite()
-                && min >= i64::MIN as f64
-                && max < -(i64::MIN as f64)
-            {
-                return Self::Ranged { value, min, max };
-            }
-        }
-        Self::F(value)
-    }
-
-    fn f64(&self, ctx: &mut FnCtx<'_>) -> String {
-        match self {
-            Self::F(v) | Self::Ranged { value: v, .. } => v.clone(),
-            Self::Index { boxed, .. } => boxed.f64(ctx),
-            Self::I(v) => ctx.block().sitofp(I32, v, DOUBLE),
-            Self::U(v) => ctx.block().uitofp(I32, v, DOUBLE),
-            Self::Select { cond, a, b } => {
-                let x = a.f64(ctx);
-                let y = b.f64(ctx);
-                ctx.block().select(I1, cond, DOUBLE, &x, &y)
-            }
-        }
-    }
-    fn i32(&self, ctx: &mut FnCtx<'_>) -> String {
-        match self {
-            Self::F(v) => ctx.toint32_wrap(v),
-            Self::Ranged { value, .. } => {
-                let wide = ctx.block().fptosi(DOUBLE, value, I64);
-                ctx.block().trunc(I64, &wide, I32)
-            }
-            Self::I(v) | Self::U(v) => v.clone(),
-            Self::Index { wide, .. } => ctx.block().trunc(I64, wide, I32),
-            Self::Select { cond, a, b } => {
-                let x = a.i32(ctx);
-                let y = b.i32(ctx);
-                ctx.block().select(I1, cond, I32, &x, &y)
-            }
-        }
-    }
-}
-
 fn boxed_binding(ctx: &mut FnCtx<'_>, id: u32) -> String {
     if let Some(slot) = ctx.numeric_accumulator_f64_slots.get(&id).cloned() {
         return ctx.block().load(DOUBLE, &slot);
@@ -1047,17 +964,9 @@ fn compare(
         Expr::Compare {
             op, left, right, ..
         } => {
-            let l = numeric(ctx, p, left, values, storage).f64(ctx);
-            let r = numeric(ctx, p, right, values, storage).f64(ctx);
-            let predicate = match op {
-                CompareOp::Eq | CompareOp::LooseEq => "oeq",
-                CompareOp::Ne | CompareOp::LooseNe => "une",
-                CompareOp::Lt => "olt",
-                CompareOp::Le => "ole",
-                CompareOp::Gt => "ogt",
-                CompareOp::Ge => "oge",
-            };
-            ctx.block().fcmp(predicate, &l, &r)
+            let l = numeric(ctx, p, left, values, storage);
+            let r = numeric(ctx, p, right, values, storage);
+            Number::compare(ctx, *op, &l, &r)
         }
         _ => unreachable!("validated numeric comparison"),
     }
@@ -1131,7 +1040,7 @@ fn index_value(
                 let v = v.clone();
                 ctx.block().fptosi(DOUBLE, &v, I64)
             }
-            n @ Number::Select { .. } => {
+            n @ (Number::Select { .. } | Number::Exact { .. }) => {
                 let v = n.clone().f64(ctx);
                 ctx.block().fptosi(DOUBLE, &v, I64)
             }
@@ -1166,7 +1075,7 @@ fn index_value(
                 Number::F(v) | Number::Ranged { value: v, .. } => {
                     ctx.block().fptosi(DOUBLE, &v, I64)
                 }
-                n @ Number::Select { .. } => {
+                n @ (Number::Select { .. } | Number::Exact { .. }) => {
                     let v = n.f64(ctx);
                     ctx.block().fptosi(DOUBLE, &v, I64)
                 }
@@ -1392,6 +1301,9 @@ fn numeric(
                     _ => return None,
                 })
             });
+            if let Some(n) = Number::exact(ctx, *op, &l, &r, range) {
+                return n;
+            }
             let l = l.f64(ctx);
             let r = r.f64(ctx);
             let value = match op {
@@ -1556,7 +1468,7 @@ fn emit_body(
     body: &[Stmt],
     values: &mut BTreeMap<u32, Number>,
     storage: &BTreeMap<u32, Storage>,
-    slots: &BTreeMap<u32, (String, bool)>,
+    slots: &BTreeMap<u32, (String, Lane)>,
     native_indices: &BTreeSet<u32>,
 ) {
     for stmt in body {
@@ -1575,26 +1487,16 @@ fn emit_body(
                     boxed
                 };
                 values.insert(*id, value);
-                if let Some((slot, int)) = slots.get(id) {
-                    let v = if *int {
-                        values[id].i32(ctx)
-                    } else {
-                        values[id].f64(ctx)
-                    };
-                    ctx.block().store(if *int { I32 } else { DOUBLE }, &v, slot);
+                if let Some((slot, lane)) = slots.get(id) {
+                    lane.store(ctx, &values[id], slot);
                 }
             }
             Stmt::Let { .. } => {}
             Stmt::Expr(e) => {
                 expression(ctx, p, e, values, storage);
                 if let Expr::LocalSet(id, _) | Expr::Update { id, .. } = e {
-                    if let Some((slot, int)) = slots.get(id) {
-                        let v = if *int {
-                            values[id].i32(ctx)
-                        } else {
-                            values[id].f64(ctx)
-                        };
-                        ctx.block().store(if *int { I32 } else { DOUBLE }, &v, slot);
+                    if let Some((slot, lane)) = slots.get(id) {
+                        lane.store(ctx, &values[id], slot);
                     }
                 }
             }
@@ -1646,10 +1548,9 @@ fn emit_body(
                 ctx.current_block = merge;
                 // Only scalar writes use shared native slots. Branch-local
                 // SSA values never escape their block, and promotion forms phis.
-                for (id, (slot, int)) in slots {
+                for (id, (slot, lane)) in slots {
                     if before.contains_key(id) {
-                        let v = ctx.block().load(if *int { I32 } else { DOUBLE }, slot);
-                        values.insert(*id, if *int { Number::I(v) } else { Number::F(v) });
+                        values.insert(*id, lane.load(ctx, slot));
                     }
                 }
             }
@@ -1674,10 +1575,9 @@ fn emit_body(
                 let ctr = ctx.block().load(I32, &ctr_slot);
                 let mut inner = before.clone();
                 inner.insert(*id, Number::I(ctr.clone()));
-                for (key, (slot, int)) in slots {
+                for (key, (slot, lane)) in slots {
                     if inner.contains_key(key) {
-                        let v = ctx.block().load(if *int { I32 } else { DOUBLE }, slot);
-                        inner.insert(*key, if *int { Number::I(v) } else { Number::F(v) });
+                        inner.insert(*key, lane.load(ctx, slot));
                     }
                 }
                 emit_body(ctx, p, body, &mut inner, storage, slots, native_indices);
@@ -1686,10 +1586,9 @@ fn emit_body(
                 let more = ctx.block().icmp_slt(I32, &next, &bound.to_string());
                 ctx.block().cond_br(&more, &head_l, &exit_l);
                 ctx.current_block = exit;
-                for (key, (slot, int)) in slots {
+                for (key, (slot, lane)) in slots {
                     if before.contains_key(key) {
-                        let v = ctx.block().load(if *int { I32 } else { DOUBLE }, slot);
-                        values.insert(*key, if *int { Number::I(v) } else { Number::F(v) });
+                        values.insert(*key, lane.load(ctx, slot));
                     }
                 }
             }
@@ -1763,10 +1662,9 @@ fn proof_only(
     });
     start_static
         && windows_static
-        && p.writes.iter().all(|id| {
-            !p.i32_writes.get(id).copied().unwrap_or(false)
-                || matches!(ctx.local_slot_reps.get(id), Some(SlotRep::I32))
-        })
+        && p.writes
+            .iter()
+            .all(|id| p.int_writes.get(id).is_none_or(|lane| lane.holds(ctx, *id)))
 }
 
 /// Numeric bodies and fixed-bound nested loops, numeric typed-array widths,
@@ -1886,6 +1784,15 @@ pub(super) fn lower(
         .any(|id| p.inputs.contains(id) || p.writes.contains(id))
     {
         return Ok(false);
+    }
+    // A uint32 lane whose entry value needs a test is not worth losing the
+    // proof-only region of an assign-init loop: it stays a double there.
+    if assigned {
+        for (id, lane) in &mut p.int_writes {
+            if *lane == Lane::U32 && !lane.holds(ctx, *id) {
+                *lane = Lane::F64;
+            }
+        }
     }
     // Owner rule (proof only, no guarded copies): an assign-init loop is
     // admitted only when its region needs no entry check at all.
@@ -2057,29 +1964,36 @@ pub(super) fn lower(
     // it. Preserve integer bitwise results as i32 across iterations.
     let mut slots = BTreeMap::new();
     for id in &p.writes {
-        let integer = p.i32_writes.get(id).copied().unwrap_or(false);
-        let slot = ctx.func.alloca_entry(if integer { I32 } else { DOUBLE });
-        let v = if integer {
-            values[id].i32(ctx)
-        } else {
-            values[id].f64(ctx)
-        };
-        ctx.block()
-            .store(if integer { I32 } else { DOUBLE }, &v, &slot);
-        slots.insert(*id, (slot, integer));
+        let lane = p.int_writes.get(id).copied().unwrap_or(Lane::F64);
+        if lane == Lane::U32 {
+            // The bits an integer slot holds, not a round trip through the
+            // double the entry read of it made.
+            if let Some(bits) =
+                crate::expr::int64_local::load_low32(ctx, *id).filter(|_| lane.holds(ctx, *id))
+            {
+                values.insert(*id, Number::U(bits));
+            }
+        }
+        let slot = ctx.func.alloca_entry(lane.ty());
+        lane.store(ctx, &values[id], &slot);
+        slots.insert(*id, (slot, lane));
     }
     for id in &p.carried {
         if !slots.contains_key(id) {
-            slots.insert(*id, (ctx.func.alloca_entry(DOUBLE), false));
+            slots.insert(*id, (ctx.func.alloca_entry(DOUBLE), Lane::F64));
         }
     }
-    // Integer slots require that the INITIAL value is an exact i32 too:
+    // Integer slots require that the INITIAL value is in the lane too:
     // ToInt32 on entry alone would change an addition/read before first write.
-    for (id, (_, integer)) in &slots {
-        if *integer && !matches!(ctx.local_slot_reps.get(id), Some(crate::expr::SlotRep::I32)) {
+    for (id, (_, lane)) in &slots {
+        if !lane.holds(ctx, *id) {
             let f = values[id].f64(ctx);
             let i = values[id].i32(ctx);
-            let back = ctx.block().sitofp(I32, &i, DOUBLE);
+            let back = if *lane == Lane::U32 {
+                ctx.block().uitofp(I32, &i, DOUBLE)
+            } else {
+                ctx.block().sitofp(I32, &i, DOUBLE)
+            };
             let f_bits = ctx.block().bitcast_double_to_i64(&f);
             let back_bits = ctx.block().bitcast_double_to_i64(&back);
             let exact = ctx.block().icmp_eq(I64, &f_bits, &back_bits);
@@ -2110,10 +2024,9 @@ pub(super) fn lower(
     ctx.current_block = fast_idx;
     let ctr = ctx.block().load(I32, &ctr_slot);
     values.insert(counter, Number::I(ctr.clone()));
-    for (id, (slot, int)) in &slots {
+    for (id, (slot, lane)) in &slots {
         if p.writes.contains(id) {
-            let v = ctx.block().load(if *int { I32 } else { DOUBLE }, slot);
-            values.insert(*id, if *int { Number::I(v) } else { Number::F(v) });
+            values.insert(*id, lane.load(ctx, slot));
         }
     }
     let mut native_indices = BTreeSet::new();
@@ -2129,16 +2042,10 @@ pub(super) fn lower(
         &slots,
         &native_indices,
     );
-    for (id, (slot, int)) in &slots {
-        if !values.contains_key(id) {
-            continue;
+    for (id, (slot, lane)) in &slots {
+        if let Some(value) = values.get(id) {
+            lane.store(ctx, value, slot);
         }
-        let v = if *int {
-            values[id].i32(ctx)
-        } else {
-            values[id].f64(ctx)
-        };
-        ctx.block().store(if *int { I32 } else { DOUBLE }, &v, slot);
     }
     let next = ctx.block().add(I32, &ctr, "1");
     ctx.block().store(I32, &next, &ctr_slot);
@@ -2149,13 +2056,14 @@ pub(super) fn lower(
         let v = if *id == counter {
             ctx.block().sitofp(I32, &bound_int, DOUBLE)
         } else {
-            let (slot, int) = &slots[id];
-            let v = ctx.block().load(if *int { I32 } else { DOUBLE }, slot);
-            if *int {
-                ctx.block().sitofp(I32, &v, DOUBLE)
-            } else {
-                v
+            let (slot, lane) = &slots[id];
+            let value = lane.load(ctx, slot);
+            if let Number::U(bits) = &value {
+                if crate::expr::int64_local::store_u32(ctx, *id, bits) {
+                    continue;
+                }
             }
+            value.f64(ctx)
         };
         if let Some(slot) = ctx.numeric_accumulator_f64_slots.get(id).cloned() {
             ctx.block().store(DOUBLE, &v, &slot);

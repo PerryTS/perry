@@ -308,6 +308,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
         }
         Leaf::U32 => {
             // A uint32 is 32 bits wide, so its chain is i64.
+            if let Some(bits) = super::lower_ushr_u32(ctx, e)? {
+                return Ok(ctx.block().zext(I32, &bits, I64));
+            }
             let d = crate::expr::lower_expr(ctx, e)?;
             Ok(ctx.block().fptosi(DOUBLE, &d, I64))
         }

@@ -49,6 +49,11 @@ pub(crate) struct RepresentationFacts {
     /// See `collectors/int_valued_i64_locals.rs`. This is the ONLY consumer.
     pub int_valued_i64_locals: std::collections::HashMap<u32, u32>,
     pub unsigned_i32_locals: HashSet<u32>,
+    /// R-U32-LANE: locals written only by expressions that make a uint32 or
+    /// copy a value (`i32_locals::collect_u32_lane_locals`). A shape, not a
+    /// proof: `expr::int64_local` holds one as a uint32 only where the facts'
+    /// interval says so too.
+    pub u32_lane_locals: HashSet<u32>,
     /// Locals whose runtime value provably can never be a BigInt (every write
     /// is a non-BigInt expression). Seeds `is_provably_not_bigint`, which gates
     /// the inline non-BigInt bitwise fast path. See `collect_not_bigint_locals`.
@@ -967,6 +972,7 @@ pub(crate) fn collect_type_facts(
             integer_locals: integer_locals.clone(),
             int_valued_i64_locals,
             unsigned_i32_locals,
+            u32_lane_locals: super::i32_locals::collect_u32_lane_locals(stmts),
             not_bigint_locals,
             int_valued_ta_locals,
             loop_bounded_i32_locals,
