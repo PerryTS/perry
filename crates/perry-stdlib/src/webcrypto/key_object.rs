@@ -248,12 +248,112 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
     ) else {
         throw_type_error("KeyObject.export receiver is not a KeyObject");
     };
+    if object_field_string(options.to_bits(), b"format").as_deref() == Some("der") {
+        return export_der(&text, key, options);
+    }
     let mut pem = curve25519_pem_from_surrogate(&text).unwrap_or(text);
     if kind == 2 {
         pem = private_pem_for_encoding(pem, options.to_bits(), "options");
     }
     let ptr = perry_runtime::js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     f64::from_bits(JSValue::string_ptr(ptr).bits())
+}
+
+/// node's `export({ format: "der", type })`: a Buffer of the key in the
+/// encoding `type` names. A private key takes `pkcs8`, `pkcs1` (RSA) or `sec1`
+/// (EC), a public key `spki` or `pkcs1` (RSA); only `pkcs8` can be encrypted.
+unsafe fn export_der(text: &str, key: f64, options: f64) -> f64 {
+    use crate::crypto::ec_sign::{ASYM_EC_P256, ASYM_EC_P384, ASYM_EC_P521};
+    use crate::crypto::util::private_pem_for_encoding;
+    let Some((kind, asym_type)) = perry_runtime::string::asymmetric_key_meta(key) else {
+        throw_type_error("KeyObject.export receiver is not a KeyObject");
+    };
+    let encoding = object_field_string(options.to_bits(), b"type");
+    let encoding = match (kind, encoding.as_deref()) {
+        (2, Some(name @ ("pkcs8" | "pkcs1" | "sec1"))) | (1, Some(name @ ("spki" | "pkcs1"))) => {
+            name
+        }
+        (_, name) => {
+            let received = name.map_or("undefined".to_string(), |name| format!("'{name}'"));
+            perry_runtime::fs::validate::throw_type_error_with_code(
+                &format!("The property 'options.type' is invalid. Received {received}"),
+                "ERR_INVALID_ARG_VALUE",
+            )
+        }
+    };
+    let incompatible = |message: String| -> ! {
+        perry_runtime::fs::validate::throw_error_with_code(
+            &message,
+            "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS",
+        )
+    };
+    let ec = matches!(asym_type, ASYM_EC_P256 | ASYM_EC_P384 | ASYM_EC_P521);
+    match encoding {
+        "pkcs1" if asym_type != 1 => {
+            incompatible("The selected key encoding pkcs1 can only be used for RSA keys.".into())
+        }
+        "sec1" if !ec => {
+            incompatible("The selected key encoding sec1 can only be used for EC keys.".into())
+        }
+        "pkcs1" | "sec1" if object_field_bits(options.to_bits(), b"cipher").is_some() => {
+            incompatible(format!(
+                "The selected key encoding {encoding} does not support encryption."
+            ))
+        }
+        _ => {}
+    }
+    let Some(mut pem) = pem_in_encoding(text, kind, asym_type, encoding) else {
+        throw_dom_exception("DataError", "The key data is invalid");
+    };
+    if kind == 2 {
+        pem = private_pem_for_encoding(pem, options.to_bits(), "options");
+    }
+    let Ok((_, der)) = pkcs8::der::pem::decode_vec(pem.as_bytes()) else {
+        throw_dom_exception("DataError", "The key data is invalid");
+    };
+    let der = Zeroizing::new(der);
+    perry_runtime::buffer::bytes::from_slice(perry_runtime::buffer::bytes::Brand::Buffer, &der)
+}
+
+/// The PEM of a KeyObject's key in `encoding`: a key imported as PKCS#1 or
+/// SEC1 is re-encoded for `pkcs8` / `spki`, so the DER never depends on the form
+/// it was created from.
+fn pem_in_encoding(text: &str, kind: u8, asym_type: u8, encoding: &str) -> Option<String> {
+    use crate::crypto::ec_sign::{parse_ec_public_key_pem, parse_ec_signing_key_pem, EcSigningKey};
+    use crate::crypto::util::curve25519_pem_from_surrogate;
+    use p256::pkcs8::EncodePrivateKey as _;
+    use rsa::pkcs1::{EncodeRsaPrivateKey as _, EncodeRsaPublicKey as _};
+    use rsa::pkcs8::EncodePublicKey as _;
+    let lf = pkcs8::der::pem::LineEnding::LF;
+    let pem = match (kind, asym_type, encoding) {
+        (2, 1, "pkcs1") => parse_rsa_private_key_pem(text)?
+            .to_pkcs1_pem(lf)
+            .ok()?
+            .to_string(),
+        (2, 1, _) => parse_rsa_private_key_pem(text)?
+            .to_pkcs8_pem(lf)
+            .ok()?
+            .to_string(),
+        (1, 1, "pkcs1") => parse_rsa_public_key_pem(text)?.to_pkcs1_pem(lf).ok()?,
+        (1, 1, _) => parse_rsa_public_key_pem(text)?.to_public_key_pem(lf).ok()?,
+        (2, _, _) if parse_ec_signing_key_pem(text).is_some() => {
+            let key = parse_ec_signing_key_pem(text)?;
+            let pem = match (&key, encoding) {
+                (EcSigningKey::P256(k), "sec1") => k.to_sec1_pem(lf).ok(),
+                (EcSigningKey::P384(k), "sec1") => k.to_sec1_pem(lf).ok(),
+                (EcSigningKey::P521(k), "sec1") => k.to_sec1_pem(lf).ok(),
+                (EcSigningKey::P256(k), _) => k.to_pkcs8_pem(lf).ok(),
+                (EcSigningKey::P384(k), _) => k.to_pkcs8_pem(lf).ok(),
+                (EcSigningKey::P521(k), _) => k.to_pkcs8_pem(lf).ok(),
+            };
+            pem?.to_string()
+        }
+        (1, _, _) if parse_ec_public_key_pem(text).is_some() => {
+            parse_ec_public_key_pem(text)?.to_public_key_pem()?
+        }
+        _ => curve25519_pem_from_surrogate(text).unwrap_or_else(|| text.to_string()),
+    };
+    Some(pem)
 }
 
 /// Read a registered CryptoKey's raw material straight out of its BufferHeader.
