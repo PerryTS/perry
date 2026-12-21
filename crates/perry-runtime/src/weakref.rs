@@ -1814,14 +1814,10 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
             let arr_handle = scope.root_nanbox_f64(arr_value);
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
-                let len = js_array_length(arr_ptr) as usize;
-                for i in 0..len {
-                    let entry = {
-                        let arr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                            as *const ArrayHeader;
-                        js_array_get_f64(arr, i as u32)
-                    };
+                let mut i = 0;
+                while let Some(entry) = crate::collection_iter::array_step_value(arr_handle, i) {
                     add_entry(map_handle, adder_handle, entry, None);
+                    i += 1;
                 }
             }
         }
@@ -1910,14 +1906,10 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
             let arr_handle = scope.root_nanbox_f64(arr_value);
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
-                let len = js_array_length(arr_ptr) as usize;
-                for i in 0..len {
-                    let element = {
-                        let arr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                            as *const ArrayHeader;
-                        js_array_get_f64(arr, i as u32)
-                    };
+                let mut i = 0;
+                while let Some(element) = crate::collection_iter::array_step_value(arr_handle, i) {
                     add_value(element, None);
+                    i += 1;
                 }
             }
         }
