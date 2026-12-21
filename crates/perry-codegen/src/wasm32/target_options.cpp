@@ -7,6 +7,7 @@
 extern "C" void perry_llvm_enable_wasm_eh(void *machine) {
     auto *target = static_cast<llvm::TargetMachine *>(machine);
     target->Options.ExceptionModel = llvm::ExceptionHandling::Wasm;
-    const_cast<llvm::MCAsmInfo *>(target->getMCAsmInfo())
-        ->setExceptionsType(llvm::ExceptionHandling::Wasm);
+    // LLVM 23 returns the asm info by reference (22 returned a pointer).
+    const_cast<llvm::MCAsmInfo &>(target->getMCAsmInfo())
+        .setExceptionsType(llvm::ExceptionHandling::Wasm);
 }
