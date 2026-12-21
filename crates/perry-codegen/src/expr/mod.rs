@@ -1471,6 +1471,16 @@ pub(crate) struct FnCtx<'a> {
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.
     pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// R-TA-INT-CMP-BRANCH: the `if` test being lowered (by address) and its
+    /// then/else labels. When that very expression lowers as an integer
+    /// element compare, both of its arms branch to the labels and the block
+    /// is left terminated (`stmt/if_stmt.rs`). Taken by the first compare
+    /// that sees it.
+    pub branch_test: Option<(usize, String, String)>,
+    /// R-LOOP-NOPOLL-STRIDE: while a `while` loop's call-free copy is
+    /// lowered, its stride counter slot, the generic copy's label, and the
+    /// blocks that count it down (`safepoint::emit_stride_test`).
+    pub nopoll_stride: Option<(String, String, Vec<usize>)>,
     /// R-TA-HOLD: binding -> (kind, length slot, base slot).
     pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
     /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
@@ -5307,6 +5317,23 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             op, left, right, ..
         } => {
             // R-TA-INT-CMP: integer element reads compare as integers.
+            if let Some((_, then_l, else_l)) = ctx
+                .branch_test
+                .take_if(|(at, _, _)| *at == expr as *const Expr as usize)
+            {
+                if typed_element::try_branch_int_compare(
+                    ctx,
+                    *op,
+                    left,
+                    right,
+                    |ctx| compare::lower_unfused(ctx, expr),
+                    &then_l,
+                    &else_l,
+                )? {
+                    // The block is terminated; the `if` emits no branch.
+                    return Ok(Some(LoweredValue::i1("false".to_string())));
+                }
+            }
             if let Some(bit) = typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
                 compare::lower_unfused(ctx, expr)
             })? {
