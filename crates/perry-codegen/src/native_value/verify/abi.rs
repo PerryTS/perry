@@ -31,7 +31,7 @@ pub(crate) fn validate_native_abi_type_record(
                     prefix()
                 ));
             }
-            if matches!(abi.canonical_kind.as_str(), "buffer+len" | "bytes" | "f64?") {
+            if matches!(abi.canonical_kind.as_str(), "buffer+len" | "f64?") {
                 errors.push(format!(
                     "{} {} cannot be a return type",
                     prefix(),
@@ -175,6 +175,10 @@ pub(crate) fn validate_native_abi_type_record(
         "f32" => matches!(&record.native_rep, NativeRep::F32),
         "f64" | "f64?" => matches!(&record.native_rep, NativeRep::F64 | NativeRep::JsValue),
         "buffer_len" => matches!(&record.native_rep, NativeRep::BufferLen),
+        // A `bytes` return is a JS value: the library's `Uint8Array`.
+        "bytes" if abi.direction == NativeAbiDirection::Return => {
+            matches!(&record.native_rep, NativeRep::JsValue)
+        }
         "buffer+len" | "bytes" => matches!(
             &record.native_rep,
             NativeRep::BufferView(_) | NativeRep::USize | NativeRep::BufferLen

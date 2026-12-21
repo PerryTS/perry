@@ -1389,11 +1389,27 @@ pub fn try_lower_extern_func_call(
             if let Some(descriptor) = manifest_ret {
                 record_native_abi_return(ctx, descriptor, &lowered, name);
             }
-            return Ok(Some(materialize_promise_boundary_to_js_value(
+            let value = materialize_promise_boundary_to_js_value(
                 ctx,
                 lowered,
                 MaterializationReason::ReturnAbi,
-            )));
+            );
+            // `rejects: "error"`: the runtime checks the reason where the
+            // promise is rejected.
+            if matches!(manifest_ret, Some(NativeAbiType::Promise(abi))
+                if abi.rejects == perry_api_manifest::NativePromiseRejects::Error)
+            {
+                let function = crate::expr::emit_string_literal_global(ctx, name);
+                ctx.block().call_void(
+                    "js_native_abi_promise_rejects_error",
+                    &[
+                        (DOUBLE, &value),
+                        (PTR, &function),
+                        (I64, &name.len().to_string()),
+                    ],
+                );
+            }
+            return Ok(Some(value));
         } else {
             // Native library functions (Bloom, etc.) return f64 in
             // the d0 register — they use the Perry double-based ABI,
@@ -1412,12 +1428,22 @@ pub fn try_lower_extern_func_call(
                 raw
             };
             if let Some(descriptor) = manifest_ret {
-                let lowered = if matches!(descriptor, NativeAbiType::JsValue) {
+                let lowered = if matches!(descriptor, NativeAbiType::JsValue | NativeAbiType::Bytes)
+                {
                     LoweredValue::js_value(raw.clone())
                 } else {
                     LoweredValue::f64(raw.clone())
                 };
                 record_native_abi_return(ctx, descriptor, &lowered, name);
+            }
+            // `bytes`: the program gets a fresh copy of the library's
+            // `Uint8Array`; any other value throws a TypeError.
+            if matches!(manifest_ret, Some(NativeAbiType::Bytes)) {
+                return Ok(Some(ctx.block().call(
+                    DOUBLE,
+                    "js_native_abi_bytes_result",
+                    &[(DOUBLE, &raw)],
+                )));
             }
             return Ok(Some(raw));
         }

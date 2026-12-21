@@ -526,6 +526,8 @@ pub struct Gen<'a> {
     pub native_export_sabotage: bool,
     /// Negative control `extresult` (`Gen::native_call`).
     pub ext_result_sabotage: bool,
+    /// Negative control `extbytes` (`native_call`).
+    pub ext_bytes_sabotage: bool,
     /// Negative control `uirow`: a perry/ui callback is called with no
     /// arguments (R-UI-ROW).
     pub ui_row_sabotage: bool,
@@ -1162,6 +1164,7 @@ impl<'a> Gen<'a> {
             chain_call_sabotage: false,
             native_export_sabotage: false,
             ext_result_sabotage: false,
+            ext_bytes_sabotage: false,
             ui_row_sabotage: false,
             ui_stack_sabotage: false,
             ui_shape_sabotage: false,

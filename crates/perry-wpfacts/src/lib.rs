@@ -123,7 +123,9 @@ pub(crate) const PROGRAM_GLOBAL_KEY: &str = "\u{1}prog";
 
 mod native_abi;
 pub use native_abi::NativeExterns;
-pub use perry_api_manifest::{NativeParam, NativePayload, NativeResult, NativeSignature};
+pub use perry_api_manifest::{
+    NativeParam, NativePayload, NativeRejection, NativeResult, NativeSignature,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct FactsConfig {
@@ -653,6 +655,7 @@ fn generate<'a>(
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
     g.ext_result_sabotage = cfg.sabotage.as_deref() == Some("extresult");
+    g.ext_bytes_sabotage = cfg.sabotage.as_deref() == Some("extbytes");
     g.ui_row_sabotage = cfg.sabotage.as_deref() == Some("uirow");
     g.ui_stack_sabotage = cfg.sabotage.as_deref() == Some("uistack");
     g.ui_shape_sabotage = cfg.sabotage.as_deref() == Some("uishape");

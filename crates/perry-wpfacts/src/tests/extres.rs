@@ -3,17 +3,23 @@
 //! primitives, or a value foreign code was handed; never the unknown value.
 //! A call is foreign when it is declared or its callee is native-born.
 use super::*;
-use crate::{NativeParam as P, NativePayload as Y, NativeResult as R};
+use crate::{NativeParam as P, NativePayload as Y, NativeRejection as J, NativeResult as R};
 
 const MANIFEST: &[(&str, &[P], R)] = &[
-    ("nx_h", &[P::Checked], R::Promise(Y::Foreign)),
-    ("nx_hn", &[P::Checked], R::Promise(Y::Number)),
-    ("nx_hj", &[P::Checked], R::Promise(Y::Json)),
+    ("nx_h", &[P::Checked], R::Promise(Y::Foreign, J::Foreign)),
+    ("nx_hn", &[P::Checked], R::Promise(Y::Number, J::Foreign)),
+    ("nx_hj", &[P::Checked], R::Promise(Y::Json, J::Foreign)),
     ("nx_v", &[P::Checked], R::Foreign),
     ("nx_take", &[P::Foreign], R::Undefined),
     ("nx_num", &[P::Checked], R::Number),
     ("nx_bytes", &[P::Bytes], R::Number),
     ("nx_ptr", &[P::Foreign], R::Undefined),
+    ("nx_u8", &[P::Checked], R::Bytes),
+    (
+        "nx_he",
+        &[P::Checked],
+        R::Promise(Y::Undefined, J::Error),
+    ),
 ];
 
 const DECLS: &str = r#"
@@ -25,6 +31,8 @@ declare function nx_take(x: any): void;
 declare function nx_num(x: number): number;
 declare function nx_bytes(x: Uint8Array): number;
 declare function nx_ptr(x: Uint8Array): void;
+declare function nx_u8(x: number): any;
+declare function nx_he(x: number): Promise<void>;
 "#;
 
 fn solve(body: &str, sabotage: Option<&str>) -> (ProgramFacts, String) {
@@ -652,4 +660,41 @@ nx_take(cb);
     assert!(nv && prim != 0, "a handed callback gets native-born values");
     let (_, nv, prim) = r.param("held");
     assert!(nv && prim != 0, "a held function is called by native code");
+}
+
+/// R-EXT-BYTES: a `bytes` result and its ArrayBuffer are program births: the
+/// views made of them and their reads are proven, and nothing native-born
+/// reaches a callee.
+#[test]
+fn a_bytes_result_is_a_born_typed_array() {
+    let body = r#"function f(a: any) { return a; }
+function g(a: any) { return a; }
+const u = nx_u8(4);
+const big = new BigUint64Array(u.buffer);
+/*M*/ console.log(u.length, big.byteLength);
+f(u); g(u.buffer);
+"#;
+    let (pf, src) = solve(body, None);
+    for key in ["length", "byteLength"] {
+        assert!(proven(&pf, &src, key, "/*M*/"), "{key} {}", pf.dump_text());
+    }
+    let r = run(body, None);
+    for p in ["f", "g"] {
+        let (top, nv, _) = r.param(p);
+        assert!(!top && !nv && r.runs(p), "{p}");
+    }
+    assert!(!r.flag);
+}
+
+/// `rejects: "error"`: the rejection is a born Error, not a native-born
+/// value, and only under the library's premise.
+#[test]
+fn a_declared_rejection_is_a_born_error() {
+    let body = r#"function f(a: any) { return a; }
+nx_he(1).catch(f);
+"#;
+    let (top, nv, _) = run(body, None).param("f");
+    assert!(!top && !nv);
+    let (top, _, _) = run_as(body, None, false).param("f");
+    assert!(top, "without the premise the rejection is unknown");
 }
