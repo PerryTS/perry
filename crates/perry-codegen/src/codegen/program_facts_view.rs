@@ -527,6 +527,9 @@ pub struct ElisionFacts {
     /// site's key and the method name (`perry_hir::folded_call::SITE_*` bits).
     pub method_sites: std::collections::BTreeMap<(perry_hir::folded_call::Site, String), u16>,
     pub quiet_elements: std::collections::BTreeSet<u32>,
+    /// Primitive keys that cannot intercept a typed-array store.
+    pub quiet_ta_store_keys: std::collections::BTreeSet<u32>,
+    pub numeric_ta_store_keys: std::collections::BTreeSet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
     /// has, with bit 0x80 when it may also be `null` or `undefined`

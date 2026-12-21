@@ -1462,6 +1462,10 @@ fn elision_for(
     if quiet {
         out.quiet_reads.extend(mb.quiet_reads.iter().cloned());
         out.quiet_elements.extend(mb.quiet_elements.iter().copied());
+        out.quiet_ta_store_keys
+            .extend(mb.quiet_ta_store_keys.iter().copied());
+        out.numeric_ta_store_keys
+            .extend(mb.numeric_ta_store_keys.iter().copied());
         out.primitive_reads
             .extend(mb.primitive_reads.iter().cloned());
         out.primitive_elements

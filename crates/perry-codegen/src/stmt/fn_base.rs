@@ -231,7 +231,7 @@ fn stmt_enders(ctx: &FnCtx<'_>, s: &Stmt, reads: &[Read]) -> Vec<RegionEnder> {
             .flat_map(|st| stmt_enders(ctx, st, reads))
             .collect();
     }
-    let is_inert = |e: &Expr| crate::rooting::expr_is_inert_primitive(ctx, e);
+    let is_inert = |e: &Expr| crate::quiet::inert_operation(ctx, e);
     let primitive = |e: &Expr| {
         let a = loop_base::addr(e);
         reads

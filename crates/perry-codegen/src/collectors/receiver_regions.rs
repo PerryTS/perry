@@ -1428,13 +1428,10 @@ fn expr_region_ender_with_trusted_operation(
         | Expr::ClassRef(_)
         | Expr::EnumMember { .. } => None,
 
-        // Typed-array and buffer element access: a fixed-layout numeric load,
-        // or a store into a backing buffer that never grows. Mirrors
-        // `loop_purity::expr_alloc_free`.
-        Expr::BufferIndexGet { .. }
-        | Expr::Uint8ArrayGet { .. }
-        | Expr::BufferIndexSet { .. }
-        | Expr::Uint8ArraySet { .. } => None,
+        Expr::BufferIndexGet { .. } | Expr::Uint8ArrayGet { .. } => None,
+        Expr::BufferIndexSet { .. } | Expr::Uint8ArraySet { .. } => {
+            (!is_inert(e)).then_some(RegionEnder::Unmodelled)
+        }
 
         // `===` / `!==` never coerce; `&&` / `||` / `??` run only ToBoolean,
         // which on an object is a tag test. `!x`, `typeof x`, `void x` reach

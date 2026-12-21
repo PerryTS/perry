@@ -711,8 +711,9 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // Proxies use small tagged handles rather than heap addresses. They must
     // take their [[Set]] path before any direct-property fast path.
     if crate::proxy_hooks::proxy_is_proxy(obj) != 0 {
-        crate::proxy_hooks::proxy_set(obj, index, value);
-        return value;
+        return crate::typedarray_props::store_keeping_value(value, |value| {
+            crate::proxy_hooks::proxy_set(obj, index, value());
+        });
     }
     // Sloppy assignment still targets only the ephemeral ToObject wrapper,
     // but it must run inherited Symbol.prototype setters before disappearing.
@@ -733,10 +734,9 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // mirroring the get side. Codegen sends all non-string-literal unknown-
     // receiver writes here, so the runtime owns the symbol triage.
     if unsafe { crate::symbol::js_is_symbol(index) } != 0 {
-        unsafe {
-            crate::symbol::set_symbol_property_with_strictness(obj, index, value, strict);
-        }
-        return value;
+        return crate::typedarray_props::store_keeping_value(value, |value| unsafe {
+            crate::symbol::set_symbol_property_with_strictness(obj, index, value(), strict);
+        });
     }
     // #5525 hot fast path mirroring `js_dyn_index_get` — an owning numeric
     // typed array with a canonical index stores inline, skipping the dynamic
@@ -774,35 +774,24 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // propertyHelper's `isWritable(C, name)` (`C[name] = v`) reported a static
     // method as non-writable. (Mirrors the get arm above.)
     if crate::object::class_value::class_ref_word(bits).is_some() {
-        let idx_top16 = index.to_bits() >> 48;
-        if idx_top16 == 0x7FFF || idx_top16 == 0x7FF9 {
-            let key_ptr = js_get_string_pointer_unified(index) as *const crate::StringHeader;
+        // The receiver is an INT32 class-ref and cannot move. The key
+        // coercion (#6935) and a static setter run program code: the value
+        // is read through its root at the store and after it.
+        return crate::typedarray_props::store_keeping_value(value, |value| {
+            let idx_top16 = index.to_bits() >> 48;
+            let key_ptr = if idx_top16 == 0x7FFF || idx_top16 == 0x7FF9 {
+                js_get_string_pointer_unified(index) as *const crate::StringHeader
+            } else {
+                crate::builtins::js_string_coerce(index) as *const crate::StringHeader
+            };
             if !key_ptr.is_null() {
                 crate::object::js_object_set_field_by_name(
                     bits as *mut crate::object::ObjectHeader,
                     key_ptr,
-                    value,
+                    value(),
                 );
             }
-            return value;
-        }
-        // #6935: `js_string_coerce` on an object index runs a user `toString` /
-        // `valueOf` (and allocates even for primitive indices), so it can GC and
-        // evacuate. The receiver here is an INT32 class-ref — not a heap object,
-        // so it cannot move — but `value` IS the thing being written into the
-        // class's dynamic-prop table, and it was a raw local across the coercion.
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let value_handle = scope.root_nanbox_f64(value);
-        let key_ptr = crate::builtins::js_string_coerce(index) as *const crate::StringHeader;
-        let value = value_handle.get_nanbox_f64();
-        if !key_ptr.is_null() {
-            crate::object::js_object_set_field_by_name(
-                bits as *mut crate::object::ObjectHeader,
-                key_ptr,
-                value,
-            );
-        }
-        return value;
+        });
     }
     // A native handle is an object with no indexed storage and no header:
     // every computed write is the ordinary receiver-aware [[Set]], which owns
@@ -866,12 +855,12 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         return crate::proxy::js_put_value_set(target, index, value, target, strict);
     }
     if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr).is_some() {
-        crate::typedarray_hook_slots::js_typed_array_index_set_dynamic(
+        // It returns the value kept across program code.
+        return crate::typedarray_hook_slots::js_typed_array_index_set_dynamic(
             raw_ptr as *mut crate::typedarray_hook_slots::TypedArrayHeader,
             index,
             value,
         );
-        return value;
     }
     // #10515: a Number stored at a canonical in-bounds index of an admitted
     // owning byte view (`Uint8Array` / `Buffer`) is one byte write, instead of
@@ -897,16 +886,22 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         // The value converts before the bound is read and for an invalid
         // numeric index too (`u[-1] = obj` runs `valueOf`); the helper roots
         // the view across the conversion, which can run program code.
-        if let Some(idx_i32) = finite_nonnegative_i32_index(index) {
-            crate::buffer::js_buffer_set_value(
-                raw_ptr as *mut crate::buffer::BufferHeader,
-                idx_i32,
-                value,
-            );
-        } else if JSValue::from_bits(index.to_bits()).is_number() {
-            let _ = crate::typedarray_hook_slots::jsvalue_to_uint8(value);
-        }
-        return value;
+        return crate::typedarray_props::store_keeping_value(value, |value| {
+            if let Some(idx_i32) = finite_nonnegative_i32_index(index) {
+                crate::buffer::js_buffer_set_value(
+                    raw_ptr as *mut crate::buffer::BufferHeader,
+                    idx_i32,
+                    value(),
+                );
+            } else if JSValue::from_bits(index.to_bits()).is_number() {
+                let _ = crate::typedarray_hook_slots::jsvalue_to_uint8(value());
+            } else if crate::typedarray_props::is_typed_array_owner(raw_ptr) {
+                // A non-number can name an inherited setter, including
+                // "undefined" from an out-of-bounds element read.
+                let view = crate::value::js_nanbox_pointer(raw_ptr as i64);
+                crate::proxy::js_put_value_set(view, index, value(), view, strict);
+            }
+        });
     }
     // #7865: reuse the header byte the array/object split below needs. Plain
     // receivers skip both registries; Map/Set tags still require confirmation.
@@ -974,15 +969,20 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // `finite_nonnegative_u32_index`, so NaN/fractional keys fall through to
     // the ToString write instead of aliasing element 0), so the #5544 perf
     // win stands.
-    if let Some(idx_u32) = finite_nonnegative_u32_index(index) {
-        if unsafe {
+    // The receiver's type first: an array store opens no scope here.
+    if let Some(idx_u32) = finite_nonnegative_u32_index(index).filter(|_| unsafe {
+        crate::object::is_arguments_object(raw_ptr as *const crate::object::ObjectHeader)
+    }) {
+        // The value as it is after the store: only the key's allocation can
+        // collect, and the arguments path roots the value across it.
+        if let Some(kept) = unsafe {
             crate::object::arguments_object_set_index(
                 raw_ptr as *mut crate::object::ObjectHeader,
                 idx_u32,
                 value,
             )
         } {
-            return value;
+            return kept;
         }
     }
     let is_array = receiver_tag.is_some_and(|(obj_type, _, _)| crate::gc_type_is_array!(obj_type));
@@ -991,13 +991,15 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         // flag (`js_dyn_index_set` passes 0 for the sloppy runtime callers);
         // the array arm forced `true` and threw on a frozen / non-writable /
         // non-extensible element write that Node silently drops.
-        crate::array::js_array_set_index_or_string_with_strictness(
-            raw_ptr as *mut crate::array::ArrayHeader,
-            index,
-            value,
-            strict != 0,
-        );
-        return value;
+        // A string key can reach an inherited setter, growth allocates.
+        return crate::typedarray_props::store_keeping_value(value, |value| {
+            crate::array::js_array_set_index_or_string_with_strictness(
+                raw_ptr as *mut crate::array::ArrayHeader,
+                index,
+                value(),
+                strict != 0,
+            );
+        });
     }
     // #8954: Non-array objects retain ordinary receiver-aware [[Set]] semantics.
     // Object-destructuring member targets reach this untyped dynamic-index

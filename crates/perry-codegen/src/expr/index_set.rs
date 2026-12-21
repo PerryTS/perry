@@ -647,7 +647,8 @@ fn lower_object_index_set_put_value(
                 |ctx| unbox_str_handle(ctx.block(), &key_box),
             );
             let strict_flag = if assignment_strict { "1" } else { "0" };
-            let _ = ctx.block().call(
+            // The value the runtime kept across an inherited setter.
+            Ok(ctx.block().call(
                 DOUBLE,
                 "js_put_value_set",
                 &[
@@ -657,8 +658,7 @@ fn lower_object_index_set_put_value(
                     (DOUBLE, &obj_box),
                     (I32, strict_flag),
                 ],
-            );
-            Ok(val_double)
+            ))
         },
     )
 }
@@ -946,7 +946,7 @@ fn lower_unguarded(
                     // owning numeric typed array out of line only on a guard
                     // miss; `js_dyn_index_set` owns the rest (views, clamped
                     // and BigInt kinds, out-of-bounds, a lying annotation).
-                    let _ = lower_inline_dyn_typed_array_set(
+                    let result = lower_inline_dyn_typed_array_set(
                         ctx,
                         &vals[0],
                         &vals[1],
@@ -954,7 +954,7 @@ fn lower_unguarded(
                         assignment_strict,
                         None,
                     )?;
-                    let slow = LoweredValue::js_value(vals[2].clone());
+                    let slow = LoweredValue::js_value(result.clone());
                     ctx.record_lowered_value_with_access_mode(
                         "TypedArraySet",
                         None,
@@ -969,7 +969,7 @@ fn lower_unguarded(
                         vec!["typed_array_fallback=untracked_or_unproven".to_string()],
                     );
                     attach_buffer_view_pointer_state_for_expr(ctx, object);
-                    Ok(vals[2].clone())
+                    Ok(result)
                 });
             }
             if is_uint8array_receiver(ctx, object) && is_numeric_expr(ctx, index) {

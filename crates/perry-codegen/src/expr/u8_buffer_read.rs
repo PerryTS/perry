@@ -304,13 +304,17 @@ pub(crate) fn emit_u8_cached_get_value(
 
 /// Access uses the common cell header and current owner storage. Any derived
 /// data address is consumed without collection, or retained with its owner.
+///
+/// Returns the assignment's value. `slow` can run program code (a setter, a
+/// `valueOf`) and collect, which moves a heap value: it returns the value its
+/// runtime store kept, never the register it passed in.
 pub(crate) fn emit_u8_cached_dyn_set(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
     idx_d: &str,
     val_double: &str,
-    slow: impl FnOnce(&mut FnCtx<'_>),
-) {
+    slow: impl FnOnce(&mut FnCtx<'_>) -> String,
+) -> String {
     let chk_idx = ctx.new_block("u8d.set.chk");
     let store_idx = ctx.new_block("u8d.set.store");
     let slow_idx = ctx.new_cold_block("u8d.set.slow");
@@ -368,13 +372,17 @@ pub(crate) fn emit_u8_cached_dyn_set(
         let blk = ctx.block();
         let byte = blk.trunc(I32, &val_i32, I8);
         blk.store(I8, &byte, &ptr);
-        blk.br(&merge_label);
     }
+    let store_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
-    slow(ctx);
+    let kept = slow(ctx);
+    let slow_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;
+    ctx.block()
+        .phi(DOUBLE, &[(val_double, &store_end), (&kept, &slow_end)])
 }
 
 /// What the miss arm of [`emit_u8_cached_set_i32`] runs.
@@ -450,9 +458,12 @@ pub(crate) fn emit_u8_cached_set_i32(
             idx_d,
             val_d,
             strict,
-        } => super::index_set_typed_array::emit_dyn_index_set_full(
-            ctx, obj_box, idx_d, val_d, strict,
-        ),
+        } => {
+            // The value is a Number: nothing to re-read.
+            super::index_set_typed_array::emit_dyn_index_set_full(
+                ctx, obj_box, idx_d, val_d, strict,
+            );
+        }
     }
     ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;

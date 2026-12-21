@@ -16,7 +16,8 @@
 //! - an element access receiver `x[k]` / `x[k] = v` / `x[k]++` (including the
 //!   sloppy-mode `PutValueSet` whose target is also the receiver) whose key
 //!   can never be a string (a string key such as `"buffer"` reaches the
-//!   prototype getters);
+//!   prototype getters). A store also has to exclude a setter or trap:
+//!   even an undefined key dispatches under "undefined";
 //! - a `.length` read;
 //! - a Buffer numeric read intrinsic (`x.readInt32BE(off)`);
 //! - an argument of a direct call to a module function whose parameter at
@@ -53,9 +54,19 @@ pub(crate) struct BufferExposure {
 /// (`builtin_proto::native_member_site_proven`). Only a proven Buffer read
 /// keeps the buffer sealed: an unproven one may run a patched
 /// `Buffer.prototype` reader with the buffer as `this`.
+#[cfg(test)]
 pub(crate) fn buffer_exposure(hir: &Module, native_member_calls: &BTreeSet<u32>) -> BufferExposure {
+    buffer_exposure_with_keys(hir, native_member_calls, &BTreeSet::new())
+}
+
+pub(crate) fn buffer_exposure_with_keys(
+    hir: &Module,
+    native_member_calls: &BTreeSet<u32>,
+    store_keys: &BTreeSet<u32>,
+) -> BufferExposure {
     let mut scan = Scan {
         proven: Some(native_member_calls),
+        store_keys: Some(store_keys),
         ..Scan::default()
     };
     scan.walk_module(hir);
@@ -76,6 +87,14 @@ pub(crate) fn buffer_exposure(hir: &Module, native_member_calls: &BTreeSet<u32>)
     for (recv, keys, body) in &scan.keyed {
         if !keys.iter().all(|k| dep_holds(*k, &never_string, &scan)) {
             expose(*recv, *body, &mut exposed, &mut remote);
+        }
+    }
+    if !scan.stores.is_empty() {
+        let numbers = number_locals(hir, &scan);
+        for &(recv, key, body) in &scan.stores {
+            if !number_key(key, &numbers) && !scan.in_bounds_key(recv, key, &numbers) {
+                expose(recv, body, &mut exposed, &mut remote);
+            }
         }
     }
     let mut structural: HashSet<u32> = HashSet::new();
@@ -153,11 +172,22 @@ pub(crate) fn buffer_exposure(hir: &Module, native_member_calls: &BTreeSet<u32>)
 /// never a string on its face, a `.length` read or a Buffer read intrinsic.
 /// It flags every exposing use the module scan found (and more: a key or a
 /// call argument whose proof needs module facts counts as exposing here).
+#[cfg(test)]
 pub(crate) fn stmt_may_expose(stmt: &Stmt, id: u32, native_member_calls: &BTreeSet<u32>) -> bool {
+    stmt_may_expose_with_keys(stmt, id, native_member_calls, &BTreeSet::new())
+}
+
+pub(crate) fn stmt_may_expose_with_keys(
+    stmt: &Stmt,
+    id: u32,
+    native_member_calls: &BTreeSet<u32>,
+    store_keys: &BTreeSet<u32>,
+) -> bool {
     let mut probe = Probe {
         id,
         found: false,
         proven: native_member_calls,
+        store_keys,
     };
     probe.stmt(stmt);
     probe.found
@@ -167,6 +197,43 @@ struct Probe<'p> {
     id: u32,
     found: bool,
     proven: &'p BTreeSet<u32>,
+    store_keys: &'p BTreeSet<u32>,
+}
+
+/// A never-string key may still be `undefined` or a Boolean. A setter
+/// receives the view and can transfer its backing before the next access.
+fn interceptable_store(e: &Expr, proven: &BTreeSet<u32>) -> bool {
+    let (key, offset) = match e {
+        Expr::IndexSet {
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::IndexUpdate {
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::Uint8ArraySet {
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::BufferIndexSet {
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::PutValueSet {
+            key: index,
+            element_offset,
+            ..
+        } => (index.as_ref(), *element_offset),
+        _ => return false,
+    };
+    !proven.contains(&offset)
+        && !matches!(key, Expr::Number(_) | Expr::Integer(_))
+        && !matches!(key, Expr::String(s) if is_canonical_index_string(s))
 }
 
 impl Probe<'_> {
@@ -278,6 +345,10 @@ impl Probe<'_> {
         if self.found {
             return;
         }
+        if interceptable_store(e, self.store_keys) {
+            perry_hir::walker::walk_expr_children(e, &mut |child| self.expr(child));
+            return;
+        }
         match e {
             Expr::LocalGet(id) => {
                 if *id == self.id {
@@ -370,6 +441,14 @@ impl Probe<'_> {
 struct Scan<'a> {
     /// The module's proven method sites (`buffer_exposure`).
     proven: Option<&'a BTreeSet<u32>>,
+    store_keys: Option<&'a BTreeSet<u32>>,
+    /// Writes without a whole-program proof. Decide after seeing every
+    /// assignment and direct call in the module.
+    stores: Vec<(u32, &'a Expr, u32)>,
+    initialized: HashSet<u32>,
+    scope: Vec<u32>,
+    early_read: HashSet<u32>,
+    updated: HashSet<u32>,
     /// The body being walked: the module init, a function, a class member or
     /// a closure each get their own id.
     body: u32,
@@ -480,8 +559,12 @@ impl<'a> Scan<'a> {
     }
 
     fn walk_stmts(&mut self, stmts: &'a [Stmt]) {
+        let start = self.scope.len();
         for s in stmts {
             self.walk_stmt(s);
+        }
+        for id in self.scope.drain(start..) {
+            self.initialized.remove(&id);
         }
     }
 
@@ -505,9 +588,14 @@ impl<'a> Scan<'a> {
                     self.writes.entry(*id).or_default().push(e);
                     if let Expr::LocalGet(source) = e {
                         self.aliases.push((*source, *id, self.body));
+                        if !self.initialized.contains(source) {
+                            self.early_read.insert(*source);
+                        }
                     } else {
                         self.walk_expr(e);
                     }
+                    self.initialized.insert(*id);
+                    self.scope.push(*id);
                 }
             }
             Stmt::Return(Some(e), _) => {
@@ -611,8 +699,37 @@ impl<'a> Scan<'a> {
     }
 
     fn walk_expr(&mut self, e: &'a Expr) {
+        if self
+            .store_keys
+            .is_some_and(|keys| interceptable_store(e, keys))
+        {
+            let (object, key) = match e {
+                Expr::IndexSet { object, index, .. }
+                | Expr::IndexUpdate { object, index, .. }
+                | Expr::BufferIndexSet {
+                    buffer: object,
+                    index,
+                    ..
+                }
+                | Expr::Uint8ArraySet {
+                    array: object,
+                    index,
+                    ..
+                } => (object, index),
+                Expr::PutValueSet { target, key, .. } => (target, key),
+                _ => unreachable!(),
+            };
+            if let Expr::LocalGet(id) = object.as_ref() {
+                self.stores.push((*id, key, self.body));
+            }
+        }
         match e {
-            Expr::LocalGet(id) => self.expose(*id),
+            Expr::LocalGet(id) => {
+                if !self.initialized.contains(id) {
+                    self.early_read.insert(*id);
+                }
+                self.expose(*id);
+            }
             Expr::FuncRef(f) => {
                 self.func_values.insert(*f);
             }
@@ -622,6 +739,7 @@ impl<'a> Scan<'a> {
                 self.walk_expr(value);
             }
             Expr::Update { id, .. } => {
+                self.updated.insert(*id);
                 self.assigned.insert(*id);
                 self.walk_children(e);
             }
@@ -657,9 +775,7 @@ impl<'a> Scan<'a> {
                 self.walk_expr(value);
             }
             // Sloppy-mode element store: an ordinary [[Set]] whose target is
-            // also the receiver. With a never-string key on a typed array it
-            // is an element store (integer-indexed keys never reach the
-            // prototype chain).
+            // also the receiver. The key passed the interception check.
             Expr::PutValueSet {
                 target,
                 key,
@@ -768,6 +884,145 @@ impl<'a> Scan<'a> {
             }
             _ => self.walk_children(e),
         }
+    }
+}
+
+/// Local fallback for code without site facts. A Number on either
+/// side of a non-additive arithmetic operator excludes BigInt (mixed
+/// kinds throw). Addition requires both operands to exclude strings.
+fn number_key(e: &Expr, numbers: &HashSet<u32>) -> bool {
+    match e {
+        Expr::Integer(_) | Expr::Number(_) => true,
+        Expr::LocalGet(id) | Expr::Update { id, .. } => numbers.contains(id),
+        Expr::Binary {
+            op: BinaryOp::Add,
+            left,
+            right,
+            ..
+        } => number_key(left, numbers) && number_key(right, numbers),
+        Expr::Binary { left, right, .. } => number_key(left, numbers) || number_key(right, numbers),
+        _ => false,
+    }
+}
+
+/// Greatest fixed point over initialized locals and the complete direct
+/// calls of private functions. Missing arguments and reads before the
+/// initializer can produce undefined. Neither is an integer key.
+fn number_locals(hir: &Module, scan: &Scan<'_>) -> HashSet<u32> {
+    let mut ids: HashSet<_> = scan
+        .let_counts
+        .iter()
+        .filter(|(id, count)| {
+            **count == 1 && !scan.early_read.contains(*id) && scan.writes.contains_key(*id)
+        })
+        .map(|(&id, _)| id)
+        .collect();
+    for f in &hir.functions {
+        if scan.func_values.contains(&f.id)
+            || f.is_exported
+            || f.params.iter().any(|p| p.arguments_object.is_some())
+        {
+            continue;
+        }
+        let Some(calls) = scan.call_sites.get(&f.id) else {
+            continue;
+        };
+        for (i, p) in f.params.iter().enumerate() {
+            if !p.is_rest
+                && p.default.is_none()
+                && p.decorators.is_empty()
+                && calls
+                    .iter()
+                    .all(|args| matches!(args.get(i), Some(Expr::Integer(_) | Expr::Number(_))))
+            {
+                ids.insert(p.id);
+            }
+        }
+    }
+    ids.retain(|id| !scan.opaque_bindings.contains(id) && !scan.boxed.contains(id));
+    loop {
+        let bad: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                scan.writes
+                    .get(id)
+                    .is_some_and(|ws| ws.iter().any(|v| !number_key(v, &ids)))
+            })
+            .collect();
+        if bad.is_empty() {
+            return ids;
+        }
+        for id in bad {
+            ids.remove(&id);
+        }
+    }
+}
+
+impl Scan<'_> {
+    /// A permutation can use an element of the same sealed view as
+    /// an index. Require a real in-bounds read: the out-of-bounds result
+    /// is the ordinary key "undefined". No other exposure may survive
+    /// the module check, so the view still has its initial length.
+    fn in_bounds_key(&self, recv: u32, key: &Expr, numbers: &HashSet<u32>) -> bool {
+        let Expr::LocalGet(id) = key else {
+            return false;
+        };
+        if self.early_read.contains(id)
+            || self.assigned.contains(id)
+            || self.opaque_bindings.contains(id)
+            || self.boxed.contains(id)
+            || self.let_counts.get(id) != Some(&1)
+        {
+            return false;
+        }
+        let Some([Expr::IndexGet { object, index, .. }]) = self.writes.get(id).map(Vec::as_slice)
+        else {
+            return false;
+        };
+        if !matches!(object.as_ref(), Expr::LocalGet(view) if *view == recv) {
+            return false;
+        }
+        let Expr::Integer(i) = index.as_ref() else {
+            return false;
+        };
+        if *i < 0 {
+            return false;
+        }
+        let Some(
+            [Expr::TypedArrayNew {
+                kind,
+                arg: Some(len),
+            }],
+        ) = self.writes.get(&recv).map(Vec::as_slice)
+        else {
+            return false;
+        };
+        if matches!(
+            *kind,
+            perry_hir::TYPED_ARRAY_KIND_BIGINT64 | perry_hir::TYPED_ARRAY_KIND_BIGUINT64
+        ) {
+            return false;
+        }
+        let covers = |v: &Expr| matches!(v, Expr::Integer(n) if *n > *i);
+        if covers(len) {
+            return true;
+        }
+        let Expr::LocalGet(n) = len.as_ref() else {
+            return false;
+        };
+        // A positive literal length with only nonnegative increments.
+        numbers.contains(n)
+            && !self.updated.contains(n)
+            && self.writes.get(n).is_some_and(|ws| {
+                ws.first().is_some_and(|w| covers(w))
+                    && ws.iter().all(|w| {
+                        covers(w)
+                            || matches!(w, Expr::Binary { op: BinaryOp::Add, left, right, .. }
+                    if matches!(left.as_ref(), Expr::LocalGet(k) if k == n)
+                    && matches!(right.as_ref(), Expr::Integer(step) if *step >= 0))
+                    })
+            })
     }
 }
 

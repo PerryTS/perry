@@ -44,6 +44,7 @@ pub(crate) mod proxy;
 
 #[path = "solve/store.rs"]
 mod store;
+mod typed_stores;
 
 mod descriptor;
 mod escape;

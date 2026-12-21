@@ -89,6 +89,7 @@ pub(super) fn lower_inline_dyn_typed_array_set(
         Some(&slow_label),
         Some(access),
     );
+    let ta_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
 
     ctx.current_block = array_idx;
@@ -109,12 +110,21 @@ pub(super) fn lower_inline_dyn_typed_array_set(
             Ok(())
         },
     )?;
+    let array_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
     ctx.current_block = slow_idx;
-    emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
+    let kept = emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
+    let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
     ctx.current_block = done_idx;
-    Ok(val_double.to_string())
+    Ok(ctx.block().phi(
+        DOUBLE,
+        &[
+            (val_double, &ta_end),
+            (val_double, &array_end),
+            (&kept, &slow_end),
+        ],
+    ))
 }
 
 /// A byte declaration alone cannot justify passing an unboxed receiver
@@ -127,10 +137,12 @@ pub(super) fn lower_dynamic_byte_store(
     strict: bool,
 ) -> Result<String> {
     crate::rooting::with_operands_rooted(ctx, &[object, index, value], |ctx, vals| {
-        if !ctx.block().is_terminated() {
-            emit_dyn_index_set_runtime(ctx, &vals[0], &vals[1], &vals[2], strict);
+        if ctx.block().is_terminated() {
+            return Ok(vals[2].clone());
         }
-        Ok(vals[2].clone())
+        Ok(emit_dyn_index_set_runtime(
+            ctx, &vals[0], &vals[1], &vals[2], strict,
+        ))
     })
 }
 
@@ -143,20 +155,21 @@ fn emit_dyn_index_set_runtime(
     idx_d: &str,
     val_double: &str,
     strict: bool,
-) {
+) -> String {
     super::u8_buffer_read::emit_u8_cached_dyn_set(ctx, obj_box, idx_d, val_double, |ctx| {
         emit_dyn_index_set_full(ctx, obj_box, idx_d, val_double, strict)
-    });
+    })
 }
 
-/// The runtime's complete dynamic `[[Set]]`.
+/// The runtime's complete dynamic `[[Set]]`. Returns the value the runtime
+/// kept across the program code a store can run.
 pub(super) fn emit_dyn_index_set_full(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
     idx_d: &str,
     val_double: &str,
     strict: bool,
-) {
+) -> String {
     let strict = if strict { "1" } else { "0" };
     let _fallback_decision = crate::fallback_diag::decision(
         "typed element guard declined; complete dynamic indexed semantics required",
@@ -171,7 +184,7 @@ pub(super) fn emit_dyn_index_set_full(
             (DOUBLE, val_double),
             (I32, strict),
         ],
-    );
+    )
 }
 
 /// What the caller knows statically about an untyped `obj[i] = v` store's
@@ -196,8 +209,7 @@ fn emit_inline_ta_set_then_runtime(
 ) -> String {
     emit_inline_ta_set(ctx, obj_box, idx_d, val_double, None, None)
         .expect("a typed-array store without a shared decline emits its own")
-        .emit(ctx, obj_box, idx_d, val_double, strict);
-    val_double.to_string()
+        .emit(ctx, obj_box, idx_d, val_double, strict)
 }
 
 /// The decline block [`emit_inline_ta_set`] opened for itself, still to be
@@ -208,13 +220,28 @@ struct OwnDecline {
 }
 
 impl OwnDecline {
-    fn emit(self, ctx: &mut FnCtx<'_>, obj_box: &str, idx_d: &str, val_double: &str, strict: bool) {
+    /// Returns the assignment's value at the merge.
+    fn emit(
+        self,
+        ctx: &mut FnCtx<'_>,
+        obj_box: &str,
+        idx_d: &str,
+        val_double: &str,
+        strict: bool,
+    ) -> String {
         // ---- slow: preserve the source function's assignment strictness ----
         let merge_label = ctx.block_label(self.merge_idx);
         ctx.current_block = self.slow_idx;
-        emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
-        ctx.block().br(&merge_label);
+        let kept = emit_dyn_index_set_runtime(ctx, obj_box, idx_d, val_double, strict);
+        let slow_end = ctx.block().label.clone();
+        let done_idx = ctx.new_block("tav.set.done");
+        let done_label = ctx.block_label(done_idx);
+        ctx.block().br(&done_label);
         ctx.current_block = self.merge_idx;
+        ctx.block().br(&done_label);
+        ctx.current_block = done_idx;
+        ctx.block()
+            .phi(DOUBLE, &[(val_double, &merge_label), (&kept, &slow_end)])
     }
 }
 

@@ -99,7 +99,15 @@ fn collect(
     guarded: &HashSet<u32>,
 ) -> HashSet<u32> {
     let not_bigint = NotBigIntFacts::collect(stmts, params, binding_types, &HashSet::new());
-    collect_int_valued_ta_locals(stmts, params, binding_types, ta_lens, guarded, &not_bigint)
+    collect_int_valued_ta_locals(
+        stmts,
+        params,
+        binding_types,
+        ta_lens,
+        guarded,
+        &Default::default(),
+        &not_bigint,
+    )
 }
 
 fn run(stmts: &[Stmt], params: &[Param]) -> HashSet<u32> {
@@ -712,4 +720,40 @@ fn bigint_capable_bitwise_write_is_not_an_i32_write() {
         got.contains(&9),
         "candidate-operand write lost its slot: {got:?}"
     );
+}
+
+#[test]
+fn typed_store_named_rhs_preserves_an_out_of_bounds_read() {
+    let params = [int32_array_param(0), number_param(1)];
+    let stmts = vec![
+        let_stmt(9, HirType::Any, Some(idx_get(0, Expr::LocalGet(1)))),
+        Stmt::Expr(Expr::IndexSet {
+            object: Box::new(Expr::LocalGet(0)),
+            index: Box::new(Expr::String("mark".into())),
+            value: Box::new(Expr::LocalGet(9)),
+            element_offset: 42,
+            byte_offset: 0,
+            byte_end: 0,
+        }),
+    ];
+    assert!(!run(&stmts, &params).contains(&9));
+}
+
+#[test]
+fn unsigned_normalization_does_not_license_a_bare_read() {
+    // `let x = arr[off]; x = x >>> 0; return x;` — `>>> 0` can exceed i32,
+    // while `>>> 1` cannot.
+    let params = [int32_array_param(0), number_param(1)];
+    let program = |shift| {
+        vec![
+            let_stmt(5, HirType::Any, Some(idx_get(0, Expr::LocalGet(1)))),
+            set(
+                5,
+                bin(BinaryOp::UShr, Expr::LocalGet(5), Expr::Integer(shift)),
+            ),
+            Stmt::Return(Some(Expr::LocalGet(5)), 0),
+        ]
+    };
+    assert!(!run(&program(0), &params).contains(&5));
+    assert!(run(&program(1), &params).contains(&5));
 }

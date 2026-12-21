@@ -123,7 +123,7 @@ pub(crate) fn primitive(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// all (a local read, a literal, a branch) is quiet; a call is not this
 /// question (its caller refuses it or asks its effects).
 pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
-    if !enabled() {
+    if !enabled() && !matches!(e, Expr::Uint8ArraySet { .. } | Expr::BufferIndexSet { .. }) {
         return true;
     }
     match e {
@@ -212,22 +212,41 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 crate::expr::BufferAccessSpec::buffer_index_get(),
             )
         }
-        // A byte store converts its value with ToNumber and its key with
-        // ToPropertyKey; a receiver that is no native view takes the
-        // ordinary store.
-        Expr::Uint8ArraySet {
-            array,
-            index,
-            value,
-            ..
-        } => native_view(ctx, array) && primitive(ctx, index) && primitive(ctx, value),
-        Expr::BufferIndexSet {
-            buffer,
-            index,
-            value,
-            ..
-        } => native_view(ctx, buffer) && primitive(ctx, index) && primitive(ctx, value),
+        Expr::Uint8ArraySet { array, index, value, element_offset, .. }
+        | Expr::BufferIndexSet { buffer: array, index, value, element_offset, .. } => {
+            byte_store_key(ctx, array, index, *element_offset) && primitive(ctx, value)
+        }
         _ => true,
+    }
+}
+
+/// The integer-indexed branch never walks the chain. For a primitive
+/// that can name an ordinary property, require the store's chain proof.
+fn byte_store_key(ctx: &FnCtx<'_>, object: &Expr, index: &Expr, offset: u32) -> bool {
+    facts(ctx).is_some_and(|f| f.quiet_ta_store_keys.contains(&offset))
+        || (native_view(ctx, object) && crate::expr::ta_element_read::key_is_number(ctx, index))
+}
+
+/// The relocation and poll walkers recurse into operands independently.
+pub(crate) fn inert_operation(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        // A named write can allocate even when no setter runs. Keep the
+        // existing numeric store rule: both walkers visit the operands
+        // independently, including any calls in the RHS.
+        Expr::Uint8ArraySet {
+            index,
+            element_offset,
+            ..
+        }
+        | Expr::BufferIndexSet {
+            index,
+            element_offset,
+            ..
+        } => {
+            facts(ctx).is_some_and(|f| f.numeric_ta_store_keys.contains(element_offset))
+                || crate::expr::ta_element_read::key_is_number(ctx, index)
+        }
+        _ => crate::rooting::expr_is_inert_primitive(ctx, e),
     }
 }
 

@@ -215,9 +215,11 @@ pub extern "C" fn js_put_value_set(
         (target, property_key, value, receiver)
     };
 
+    // Every store below can run program code and collect: the result is the
+    // value re-read through its handle, never the local.
     if lookup(target).is_none() {
         if set_integer_indexed_exotic(target, property_key, value) {
-            return value;
+            return value_handle.get_nanbox_f64();
         }
         if target.to_bits() == receiver.to_bits() {
             if let Some(stored) = set_nonindexed_buffer_named_self(target, property_key, value) {
@@ -226,7 +228,7 @@ pub extern "C" fn js_put_value_set(
                         key_to_rust_string(property_key).unwrap_or_else(|| "property".to_string());
                     crate::error::throw_immutable_write(0, &key_name);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
         // Integer-Indexed exotic objects: a key that is *not* a CanonicalNumeric
@@ -243,7 +245,7 @@ pub extern "C" fn js_put_value_set(
                 unsafe {
                     crate::symbol::js_object_set_symbol_property(target, property_key, value);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
             if let Some(name) = key_to_rust_string(property_key) {
                 let stored = unsafe {
@@ -256,7 +258,7 @@ pub extern "C" fn js_put_value_set(
                     let msg = format!("Cannot assign to read only property '{name}' of object");
                     return throw_type_error(&msg);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
         // Date / Error exotic cells: route to the expando-aware
@@ -293,7 +295,7 @@ pub extern "C" fn js_put_value_set(
             // ordinary `[[Set]]` walk, even when the expando write was a
             // no-op (dead handle / hooks absent / non-UTF-8 key). Mirrors
             // the `js_object_set_field_by_name` stream guard.
-            return value;
+            return value_handle.get_nanbox_f64();
         }
         if target.to_bits() == receiver.to_bits() && key_is_length(property_key) {
             // #7574: `sub.length = n` on a `class X extends Array` instance.
@@ -308,7 +310,7 @@ pub extern "C" fn js_put_value_set(
                     target,
                     crate::builtins::js_number_coerce(value),
                 );
-                return value;
+                return value_handle.get_nanbox_f64();
             }
             if let Some(arr) = array_ptr_from_value(target) {
                 // PutValue(`arr.length = v`) is `Set(O, "length", v, Throw)`. In
@@ -319,7 +321,7 @@ pub extern "C" fn js_put_value_set(
                 } else {
                     crate::array::js_array_set_length(arr, value);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
     }

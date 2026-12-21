@@ -43,7 +43,7 @@ fn ordinary_counted_array_region_enders(
         }
         trusted
     };
-    let is_inert = |expr: &perry_hir::Expr| crate::rooting::expr_is_inert_primitive(ctx, expr);
+    let is_inert = |expr: &perry_hir::Expr| crate::quiet::inert_operation(ctx, expr);
     let controls: Vec<&perry_hir::Expr> = update.into_iter().collect();
     let mut enders = crate::collectors::region_enders_in_stmts_with_trusted_operations(
         body,

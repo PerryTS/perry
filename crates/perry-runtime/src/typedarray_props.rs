@@ -575,44 +575,66 @@ pub(crate) unsafe fn typed_array_set_property_by_name(
                 return false;
             }
             if typed_array_has_ordinary_own_prop(owner, name) {
-                if let Some(attrs) = crate::object::get_property_attrs(owner, name) {
-                    if !attrs.writable() {
-                        // Existing non-writable own data property: reject.
-                        return false;
-                    }
-                }
-            } else {
-                // `length`, `byteLength`, `byteOffset` and `buffer` are
-                // accessors of `%TypedArray%.prototype` with no setter:
-                // OrdinarySet finds the inherited accessor and rejects, so no
-                // own property of that name is created (`ta.length = 1` left
-                // an own `length` that every later `ta.length` read). Once a
-                // program has redefined one of them on a prototype, the
-                // ordinary path below decides again.
-                if matches!(name, "length" | "byteLength" | "byteOffset" | "buffer")
-                    && crate::typedarray_named::PERRY_TYPED_NAMED_PROPS_INVALIDATED
-                        .load(std::sync::atomic::Ordering::Acquire)
-                        == 0
-                {
+                if crate::object::get_property_attrs(owner, name).is_some_and(|a| !a.writable()) {
                     return false;
                 }
-                // A brand-new own property on a non-extensible typed array
-                // cannot be created (OrdinaryDefineOwnProperty step: extensible
-                // is false → return false). An existing key can still be
-                // updated (handled by the writable branch above).
-                if typed_array_owner_no_extend(owner) {
-                    return false;
-                }
-                crate::object::set_property_attrs(
-                    owner,
-                    name.to_string(),
-                    crate::object::PropertyAttrs::new(true, true, true),
-                );
+                upsert_typed_array_own_prop(owner, name.to_owned(), value, true);
+                return true;
             }
-            upsert_typed_array_own_prop(owner, name.to_string(), value, true);
+            // The name may borrow a heap string. Materializing a lazy
+            // prototype can collect before we reach a setter or create a key.
+            let name = name.to_owned();
+            // `owner` is used again after the setter: views never move.
+            debug_assert!(
+                !crate::gc::gc_type_is_movable((*crate::buffer::store::header(owner)).obj_type),
+                "a typed array moved: re-read `owner` from its root"
+            );
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let receiver =
+                scope.root_nanbox_f64(typed_array_value(owner as *const TypedArrayHeader));
+            // Root the value before the key string below is allocated.
+            let value = scope.root_nanbox_f64(value);
+            let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+                crate::string::js_string_from_str(&name) as i64,
+            ));
+            let proto = typed_array_prototype_for_set(receiver.get_nanbox_f64());
+            if let Some(proto) = proto
+                && let Some(result) = crate::object::property_ops::set_interceptor(
+                    proto,
+                    key.get_nanbox_f64(),
+                    value.get_nanbox_f64(),
+                    receiver.get_nanbox_f64(),
+                )
+            {
+                return result;
+            }
+            if typed_array_owner_no_extend(owner) {
+                return false;
+            }
+            crate::object::set_property_attrs(
+                owner,
+                name.clone(),
+                crate::object::PropertyAttrs::new(true, true, true),
+            );
+            upsert_typed_array_own_prop(owner, name, value.get_nanbox_f64(), true);
             true
         }
     }
+}
+
+/// A view has no ObjectHeader class id. An explicit link (including
+/// null or a subclass prototype) precedes its intrinsic prototype.
+pub(crate) fn typed_array_prototype_for_set(receiver: f64) -> Option<f64> {
+    crate::gc::collection_point("typed_array.set_prototype");
+    let owner = (receiver.to_bits() & crate::value::POINTER_MASK) as usize;
+    let proto = crate::object::prototype_chain::object_static_prototype(owner)
+        .map(f64::from_bits)
+        .unwrap_or_else(|| crate::object::js_object_get_prototype_of(receiver));
+    (!matches!(
+        proto.to_bits(),
+        crate::value::TAG_NULL | crate::value::TAG_UNDEFINED
+    ) && proto.to_bits() != receiver.to_bits())
+    .then_some(proto)
 }
 
 /// Run the per-content-type element coercion (`ToNumber` for numeric views,
@@ -1062,6 +1084,11 @@ pub extern "C" fn js_typed_array_index_set_dynamic(
             return store_keeping_value(value, |value| {
                 let key_ptr =
                     crate::builtins::js_string_coerce(key) as *const crate::string::StringHeader;
+                // DECISIONS 217, as in PutValue: a converted key is no literal.
+                crate::proto_key_guard::armed_check(
+                    crate::value::js_nanbox_string(key_ptr as i64),
+                    "a computed property key converted to \"__proto__\" in an assignment",
+                );
                 if let Some(name) = string_header_str(key_ptr) {
                     typed_array_set_property_by_name(owner, name, value());
                 }
@@ -1079,7 +1106,7 @@ pub extern "C" fn js_typed_array_index_set_dynamic(
 /// value: the store's key and value conversions run user code that can
 /// collect, so a heap value is rooted across them and re-read after (the
 /// typed array itself never moves). A Number needs no root.
-fn store_keeping_value(value: f64, store: impl FnOnce(&dyn Fn() -> f64)) -> f64 {
+pub(crate) fn store_keeping_value(value: f64, store: impl FnOnce(&dyn Fn() -> f64)) -> f64 {
     if crate::value::JSValue::from_bits(value.to_bits()).is_number() {
         store(&|| value);
         return value;

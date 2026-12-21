@@ -525,7 +525,7 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
     }
 
     if let Some(index) = numeric_key_u32_index(idx) {
-        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value) } {
+        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value) }.is_some() {
             return;
         }
     }
@@ -558,7 +558,17 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
         // Node's Buffer is an ordinary object, so the own key shadows the
         // prototype method, so the write must be kept.
         if let Some(name) = buffer_key_name(idx) {
-            crate::buffer::buffer_set_own_prop(raw as usize, &name, value);
+            if crate::typedarray_props::is_typed_array_owner(raw as usize) {
+                unsafe {
+                    crate::typedarray_props::typed_array_set_property_by_name(
+                        raw as usize,
+                        &name,
+                        value,
+                    );
+                }
+            } else {
+                crate::buffer::buffer_set_own_prop(raw as usize, &name, value);
+            }
         }
         return;
     }
