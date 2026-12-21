@@ -1,0 +1,1 @@
+`Reflect.has`, the `in` operator with a Symbol key, `new Error(message, options)` and the other runtime callers of [[HasProperty]] no longer read an inherited value to decide presence: a proxy on the prototype chain runs only its `has` trap (its `get` trap no longer runs after a `false` answer, for string and Symbol keys alike), and an inherited getter is not called (#16409).
