@@ -243,7 +243,12 @@ pub extern "C" fn js_put_value_set(
         if let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(target) {
             if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
                 unsafe {
-                    crate::symbol::js_object_set_symbol_property(target, property_key, value);
+                    crate::symbol::set_symbol_property_with_strictness(
+                        target,
+                        property_key,
+                        value,
+                        strict,
+                    );
                 }
                 return value_handle.get_nanbox_f64();
             }

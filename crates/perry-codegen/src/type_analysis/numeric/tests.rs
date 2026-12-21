@@ -216,6 +216,41 @@ fn probe_ir(ir: &str) -> &str {
 }
 
 #[test]
+fn a_view_length_needs_its_accessor_for_numeric_addition() {
+    for relink in [false, true] {
+        let mut body = vec![Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 10,
+            name: "view".to_string(),
+            ty: Type::Named("Uint8Array".to_string()),
+            mutable: false,
+            init: Some(Expr::Uint8ArrayNew(Some(Box::new(Expr::Number(3.0))))),
+        }];
+        if relink {
+            body.push(Stmt::Expr(Expr::ObjectSetPrototypeOf(
+                Box::new(Expr::LocalGet(10)),
+                Box::new(Expr::Null),
+            )));
+        }
+        body.push(Stmt::Return(Some(length_plus_one(Expr::LocalGet(10))), 0));
+        let module = probe_module("view_length.ts", Vec::new(), body);
+        let mut opts = ir_opts();
+        std::sync::Arc::make_mut(&mut opts.program_facts.elision).typed_metadata_unwritten = true;
+        let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
+        let probe = probe_ir(&ir);
+        assert_eq!(
+            probe.contains("@js_dynamic_string_or_number_add("),
+            relink,
+            "{probe}"
+        );
+        if !relink {
+            assert!(probe.contains("fadd double"), "{probe}");
+        }
+    }
+}
+
+#[test]
 fn proven_string_literal_length_is_numeric_but_annotations_are_not_proofs() {
     let literal_local = emitted_ir(probe_module(
         "literal_length_proof_unit.ts",
