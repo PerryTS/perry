@@ -609,6 +609,10 @@ pub struct Gen<'a> {
     /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
     /// is held by nothing after the operator. Taken by `expr`.
     pub conv_operand: bool,
+    /// Rule R-KEY-CONCAT: the address of the `+` (or template part) whose
+    /// value is directly a computed member key (`Gen::key_expr`), or of a
+    /// direct sum operand of one; 0 = none. Taken by the `+` it names.
+    pub(crate) key_sum: usize,
     /// R-DV-READONLY: the `.buffer` read node (and its offset) of the
     /// `new DataView` being generated (`gen_expr/classes/construct.rs`).
     pub(crate) dv_buf_arg: Option<(NodeId, u32)>,
@@ -1186,6 +1190,7 @@ impl<'a> Gen<'a> {
             trip_caps: Default::default(),
             zs_ok: false,
             conv_operand: false,
+            key_sum: 0,
             dv_buf_arg: None,
             set_checked: false,
             conv_here: false,

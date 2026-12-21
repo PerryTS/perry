@@ -1319,6 +1319,10 @@ pub enum Cons {
     Plus {
         /// Direct sum operands in source order, independent of which side woke.
         nested: [bool; 2],
+        /// Rule R-KEY-CONCAT: the sum is a computed member key (its value
+        /// meets ToPropertyKey only, `Gen::key_sum`), or a direct operand
+        /// of such a sum.
+        key: bool,
         str: NodeId,
         num: NodeId,
         other: NodeId,
