@@ -1,0 +1,251 @@
+{
+  "perry_version": "perry 0.5.1663",
+  "compiler": {
+    "c": "/opt/homebrew/opt/llvm@22/bin/clang",
+    "c_version": "Homebrew clang version 22.1.8"
+  },
+  "c_flags": [
+    "-O2",
+    "-pthread"
+  ],
+  "perry_bin": "release build at 885e1703b0",
+  "cpu": "Apple M1 Max",
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "reps": 9,
+  "max_instruction_ratio": 1.1,
+  "kernels": {
+    "k1_private": {
+      "n1": 1000000,
+      "n2": 2000000,
+      "c_n1": 4000000,
+      "c_n2": 8000000,
+      "c": {
+        "checksum_n1": "k1_private 4000000 3898166862",
+        "checksum_n2": "k1_private 8000000 3500959202",
+        "instructions_per_op": 118.04284675,
+        "ns_per_op": 27.863198018167168,
+        "instructions_n1": 486835273,
+        "instructions_n2": 959006660
+      },
+      "ts": {
+        "checksum_n1": "k1_private 1000000 2049033808",
+        "checksum_n2": "k1_private 2000000 4098655345",
+        "instructions_per_op": 267.755011,
+        "ns_per_op": 57.373291929252446,
+        "instructions_n1": 396443103,
+        "instructions_n2": 664198114
+      },
+      "ratio_instructions": 2.2682866295750364,
+      "ratio_time": 2.0591064920776256
+    },
+    "k1_shared": {
+      "n1": 1000000,
+      "n2": 2000000,
+      "c_n1": 4000000,
+      "c_n2": 8000000,
+      "c": {
+        "checksum_n1": "k1_shared 4000000 3898166862",
+        "checksum_n2": "k1_shared 8000000 3500959202",
+        "instructions_per_op": 118.1234415,
+        "ns_per_op": 27.57310401648283,
+        "instructions_n1": 486735804,
+        "instructions_n2": 959229570
+      },
+      "ts": {
+        "checksum_n1": "k1_shared 1000000 2049033808",
+        "checksum_n2": "k1_shared 2000000 4098655345",
+        "instructions_per_op": 2520.311171,
+        "ns_per_op": 360.49979098606855,
+        "instructions_n1": 3041650913,
+        "instructions_n2": 5561962084
+      },
+      "ratio_instructions": 21.3362490882049,
+      "ratio_time": 13.07432745948975
+    },
+    "k2_seq_u32": {
+      "n1": 5000000,
+      "n2": 10000000,
+      "c_n1": 100000000,
+      "c_n2": 200000000,
+      "c": {
+        "checksum_n1": "k2_seq_u32 100000000 2886045568",
+        "checksum_n2": "k2_seq_u32 200000000 1477189376",
+        "instructions_per_op": 5.99975525,
+        "ns_per_op": 0.5138266598805785,
+        "instructions_n1": 614545847,
+        "instructions_n2": 1214521372
+      },
+      "ts": {
+        "checksum_n1": "k2_seq_u32 5000000 1645814368",
+        "checksum_n2": "k2_seq_u32 10000000 3293107392",
+        "instructions_per_op": 8.959487,
+        "ns_per_op": 6.001383205875754,
+        "instructions_n1": 130512697,
+        "instructions_n2": 175310132
+      },
+      "ratio_instructions": 1.4933087478860074,
+      "ratio_time": 11.679781674369663
+    },
+    "k3_fnv64": {
+      "n1": 100000,
+      "n2": 200000,
+      "c_n1": 50000000,
+      "c_n2": 100000000,
+      "c": {
+        "checksum_n1": "k3_fnv64 50000000 5161970922139477157",
+        "checksum_n2": "k3_fnv64 100000000 3793113913321772581",
+        "instructions_per_op": 6.0057225,
+        "ns_per_op": 1.2874008412472904,
+        "instructions_n1": 311596191,
+        "instructions_n2": 611882316
+      },
+      "ts": {
+        "checksum_n1": "k3_fnv64 100000 3969519520722964805",
+        "checksum_n2": "k3_fnv64 200000 12901656998530995685",
+        "instructions_per_op": 4392.17569,
+        "ns_per_op": 255.8137499727309,
+        "instructions_n1": 477504730,
+        "instructions_n2": 916722299
+      },
+      "ratio_instructions": 731.3317739872264,
+      "ratio_time": 198.70559485178472
+    },
+    "k4_atomic_load": {
+      "n1": 500000,
+      "n2": 1000000,
+      "c_n1": 50000000,
+      "c_n2": 100000000,
+      "c": {
+        "checksum_n1": "k4_atomic_load 50000000 3399760832",
+        "checksum_n2": "k4_atomic_load 100000000 1941264256",
+        "instructions_per_op": 4.0009932,
+        "ns_per_op": 0.5792175000533462,
+        "instructions_n1": 211564769,
+        "instructions_n2": 411614429
+      },
+      "ts": {
+        "checksum_n1": "k4_atomic_load 500000 1757814384",
+        "checksum_n2": "k4_atomic_load 1000000 126861536",
+        "instructions_per_op": 1182.288554,
+        "ns_per_op": 64.49458398856223,
+        "instructions_n1": 630899973,
+        "instructions_n2": 1222044250
+      },
+      "ratio_instructions": 295.4987661563634,
+      "ratio_time": 111.34778210710527
+    },
+    "k5_row_field": {
+      "n1": 2000000,
+      "n2": 4000000,
+      "c_n1": 40000000,
+      "c_n2": 80000000,
+      "c": {
+        "checksum_n1": "k5_row_field 40000000 3065448448",
+        "checksum_n2": "k5_row_field 80000000 1835929600",
+        "instructions_per_op": 7.510764975,
+        "ns_per_op": 1.0803562501678243,
+        "instructions_n1": 319192341,
+        "instructions_n2": 619622940
+      },
+      "ts": {
+        "checksum_n1": "k5_row_field 2000000 3803994624",
+        "checksum_n2": "k5_row_field 4000000 3313021952",
+        "instructions_per_op": 33.90716,
+        "ns_per_op": 7.306228973902762,
+        "instructions_n1": 155126979,
+        "instructions_n2": 222941299
+      },
+      "ratio_instructions": 4.514474905400697,
+      "ratio_time": 6.762796043219818
+    },
+    "k6_crc32c_page": {
+      "n1": 2000,
+      "n2": 4000,
+      "c_n1": 20000,
+      "c_n2": 40000,
+      "c": {
+        "checksum_n1": "k6_crc32c_page 20000 20260466",
+        "checksum_n2": "k6_crc32c_page 40000 4081630272",
+        "instructions_per_op": 12291.28415,
+        "ns_per_op": 1934.2124927788973,
+        "instructions_n1": 257677100,
+        "instructions_n2": 503502783
+      },
+      "ts": {
+        "checksum_n1": "k6_crc32c_page 2000 4235852698",
+        "checksum_n2": "k6_crc32c_page 4000 2565232628",
+        "instructions_per_op": 131164.747,
+        "ns_per_op": 42120.37503020838,
+        "instructions_n1": 288110466,
+        "instructions_n2": 550439960
+      },
+      "ratio_instructions": 10.671362357203337,
+      "ratio_time": 21.776498284164077
+    },
+    "k7_filter_sum": {
+      "n1": 20000,
+      "n2": 40000,
+      "c_n1": 400000,
+      "c_n2": 800000,
+      "c": {
+        "checksum_n1": "k7_filter_sum 400000 628824958353",
+        "checksum_n2": "k7_filter_sum 800000 1257649912667",
+        "instructions_per_op": 1040.846005,
+        "ns_per_op": 62.364164914470166,
+        "instructions_n1": 439042878,
+        "instructions_n2": 855381280
+      },
+      "ts": {
+        "checksum_n1": "k7_filter_sum 20000 31441242843",
+        "checksum_n2": "k7_filter_sum 40000 62882490758",
+        "instructions_per_op": 8235.86155,
+        "ns_per_op": 1573.822950012982,
+        "instructions_n1": 211138247,
+        "instructions_n2": 375855478
+      },
+      "ratio_instructions": 7.912660960830607,
+      "ratio_time": 25.236014178517646
+    },
+    "k8_log_append": {
+      "n1": 200000,
+      "n2": 400000,
+      "c_n1": 200000,
+      "c_n2": 400000,
+      "c": {
+        "checksum_n1": "k8_log_append 200000 429472547679264",
+        "checksum_n2": "k8_log_append 400000 858951950220864",
+        "instructions_per_op": 50.95802,
+        "ns_per_op": 43.79708494525403,
+        "instructions_n1": 22032882,
+        "instructions_n2": 32224486
+      },
+      "ts": {
+        "unsupported": "Perry's Atomics.add is not atomic across parallelMap threads: summing the returned indexes of 8 x 125 calls gave 499500 (expected) in only 2 of 6 runs (others 497048, 399806, 476051, 497249), so the reserved slots collide"
+      }
+    },
+    "k9_btree": {
+      "n1": 200000,
+      "n2": 400000,
+      "c_n1": 200000,
+      "c_n2": 400000,
+      "c": {
+        "checksum_n1": "k9_btree 200000 2820230816",
+        "checksum_n2": "k9_btree 400000 2690788672",
+        "instructions_per_op": 1572.078165,
+        "ns_per_op": 259.24624991603196,
+        "instructions_n1": 316049682,
+        "instructions_n2": 630465315
+      },
+      "ts": {
+        "checksum_n1": "k9_btree 200000 2820230816",
+        "checksum_n2": "k9_btree 400000 2690788672",
+        "instructions_per_op": 46222.964415,
+        "ns_per_op": 3214.3722905311733,
+        "instructions_n1": 9173009651,
+        "instructions_n2": 18417602534
+      },
+      "ratio_instructions": 29.40245939679469,
+      "ratio_time": 12.3989152844922
+    }
+  }
+}
