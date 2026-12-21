@@ -357,6 +357,12 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
                 crate::string::js_string_from_bytes(formatted.as_ptr(), formatted.len() as u32);
             return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
         }
+        // Step 14: a Promise, a typed array or a buffer has no builtinTag of
+        // its own, so a chain without a tag (a relinked one) reads "Object".
+        if super::native_call_method::named_method_cell(receiver.get_nanbox_f64()).is_some() {
+            let str_ptr = crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15);
+            return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
+        }
     }
     // A tag getter may have run and moved the receiver: re-read it.
     let value = receiver.get_nanbox_f64();

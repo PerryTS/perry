@@ -122,6 +122,23 @@ pub extern "C" fn js_class_method_bind(
                             return f64::from_bits(method.bits());
                         }
                     }
+                    // Any other method of a byte view is the function its
+                    // prototype chain holds, never a closure bound to a name.
+                    if crate::value::addr_class::is_above_handle_band(addr)
+                        && crate::buffer::is_byte_indexed_buffer(addr)
+                        && !crate::buffer::is_key_cell(addr)
+                    {
+                        if let Some(own) = crate::buffer::buffer_read_own_prop(addr, name) {
+                            return own;
+                        }
+                        return f64::from_bits(
+                            crate::object::field_get_set::byte_view_inherited(
+                                addr,
+                                name.as_bytes(),
+                            )
+                            .bits(),
+                        );
+                    }
                 }
                 if let Some(class_id) = class_id_from_method_receiver_known(instance, None) {
                     let private_owner = super::take_private_method_owner_hint(name);

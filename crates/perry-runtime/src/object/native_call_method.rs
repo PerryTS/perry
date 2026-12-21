@@ -65,8 +65,8 @@ pub(crate) use namespace_override::{namespace_override_check_marks, namespace_ov
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
-    js_object_default_value_of, js_object_is_prototype_of_value,
-    js_object_prototype_to_locale_string,
+    call_object_proto_name, cell_method_get, js_object_default_value_of,
+    js_object_is_prototype_of_value, js_object_prototype_to_locale_string, named_method_cell,
 };
 pub(crate) use proto_dispatch::try_dispatch_instance_method_value;
 pub(crate) use typed_array::typed_array_method_tower;
@@ -1448,6 +1448,12 @@ unsafe fn native_call_method_tower_keyed(
             return result;
         }
     }
+    // A name of `%Object.prototype%` on a Promise, an Error, a typed array or a
+    // byte view: one lookup on the receiver's real chain, then the call. Every
+    // probe below would repeat a part of that lookup.
+    if let Some(result) = object_proto::call_object_proto_name(object, &key, args_ptr, args_len) {
+        return result;
+    }
     if key.text.is_none() {
         if let Some(result) = call_invalid_utf8_method_exact(
             object,
@@ -2283,6 +2289,9 @@ unsafe fn native_call_method_tower_keyed(
         return result;
     }
 
+    // (The Object.prototype names of a Promise, an Error, a typed array and a
+    // byte view were answered by `call_object_proto_name`.)
+    //
     // `hasOwnProperty` / `propertyIsEnumerable` on a receiver that is not an
     // ordinary object (a primitive, function, class, array, collection, typed
     // array, …): the kind dispatchers below answer by name, and for these two

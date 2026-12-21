@@ -525,6 +525,17 @@ pub(in crate::builtins) fn bobj_method(
             let e = effects::declared_at("Buffer.prototype", n).expect("declared");
             effects::run_native(m, e, t, call);
         }
+        // A method only `Uint8Array.prototype` holds (`toBase64`, `toHex`,
+        // `setFromBase64`, `setFromHex`), on a typed array or a Buffer: its
+        // declaration runs. A typed array's template does not keep its kind;
+        // on another kind the lookup is `undefined` and the call throws
+        // before any of it: the declaration is a superset.
+        ("TypedArray" | "Buffer", Some(n))
+            if effects::declared_at("Uint8Array.prototype", n).is_some() =>
+        {
+            let e = effects::declared_at("Uint8Array.prototype", n).expect("declared");
+            effects::run_native(m, e, t, call);
+        }
         // A key no object of the Buffer's chain holds: [[Get]] is
         // `undefined`, the call throws before its arguments are used
         // (10.1.8.1, 13.3.6.2 EvaluateCall, 7.3.14 Call), unless the
@@ -589,14 +600,20 @@ pub(in crate::builtins) fn bobj_method(
             // whatever the bytes and the byte order. Float and BigInt kinds
             // have none. A call that throws (offset out of range, detached
             // buffer) returns nothing.
-            let kind = dataview_int_range(n).filter(|_| get && !big).map(|(lo, hi)| {
-                let hi = if m.dv_kind_sabotage && n == "getUint8" { 127 } else { hi };
-                crate::model::Rg {
-                    num: crate::model::Iv::int(lo, hi),
-                    chr: crate::model::range::CHAR_ANY,
-                    frac: false,
-                }
-            });
+            let kind = dataview_int_range(n)
+                .filter(|_| get && !big)
+                .map(|(lo, hi)| {
+                    let hi = if m.dv_kind_sabotage && n == "getUint8" {
+                        127
+                    } else {
+                        hi
+                    };
+                    crate::model::Rg {
+                        num: crate::model::Iv::int(lo, hi),
+                        chr: crate::model::range::CHAR_ANY,
+                        frac: false,
+                    }
+                });
             let saved = match kind {
                 Some(rg) => m.cur_range.replace(rg),
                 None => m.cur_range,

@@ -166,10 +166,14 @@ pub(crate) fn array_prototype_to_string(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver_handle = scope.root_nanbox_f64(value);
     let join = unsafe {
-        crate::value::js_get_property(
-            receiver_handle.get_nanbox_f64(),
-            b"join".as_ptr() as i64,
-            b"join".len() as i64,
+        crate::object::native_call_method::cell_method_get(&receiver_handle, "join").unwrap_or_else(
+            || {
+                crate::value::js_get_property(
+                    receiver_handle.get_nanbox_f64(),
+                    b"join".as_ptr() as i64,
+                    b"join".len() as i64,
+                )
+            },
         )
     };
     let join_handle = scope.root_nanbox_f64(join);

@@ -27,98 +27,162 @@
 
 use super::support::*;
 
+/// A KeyObject byte cell: the receiver whose method reads still bind a
+/// closure to the name. A Buffer or `Uint8Array` read is the prototype's own
+/// function and captures nothing ([`a_byte_view_method_read_binds_no_name`]).
+unsafe fn key_cell() -> *mut crate::buffer::BufferHeader {
+    let cell = crate::buffer::store::alloc_test(crate::gc::GC_TYPE_BUFFER_SECRET_KEY, 8);
+    crate::buffer::store::set_length(cell as usize, 8);
+    cell
+}
+
 /// The name bytes a bound closure keeps, as raw parts.
-unsafe fn captured_name(bound: crate::value::JSValue) -> (*const u8, usize) {
-    let closure = crate::value::js_nanbox_get_pointer(f64::from_bits(bound.bits()))
-        as *const crate::ClosureHeader;
-    assert!(!closure.is_null(), "the read must produce a bound closure");
+unsafe fn captured_name(closure: *const crate::ClosureHeader) -> (*const u8, usize) {
     let ptr = crate::closure::js_closure_get_capture_ptr(closure, 1) as *const u8;
     let len = crate::closure::js_closure_get_capture_ptr(closure, 2) as usize;
     (ptr, len)
 }
 
-/// ★ The regression. Reading a Buffer method that falls back to a bound
-/// closure (an inherited non-`Buffer.prototype` method like `hasOwnProperty`)
-/// must not hand the closure the key string's interior.
+/// Names a KeyObject cell may still answer with a closure bound to the name.
+const NAMES: [&[u8]; 10] = [
+    b"readUInt8",
+    b"writeUInt8",
+    b"hasOwnProperty",
+    b"toString",
+    b"equals",
+    b"slice",
+    b"fill",
+    b"indexOf",
+    b"toJSON",
+    b"copy",
+];
+
+/// The closure `read` is, when it is a closure bound to a name.
+unsafe fn bound_closure(read: f64) -> Option<*const crate::ClosureHeader> {
+    let value = crate::value::JSValue::from_bits(read.to_bits());
+    if !value.is_pointer() {
+        return None;
+    }
+    let closure = crate::value::js_nanbox_get_pointer(read) as *const crate::ClosureHeader;
+    (crate::closure::is_closure_ptr(closure as usize)
+        && (*closure).code() == crate::closure::BOUND_METHOD_FUNC_PTR)
+        .then_some(closure)
+}
+
+/// Every bound closure `read` yields for the names above captures the
+/// `'static` literal: pointer IDENTITY, not merely "not the key string". The
+/// broken versions captured the key string's interior (movable, unreachable
+/// after the read) or a local `String`'s bytes (dangling on return), which
+/// are neither the key's interior nor the literal; comparing the BYTES only
+/// fails on a host where the freed memory was reused. With `must_bind`, at
+/// least one name must bind, or the arm under test was not reached.
+unsafe fn assert_bound_names_are_static(
+    arm: &str,
+    must_bind: bool,
+    read: impl Fn(*mut crate::StringHeader) -> f64,
+) {
+    let mut bound = 0;
+    for name in NAMES {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let key_interior = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
+        let Some(closure) = bound_closure(read(key)) else {
+            continue;
+        };
+        bound += 1;
+        let (name_ptr, name_len) = captured_name(closure);
+        let text = std::str::from_utf8(name).unwrap();
+        let static_name = crate::object::buffer_method_name_static(text)
+            .expect("a bound name is in buffer_method_name_static");
+        assert_eq!(
+            name_ptr,
+            static_name.as_ptr(),
+            "{arm} {text}: the closure must capture the 'static literal"
+        );
+        assert_ne!(
+            name_ptr, key_interior,
+            "{arm} {text}: the closure captured the KEY STRING's interior"
+        );
+        assert_eq!(
+            std::slice::from_raw_parts(name_ptr, name_len),
+            name,
+            "{arm} {text}: the captured name must spell the method"
+        );
+    }
+    assert!(
+        !must_bind || bound > 0,
+        "{arm}: no name produced a bound closure"
+    );
+}
+
+/// ★ The regression. A method read off a KeyObject cell that falls back to a
+/// bound closure must not hand the closure the key string's interior.
 #[test]
 fn a_bound_buffer_method_never_captures_the_key_strings_interior() {
     let _guard = GcTestIsolationGuard::new();
 
     unsafe {
+        let cell = key_cell();
+        assert_bound_names_are_static("by name", true, |key| {
+            f64::from_bits(
+                crate::object::js_object_get_field_by_name(cell as *const crate::ObjectHeader, key)
+                    .bits(),
+            )
+        });
+    }
+}
+
+/// A Buffer reads `hasOwnProperty`, by name and by computed key, as the very
+/// function its prototype chain holds: no closure, so no name to capture.
+#[test]
+fn a_byte_view_method_read_binds_no_name() {
+    let _guard = GcTestIsolationGuard::new();
+
+    unsafe {
         let buf = crate::buffer::buffer_alloc(8);
+        let view = crate::value::js_nanbox_pointer(buf as i64);
         let key = crate::string::js_string_from_bytes(b"hasOwnProperty".as_ptr(), 14);
-        let key_interior = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-
-        let bound =
+        let key_value = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
+        let proto = crate::object::js_object_get_prototype_of(view);
+        let held = crate::object::method_call::spec_get_value(proto, b"hasOwnProperty");
+        let read =
             crate::object::js_object_get_field_by_name(buf as *const crate::ObjectHeader, key);
-        let (name_ptr, name_len) = captured_name(bound);
-
-        let static_name = crate::object::buffer_method_name_static("hasOwnProperty")
-            .expect("hasOwnProperty is in buffer_method_name_static");
         assert_eq!(
-            name_ptr,
-            static_name.as_ptr(),
-            "the closure must capture the 'static literal"
+            read.bits(),
+            held.to_bits(),
+            "a read by name is the chain's function"
         );
+        let computed =
+            crate::object::js_object_get_index_polymorphic(view.to_bits() as i64, key_value);
+        assert_eq!(
+            computed.to_bits(),
+            held.to_bits(),
+            "so is a computed-key read"
+        );
+        let addr = crate::value::js_nanbox_get_pointer(computed) as usize;
         assert_ne!(
-            name_ptr, key_interior,
-            "the closure captured the KEY STRING's interior — that allocation \
-             is movable and unreachable after this read, so the name it \
-             dispatches on is freed or relocated bytes"
-        );
-        assert_eq!(
-            name_len, 14,
-            "the captured name must still be `hasOwnProperty`"
-        );
-        assert_eq!(
-            std::slice::from_raw_parts(name_ptr, name_len),
-            b"hasOwnProperty",
-            "and it must spell the method"
+            (*(addr as *const crate::ClosureHeader)).code(),
+            crate::closure::BOUND_METHOD_FUNC_PTR,
+            "and it is no closure bound to the name"
         );
     }
 }
 
-/// The same contract for the computed-key arm (`buf[k]`), whose name came from
-/// a local `String` — dangling on return with no collection required.
+/// The same contract for the computed-key arm (`cell[k]`), whose name came
+/// from a local `String`, dangling on return with no collection required.
+/// A KeyObject cell's computed read answers before that arm in this setup,
+/// so no bind is required here; a Buffer's computed read is the chain's
+/// function ([`a_byte_view_method_read_binds_no_name`]).
 #[test]
 fn a_computed_key_buffer_method_never_captures_a_temporary() {
     let _guard = GcTestIsolationGuard::new();
 
     unsafe {
-        let buf = crate::buffer::buffer_alloc(8);
-        let key = crate::string::js_string_from_bytes(b"hasOwnProperty".as_ptr(), 14);
-        let key_interior = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-        let key_value = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
-
-        let obj_handle = crate::value::js_nanbox_pointer(buf as i64).to_bits() as i64;
-        let bound = crate::value::JSValue::from_bits(
-            crate::object::js_object_get_index_polymorphic(obj_handle, key_value).to_bits(),
-        );
-        let (name_ptr, name_len) = captured_name(bound);
-
-        // Pointer IDENTITY with the static literal, not merely "not the key
-        // string". The broken version of this path captured a local `String`'s
-        // bytes, which are neither the key's interior nor the literal — so an
-        // inequality against the key would pass with the bug fully present, and
-        // comparing the BYTES only fails on a host where the freed memory has
-        // already been reused. Identity is the assertion that cannot be lucky.
-        let static_name = crate::object::buffer_method_name_static("hasOwnProperty")
-            .expect("hasOwnProperty is in buffer_method_name_static");
-        assert_eq!(
-            name_ptr,
-            static_name.as_ptr(),
-            "the computed-key arm must capture the 'static literal — anything \
-             else is storage the caller owns and the closure outlives"
-        );
-        assert_ne!(
-            name_ptr, key_interior,
-            "and in particular not the key string's interior"
-        );
-        assert_eq!(
-            std::slice::from_raw_parts(name_ptr, name_len),
-            b"hasOwnProperty",
-            "the captured name must spell the method"
-        );
+        let cell = key_cell();
+        let handle = crate::value::js_nanbox_pointer(cell as i64).to_bits() as i64;
+        assert_bound_names_are_static("computed key", false, |key| {
+            let key_value = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
+            crate::object::js_object_get_index_polymorphic(handle, key_value)
+        });
     }
 }
 

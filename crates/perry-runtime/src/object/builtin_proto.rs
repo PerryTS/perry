@@ -1974,6 +1974,15 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
                 return value;
             }
         }
+        // An `Object.prototype` name on a receiver that has no pristine proof
+        // of its own (a typed array): the method found is the one called, with
+        // no second lookup by name.
+        let key = super::native_call_method::class_holder::MethodKey::bytes(&name);
+        if let Some(value) =
+            super::native_call_method::call_object_proto_name(recv, &key, args, argc)
+        {
+            return value;
+        }
         if let Some(value) = redirect_call(recv, &name, args, argc) {
             return value;
         }

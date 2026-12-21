@@ -314,6 +314,14 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
                     {
                         return f64::from_bits(method.bits());
                     }
+                    // An inherited method is the function the chain holds.
+                    let inherited = crate::object::field_get_set::byte_view_inherited(
+                        raw as usize,
+                        name.as_bytes(),
+                    );
+                    if !inherited.is_undefined() || !crate::buffer::is_key_cell(raw as usize) {
+                        return f64::from_bits(inherited.bits());
+                    }
                     // The bound closure keeps the name POINTER and re-reads it at
                     // call time, so it must not borrow from `bytes` (stack/GC).
                     if let Some(method) =
