@@ -7,10 +7,11 @@ use super::*;
 /// the key is no accessor. A static method (or `prototype`) is its
 /// declaration for the program's life: no store of the key on the class
 /// object exists (`Model::class_writers`: an instance field of that name is
-/// another object's property), so a call of it is the declaration's body. A declared static field
-/// whose key no static method has is one load whatever stores it later: they
-/// widen its value set, which every reader already takes (the HIR stores the
-/// definition where the class is evaluated, once or more for a nested class).
+/// another object's property), so a call of it is the declaration's body.
+/// A declared static field whose key no static method has is one load
+/// whatever stores it later: they widen its value set, which every reader
+/// already takes (the HIR stores the definition where the class is
+/// evaluated, once or more for a nested class).
 pub(in crate::derive) fn constant_statics(m: &Model, tm: TmplId) -> Vec<String> {
     // Rule C (DECISIONS 251): each evaluation is its own class object; the
     // template's statics are no one evaluation's.

@@ -75,9 +75,9 @@ fn a_static_method_stored_after_its_definition_is_not_constant() {
 #[test]
 fn a_static_method_replaced_before_any_read_is_not_constant() {
     let pf = facts(
-        "class Pk { static of(n: number) { return n; } static x = 1; }\n\
+        "class Pk { static of(n: number) { return n; } }\n\
          (Pk as any).of = (n: number) => n + 1;\n\
-         console.log(Pk.of(1), Pk.x);",
+         console.log(Pk.of(1));",
     );
     assert!(
         !tmpl(&pf, "Pk").statics.iter().any(|k| k == "of"),
