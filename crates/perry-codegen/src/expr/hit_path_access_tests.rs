@@ -180,7 +180,7 @@ fn declared_typed_array_unproven_index_access_is_inline() {
     );
     let hot = super::class_field_barrier_tests::block_body(&get, "ta.read.load.").unwrap();
     assert!(
-        hot.contains("load i64") && !hot.contains("call double"),
+        hot.contains("load atomic i64") && !hot.contains("call double"),
         "in-bounds reads must load the lane without dispatch: {hot}"
     );
     let set = probe_ir(&module(

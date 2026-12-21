@@ -262,6 +262,7 @@ fn lower_checked_typed_array_f64_load(
         object,
         &obj_box,
         &[super::byte_cell::brand_for_kind(kind)],
+        super::byte_cell::Owners::MaybeShared,
         &slow_label,
     );
     ctx.block().br(&chk_label);
@@ -287,7 +288,8 @@ fn lower_checked_typed_array_f64_load(
         let off = blk.shl(I64, &idx_i64, &shift);
         let addr = blk.add(I64, &data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
-        let raw_elem = blk.load(elem_ty, &ptr);
+        let raw_elem =
+            super::byte_cell::lane_load(blk, super::byte_cell::LaneMem::shared(), elem_ty, &ptr);
         // #10779: the float kinds are the only ones whose lane can be a NaN,
         // and an ArrayBuffer lane is arbitrary user bytes — canonicalise so the
         // value cannot alias a NaN-box tag downstream.

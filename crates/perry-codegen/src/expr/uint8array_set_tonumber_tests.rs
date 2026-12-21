@@ -48,7 +48,7 @@ fn a_store_of_an_unproven_value_takes_the_byte_store_for_a_number() {
     };
     let store = with("u8d.set.store");
     assert_eq!(store.len(), 1, "one guarded byte store:\n{blocks:?}");
-    assert!(store[0].1.contains("store i8 "), "{:?}", store[0]);
+    assert!(store[0].1.contains("store atomic i8 "), "{:?}", store[0]);
     assert!(!store[0].1.contains(" call "), "{:?}", store[0]);
     // The runtime element store remains, and only on the guard's miss edge.
     let calls: Vec<&String> = blocks

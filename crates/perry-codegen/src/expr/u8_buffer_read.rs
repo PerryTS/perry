@@ -1,10 +1,12 @@
 //! Header-guarded Uint8Array and Buffer reads through the common byte cell.
 //! Owner reads resolve inline/out-of-line data; fixed views resolve their
-//! flattened owner. Bagged, resizable, detached and shared stores use the
-//! runtime arm. Loop parameters hoist data/length and root receiver/owner.
+//! flattened owner. Bagged, resizable and detached stores use the runtime
+//! arm. A fixed SharedArrayBuffer is admitted and its bytes are read and
+//! written `unordered` (`byte_cell::Owners`, R-SAB-VIEW). Loop parameters hoist data/length and root receiver/owner.
 
 use perry_hir::Expr;
 
+use super::byte_cell::{lane_load, lane_store, LaneMem, Owners};
 use super::FnCtx;
 use crate::nanbox::{double_literal, TAG_UNDEFINED};
 use crate::types::{DOUBLE, I1, I32, I64, I8};
@@ -91,6 +93,7 @@ fn emit_u8_header_admission(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         miss,
     )
 }
@@ -153,6 +156,7 @@ pub(crate) fn emit_u8_cached_get_i32(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         &slow_label,
     );
     let hit = "true";
@@ -166,7 +170,7 @@ pub(crate) fn emit_u8_cached_get_i32(
     let ptr = emit_u8_byte_ptr(ctx, &access.data, idx_i32);
     let (fast_val, fast_end) = {
         let blk = ctx.block();
-        let byte = blk.load(I8, &ptr);
+        let byte = lane_load(blk, LaneMem::shared(), I8, &ptr);
         let val = blk.zext(I8, &byte, I32);
         let end = blk.label.clone();
         blk.br(&merge_label);
@@ -262,7 +266,7 @@ pub(crate) fn emit_u8_cached_get_value(
     let ptr = emit_u8_byte_ptr(ctx, &access.data, idx_i32);
     let (fast_val, fast_end) = {
         let blk = ctx.block();
-        let byte = blk.load(I8, &ptr);
+        let byte = lane_load(blk, LaneMem::shared(), I8, &ptr);
         let val = blk.uitofp(I8, &byte, DOUBLE);
         let end = blk.label.clone();
         blk.br(&merge_label);
@@ -330,6 +334,7 @@ pub(crate) fn emit_u8_cached_dyn_set(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         &slow_label,
     );
     let hit = "true";
@@ -371,7 +376,7 @@ pub(crate) fn emit_u8_cached_dyn_set(
     {
         let blk = ctx.block();
         let byte = blk.trunc(I32, &val_i32, I8);
-        blk.store(I8, &byte, &ptr);
+        lane_store(blk, LaneMem::shared(), I8, &byte, &ptr);
     }
     let store_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
@@ -429,6 +434,7 @@ pub(crate) fn emit_u8_cached_set_i32(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         &slow_label,
     );
     let hit = "true";
@@ -443,7 +449,7 @@ pub(crate) fn emit_u8_cached_set_i32(
     {
         let blk = ctx.block();
         let byte = blk.trunc(I32, val_i32, I8);
-        blk.store(I8, &byte, &ptr);
+        lane_store(blk, LaneMem::shared(), I8, &byte, &ptr);
         blk.br(&merge_label);
     }
 
@@ -504,7 +510,7 @@ fn emit_u8_view_get_value(
     let offset = ctx.block().zext(I32, idx, I64);
     let addr = ctx.block().add(I64, &data, &offset);
     let ptr = ctx.block().inttoptr(I64, &addr);
-    let val = super::ta_element_read::emit_element(ctx.block(), &ptr, 1);
+    let val = super::ta_element_read::emit_element(ctx.block(), LaneMem::shared(), &ptr, 1);
     let load_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
     ctx.current_block = oob_idx;
@@ -525,11 +531,16 @@ fn emit_u8_view_get_value(
 /// resolved for another value. Construction-proven module bindings use the
 /// same proof as locals; only the constructed binding is invariant, not storage.
 /// Captured (boxed) locals keep the per-access header resolution.
+///
+/// `owners` is the site's claim about its element accesses
+/// (`byte_cell::Owners`): `valid_i1` is false over a SharedArrayBuffer unless
+/// the site accepts one.
 pub(crate) fn byte_view_param_for(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     boxed: &str,
     brands: &[u8],
+    owners: Owners,
 ) -> Option<crate::collectors::ByteViewParamAccess> {
     if ctx.is_async_fn {
         return None;
@@ -551,7 +562,7 @@ pub(crate) fn byte_view_param_for(
     };
     super::byte_cell::revalidate(ctx, &access, boxed);
     let state = ctx.block().load(crate::types::I8, &access.valid_slot);
-    access.valid_i1 = ctx.block().icmp_eq(crate::types::I8, &state, "1");
+    access.valid_i1 = super::byte_cell::state_valid(ctx.block(), &state, owners);
     access.data_i64 = ctx.block().load(I64, &access.data_slot);
     Some(access)
 }
@@ -576,6 +587,8 @@ pub(crate) fn loop_param_is_accessed(body: &[perry_hir::Stmt], id: u32) -> bool 
                 | Expr::Uint8ArrayGet { array: object, .. } | Expr::Uint8ArraySet { array: object, .. }
                 | Expr::BufferIndexGet { buffer: object, .. } | Expr::BufferIndexSet { buffer: object, .. }
                 if matches!(object.as_ref(), Expr::LocalGet(receiver) if *receiver == id))
+            || crate::lower_call::atomics_inline::element_receiver(expr)
+                .is_some_and(|receiver| matches!(receiver, Expr::LocalGet(r) if *r == id))
     })
 }
 

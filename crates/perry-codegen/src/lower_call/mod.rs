@@ -34,6 +34,9 @@ use crate::expr::{variant_name, FnCtx};
 #[cfg(test)]
 mod alloc_hot_tests;
 mod atomics;
+pub(crate) mod atomics_inline;
+#[cfg(test)]
+mod atomics_inline_tests;
 pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;

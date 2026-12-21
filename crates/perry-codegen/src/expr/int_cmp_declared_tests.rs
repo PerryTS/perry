@@ -263,10 +263,15 @@ fn descent_is_a_byte_compare_and_a_branch_in_the_machine_code() {
         .iter()
         .position(|l| l.starts_with("cmpb\t") && l.contains('(') && !l.contains('$'))
         .unwrap_or_else(|| panic!("one byte compare of two elements:\n{asm}"));
+    // A `mov` keeps the flags: the register allocator may reload a constant
+    // between the compare and its jump.
+    let next = lines[at + 1..]
+        .iter()
+        .find(|l| !l.starts_with("mov"))
+        .expect("the compare's use");
     assert!(
-        lines[at + 1].starts_with('j') && !lines[at + 1].starts_with("jmp"),
-        "the compare decides a conditional jump ({}):\n{asm}",
-        lines[at + 1]
+        next.starts_with('j') && !next.starts_with("jmp"),
+        "the compare decides a conditional jump ({next}):\n{asm}"
     );
 }
 

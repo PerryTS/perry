@@ -21,6 +21,7 @@ use anyhow::Result;
 
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 
+use super::byte_cell::{lane_store, LaneMem, Owners};
 use super::FnCtx;
 
 /// Access uses the common cell header and current owner storage. Any derived
@@ -78,7 +79,8 @@ pub(super) fn lower_inline_dyn_typed_array_set(
     let done_label = ctx.block_label(done_idx);
     // One header admission decides whether to attempt the typed-array tier.
     let brands: Vec<u8> = (0..8).map(super::byte_cell::brand_for_kind).collect();
-    let access = super::byte_cell::resolve_write(ctx, obj_box, &brands, &array_label);
+    let access =
+        super::byte_cell::resolve_write(ctx, obj_box, &brands, Owners::MaybeShared, &array_label);
     ctx.block().br(&ta_label);
     ctx.current_block = ta_idx;
     emit_inline_ta_set(
@@ -274,8 +276,9 @@ fn emit_inline_ta_set(
     let merge_label = ctx.block_label(merge_idx);
 
     let brands: Vec<u8> = (0..8).map(super::byte_cell::brand_for_kind).collect();
-    let access = admitted
-        .unwrap_or_else(|| super::byte_cell::resolve_write(ctx, obj_box, &brands, &slow_label));
+    let access = admitted.unwrap_or_else(|| {
+        super::byte_cell::resolve_write(ctx, obj_box, &brands, Owners::MaybeShared, &slow_label)
+    });
     let h = access.word.clone();
     let (kind, _) = super::byte_cell::kind_and_width(ctx.block(), &h);
     let entry_guard = {
@@ -443,7 +446,7 @@ fn emit_inline_ta_set(
         let addr = blk.add(I64, &data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
         let f = blk.fptrunc(DOUBLE, val_double, F32);
-        blk.store(F32, &f, &ptr);
+        lane_store(blk, LaneMem::shared(), F32, &f, &ptr);
         blk.br(&merge_label);
     }
     // F64: store the double raw.
@@ -453,7 +456,7 @@ fn emit_inline_ta_set(
         let off = blk.shl(I64, &idx_i64, "3");
         let addr = blk.add(I64, &data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
-        blk.store(DOUBLE, val_double, &ptr);
+        lane_store(blk, LaneMem::shared(), DOUBLE, val_double, &ptr);
         blk.br(&merge_label);
     }
 
@@ -493,6 +496,6 @@ fn emit_inline_ta_int_store(
     } else {
         blk.trunc(I32, val_i32, elem_ty)
     };
-    blk.store(elem_ty, &narrowed, &ptr);
+    lane_store(blk, LaneMem::shared(), elem_ty, &narrowed, &ptr);
     blk.br(merge_label);
 }

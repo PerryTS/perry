@@ -269,6 +269,57 @@ entry:
     assert_eq!(roundtrip_ir(ir, "acquire_load"), 2);
 }
 
+/// Every atomic form the emitter writes (`lower_call/atomics_inline.rs`,
+/// `byte_cell::lane_store`): built, verified and printed with its operation,
+/// ordering and alignment.
+#[test]
+fn atomic_stores_and_read_modify_writes_round_trip_through_the_reader() {
+    let mut body = String::new();
+    let mut want = Vec::new();
+    for (ty, align) in [("i8", 1), ("i16", 2), ("i32", 4), ("i64", 8)] {
+        for op in ["xchg", "add", "sub", "and", "or", "xor"] {
+            body.push_str(&format!(
+                "  %{op}.{ty} = atomicrmw {op} ptr %p, {ty} 3 seq_cst, align {align}\n"
+            ));
+            want.push(format!(
+                "atomicrmw {op} ptr %p, {ty} 3 seq_cst, align {align}"
+            ));
+        }
+        body.push_str(&format!(
+            "  %pair.{ty} = cmpxchg ptr %p, {ty} 1, {ty} 2 seq_cst seq_cst, align {align}\n  \
+             %old.{ty} = extractvalue {{ {ty}, i1 }} %pair.{ty}, 0\n  \
+             store atomic {ty} %old.{ty}, ptr %p seq_cst, align {align}\n  \
+             store atomic {ty} 5, ptr %p unordered, align {align}\n"
+        ));
+        want.push(format!(
+            "cmpxchg ptr %p, {ty} 1, {ty} 2 seq_cst seq_cst, align {align}"
+        ));
+        want.push(format!(
+            "store atomic {ty} %old.{ty}, ptr %p seq_cst, align {align}"
+        ));
+        want.push(format!(
+            "store atomic {ty} 5, ptr %p unordered, align {align}"
+        ));
+    }
+    body.push_str("  store atomic double 1.5, ptr %p unordered, align 8\n");
+    want.push("store atomic double 1.5, ptr %p unordered, align 8".to_string());
+    let ir = format!("\ndefine void @atomics(ptr %p) {{\nentry:\n{body}  ret void\n}}\n");
+    let (skeleton, fns) = split_corpus(&ir);
+    let ctx = Context::create();
+    let module = crate::inprocess::parse_ir_text(&ctx, &skeleton, "atomics").unwrap();
+    for f in &fns {
+        predeclare_function_from_text(&ctx, &module, f).unwrap();
+        add_function_from_text(&ctx, &module, f).unwrap();
+    }
+    module.verify().expect("the built module verifies");
+    let built = module.print_to_string().to_string();
+    for line in want {
+        // LLVM prints a double in its own spelling.
+        let line = line.replace("double 1.5,", "double 1.500000e+00,");
+        assert!(built.contains(&line), "missing `{line}`:\n{built}");
+    }
+}
+
 /// A layout descriptor's `_id` word is an alias of the descriptor, and a
 /// function in the unit that defines the alias loads it by name. inkwell's
 /// global lookup misses aliases: opencode's babel-plugin-jsx-dom-expressions

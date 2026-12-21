@@ -234,7 +234,7 @@ fn owner_and_index_guards_admit_a_call_free_rmw_region_for_numeric_widths() {
                 .unwrap()
                 .trim_end_matches(':');
             assert!(
-                function[..start].contains(&format!("br label %{fast_label}")),
+                function[..start].contains(&format!("label %{fast_label}")),
                 "{kind}: fast region must be entered"
             );
             let mut blocks = std::collections::BTreeMap::<String, String>::new();
@@ -708,7 +708,7 @@ fn fast_blocks(ir: &str) -> Vec<String> {
             .unwrap()
             .trim_end_matches(':')
             .to_owned();
-        if !function[..start].contains(&format!("br label %{fast_label}")) {
+        if !function[..start].contains(&format!("label %{fast_label}")) {
             continue;
         }
         let mut blocks = std::collections::BTreeMap::<String, String>::new();
@@ -1160,8 +1160,8 @@ fn region_preheader(ir: &str) -> String {
 /// R-REGION-VIEW: a declared (unproven) receiver may be a view over an
 /// ArrayBuffer. The region admits an owner of the kind, or a fixed-length
 /// view of the kind (the view brand, whose type compare also rejects a
-/// length-tracking view) over a plain owner (neither resizable, detached,
-/// shared nor a native arena), and enters the call-free copy.
+/// length-tracking view) over a plain owner (neither resizable, detached
+/// nor a native arena), and enters a call-free copy.
 #[test]
 fn a_declared_receiver_admits_a_fixed_length_view_of_a_plain_owner() {
     for (kind, k) in [
@@ -1184,11 +1184,12 @@ fn a_declared_receiver_admits_a_fixed_length_view_of_a_plain_owner() {
             pre.contains(&format!(", {PLAIN_OWNER_MASK}")),
             "{kind}: the view's owner must be plain:\n{pre}"
         );
+        // 18: a native arena misses. 15: a SharedArrayBuffer selects the copy.
         for special in [15, 18] {
             assert!(
                 pre.lines().any(|l| l.contains("icmp eq i64")
                     && l.trim_end().ends_with(&format!(", {special}"))),
-                "{kind}: shared and arena owners miss:\n{pre}"
+                "{kind}: shared and arena owners are told apart:\n{pre}"
             );
         }
         assert!(
@@ -1263,4 +1264,95 @@ fn a_length_bound_admits_an_unbagged_view() {
             && tested.iter().any(|l| l.contains("or i1")),
         "no-bag test is link == 0 or link == owner:\n{pre}"
     );
+}
+
+/// The text of the region copy whose first block is labelled `prefix...`.
+fn copy_block<'a>(ir: &'a str, prefix: &str) -> &'a str {
+    let start = ir
+        .find(&format!("\n{prefix}"))
+        .unwrap_or_else(|| panic!("no {prefix} block:\n{ir}"));
+    let body = &ir[start + 1..];
+    &body[..body.find("\n\n").unwrap_or(body.len())]
+}
+
+/// R-SAB-VIEW: a declared receiver may be a view over a SharedArrayBuffer.
+/// The loop has a second copy for it: the same instructions with every lane
+/// `unordered`, while the copy for private storage keeps plain lanes.
+#[test]
+fn shared_storage_runs_its_own_copy_with_unordered_lanes() {
+    for (kind, ty, align) in [
+        ("Uint8Array", "i8", 1),
+        ("Int16Array", "i16", 2),
+        ("Uint32Array", "i32", 4),
+        ("Float32Array", "float", 4),
+        ("Float64Array", "double", 8),
+    ] {
+        let ir = ir(kind, rmw());
+        let fast = copy_block(&ir, "indexed.owner.fast.");
+        let shared = copy_block(&ir, "indexed.owner.shared.");
+        assert!(!fast.contains("atomic"), "{kind}: plain copy:\n{fast}");
+        assert!(fast.contains(&format!("load {ty}, ptr")), "{kind}:\n{fast}");
+        for access in [
+            format!("load atomic {ty}, ptr "),
+            format!("store atomic {ty} "),
+        ] {
+            assert!(shared.contains(&access), "{kind}: {access}:\n{shared}");
+        }
+        let lanes = shared
+            .matches(&format!(" unordered, align {align}"))
+            .count();
+        assert_eq!(lanes, 2, "{kind}: load and store:\n{shared}");
+        assert!(
+            !shared.contains("@js_"),
+            "{kind}: no runtime call:\n{shared}"
+        );
+    }
+}
+
+/// Negative control: `PERRY_SAB_VIEWS=0` refuses shared owners again and
+/// emits no second copy.
+#[test]
+fn sab_views_off_switch_emits_one_copy() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_SAB_VIEWS", "0") };
+    let ir = ir("Uint32Array", rmw());
+    assert_eq!(fast_blocks(&ir).len(), 1);
+    assert!(!ir.contains("\nindexed.owner.shared."), "{ir}");
+    assert!(!ir.contains(" unordered, align 4"), "{ir}");
+    let pre = region_preheader(&ir);
+    let shared = pre
+        .lines()
+        .position(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(", 15"))
+        .expect("the shared test");
+    let refused = pre
+        .lines()
+        .skip(shared)
+        .take(2)
+        .any(|l| l.contains("or i1"));
+    assert!(refused, "shared or arena is refused:\n{pre}");
+}
+
+/// A receiver the facts prove an owner is never a view: one copy.
+#[test]
+fn a_proven_owner_has_no_shared_copy() {
+    let ir = ir_with_facts("Uint8Array", rmw(), u8_owner(1, 4));
+    assert_eq!(fast_blocks(&ir).len(), 1);
+    assert!(!ir.contains("\nindexed.owner.shared."), "{ir}");
+}
+
+/// `const k = a[i & 3] & 1; b[k] = k`: one source read is one load, although
+/// `k` is used as an index and as a value. Two loads of shared storage could
+/// see two values.
+#[test]
+fn an_index_read_from_an_element_is_read_once() {
+    let read = index(1, bin(BinaryOp::BitAnd, get(3), Expr::Integer(3)));
+    let body = vec![
+        let_(20, bin(BinaryOp::BitAnd, read, Expr::Integer(1)), false),
+        store_at(7, get(20), get(20)),
+    ];
+    let ir = ir("Uint32Array", body);
+    assert_eq!(fast_blocks(&ir).len(), 1, "region entered:\n{ir}");
+    let shared = copy_block(&ir, "indexed.owner.shared.");
+    let loads = shared.matches("load atomic i32").count();
+    assert_eq!(loads, 1, "one read of a[i & 3]:\n{shared}");
 }

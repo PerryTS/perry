@@ -267,35 +267,37 @@ fn loop_writes_register_before_local_initializers_and_callbacks() {
 
 // Follow the owner-brand rejection into the admission branch. Checking only
 // the comparisons would stay green if the result stopped guarding the load.
-fn assert_special_owner_misses(text: &str) {
+/// `shared_refused`: the owner test refuses SharedArrayBuffer owners as well
+/// as native arenas (`PERRY_SAB_VIEWS=0`); otherwise native arenas alone.
+fn assert_special_owner_misses(text: &str, shared_refused: bool) {
+    // Labels are unique per function only: look at the reader alone.
+    let start = text
+        .find("\ndefine double @perry_fn_special_owner_ts__read_special(")
+        .expect("the reader");
+    let text = &text[start..];
+    let text = &text[..text.find("\n}").expect("the reader's end")];
     let lines: Vec<_> = text.lines().map(str::trim).collect();
     let result = |line: &str| line.split(" = ").next().unwrap().to_string();
-    let shared = lines
-        .iter()
-        .find(|line| line.contains(" = icmp eq i64 ") && line.ends_with(", 15"))
-        .expect("shared owner test");
-    let arena = lines
-        .iter()
-        .find(|line| line.contains(" = icmp eq i64 ") && line.ends_with(", 18"))
-        .expect("native owner test");
-    assert_eq!(
-        shared
-            .split("icmp eq i64 ")
-            .nth(1)
-            .unwrap()
-            .split(',')
-            .next(),
+    let owner_test = |brand: &str| {
+        lines
+            .iter()
+            .find(|line| line.contains(" = icmp eq i64 ") && line.ends_with(&format!(", {brand}")))
+    };
+    let tested = |line: &str| line.split("icmp eq i64 ").nth(1).unwrap().to_string();
+    let arena = owner_test("18").expect("native owner test");
+    let special = if shared_refused {
+        let shared = owner_test("15").expect("shared owner test");
+        assert_eq!(
+            tested(shared).split(',').next(),
+            tested(arena).split(',').next()
+        );
+        lines
+            .iter()
+            .find(|line| line.ends_with(&format!("or i1 {}, {}", result(shared), result(arena))))
+            .expect("special owner union")
+    } else {
         arena
-            .split("icmp eq i64 ")
-            .nth(1)
-            .unwrap()
-            .split(',')
-            .next()
-    );
-    let special = lines
-        .iter()
-        .find(|line| line.ends_with(&format!("or i1 {}, {}", result(shared), result(arena))))
-        .expect("special owner union");
+    };
     let regular = lines
         .iter()
         .find(|line| line.ends_with(&format!("icmp eq i1 {}, false", result(special))))
@@ -350,6 +352,21 @@ fn assert_special_owner_misses(text: &str) {
 
 #[test]
 fn shared_and_native_byte_views_take_the_runtime_arm() {
+    check_special_owner_readers(false);
+}
+
+/// Negative control: with `PERRY_SAB_VIEWS=0` the owner test refuses shared
+/// owners too, and no byte is read `unordered`.
+#[test]
+fn sab_views_off_switch_refuses_shared_byte_views() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_SAB_VIEWS", "0") };
+    check_special_owner_readers(true);
+}
+
+/// A reader that may meet a SharedArrayBuffer view reads its bytes
+/// `unordered` (R-SAB-VIEW); a native arena always takes the runtime arm.
+fn check_special_owner_readers(shared_refused: bool) {
     crate::temp_root_coverage::under_both_lowerings(|_| {
         for storage in ["sab-u8", "sab-buffer", "native"] {
             let native = storage == "native";
@@ -455,7 +472,11 @@ fn shared_and_native_byte_views_take_the_runtime_arm() {
                         })),
                 "actual {storage} construction must be exercised: {text}"
             );
-            assert_special_owner_misses(&text);
+            assert_special_owner_misses(&text, shared_refused);
+            let unordered = text
+                .lines()
+                .any(|l| l.contains("load atomic i8, ptr") && l.contains(" unordered, align 1"));
+            assert_eq!(unordered, !shared_refused, "{storage}: {text}");
         }
     });
 }

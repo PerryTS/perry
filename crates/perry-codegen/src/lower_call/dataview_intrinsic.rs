@@ -61,6 +61,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
+use crate::expr::byte_cell::Owners;
 use crate::expr::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 
@@ -275,6 +276,7 @@ pub(super) fn try_emit_data_view_accessor(
                 object,
                 &recv,
                 &[DATA_VIEW_BRAND],
+                Owners::Unshared,
             );
             emit_inline(
                 ctx,
@@ -741,6 +743,7 @@ pub(crate) fn admit_cell(
             let len = ctx.block().load(I32, &param.length_slot);
             let owner = ctx.block().load(I64, &param.owner_raw_slot);
             let cell = crate::expr::byte_cell::Access {
+                shared: "false".to_string(),
                 raw,
                 word: String::new(),
                 owner,
@@ -750,7 +753,15 @@ pub(crate) fn admit_cell(
             (cell, true)
         }
         None => (
-            crate::expr::byte_cell::resolve(ctx, recv, &[DATA_VIEW_BRAND], slow_l),
+            // A DataView access is unaligned and may be byte-swapped: no single
+            // LLVM atomic expresses it, so shared storage keeps the runtime arm.
+            crate::expr::byte_cell::resolve(
+                ctx,
+                recv,
+                &[DATA_VIEW_BRAND],
+                Owners::Unshared,
+                slow_l,
+            ),
             false,
         ),
     };

@@ -1299,6 +1299,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             object,
                             &vals[0],
                             &super::u8_buffer_read::U8_BRANDS,
+                            super::byte_cell::Owners::MaybeShared,
                         );
                         // Keep the boxed receiver: numeric bits must never
                         // become an unchecked raw pointer. This existing
