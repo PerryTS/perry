@@ -350,7 +350,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
             for v in &vals[1..] {
                 let blk = ctx.block();
                 let r = blk.fresh_reg();
-                blk.emit_raw(format!("{r} = call {ty} @llvm.{f}.{ty}({ty} {acc}, {ty} {v})"));
+                blk.emit_raw(format!(
+                    "{r} = call {ty} @llvm.{f}.{ty}({ty} {acc}, {ty} {v})"
+                ));
                 acc = r;
             }
             Ok(acc)
@@ -483,8 +485,8 @@ pub(super) fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 ctx.local_slot_reps.get(id),
                 Some(crate::expr::SlotRep::I32 | crate::expr::SlotRep::I64)
             ) || (ctx.i32_counter_slots.contains_key(id)
-                    && !ctx.numeric_accumulator_f64_slots.contains_key(id)
-                    && ctx.receiver_descriptors.rooted_box_slot(*id).is_none())
+                && !ctx.numeric_accumulator_f64_slots.contains_key(id)
+                && ctx.receiver_descriptors.rooted_box_slot(*id).is_none())
         }
         Expr::Binary {
             op, left, right, ..
@@ -504,9 +506,7 @@ pub(super) fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             _ => false,
         },
         // A selection of operands none of which is -0.
-        Expr::MathMin(args) | Expr::MathMax(args) => {
-            args.iter().all(|a| never_neg_zero(ctx, a))
-        }
+        Expr::MathMin(args) | Expr::MathMax(args) => args.iter().all(|a| never_neg_zero(ctx, a)),
         _ => false,
     }
 }

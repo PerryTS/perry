@@ -21,8 +21,8 @@ use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
 #[cfg(test)]
 mod bits_tests;
 pub(crate) mod clamp_calls;
-mod native_narrow;
 pub(crate) mod exact;
+mod native_narrow;
 pub(crate) mod temps;
 
 use native_narrow::{
@@ -275,20 +275,7 @@ fn integer_is_i32_bit_representable(n: i64) -> bool {
 pub(crate) fn imul_operand_i32_lowerable_in_current_region(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     matches!(e, Expr::Integer(n) if integer_is_i32_bit_representable(*n))
         || can_lower_expr_as_i32_in_current_region(ctx, e)
-        || imul_operand_is_exact_integer(ctx, e)
-}
-
-/// R-U32-LANE: a `Math.imul` operand that is an exact integer Number with
-/// its integer at hand: an i64-slot `const` (`exact_local`) or a
-/// facts-proven DataView integer read. `Math.imul` takes ToUint32 of each
-/// operand (ECMA-262 21.3.2.19), the low 32 bits of the integer, and
-/// ToNumber of a Number runs no code.
-fn imul_operand_is_exact_integer(ctx: &FnCtx<'_>, e: &Expr) -> bool {
-    super::exact_local::enabled()
-        && match e {
-            Expr::LocalGet(id) => ctx.exact_lane_locals.contains_key(id),
-            _ => crate::lower_call::dataview_intrinsic::int_read_bits(ctx, e).is_some(),
-        }
+        || super::exact_local::imul_operand(ctx, e)
 }
 
 /// Lower a `Math.imul` operand to an i32 SSA value. A 32-bit-representable
@@ -302,16 +289,9 @@ pub(crate) fn lower_imul_operand_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<St
             return Ok((*n as i32).to_string());
         }
     }
-    if !can_lower_expr_as_i32_in_current_region(ctx, e) && imul_operand_is_exact_integer(ctx, e) {
-        if let Expr::LocalGet(id) = e {
-            if let Some(low) = super::exact_local::load_i32(ctx, *id) {
-                return Ok(low);
-            }
-        }
-        // The read's own lowering; ToInt32 of its Number is the `trunc` of
-        // the integer it recorded.
-        let d = lower_expr(ctx, e)?;
-        return Ok(ctx.toint32_wrap(&d));
+    if !can_lower_expr_as_i32_in_current_region(ctx, e) && super::exact_local::imul_operand(ctx, e)
+    {
+        return super::exact_local::lower_imul_operand(ctx, e);
     }
     Ok(lower_expr_native_i32(ctx, e)?.value)
 }

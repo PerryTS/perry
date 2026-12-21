@@ -163,7 +163,10 @@ pub(crate) fn lower_let(
     // The declaration proper, over a private binding that holds the value.
     let mut carrier = u32::MAX - 1;
     while ctx.locals.contains_key(&carrier)
-        || ctx.scoped_temp_roots.iter().any(|(bound, _)| *bound == carrier)
+        || ctx
+            .scoped_temp_roots
+            .iter()
+            .any(|(bound, _)| *bound == carrier)
     {
         carrier -= 1;
     }
@@ -235,6 +238,30 @@ pub(crate) fn load(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
 pub(crate) fn load_i32(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
     let int = load(ctx, id)?;
     Some(ctx.block().trunc(I64, &int, I32))
+}
+
+/// A `Math.imul` operand that is an exact integer Number with its integer
+/// at hand: a slot local or a facts-proven DataView integer read.
+/// `Math.imul` takes ToUint32 of each operand (ECMA-262 21.3.2.19), the low
+/// 32 bits of the integer, and ToNumber of a Number runs no code.
+pub(crate) fn imul_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    enabled()
+        && match e {
+            Expr::LocalGet(id) => ctx.exact_lane_locals.contains_key(id),
+            _ => crate::lower_call::dataview_intrinsic::int_read_bits(ctx, e).is_some(),
+        }
+}
+
+/// The i32 of an [`imul_operand`]: the slot's low 32 bits, or ToInt32 of the
+/// read's Number, the `trunc` of the integer its lowering recorded.
+pub(crate) fn lower_imul_operand(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
+    if let Expr::LocalGet(id) = e {
+        if let Some(low) = load_i32(ctx, *id) {
+            return Ok(low);
+        }
+    }
+    let d = super::lower_expr(ctx, e)?;
+    Ok(ctx.toint32_wrap(&d))
 }
 
 /// `value` is the Number just loaded from the own slot of local `id`:
