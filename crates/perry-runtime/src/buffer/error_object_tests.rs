@@ -37,12 +37,20 @@ fn buffer_size_and_range_errors_are_range_errors_with_own_code() {
         "The value of \"size\" is out of range",
         "ERR_OUT_OF_RANGE",
     );
-    assert_error_object(
-        || super::mutate::throw_invalid_buffer_size(),
-        ERROR_KIND_RANGE_ERROR,
-        "Buffer size must be a multiple of the requested word size",
-        "ERR_INVALID_BUFFER_SIZE",
-    );
+    let odd = crate::value::js_nanbox_pointer(super::js_buffer_alloc(3, 0) as i64);
+    let swaps: [(extern "C" fn(f64), &str); 3] = [
+        (super::js_buffer_swap16, "16"),
+        (super::js_buffer_swap32, "32"),
+        (super::js_buffer_swap64, "64"),
+    ];
+    for (swap, bits) in swaps {
+        assert_error_object(
+            || swap(odd),
+            ERROR_KIND_RANGE_ERROR,
+            &format!("Buffer size must be a multiple of {bits}-bits"),
+            "ERR_INVALID_BUFFER_SIZE",
+        );
+    }
     assert_error_object(
         || super::numeric::throw_out_of_range(),
         ERROR_KIND_RANGE_ERROR,
