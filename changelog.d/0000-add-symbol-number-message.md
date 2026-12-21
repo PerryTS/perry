@@ -1,0 +1,1 @@
+`+` with a Symbol operand and no string operand after ToPrimitive (`7n + Symbol()`, `1 + Symbol()`) throws `Cannot convert a Symbol value to a number`, as Node does; the string message stays for a Symbol beside a string.
