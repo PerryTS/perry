@@ -26,8 +26,9 @@ impl Model {
     /// (their binding is `this_to`/`call_args`, not a native model), the
     /// natives that carry a program value the ⊤ arm does not hold (a stack
     /// getter's error, a stack frame, a once-wrapper's function), `require`
-    /// (it loads program modules), and `%Function%` at a call that names
-    /// `constructor` (`call_names_constructor`): a named read of the
+    /// (it loads program modules), and `%Function%` or a constructor of
+    /// another function kind (`builtins::dynamic_function_ctor`) at a call
+    /// that names `constructor` (`call_names_constructor`): a named read of the
     /// Function constructor stays dynamic code (owner 2026-12-08).
     pub(crate) fn top_arm_skips(&self, n: NodeId, t: Tok, call: CallId) -> bool {
         if self.topcallee_off
@@ -41,6 +42,8 @@ impl Model {
             TokKind::BuiltinFn(Native::Family(_)) => true,
             TokKind::BuiltinFn(Native::Member { identity, .. }) => {
                 identity != builtins::MODULE_INSTANCE_REQUIRE
+                    && !(self.call_names_constructor(call)
+                        && builtins::dynamic_function_ctor(self, t))
             }
             TokKind::NativeProto(..) | TokKind::ObjectProto => true,
             _ => false,
@@ -115,6 +118,21 @@ impl Model {
                     (None, ThisArg::Undef) => {}
                 }
                 self.with_native(call, |m, c| builtins::module_instance_require(m, c, recv));
+            }
+            return true;
+        }
+        // `%AsyncFunction%` and the other kinds' constructors, whatever
+        // `this`: dynamic code, as a call of `Function`.
+        if builtins::dynamic_function_ctor(self, t) {
+            if self.bind_done.insert((call, t, u32::MAX - 7)) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| {
+                    builtins::function_ctor_call(m, call, false);
+                    // The runtime's own constructors of these kinds make no
+                    // function yet: their call returns `undefined`.
+                    let ret = m.calls[call as usize].ret;
+                    m.add_prim(ret, prim::UNDEF);
+                });
             }
             return true;
         }

@@ -2705,6 +2705,10 @@ pub struct Model {
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
     pub symfor_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=fnkindproto`): an async,
+    /// generator or async-generator function is claimed to be born with
+    /// `%Function.prototype%` (rule FN-KIND-PROTO off, and wrong).
+    pub fn_kind_sabotage: bool,
     /// Negative control of rule R-NS-PRIM-CALL
     /// (`PERRY_FACTS_SABOTAGE=nsprimcall`): a method call of a namespace member
     /// declared as a primitive is the generic unknown static again.

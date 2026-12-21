@@ -93,6 +93,54 @@ fn function_constructor_is_dynamic_code() {
     ));
 }
 
+/// The constructor of each other function kind (`%AsyncFunction%` 27.7.1.1,
+/// `%GeneratorFunction%` 27.3.1.1, `%AsyncGeneratorFunction%` 27.4.1.1) runs
+/// CreateDynamicFunction as `Function` does, however it is reached and
+/// called. Each body reads the constructor off the kind's intrinsic
+/// prototype, a known value since rule FN-KIND-PROTO (before it, off ⊤).
+#[test]
+fn the_constructor_of_every_function_kind_is_dynamic_code() {
+    let kinds = [
+        "async function t() {}",
+        "const t: any = async () => 1;",
+        "function* t() {}",
+        "async function* t() {}",
+    ];
+    let forms = [
+        "(Object.getPrototypeOf(t) as any).constructor(k);",
+        "const C: any = Object.getPrototypeOf(t).constructor; C(k);",
+        "const C: any = Object.getPrototypeOf(t).constructor; new C(k);",
+        "const C: any = (t as any).constructor; C(k);",
+        "new (t as any).constructor(k);",
+        "const p: any = (t as any).__proto__; const c = 'constructor'; p[c](k);",
+        "const C: any = Object.getPrototypeOf(t).constructor; C.call(null, k);",
+        "const C: any = Object.getPrototypeOf(t).constructor; C.apply(null, [k]);",
+        "const C: any = Object.getPrototypeOf(t).constructor; C.bind(null, 'a')(k);",
+        "const C: any = Object.getPrototypeOf(t).constructor; new (C.bind(null, 'a'))(k);",
+        "const C: any = Object.getPrototypeOf(t).constructor; Reflect.apply(C, null, [k]);",
+        "const C: any = Object.getPrototypeOf(t).constructor; Reflect.construct(C, [k]);",
+        "const C: any = Object.getPrototypeOf(t).constructor; [k].map(C);",
+        "const C: any = Object.getPrototypeOf(t).constructor; class X extends C {} new X(k);",
+        "const pick = (o: any) => Object.getPrototypeOf(o); pick({}); new (pick(t).constructor)(k);",
+    ];
+    let mut missed = Vec::new();
+    for kind in kinds {
+        for form in forms {
+            if !dynamic(&format!("{kind} {form}")) {
+                missed.push(format!("{kind} {form}"));
+            }
+        }
+        // Control: the constructor read and not called is no dynamic code.
+        assert!(
+            !dynamic(&format!(
+                "{kind} console.log(Object.getPrototypeOf(t).constructor === Function);"
+            )),
+            "{kind}"
+        );
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
 #[test]
 fn prototype_given_as_a_value_may_be_function_prototype() {
     assert!(dynamic(
