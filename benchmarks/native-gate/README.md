@@ -1,75 +1,143 @@
 # Native gate: C and Perry kernels K1-K9
 
 Each kernel exists in C (`kernels.c`) and, where Perry can express it, in TypeScript
-(`kernels.ts`). Both print `<name> <iterations> <checksum>`, and the runner fails if the
-two checksums differ. `run_gate.py` measures instructions retired per op (the blocking
-metric) and best-of-9 wall time per op (secondary), and writes `results.json`.
+(`kernels.ts`). Both take `<name> <iterations> <seed>` and print
+`<name> <iterations> <checksum>`; the runner fails if the two checksums differ.
+`run_gate.py` measures instructions retired per op and CPU time per op, and writes
+`results.json`. Under `--gate`, both are limits and either one fails the run.
+
+## Fairness rule
+
+C and TypeScript must know the same things at compile time. A comparison where one
+compiler sees a constant that the other reads at run time measures the constant, not
+the compiler: a sum loop with a loop length Perry knew and C did not ran at 0.18 ns/op
+against C's 0.52, and at 0.18 on both sides once both knew it.
+
+- **Run time on both sides:** the iteration count and the seed, both from argv. Every
+  kernel's input data or starting state depends on the seed.
+- **Compile time on both sides:** sizes, masks and constants that are part of the
+  kernel's definition (page size, region size, batch size, CRC polynomial). They are
+  literals in both files.
+- **Results:** every kernel's result reaches the printed checksum on both sides, so
+  neither compiler can drop the work.
+- **Same optimisation level and CPU:** C builds with `-O3`, Perry's default level, and
+  both target `apple-m1` on Apple silicon (clang's default for the triple, and Perry's).
+- **A result faster than C is a benchmark error until explained.** `--gate` fails a
+  kernel whose instruction or time ratio is below `1/limit` and says so.
+
+The audit behind the rule found one gap common to every kernel: `kernels.ts` held the
+seed as a constant (`const SEED = 12345`) while `kernels.c` read it from a volatile, so
+Perry could fold everything derived from it and clang could not. Both read it from argv
+now. The table lists what else each kernel's compilers can see.
+
+| Kernel | Inputs (both sides) | Notes |
+|---|---|---|
+| K1 | keys from an LCG started at the seed; pages are `i & 4095`, sorted by construction | page contents are a fixed pattern on both sides; the keys are not |
+| K2 | region filled with `i * 0x85EBCA6B ^ seed` | was the fixed pattern `i & 4095`; now seeded on both sides |
+| K3 | FNV state starts at `offset_basis ^ seed` | was a constant start on both sides; now seeded |
+| K4 | 1,024 words `i * 2654435761 ^ seed` | seq_cst load on both sides (`atomic_load_explicit`, `Atomics.load`) |
+| K5 | 1 MB row buffer and LCG row choice from the seed | C reads with `memcpy`, TS with little-endian `DataView` reads; both are plain loads on arm64 |
+| K6 | 16 KB page from the seed; table built at run time on both sides | C uses the CRC32C instruction (`-DFORCE_SOFT_CRC` selects the table). Perry has no CRC intrinsic, so part of this gap is the instruction, not the compiler |
+| K7 | column values from the seed | C vectorizes the inner loop; nothing in the source prevents Perry from doing the same |
+| K8 | thread id and index; C only | no TypeScript version (see below) |
+| K9 | keys from an LCG started at the seed | page pool and tree state are heap data on both sides. In C, page stores may alias the `tree_root` and `tree_next_page` globals; in TS they live in a separate `Uint32Array`. Neither compiler is told they are distinct |
+
+The C side runs more iterations than the TypeScript side for kernels it finishes
+quickly (`C_SCALE` in `run_gate.py`). The count is read at run time on both sides, so
+this changes how long each run lasts, not what either compiler knows.
 
 ## Usage
 
 ```sh
 PERRY_BIN=target/release/perry python3 benchmarks/native-gate/run_gate.py            # measure all, write results.json
 python3 benchmarks/native-gate/run_gate.py --kernels k2_seq_u32,k9_btree               # a subset
-python3 benchmarks/native-gate/run_gate.py --gate --max-ratio 1.10                     # exit 1 if any instruction ratio exceeds the limit
-python3 benchmarks/native-gate/run_gate.py --self-test                                  # slowed C must fail; C against itself must pass
+python3 benchmarks/native-gate/run_gate.py --gate                                      # exit 1 on any limit
+python3 benchmarks/native-gate/run_gate.py --gate --max-ratio 1.10 --max-time-ratio 1.25
+python3 benchmarks/native-gate/run_gate.py --perry-label "release build at <sha>"     # name the build in results.json
+python3 benchmarks/native-gate/run_gate.py --self-test                                  # each limit must fail on its own
 ```
 
 Build the Perry side first (`cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static`
 and `scripts/gc_call_effects/sidecars.sh target/perry-dev`, as AGENTS.md says). The runner pins
 `PERRY_RUNTIME_DIR` to the directory holding `perry`. C is built with
-`/opt/homebrew/opt/llvm@22/bin/clang -O2 -pthread` when present, else `cc`.
+`/opt/homebrew/opt/llvm@22/bin/clang -O3 -pthread` when present, else `cc`.
+`--perry-label` records which build was measured; give it a name, not a path.
 
-Method: each implementation runs at `n` and `2n` iterations; the per-op figure is the
-difference divided by `n`, so process startup and setup cancel. Instructions come from
-`/usr/bin/time -l` (one run per count). Time is the best of 9 process runs per count.
-Linux uses `perf stat -e instructions`; that path is not exercised yet.
-Checksums are the same for both sides, and the C side is forced to keep its work: every
-input depends on a volatile seed and every result is printed.
+## Method
 
-The kernels are: K1 binary search over 256 sorted 16 KB pages (private `malloc` and
-`MAP_SHARED`/`SharedArrayBuffer`); K2 sequential `u32` reads; K3 FNV-1a 64-bit (Perry
-uses `BigInt`); K4 seq_cst atomic load (`Atomics.load`); K5 32-byte rows with a 12-byte
-header and `u32` fields at offsets 12 and 16; K6 CRC-32C of a 16 KB page, chained, with
-hardware instructions on arm64/SSE4.2 and table fallback (`-DFORCE_SOFT_CRC` checks it
-matches); K7 filter (`> 2048`) and sum of 1,024-row batches; K8 16-byte log records
-appended by 8 threads with a fetch-add LSN into a 16 MB ring; K9 B+ tree with 16 KB
-pages, insert then lookup of each key.
+Each implementation runs at `n` and `2n` iterations; the per-op figure is the difference
+divided by `n`, so process startup and setup cancel.
 
-## Baseline (Apple M1 Max, macOS 27.2, Homebrew clang 22.1.8, Perry 0.5.1663)
+- **Instructions** come from `/usr/bin/time -l` (one run per count). Linux uses
+  `perf stat -e instructions`; that path is not exercised yet.
+- **Time** is the child's user + system CPU time (`RUSAGE_CHILDREN`), the best of 15 runs per
+  count. The C and Perry runs are interleaved: each round runs every side at both
+  counts, in an order rotated each round, so a burst of load from other processes lands
+  on both sides. CPU time does not charge the time a process waits for a core, which
+  wall time does on a shared machine. The best wall time is recorded beside it.
+- **Machine load** (the 1, 5 and 15 minute load averages) is recorded at the start and
+  end of the run and before and after each kernel, with the logical CPU count.
 
-Recorded in `results.json` by `run_gate.py --gate`. The gate fails on 9 of 10 kernels;
-this is the baseline, not a CI gate (the gate is not wired into CI).
+Limits: instruction ratio 1.10 (`--max-ratio`), time ratio 1.25 (`--max-time-ratio`).
+Ratios are Perry over C. The time limit is wider because time is noisier: in eight
+self-test runs at 1-minute load averages from 27 to 74 on 10 CPUs, identical builds
+measured between 0.977x and 1.047x of each other. With best of 9 instead of 15, CPU
+time fell to 0.73x in one run of three, and best-of-9 wall time to 0.75x and 0.78x in
+two of three. Perry's start-up
+varies by about 20 million instructions from run to run, so each TypeScript iteration
+count gives a difference of at least about 400 million instructions.
+
+`--self-test` builds a C-only kernel three ways and runs them through the same
+measurement and the same gate function. The loop is a dependent chain of loads, so it is
+bound by load latency:
+
+| Case | Reference | Candidate | Must trip |
+|---|---|---|---|
+| identical builds | 16 KB span | the same binary | nothing |
+| same instructions, slower | 16 KB span (L1) | 256 KB span (L2) | the time limit only |
+| more instructions, same time | 256 KB span | 256 KB span plus independent ALU work | the instruction limit only |
+| faster than the reference | 256 KB span | 16 KB span | the faster-than-C check only |
+
+The span is read from a volatile, so the span builds compile to the same loop. The
+self-test passes only if each case trips exactly the checks listed.
+
+## Results (Apple M1 Max, macOS 27.2, Homebrew clang 22.1.8, installed Perry 0.5.1663)
+
+Recorded in `results.json` by `run_gate.py --gate --perry-label "installed perry 0.5.1663"`.
+The 1-minute load average was 65 at the start and 71 at the end, on 10 logical CPUs. Every
+kernel with a Perry version fails both limits; this is the baseline, not a CI gate.
 
 | Kernel | C instr/op | C ns/op | Perry instr/op | Perry ns/op | instr ratio | time ratio |
 |---|---|---|---|---|---|---|
-| K1 page binary search, private | 118.0 | 27.86 | 267.8 | 57.37 | 2.27x | 2.06x |
-| K1 page binary search, shared memory | 118.1 | 27.57 | 2,520.3 | 360.50 | 21.34x | 13.07x |
-| K2 sequential u32 read | 6.0 | 0.51 | 9.0 | 6.00 | 1.49x | 11.68x |
-| K3 64-bit FNV step | 6.0 | 1.29 | 4,392.2 | 255.81 | 731.33x | 198.71x |
-| K4 atomic load | 4.0 | 0.58 | 1,182.3 | 64.49 | 295.50x | 111.35x |
-| K5 row field read by offset | 7.5 | 1.08 | 33.9 | 7.31 | 4.51x | 6.76x |
-| K6 CRC-32C of a 16 KB page | 12,291.3 | 1,934.21 | 131,164.7 | 42,120.38 | 10.67x | 21.78x |
-| K7 filter and sum, 1,024-row batches | 1,040.8 | 62.36 | 8,235.9 | 1,573.82 | 7.91x | 25.24x |
-| K8 log append, 8 threads | 51.0 | 43.80 | unsupported | unsupported | | |
-| K9 B+ tree insert and lookup | 1,572.1 | 259.25 | 46,223.0 | 3,214.37 | 29.40x | 12.40x |
+| K1 page binary search, private | 118.3 | 40.48 | 275.8 | 130.91 | 2.33x | 3.23x |
+| K1 page binary search, shared memory | 118.9 | 47.46 | 2,546.0 | 546.88 | 21.40x | 11.52x |
+| K2 sequential u32 read | 6.0 | 0.63 | 9.1 | 7.11 | 1.52x | 11.32x |
+| K3 64-bit FNV step | 6.0 | 1.33 | 4,405.8 | 283.28 | 733.94x | 213.52x |
+| K4 atomic load | 4.0 | 0.58 | 1,182.1 | 66.80 | 295.77x | 115.12x |
+| K5 row field read by offset | 7.5 | 1.07 | 34.2 | 7.98 | 4.56x | 7.49x |
+| K6 CRC-32C of a 16 KB page | 12,319.0 | 2,048.00 | 133,878.1 | 45,584.50 | 10.87x | 22.26x |
+| K7 filter and sum, 1,024-row batches | 1,041.1 | 66.74 | 8,246.3 | 1,699.07 | 7.92x | 25.46x |
+| K8 log append, 8 threads | 20.9 | 68.97 | unsupported | unsupported | | |
+| K9 B+ tree insert and lookup | 1,578.2 | 296.06 | 46,308.7 | 3,990.02 | 29.34x | 13.48x |
 
-Ratios are Perry over C. Iteration counts are in `results.json`; the C side runs more
-iterations for kernels it finishes too quickly to time (`C_SCALE` in `run_gate.py`).
+No kernel is faster than C. Iteration counts are in `results.json`. K8's time is CPU
+time summed over its 8 threads (its best wall time is 19.5 ns/op).
 
 ### Caveats
 
-- **Perry build.** These numbers use a release build of Perry at `885e1703b0`. Set
-  `PERRY_BIN` to measure another build.
-- **Instructions are not enough.** K2 runs 1.5x the instructions of C but takes 12x the
-  time. Read the time ratio as well; `--gate` checks instructions only.
+- **Perry build.** These numbers use the installed `perry` 0.5.1663, not a build of
+  this tree. Set `PERRY_BIN` and `--perry-label` to measure another build.
+- **Instructions and time disagree.** K2 runs 1.5x the instructions of C and takes
+  about 11x the time; that is why time is a limit of its own.
 - **K8 has no Perry version.** `parallelMap` threads share a `SharedArrayBuffer`, but
   `Atomics.add` is not atomic across them: 8 x 125 reservations gave the expected index
   sum 499500 in only 2 of 6 runs (others 497048, 399806, 476051, 497249). A kernel built on
   that reservation cannot produce a trustworthy checksum. Recorded in `run_gate.py`.
-- **Noise.** The machine's load average was between 20 and 50. Instruction counts are one
-  run per count.
+- **Noise.** One run per count for instructions. On a loaded machine the count also
+  includes work that grows with run time (a few percent at tens of ns per op), which is
+  why the self-test keeps its loops short.
+- **K8 is not stable.** Its eight threads contend for one counter, and its C figures
+  moved between 21 and 39 instructions per op across three recordings on this machine.
 - **No numbers are estimated.** Each row comes from one `run_gate.py` run.
 - **Iteration limits.** K8 needs `n <= 2^20` and a multiple of 8. K9's page pool holds
   8,192 pages; the sizes above use a few hundred.
-- The C side uses `-O2` with default CPU flags on arm64. Matched CPU flags on both
-  sides are not used yet.

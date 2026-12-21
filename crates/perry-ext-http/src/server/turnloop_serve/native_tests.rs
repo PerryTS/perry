@@ -154,6 +154,7 @@ fn turn_until(mut done: impl FnMut() -> bool) {
 #[test]
 fn n8_http_upgrade_preserves_socket_cell_read_and_binary_head_and_tail() {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         assert!(super::super::enabled());
         crate::server::ensure_gc_scanner_registered();

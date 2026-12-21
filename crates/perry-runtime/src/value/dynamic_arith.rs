@@ -583,12 +583,6 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
     let a_val = JSValue::from_bits(a_prim_handle.get_nanbox_f64().to_bits());
     let b_val = JSValue::from_bits(b_prim_handle.get_nanbox_f64().to_bits());
 
-    if is_symbol_value(a_prim_handle.get_nanbox_f64())
-        || is_symbol_value(b_prim_handle.get_nanbox_f64())
-    {
-        throw_add_type_error(b"Cannot convert a Symbol value to a string");
-    }
-
     // String concat takes priority: either operand being a string forces
     // ToPrimitive on the other side via the spec's "if either is a string,
     // do concat" branch. js_string_concat_value handles the
@@ -596,7 +590,13 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
     // non-string side); we use it for both orderings by pre-coercing the
     // other operand to string via js_jsvalue_to_string when it ISN'T a
     // string.
+    // A Symbol fails ToString here and ToNumeric below, with different messages.
+    let has_symbol = is_symbol_value(a_prim_handle.get_nanbox_f64())
+        || is_symbol_value(b_prim_handle.get_nanbox_f64());
     if a_val.is_any_string() || b_val.is_any_string() {
+        if has_symbol {
+            throw_add_type_error(b"Cannot convert a Symbol value to a string");
+        }
         let a_str = if JSValue::from_bits(a_prim_handle.get_nanbox_f64().to_bits()).is_any_string()
         {
             js_get_string_pointer_unified(a_prim_handle.get_nanbox_f64())
@@ -620,6 +620,10 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
             b_str_handle.get_raw_const_ptr(),
         );
         return f64::from_bits(JSValue::string_ptr(result).bits());
+    }
+
+    if has_symbol {
+        throw_add_type_error(b"Cannot convert a Symbol value to a number");
     }
 
     // BigInt: same as js_dynamic_add. Neither operand is a string here

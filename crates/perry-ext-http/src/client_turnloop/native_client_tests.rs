@@ -177,6 +177,7 @@ fn public_http_request_creates_and_drives_the_actual_socket() {
 }
 fn fragmented_response(public_factory: bool) {
     std::thread::spawn(move || {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         RESPONSE.with(|seen| seen.set(false));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -388,6 +389,7 @@ unsafe extern "C" fn upgrade(
 #[test]
 fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent(); UPGRADE.with(|seen| seen.set(false)); CLOSED.with(|seen| seen.set(false)); TAIL.with(|tail| tail.borrow_mut().clear());
         let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(CERT)).collect::<Result<Vec<_>, _>>().unwrap(); let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(KEY)).unwrap().unwrap();
         let config = std::sync::Arc::new(rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap());
@@ -412,6 +414,7 @@ fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
 #[test]
 fn a_parked_socket_expires_on_its_unreferenced_deadline() {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -472,6 +475,7 @@ fn a_parked_socket_expires_on_its_unreferenced_deadline() {
 #[test]
 fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let worker = perry_runtime::agent::enter_worker_agent();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();

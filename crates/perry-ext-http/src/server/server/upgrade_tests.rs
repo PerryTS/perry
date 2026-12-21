@@ -142,6 +142,7 @@ static OBSERVE_INFO: perry_ffi::JsFunctionInfo =
 
 fn worker(body: impl FnOnce() + Send + 'static) {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         body();
         perry_runtime::agent::retire_agent(agent);

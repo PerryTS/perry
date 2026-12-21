@@ -208,10 +208,21 @@ mod static_record_layout_tests {
 }
 
 /// The unit tests count process-wide descriptors and share the socket-cell
-/// registry, so they cannot overlap: each takes this lock first.
+/// registry, so they cannot overlap: each takes this lock first. It also runs
+/// what a linked `net` program installs before main: payload prototypes come
+/// from the `net` exports, and events reach the socket through its `emit`.
 #[cfg(test)]
 pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
+    unsafe extern "C" {
+        fn js_nm_install_events();
+    }
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| unsafe {
+        perry_runtime::feature_hooks::js_runtime_install_compiled();
+        js_nm_install_events();
+        crate::native_dispatch::js_ext_net_nm_install();
+    });
     SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
