@@ -37,6 +37,7 @@ pub(super) fn select_spec_abi_entries(
         &cross_module.definite_init,
         proven_int32,
         &cross_module.wpfacts.native_member_calls,
+        &cross_module.wpfacts.quiet_ta_store_keys,
     );
     let spec_budget = spec_abi::spec_abi_max();
     let mut spec_emitted = 0usize;

@@ -170,7 +170,7 @@ fn emit_gc_loop_poll_if_needed(
     let needs_poll = {
         let guarded_byte_index =
             super::number_local_loop::has_guarded_byte_index(ctx, body, controls);
-        let is_inert = |e: &perry_hir::Expr| crate::rooting::expr_is_inert_primitive(ctx, e);
+        let is_inert = |e: &perry_hir::Expr| crate::quiet::inert_operation(ctx, e);
         let body = if region_loop::body_cannot_collect(ctx, body) {
             &[][..]
         } else {

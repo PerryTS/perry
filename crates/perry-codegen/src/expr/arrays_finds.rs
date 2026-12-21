@@ -268,11 +268,7 @@ pub(crate) fn lower_uint8array_get_i32(
             if !proven {
                 // A declaration alone does not prove the receiver: the boxed
                 // [[Get]] keeps its tag, so `null[k]` throws.
-                return Ok(blk.call(
-                    DOUBLE,
-                    "js_dyn_index_get",
-                    &[(DOUBLE, &a), (DOUBLE, &key)],
-                ));
+                return Ok(blk.call(DOUBLE, "js_dyn_index_get", &[(DOUBLE, &a), (DOUBLE, &key)]));
             }
             let handle = unbox_to_i64(blk, &a);
             Ok(blk.call(
@@ -1187,37 +1183,42 @@ pub(crate) fn lower(
                             // dropped values (#11450).
                             return Ok(val);
                         }
-                        super::u8_buffer_read::emit_u8_cached_dyn_set(ctx, &a, &key, &val, |ctx| {
-                            let blk = ctx.block();
-                            if key_maybe_string {
-                                // `Uint8ArraySet` is an assignment expression: use
-                                // the canonical receiver-aware setter so expando
-                                // keys, numeric-looking runtime strings, Symbols
-                                // and strictness all match ordinary JavaScript
-                                // property assignment.
-                                blk.call(
-                                    DOUBLE,
-                                    "js_put_value_set",
-                                    &[
-                                        (DOUBLE, &a),
-                                        (DOUBLE, &key),
-                                        (DOUBLE, &val),
-                                        (DOUBLE, &a),
-                                        (I32, strict),
-                                    ],
-                                );
-                            } else {
-                                let handle = unbox_to_i64(blk, &a);
-                                blk.call(
-                                    DOUBLE,
-                                    "js_typed_array_index_set_dynamic",
-                                    &[(I64, &handle), (DOUBLE, &key), (DOUBLE, &val)],
-                                );
-                            }
-                        });
-                        // Both runtime stores return the right-hand side, the
-                        // assignment's value on every arm.
-                        Ok(val)
+                        // Both runtime stores return the right-hand side they
+                        // kept across program code, the assignment's value.
+                        Ok(super::u8_buffer_read::emit_u8_cached_dyn_set(
+                            ctx,
+                            &a,
+                            &key,
+                            &val,
+                            |ctx| {
+                                let blk = ctx.block();
+                                if key_maybe_string {
+                                    // `Uint8ArraySet` is an assignment expression: use
+                                    // the canonical receiver-aware setter so expando
+                                    // keys, numeric-looking runtime strings, Symbols
+                                    // and strictness all match ordinary JavaScript
+                                    // property assignment.
+                                    blk.call(
+                                        DOUBLE,
+                                        "js_put_value_set",
+                                        &[
+                                            (DOUBLE, &a),
+                                            (DOUBLE, &key),
+                                            (DOUBLE, &val),
+                                            (DOUBLE, &a),
+                                            (I32, strict),
+                                        ],
+                                    )
+                                } else {
+                                    let handle = unbox_to_i64(blk, &a);
+                                    blk.call(
+                                        DOUBLE,
+                                        "js_typed_array_index_set_dynamic",
+                                        &[(I64, &handle), (DOUBLE, &key), (DOUBLE, &val)],
+                                    )
+                                }
+                            },
+                        ))
                     })?;
                 if value_discarded {
                     return Ok(double_literal(0.0));
@@ -1278,6 +1279,9 @@ pub(crate) fn lower(
                 (wrapped, Some(v))
             };
             let strict = ctx.is_strict_fn;
+            // A heap value took the runtime store above: the miss arm's
+            // result needs no re-read.
+            debug_assert!(!super::byte_store_value_needs_tonumber(ctx, value));
             let miss = |helper| match (proven, idx_d.as_deref(), val_d.as_deref()) {
                 (false, Some(idx_d), Some(val_d)) => super::u8_buffer_read::ByteSetMiss::Dynamic {
                     idx_d,
@@ -1365,7 +1369,11 @@ pub(crate) fn lower(
             // i32 key must then be the exact index: `fptosi` of another Number
             // would hit a byte the dynamic `[[Set]]` never writes.
             let proven = super::ta_element_read::byte_receiver_is_proven(ctx, buffer);
-            if !proven && !numeric_index_has_integer_array_index_proof(ctx, index) {
+            // The receiver proof says nothing about a named key. Retain
+            // the boxed key and RHS for OrdinarySet on a proven Buffer too.
+            if !numeric_index_has_integer_array_index_proof(ctx, index)
+                && (!proven || !super::ta_element_read::key_is_number(ctx, index))
+            {
                 return super::index_set_typed_array::lower_dynamic_byte_store(
                     ctx,
                     buffer,
@@ -1450,6 +1458,9 @@ pub(crate) fn lower(
                 (wrapped, Some(v))
             };
             let strict = ctx.is_strict_fn;
+            // A heap value took the runtime store above: the miss arm's
+            // result needs no re-read.
+            debug_assert!(!super::byte_store_value_needs_tonumber(ctx, value));
             let miss = |helper| match (proven, idx_d.as_deref(), val_d.as_deref()) {
                 (false, Some(idx_d), Some(val_d)) => super::u8_buffer_read::ByteSetMiss::Dynamic {
                     idx_d,

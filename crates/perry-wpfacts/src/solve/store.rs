@@ -885,19 +885,26 @@ impl Model {
         // non-numeric name. Which index it is stays unknown: the length,
         // the hole and the chain's setters are the unknown key's.
         let digits_key = self.is_digits_key(key);
+        // A named constant can also be a canonical numeric index
+        // ("-0", "1.5", "Infinity", ...). Even an invalid index
+        // converts the RHS and never visits a prototype setter.
+        if let Key::Named(a) = key
+            && self.typed_array_elements(t)
+            && !self.own_define_site(site)
+            && self.store_recv.is_none_or(|r| r == t)
+            && super::typed_stores::canonical(&self.atoms[a as usize])
+        {
+            self.typed_array_element_store(t, src, site);
+            return;
+        }
         let digits = digits_key && self.typed_array_elements(t);
         if digits {
             self.typed_array_element_store(t, src, site);
         }
         let digits_other = digits_key && !digits;
-        // Rule C1 (`ta_length_getter`) under the runtime lock: a BufferHeader
-        // view (a Node Buffer, a plain Uint8Array) takes a [[Set]] of a
-        // non-index name as an own data property (`buffer_set_own_prop`, from
-        // `js_object_set_field_by_name` and the computed-key path, without
-        // the inherited accessor that ECMA-262 10.1.9.2 finds), and a typed
-        // array's template does not keep its kind: a [[Set]] that may name
-        // `length` may make an own `length`. A Number-or-BigInt key never
-        // names `length` (its ToString is digits, NaN or Infinity).
+        // A store that may name "length" keeps the own-length gate
+        // open. A replacement descriptor or a relink can let the store
+        // succeed. A Number-or-BigInt key never names "length".
         if !self.is_elem_key(key)
             && !digits_key
             && match key {
@@ -1624,7 +1631,11 @@ impl Model {
                             let key = &self.atoms[a as usize];
                             if key != crate::model::NUM_KEY
                                 && key != crate::model::ELEM
-                                && !crate::solve::numeric_key(key)
+                                && !(if self.typed_array_elements(t) {
+                                    super::typed_stores::canonical(key)
+                                } else {
+                                    crate::solve::numeric_key(key)
+                                })
                             {
                                 if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
                                     tpl.named_writes = true;
@@ -1755,6 +1766,9 @@ impl Model {
         // value or the receiver.
         let private = matches!(key, Key::Named(a) if self.is_private_atom(a));
         if !private && !self.own_define_site(site) {
+            if self.typed_array_elements(t) {
+                self.typed_store_prototypes(t, walk_key, src);
+            }
             self.builtin_field_use(
                 t,
                 key,

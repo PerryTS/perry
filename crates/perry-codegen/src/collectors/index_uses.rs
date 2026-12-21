@@ -3,7 +3,19 @@ use std::collections::HashSet;
 use super::*;
 
 pub fn collect_index_used_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
-    let mut out = collect_direct_index_used_locals(stmts);
+    collect_index_used_locals_with(stmts, &Default::default())
+}
+
+pub(super) fn collect_index_used_locals_with(
+    stmts: &[perry_hir::Stmt],
+    numeric_store_keys: &std::collections::BTreeSet<u32>,
+) -> HashSet<u32> {
+    let mut out = IndexUses {
+        ids: HashSet::new(),
+        numeric_store_keys,
+    };
+    walk_index_uses_in_stmts(stmts, &mut out);
+    let mut out = out.ids;
     // Issue #435: take the transitive closure backward through writes so
     // that locals which feed an array index via arithmetic are also
     // marked. Image-convolution's `xx → idx → array[idx]` shape relies
@@ -27,9 +39,17 @@ pub fn collect_index_used_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
 /// one (`let i = component.meta.id; rows[i]`). Guarding the latter object as if
 /// it were a nonnegative integer makes the generated fast path unreachable.
 pub fn collect_direct_index_used_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
-    let mut out = HashSet::new();
+    let mut out = IndexUses {
+        ids: HashSet::new(),
+        numeric_store_keys: &Default::default(),
+    };
     walk_index_uses_in_stmts(stmts, &mut out);
-    out
+    out.ids
+}
+
+struct IndexUses<'a> {
+    ids: HashSet<u32>,
+    numeric_store_keys: &'a std::collections::BTreeSet<u32>,
 }
 
 /// Iterate the `Stmt::Let` / `Expr::LocalSet` write graph to a fixed
@@ -220,7 +240,7 @@ pub fn collect_localsets_in_expr_for_propagate<'a>(
     }
 }
 
-pub fn walk_index_uses_in_stmts(stmts: &[perry_hir::Stmt], out: &mut HashSet<u32>) {
+fn walk_index_uses_in_stmts(stmts: &[perry_hir::Stmt], out: &mut IndexUses<'_>) {
     use perry_hir::Stmt;
     for s in stmts {
         match s {
@@ -306,14 +326,14 @@ pub fn walk_index_uses_in_stmts(stmts: &[perry_hir::Stmt], out: &mut HashSet<u32
     }
 }
 
-pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
+fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut IndexUses<'_>) {
     use perry_hir::{ArrayElement, CallArg, Expr};
     // For the `index` field of an index-using variant we need EVERY local
     // referenced anywhere inside the subtree, so dispatch to the existing
     // `collect_ref_ids_in_expr` walker (which already walks `LocalGet` /
     // `LocalSet` / `Update` and inserts their ids).
-    let collect_index_refs = |idx: &Expr, out: &mut HashSet<u32>| {
-        collect_ref_ids_in_expr(idx, out);
+    let collect_index_refs = |idx: &Expr, out: &mut IndexUses<'_>| {
+        collect_ref_ids_in_expr(idx, &mut out.ids);
     };
 
     match e {
@@ -351,24 +371,11 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             ..
         } => {
             collect_index_refs(index, out);
-            // (Issue #436) Also seed locals appearing in the stored
-            // VALUE subtree. Buffer / Uint8 typed-array stores clamp the
-            // stored byte at the runtime layer (`& 0xff`); locals that
-            // flow into the stored value are effectively byte-bounded
-            // for storage purposes, and the typical accumulator pattern
-            // `dst[outIdx] = clampU8((acc / KSUM) | 0)` reads `acc`
-            // through a `| 0` truncation that's idempotent under i32.
-            // Without this seed, image_convolution's rAcc/gAcc/bAcc and
-            // the k kernel coefficient stay outside `index_used_locals`
-            // post-#435 closure, lose their i32 shadow at the Let-site
-            // gate, and the inner blur loop falls back to f64 with a
-            // per-access `js_number_coerce` + `fmul` chain (≥5× slow).
-            // The #435 bug shapes (`let sum = 0; for(50M) sum +=
-            // compute(i); console.log(sum)` and the eight siblings) all
-            // output via console.log, never feeding into a typed-array
-            // store, so this extension is correctness-safe against the
-            // existing #435 regression test.
-            collect_index_refs(value, out);
+            // #436: only an element store clamps the value to a byte.
+            // A setter or own data property sees the full RHS.
+            if numeric_store(e, index, out.numeric_store_keys) {
+                collect_index_refs(value, out);
+            }
             walk_index_uses_in_expr(buffer, out);
             walk_index_uses_in_expr(index, out);
             walk_index_uses_in_expr(value, out);
@@ -385,16 +392,9 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             ..
         } => {
             collect_index_refs(index, out);
-            // (Issue #436) See the matching comment on `BufferIndexSet`
-            // above — typed-array stores constrain the stored byte
-            // range, and locals flowing into the value subtree are
-            // safe to keep on the i32 shadow path. Image_convolution's
-            // `dst[outIdx] = clampU8((rAcc / KSUM) | 0)` is the
-            // motivating shape; #435's accumulator-overflow bugs all
-            // output via `console.log`, not typed-array stores, so
-            // this seed is correctness-safe against #435's regression
-            // test.
-            collect_index_refs(value, out);
+            if numeric_store(e, index, out.numeric_store_keys) {
+                collect_index_refs(value, out);
+            }
             walk_index_uses_in_expr(array, out);
             walk_index_uses_in_expr(index, out);
             walk_index_uses_in_expr(value, out);
@@ -562,4 +562,35 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             });
         }
     }
+}
+
+pub(super) fn numeric_store(
+    e: &perry_hir::Expr,
+    key: &perry_hir::Expr,
+    numeric_store_keys: &std::collections::BTreeSet<u32>,
+) -> bool {
+    let offset = match e {
+        perry_hir::Expr::PutValueSet { element_offset, .. } => *element_offset,
+        _ => crate::expr::ta_element_read::element_offset_of(e),
+    };
+    matches!(
+        key,
+        perry_hir::Expr::Number(_) | perry_hir::Expr::Integer(_)
+    ) || numeric_store_keys.contains(&offset)
+}
+
+#[test]
+fn typed_store_named_value_is_not_an_index_demand() {
+    use perry_hir::{Expr, Stmt};
+    let body = [Stmt::Expr(Expr::Uint8ArraySet {
+        array: Box::new(Expr::LocalGet(1)),
+        index: Box::new(Expr::LocalGet(2)),
+        value: Box::new(Expr::LocalGet(3)),
+        element_offset: 42,
+    })];
+    assert_eq!(collect_index_used_locals(&body), HashSet::from([2]));
+    assert_eq!(
+        collect_index_used_locals_with(&body, &[42].into()),
+        HashSet::from([2, 3])
+    );
 }

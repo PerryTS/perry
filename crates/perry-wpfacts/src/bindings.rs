@@ -904,6 +904,11 @@ pub struct ModuleBindings {
     /// Sorted.
     pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
+    /// Every possible key at this element write is primitive and cannot
+    /// dispatch a setter or trap on the typed receiver. RHS coercion is separate.
+    pub quiet_ta_store_keys: Vec<u32>,
+    /// Canonical numeric keys only. A quiet expando still stores the original RHS.
+    pub numeric_ta_store_keys: Vec<u32>,
     /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
     /// `element_offset`, the one owner kind every receiver value has at
     /// every copy, with bit `ta_elements::NULLISH` when the receiver may

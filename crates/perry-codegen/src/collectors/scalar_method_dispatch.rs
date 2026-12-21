@@ -132,6 +132,8 @@ pub struct ModuleDispatchFacts {
     /// reads its `.buffer` (`collectors/sealed_buffers.rs`). `None` when never
     /// computed, which seals nothing.
     buffer_exposure: Option<super::sealed_buffers::BufferExposure>,
+    pub(super) quiet_ta_store_keys: std::collections::BTreeSet<u32>,
+    pub(super) numeric_ta_store_keys: std::collections::BTreeSet<u32>,
     /// The program's array iteration protocol is unreachable for an ordinary
     /// Array: no iteration member is writable (`expr::array_iteration_facts`
     /// is 0, so `js_array_record_enter` answers the indexed mode for every
@@ -167,6 +169,8 @@ impl Default for ModuleDispatchFacts {
             new_bindings: HashMap::new(),
             ocreate_bindings: HashMap::new(),
             buffer_exposure: None,
+            quiet_ta_store_keys: Default::default(),
+            numeric_ta_store_keys: Default::default(),
             array_record_protocol_dead: false,
         }
     }
@@ -535,7 +539,7 @@ pub fn collect_module_dispatch_facts(hir: &Module) -> ModuleDispatchFacts {
 /// buffer sealed (`sealed_buffers::buffer_exposure`).
 pub fn collect_module_dispatch_facts_with(
     hir: &Module,
-    native_member_calls: &std::collections::BTreeSet<u32>,
+    sites: &crate::codegen::ElisionFacts,
 ) -> ModuleDispatchFacts {
     let mut facts = ModuleDispatchFacts {
         prototype_touched_classes: HashSet::new(),
@@ -554,10 +558,13 @@ pub fn collect_module_dispatch_facts_with(
         closure_bindings: super::spec_abi_sites::single_binding_closure_locals(hir),
         new_bindings: HashMap::new(),
         ocreate_bindings: HashMap::new(),
-        buffer_exposure: Some(super::sealed_buffers::buffer_exposure(
+        buffer_exposure: Some(super::sealed_buffers::buffer_exposure_with_keys(
             hir,
-            native_member_calls,
+            &sites.native_member_calls,
+            &sites.quiet_ta_store_keys,
         )),
+        quiet_ta_store_keys: sites.quiet_ta_store_keys.clone(),
+        numeric_ta_store_keys: sites.numeric_ta_store_keys.clone(),
         array_record_protocol_dead: false,
     };
 
@@ -1173,6 +1180,8 @@ mod tests {
             new_bindings: HashMap::new(),
             ocreate_bindings: HashMap::new(),
             buffer_exposure: None,
+            quiet_ta_store_keys: Default::default(),
+            numeric_ta_store_keys: Default::default(),
             array_record_protocol_dead: false,
         }
     }

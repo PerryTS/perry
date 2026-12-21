@@ -973,7 +973,8 @@ pub(crate) fn try_lower_store(
                 Some(key) => key,
                 None => number_key(ctx, index, values[1].clone()),
             };
-            emit_store(
+            // Dead (and dropped) when the assignment's value is discarded.
+            let stored = emit_store(
                 ctx,
                 &values[0],
                 &key,
@@ -1029,8 +1030,6 @@ pub(crate) fn try_lower_store(
                 // its value is discarded (`miss_arm` asks for that).
                 return Ok(Some(undefined_literal()));
             }
-            // The assignment's value; dead (and dropped) when discarded.
-            let stored = stored.number(ctx);
             ctx.record_lowered_value(
                 "TypedArraySet",
                 None,
@@ -1655,6 +1654,9 @@ fn emit_int_lane(
     }
 }
 
+/// Returns the assignment's value. The exit can run program code (ToNumber of
+/// an object, an inherited setter) that moves `value`, so past it the value is
+/// the one the runtime kept, joined with the inline arm's unmoved one.
 #[allow(clippy::too_many_arguments)]
 fn emit_store(
     ctx: &mut FnCtx<'_>,
@@ -1668,12 +1670,13 @@ fn emit_store(
     strict: bool,
     proven: Proof,
     held: Option<(String, String)>,
-) {
+) -> String {
     let slow = ctx.new_cold_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
     let slow_l = ctx.block_label(slow);
     let done_l = ctx.block_label(done);
     let mut quiet = false;
+    let mut inline_end = None;
     if !is_bigint(kind) && kind != KIND_FLOAT16 {
         let store = ctx.new_block("tael.set.store");
         let store_l = ctx.block_label(store);
@@ -1756,6 +1759,7 @@ fn emit_store(
             }
             Lane::Num(value) => emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped),
         }
+        inline_end = Some(ctx.block().label.clone());
         ctx.block().br(&done_l);
     } else {
         ctx.block().br(&slow_l);
@@ -1764,26 +1768,40 @@ fn emit_store(
     if quiet {
         ctx.block().br(&done_l);
         ctx.current_block = done;
-        return;
+        return value.number(ctx);
     }
     let _fallback_decision = crate::fallback_diag::decision(
         "typed element guard declined; complete dynamic indexed semantics required",
         "receiver brand/index/value admissibility",
     );
     let key = key.number(ctx);
-    let value = value.number(ctx);
-    ctx.block().call(
+    // A Number never moves; its lane converts again where it is used.
+    let may_move = match value {
+        Lane::Num(value) if !proven_number => Some(value),
+        _ => None,
+    };
+    let number = value.number(ctx);
+    let kept = ctx.block().call(
         DOUBLE,
         "js_dyn_index_set_strict",
         &[
             (DOUBLE, boxed),
             (DOUBLE, &key),
-            (DOUBLE, &value),
+            (DOUBLE, &number),
             (I32, if strict { "1" } else { "0" }),
         ],
     );
+    let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = done;
+    match (may_move, inline_end) {
+        (None, _) => value.number(ctx),
+        // The inline edge takes the lane's own register, defined above both.
+        (Some(value), Some(end)) => ctx
+            .block()
+            .phi(DOUBLE, &[(value, &end), (&kept, &slow_end)]),
+        (Some(_), None) => kept,
+    }
 }
 
 /// R-TA-KIND-UPDATE: the kind an element update `x[k]++` / `x[k]--` at

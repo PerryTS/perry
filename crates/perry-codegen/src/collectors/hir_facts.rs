@@ -596,6 +596,7 @@ pub(crate) fn collect_type_facts(
             binding_types,
             spec_ta_lens,
             spec_number_array_params,
+            &module_dispatch.numeric_ta_store_keys,
             &not_bigint,
         );
         // `--opt-report` (#6952) / promotion census (#7106): the win column
@@ -663,8 +664,13 @@ pub(crate) fn collect_type_facts(
     // i32-bounded by that proof alone (beside the loop-bounded one above).
     integer_locals.extend(proven_int32.iter().copied());
     let not_bigint_locals = not_bigint.into_locals();
-    let (mut array_facts, effect_facts, materialization_hazards) =
-        collect_array_facts(stmts, params, module_globals, binding_types);
+    let (mut array_facts, effect_facts, materialization_hazards) = collect_array_facts(
+        stmts,
+        params,
+        module_globals,
+        binding_types,
+        module_dispatch,
+    );
     // #7469: at-allocation all-pointer element-layout declaration candidates.
     array_facts.all_pointer_element_locals =
         super::all_pointer_arrays::collect_all_pointer_array_locals(
@@ -672,7 +678,10 @@ pub(crate) fn collect_type_facts(
             boxed_vars,
             module_globals,
         );
-    let index_used_locals = super::index_uses::collect_index_used_locals(stmts);
+    let index_used_locals = super::index_uses::collect_index_used_locals_with(
+        stmts,
+        &module_dispatch.numeric_ta_store_keys,
+    );
     // Repsel Phase 1: under `PERRY_CANONICAL_I32_LOCALS` (default on), a
     // proven in-window const int-typed-array element load counts as a STRICT
     // i32 write (`let l = P[0]` with a literal-length `Int32Array` view) —
@@ -1369,8 +1378,12 @@ fn collect_array_facts(
     params: &[perry_hir::Param],
     module_globals: &HashMap<u32, String>,
     binding_types: &HashMap<u32, perry_hir::types::Type>,
+    module_dispatch: &super::ModuleDispatchFacts,
 ) -> (ArrayFacts, EffectFacts, MaterializationHazardFacts) {
-    let mut collector = ArrayFactCollector::default();
+    let mut collector = ArrayFactCollector {
+        quiet_ta_store_keys: Some(&module_dispatch.quiet_ta_store_keys),
+        ..Default::default()
+    };
     collector.seed_params(params);
     collector.seed_module_bindings(module_globals, binding_types);
     collector.collect_stmts(stmts);
@@ -1378,7 +1391,8 @@ fn collect_array_facts(
 }
 
 #[derive(Default)]
-struct ArrayFactCollector {
+struct ArrayFactCollector<'a> {
+    quiet_ta_store_keys: Option<&'a std::collections::BTreeSet<u32>>,
     local_kinds: HashMap<u32, ArrayKindFact>,
     aliases: HashMap<u32, u32>,
     aliased_locals: HashSet<u32>,
@@ -1396,7 +1410,7 @@ struct ArrayFactCollector {
     async_microtask_escape: bool,
 }
 
-impl ArrayFactCollector {
+impl ArrayFactCollector<'_> {
     /// #6011: seed `local_kinds` for function params whose *declared* type is
     /// a packed numeric array (e.g. `prices: number[]`). Only the numeric
     /// `Packed*` kinds are seeded — a `PackedValue`/`HoleyValue` param fact
@@ -1740,6 +1754,25 @@ impl ArrayFactCollector {
                 for source in sources {
                     self.collect_expr(source);
                 }
+            }
+            Expr::Uint8ArraySet {
+                index,
+                element_offset,
+                ..
+            }
+            | Expr::BufferIndexSet {
+                index,
+                element_offset,
+                ..
+            } => {
+                if !matches!(index.as_ref(), Expr::Number(_) | Expr::Integer(_))
+                    && !self
+                        .quiet_ta_store_keys
+                        .is_some_and(|s| s.contains(element_offset))
+                {
+                    self.mark_unknown_call_escape();
+                }
+                perry_hir::walker::walk_expr_children(expr, &mut |child| self.collect_expr(child));
             }
             Expr::ArraySort { array, comparator } => {
                 self.mark_array_target_materialization_hazard(array);
