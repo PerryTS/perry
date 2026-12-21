@@ -150,6 +150,7 @@ pub(super) fn install_loop_access(
         data_slot: ctx.func.alloca_entry(I64),
         length_slot: ctx.func.alloca_entry(I32),
         valid_slot: ctx.func.alloca_entry(I8),
+        shared_slot: ctx.func.alloca_entry(I1),
         fixed_receiver: false,
         brands: brands.to_vec(),
     };
@@ -168,6 +169,8 @@ pub(super) fn install_loop_access(
         .entry_allocas_push_store(I32, "0", &access.length_slot);
     ctx.func
         .entry_allocas_push_store(I8, "0", &access.valid_slot);
+    ctx.func
+        .entry_allocas_push_store(I1, "false", &access.shared_slot);
     #[cfg(test)]
     let skip_dirty = std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("call_dirty");
     #[cfg(not(test))]
@@ -210,7 +213,7 @@ fn refresh_param(
     ctx.block().store(DOUBLE, boxed, &access.receiver_root_slot);
     // One proof serves every access site of the binding, so it records which
     // kind of owner it found instead of refusing a shared one: a site that
-    // needs an unshared owner tests for state 1 (`byte_view_param_for`).
+    // needs an unshared owner also tests `shared_slot` (`proof_admits`).
     let owners = if data_view {
         Owners::Unshared
     } else {
@@ -263,11 +266,10 @@ fn refresh_param(
     ctx.block().store(I64, &owner_raw, &access.owner_raw_slot);
     ctx.block().store(I64, &data, &access.data_slot);
     ctx.block().store(I32, &len, &access.length_slot);
-    let hit_state = match &shared {
-        Some(shared) => ctx.block().select(I1, shared, I8, "3", "1"),
-        None => "1".to_string(),
-    };
-    let state = ctx.block().select(I1, &valid, I8, &hit_state, "2");
+    if let Some(shared) = &shared {
+        ctx.block().store(I1, shared, &access.shared_slot);
+    }
+    let state = ctx.block().select(I1, &valid, I8, "1", "2");
     ctx.block().store(I8, &state, &access.valid_slot);
 }
 
@@ -285,7 +287,7 @@ pub(crate) fn revalidate(
     let check = ctx.new_block("bytes.access.check");
     let check_l = ctx.block_label(check);
     let state = ctx.block().load(I8, &access.valid_slot);
-    let valid = state_valid(ctx.block(), &state, Owners::MaybeShared);
+    let valid = ctx.block().icmp_eq(I8, &state, "1");
     let same = if access.fixed_receiver {
         "true".to_string()
     } else {
@@ -314,15 +316,23 @@ pub(crate) fn brand_for_kind(kind: u8) -> u8 {
     crate::runtime_abi::BYTES_TYPE_BASE | [2, 0, 4, 3, 6, 5, 8, 9, 1, 10, 11, 7][kind as usize]
 }
 
-/// Does proof state `state` (`ByteViewParamAccess::valid_slot`) admit a site
-/// that accepts `owners`? 1 = an unshared owner, 3 = a shared one.
-pub(crate) fn state_valid(blk: &mut crate::block::LlBlock, state: &str, owners: Owners) -> String {
-    if owners.admits_shared() {
-        let bit = blk.and(I8, state, "1");
-        blk.icmp_ne(I8, &bit, "0")
-    } else {
-        blk.icmp_eq(I8, state, "1")
+/// Does the current proof `access` admit a site that accepts `owners`?
+///
+/// Whether the owner is shared has its own slot. Folded into the state as a
+/// fourth value, it kept LLVM from proving that a loop resolves its receiver
+/// once: `state == 1` threads through the refresh, `state & 1` does not.
+pub(crate) fn proof_admits(
+    blk: &mut crate::block::LlBlock,
+    access: &crate::collectors::ByteViewParamAccess,
+    owners: Owners,
+) -> String {
+    let state = blk.load(I8, &access.valid_slot);
+    let valid = blk.icmp_eq(I8, &state, "1");
+    if owners.admits_shared() || !shared_views() {
+        return valid;
     }
+    let shared = blk.load(I1, &access.shared_slot);
+    blk.select(I1, &shared, I1, "false", &valid)
 }
 
 pub(crate) struct Access {
