@@ -431,11 +431,12 @@ pub(crate) struct ByteViewParamAccess {
     pub owner_raw_slot: String,
     pub data_slot: String,
     pub length_slot: String,
-    /// `i8` proof state: 0 = dirty (every executed call stores it), 1 = valid
-    /// over an unshared owner, 3 = valid over a fixed-length
-    /// SharedArrayBuffer (only for sites that accept `Owners::MaybeShared`),
+    /// `i8` proof state: 0 = dirty (every executed call stores it), 1 = valid,
     /// 2 = resolved but not admitted (the runtime arm serves it).
     pub valid_slot: String,
+    /// `i1`, meaningful while the state is 1: the owner is a
+    /// SharedArrayBuffer. Read only by sites of `Owners::Unshared`.
+    pub shared_slot: String,
     /// A parameter or immutable lexical binding. Each declaration dirties
     /// its proof, so there is no receiver change while the proof is clean.
     pub fixed_receiver: bool,
