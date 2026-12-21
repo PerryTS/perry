@@ -400,6 +400,18 @@ pub(super) unsafe fn object_proto_may_have_to_json() -> bool {
     object_proto_may_have_to_json_recompute()
 }
 
+/// Could the array `arr` (a resolved head) inherit a `toJSON` from a holder
+/// other than `Object.prototype`? A re-parented array reads its own chain, and
+/// `%Array.prototype%` takes new named members in a compiled program.
+/// One header load and one shadow-bit load: never allocates or collects.
+#[inline]
+pub(super) unsafe fn array_chain_may_have_to_json(arr: *const crate::ArrayHeader) -> bool {
+    crate::array::array_object_flags_resolved(arr) & crate::gc::GC_ARRAY_CUSTOM_PROTO != 0
+        || !crate::object::builtin_proto::pristine(
+            crate::object::builtin_proto::BuiltinProto::Array,
+        )
+}
+
 #[cold]
 #[inline(never)]
 unsafe fn object_proto_may_have_to_json_recompute() -> bool {

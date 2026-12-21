@@ -52,6 +52,22 @@ pub(crate) unsafe fn call_replacer(
     result
 }
 
+/// Element `i` of the rooted array as Get() reads it: its own slot, else what the
+/// prototype chain holds, for a hole and for an index past a length that user
+/// code shortened during the walk.
+unsafe fn array_element(arr_root: &crate::gc::RuntimeHandle<'_>, i: u32) -> f64 {
+    arr_root.with_const_ptr(|arr: *const crate::ArrayHeader| {
+        let arr = crate::array::clean_arr_ptr(arr);
+        if i < (*arr).length {
+            let elem = *(crate::array::array_elements_ptr(arr) as *const f64).add(i as usize);
+            if elem.to_bits() != crate::value::TAG_HOLE {
+                return elem;
+            }
+        }
+        crate::array::array_spec_get(arr, i)
+    })
+}
+
 /// NaN-box a heap object/array pointer as the holder `this` for `call_replacer`.
 #[inline]
 unsafe fn holder_value(ptr: *const u8) -> f64 {
@@ -633,14 +649,16 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         // Write scalar inline, or recurse into the pointer with the replacer.
         if !write_replaced_scalar(buf, replaced) {
             let inner_ptr = extract_pointer(replaced_bits).unwrap();
-            dispatch_pointer_with_replacer(
-                inner_ptr,
-                replaced,
-                replacer_root.get_raw_const_ptr::<crate::ClosureHeader>(),
-                buf,
-                indent,
-                inner_depth,
-            );
+            replacer_root.with_const_ptr(|replacer| {
+                dispatch_pointer_with_replacer(
+                    inner_ptr,
+                    replaced,
+                    replacer,
+                    buf,
+                    indent,
+                    inner_depth,
+                )
+            });
         }
     }
     if use_pretty && !first {
@@ -726,27 +744,10 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
         let key_h = member_scope.root_nanbox_f64(nanbox_string_f64(idx_ptr));
 
         // Read through the root: an earlier element's user code can have
-        // moved, grown or shortened the array.
-        let elem = arr_root.with_const_ptr(|arr: *const crate::ArrayHeader| {
-            let arr = crate::array::clean_arr_ptr(arr);
-            if i < (*arr).length {
-                *(crate::array::array_elements_ptr(arr) as *const f64).add(i as usize)
-            } else {
-                f64::from_bits(TAG_UNDEFINED)
-            }
-        });
-        // #5989: a sparse-array HOLE slot must surface to toJSON / the replacer
-        // as `undefined` (spec: Get() on a missing index yields undefined),
-        // never as the raw TAG_HOLE sentinel — the sentinel is an unrecognized
-        // quiet-NaN bit pattern, so user code saw a number-NaN and e.g.
-        // react-server-dom's flight encoder serialized "$NaN" where node emits
-        // "$undefined" (Next.js sparse flightRouterState tuples:
-        // `seg[4] = flags` on a length-2 array).
-        let elem = if elem.to_bits() == crate::value::TAG_HOLE {
-            f64::from_bits(TAG_UNDEFINED)
-        } else {
-            elem
-        };
+        // moved, grown or shortened the array. #5989: a hole reaches toJSON /
+        // the replacer as Get() reads it, never as the raw TAG_HOLE sentinel,
+        // which user code would see as a number-NaN.
+        let elem = array_element(&arr_root, i);
 
         let elem_after_to_json =
             member_scope.root_nanbox_f64(apply_to_json_keyed(elem, key_h.get_nanbox_f64()));
@@ -766,14 +767,16 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
 
         if !write_replaced_scalar(buf, replaced) {
             let inner_ptr = extract_pointer(replaced_bits).unwrap();
-            dispatch_pointer_with_replacer(
-                inner_ptr,
-                replaced,
-                replacer_root.get_raw_const_ptr::<crate::ClosureHeader>(),
-                buf,
-                indent,
-                inner_depth,
-            );
+            replacer_root.with_const_ptr(|replacer| {
+                dispatch_pointer_with_replacer(
+                    inner_ptr,
+                    replaced,
+                    replacer,
+                    buf,
+                    indent,
+                    inner_depth,
+                )
+            });
         }
     }
     if use_pretty {
@@ -934,13 +937,9 @@ pub(crate) unsafe fn stringify_value_pretty(
         return;
     }
 
+    // Every caller ran the value's `toJSON` first, so a BigInt here has none.
     if tag == BIGINT_TAG {
-        let bigint_ptr = (bits & POINTER_MASK) as *const crate::BigIntHeader;
-        let str_ptr = crate::bigint_hooks::js_bigint_to_string(bigint_ptr);
-        if !write_heap_string(buf, str_ptr) {
-            buf.push_str("null");
-        }
-        return;
+        super::stringify::throw_bigint_serialize();
     }
 
     if let Some(ptr) = extract_pointer(bits) {
@@ -1425,14 +1424,16 @@ unsafe fn stringify_elements_backed_pretty(
             Some(r) => {
                 if !write_replaced_scalar(buf, value) {
                     let inner_ptr = extract_pointer(bits).unwrap();
-                    dispatch_pointer_with_replacer(
-                        inner_ptr,
-                        value,
-                        r.get_raw_const_ptr::<crate::ClosureHeader>(),
-                        buf,
-                        indent,
-                        inner_depth,
-                    );
+                    r.with_const_ptr(|replacer| {
+                        dispatch_pointer_with_replacer(
+                            inner_ptr,
+                            value,
+                            replacer,
+                            buf,
+                            indent,
+                            inner_depth,
+                        )
+                    });
                 }
             }
         }
@@ -1500,31 +1501,35 @@ pub(crate) unsafe fn stringify_array_pretty(
         for _ in 0..inner_indent_count {
             buf.push_str(indent);
         }
-        let elem = arr_root.with_const_ptr(|arr: *const crate::ArrayHeader| {
-            let arr = crate::array::clean_arr_ptr(arr);
-            if i < (*arr).length {
-                *(crate::array::array_elements_ptr(arr) as *const f64).add(i as usize)
-            } else {
-                f64::from_bits(TAG_UNDEFINED)
-            }
-        });
+        let elem = array_element(&arr_root, i);
         let elem_bits = elem.to_bits();
-        // TAG_HOLE: sparse-array holes serialize as null, same as undefined.
+        // An undefined or Symbol element serializes as null.
         // A function element also serializes as `null` (JSON.stringify only drops
         // a function when it is an object *property*; in an array it becomes null).
         // Every other array path already did this — without it here, the pretty
         // printer fell through to `stringify_value_pretty`, which read the closure's
         // pointer bits as a string payload: `[function(){}]` came out as `[""]`
         // and, for most closures, dereferenced unmapped memory and segfaulted.
-        if elem_bits == TAG_UNDEFINED
-            || elem_bits == crate::value::TAG_HOLE
-            || is_closure_value(elem_bits)
-        {
+        if elem_bits == TAG_UNDEFINED || is_closure_value(elem_bits) || is_symbol_value(elem_bits) {
             buf.push_str("null");
         } else {
             // An element's `toJSON` receives its stringified index.
             set_to_json_key_index(i as usize);
+            // A BigInt's `toJSON` comes from its prototype; an object's runs
+            // inside the serializer.
+            let elem = if elem_bits & 0xFFFF_0000_0000_0000 == BIGINT_TAG {
+                match apply_to_json_lookup(elem) {
+                    ToJson::Called(result) => {
+                        arm_to_json_result_guard(result);
+                        result
+                    }
+                    ToJson::Absent(_) => super::stringify::throw_bigint_serialize(),
+                }
+            } else {
+                elem
+            };
             stringify_value_pretty(elem, TYPE_UNKNOWN, buf, indent, inner_indent_count);
+            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
         }
         if i + 1 < len {
             buf.push(',');
@@ -1972,3 +1977,7 @@ mod hidden_fields_tests;
 #[cfg(test)]
 #[path = "replacer_parsed_empty_array_tests.rs"]
 mod parsed_empty_array_tests;
+
+#[cfg(test)]
+#[path = "replacer_array_element_tests.rs"]
+mod array_element_tests;
