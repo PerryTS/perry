@@ -386,44 +386,21 @@ pub(super) fn try_local_array_methods(
                 if is_not_string {
                     if let Some(array_id) = ctx.lookup_local(&arr_name) {
                         // thisArg routing: the dense `Expr::Array<Method>` fast
-                        // paths drop a 2nd positional `thisArg`, so
-                        // `arr.every(cb, thisArg)` ran the callback with
-                        // `this === undefined`. Route the callback iterators
-                        // through the spec-complete `Expr::ArrayLikeMethod`
-                        // lowering (which binds the callback `this`) when an
-                        // explicit thisArg is supplied with no spread.
-                        // Map/Set/URLSearchParams keep their own forEach contract
-                        // (thisArg binding via `js_{map,set}_foreach`); folding
-                        // `set.forEach(cb, thisArg)` into the array-like path ran
-                        // the callback against an array view → zero iterations
-                        // (test262 Set/Map forEach this-arg-explicit). The 1-arg
-                        // `match` below already excludes them; mirror that here.
-                        let recv_is_non_array_collection = {
-                            let is_nac = |ty: &Type| {
-                                matches!(ty, Type::Generic { base, .. } if base == "Map" || base == "Set")
-                                    || matches!(ty, Type::Named(n) if n == "URLSearchParams")
-                            };
-                            match ctx.lookup_local_type(&arr_name) {
-                                Some(ty) if is_nac(ty) => true,
-                                Some(Type::Union(variants)) => variants.iter().any(is_nac),
-                                _ => false,
-                            }
-                        };
-                        // `Expr::ArrayLikeMethod` runs the `Array.prototype`
-                        // algorithm, which is the receiver's method only for an
-                        // Array. A typed array (`%TypedArray%.prototype.map`
-                        // builds the receiver's kind) or a binding whose type
-                        // is unknown keeps its method call, which reads the
-                        // method off the value and binds `thisArg` there.
+                        // paths drop a 2nd positional `thisArg`. On an Array the
+                        // spec-complete `Expr::ArrayLikeMethod` (the
+                        // `Array.prototype` algorithm) binds it. Any other
+                        // binding (a typed array builds its own kind, a
+                        // Map/Set keeps its own `forEach`, an unknown type)
+                        // keeps its method call, which binds `thisArg` there.
                         let recv_is_array = matches!(
                             ctx.lookup_local_type(&arr_name),
                             Some(Type::Array(_) | Type::Tuple(_))
                         ) || matches!(
                             ctx.lookup_local_type(&arr_name),
-                            Some(Type::Generic { base, .. }) if base == "Array"
+                            Some(Type::Generic { base, .. })
+                                if base == "Array" || base == "ReadonlyArray"
                         );
-                        if !recv_is_non_array_collection
-                            && recv_is_array
+                        if recv_is_array
                             && matches!(
                                 method_name,
                                 "map"

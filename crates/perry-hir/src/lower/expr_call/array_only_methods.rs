@@ -834,41 +834,13 @@ pub(super) fn try_array_only_methods(
                         || chain_roots_at_array(ctx, &member.obj)
                 };
                 // thisArg routing: the dense `Expr::Array<Method>` fast paths
-                // carry only the callback and silently drop a 2nd positional
-                // `thisArg` argument, so `[x].every(cb, thisArg)` ran the
-                // callback with `this === undefined` (test262 §15.4.4.* `-5-*`
-                // / `-7-*`). The generic `Expr::ArrayLikeMethod` lowering binds
-                // the callback `this` via the spec-complete `js_arraylike_*`
-                // runtime entry points (ToObject + LengthOfArrayLike + a
-                // ThisGuard around each invocation), so when an explicit thisArg
-                // is supplied route the callback iterators through it. Gated on
-                // `!recv_is_class` (which already excludes Map/Set/class
-                // receivers — those keep their own forEach contract) and on the
-                // 2nd argument being a plain positional (no spread).
-                // `recv_is_class` does NOT cover Map/Set/URLSearchParams locals,
-                // which keep their own `forEach` contract (callback signature +
-                // thisArg binding via `js_{map,set}_foreach`). Folding a 2-arg
-                // `set.forEach(cb, thisArg)` into the array-like path here ran the
-                // callback against an array view → zero iterations (test262
-                // Set/Map forEach this-arg-explicit). Exclude them explicitly.
-                let recv_is_non_array_collection = {
-                    let is_nac = |ty: &Type| {
-                        matches!(ty, Type::Generic { base, .. } if base == "Map" || base == "Set")
-                            || matches!(ty, Type::Named(n) if n == "URLSearchParams")
-                    };
-                    match member.obj.as_ref() {
-                        ast::Expr::Ident(ident) => {
-                            match ctx.lookup_local_type(ident.sym.as_ref()) {
-                                Some(ty) if is_nac(ty) => true,
-                                Some(Type::Union(variants)) => variants.iter().any(is_nac),
-                                _ => false,
-                            }
-                        }
-                        _ => false,
-                    }
-                };
+                // carry only the callback, so a 2nd positional `thisArg` goes
+                // through `Expr::ArrayLikeMethod`, the `Array.prototype`
+                // algorithm (`js_arraylike_*`), which binds the callback `this`.
+                // That is the receiver's method only on a proven Array; any
+                // other receiver (typed array, Map/Set, unknown) keeps its
+                // method call.
                 if !recv_is_class
-                    && !recv_is_non_array_collection
                     && receiver_is_plain_array(ctx, &member.obj)
                     && matches!(
                         method_name,
