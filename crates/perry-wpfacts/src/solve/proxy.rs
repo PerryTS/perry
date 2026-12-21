@@ -28,7 +28,10 @@
 //! runtime helper) runs every trap with unknown operands and escapes the
 //! target (`proxy_escape`); a rule with no Proxy model (each named in
 //! `proxy_apply`) is that escape with the rule in its reason, its result
-//! unknown. Nothing holds the target as E9.
+//! unknown. Nothing holds the target as E9. PXPROTO2: GetIterator( p )
+//! reads `@@iterator` with p.[[Get]] and calls it with `this` = p.
+//! PX-ITER-SELF: the Proxy is never its own iterator (`Cons::IterSelf` adds
+//! nothing for it; ECMA-262 7.4.2 reads `next` off the method's result).
 
 use super::*;
 
@@ -328,12 +331,20 @@ impl Model {
             return k;
         }
         match key {
+            // Rule PX-KEY-SYM (ECMA-262 7.1.19: ToPropertyKey keeps a
+            // Symbol; 10.5.8 step 7 passes P itself): a Symbol-keyed access
+            // passes the Symbol, with the identity its key names (rule
+            // SYM-ID, `Node::syms`, as `Gen::symbol_kids` gives
+            // `Symbol.iterator`), never a String. A String entry beside a
+            // Symbol of unknown identity made a computed read under P in
+            // the trap read every member of a builtin chain (`family_any`).
             Key::Named(a)
                 if self.atoms[a as usize].starts_with(builtins::WK_PREFIX)
-                    || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX) =>
+                    || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX)
+                    || self.atoms[a as usize].starts_with(crate::model::SY_PREFIX) =>
             {
-                let names = self.str_set(&[a]);
-                self.add_s(k, &[], prim::STR | prim::SYMBOL, names);
+                let syms = self.str_set(&[a]);
+                self.add_sy(k, &[], prim::SYMBOL, STRS_NONE, syms);
             }
             // The String and its one entry arrive together, as at a string
             // literal (`Gen::str_literal`): a String added without an entry
