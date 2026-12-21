@@ -213,6 +213,31 @@ fn drop_inside_its_own_closure_defers_to_the_closure_end() {
     });
 }
 
+/// A payload holding a NaN-boxed JavaScript value its root scanner traces.
+struct HoldsJs(u64);
+
+#[test]
+fn a_payload_dropped_in_its_own_closure_stays_a_root_until_the_closure_ends() {
+    within_deadline(|| {
+        const JS_VALUE: u64 = 0x7ffd_0000_0000_1234;
+        let h = register_handle(HoldsJs(JS_VALUE));
+        let read = with_handle(h, |value: &HoldsJs| {
+            assert!(drop_handle(h));
+            // A collection inside the closure: its root scan must still trace
+            // the value the closure goes on to read.
+            let mut traced = Vec::new();
+            iter_handles_of::<HoldsJs, _>(|payload| traced.push(payload.0));
+            assert_eq!(traced, [JS_VALUE], "the dropped payload left the roots");
+            value.0
+        });
+        assert_eq!(read, Some(JS_VALUE));
+        let mut traced = 0;
+        iter_handles_of::<HoldsJs, _>(|_| traced += 1);
+        iter_handles_of_mut::<HoldsJs, _>(|_| traced += 1);
+        assert_eq!(traced, 0, "the payload leaves the roots with the closure");
+    });
+}
+
 #[test]
 fn take_from_another_thread_waits_for_the_borrow() {
     within_deadline(|| {

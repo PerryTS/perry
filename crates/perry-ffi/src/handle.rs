@@ -123,6 +123,7 @@ pub type HandleIdBuildHasher = std::hash::BuildHasherDefault<HandleIdHasher>;
 
 static HANDLES: Lazy<DashMap<Handle, Arc<NativePayloadCell>, HandleIdBuildHasher>> =
     Lazy::new(|| DashMap::with_hasher(HandleIdBuildHasher::default()));
+static DEFERRED: crate::DeferredCells = crate::DeferredCells::new();
 const FFI_HANDLE_ID_START: Handle = 1;
 
 // ---------------------------------------------------------------------------
@@ -713,7 +714,7 @@ fn remove_payload(handle: Handle, deadline: Option<Instant>) -> Option<Box<dyn A
 fn unpublish(handle: Handle) -> Option<PayloadRemoval> {
     let (_, cell) = HANDLES.remove(&handle)?;
     index_note_removed(cell.payload_type_id(), handle);
-    Some(cell.remove())
+    Some(cell.remove(handle, &DEFERRED))
 }
 
 /// Park a registered payload whose owners are JS values once native code is
@@ -762,24 +763,31 @@ pub fn handle_exists(handle: Handle) -> bool {
     HANDLES.contains_key(&handle)
 }
 
-/// The registered cells whose payload is a `T`, with their ids, collected so
-/// no shard lock is held while the caller visits them.
+/// The registered and deferred cells whose payload is a `T`, with their ids,
+/// collected so no shard lock is held while the caller visits them.
 fn cells_of<T: 'static>() -> Vec<(Handle, Arc<NativePayloadCell>)> {
-    if let Some(ids) = indexed_ids_of::<T>() {
-        return ids
+    let mut cells: Vec<_> = match indexed_ids_of::<T>() {
+        Some(ids) => ids
             .into_iter()
             .filter_map(|id| {
                 cell(id)
                     .filter(|cell| cell.is::<T>())
                     .map(|cell| (id, cell))
             })
-            .collect();
-    }
-    HANDLES
-        .iter()
-        .filter(|entry| entry.value().is::<T>())
-        .map(|entry| (*entry.key(), Arc::clone(entry.value())))
-        .collect()
+            .collect(),
+        None => HANDLES
+            .iter()
+            .filter(|entry| entry.value().is::<T>())
+            .map(|entry| (*entry.key(), Arc::clone(entry.value())))
+            .collect(),
+    };
+    cells.extend(
+        DEFERRED
+            .snapshot()
+            .into_iter()
+            .filter(|(_, cell)| cell.is::<T>()),
+    );
+    cells
 }
 
 /// Visit every registered handle whose stored type matches `T`,
@@ -1967,10 +1975,19 @@ fn scan_native_payload_roots(visitor: &mut GcRootVisitor<'_>) {
         }
         entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
     }
+    for (id, cell) in DEFERRED.snapshot() {
+        if full_mark && !crate::handle_lifecycle::payload_edges_are_rooted(id) {
+            continue;
+        }
+        cell.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+    }
 }
 /// Called by the host's existing allocation-range teardown hook.
 pub fn clear_native_handle_props_in_ranges(contains: impl Fn(usize) -> bool) {
     for entry in HANDLES.iter() {
         entry.clear_props_if(&contains);
+    }
+    for (_, cell) in DEFERRED.snapshot() {
+        cell.clear_props_if(&contains);
     }
 }

@@ -7,7 +7,7 @@ use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use std::thread::ThreadId;
 
 /// Property storage belonging to one native owner, one bag per mutator.
@@ -69,7 +69,9 @@ impl NativePropertyBag {
 ///   cannot hand out that alias.
 /// - [`remove`](Self::remove) waits for other threads' borrows, then moves the
 ///   payload out. Called on a thread that borrows the cell, it defers: the
-///   payload is dropped when that thread's outermost borrow ends.
+///   cell moves to the registry's [`DeferredCells`], where root scans still
+///   visit it, and the payload is dropped when that thread's outermost borrow
+///   ends.
 /// - Once removed, every later borrow returns `None`.
 ///
 /// The property bags have their own mutex and never run caller code.
@@ -82,9 +84,9 @@ pub struct NativePayloadCell {
     /// The thread (its [`thread_token`]) whose removal left the drop to the
     /// end of its outermost borrow; zero when none.
     deferred_by: AtomicUsize,
-    /// While a removal is deferred, the cell keeps itself alive: the map's
-    /// `Arc` is gone and the fast borrow path holds none.
-    keepalive: Mutex<Option<Arc<NativePayloadCell>>>,
+    /// Set by a deferred removal. That list holds the cell's last `Arc` until
+    /// the outermost borrow ends: the map's is gone and the fast path holds none.
+    deferred_in: OnceLock<&'static DeferredCells>,
     props: Mutex<NativePropertyBag>,
 }
 
@@ -92,6 +94,52 @@ pub struct NativePayloadCell {
 // already holds) and written only under its write side; the payload itself is
 // `Send + Sync`.
 unsafe impl Sync for NativePayloadCell {}
+
+/// Cells a thread removed while borrowing them, per registry. Root scans visit
+/// them beside the registered cells, so a collection inside the closure still
+/// traces and rewrites the payload it reads.
+pub struct DeferredCells {
+    len: AtomicUsize,
+    cells: Mutex<Vec<(i64, Arc<NativePayloadCell>)>>,
+}
+
+impl DeferredCells {
+    /// An empty list, for a registry's `static`.
+    pub const fn new() -> Self {
+        Self {
+            len: AtomicUsize::new(0),
+            cells: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The deferred cells with the ids they were registered under.
+    pub fn snapshot(&self) -> Vec<(i64, Arc<NativePayloadCell>)> {
+        if self.len.load(Ordering::Acquire) == 0 {
+            return Vec::new();
+        }
+        lock_ignoring_poison(&self.cells).clone()
+    }
+
+    fn push(&self, id: i64, cell: Arc<NativePayloadCell>) {
+        let mut cells = lock_ignoring_poison(&self.cells);
+        cells.push((id, cell));
+        self.len.store(cells.len(), Ordering::Release);
+    }
+
+    fn take(&self, cell: &NativePayloadCell) -> Option<Arc<NativePayloadCell>> {
+        let mut cells = lock_ignoring_poison(&self.cells);
+        let index = cells.iter().position(|(_, c)| std::ptr::eq(&**c, cell))?;
+        let (_, cell) = cells.swap_remove(index);
+        self.len.store(cells.len(), Ordering::Release);
+        Some(cell)
+    }
+}
+
+impl Default for DeferredCells {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// What [`NativePayloadCell::remove`] did with the payload.
 pub enum PayloadRemoval {
@@ -297,7 +345,7 @@ impl<G> Drop for Borrow<'_, G> {
             return;
         };
         // The outermost borrow on this thread. While its lock is held the cell
-        // is alive; a removal this thread deferred hands over the keepalive.
+        // is alive; a removal this thread deferred hands over its last `Arc`.
         let mut deferred = None;
         if self.cell.deferred_by.load(Ordering::Acquire) != 0 && !self.cell.borrowed_here() {
             let me = thread_token();
@@ -308,7 +356,11 @@ impl<G> Drop for Borrow<'_, G> {
                     .compare_exchange(me, 0, Ordering::AcqRel, Ordering::Acquire)
                     .is_ok()
             {
-                deferred = lock_ignoring_poison(&self.cell.keepalive).take();
+                deferred = self
+                    .cell
+                    .deferred_in
+                    .get()
+                    .and_then(|list| list.take(self.cell));
             }
         }
         drop(guard);
@@ -343,7 +395,7 @@ impl NativePayloadCell {
             payload: UnsafeCell::new(Some(Box::new(payload))),
             removed: AtomicBool::new(false),
             deferred_by: AtomicUsize::new(0),
-            keepalive: Mutex::new(None),
+            deferred_in: OnceLock::new(),
             props: Mutex::new(NativePropertyBag::default()),
         })
     }
@@ -410,7 +462,8 @@ impl NativePayloadCell {
         // SAFETY: the cell outlives this borrow without an `Arc` of ours:
         // freeing it needs its last `Arc`, and the map's goes to a remover,
         // which waits in `take_payload` for our lock; a removal on this thread
-        // stores a keepalive that the outermost borrow drops after unlocking.
+        // leaves an `Arc` in `DeferredCells` that the outermost borrow drops
+        // after unlocking.
         let cell: &Self = unsafe { &*Arc::as_ptr(&entry) };
         let Some(guard) = try_acquire(cell.lock.try_read()) else {
             // Contended, or this thread holds it exclusively.
@@ -576,15 +629,17 @@ impl NativePayloadCell {
         unsafe { (*self.payload.get()).take() }
     }
 
-    /// Remove the payload: later borrows see nothing. Waits for other threads'
-    /// borrows; on a thread that borrows this cell itself, defers the drop to
-    /// the end of its outermost borrow.
-    pub fn remove(self: &Arc<Self>) -> PayloadRemoval {
+    /// Remove the payload of the cell registered as `id`: later borrows see
+    /// nothing. Waits for other threads' borrows; on a thread that borrows
+    /// this cell itself, parks the cell in `deferred` and drops the payload at
+    /// the end of that thread's outermost borrow.
+    pub fn remove(self: &Arc<Self>, id: i64, deferred: &'static DeferredCells) -> PayloadRemoval {
         if self.removed.swap(true, Ordering::AcqRel) {
             return PayloadRemoval::Gone;
         }
         if self.borrowed_here() {
-            *lock_ignoring_poison(&self.keepalive) = Some(Arc::clone(self));
+            let _ = self.deferred_in.set(deferred);
+            deferred.push(id, Arc::clone(self));
             self.deferred_by.store(thread_token(), Ordering::Release);
             return PayloadRemoval::Deferred;
         }

@@ -7,7 +7,8 @@
   nested `with_handle` of the same handle runs, a nested mutable borrow of it
   returns `None`, `take_handle` of it returns `None` and keeps it registered,
   and `drop_handle` of it removes the handle at once and drops the value when
-  the closure returns. perry-stdlib's handle registry gets the same cells.
+  the closure returns; until then the root scans still trace that payload.
+  perry-stdlib's handle registry gets the same cells.
   A garbage collection that starts inside a closure and would scan that
   closure's own payload mutably (or scan it at all under `with_handle_mut`)
   now stops the process with `PERRY_FFI_SCAN_IN_BORROW` instead of aliasing

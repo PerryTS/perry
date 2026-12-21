@@ -31,6 +31,7 @@ pub const INVALID_HANDLE: Handle = 0;
 pub(super) static HANDLES: Lazy<
     DashMap<Handle, Arc<NativePayloadCell>, perry_ffi::HandleIdBuildHasher>,
 > = Lazy::new(|| DashMap::with_hasher(perry_ffi::HandleIdBuildHasher::default()));
+static DEFERRED: perry_ffi::DeferredCells = perry_ffi::DeferredCells::new();
 
 // Band boundary owned by `perry_runtime::value::addr_class`.
 #[cfg(test)]
@@ -355,7 +356,7 @@ fn remove_payload(handle: Handle) -> Option<Box<dyn Any + Send + Sync>> {
 /// registry lock held. A thread borrowing the cell defers the drop.
 fn unpublish(handle: Handle) -> Option<PayloadRemoval> {
     let (_, cell) = HANDLES.remove(&handle)?;
-    Some(cell.remove())
+    Some(cell.remove(handle, &DEFERRED))
 }
 
 /// Check if a handle exists
@@ -453,12 +454,21 @@ fn scan_native_payload_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
         }
         entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
     }
+    for (id, cell) in DEFERRED.snapshot() {
+        if visitor.is_full_mark() && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id) {
+            continue;
+        }
+        cell.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+    }
 }
 pub(crate) fn clear_native_payload_bags_in_freed_ranges(
     freed: &perry_runtime::arena::thread_exit::FreedRanges,
 ) {
     for entry in HANDLES.iter() {
         entry.clear_props_if(|address| freed.contains(address));
+    }
+    for (_, cell) in DEFERRED.snapshot() {
+        cell.clear_props_if(|address| freed.contains(address));
     }
     perry_ffi::clear_native_handle_props_in_ranges(|address| freed.contains(address));
 }
