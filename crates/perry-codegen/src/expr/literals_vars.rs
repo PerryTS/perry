@@ -767,6 +767,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 }
                 let value = ctx.block().load(DOUBLE, &slot);
                 demote_extracted_string_binding(ctx, *id, &value);
+                // R-U32-LANE: the binding's integer, beside its Number.
+                crate::expr::exact_local::note_read(ctx, *id, &value);
                 Ok(value)
             } else if let Some(global_name) = ctx.module_globals.get(id).cloned() {
                 let value =

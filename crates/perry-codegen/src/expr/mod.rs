@@ -1533,6 +1533,9 @@ pub(crate) struct FnCtx<'a> {
     /// of a one-statement lane store is lowered; a lane read then ends its
     /// cold arm by finishing the statement instead of merging a miss flag.
     pub u8_miss_arm: Option<crate::expr::u8_arith::MissArm>,
+    /// R-U32-LANE (`exact_local::lower_let`): a `const` whose value is an
+    /// exact integer, held as an `i64` beside its own slot.
+    pub exact_lane_locals: std::collections::HashMap<u32, crate::expr::exact_local::ExactLocal>,
 
     /// Whether this function context permits canonical-i32 storage selection.
     /// False for async / generator / `was_plain_async` bodies — the async-to-
@@ -3544,6 +3547,7 @@ mod index_get_claim_tests;
 pub(crate) mod index_key;
 pub(crate) mod int32_key;
 pub(crate) mod int64_local;
+pub(crate) mod exact_local;
 pub(crate) mod int32_operand;
 pub(crate) mod int32_shadow;
 pub(crate) mod int_product;
@@ -4482,6 +4486,10 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
     if let Expr::LocalGet(id) = expr {
         if let Some(slot) = ctx.i32_counter_slots.get(id).cloned() {
             return Ok(Some(ctx.block().load(I32, &slot)));
+        }
+        // R-U32-LANE: ToInt32 of an exact integer is its low 32 bits.
+        if let Some(low) = exact_local::load_i32(ctx, *id) {
+            return Ok(Some(low));
         }
         // R-TOINT32-LOCAL: ToInt32 of a lane local is its lane.
         if let Some(int) = u8_arith::lower_local_toint32(ctx, *id)? {
