@@ -829,6 +829,17 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
                 }
             }
         },
+        // An intrinsic prototype the realm declares under its exact name,
+        // called as a method of its own (`getPrototypeOf(f).constructor(k)`):
+        // the member its declaration holds runs with it as `this`, as the
+        // call of the member read as a value does (`loads::exact_realm_proto`).
+        TokKind::NativeProto(..) if loads::exact_realm_proto(m, t).is_some() => {
+            if let (Some(n), TokKind::NativeProto(native, _)) =
+                (name.as_deref(), m.toks[t as usize].clone())
+            {
+                native_method(m, t, &native, t, n, call);
+            }
+        }
         TokKind::NativeProto(..) => {}
         // `Object.prototype`'s own members are its methods: called on it
         // they run with it as the receiver (the chain walk starts past it,
