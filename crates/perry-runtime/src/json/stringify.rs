@@ -416,11 +416,9 @@ pub(crate) unsafe fn array_get_to_json(
         }
     };
     let method_bits = method.to_bits();
-    if (method_bits & 0xFFFF_0000_0000_0000) != POINTER_TAG {
-        return ToJson::Absent(live(&recv_handle));
-    }
-    let method_ptr = (method_bits & POINTER_MASK) as usize;
-    if !crate::closure::is_closure_ptr(method_ptr) {
+    if (method_bits & 0xFFFF_0000_0000_0000) != POINTER_TAG
+        || !crate::proxy::is_callable_function(method)
+    {
         return ToJson::Absent(live(&recv_handle));
     }
     // `toJSON(key)` receives the property key of this array value (#5909).
