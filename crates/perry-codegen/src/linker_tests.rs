@@ -167,6 +167,18 @@ fn compile_plan_records_effective_target_and_native_tuning() {
         false,
     );
     assert!(plan.clang_args.contains(&"-fno-math-errno".to_string()));
+    // Both backends read the plan: the in-process one applies its `-mllvm`
+    // options process-wide (`inprocess::global_init`). LLVM 22 miscompiles
+    // subtraction reductions it unrolls with parallel accumulators.
+    for args in [&plan.clang_args, &plan.analysis_clang_args] {
+        let at = args
+            .iter()
+            .position(|a| a == "-unroll-add-parallel-reductions=false");
+        assert_eq!(at.is_some(), !cfg!(perry_llvm23), "{args:?}");
+        if let Some(at) = at {
+            assert_eq!(args[at - 1], "-mllvm");
+        }
+    }
     // Native compilation defaults to size-optimized -Os (see
     // `size_optimization_requested`); `PERRY_LL_SIZE_OPT=0` restores -O3.
     assert!(plan.clang_args.contains(&"-Os".to_string()));
