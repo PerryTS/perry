@@ -1,0 +1,1 @@
+The construct-only literal gate counts `super.constructor` like `this.constructor`: a module that reads `constructor` through `super` with an identifier key no longer marks its function declarations construct-only.
