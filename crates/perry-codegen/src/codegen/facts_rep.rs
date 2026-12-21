@@ -170,7 +170,8 @@ pub(crate) fn witness_number_call(
 /// that the facts give `I32` its canonical-i32 slot, seeded from the entry
 /// value. Reads and writes then take that slot
 /// (`expr::canonical_local_i32_slot`), as a `let`'s do: the facts' interval
-/// is over every write of the binding. A parameter another rule already
+/// is over every write of the binding. The parameter's double slot leaves
+/// `ctx.locals` with that: no reader can take it after a write. A parameter another rule already
 /// holds in an i32 slot, or a closure reads, keeps its storage, and so does
 /// every parameter of a body whose context refuses canonical-i32 locals.
 pub(crate) fn bind_params(
@@ -207,6 +208,13 @@ pub(crate) fn bind_params(
         ctx.block().store(I32, &raw, &i32_slot);
         ctx.i32_counter_slots.insert(id, i32_slot);
         ctx.local_slot_reps.insert(id, crate::expr::SlotRep::I32);
+        // The i32 slot is now the parameter's only storage, as for a
+        // canonical-i32 `let` (which has no `ctx.locals` entry): a store
+        // writes the i32 slot alone, so the entry double would go stale at
+        // the first write and a reader that takes a local's double slot (a
+        // hoisted loop bound, `stmt/loops/counter_bound.rs`) would read the
+        // value the parameter had at entry.
+        ctx.locals.remove(&id);
     }
 }
 
