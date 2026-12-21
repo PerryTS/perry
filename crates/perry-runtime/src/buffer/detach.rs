@@ -203,6 +203,9 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
     if super::external::has_detach_key(addr) {
         throw_type_error("ArrayBuffer has a detach key and cannot be transferred");
     }
+    if crate::clone_markers::is_untransferable(crate::value::js_nanbox_pointer(addr as i64)) {
+        throw_type_error("ArrayBuffer is not detachable and could not be cloned.");
+    }
     let src = addr as *mut BufferHeader;
     let old_len = unsafe { super::store::length(src as usize) } as i32;
     let new_len = requested_len.unwrap_or(old_len);
