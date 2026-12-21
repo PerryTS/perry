@@ -248,20 +248,45 @@ pub(crate) fn release_handle_payloads_in_freed_ranges(
     if releasers.is_empty() {
         return;
     }
-    let cells: Vec<(Handle, Arc<NativePayloadCell>, ErasedPayloadReleaser)> = HANDLES
-        .iter()
-        .filter_map(|entry| {
-            let (_, release) = releasers
-                .iter()
-                .find(|(id, _)| *id == entry.value().payload_type_id())?;
-            Some((*entry.key(), Arc::clone(entry.value()), Arc::clone(release)))
-        })
-        .collect();
-    for (handle, cell, release) in cells {
+    for (handle, cell, release) in releasable_cells(&releasers) {
         if cell.scan_any_mut(|payload| release(payload, freed)) == Some(true) {
-            drop(remove_payload(handle));
+            // A deferred cell is already unregistered; its borrow drops it.
+            if let Some(handle) = handle {
+                drop(remove_payload(handle));
+            }
         }
     }
+}
+
+/// The registered cells (with their ids) and the deferred ones (without)
+/// whose payload type has a releaser.
+fn releasable_cells(
+    releasers: &[(std::any::TypeId, ErasedPayloadReleaser)],
+) -> Vec<(
+    Option<Handle>,
+    Arc<NativePayloadCell>,
+    ErasedPayloadReleaser,
+)> {
+    let release_of = |cell: &NativePayloadCell| {
+        releasers
+            .iter()
+            .find(|(id, _)| *id == cell.payload_type_id())
+            .map(|(_, release)| Arc::clone(release))
+    };
+    let mut cells: Vec<_> = HANDLES
+        .iter()
+        .filter_map(|entry| {
+            let release = release_of(entry.value())?;
+            Some((Some(*entry.key()), Arc::clone(entry.value()), release))
+        })
+        .collect();
+    cells.extend(
+        DEFERRED
+            .snapshot()
+            .into_iter()
+            .filter_map(|(_, cell)| Some((None, Arc::clone(&cell), release_of(&cell)?))),
+    );
+    cells
 }
 
 /// The cell registered under `handle`; the shard lock is released on return.
@@ -416,6 +441,23 @@ mod tests {
         // Handle should no longer exist
         let retrieved: Option<&i32> = get_handle(handle);
         assert!(retrieved.is_none());
+    }
+
+    #[test]
+    fn thread_exit_releasers_cover_a_payload_dropped_in_its_own_closure() {
+        struct Released;
+        let release: ErasedPayloadReleaser = Arc::new(|_, _| true);
+        let releasers = [(std::any::TypeId::of::<Released>(), release)];
+        let handle = register_handle(Released);
+        let covered = with_handle(handle, |_: &Released| {
+            assert!(drop_handle(handle));
+            releasable_cells(&releasers)
+                .iter()
+                .map(|(id, _, _)| *id)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(covered, Some(vec![None]), "the deferred payload has no id");
+        assert!(releasable_cells(&releasers).is_empty());
     }
 }
 
