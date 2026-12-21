@@ -8,6 +8,7 @@ class TE extends TextEncoder {}
 class TD extends TextDecoder {}
 class AC extends AbortController {}
 class B extends Blob {}
+class R extends Response {}
 class ET extends EventTarget {}
 class USP extends URLSearchParams {}
 class M extends Map<number, number> {}
@@ -51,6 +52,11 @@ t("AbortController", AC, () => {
 t("Blob", B, () => {
   const x = new B(["abc"]);
   return [x.size, x instanceof Blob, x instanceof B].join(" ");
+});
+t("Response", R, () => {
+  const x = new R("abc", { status: 201 });
+  const w: any = new WeakSet();
+  return [x.status, x instanceof Response, x instanceof R, w instanceof Response].join(" ");
 });
 t("EventTarget", ET, () => {
   const x = new ET();
