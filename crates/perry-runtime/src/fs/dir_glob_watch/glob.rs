@@ -745,7 +745,8 @@ fn excluded_by_function(entry: &FsGlobMatch, options: &FsGlobOptions<'_>) -> Res
                 build_dirent_object(
                     entry.dirent_name.as_bytes(),
                     false,
-                    &entry.dirent_parent,
+                    entry.dirent_parent.as_bytes(),
+                    false,
                     entry.kind,
                 )
             }
@@ -768,7 +769,8 @@ pub(crate) fn glob_entry_value(entry: &FsGlobMatch, with_file_types: bool) -> f6
             build_dirent_object(
                 entry.dirent_name.as_bytes(),
                 false,
-                &entry.dirent_parent,
+                entry.dirent_parent.as_bytes(),
+                false,
                 entry.kind,
             )
         }

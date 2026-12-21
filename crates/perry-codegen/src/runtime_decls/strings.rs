@@ -563,7 +563,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_fs_writev_sync", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_fs_statfs_sync", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fs_statfs_sync_options", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_fs_opendir_sync", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_fs_opendir_sync", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_glob_sync", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fs_glob_sync_options", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_link_sync", I32, &[DOUBLE, DOUBLE]);

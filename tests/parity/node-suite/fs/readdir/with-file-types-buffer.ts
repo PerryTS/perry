@@ -8,7 +8,13 @@ fs.writeFileSync(ROOT + "/dir/inner.txt", "i");
 fs.writeFileSync(ROOT + "/file.txt", "f");
 
 function show(label: string, list: any[]): void {
-  const names = list.map((e) => [Buffer.isBuffer(e.name), String(e.name), e.isFile()]);
+  const names = list.map((e) => [
+    Buffer.isBuffer(e.name),
+    String(e.name),
+    e.isFile(),
+    Buffer.isBuffer(e.parentPath),
+    String(e.parentPath).slice(ROOT.length),
+  ]);
   names.sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   console.log(label, JSON.stringify(names));
 }
