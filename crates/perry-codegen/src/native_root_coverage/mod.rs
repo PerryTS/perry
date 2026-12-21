@@ -226,6 +226,7 @@ fn bare_module(name: &str) -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),

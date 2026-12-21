@@ -182,6 +182,13 @@ pub struct Module {
     /// them as per-iteration bindings when deciding whether a closure capture
     /// is a snapshot or a shared box.
     pub classic_for_lexical_bindings: std::collections::HashSet<crate::types::LocalId>,
+    /// The module-level `let` / `const` bindings (the lowering's
+    /// `module_lexical_ids`, the ones `module_tdz` gives a dead zone). Every
+    /// other module-level `Stmt::Let` of `init` is a `var`, a hoisted `var`
+    /// placeholder or a synthetic binding (`export default <expr>`): such a
+    /// binding holds `undefined` until its declarator runs, where a lexical
+    /// one throws (ECMA-262 9.1.1.1.1, 16.2.1.5.3).
+    pub module_lexical_ids: std::collections::HashSet<crate::types::LocalId>,
     /// Exported native module instances: (export_name, module_name, class_name)
     /// This tracks variables like `export const pool = new Pool(...)` from pg
     pub exported_native_instances: Vec<(String, String, String)>,
@@ -430,6 +437,7 @@ impl Module {
             init_is_strict: false,
             init: Vec::new(),
             classic_for_lexical_bindings: std::collections::HashSet::new(),
+            module_lexical_ids: std::collections::HashSet::new(),
             exported_native_instances: Vec::new(),
             exported_func_return_native_instances: Vec::new(),
             exported_objects: Vec::new(),

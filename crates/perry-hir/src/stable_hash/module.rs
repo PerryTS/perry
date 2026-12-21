@@ -42,6 +42,7 @@ impl SH for Module {
             init_is_strict,
             init,
             classic_for_lexical_bindings,
+            module_lexical_ids,
             exported_native_instances,
             exported_func_return_native_instances,
             exported_objects,
@@ -150,6 +151,9 @@ impl SH for Module {
         let mut classic_for_ids: Vec<u32> = classic_for_lexical_bindings.iter().copied().collect();
         classic_for_ids.sort_unstable();
         classic_for_ids.hash(h);
+        let mut module_lexical: Vec<u32> = module_lexical_ids.iter().copied().collect();
+        module_lexical.sort_unstable();
+        module_lexical.hash(h);
         exported_native_instances.hash(h);
         exported_func_return_native_instances.hash(h);
         exported_objects.hash(h);

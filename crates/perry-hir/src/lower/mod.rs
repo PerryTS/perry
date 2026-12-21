@@ -224,6 +224,8 @@ mod error_cause_literal_tests;
 #[cfg(test)]
 mod for_multi_decl_tests;
 #[cfg(test)]
+mod module_lexical_ids_tests;
+#[cfg(test)]
 mod for_of_counter_tests;
 #[cfg(test)]
 mod late_assigned_client_request_tests;

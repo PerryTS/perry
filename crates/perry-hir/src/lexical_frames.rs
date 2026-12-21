@@ -241,6 +241,7 @@ pub fn max_ids(module: &Module) -> (LocalId, FuncId) {
     // even when its original declaration was removed by an earlier pass.
     ids.locals
         .extend(module.classic_for_lexical_bindings.iter().copied());
+    ids.locals.extend(module.module_lexical_ids.iter().copied());
     ids.locals.extend(module.local_source_spans.keys().copied());
     ids.funcs
         .extend(module.closure_display_names.keys().copied());
@@ -514,6 +515,9 @@ impl Remap {
         for (&old, &new) in &self.locals {
             if module.classic_for_lexical_bindings.contains(&old) {
                 module.classic_for_lexical_bindings.insert(new);
+            }
+            if module.module_lexical_ids.contains(&old) {
+                module.module_lexical_ids.insert(new);
             }
             if let Some(span) = module.local_source_spans.get(&old).cloned() {
                 module.local_source_spans.insert(new, span);
