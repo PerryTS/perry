@@ -260,6 +260,13 @@ pub enum Cons {
     /// keys (`Model::map_keys`, `value` false) or its values
     /// (`Model::map_vals`), of any other value what an element read reads.
     MapEntryAt { value: bool, dst: NodeId },
+    /// Rule R-MAP-GET-KEY (`solve/map_vals.rs`): the node is the key of a
+    /// `set` (`get` false, `node` the value) or a `get` (`node` the result)
+    /// of closed Map `t`. The key's String constants, finitely many, store
+    /// under or read each constant's value node; any String stores into the
+    /// common node, any other `get` key reads the whole value node
+    /// (`Model::map_keyed`).
+    MapKeyed { t: Tok, node: NodeId, get: bool },
     /// Rule EK: the String keys of own properties (ECMA-262 20.1.2.5
     /// Object.entries, 7.3.23 EnumerableOwnProperties): of a literal whose
     /// enumerable keys are known (`Model::enum_keys`), those keys, each a
@@ -1500,6 +1507,7 @@ impl Cons {
                 | Cons::StoreKeyed { .. }
                 | Cons::DefineKeyed { .. }
                 | Cons::DeleteKeyed { .. }
+                | Cons::MapKeyed { .. }
                 | Cons::AccessorKeyed { .. }
                 | Cons::DefineAnyKey { .. }
                 | Cons::IdxKeyCall { .. }
@@ -1633,6 +1641,7 @@ impl Cons {
             Cons::ProtoKey { .. } => "protokey",
             Cons::OwnValues { .. } => "ownvalues",
             Cons::MapEntryAt { .. } => "mapentryat",
+            Cons::MapKeyed { .. } => "mapkeyed",
             Cons::OwnKeys { .. } => "ownkeys",
             Cons::OwnNames { .. } => "ownnames",
             Cons::OwnDescriptor { .. } => "owndescriptor",
@@ -1903,6 +1912,7 @@ impl Cons {
             // any-key value watch, PXENUMV).
             Cons::InterpRuns { .. }
             | Cons::Identity { .. }
+            | Cons::MapKeyed { .. }
             | Cons::Detached
             | Cons::WalkLive
             | Cons::Raise { .. }

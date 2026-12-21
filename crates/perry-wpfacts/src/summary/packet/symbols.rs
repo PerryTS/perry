@@ -42,6 +42,7 @@ impl Model {
             }
             Cons::OwnValues { dst, .. } => format!("OwnValues dst={:?}", dst),
             Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
+            Cons::MapKeyed { t, node, get } => format!("MapKeyed t={t} node={node:?} get={get}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
             Cons::OwnDescriptor { key, fields } => format!("owndescriptor {key:?} {fields:?}"),

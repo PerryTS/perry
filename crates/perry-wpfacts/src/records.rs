@@ -229,6 +229,9 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
     match c {
         // `k in o` (no flow; before PROXY2 it made no constraint at all).
         Cons::HasProp { .. } | Cons::Detached => Allowed,
+        // R-MAP-GET-KEY: a record as a Map key is compared by identity
+        // (`Cons::Identity` decides); its fields are not read.
+        Cons::MapKeyed { .. } => Allowed,
         // FB-WALK-SITE: copies nothing; the site edges it makes are edges.
         Cons::WalkLive => Allowed,
         // The site node of an eval-like source holds the global object only.

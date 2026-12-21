@@ -252,6 +252,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::ConsoleFormat { .. }
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         | Cons::Identity { .. }
+        | Cons::MapKeyed { .. }
         | Cons::Detached
         | Cons::WalkLive
         | Cons::HasProp { .. }
