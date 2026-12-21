@@ -189,6 +189,33 @@ fn a_mixed_signed_and_unsigned_scalar_stays_a_double() {
                }\n\
                return s;\n}\n";
     let ir = ir(src, &[]);
-    let fast = blocks(&ir, "indexed.owner.fast");
+    // ToInt32 is one block under jscvt (arm64 macOS) and a toint32.fast /
+    // .exact / .merge diamond elsewhere; `s` is stored as a double in the
+    // merge block there.
+    let fast = format!(
+        "{}{}",
+        blocks(&ir, "indexed.owner.fast"),
+        blocks(&ir, "toint32.")
+    );
     assert!(fast.contains("store double"), "{fast}");
+    // Every store into the slot `s` is read from is a double (the counter's
+    // `store i32` goes to its own slot).
+    let slot = fast
+        .lines()
+        .find_map(|l| l.trim().split_once("load double, ptr ").map(|(_, p)| p.to_string()))
+        .expect("s is read as a double");
+    let into_s: Vec<&str> = fast
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("store ") && l.ends_with(&format!(", ptr {slot}")))
+        .collect();
+    assert!(!into_s.is_empty(), "{fast}");
+    assert!(into_s.iter().all(|l| l.starts_with("store double ")), "{fast}");
+    // `s` itself (`let s = 0`) is a double slot, not the i32 slot of an
+    // unsigned local.
+    let body = ir
+        .split("\ndefine")
+        .find(|f| f.contains("indexed.owner"))
+        .expect("f");
+    assert!(body.contains("store double 0.0, ptr"), "{body}");
 }
