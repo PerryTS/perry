@@ -296,6 +296,8 @@ def main():
         ("int32-const-negative", "range", "int32 input"),
         ("int32-init-negative", "range", "int32 input"),
         ("int32-closure-negative", "range", "int32 input"),
+        # An exact integer sum past int32, in a function body.
+        ("int32-exact-let-negative", "range", "int32 input"),
         ("undef-number-negative", "undefnum", "canonical number"),
         ("rest-field-negative", "restfield", "field rep"),
         ("rest-field-zero-negative", "restfield", "field rep"),

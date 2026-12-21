@@ -667,6 +667,9 @@ pub(crate) fn store_canonical_local_from_double(
     };
     // INTSUM1: `sitofp` of an exact i64 (|k| < 2^53): ToInt32 is `trunc`.
     if let Some(k) = super::exact_sum::source_of(ctx, value) {
+        // The sum may be past int32: that the local holds it exactly is the
+        // facts' claim, which check mode tests.
+        crate::codegen::facts_int32_locals::witness(ctx, value, id);
         let v_i32 = ctx.block().trunc(I64, &k, I32);
         ctx.block().store(I32, &v_i32, &slot);
         return true;
