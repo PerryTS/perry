@@ -203,18 +203,34 @@ pub(crate) fn protocol_call(m: &mut Model, identity: &str, r: Tok, call: CallId)
     let name = identity.rsplit_once('.').map(|(_, k)| k);
     if generator(m, r) == Some(asynchronous) {
         super::collections::function_method(m, r, name, call);
-    } else if asynchronous {
-        let p = site_tmpl(m, call, "Promise");
-        ret_tok(m, call, p);
+    } else {
+        brand_check_fails(m, asynchronous, call);
     }
 }
 
-/// A call of generator protocol member `identity` with `this` undefined
-/// (a bare call of the value): the brand check fails (`protocol_call`).
+/// A call of generator protocol member `identity` with a primitive `this`
+/// (`undefined` for a bare call of the value, `f.call(null)`, `f.call(1)`):
+/// the brand check fails (`protocol_call`).
 pub(crate) fn protocol_call_undefined_this(m: &mut Model, identity: &str, call: CallId) {
-    if identity.starts_with("%AsyncGeneratorPrototype%.") {
+    let asynchronous = identity.starts_with("%AsyncGeneratorPrototype%.");
+    brand_check_fails(m, asynchronous, call);
+}
+
+/// The receiver is no generator of the member's kind. GeneratorValidate
+/// throws a TypeError (ECMA-262 27.5.3.2 step 2, RequireInternalSlot);
+/// AsyncGeneratorValidate's abrupt completion rejects the promise the call
+/// returns with that TypeError (27.6.1.2-4 step 4, IfAbruptRejectPromise):
+/// the call returns that promise and throws nothing.
+fn brand_check_fails(m: &mut Model, asynchronous: bool, call: CallId) {
+    let err = m.runtime_error();
+    if asynchronous {
         let p = site_tmpl(m, call, "Promise");
+        let reason = super::promise_reason(m, p);
+        m.add_tok(reason, err);
         ret_tok(m, call, p);
+    } else {
+        let region = m.calls[call as usize].region;
+        m.add_tok(region, err);
     }
 }
 

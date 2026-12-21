@@ -99,3 +99,47 @@ fn a_relinked_async_function_has_its_given_prototype() {
          Object.setPrototypeOf(t, { run: hit }); (Object.getPrototypeOf(t) as any).run();"
     ));
 }
+
+/// The generator protocol members read off the kind's intrinsic prototype
+/// check their receiver (ECMA-262 27.5.3.2-4 GeneratorValidate throws a
+/// TypeError; 27.6.1.2-4 AsyncGeneratorValidate rejects the returned
+/// promise with it, IfAbruptRejectPromise): on any receiver that is no
+/// generator of the member's kind the reject handler, or the `catch`, runs.
+/// On a generator of the kind the member runs that generator's step.
+#[test]
+fn a_generator_member_on_a_foreign_receiver_rejects_or_throws() {
+    let head = "function hit() { return 1; }\nasync function* ag() { yield 1; }\nfunction* sg() { yield 1; }\n\
+        const AGP: any = Object.getPrototypeOf(ag).prototype;\n\
+        const GP: any = Object.getPrototypeOf(sg).prototype;\n";
+    let mut missed = Vec::new();
+    for k in ["next", "return", "throw"] {
+        for r in ["undefined", "null", "1", "{}", "sg()"] {
+            let body = format!("AGP.{k}.call({r}, 7).then(() => 0, () => hit());");
+            if !hit_runs(&format!("{head}{body}")) {
+                missed.push(body);
+            }
+        }
+        for r in ["undefined", "null", "1", "{}", "ag()"] {
+            let body = format!("try {{ GP.{k}.call({r}, 7); }} catch (e) {{ hit(); }}");
+            if !hit_runs(&format!("{head}{body}")) {
+                missed.push(body);
+            }
+        }
+    }
+    for body in [
+        "Reflect.apply(AGP.next, undefined, []).then(() => 0, () => hit());",
+        "AGP.return.bind(null)(1).then(() => 0, () => hit());",
+        "const n = AGP.throw; n(1).then(() => 0, () => hit());",
+        "try { Reflect.apply(GP.next, undefined, []); } catch (e) { hit(); }",
+        "try { const n = GP.return; n(1); } catch (e) { hit(); }",
+        // A generator of the kind: its own step (a `throw` rethrows).
+        "AGP.throw.call(ag(), 7).then(() => 0, () => hit());",
+        "AGP.next.call(ag()).then(() => hit());",
+        "try { GP.throw.call(sg(), 7); } catch (e) { hit(); }",
+    ] {
+        if !hit_runs(&format!("{head}{body}")) {
+            missed.push(body.to_string());
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}

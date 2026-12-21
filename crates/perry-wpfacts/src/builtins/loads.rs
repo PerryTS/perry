@@ -585,6 +585,12 @@ fn realm_chain_load(
                     m.add_tok(dst, f);
                     return true;
                 }
+                // A reference to an intrinsic the realm declares
+                // (`%AsyncGeneratorFunctionPrototype%.prototype` is
+                // `%AsyncGeneratorPrototype%`, ECMA-262 27.4.3.2): its token.
+                if declared_data_value(m, p, dst) {
+                    return true;
+                }
                 // Provider object references use the provider's birth token.
                 return crate::host::effects::reference_value(m, r, dst);
             } else {
@@ -1101,6 +1107,19 @@ fn declared_data_value(
     };
     m.add_tok(dst, token);
     true
+}
+
+/// The realm declaration of native prototype token `t` when the realm
+/// declares it under its exact intrinsic name (`%GeneratorPrototype%`) with
+/// every link of its chain (`members::realm_born`).
+pub(crate) fn exact_realm_proto(
+    m: &Model,
+    t: Tok,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    match &m.toks[t as usize] {
+        TokKind::NativeProto(n, None) if n.starts_with('%') => members::realm_born(n),
+        _ => None,
+    }
 }
 
 /// OrdinaryGet (ECMA-262 10.1.8.1) of computed key `key` on realm
@@ -2846,6 +2865,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             match key {
                 Key::Named(a) => family_load(m, t, fam, what, a, dst),
                 Key::Any(_) => family_any(m, Some(t), fam, what, key, dst),
+            }
+        }
+        // An intrinsic prototype the realm declares under its exact name
+        // (`%AsyncGeneratorFunctionPrototype%`, `%GeneratorPrototype%`),
+        // taken as a value: each key reads what that declaration gives it
+        // (its `prototype` is `%AsyncGeneratorPrototype%`, an object, never
+        // a builtin function). A write onto it stays booked as on any
+        // native prototype, so the chains that pass it see it too.
+        TokKind::NativeProto(..) if exact_realm_proto(m, t).is_some() => {
+            let born = exact_realm_proto(m, t).unwrap();
+            match key {
+                Key::Named(a) => family_load(m, t, Family::Opaque, Some(born.name), a, dst),
+                Key::Any(_) => realm_proto_computed(m, t, born, key, dst),
             }
         }
         // A builtin function value (or a bound function): the members of
