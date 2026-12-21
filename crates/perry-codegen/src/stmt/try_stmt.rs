@@ -327,6 +327,22 @@ pub(crate) fn lower_try(
             ctx.locals.insert(*id, slot.clone());
             ctx.block().store(DOUBLE, &exc, &slot);
             crate::expr::emit_shadow_slot_bind_for_local(ctx, *id);
+            // A captured-and-mutated catch parameter lives in its own box
+            // (it never joins a scope group): every read, write and capture
+            // of it goes through the cell in this root. Box the exception
+            // here, once per entry into the catch, as a boxed parameter is
+            // boxed at function entry. The value stays rooted in the slot
+            // and js_box_alloc_bits roots its seed across the allocation.
+            if ctx.boxed_vars.contains(id) && !ctx.module_globals.contains_key(id) {
+                let bits = ctx.block().bitcast_double_to_i64(&exc);
+                let cell = super::boxed_frame_release::mint_frame_cell(
+                    ctx,
+                    &slot,
+                    "js_box_alloc_bits",
+                    &[(I64, &bits)],
+                );
+                super::record_boxed_slot_js_value_bits(ctx, *id, &cell, "catch_param.box_ptr_slot");
+            }
         }
         if let Some(f) = finally {
             // Per spec TryStatement : try Block Catch Finally — a throw
