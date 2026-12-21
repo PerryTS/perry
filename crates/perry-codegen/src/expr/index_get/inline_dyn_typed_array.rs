@@ -54,6 +54,7 @@
 
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 
+use super::super::byte_cell::{lane_load, LaneMem, Owners};
 use super::FnCtx;
 
 /// Emit the guarded inline element read for an `obj[i]` whose receiver static
@@ -450,7 +451,13 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     let brands: Vec<u8> = (0..9)
         .map(super::super::byte_cell::brand_for_kind)
         .collect();
-    let access = super::super::byte_cell::resolve(ctx, obj_box, &brands, &object_miss_label);
+    let access = super::super::byte_cell::resolve(
+        ctx,
+        obj_box,
+        &brands,
+        Owners::MaybeShared,
+        &object_miss_label,
+    );
     let h = super::super::byte_cell::header_word(ctx.block(), &object_raw);
     let (ta_kind, ta_elem_size) = super::super::byte_cell::kind_and_width(ctx.block(), &h);
     let len_i64 = ctx.block().zext(I32, &access.len, I64);
@@ -481,7 +488,7 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     let ta_w8_value = {
         let blk = ctx.block();
         let ptr = blk.inttoptr(I64, &ta_addr);
-        let lane = blk.load(DOUBLE, &ptr);
+        let lane = lane_load(blk, LaneMem::shared(), DOUBLE, &ptr);
         crate::expr::nanbox_inline::canonicalize_lane_f64(blk, &lane)
     };
     let ta_w8_end = ctx.block().label.clone();
@@ -497,7 +504,7 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     let ta_w4_value = {
         let blk = ctx.block();
         let ptr = blk.inttoptr(I64, &ta_addr);
-        let lane = blk.load(I32, &ptr);
+        let lane = lane_load(blk, LaneMem::shared(), I32, &ptr);
         let unsigned = blk.zext(I32, &lane, I64);
         let widened = blk.shl(I64, &unsigned, "32");
         let signed = blk.ashr(I64, &widened, "32");
@@ -522,7 +529,7 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     let ta_w2_value = {
         let blk = ctx.block();
         let ptr = blk.inttoptr(I64, &ta_addr);
-        let lane = blk.load(I16, &ptr);
+        let lane = lane_load(blk, LaneMem::shared(), I16, &ptr);
         let unsigned = blk.zext(I16, &lane, I64);
         let widened = blk.shl(I64, &unsigned, "48");
         let signed = blk.ashr(I64, &widened, "48");
@@ -539,7 +546,7 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     let ta_w1_value = {
         let blk = ctx.block();
         let ptr = blk.inttoptr(I64, &ta_addr);
-        let lane = blk.load(I8, &ptr);
+        let lane = lane_load(blk, LaneMem::shared(), I8, &ptr);
         let unsigned = blk.zext(I8, &lane, I64);
         let widened = blk.shl(I64, &unsigned, "56");
         let signed = blk.ashr(I64, &widened, "56");
@@ -623,9 +630,10 @@ pub(in crate::expr) fn lower_inline_dyn_typed_array_get_with_byte_view_param(
     ctx.current_block = view_load_idx;
     let view_addr = ctx.block().add(I64, &view_data, &object_idx_i64);
     let view_ptr = ctx.block().inttoptr(I64, &view_addr);
-    // B4's common owner guard declines shared and native-arena owners;
-    // every admitted view uses the same ordinary byte load.
-    let view_value = super::super::ta_element_read::emit_element(ctx.block(), &view_ptr, 1);
+    // The common owner guard declines native-arena owners and admits a fixed
+    // SharedArrayBuffer, so an admitted view's byte is read `unordered`.
+    let view_value =
+        super::super::ta_element_read::emit_element(ctx.block(), LaneMem::shared(), &view_ptr, 1);
     let view_end_label = ctx.block().label.clone();
     ctx.block().br(&merge_label);
     ctx.current_block = u8_bounds_idx;
@@ -829,7 +837,8 @@ fn lower_resolved_byte_param_get(
     ctx.current_block = load_idx;
     let address = ctx.block().add(I64, &access.data_i64, &index);
     let pointer = ctx.block().inttoptr(I64, &address);
-    let value = super::super::ta_element_read::emit_element(ctx.block(), &pointer, 1);
+    let value =
+        super::super::ta_element_read::emit_element(ctx.block(), LaneMem::shared(), &pointer, 1);
     let load_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
 

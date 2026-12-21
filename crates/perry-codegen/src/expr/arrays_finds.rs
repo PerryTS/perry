@@ -997,6 +997,7 @@ pub(crate) fn lower(
                         array,
                         &vals[0],
                         &super::u8_buffer_read::U8_BRANDS,
+                        super::byte_cell::Owners::MaybeShared,
                     ) {
                         return Ok(super::index_get::inline_dyn_typed_array::lower_inline_dyn_typed_array_get_with_byte_view_param(
                             ctx, &vals[0], &vals[1], false, Some(&access),

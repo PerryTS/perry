@@ -323,6 +323,7 @@ pub(super) fn lower(
         &object,
         &boxed,
         &crate::expr::u8_buffer_read::U8_BRANDS,
+        crate::expr::byte_cell::Owners::Unshared,
     ) else {
         return Ok(false);
     };

@@ -1132,6 +1132,13 @@ fn host_statics(name: &str) -> NsStatics {
     NsStatics { prototype, members }
 }
 
+/// `Atomics`' realm declaration describes its statics unless
+/// `PERRY_FACTS_ATOMICS_NS` is `0`.
+fn atomics_described() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_ATOMICS_NS").as_deref() != Ok("0"))
+}
+
 /// The own properties the realm declares for namespace `ns` when that
 /// declaration describes all of them (`Own::Realm`: `host_statics`,
 /// `console`'s one birth, every own key, attribute and value).
@@ -1432,6 +1439,13 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         // `Other`, the HIR global sentinel (what a bare global name is read
         // off), is the global object: an ordinary object, not callable.
         BuiltinNs::GlobalThis | BuiltinNs::Other | BuiltinNs::Process => (NsProto::Object, None),
+        // `Atomics` is one ordinary object the realm declares in full
+        // (install_static.rs: `Object.prototype`, its thirteen functions and
+        // `@@toStringTag`), as `console` is: its own keys and [[Prototype]]
+        // are that declaration, so a call of one of its members can be the
+        // intrinsic (`derive::namespace_callee`). `PERRY_FACTS_ATOMICS_NS=0`
+        // leaves it undescribed.
+        BuiltinNs::Module("Atomics") if atomics_described() => return host_statics("Atomics"),
         // A host object the realm declares: its [[Prototype]] is the one its
         // declaration names, `Object.prototype` for a module object.
         BuiltinNs::Module(name) => (declared_object_proto(name), None),

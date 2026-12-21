@@ -3,6 +3,7 @@
 //! Other receivers use the same common owner header. Length and storage remain live, including after `.buffer`,
 //! resize, detach and a traced backing rewrite. Native arenas keep their
 //! disposal-aware runtime path.
+use super::byte_cell::{LaneMem, Owners};
 use super::FnCtx;
 use crate::nanbox::{double_literal, TAG_UNDEFINED};
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
@@ -382,7 +383,13 @@ pub(crate) fn try_lower_want(
         } else {
             &brand[..]
         };
-        let proof = super::u8_buffer_read::byte_view_param_for(ctx, object, &values[0], brands);
+        let proof = super::u8_buffer_read::byte_view_param_for(
+            ctx,
+            object,
+            &values[0],
+            brands,
+            Owners::MaybeShared,
+        );
         Ok(Some(emit_get(
             ctx,
             &values[0],
@@ -445,7 +452,8 @@ struct Misses<'a> {
 /// The admission of the element read `object[key]` for a receiver of `kind`:
 /// the receiver test (the brand/owner header, or the hoisted loop proof), the
 /// Number-key range and exactness tests and the live-length bounds test.
-/// Returns the element's address; the current block is the one that loads it.
+/// Returns the element's address; the current block is the one that loads it,
+/// with [`LaneMem::shared`]: the admission lets a fixed SharedArrayBuffer in.
 #[allow(clippy::too_many_arguments)]
 fn emit_admission(
     ctx: &mut FnCtx<'_>,
@@ -477,6 +485,7 @@ fn emit_admission(
         ctx.current_block = admitted;
         let len = ctx.block().load(I32, &param.length_slot);
         super::byte_cell::Access {
+            shared: String::new(),
             word: String::new(),
             raw: String::new(),
             owner: String::new(),
@@ -484,7 +493,7 @@ fn emit_admission(
             len,
         }
     } else {
-        super::byte_cell::resolve(ctx, object, brands, misses.receiver)
+        super::byte_cell::resolve(ctx, object, brands, Owners::MaybeShared, misses.receiver)
     };
     let admitted_storage = "true".to_owned();
     ctx.block().br(&guard_l);
@@ -576,7 +585,8 @@ pub(crate) fn emit_address_or_miss(
     } else {
         &brand[..]
     };
-    let proof = super::u8_buffer_read::byte_view_param_for(ctx, object, boxed, brands);
+    let proof =
+        super::u8_buffer_read::byte_view_param_for(ctx, object, boxed, brands, Owners::MaybeShared);
     let blocks = admission_blocks(ctx);
     let misses = Misses {
         receiver: miss,
@@ -638,7 +648,7 @@ fn emit_get(
         &misses,
         false,
     );
-    let value = emit_element(ctx.block(), &ptr, kind);
+    let value = emit_element(ctx.block(), LaneMem::shared(), &ptr, kind);
     let load_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = oob;
@@ -762,16 +772,21 @@ fn emit_get(
     NumberRead { num, raw, exotic }
 }
 
-/// The header guard excludes shared owners. Read one ordinary lane of the
-/// exact element width; shared storage uses the atomic runtime arm.
-pub(crate) fn emit_element(blk: &mut crate::block::LlBlock, ptr: &str, kind: u8) -> String {
+/// Read one lane of the exact element width as a Number. `mem` says whether
+/// the admission behind `ptr` lets shared storage in (`byte_cell::Owners`).
+pub(crate) fn emit_element(
+    blk: &mut crate::block::LlBlock,
+    mem: LaneMem,
+    ptr: &str,
+    kind: u8,
+) -> String {
     let ty = match kind {
         0 | 1 | 8 => I8,
         2 | 3 | 11 => I16,
         4 | 5 | 6 => I32,
         _ => I64,
     };
-    let lane = blk.load(ty, ptr);
+    let lane = super::byte_cell::lane_load(blk, mem, ty, ptr);
     match kind {
         0 | 2 | 4 => blk.sitofp(ty, &lane, DOUBLE),
         1 | 3 | 5 | 8 => blk.uitofp(ty, &lane, DOUBLE),
@@ -946,7 +961,7 @@ mod tests {
     fn element_loads_keep_width_sign_and_leaf_conversion() {
         for kind in [0, 1, 2, 3, 4, 5, 6, 7, 8, 11] {
             let mut blk = LlBlock::new("entry.0", Rc::new(RegCounter::new()));
-            emit_element(&mut blk, "%data", kind);
+            emit_element(&mut blk, LaneMem::Plain, "%data", kind);
             let ir = blk.to_ir();
             if matches!(kind, 0 | 2 | 4) {
                 assert!(ir.contains("sitofp"));

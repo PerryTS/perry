@@ -26,6 +26,7 @@ use inkwell::values::{
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
+mod atomic;
 mod branch_meta;
 mod eh;
 #[cfg(test)]
@@ -643,6 +644,9 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
             "insertelement" => self.insert_element(dst, rest)?,
             "extractelement" => self.extract_element(dst, rest)?,
             "shufflevector" => self.shuffle_vector(dst, rest)?,
+            "atomicrmw" => self.atomic_rmw(rest)?,
+            "cmpxchg" => self.cmpxchg(rest)?,
+            "extractvalue" => self.extract_value(dst, rest)?,
             _ => self.binary_or_cast(dst, op, rest)?,
         };
         self.def(dst, v)?;
@@ -652,6 +656,9 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
     fn bare_inst(&mut self, op: &str, rest: &str) -> Result<()> {
         match op {
             "store" => {
+                if let Some(rest) = rest.strip_prefix("atomic ") {
+                    return self.atomic_store(rest);
+                }
                 let volatile = rest.starts_with("volatile ");
                 let rest = rest.strip_prefix("volatile ").unwrap_or(rest);
                 // `store T V, ptr P[, align N]`

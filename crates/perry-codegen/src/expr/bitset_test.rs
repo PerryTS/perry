@@ -165,6 +165,7 @@ pub(super) fn try_lower_u32_bitset_test(
         ctx,
         &mask_box,
         &[super::byte_cell::brand_for_kind(5)],
+        super::byte_cell::Owners::MaybeShared,
         &slow_label,
     );
     ctx.block().br(&header_label);
@@ -185,7 +186,12 @@ pub(super) fn try_lower_u32_bitset_test(
     let byte_offset = ctx.block().shl(I64, &word_i64, "2");
     let elem_addr = ctx.block().add(I64, &access.data, &byte_offset);
     let elem_ptr = ctx.block().inttoptr(I64, &elem_addr);
-    let lane = ctx.block().load(I32, &elem_ptr);
+    let lane = super::byte_cell::lane_load(
+        ctx.block(),
+        super::byte_cell::LaneMem::shared(),
+        I32,
+        &elem_ptr,
+    );
     let native_result = ctx.block().and(I32, &lane, &bit_i32);
     let fast_value = ctx.block().sitofp(I32, &native_result, DOUBLE);
     let fast_end = ctx.block().label.clone();

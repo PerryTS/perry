@@ -1297,7 +1297,7 @@ fn view_pair(
     let oword_addr = blk.sub(I64, &owner_raw, &header.to_string());
     let oword_ptr = blk.inttoptr(I64, &oword_addr);
     let oword = blk.load(I64, &oword_ptr);
-    let plain = super::byte_cell::plain_owner(blk, &oword);
+    let plain = super::byte_cell::plain_owner(blk, &oword, super::byte_cell::Owners::Unshared);
     let owner_biased = blk.sub(I64, &owner_raw, &(HANDLE_FLOOR as i64).to_string());
     let olen = load_len(blk, &owner_biased);
     let ofull = blk.icmp_ne(I32, &olen, "0");

@@ -98,5 +98,7 @@ pub(super) fn admit(ctx: &mut FnCtx<'_>, id: u32, slow: &str) -> Storage {
         len,
         kind: STRING_KIND,
         metadata: String::new(),
+        shared: None,
+        mem: crate::expr::byte_cell::LaneMem::Plain,
     }
 }

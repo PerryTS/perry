@@ -844,3 +844,28 @@ fn toint32_distributes_over_a_conditional_operand() {
     assert!(!ir.contains("i32op.then"), "{ir}");
     assert!(ir.contains("fadd double"), "{ir}");
 }
+
+/// A DataView access may be unaligned and byte-swapped, which no LLVM atomic
+/// expresses: its owner test refuses a SharedArrayBuffer (R-SAB-VIEW) in the
+/// single access and in the hoisted loop proof.
+#[test]
+fn a_shared_buffer_keeps_the_runtime_entry() {
+    for looped in [false, true] {
+        let args = vec![Expr::LocalGet(KEY), Expr::Bool(true)];
+        let ir = compile_with(
+            "getUint32",
+            args,
+            false,
+            Type::Named("DataView".to_string()),
+            looped,
+        );
+        let shared = ir
+            .lines()
+            .position(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(", 15"))
+            .unwrap_or_else(|| panic!("the shared-owner test:\n{ir}"));
+        assert!(
+            ir.lines().skip(shared).take(2).any(|l| l.contains("or i1")),
+            "shared or arena is refused:\n{ir}"
+        );
+    }
+}

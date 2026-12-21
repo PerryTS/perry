@@ -7,6 +7,7 @@
 //! Misses enter the original loop before any body effect. Aliases are allowed:
 //! operations retain source order. Distinct receivers must have disjoint live
 //! byte spans before the region may attach its own isolated alias scopes.
+use crate::expr::byte_cell::{lane_align, shared_views, LaneMem, Owners};
 use crate::expr::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 use anyhow::Result;
@@ -37,6 +38,8 @@ struct Plan {
     inputs: BTreeSet<u32>,
     writes: BTreeSet<u32>,
     stores: BTreeSet<u32>,
+    /// Receivers with an element access that is not `Atomics.load`.
+    plain_lanes: BTreeSet<u32>,
     int_writes: BTreeMap<u32, Lane>,
     nested: BTreeMap<u32, i64>,
     carried: BTreeSet<u32>,
@@ -105,9 +108,18 @@ impl Plan {
             Expr::RegionOut { object, index, .. } => (object.as_ref(), index.as_ref(), 0),
             Expr::Uint8ArrayGet { array, index, .. } => (array.as_ref(), index.as_ref(), 0),
             Expr::BufferIndexGet { buffer, index, .. } => (buffer.as_ref(), index.as_ref(), 0),
-            _ => return None,
+            _ => {
+                // R-ATOMICS-REGION: the element read as a `seq_cst` load,
+                // over the integer kinds `Atomics` admits.
+                let (object, index) = crate::lower_call::atomics_inline::region_load(ctx, e)?;
+                let root = self.receiver(ctx, object, 0)?;
+                return crate::lower_call::atomics_inline::atomic_kind(self.arrays[&root])
+                    .then_some((root, index));
+            }
         };
-        Some((self.receiver(ctx, object, site)?, index))
+        let root = self.receiver(ctx, object, site)?;
+        self.plain_lanes.insert(root);
+        Some((root, index))
     }
 
     fn string_read<'a>(&mut self, ctx: &FnCtx<'_>, e: &'a Expr) -> Option<(u32, &'a Expr)> {
@@ -330,6 +342,7 @@ impl Plan {
                     return false;
                 }
                 self.stores.insert(root);
+                self.plain_lanes.insert(root);
                 self.indices.push((root, *index.clone()));
                 true
             }
@@ -573,6 +586,15 @@ pub(super) fn indexes_declared_typed(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
     }
     let mut found = false;
     perry_hir::tdz_check::for_each_stmts_expr(body, &mut |e| {
+        let atomic = crate::lower_call::atomics_inline::region_load(ctx, e).map(|(r, _)| r);
+        if let Some(object) = atomic {
+            if let Expr::LocalGet(id) = object {
+                found |= ctx
+                    .local_type_hint(id)
+                    .and_then(crate::expr::typed_element::type_kind)
+                    .is_some_and(crate::lower_call::atomics_inline::atomic_kind);
+            }
+        }
         if let Expr::IndexGet { object, .. }
         | Expr::IndexSet { object, .. }
         | Expr::PutValueSet { target: object, .. } = e
@@ -810,6 +832,10 @@ struct Storage {
     len: String,
     kind: u8,
     metadata: String,
+    /// i1: the owner is a SharedArrayBuffer; `None` where it cannot be one.
+    shared: Option<String>,
+    /// The order of the non-`Atomics` accesses in the copy being emitted.
+    mem: LaneMem,
 }
 
 fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
@@ -923,6 +949,8 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
         len,
         kind,
         metadata: String::new(),
+        shared: None,
+        mem: LaneMem::Plain,
     }
 }
 
@@ -941,13 +969,15 @@ fn admit_views() -> bool {
 
 /// An unproven receiver: the cell's header admits an owner of `kind`, or a
 /// fixed-length view of `kind` over a plain owner (`byte_cell::resolve`:
-/// neither resizable, detached, shared nor a native arena, so the view's
-/// length word is its exact length and its bytes cannot move or shrink
-/// while the call-free region runs). A frozen, resizable or detached cell
-/// misses.
+/// neither resizable, detached nor a native arena, so the view's length
+/// word is its exact length and its bytes cannot move or shrink while the
+/// call-free region runs). A fixed-length SharedArrayBuffer is such an
+/// owner too (R-SAB-VIEW, `Storage::shared`): `lower` runs a second copy of
+/// the loop for it whose lanes are `unordered`, so the first copy keeps plain
+/// lanes LLVM may vectorize. A frozen, resizable or detached cell misses.
 fn admit_cell(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8, slow: &str) -> Storage {
     let brand = crate::expr::byte_cell::brand_for_kind(kind);
-    let access = crate::expr::byte_cell::resolve(ctx, boxed, &[brand], slow);
+    let access = crate::expr::byte_cell::resolve(ctx, boxed, &[brand], Owners::MaybeShared, slow);
     let disallowed = ctx.block().and(
         I64,
         &access.word,
@@ -962,16 +992,41 @@ fn admit_cell(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8, slow: &str) -> Storage
         len: access.len,
         kind,
         metadata: String::new(),
+        shared: shared_views().then_some(access.shared),
+        mem: LaneMem::Plain,
     }
 }
 
-fn lane_load(ctx: &mut FnCtx<'_>, ty: crate::types::LlvmType, ptr: &str, metadata: &str) -> String {
+fn lane_load(ctx: &mut FnCtx<'_>, ty: crate::types::LlvmType, ptr: &str, s: &Storage) -> String {
+    let metadata = &s.metadata;
     if metadata.is_empty() {
-        return ctx.block().load(ty, ptr);
+        return crate::expr::byte_cell::lane_load(ctx.block(), s.mem, ty, ptr);
     }
     let value = ctx.block().fresh_reg();
-    ctx.block()
-        .emit_raw(format!("{value} = load {ty}, ptr {ptr}{metadata}"));
+    ctx.block().emit_raw(match s.mem {
+        LaneMem::Plain => format!("{value} = load {ty}, ptr {ptr}{metadata}"),
+        LaneMem::Unordered => format!(
+            "{value} = load atomic {ty}, ptr {ptr} unordered, align {}{metadata}",
+            lane_align(ty)
+        ),
+    });
+    value
+}
+/// A `seq_cst` lane load (R-ATOMICS-REGION), aligned to its width: every
+/// owner store is 8-aligned and a view's offset is a multiple of its element
+/// size. The region admits only those (`admit_owner` / `admit_cell`), never
+/// a host-supplied backing.
+fn atomic_lane_load(
+    ctx: &mut FnCtx<'_>,
+    ty: crate::types::LlvmType,
+    ptr: &str,
+    metadata: &str,
+) -> String {
+    let align = lane_align(ty);
+    let value = ctx.block().fresh_reg();
+    ctx.block().emit_raw(format!(
+        "{value} = load atomic {ty}, ptr {ptr} seq_cst, align {align}{metadata}"
+    ));
     value
 }
 fn lane_store(
@@ -979,16 +1034,38 @@ fn lane_store(
     ty: crate::types::LlvmType,
     value: &str,
     ptr: &str,
-    metadata: &str,
+    s: &Storage,
 ) {
+    let metadata = &s.metadata;
     if metadata.is_empty() {
-        ctx.block().store(ty, value, ptr);
-    } else {
-        // GC_STORE_AUDIT(POINTER_FREE): typed-array numeric lane, never a managed pointer.
-        ctx.block()
-            .emit_raw(format!("store {ty} {value}, ptr {ptr}{metadata}"));
+        crate::expr::byte_cell::lane_store(ctx.block(), s.mem, ty, value, ptr);
+        return;
     }
+    // GC_STORE_AUDIT(POINTER_FREE): typed-array numeric lane, never a managed pointer.
+    ctx.block().emit_raw(match s.mem {
+        LaneMem::Plain => format!("store {ty} {value}, ptr {ptr}{metadata}"),
+        LaneMem::Unordered => format!(
+            "store atomic {ty} {value}, ptr {ptr} unordered, align {}{metadata}",
+            lane_align(ty)
+        ),
+    });
 }
+
+/// `e` reads an element. Lowering such an expression twice would read twice.
+fn reads_lane(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    let mut found = false;
+    perry_hir::tdz_check::for_each_expr_in(e, &mut |e| {
+        found |= matches!(
+            e,
+            Expr::IndexGet { .. }
+                | Expr::RegionOut { .. }
+                | Expr::Uint8ArrayGet { .. }
+                | Expr::BufferIndexGet { .. }
+        ) || crate::lower_call::atomics_inline::region_load(ctx, e).is_some();
+    });
+    found
+}
+
 fn disjoint_storage(ctx: &mut FnCtx<'_>, storage: &mut BTreeMap<u32, Storage>, slow: &str) {
     if storage.len() < 2 {
         return;
@@ -1191,21 +1268,7 @@ fn index_value(
     storage: &BTreeMap<u32, Storage>,
 ) -> String {
     match e {
-        Expr::LocalGet(id) => match &values[id] {
-            Number::Index { wide, .. } => wide.clone(),
-            Number::I(v) | Number::U(v) => {
-                let v = v.clone();
-                ctx.block().zext(I32, &v, I64)
-            }
-            Number::F(v) | Number::Ranged { value: v, .. } => {
-                let v = v.clone();
-                ctx.block().fptosi(DOUBLE, &v, I64)
-            }
-            n @ (Number::Select { .. } | Number::Exact { .. }) => {
-                let v = n.clone().f64(ctx);
-                ctx.block().fptosi(DOUBLE, &v, I64)
-            }
-        },
+        Expr::LocalGet(id) => wide_index(ctx, values[id].clone()),
         Expr::Integer(n) => n.to_string(),
         Expr::Number(n) => (*n as i64).to_string(),
         Expr::Binary {
@@ -1230,17 +1293,20 @@ fn index_value(
         }
         _ => {
             let value = numeric(ctx, p, e, values, storage);
-            match value {
-                Number::I(v) | Number::U(v) => ctx.block().zext(I32, &v, I64),
-                Number::Index { wide, .. } => wide,
-                Number::F(v) | Number::Ranged { value: v, .. } => {
-                    ctx.block().fptosi(DOUBLE, &v, I64)
-                }
-                n @ (Number::Select { .. } | Number::Exact { .. }) => {
-                    let v = n.f64(ctx);
-                    ctx.block().fptosi(DOUBLE, &v, I64)
-                }
-            }
+            wide_index(ctx, value)
+        }
+    }
+}
+
+/// An admitted index's value (an exact integer inside its window) as i64.
+fn wide_index(ctx: &mut FnCtx<'_>, value: Number) -> String {
+    match value {
+        Number::I(v) | Number::U(v) => ctx.block().zext(I32, &v, I64),
+        Number::Index { wide, .. } => wide,
+        Number::F(v) | Number::Ranged { value: v, .. } => ctx.block().fptosi(DOUBLE, &v, I64),
+        n @ (Number::Select { .. } | Number::Exact { .. }) => {
+            let v = n.f64(ctx);
+            ctx.block().fptosi(DOUBLE, &v, I64)
         }
     }
 }
@@ -1291,7 +1357,7 @@ fn numeric(
         let s = &storage[&id];
         let index = index_value(ctx, p, index, values, storage);
         let ptr = address(ctx, s, &index);
-        let byte = lane_load(ctx, I8, &ptr, &s.metadata);
+        let byte = lane_load(ctx, I8, &ptr, s);
         return Number::U(ctx.block().zext(I8, &byte, I32));
     }
     let read = match e {
@@ -1300,13 +1366,22 @@ fn numeric(
         }
         Expr::Uint8ArrayGet { array, index, .. } => Some((array.as_ref(), index.as_ref())),
         Expr::BufferIndexGet { buffer, index, .. } => Some((buffer.as_ref(), index.as_ref())),
-        _ => None,
+        _ => crate::lower_call::atomics_inline::region_load(ctx, e),
     };
+    // R-ATOMICS-REGION: `Atomics.load` reads its lane with one `seq_cst` load.
+    let atomic = crate::lower_call::atomics_inline::region_load(ctx, e).is_some();
     if let Some((Expr::LocalGet(id), index)) = read {
         let root = p.aliases.get(id).unwrap_or(id);
         let s = &storage[root];
         let index = index_value(ctx, p, index, values, storage);
-        let ptr = address(ctx, s, &index);
+        // The byte offset of `address` is the form whose masked index LLVM
+        // vectorizes; an atomic lane is never vectorized, so its address is
+        // built from the element index and its mask is computed once.
+        let ptr = if atomic {
+            String::new()
+        } else {
+            address(ctx, s, &index)
+        };
         return match s.kind {
             0 | 1 | 2 | 3 | 4 | 5 | 8 => {
                 let ty = match s.kind {
@@ -1314,7 +1389,13 @@ fn numeric(
                     2 | 3 => I16,
                     _ => I32,
                 };
-                let lane = lane_load(ctx, ty, &ptr, &s.metadata);
+                let lane = if atomic {
+                    let base = ctx.block().inttoptr(I64, &s.data);
+                    let ptr = ctx.block().gep(ty, &base, &[(I64, &index)]);
+                    atomic_lane_load(ctx, ty, &ptr, &s.metadata)
+                } else {
+                    lane_load(ctx, ty, &ptr, s)
+                };
                 let signed = matches!(s.kind, 0 | 2 | 4);
                 let lane = if ty == I32 {
                     lane
@@ -1332,13 +1413,14 @@ fn numeric(
             // This region has only Number consumers: raw floating NaNs
             // never enter a NaN-box discriminator. Canonicalize when a
             // scalar leaves the region, not at every numeric lane read.
-            7 => Number::F(lane_load(ctx, DOUBLE, &ptr, &s.metadata)),
+            7 => Number::F(lane_load(ctx, DOUBLE, &ptr, s)),
             6 => {
-                let lane = lane_load(ctx, F32, &ptr, &s.metadata);
+                let lane = lane_load(ctx, F32, &ptr, s);
                 Number::F(ctx.block().fpext(F32, &lane, DOUBLE))
             }
             _ => Number::F(crate::expr::ta_element_read::emit_element(
                 ctx.block(),
+                s.mem,
                 &ptr,
                 s.kind,
             )),
@@ -1588,11 +1670,11 @@ fn expression(
                 6 => {
                     let v = v.f64(ctx);
                     let f = ctx.block().fptrunc(DOUBLE, &v, F32);
-                    lane_store(ctx, F32, &f, &ptr, &s.metadata);
+                    lane_store(ctx, F32, &f, &ptr, s);
                 }
                 7 => {
                     let v = v.f64(ctx);
-                    lane_store(ctx, DOUBLE, &v, &ptr, &s.metadata);
+                    lane_store(ctx, DOUBLE, &v, &ptr, s);
                 }
                 _ => {
                     let ty = match s.kind {
@@ -1607,7 +1689,7 @@ fn expression(
                         ctx.block().trunc(I32, &i, ty)
                     };
                     // GC_STORE_AUDIT(POINTER_FREE): admitted numeric owner lane.
-                    lane_store(ctx, ty, &i, &ptr, &s.metadata);
+                    lane_store(ctx, ty, &i, &ptr, s);
                 }
             }
             v
@@ -1639,7 +1721,14 @@ fn emit_body(
             } if !p.aliases.contains_key(id) => {
                 let boxed = numeric(ctx, p, e, values, storage);
                 let value = if native_indices.contains(id) {
-                    let wide = index_value(ctx, p, e, values, storage);
+                    // One evaluation of an element read is one read: another
+                    // agent may write between two, so the index of a value
+                    // read from an element comes from that value.
+                    let wide = if reads_lane(ctx, e) {
+                        wide_index(ctx, boxed.clone())
+                    } else {
+                        index_value(ctx, p, e, values, storage)
+                    };
                     Number::Index {
                         wide,
                         boxed: Box::new(boxed),
@@ -2213,36 +2302,62 @@ pub(super) fn lower(
         })
         .any(|i| ctx.func.blocks()[i].branches_to(&slow_l));
     debug_assert!(!(assigned && entry_checked), "proof_only mispredicted");
-    ctx.current_block = fast_idx;
-    let ctr = ctx.block().load(I32, &ctr_slot);
-    values.insert(counter, Number::I(ctr.clone()));
-    for (id, (slot, lane)) in &slots {
-        if p.writes.contains(id) {
-            values.insert(*id, lane.load(ctx, slot));
-        }
-    }
     let mut native_indices = BTreeSet::new();
     for (_, e) in &p.indices {
         index_locals(e, &mut native_indices);
     }
-    emit_body(
-        ctx,
-        &p,
-        body,
-        &mut values,
-        &storage,
-        &slots,
-        &native_indices,
-    );
-    for (id, (slot, lane)) in &slots {
-        if let Some(value) = values.get(id) {
-            lane.store(ctx, value, slot);
-        }
+    // R-SAB-VIEW: when a receiver with a non-`Atomics` access may turn out to
+    // be a SharedArrayBuffer view, the loop is emitted twice: with plain
+    // lanes for storage only this agent writes, which LLVM may vectorize, and
+    // with `unordered` lanes for shared storage. Everything loop-carried
+    // lives in slots, so the copies share the preheader and the exit.
+    // `Atomics.load` lanes are `seq_cst` in either copy.
+    let shared: Vec<String> = p
+        .plain_lanes
+        .iter()
+        .filter_map(|id| storage.get(id)?.shared.clone())
+        .collect();
+    let mut copies = vec![(fast_idx, fast_l.clone(), LaneMem::Plain)];
+    if !shared.is_empty() {
+        let idx = ctx.new_block("indexed.owner.shared");
+        copies.push((idx, ctx.block_label(idx), LaneMem::Unordered));
     }
-    let next = ctx.block().add(I32, &ctr, "1");
-    ctx.block().store(I32, &next, &ctr_slot);
-    let more = ctx.block().icmp_slt(I32, &next, &bound_int);
-    ctx.block().cond_br(&more, &fast_l, &exit_l);
+    for (copy_idx, copy_l, mem) in &copies {
+        for s in storage.values_mut() {
+            s.mem = if s.shared.is_some() {
+                *mem
+            } else {
+                LaneMem::Plain
+            };
+        }
+        let mut values = values.clone();
+        ctx.current_block = *copy_idx;
+        let ctr = ctx.block().load(I32, &ctr_slot);
+        values.insert(counter, Number::I(ctr.clone()));
+        for (id, (slot, lane)) in &slots {
+            if p.writes.contains(id) {
+                values.insert(*id, lane.load(ctx, slot));
+            }
+        }
+        emit_body(
+            ctx,
+            &p,
+            body,
+            &mut values,
+            &storage,
+            &slots,
+            &native_indices,
+        );
+        for (id, (slot, lane)) in &slots {
+            if let Some(value) = values.get(id) {
+                lane.store(ctx, value, slot);
+            }
+        }
+        let next = ctx.block().add(I32, &ctr, "1");
+        ctx.block().store(I32, &next, &ctr_slot);
+        let more = ctx.block().icmp_slt(I32, &next, &bound_int);
+        ctx.block().cond_br(&more, copy_l, &exit_l);
+    }
     ctx.current_block = exit_idx;
     for id in p.writes.iter().chain(std::iter::once(&counter)) {
         let v = if *id == counter {
@@ -2276,11 +2391,22 @@ pub(super) fn lower(
     // Verify the emitted revocation proof as well as the source grammar.
     // A future emitter that adds a call cannot silently retain raw pointers.
     let safe = !(assigned && entry_checked)
-        && !ctx.func.blocks()[fast_idx].contains_gc_unsafe_call()
+        && copies
+            .iter()
+            .all(|(i, ..)| !ctx.func.blocks()[*i].contains_gc_unsafe_call())
         && !ctx.func.blocks()[exit_idx].contains_gc_unsafe_call()
         && (scan_start..scan_end).all(|i| !ctx.func.blocks()[i].contains_gc_unsafe_call());
     ctx.current_block = admission_idx;
-    ctx.block().br(if safe { &fast_l } else { &slow_l });
+    match (&shared[..], copies.get(1)) {
+        _ if !safe => ctx.block().br(&slow_l),
+        ([first, rest @ ..], Some((_, shared_l, _))) => {
+            let any = rest
+                .iter()
+                .fold(first.clone(), |any, s| ctx.block().or(I1, &any, s));
+            ctx.block().cond_br(&any, shared_l, &fast_l);
+        }
+        _ => ctx.block().br(&fast_l),
+    }
     if safe {
         ctx.func.has_indexed_owner_region = true;
         let marker = crate::native_value::LoweredValue::js_value("0.0");

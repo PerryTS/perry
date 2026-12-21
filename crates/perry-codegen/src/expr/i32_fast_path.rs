@@ -666,6 +666,7 @@ fn lower_checked_typed_array_i32_load(
         object,
         &obj_box,
         &[super::byte_cell::brand_for_kind(kind)],
+        super::byte_cell::Owners::MaybeShared,
         &slow_label,
     );
     ctx.block().br(&chk_label);
@@ -691,7 +692,8 @@ fn lower_checked_typed_array_i32_load(
         let off = blk.shl(I64, &idx_i64, &shift);
         let addr = blk.add(I64, &data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
-        let raw_elem = blk.load(elem_ty, &ptr);
+        let raw_elem =
+            super::byte_cell::lane_load(blk, super::byte_cell::LaneMem::shared(), elem_ty, &ptr);
         let val = if elem_size == 4 {
             raw_elem // i32 element: already the target width
         } else if signed {
@@ -825,8 +827,10 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
         Expr::Binary {
             op, left, right, ..
         } if is_i32_chain_op(*op) => {
-            let l = region_chain_operand_bits(ctx, *op, left)?;
-            let r = region_chain_operand_bits(ctx, *op, right)?;
+            let l = region_chain_operand_bits(ctx, *op, left)
+                .or_else(|| atomics_load_operand_bits(ctx, left, Some(right)))?;
+            let r = region_chain_operand_bits(ctx, *op, right)
+                .or_else(|| atomics_load_operand_bits(ctx, right, None))?;
             combine_i32_chain_bits(*op, left, right, l, r)
         }
         Expr::Unary {
@@ -905,6 +909,20 @@ fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<
         .or_else(|| conditional_operand_bits(ctx, op, e))
         .or_else(|| lane_local_operand_bits(ctx, op, e))
         .or_else(|| int_slot_operand_bits(ctx, e))
+}
+
+/// R-ATOMICS-I32: an `Atomics.load` call
+/// ([`crate::lower_call::atomics_inline::load_leaf`]) as an operand of a
+/// chain operator: an integer Number with |v| < 2^32, whose ToNumeric is
+/// the identity and whose ToInt32 is the lane the inline arm loads. Only
+/// where the operator runs right after it (`after`: the operand evaluated
+/// next, none, or a literal), since a BigInt from a mis-declared receiver
+/// throws the operator's TypeError where the leaf is evaluated.
+fn atomics_load_operand_bits(ctx: &FnCtx<'_>, e: &Expr, after: Option<&Expr>) -> Option<u32> {
+    if after.is_some_and(|a| !matches!(a, Expr::Integer(_) | Expr::Number(_))) {
+        return None;
+    }
+    crate::lower_call::atomics_inline::load_leaf(ctx, e).map(|_| I32_CHAIN_LEAF_BITS)
 }
 
 /// R-TOINT32-LOCAL: a lane local of R-U8-ARITH (`u8_arith::lower_let`) as
@@ -1098,6 +1116,9 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
         }
         if conditional_operand_bits(ctx, op, e).is_some() {
             return lower_conditional_operand_i32(ctx, op, e);
+        }
+        if let Some(args) = crate::lower_call::atomics_inline::load_leaf(ctx, e) {
+            return crate::lower_call::atomics_inline::lower_load_i32(ctx, args);
         }
     }
     Ok(lower_expr_native_i32(ctx, e)?.value)
@@ -1368,6 +1389,10 @@ fn lower_toint32_leaf(ctx: &mut FnCtx<'_>, e: &Expr, left: &Expr) -> Result<Stri
     // of one, a DataView integer read, a conditional of them (R-DV-LANE).
     if region_chain_operand_bits(ctx, BinaryOp::BitOr, left).is_some() {
         return lower_chain_operand_i32(ctx, BinaryOp::BitOr, left);
+    }
+    // R-ATOMICS-I32: `Atomics.load(r, i) | 0`, the operator right after it.
+    if let Some(args) = crate::lower_call::atomics_inline::load_leaf(ctx, left) {
+        return crate::lower_call::atomics_inline::lower_load_i32(ctx, args);
     }
     let d = lower_expr(ctx, e)?;
     Ok(ctx.block().fptosi(DOUBLE, &d, I32))

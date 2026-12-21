@@ -359,7 +359,8 @@ fn constructed_table_binding_is_invariant_while_storage_remains_live() {
     let lines: Vec<_> = ir.lines().collect();
     assert!(
         lines.windows(2).any(|pair| {
-            if !pair[0].contains(" = icmp eq i8 ") || !pair[0].ends_with(", 1") {
+            // The proof state's valid bit (`byte_cell::state_valid`).
+            if !pair[0].contains(" = icmp ne i8 ") || !pair[0].ends_with(", 0") {
                 return false;
             }
             let value = pair[0].split('=').next().unwrap().trim();

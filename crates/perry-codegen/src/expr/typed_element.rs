@@ -62,6 +62,7 @@
 //! against a Number tests the ordered case inline (`ucomisd`) and gives the
 //! unordered case (NaN, `undefined`, anything a lying annotation produced) to
 //! the runtime's relational helper. That is exact for every value.
+use super::byte_cell::LaneMem;
 use super::ta_element_read::{NumberRead, Want};
 use super::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
@@ -355,7 +356,8 @@ pub(crate) struct HoistedOwner {
 /// `miss`; then load its length and element base once. R-TA-VIEW: the
 /// header decides (`byte_cell::resolve`): an owner of the kind, or a
 /// non-tracking view of the kind whose owner is a plain, attached,
-/// non-resizable, non-shared owner (its owner's storage plus its offset);
+/// non-resizable owner that no other agent can write (its owner's storage
+/// plus its offset): the copy's reads are plain, so LLVM may vectorize them;
 /// anything else runs the whole loop generic.
 pub(crate) fn emit_hoisted_owner(
     ctx: &mut FnCtx<'_>,
@@ -369,7 +371,8 @@ pub(crate) fn emit_hoisted_owner(
     } else {
         &brand
     };
-    let access = super::byte_cell::resolve(ctx, boxed, brands, miss);
+    let access =
+        super::byte_cell::resolve(ctx, boxed, brands, super::byte_cell::Owners::Unshared, miss);
     HoistedOwner {
         kind,
         len: access.len,
@@ -1514,7 +1517,7 @@ fn emit_read(
             held,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
-        let value = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
+        let value = super::ta_element_read::emit_element(ctx.block(), LaneMem::Plain, &ptr, kind);
         incoming.push((value, ctx.block().label.clone()));
         ctx.block().br(&done_l);
     } else {
@@ -1699,13 +1702,14 @@ fn emit_int_lane(
     ptr: &str,
     kind: u8,
     wide: crate::types::LlvmType,
+    mem: LaneMem,
 ) -> String {
     let ty = match width_shift(kind) {
         0 => I8,
         1 => I16,
         _ => I32,
     };
-    let lane = blk.load(ty, ptr);
+    let lane = super::byte_cell::lane_load(blk, mem, ty, ptr);
     if ty == wide {
         return lane;
     }
@@ -2005,7 +2009,7 @@ pub(crate) fn emit_rmw_load(
     debug_assert!(!is_bigint(kind) && kind != KIND_FLOAT16);
     let ptr = emit_rmw_address(ctx, boxed, key, kind, integer_index, proven, miss, label);
     if is_float_kind(kind) {
-        let old = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
+        let old = super::ta_element_read::emit_element(ctx.block(), LaneMem::Plain, &ptr, kind);
         return RmwElem {
             ptr,
             lane: None,
@@ -2411,7 +2415,7 @@ pub(crate) fn try_lower_read_i32(
             held: held.clone(),
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
-        let lane = emit_int_lane(ctx.block(), &ptr, kind, I32);
+        let lane = emit_int_lane(ctx.block(), &ptr, kind, I32, LaneMem::Plain);
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = slow;
@@ -2691,7 +2695,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                     held,
                 };
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
-                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
+                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64, LaneMem::Plain));
                 notes.push(format!("kind={kind}"));
                 notes.push(proof_note(*proven).to_string());
             }
@@ -2714,7 +2718,13 @@ pub(crate) fn try_lower_int_compare<'f>(
                     &slow_l,
                     sabotaged("r2") || int_cmp_sabotage("bounds"),
                 );
-                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
+                lanes.push(emit_int_lane(
+                    ctx.block(),
+                    &ptr,
+                    *kind,
+                    I64,
+                    LaneMem::shared(),
+                ));
                 notes.push(format!("kind={kind}"));
                 notes.push("declared".to_string());
             }
@@ -2945,7 +2955,7 @@ pub(crate) fn try_lower_read_lane(
             held: held.clone(),
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
-        let lane = emit_int_lane(ctx.block(), &ptr, kind, I32);
+        let lane = emit_int_lane(ctx.block(), &ptr, kind, I32, LaneMem::Plain);
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = slow;

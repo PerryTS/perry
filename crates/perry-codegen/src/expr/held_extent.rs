@@ -77,7 +77,13 @@ pub(crate) fn verify(
     } else {
         &brand
     };
-    let access = super::byte_cell::resolve(ctx, boxed, brands, &miss_l);
+    let access = super::byte_cell::resolve(
+        ctx,
+        boxed,
+        brands,
+        super::byte_cell::Owners::Unshared,
+        &miss_l,
+    );
     let blk = ctx.block();
     let mut ok = if view {
         "true".to_string()
