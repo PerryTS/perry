@@ -29,6 +29,9 @@ pub(crate) use walk_origin::offering_entry_asm;
 pub(crate) use walk_origin::{EntryOrigin as EntryWalkOrigin, WalkOrigin};
 
 pub use rooted_values::RootedValues;
+#[cfg(test)]
+pub(crate) use runtime_handles::RawArgsSabotage;
+pub(crate) use runtime_handles::RootedArgs;
 pub(super) use runtime_handles::{
     new_runtime_handle_root_scan_state, scan_runtime_handle_roots_mut,
     scan_runtime_handle_roots_mut_step,

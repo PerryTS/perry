@@ -275,13 +275,15 @@ pub(crate) use self::indexing_support::{
     ITERATION_NEXT_REACHABLE, PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED,
 };
 pub use self::is_array::js_array_is_array;
+pub(crate) use self::iter_methods::{
+    array_like_to_locale_string, throw_reduce_of_empty, throw_value_not_a_function,
+};
 pub use self::iter_methods::{
     js_array_at, js_array_callback_element, js_array_every, js_array_filter, js_array_find,
     js_array_findIndex, js_array_find_last, js_array_find_last_index, js_array_flatMap,
     js_array_forEach, js_array_map, js_array_map_discard, js_array_reduce, js_array_some,
     js_array_to_locale_string, js_validate_array_callback, js_validate_array_map_callback,
 };
-pub(crate) use self::iter_methods::{throw_reduce_of_empty, throw_value_not_a_function};
 pub(crate) use self::iter_object::dispatch_array_iterator_method_builtin;
 pub(crate) use self::iter_object::typed_view_iter;
 pub use self::iter_object::{
@@ -395,6 +397,7 @@ pub(crate) use self::splice_slice::{
 };
 pub use self::splice_slice::{
     js_array_slice, js_array_slice_values, js_array_splice, js_array_splice_delete_count,
+    js_array_splice_values,
 };
 
 pub(crate) use self::alloc::array_length_from_property_value_or_throw;

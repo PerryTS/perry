@@ -293,7 +293,11 @@ pub(in crate::codegen) fn compile_static_method(
         module_global_transfers: &cross_module.module_global_transfers,
         reassigned_locals: crate::collectors::reassigned_locals(&f.body),
         index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
-            &f.body, &f.params,
+            &f.body,
+            &f.params,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
         ),
         const_string_locals: std::collections::HashMap::new(),
         const_number_locals: std::collections::HashMap::new(),

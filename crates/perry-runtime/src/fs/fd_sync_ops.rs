@@ -98,23 +98,25 @@ crate::realm_decl! { "node:fs.fsyncSync", effects = { coerce(arg(0), ShallowInsp
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fsync_sync(fd_value: f64) -> i32 {
     crate::fs::validate::validate_fd_open(fd_value, "fsync");
-    fsync_sync_inner(fd_value as i32)
+    unsafe {
+        match fsync_result(fd_value as i32) {
+            Ok(()) => 1,
+            Err(err_val) => crate::exception::throw_core(err_val),
+        }
+    }
 }
 
-/// Internal fsync without validation — for the FileHandle wrappers, which
-/// may legitimately hold a `-1` sentinel from a failed open and rely on
-/// the silent no-op behavior.
-pub(crate) fn fsync_sync_inner(fd: i32) -> i32 {
+/// `fsync(2)` on a registry fd. An fd that is not registered succeeds without
+/// a syscall: FileHandle keeps a `-1` sentinel from a failed open, and its
+/// sync is a documented no-op for it. An fd whose syscall fails returns the
+/// Node-shaped error (`code`, `errno`, `syscall: "fsync"`).
+pub(crate) unsafe fn fsync_result(fd: i32) -> Result<(), crate::error::CoreError> {
     FD_REGISTRY.with(|r| {
         let reg = r.borrow();
-        let Some(file) = reg.get(&fd) else {
-            return 0;
+        let Some(file) = reg.get(&fd).and_then(FdEntry::os_file) else {
+            return Ok(());
         };
-        if file.os_file().is_none_or(|file| file.sync_all().is_ok()) {
-            1
-        } else {
-            0
-        }
+        sync_file(file, false).map_err(|err| fs_error_no_path(&err, "fsync"))
     })
 }
 
@@ -127,21 +129,43 @@ crate::realm_decl! { "node:fs.fdatasyncSync", effects = { coerce(arg(0), Shallow
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fdatasync_sync(fd_value: f64) -> i32 {
     crate::fs::validate::validate_fd_open(fd_value, "fdatasync");
-    fdatasync_sync_inner(fd_value as i32)
+    unsafe {
+        match fdatasync_result(fd_value as i32) {
+            Ok(()) => 1,
+            Err(err_val) => crate::exception::throw_core(err_val),
+        }
+    }
 }
 
-pub(crate) fn fdatasync_sync_inner(fd: i32) -> i32 {
+/// `fdatasync(2)` on a registry fd; see [`fsync_result`] for the fd rules.
+pub(crate) unsafe fn fdatasync_result(fd: i32) -> Result<(), crate::error::CoreError> {
     FD_REGISTRY.with(|r| {
         let reg = r.borrow();
-        let Some(file) = reg.get(&fd) else {
-            return 0;
+        let Some(file) = reg.get(&fd).and_then(FdEntry::os_file) else {
+            return Ok(());
         };
-        if file.os_file().is_none_or(|file| file.sync_data().is_ok()) {
-            1
-        } else {
-            0
-        }
+        sync_file(file, true).map_err(|err| fs_error_no_path(&err, "fdatasync"))
     })
+}
+
+// Test-only seam: the next fsync or fdatasync reports this errno instead of
+// calling the OS. Injected errors are the only deterministic EIO available.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SYNC_FAULT_ERRNO: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Flush `file` to storage: `fsync(2)`, or `fdatasync(2)` when `data_only`.
+fn sync_file(file: &fs::File, data_only: bool) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(errno) = SYNC_FAULT_ERRNO.with(|c| c.take()) {
+        return Err(std::io::Error::from_raw_os_error(errno));
+    }
+    if data_only {
+        file.sync_data()
+    } else {
+        file.sync_all()
+    }
 }
 
 // node fchmodSync: the fd and mode validated, the fchmod; it calls no program function.

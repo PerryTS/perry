@@ -120,6 +120,7 @@ pub(crate) fn collect_number_by_construction_locals(
     // pre-fix behaviour exactly.
     shape_members: &HashSet<u32>,
     shape_numeric_fields: &HashSet<String>,
+    written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
     if !enabled() {
         return HashSet::new();
@@ -170,6 +171,7 @@ pub(crate) fn collect_number_by_construction_locals(
         &numeric_ta_views,
         shape_members,
         shape_numeric_fields,
+        written_elsewhere,
     );
     numeric.extend(collect_number_at_read_after_undefined(
         stmts,
@@ -1229,6 +1231,7 @@ mod tests {
             ta_views,
             &HashSet::new(),
             &HashSet::new(),
+            &HashSet::new(),
         )
     }
 
@@ -1414,6 +1417,7 @@ mod shape_input_tests {
             &HashSet::new(),
             members,
             fields,
+            &HashSet::new(),
         )
     }
 

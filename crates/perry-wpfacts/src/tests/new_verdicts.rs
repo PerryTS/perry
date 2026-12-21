@@ -32,6 +32,24 @@ fn one(src: &str) -> ProgramFacts {
 }
 
 fn modules(mods: &[(&str, &str)]) -> ProgramFacts {
+    modules_sabotage(mods, None)
+}
+
+fn modules_sabotage(mods: &[(&str, &str)], sabotage: Option<&str>) -> ProgramFacts {
+    let cfg = FactsConfig {
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    modules_with(mods, cfg, |_| {})
+}
+
+/// The modules solved under `cfg`, with `edit` run on every import after
+/// the `./` resolution.
+fn modules_with(
+    mods: &[(&str, &str)],
+    mut cfg: FactsConfig,
+    edit: impl Fn(&mut perry_hir::Import),
+) -> ProgramFacts {
     let hirs: Vec<(String, perry_hir::Module)> = mods
         .iter()
         .map(|(name, src)| {
@@ -44,13 +62,13 @@ fn modules(mods: &[(&str, &str)]) -> ProgramFacts {
                 if let Some(n) = imp.source.strip_prefix("./") {
                     imp.resolved_path = Some(format!("{n}.ts"));
                 }
+                edit(imp);
             }
             (path, hir)
         })
         .collect();
     // Re-export sources (`export * from "./x"`) resolve as the driver
     // resolves them (`export_sources`).
-    let mut cfg = FactsConfig::default();
     for (path, hir) in &hirs {
         for e in &hir.exports {
             let (perry_hir::Export::ReExport { source, .. }
@@ -352,6 +370,183 @@ fn ns_export_star_cycle() {
     ]);
     all_pf(&pf, main, "u", false, "NsExport");
     none_pf(&pf, main, "w", false, "NsExport");
+}
+
+// Rule R-NS-GET (ECMA-262 10.4.6.8): a namespace read of a name bound to
+// one binding is that binding's value: no `undefined`, no prototype chain.
+// The read `y.n` is proven only when `y` holds the object alone.
+#[test]
+fn ns_get_bound_export_reads_the_binding() {
+    let main = "import * as ns from \"./a\";\nconst y = ns.w;\nconst z = y.n;";
+    let pf = modules(&[("a", "export const w = { n: 2 };"), ("main", main)]);
+    all_pf(&pf, main, "n", false, "T0Mono");
+}
+
+/// Through `export *` (one binding): the binding's value.
+#[test]
+fn ns_get_star_binding() {
+    let main = "import * as ns from \"./a\";\nconst y = ns.w;\nconst z = y.n;";
+    let pf = modules(&[
+        ("b", "export const w = { n: 2 };"),
+        ("a", "export * from \"./b\";"),
+        ("main", main),
+    ]);
+    all_pf(&pf, main, "n", false, "T0Mono");
+}
+
+/// Two star sources bind `w` differently: no export, `ns.w` is undefined.
+#[test]
+fn ns_get_control_star_ambiguous_keeps_undefined() {
+    let main = "import * as ns from \"./a\";\nconst y = ns.w;\nconst z = y.n;";
+    let pf = modules(&[
+        ("b", "export const w = { n: 2 };"),
+        ("c", "export const w = { n: 3 };"),
+        ("a", "export * from \"./b\";\nexport * from \"./c\";"),
+        ("main", main),
+    ]);
+    none_pf(&pf, main, "n", false, "T0Mono");
+}
+
+/// A name the module does not export: `undefined`.
+#[test]
+fn ns_get_control_missing_name_keeps_undefined() {
+    let main = "import * as ns from \"./a\";\nconst y: any = (ns as any).q;\nconst z = y.n;";
+    let pf = modules(&[("a", "export const w = { n: 2 };"), ("main", main)]);
+    none_pf(&pf, main, "n", false, "T0Mono");
+}
+
+// Rule R-NS-VAR-EARLY (16.2.1.5.3): an importer on a module-graph cycle
+// can read an export before the exporting body ran. A `var` (or the
+// synthetic binding of `export default <expr>`) is `undefined` then; a
+// `let` / `const` throws, it never reads `undefined`.
+// The checks look at the receiver of `y.n`: it holds `undefined` when the
+// rule adds it. The verdict alone does not show it, since a nullish
+// receiver is the read's TypeError path and stays T0Mono beside one class.
+// The program's entry: a module no other imports (a cycle has none).
+const ENTRY: &str = "import \"./main\";";
+const CYCLE_MAIN: &str = "import * as ns from \"./a\";\nexport function g() {}\n\
+    const y = ns.w;\nconst z = y.n;";
+
+/// Per read `y.n` (key `n`), in source order: may its receiver be
+/// `undefined`? Every read is T0Mono, also with `undefined` beside the
+/// object.
+fn n_receiver_undefined(pf: &ProgramFacts, src: &str) -> Vec<bool> {
+    all_pf(pf, src, "n", false, "T0Mono");
+    let mut s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "n" && !s.is_call && !s.access.is_store())
+        .collect();
+    s.sort_by_key(|s| (s.module, s.byte_offset));
+    s.iter()
+        .map(|s| s.receiver_prims & crate::model::prim::UNDEF != 0)
+        .collect()
+}
+
+#[test]
+fn ns_var_early_cycle_var_keeps_undefined() {
+    let a = "import { g } from \"./main\";\ng;\nexport var w = { n: 2 };";
+    let pf = modules(&[("a", a), ("main", CYCLE_MAIN), ("entry", ENTRY)]);
+    assert_eq!(n_receiver_undefined(&pf, CYCLE_MAIN), [true]);
+}
+
+/// Negative control: with the rule's `undefined` dropped
+/// (`PERRY_FACTS_SABOTAGE=nsvarearly`) the cycle `var` read (wrongly)
+/// holds the object alone: the test above checks the rule.
+#[test]
+fn ns_var_early_sabotage_drops_the_undefined() {
+    let a = "import { g } from \"./main\";\ng;\nexport var w = { n: 2 };";
+    let pf = modules_sabotage(
+        &[("a", a), ("main", CYCLE_MAIN), ("entry", ENTRY)],
+        Some("nsvarearly"),
+    );
+    assert_eq!(n_receiver_undefined(&pf, CYCLE_MAIN), [false]);
+}
+
+#[test]
+fn ns_var_early_cycle_const_and_let_read_the_binding() {
+    for decl in ["const", "let"] {
+        let a = format!("import {{ g }} from \"./main\";\ng;\nexport {decl} w = {{ n: 2 }};");
+        let pf = modules(&[("a", &a), ("main", CYCLE_MAIN), ("entry", ENTRY)]);
+        assert_eq!(n_receiver_undefined(&pf, CYCLE_MAIN), [false], "{decl}");
+    }
+}
+
+/// No cycle: the `var` runs before its importer reads it.
+#[test]
+fn ns_var_early_acyclic_var_reads_the_binding() {
+    let main = "import * as ns from \"./a\";\nconst y = ns.w;\nconst z = y.n;";
+    let pf = modules(&[("a", "export var w = { n: 2 };"), ("main", main)]);
+    assert_eq!(n_receiver_undefined(&pf, main), [false]);
+}
+
+/// A cycle through a re-export source counts too; so does `export default
+/// <expr>` (its synthetic binding).
+#[test]
+fn ns_var_early_default_expr_and_reexport_cycle() {
+    let main = "import * as ns from \"./a\";\nexport const k = 1;\n\
+        const y = ns.default;\nconst z = y.n;";
+    let a = "export { k } from \"./main\";\nexport default { n: 2 };";
+    let pf = modules(&[("a", a), ("main", main), ("entry", ENTRY)]);
+    assert_eq!(n_receiver_undefined(&pf, main), [true]);
+    let pf = modules(&[("a", "export default { n: 2 };"), ("main", main), ("entry", ENTRY)]);
+    assert_eq!(n_receiver_undefined(&pf, main), [false]);
+}
+
+/// An import that resolves to nothing (an optional `require('pg-native')`
+/// in a `try`) throws when it runs: it closes no cycle. One of an
+/// interpreted module outside the program may import any module: it does.
+#[test]
+fn ns_var_early_unresolved_import_closes_no_cycle() {
+    let main = "import * as ns from \"./a\";\nconst y = ns.w;\nconst z = y.n;";
+    let a = "import * as p from \"pg-native\";\nexport var w = { n: 2 };\nexport const q = p;";
+    let pf = modules(&[("a", a), ("main", main)]);
+    assert_eq!(n_receiver_undefined(&pf, main), [false]);
+    let pf = modules_with(&[("a", a), ("main", main)], FactsConfig::default(), |imp| {
+        if imp.source == "pg-native" {
+            imp.resolved_path = Some("/outside/pg-native.js".into());
+            imp.module_kind = perry_hir::ModuleKind::Interpreted;
+        }
+    });
+    assert_eq!(n_receiver_undefined(&pf, main), [true]);
+}
+
+/// R-NS-GET and R-NS-VAR-EARLY do not depend on the worklist order: a
+/// namespace program with a cycle `var`, a cycle `const`, a star source and
+/// an acyclic `var` gives the same order-free dump (ORDERFIX1) under FIFO,
+/// LIFO and seeded shuffles.
+#[test]
+fn ns_get_and_var_early_do_not_depend_on_the_worklist_order() {
+    use crate::model::WlOrder;
+    let mods: &[(&str, &str)] = &[
+        (
+            "a",
+            "import { g } from \"./main\";\ng;\nexport var w = { n: 2 };\n\
+             export const c = { n: 3 };\nexport * from \"./b\";",
+        ),
+        ("b", "export var s = { n: 4, m() { return 1; } };"),
+        ("d", "export var v = { n: 5 };\nexport default { n: 6 };"),
+        (
+            "main",
+            "import * as ns from \"./a\";\nimport * as nd from \"./d\";\n\
+             export function g() {}\nconst y = [ns.w, ns.c, ns.s, nd.v, nd.default];\n\
+             for (const o of y) console.log(o.n);\nconsole.log(ns.s.m(), ns.w.n, nd.default.n);",
+        ),
+        ("entry", ENTRY),
+    ];
+    let solve = |order| {
+        let cfg = FactsConfig {
+            wl_order: Some(order),
+            ..FactsConfig::default()
+        };
+        let dump = modules_with(mods, cfg, |_| {}).dump_text();
+        super::order_independence::order_free(&dump)
+    };
+    let fifo = solve(WlOrder::Fifo);
+    assert!(fifo.lines().any(|l| l.starts_with("S ")), "no sites");
+    for order in [WlOrder::Lifo, WlOrder::Shuffle(1), WlOrder::Shuffle(2), WlOrder::Shuffle(3)] {
+        assert!(fifo == solve(order), "FIFO and {order:?} differ");
+    }
 }
 
 #[test]

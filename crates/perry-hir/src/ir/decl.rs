@@ -784,6 +784,13 @@ pub struct ArgumentsObjectMeta {
     pub restricted_callee: bool,
 }
 
+/// Name prefixes of the hidden binding a destructuring parameter (`[a, b]`,
+/// `{ a }`) is lowered to; the pattern itself becomes extraction statements
+/// of the body. One definition for the producer (`get_pat_name`) and
+/// [`Param::is_pattern`].
+pub const ARRAY_PATTERN_PARAM_PREFIX: &str = "__arr_destruct_";
+pub const OBJECT_PATTERN_PARAM_PREFIX: &str = "__obj_destruct_";
+
 /// A function parameter
 #[derive(Debug, Clone)]
 pub struct Param {
@@ -801,4 +808,13 @@ pub struct Param {
     /// Source byte offset of the parameter's own span (its pattern, default
     /// and rest marker). Excluded from stable-hashing, like `Function::byte_offset`.
     pub byte_offset: u32,
+}
+
+impl Param {
+    /// Whether this is the hidden binding of a destructuring parameter
+    /// rather than a plain identifier parameter.
+    pub fn is_pattern(&self) -> bool {
+        self.name.starts_with(ARRAY_PATTERN_PARAM_PREFIX)
+            || self.name.starts_with(OBJECT_PATTERN_PARAM_PREFIX)
+    }
 }

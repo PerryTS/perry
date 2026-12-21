@@ -113,12 +113,55 @@ pub(crate) fn enabled() -> bool {
     )
 }
 
+/// The reverse graph, one list per node, built in one read of the graph. Its
+/// edges lie in blocks of a fixed size: one growing array would be copied
+/// each time it doubles, and a large program has 10^8 edges.
+struct Preds {
+    /// Per node, 1 + its last edge; 0: none.
+    last: Vec<u32>,
+    /// (source, 1 + the target's edge before this one).
+    edges: Vec<Vec<(NodeId, u32)>>,
+    len: u32,
+}
+
+impl Preds {
+    const BLOCK: u32 = 1 << 20;
+
+    fn new(nodes: usize) -> Preds {
+        Preds {
+            last: vec![0; nodes],
+            edges: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn add(&mut self, s: NodeId, d: NodeId) {
+        if self.len % Self::BLOCK == 0 {
+            self.edges.push(Vec::with_capacity(Self::BLOCK as usize));
+        }
+        self.len += 1;
+        let before = std::mem::replace(&mut self.last[d as usize], self.len);
+        self.edges
+            .last_mut()
+            .expect("a block")
+            .push((s, before));
+    }
+
+    /// The sources of the edges into `d`.
+    fn of(&self, d: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let mut at = self.last[d as usize];
+        std::iter::from_fn(move || {
+            let i = at.checked_sub(1)?;
+            let (s, before) = self.edges[(i / Self::BLOCK) as usize][(i % Self::BLOCK) as usize];
+            at = before;
+            Some(s)
+        })
+    }
+}
+
 /// Every node whose value can reach an int consumer gets `int_demand`.
-pub(crate) fn solve(m: &mut Model) {
+pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
     let n = m.nodes.len();
-    // The reverse graph, in compressed rows: `preds[start[d]..start[d + 1]]`
-    // are the nodes demand on `d` reaches.
-    let mut start = vec![0u32; n + 1];
     let filters = m.zero_sign && crate::zero_sign::filter_demand();
     let each_edge = |m: &Model, f: &mut dyn FnMut(NodeId, NodeId)| {
         for (src, node) in m.nodes.iter().enumerate() {
@@ -199,13 +242,7 @@ pub(crate) fn solve(m: &mut Model) {
         // body's nodes (`Inst::fresh`); the emitted body is the shared
         // nodes. Demand a run sees (its calls are bound, the shared body's
         // are not) is demand on the node the run copies.
-        for inst in 0..m.sum.insts.len() as u32 {
-            m.inst_copies(inst, |orig, copy| {
-                if orig != NO_NODE {
-                    f(orig, copy)
-                }
-            });
-        }
+        copies.each(&mut *f);
         // A read of a local that sees a node of its own (`Model::name_of`: a
         // narrowing's or an `if` arm's version of it) reads the local's
         // slot: demand on the read is demand on the local.
@@ -219,17 +256,8 @@ pub(crate) fn solve(m: &mut Model) {
             crate::zero_sign::slot_views(m, f);
         }
     };
-    each_edge(m, &mut |_, d| start[d as usize + 1] += 1);
-    for i in 0..n {
-        start[i + 1] += start[i];
-    }
-    let mut fill = start.clone();
-    let mut preds = vec![0 as NodeId; start[n] as usize];
-    each_edge(m, &mut |s, d| {
-        preds[fill[d as usize] as usize] = s;
-        fill[d as usize] += 1;
-    });
-    drop(fill);
+    let mut preds = Preds::new(n);
+    each_edge(m, &mut |s, d| preds.add(s, d));
     let mut work: Vec<NodeId> = Vec::new();
     for (i, node) in m.nodes.iter_mut().enumerate() {
         if node.int_use() {
@@ -238,8 +266,7 @@ pub(crate) fn solve(m: &mut Model) {
         }
     }
     while let Some(d) = work.pop() {
-        let (a, b) = (start[d as usize] as usize, start[d as usize + 1] as usize);
-        for &s in &preds[a..b] {
+        for s in preds.of(d) {
             let node = &mut m.nodes[s as usize];
             if !node.int_demand() {
                 node.set_int_demand(true);

@@ -762,7 +762,7 @@ fn checked_typed_array_i32_kind(
     // (allocated once at module scope, read inside functions) — the
     // module-global runtime-type proof. Sound because the load below is
     // guard-protected (a wrong class misses the runtime KIND cache and defers
-    // to `js_typed_array_read_int32`); a reassigned binding is still excluded.
+    // to the complete `[[Get]]`); a reassigned binding is still excluded.
     // Mirrors the f64 sibling (`ta_param_f64_read.rs`).
     let class = crate::type_analysis::receiver_class_name(ctx, object)
         .or_else(|| {
@@ -806,12 +806,6 @@ fn lower_checked_typed_array_i32_load(
 ) -> Result<String> {
     let obj_box = lower_expr(ctx, object)?;
     let idx_i32 = lower_expr_as_i32(ctx, index)?;
-    // Admission can branch to the runtime before producing an Access. Keep
-    // the receiver's raw handle in the dominating block for that fallback.
-    let obj_bits = ctx.block().bitcast_double_to_i64(&obj_box);
-    let raw = ctx
-        .block()
-        .and(I64, &obj_bits, crate::nanbox::POINTER_MASK_I64);
 
     let chk_idx = ctx.new_block("cta.get.chk");
     let load_idx = ctx.new_block("cta.get.load");
@@ -876,13 +870,9 @@ fn lower_checked_typed_array_i32_load(
         end
     };
 
-    // ---- slow: view / detached / wrong-kind -> full runtime read+ToInt32 ----
+    // ---- slow: view / detached / wrong-kind -> complete [[Get]] + ToInt32 ----
     ctx.current_block = slow_idx;
-    let slow_val = ctx.block().call(
-        I32,
-        "js_typed_array_read_int32",
-        &[(I64, &raw), (I32, &idx_i32)],
-    );
+    let slow_val = super::u8_buffer_read::emit_boxed_element_read_miss_i32(ctx, &obj_box, &idx_i32);
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
 
@@ -1070,6 +1060,21 @@ fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<
         .or_else(|| region_chain_operand_bits(ctx, op, neg_under_toint32(op, e)?))
         .or_else(|| data_view_read_operand_bits(ctx, op, e))
         .or_else(|| conditional_operand_bits(ctx, op, e))
+        .or_else(|| lane_local_operand_bits(ctx, op, e))
+}
+
+/// R-TOINT32-LOCAL: a lane local of R-U8-ARITH (`u8_arith::lower_let`) as
+/// the operand of a ToInt32 operator. Its value is a Number of the lane's
+/// range, NaN or `undefined`: ToNumeric runs no code, and ToInt32 is the
+/// lane's `i32`, 0 where the read missed.
+fn lane_local_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<u32> {
+    let Expr::LocalGet(id) = e else {
+        return None;
+    };
+    if !is_toint32_operand_op(op) {
+        return None;
+    }
+    super::u8_arith::local_toint32_bits(ctx, *id)
 }
 
 /// R-DV-LANE (a): a facts-proven DataView integer read
@@ -1213,6 +1218,14 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
         if region_chain_operand_bits(ctx, op, x).is_some() {
             let v = lower_chain_operand_i32(ctx, op, x)?;
             return Ok(ctx.block().sub(I32, "0", &v));
+        }
+    }
+    // R-TOINT32-LOCAL: a lane local under a ToInt32 operator is its lane.
+    if is_toint32_operand_op(op) {
+        if let Expr::LocalGet(id) = e {
+            if let Some(v) = super::u8_arith::lower_local_toint32(ctx, *id)? {
+                return Ok(v);
+            }
         }
     }
     if number_local_bitwise_leaf(ctx, op, e) {

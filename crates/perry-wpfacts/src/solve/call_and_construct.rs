@@ -1353,6 +1353,16 @@ impl Model {
                 // E12: a constructor function returning an object.
                 self.ctor_ret_objects(call, t, c.ret);
             }
+            // `new` of `%AsyncFunction%` or another kind's constructor:
+            // dynamic code, as `new Function` (`Reflect.construct` and a
+            // `super()` call of a class extending it construct here too).
+            TokKind::BuiltinFn(Native::Member { .. })
+                if builtins::dynamic_function_ctor(self, t) =>
+            {
+                self.with_native(call, |m, call| {
+                    builtins::function_ctor_call(m, call, true)
+                });
+            }
             // A method of an intrinsic prototype is no constructor
             // (TypeError): nothing flows.
             TokKind::BuiltinFn(Native::Member { .. })

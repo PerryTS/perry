@@ -151,6 +151,17 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                             region: m.thrown,
                         },
                     );
+                    // R-MAP-GET-KEY: what the constructor stored is under
+                    // every key (`map_common`).
+                    let mc = m.map_common(c);
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: one,
+                            dst: mc,
+                            region: m.thrown,
+                        },
+                    );
                     let zero = Key::Named(m.atom("0"));
                     let mk = m.map_keys(c);
                     m.cons(
@@ -416,15 +427,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             }
             ret_tok(m, call, o);
         }
-        BuiltinNs::Function => {
-            if !function_ctor_runs_code(m, call, 0, true) {
-                return;
-            }
-            if !dynamic_function(m, call, 0, "E14 new Function(...)") {
-                set_dyn_eval(m, "E14 new Function(...)");
-                unknown_method(m, call, "E14 dynamic code");
-            }
-        }
+        BuiltinNs::Function => function_ctor_call(m, call, true),
         // Not a constructor (TypeError).
         BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_) => {}
         // A constructor whose [[Construct]] throws a TypeError before it reads

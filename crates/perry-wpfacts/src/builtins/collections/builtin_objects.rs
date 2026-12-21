@@ -132,12 +132,12 @@ pub(in crate::builtins) fn bobj_method(
                 m.identity(k, IdentityRoute::Collection);
             }
             // A Map's or WeakMap's values, not its keys (24.1.3.6, 24.3.3.3;
-            // `solve/map_vals.rs`).
-            let vals = match kind {
-                "Map" | "WeakMap" => m.map_vals(t),
-                _ => elems,
-            };
-            m.edge(vals, c.ret);
+            // `solve/map_vals.rs`), per String constant key of a closed Map
+            // (R-MAP-GET-KEY).
+            match kind {
+                "Map" | "WeakMap" => m.map_get(t, c.arg(0).copied(), c.ret),
+                _ => m.edge(elems, c.ret),
+            }
             ret_prim(m, call, prim::UNDEF);
         }
         ("Collection", Some("has" | "delete")) => {

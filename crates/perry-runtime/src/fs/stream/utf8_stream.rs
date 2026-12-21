@@ -634,7 +634,7 @@ fn utf8_write_chunk(id: usize, bytes: &[u8]) -> Result<usize, crate::error::Core
     utf8_native_write_fd(fd, bytes)
 }
 
-fn utf8_fsync(id: usize) {
+fn utf8_fsync(id: usize) -> Result<(), crate::error::CoreError> {
     let (fd, custom_fs) = UTF8_STREAM_REGISTRY.with(|registry| {
         let registry = registry.borrow();
         let Some(state) = registry.get(&id) else {
@@ -643,7 +643,7 @@ fn utf8_fsync(id: usize) {
         (state.fd, state.custom_fs)
     });
     if fd < 0 {
-        return;
+        return Ok(());
     }
     let scope = RuntimeHandleScope::new();
     let custom_fs = scope.root_nanbox_f64(custom_fs);
@@ -651,8 +651,11 @@ fn utf8_fsync(id: usize) {
         && object_has_callable_field(custom_fs.get_nanbox_f64(), b"fsyncSync")
     {
         let _ = utf8_call_custom_method(custom_fs.get_nanbox_f64(), b"fsyncSync", &[fd as f64]);
+        Ok(())
     } else if fd_is_registered(fd) {
-        let _ = fsync_sync_inner(fd);
+        unsafe { crate::fs::fsync_result(fd) }
+    } else {
+        Ok(())
     }
 }
 
@@ -716,7 +719,7 @@ fn utf8_drain_buffers(id: usize) -> Result<(), crate::error::CoreError> {
     if let Some((should_fsync, props)) = should_fsync {
         update_utf8_props(&props);
         if should_fsync {
-            utf8_fsync(id);
+            utf8_fsync(id)?;
         }
     }
     Ok(())
@@ -1000,7 +1003,9 @@ fn utf8_stream_flush_sync_by_id(id: usize) -> f64 {
     if let Err(err) = utf8_drain_buffers(id) {
         crate::exception::throw_core(err);
     }
-    utf8_fsync(id);
+    // Node's flushSync skips this error on purpose: the fd may not support
+    // fsync. The drain path above (`fsync: true`) does report it.
+    let _ = utf8_fsync(id);
     undefined_value()
 }
 

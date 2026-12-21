@@ -153,7 +153,7 @@ impl<'a> Gen<'a> {
     /// (`Gen::num_literal`): the binding holds nothing else. A read before
     /// its initialization throws (TDZ) and keys no access at all.
     pub(crate) fn index_key_node(&mut self, fx: &crate::r#gen::Fx, index: &Expr) -> NodeId {
-        let i = self.expr_zs(fx, index);
+        let i = self.key_expr(fx, index, true);
         if !matches!(index, Expr::LocalGet(_) | Expr::GlobalGet(_)) {
             return i;
         }
@@ -161,6 +161,28 @@ impl<'a> Gen<'a> {
             Some(crate::gen_const::Const::Num(n)) => self.num_literal(n),
             _ => i,
         }
+    }
+
+    /// The node of a computed member key `key` (`expr_zs` when `zs`, else
+    /// `expr`). Rule R-KEY-CONCAT: a key that is a sum or a template part,
+    /// itself or as the one argument of the `js_to_property_key` call that
+    /// wraps a computed key, is a key sum (`Gen::key_sum`): its value meets
+    /// ToPropertyKey only (ECMA-262 13.3.3, 13.15.2, 13.10.1, 13.5.1.2).
+    pub(crate) fn key_expr(&mut self, fx: &crate::r#gen::Fx, key: &Expr, zs: bool) -> NodeId {
+        let inner = match key {
+            Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
+                if args.len() == 1
+                    && matches!(callee.as_ref(),
+                        Expr::ExternFuncRef { name, .. } if name == "js_to_property_key") =>
+            {
+                &args[0]
+            }
+            e => e,
+        };
+        self.key_sum = Self::key_sum_of(true, inner);
+        let k = if zs { self.expr_zs(fx, key) } else { self.expr(fx, key) };
+        self.key_sum = 0;
+        k
     }
 
     /// A call's constant primitive argument as its ToPropertyKey spelling.

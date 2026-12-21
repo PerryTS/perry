@@ -128,6 +128,26 @@ impl fmt::Display for NativePromiseThread {
     }
 }
 
+/// What a native promise can be rejected with (manifest field `rejects`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NativePromiseRejects {
+    /// Any value the library holds. The default.
+    Any,
+    /// An `Error` the runtime makes from a message: `%Error.prototype%`, own
+    /// `message` and `stack` only (perry-ffi `reject_string`).
+    Error,
+}
+
+impl NativePromiseRejects {
+    /// Canonical manifest spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Error => "error",
+        }
+    }
+}
+
 /// Runtime contract attached to a `promise` native ABI descriptor.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NativePromiseAbi {
@@ -138,6 +158,8 @@ pub struct NativePromiseAbi {
     pub completion: NativePromiseCompletion,
     /// Thread policy for completion requests.
     pub thread: NativePromiseThread,
+    /// What the promise can be rejected with.
+    pub rejects: NativePromiseRejects,
 }
 
 impl NativePromiseAbi {
@@ -147,6 +169,7 @@ impl NativePromiseAbi {
             result: Box::new(result),
             completion: NativePromiseCompletion::Direct,
             thread: NativePromiseThread::Any,
+            rejects: NativePromiseRejects::Any,
         }
     }
 }
@@ -280,6 +303,11 @@ pub enum NativeAbiType {
     /// native code reads the bytes before it returns, writes none and keeps
     /// neither the bytes nor their address. Anything but a byte cell throws
     /// a `TypeError`.
+    ///
+    /// As a return (one `f64` slot, a JS value): a `Uint8Array` the library
+    /// made. The program receives a fresh copy of its bytes over an
+    /// ArrayBuffer of its own (`js_native_abi_bytes_result`), never the
+    /// library's cell; any other value throws a `TypeError`.
     Bytes,
     /// `number?` / `f64?` (ABI 0.6): a number or `undefined`, in one `f64`
     /// slot: the number, or the `undefined` bits. Anything else throws a
@@ -313,7 +341,8 @@ pub struct NativeAbiVersion {
 impl NativeAbiVersion {
     /// The manifest ABI of the v0.5 cycle.
     pub const V0_5: Self = Self { major: 0, minor: 5 };
-    /// ABI 0.6: adds the `bytes` and `number?` (`f64?`) parameter kinds.
+    /// ABI 0.6: adds the `bytes` and `number?` (`f64?`) parameter kinds and
+    /// the `bytes` return kind.
     pub const V0_6: Self = Self { major: 0, minor: 6 };
     /// The manifest ABI this build implements. Bump it with the descriptor
     /// that needs it, and give that descriptor this version in
@@ -457,7 +486,16 @@ impl NativeAbiType {
         }
     }
 
-    /// Number of native ABI slots consumed or produced by this descriptor.
+    /// Number of native ABI slots this descriptor has as a return: `bytes`
+    /// is the span `(ptr, usize)` as a parameter and one JS value here.
+    pub fn return_slot_count(&self) -> usize {
+        match self {
+            Self::Bytes => 1,
+            _ => self.abi_slot_count(),
+        }
+    }
+
+    /// Number of native ABI slots this descriptor has as a parameter.
     pub fn abi_slot_count(&self) -> usize {
         match self {
             Self::Void => 0,
@@ -553,7 +591,6 @@ impl NativeAbiType {
         !matches!(
             self,
             Self::BufferAndLen { .. }
-                | Self::Bytes
                 | Self::OptionalF64
                 | Self::Pod(_)
                 | Self::PodAndCount(_)
@@ -602,6 +639,11 @@ impl fmt::Display for NativeAbiType {
                 Some(ty) => write!(f, "handle<{ty}>"),
                 None => f.write_str("handle"),
             },
+            // The object cache keys signatures by this text: a declared
+            // rejection kind is part of it.
+            Self::Promise(abi) if abi.rejects != NativePromiseRejects::Any => {
+                write!(f, "promise<{}; rejects {}>", abi.result, abi.rejects.as_str())
+            }
             Self::Promise(abi) => write!(f, "promise<{}>", abi.result),
             // Distinct from the strict spelling: the object cache keys native
             // signatures by this text, and the two lower to different guards.
@@ -716,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn bytes_and_optional_number_are_param_only() {
+    fn bytes_and_optional_number_positions() {
         // ABI 0.6: a read-only byte span in two slots, an optional number in one.
         let bytes = NativeAbiType::parse_str("bytes").expect("bytes must parse");
         assert_eq!(bytes, NativeAbiType::Bytes);
@@ -730,9 +772,12 @@ mod tests {
             assert_eq!(n.abi_slot_count(), 1);
             assert_eq!(n.js_type_name(), "number | undefined");
         }
+        // As a return, `bytes` is one JS value.
+        assert!(bytes.is_valid_return());
+        assert_eq!(bytes.return_slot_count(), 1);
+        assert!(!NativeAbiType::OptionalF64.is_valid_return());
         for t in [bytes, NativeAbiType::OptionalF64] {
             assert!(t.is_valid_param());
-            assert!(!t.is_valid_return());
             assert!(!t.is_valid_pod_field());
         }
     }

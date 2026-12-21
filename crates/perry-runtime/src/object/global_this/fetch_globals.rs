@@ -1066,7 +1066,7 @@ pub extern "C" fn js_response_subclass_init(this_box: f64, body: f64, init: f64)
 }
 
 /// `super(a, b)` of a WHATWG Fetch base (`Request`, `Response`, `Headers`,
-/// `Blob`). Their values are registry handles, which carry neither a shape nor
+/// `Blob`, `FormData`). Their values are registry handles, which carry neither a shape nor
 /// a [[Prototype]] of their own, so a handle can never BE a subclass instance.
 /// The receiver the derived `new` already allocated (its shape names the
 /// subclass prototype) stays `this`: the base builds its native storage and
@@ -1091,6 +1091,10 @@ pub(crate) unsafe fn init_fetch_backed_receiver(
         "Request" => global_this_request_thunk(std::ptr::null(), this, arg0, arg1),
         "Response" => global_this_response_thunk(std::ptr::null(), this, arg0, arg1),
         "Blob" => global_this_blob_thunk(std::ptr::null(), this, arg0, arg1),
+        "FormData" => match crate::object::fetch_prototypes::new_form_data() {
+            Some(form) => form,
+            None => return false,
+        },
         _ => return false,
     };
     attach_fetch_handle_to_this(this_h.get_nanbox_f64(), handle);
@@ -1831,7 +1835,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         }
     }
     match kind {
-        Some(name @ ("Request" | "Response" | "Headers" | "Blob")) => {
+        Some(name @ ("Request" | "Response" | "Headers" | "Blob" | "FormData")) => {
             let arg0 = if args_len >= 1 && !args_ptr.is_null() {
                 *args_ptr
             } else {

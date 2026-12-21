@@ -188,6 +188,10 @@ impl<'a> Gen<'a> {
         // A branch that always leaves: its writes reach only where
         // it jumps to (`narrow_leave`).
         let pre = self.narrow_snapshot();
+        // The else branch runs instead of this one: it starts from here
+        // (`narrow_arm_start`), and after the `if` a narrowing is written
+        // when either branch wrote it (`narrow_arms_join`).
+        let start = self.narrow_written_all();
         let k = self.narrow_guard(fx, condition, true);
         // `if (__step_is_error)`: a plain-async step's error arm.
         let arm = match condition {
@@ -210,8 +214,10 @@ impl<'a> Gen<'a> {
         }
         self.narrow_pop(k);
         self.narrow_leave(then_branch, pre);
+        let after_then = self.narrow_written_all();
         self.own_guard_done(own);
         if let Some(e) = else_branch {
+            self.narrow_arm_start(&start);
             let else_live = if special {
                 fx.live
             } else {
@@ -228,6 +234,12 @@ impl<'a> Gen<'a> {
             self.narrow_pop(k);
             self.narrow_leave(e, pre);
         }
+        let after_else = if else_branch.is_some() {
+            self.narrow_written_all()
+        } else {
+            start
+        };
+        self.narrow_arms_join(&[after_then, after_else]);
         self.last_if_test = Some((t, then_test, else_test, special));
     }
 
@@ -774,7 +786,38 @@ impl<'a> Gen<'a> {
                         self.m.switch_runs.insert(f, (j as u32, labels));
                     }
                 }
+                // A case is entered by the dispatch (the state after the
+                // discriminant) or by falling through from the one before
+                // it; one that ends in `break`, `return` or `throw` hands
+                // its writes to the code after the `switch` only. Only when
+                // no case test can write (a literal or a local read).
+                let excl = cases.iter().all(|c| {
+                    c.test.as_ref().is_none_or(|t| {
+                        matches!(
+                            t,
+                            Expr::Integer(_)
+                                | Expr::Number(_)
+                                | Expr::String(_)
+                                | Expr::Bool(_)
+                                | Expr::Null
+                                | Expr::Undefined
+                                | Expr::LocalGet(_)
+                        )
+                    })
+                });
+                let start = self.narrow_written_all();
+                let mut ends: Vec<Vec<bool>> = vec![start.clone()];
+                let mut prev: Option<Vec<bool>> = None;
                 for (i, c) in cases.iter().enumerate() {
+                    if excl {
+                        let mut entry = start.clone();
+                        if let Some(p) = &prev {
+                            for (e, w) in entry.iter_mut().zip(p) {
+                                *e |= *w;
+                            }
+                        }
+                        self.narrow_arm_start(&entry);
+                    }
                     if let Some(t) = &c.test {
                         let tv = self.expr_zs(fx, t);
                         self.m.identity(tv, IdentityRoute::Switch);
@@ -791,6 +834,12 @@ impl<'a> Gen<'a> {
                     self.stmts(fx, &c.body);
                     self.narrow_pop(g3);
                     self.m.clause = clause;
+                    let end = self.narrow_written_all();
+                    prev = (!narrow::always_exits(&c.body)).then(|| end.clone());
+                    ends.push(end);
+                }
+                if excl {
+                    self.narrow_arms_join(&ends);
                 }
                 self.jumps -= 1;
             }

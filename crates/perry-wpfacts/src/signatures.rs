@@ -195,16 +195,9 @@ pub(crate) fn collect(
     if m.aborted {
         return;
     }
-    // Instance copies of every summarized node.
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     let all = |n: NodeId| -> Vec<NodeId> {
         std::iter::once(n)
-            .chain(copies.get(&n).into_iter().flatten().copied())
+            .chain(g.copies.of(n).iter().copied())
             .collect()
     };
     // A node the solve did not create (`NO_NODE`, a unit's missing
@@ -225,6 +218,7 @@ pub(crate) fn collect(
             .unwrap_or(Rep::Boxed)
     };
     let binding_nodes = crate::bindings::BindingNodes::new(m);
+    let insts_of = InstsOf::new(m);
     // The function token's body index of every function.
     let mut sigs: std::collections::BTreeMap<(u32, u32), Signature> = Default::default();
     // Each typed body's literal defaults (§4.1): the caller applies them.
@@ -298,11 +292,9 @@ pub(crate) fn collect(
         }
         let mut ret = rep_at(f.ret);
         let mut this_nodes = vec![f.this];
-        for it in &m.sum.insts {
-            if it.f as usize == fx {
-                ret = Rep::join(ret, rep1(it.ret));
-                this_nodes.push(it.this);
-            }
+        for it in insts_of.of(fx) {
+            ret = Rep::join(ret, rep1(it.ret));
+            this_nodes.push(it.this);
         }
         if (!m.record_signatures || hir.closure) && matches!(ret, Rep::Record(_)) {
             ret = Rep::Boxed;
@@ -316,13 +308,7 @@ pub(crate) fn collect(
         let ret_zero_tol = m.zs_record
             && matches!(ret, Rep::I32)
             && std::iter::once(f.ret)
-                .chain(
-                    m.sum
-                        .insts
-                        .iter()
-                        .filter(|it| it.f as usize == fx)
-                        .map(|it| it.ret),
-                )
+                .chain(insts_of.of(fx).map(|it| it.ret))
                 .any(|n| n != crate::model::NO_NODE && m.nodes[n as usize].zs_tol());
         let sig = Signature {
             params,
@@ -465,6 +451,28 @@ pub(crate) fn collect(
     }
 }
 
+/// The summary instances of each function, in instance order.
+struct InstsOf<'m> {
+    insts: &'m [crate::summary::Inst],
+    of: crate::pts::FxHashMap<crate::model::FnIdx, Vec<u32>>,
+}
+
+impl<'m> InstsOf<'m> {
+    fn new(m: &'m crate::model::Model) -> Self {
+        let insts = &m.sum.insts;
+        let mut of: crate::pts::FxHashMap<_, Vec<u32>> = Default::default();
+        for (i, it) in insts.iter().enumerate() {
+            of.entry(it.f).or_default().push(i as u32);
+        }
+        InstsOf { insts, of }
+    }
+
+    fn of(&self, f: usize) -> impl Iterator<Item = &'m crate::summary::Inst> + '_ {
+        let of = self.of.get(&(f as crate::model::FnIdx)).into_iter();
+        of.flatten().map(|&i| &self.insts[i as usize])
+    }
+}
+
 /// What the integer webs (`int_webs`) know of a call before any signature
 /// exists: per source call `(module, offset)`, its one body
 /// (`call_targets`), and the interval of that body's result when a signature
@@ -472,13 +480,8 @@ pub(crate) fn collect(
 /// copies and the instances' results).
 pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs::Borders {
     let m = &g.m;
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     let live = |n: NodeId| (n as usize) < m.nodes.len();
+    let insts_of = InstsOf::new(m);
     let mut ret: std::collections::HashMap<(u32, u32), Option<(i64, i64)>> = Default::default();
     for (fx, f) in m.funcs.iter().enumerate() {
         if f.func_id == u32::MAX {
@@ -491,8 +494,8 @@ pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs:
             continue;
         }
         let nodes: Vec<NodeId> = std::iter::once(f.ret)
-            .chain(copies.get(&f.ret).into_iter().flatten().copied())
-            .chain(m.sum.insts.iter().filter(|it| it.f as usize == fx).map(|it| it.ret))
+            .chain(g.copies.of(f.ret).iter().copied())
+            .chain(insts_of.of(fx).map(|it| it.ret))
             .collect();
         if !nodes.iter().all(|&n| live(n)) {
             continue;
@@ -533,16 +536,9 @@ fn resolve<'g>(
     g: &'g Gen<'_>,
     sites: &[SiteFacts],
 ) -> std::collections::BTreeMap<(u32, u32), (Target, Vec<&'g CallSiteRec>)> {
-    let m = &g.m;
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     let all = |n: NodeId| -> Vec<NodeId> {
         std::iter::once(n)
-            .chain(copies.get(&n).into_iter().flatten().copied())
+            .chain(g.copies.of(n).iter().copied())
             .collect()
     };
     let mut by_key: std::collections::BTreeMap<(u32, u32), Vec<&CallSiteRec>> = Default::default();

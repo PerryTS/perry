@@ -822,6 +822,11 @@ pub extern "C" fn js_typed_array_copy_within(
     if ta.is_null() {
         return ta;
     }
+    // Each conversion can run a `valueOf` that collects: the operands are read
+    // from their roots, and the receiver (which does not move) stays alive.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_raw_mut_ptr(ta);
+    let args = scope.root_args(&[target_value, start_value, end_value]);
     unsafe {
         let len = crate::buffer::store::validated_length(ta as usize) as i64;
         let rel = |v: f64| -> i64 {
@@ -841,12 +846,12 @@ pub extern "C" fn js_typed_array_copy_within(
         };
         // `end` defaults to len when the argument is undefined.
         let end_is_undefined = crate::value::JSValue::from_bits(end_value.to_bits()).is_undefined();
-        let to = rel(target_value);
-        let from = rel(start_value);
+        let to = rel(args.at(0));
+        let from = rel(args.at(1));
         let final_ = if end_is_undefined {
             len
         } else {
-            rel(end_value)
+            rel(args.at(2))
         };
         let count = (final_ - from).min(len - to);
         if count <= 0 {

@@ -159,6 +159,9 @@ impl<'a> Gen<'a> {
                 let val = self.load(it, one);
                 let mv = self.m.map_vals(t);
                 self.m.edge(val, mv);
+                // R-MAP-GET-KEY: under every key (`map_common`).
+                let mc = self.m.map_common(t);
+                self.m.edge(val, mc);
                 let zero = Key::Named(self.m.atom("0"));
                 let key = self.load(it, zero);
                 let mk = self.m.map_keys(t);

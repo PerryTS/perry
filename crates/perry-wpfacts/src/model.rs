@@ -2550,6 +2550,10 @@ pub struct Model {
     /// exports itself (those shadow every `export *`).
     pub star_from: FxHashMap<Tok, Vec<Tok>>,
     pub ns_own: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// The names of `ns_own` a module exports to its other units only
+    /// (`DeclUnitView::unit_exports`, §12.3): no namespace key, so no
+    /// namespace read resolves them (`derive::callee::resolve_export`).
+    pub ns_unit_only: crate::pts::FxHashSet<(Tok, Atom)>,
     pub all_fields: FxHashMap<Tok, NodeId>,
     /// `Model::hole`: what an Array's iteration reads at a hole.
     pub holes: FxHashMap<Tok, NodeId>,
@@ -2683,6 +2687,13 @@ pub struct Model {
     /// a descriptor map that gained a key after birth defines under a
     /// computed key, as before the rule.
     pub mapkeys_sabotage: bool,
+    /// Negative control of rule R-DESCS-KEYED (`PERRY_FACTS_SABOTAGE=desckey`):
+    /// every value is described by the merged descriptor.
+    pub desckey_sabotage: bool,
+    /// Wrong-fact control of rule R-DESCS-KEYED
+    /// (`PERRY_FACTS_SABOTAGE=desckey-wrong`, verify-facts must stop): a map
+    /// lacks the accessor names of its object.
+    pub desckey_wrong: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
@@ -2701,10 +2712,17 @@ pub struct Model {
     pub dv_kind_sabotage: bool,
     /// Wrong-fact control: a nested concatenation names a different key.
     pub concat_sabotage: bool,
+    /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
+    /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
+    pub key_concat_sabotage: bool,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
     pub symfor_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=fnkindproto`): an async,
+    /// generator or async-generator function is claimed to be born with
+    /// `%Function.prototype%` (rule FN-KIND-PROTO off, and wrong).
+    pub fn_kind_sabotage: bool,
     /// Negative control of rule R-NS-PRIM-CALL
     /// (`PERRY_FACTS_SABOTAGE=nsprimcall`): a method call of a namespace member
     /// declared as a primitive is the generic unknown static again.
@@ -2863,6 +2881,20 @@ pub struct Model {
     /// Maps whose every content write is a modelled `set`
     /// (`Model::map_born`, `Model::map_open`).
     pub map_closed: crate::pts::FxHashSet<Tok>,
+    /// Rule R-MAP-GET-KEY: the common value node of a closed Map: what a
+    /// `set` under a key that is no String constant stored, and what its
+    /// constructor stored (`Model::map_common`).
+    pub map_common: FxHashMap<Tok, NodeId>,
+    /// Rule R-MAP-GET-KEY: the value node of a closed Map per String
+    /// constant key (`Model::map_key_vals`); the common node flows in.
+    pub map_key_vals: FxHashMap<(Tok, Atom), NodeId>,
+    /// The edges `Cons::MapKeyed` made: (key node, Map, value or result
+    /// node, key atom or `Atom::MAX` for the any-key edge).
+    pub map_keyed_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, Atom)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=mapgetkey`): a key's value
+    /// node misses the common node, so `get` under a constant key reads
+    /// only the values `set` stored under that constant.
+    pub map_get_key_sabotage: bool,
     /// Store sites of `a[i] = v` whose element stores `Cons::LenIndex`
     /// judges against the birth length (`Model::arr_len_store`).
     pub indexed_store_sites: crate::pts::FxHashSet<SiteId>,
@@ -4126,6 +4158,21 @@ pub struct Model {
     /// `settle_for_in`; the set dedups.
     pub own_names_on: Vec<(Tok, NodeId)>,
     pub own_names_seen: crate::pts::FxHashSet<(Tok, NodeId)>,
+    /// Rule R-DESCS-KEYED (`solve/own_descs.rs`): the objects described key
+    /// by key, checked again in `settle_own_descs`; the set dedups.
+    pub own_descs_on: Vec<crate::solve::own_descs::DescsUse>,
+    pub own_descs_seen: crate::pts::FxHashSet<crate::solve::own_descs::DescsUse>,
+    /// The template of the map of an object born at a template (no key), or
+    /// of its descriptor of a key.
+    pub descs_tmpls: crate::pts::FxHashMap<(TmplId, Tok, Option<Atom>), TmplId>,
+    /// Map -> the object it describes.
+    pub descs_maps: crate::pts::FxHashMap<Tok, Tok>,
+    /// (map, result node) given.
+    pub descs_given: crate::pts::FxHashSet<(Tok, NodeId)>,
+    /// (map, key) whose field holds its descriptor.
+    pub descs_done: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// The value, getter and setter nodes of (object, key).
+    pub descs_read: crate::pts::FxHashMap<(Tok, Atom), [NodeId; 3]>,
     /// FORIN1: (key node, stored value, constant) of a for-in keyed store
     /// made per String constant of its key (`Cons::StoreKeyed`).
     pub keyed_named: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,

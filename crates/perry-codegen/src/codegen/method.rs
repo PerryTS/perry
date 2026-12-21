@@ -483,6 +483,14 @@ pub(super) fn compile_method(
         method_body,
         &method_boxed_vars,
     );
+    // The ones the body also writes: proven `let`s, added to that set below.
+    let facts_number_written_params = super::facts_number_locals::facts_number_written_params(
+        &cross_module.wpfacts,
+        &method.params,
+        method_body,
+        &method_boxed_vars,
+        method.is_async || method.is_generator || method.was_plain_async || generator_owner,
+    );
     let (this_slot, locals): (String, HashMap<u32, String>) = {
         let blk = lf.block_mut(0).unwrap();
         let this_slot = blk.alloca(DOUBLE);
@@ -503,7 +511,8 @@ pub(super) fn compile_method(
             } else {
                 format!("%arg{}", p.id)
             };
-            let number = facts_number_params.contains(&p.id);
+            let number =
+                facts_number_params.contains(&p.id) || facts_number_written_params.contains(&p.id);
             let slot = super::arguments::store_param_slot(
                 blk,
                 p,
@@ -620,12 +629,14 @@ pub(super) fn compile_method(
         &mut native_facts.representation.number_by_construction_locals,
         &mut code_unit_locals,
     );
-    let facts_number_lets = super::facts_number_locals::facts_number_lets(
+    let mut facts_number_lets = super::facts_number_locals::facts_number_lets(
         &cross_module.wpfacts,
         method_body,
         &method_boxed_vars,
         module_globals,
     );
+    // A written Number parameter is a proven `let` (its root was never bound).
+    facts_number_lets.extend(facts_number_written_params.iter().copied());
     super::helpers::drop_number_local_root_slots(&mut shadow_slot_map, &facts_number_lets);
     super::helpers::drop_number_local_root_slots(
         &mut shadow_slot_map,
@@ -741,6 +752,9 @@ pub(super) fn compile_method(
         index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
             &method.body,
             &method.params,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
         ),
         const_string_locals: std::collections::HashMap::new(),
         const_number_locals: std::collections::HashMap::new(),
@@ -1353,8 +1367,13 @@ pub(super) fn compile_method(
                             super::facts_number_locals::emit_param_witnesses(
                                 &mut ctx,
                                 &facts_number_params,
+                                &facts_number_written_params,
                             );
-                            super::facts_rep::bind_params(&mut ctx, &facts_number_params);
+                            super::facts_rep::bind_params(
+                                &mut ctx,
+                                &facts_number_params,
+                                &facts_number_written_params,
+                            );
                             stmt::lower_stmts(&mut ctx, method_body).with_context(|| {
                                 format!("lowering body of method '{}::{}'", class.name, method.name)
                             })?;
@@ -1829,8 +1848,12 @@ pub(super) fn compile_method(
     crate::expr::numeric_order::parameters_ready(&mut ctx, &method.params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
-    super::facts_number_locals::emit_param_witnesses(&mut ctx, &facts_number_params);
-    super::facts_rep::bind_params(&mut ctx, &facts_number_params);
+    super::facts_number_locals::emit_param_witnesses(
+        &mut ctx,
+        &facts_number_params,
+        &facts_number_written_params,
+    );
+    super::facts_rep::bind_params(&mut ctx, &facts_number_params, &facts_number_written_params);
     if !method.is_async && !method.is_generator {
         ctx.method_home_local = crate::expr::super_method::elided_method_home(&ctx, method_body);
     }

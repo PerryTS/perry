@@ -21,6 +21,10 @@ crate-type = ["rlib"]
 # runtime without a compiled program. Enable ONLY from [dev-dependencies];
 # the realm link-graph gate asserts a release program never carries them.
 test-layout-descriptors = []
+# The realm declaration guard (`perry_runtime::declaration_guard`), for test
+# crates that link providers of the runtime's hooks. Enable ONLY from
+# [dev-dependencies].
+declaration-guard = []
 # Experimental host-owned ordinary-value foundation; explicit install opt-in.
 external-gc = []
 # Explicit renderer native exotic objects on the shared host heap.

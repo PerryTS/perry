@@ -498,11 +498,9 @@ pub(crate) extern "C" fn buffer_prototype_to_string(
     {
         crate::collection_iter::throw_type_error("argument must be a buffer");
     }
-    let args = if args.is_null() || argc == 0 {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(args, argc) }
-    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let args = unsafe { scope.root_args_raw(args, argc) };
     unsafe {
         crate::object::buffer_dispatch::buffer_to_string_call(
             addr as *mut crate::buffer::BufferHeader,
@@ -539,22 +537,18 @@ extern "C" fn buffer_prototype_method_thunk(
             "The \"this\" argument must be an instance of Buffer or Uint8Array.",
         );
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let args = unsafe { scope.root_args_raw(args, argc) };
     // The search methods keep `Buffer.prototype`'s arguments on a plain
     // `Uint8Array` receiver too.
     if matches!(*method, "indexOf" | "lastIndexOf" | "includes") {
-        let args = if args.is_null() || argc == 0 {
-            &[][..]
-        } else {
-            unsafe { std::slice::from_raw_parts(args, argc) }
-        };
         return unsafe { crate::object::buffer_dispatch::node_buffer_search(addr, method, args) };
     }
     // The [[Get]] that produced this closure already passed the receiver's
     // own members, so the body runs without consulting them again.
     unsafe {
-        crate::object::buffer_dispatch::dispatch_builtin_buffer_body(
-            addr, method, args, argc, false,
-        )
+        crate::object::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
     }
 }
 

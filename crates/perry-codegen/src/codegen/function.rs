@@ -948,6 +948,18 @@ pub(super) fn compile_function(
         &f.body,
         &boxed_vars,
     );
+    // The ones the body also writes: proven `let`s, added to that set below.
+    let facts_number_written_params = super::facts_number_locals::facts_number_written_params(
+        &cross_module.wpfacts,
+        &f.params,
+        &f.body,
+        &boxed_vars,
+        f.is_async
+            || f.is_generator
+            || f.was_plain_async
+            || cross_module.local_generator_funcs.contains(&f.id)
+            || cross_module.async_step_closures.contains(&f.id),
+    );
     let mut spec_i32_param_slots: HashMap<u32, String> = HashMap::new();
     let mut bound_param_slots: HashSet<u32> = HashSet::new();
     // Each parameter's alloca, bound as a root below once the Number-local
@@ -1311,12 +1323,15 @@ pub(super) fn compile_function(
         &mut native_facts.representation.number_by_construction_locals,
         &mut code_unit_locals,
     );
-    let facts_number_lets = super::facts_number_locals::facts_number_lets(
+    let mut facts_number_lets = super::facts_number_locals::facts_number_lets(
         &cross_module.wpfacts,
         &f.body,
         &boxed_vars,
         module_globals,
     );
+    // A written Number parameter is a proven `let`; the parameters are bound
+    // as roots only after the drop below, so it never owns a root slot.
+    facts_number_lets.extend(facts_number_written_params.iter().copied());
     // A Number-by-construction local cannot ever hold a GC pointer, so it
     // must not pay the root-slot protocol on every assignment.  The shadow
     // map is initially conservative because it is built before the
@@ -1487,9 +1502,18 @@ pub(super) fn compile_function(
         guarded_discriminant_aliases: HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
         module_global_transfers: &cross_module.module_global_transfers,
-        reassigned_locals: crate::collectors::reassigned_locals(&f.body),
+        reassigned_locals: crate::collectors::reassigned_locals_and_globals(
+            &f.body,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
+        ),
         index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
-            &f.body, &f.params,
+            &f.body,
+            &f.params,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
         ),
         const_string_locals: std::collections::HashMap::new(),
         const_number_locals: std::collections::HashMap::new(),
@@ -2038,8 +2062,12 @@ pub(super) fn compile_function(
     crate::expr::numeric_order::parameters_ready(&mut ctx, &f.params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
-    super::facts_number_locals::emit_param_witnesses(&mut ctx, &facts_number_params);
-    super::facts_rep::bind_params(&mut ctx, &facts_number_params);
+    super::facts_number_locals::emit_param_witnesses(
+        &mut ctx,
+        &facts_number_params,
+        &facts_number_written_params,
+    );
+    super::facts_rep::bind_params(&mut ctx, &facts_number_params, &facts_number_written_params);
     if let Some(module) = finish_module {
         super::static_fields::init_static_fields_late(&mut ctx, module)?;
     }

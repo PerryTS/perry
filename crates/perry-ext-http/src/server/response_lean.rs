@@ -5,7 +5,7 @@
 use super::response::ResponseState;
 use super::response_payload::{self as heap, Key};
 use super::turnloop_serve;
-use super::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
+use super::types::{PTR_MASK, TAG_UNDEFINED};
 use perry_ext_net::native_transport::{self, RootedSocket};
 use perry_ffi::{JsValue, StringHeader, TransientRootScope};
 
@@ -163,7 +163,24 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
         let Some(name) = text(JsValue::from_bits(pair[0]), &mut k) else {
             return None;
         };
-        let Some(text) = text(JsValue::from_bits(pair[1]), &mut v) else {
+        let value = JsValue::from_bits(pair[1]);
+        if value.is_number() && name.eq_ignore_ascii_case(b"content-length") {
+            // Only safe integers have the same decimal spelling in both paths.
+            let n = value.to_number();
+            if !(0.0..=9_007_199_254_740_991.0).contains(&n) || n.fract() != 0.0 {
+                return None;
+            }
+            let n = n as u64;
+            if length.replace(n).is_some() {
+                return None;
+            }
+            head.extend_from_slice(name);
+            head.extend_from_slice(b": ");
+            push_number(&mut head, n);
+            head.extend_from_slice(b"\r\n");
+            continue;
+        }
+        let Some(text) = text(value, &mut v) else {
             return None;
         };
         if name.is_empty()
@@ -274,24 +291,38 @@ pub(crate) fn end(handle: i64, chunk: f64, callback: i64) -> bool {
     let owner = scope.root_addr(handle);
     let callback = scope.root_addr(callback);
     let seq = state_slot(state, Key::Seq).to_number() as u64;
-    let Some(body) = jsvalue_to_body_bytes(chunk) else {
+    let mut short = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+    let Some(body) = text(body, &mut short) else {
         return false;
     };
     let mut unused = [0; perry_ffi::SHORT_STRING_MAX_LEN];
     let Some(head) = text(fields[Field::Header as usize], &mut unused) else {
         return false;
     };
-    let mut bytes = Vec::with_capacity(head.len() + body.len());
-    bytes.extend_from_slice(head);
-    bytes.extend_from_slice(&body);
+    // Own the wire bytes before the flush callback can trigger collection.
+    let body_len = body.len() as u64;
+    let len = head.len() + body.len();
+    let mut inline = [0u8; 512];
+    let mut large;
+    let bytes = if len <= inline.len() {
+        let packet = &mut inline[..len];
+        packet[..head.len()].copy_from_slice(head);
+        packet[head.len()..].copy_from_slice(body);
+        &*packet
+    } else {
+        large = Vec::with_capacity(len);
+        large.extend_from_slice(head);
+        large.extend_from_slice(body);
+        large.as_slice()
+    };
     let req = (fields[Field::Req as usize].bits() & PTR_MASK) as i64;
     let socket = RootedSocket::new(f64::from_bits(state_slot(state, Key::Socket).bits()));
-    if turnloop_serve::committed_length(&socket, seq) != Some(body.len() as u64) {
+    if turnloop_serve::committed_length(&socket, seq) != Some(body_len) {
         return false;
     }
     super::request::mark_connection_written(req);
     unsafe { js_node_http_response_mark_ended(value(owner.get())) };
-    turnloop_serve::send_committed(&socket, seq, &bytes, body.len() as u64, &mut || {
+    turnloop_serve::send_committed(&socket, seq, bytes, body_len, &mut || {
         super::response_end::lean_flush_callback(value(owner.get()), callback.get())
     });
     true

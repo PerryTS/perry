@@ -382,28 +382,27 @@ unsafe fn declared_chain_call(
     {
         return None;
     }
-    // The roots keep the cells alive and are not read back: `addr` and the
-    // argument buffer stay valid because no byte cell moves.
+    // `addr` stays valid because no byte cell moves; the body reads its
+    // arguments from their roots.
     let scope = crate::gc::RuntimeHandleScope::new();
     scope.root_nanbox_f64(recv);
     debug_assert!(is_non_moving_cell(addr), "a typed-array receiver can move");
+    let rooted = scope.root_args(args);
     for &arg in args.iter().filter(|&&arg| !is_plain_value(arg)) {
-        scope.root_nanbox_f64(arg);
         debug_assert!(
             is_non_moving_cell((arg.to_bits() & POINTER_MASK) as usize),
             "a typed-array argument can move"
         );
     }
     if crate::buffer::is_registered_buffer(addr) {
-        Some(super::dispatch_buffer_method(
-            addr, name, args_ptr, args_len,
+        Some(crate::typedarray_hook_slots::buffer_dispatch()(
+            addr, name, rooted,
         ))
     } else {
         crate::typedarray_hook_slots::dispatch_typed_array_method(
             addr as *mut TypedArrayHeader,
             name,
-            args_ptr,
-            args_len,
+            rooted,
         )
     }
 }

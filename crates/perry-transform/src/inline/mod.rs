@@ -59,6 +59,7 @@ pub(crate) use super_detect::MAX_INLINE_EXPR_RECURSION_DEPTH;
 pub(crate) use super_detect::{enter_inline_expr_recursion, method_contains_lexical_super};
 
 use crate::local_occurrences::WriteCensus;
+use perry_hir::source_positions::ForeignPositions;
 use perry_hir::types::{FuncId, LocalId, Type};
 use perry_hir::{Class, Expr, Function, Module, Stmt};
 use std::collections::{HashMap, HashSet};
@@ -157,13 +158,16 @@ pub fn inline_functions_with_class_ids(
     let first_fresh_id = find_max_local_id_in_module(module).saturating_add(1);
     let span_remaps = crate::source_spans::RemapSession::start(first_fresh_id);
     let _effects = crate::effects::Session::start(module);
+    let mut positions = ForeignPositions::new(module);
     inline_functions_inner(
         module,
         extra_methods,
         extra_class_fields,
         extra_anon_classes,
         next_class_id,
+        &mut positions,
     );
+    positions.settle(module);
     span_remaps.finish(&mut module.local_source_spans);
 }
 
@@ -307,6 +311,7 @@ fn inline_functions_inner(
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
     next_class_id: &mut u32,
+    positions: &mut ForeignPositions,
 ) {
     // ── Cross-module anon-class propagation ──
     // Anon-shape classes (`__AnonShape_<hash>`) are content-addressed by
@@ -464,6 +469,7 @@ fn inline_functions_inner(
                 let frame_ids = frame_ids
                     .get_or_insert_with(|| perry_hir::lexical_frames::FrameIds::new(module));
                 perry_hir::lexical_frames::relocated_class(&mut cloned, frame_ids);
+                positions.class(&mut cloned);
                 module.classes.push(cloned);
             }
         }
@@ -604,7 +610,11 @@ fn inline_functions_inner(
     // adding one eagerly ran module bodies Node runs later or never, and in
     // an import cycle re-entered a module whose exports were not populated.
     let mut pending_extern_imports = extern_imports::PendingExternImports::default();
-    method_candidates.extend(extra_methods.iter().filter_map(|(k, v)| {
+    // In the order of their names: the positions a candidate gets are the
+    // same in every compile.
+    let mut foreign: Vec<_> = extra_methods.iter().collect();
+    foreign.sort_unstable_by_key(|&(k, _)| k);
+    method_candidates.extend(foreign.into_iter().filter_map(|(k, v)| {
         if !prototype_facts.method_table_is_stable(&module.classes, &k.0) {
             return None;
         }
@@ -625,6 +635,7 @@ fn inline_functions_inner(
         if !renames.is_empty() {
             cross_module::rename_externs(&mut candidate.func.body, &renames);
         }
+        positions.provisional(&mut candidate.func);
         Some((k.clone(), candidate))
     }));
     for class in &module.classes {

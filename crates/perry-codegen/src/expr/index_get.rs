@@ -1228,16 +1228,33 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // tracked fresh views with proven/guarded element bounds. All
                 // aliases, reassigned locals, and unknown bounds stay on the
                 // runtime helper, with artifact evidence for the fallback.
+                //
+                // `js_typed_array_get` takes a cell address, so only a view
+                // binding no assignment can replace hands it one. The declared
+                // kind of any other binding is a hint: its value may be a
+                // string, a number or `null`, whose masked bits are no address.
+                // That receiver keeps its tag in the guarded inline read an
+                // `any` receiver takes, and its misses the complete `[[Get]]`.
+                let proven = matches!(
+                    object.as_ref(),
+                    Expr::LocalGet(id)
+                        if ctx.receiver_descriptors.contains_buffer_view(id)
+                            && !ctx.reassigned_locals.contains(id)
+                );
                 return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
-                    let blk = ctx.block();
-                    let arr_bits = blk.bitcast_double_to_i64(&vals[0]);
-                    let arr_i64 = blk.and(I64, &arr_bits, POINTER_MASK_I64);
-                    let idx_i32 = blk.fptosi(DOUBLE, &vals[1], I32);
-                    let result = blk.call(
-                        DOUBLE,
-                        "js_typed_array_get",
-                        &[(I64, &arr_i64), (I32, &idx_i32)],
-                    );
+                    let result = if proven {
+                        let blk = ctx.block();
+                        let arr_bits = blk.bitcast_double_to_i64(&vals[0]);
+                        let arr_i64 = blk.and(I64, &arr_bits, POINTER_MASK_I64);
+                        let idx_i32 = blk.fptosi(DOUBLE, &vals[1], I32);
+                        blk.call(
+                            DOUBLE,
+                            "js_typed_array_get",
+                            &[(I64, &arr_i64), (I32, &idx_i32)],
+                        )
+                    } else {
+                        lower_inline_dyn_typed_array_get(ctx, &vals[0], &vals[1], false)
+                    };
                     let slow = LoweredValue::js_value(result.clone());
                     ctx.record_lowered_value_with_access_mode(
                         "TypedArrayGet",

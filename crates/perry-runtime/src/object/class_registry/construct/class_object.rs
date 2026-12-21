@@ -19,22 +19,26 @@ unsafe fn construct_class_object_entry(
 ) -> f64 {
     // Root the class object: its pointer is both the constructor value and
     // the private-brand identity for the instance.
+    // The arguments are rooted with them, before anything can collect: the
+    // birth allocates and a Proxy newTarget's `prototype` get runs JS. The
+    // caller's buffer is read here and never again.
     let scope = crate::gc::RuntimeHandleScope::new();
     let class_handle = scope.root_nanbox_f64(func_value);
     let new_target = scope.root_nanbox_f64(new_target);
+    let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
     let obj = crate::value::JSValue::from_bits(class_handle.get_nanbox_f64().to_bits())
         .as_pointer::<ObjectHeader>();
     let class_cid = js_object_get_class_id(obj);
     // The template's own record, named by the class object; an image
     // static, so it stays put across every allocation below.
     let cell = unsafe { super::super::field_get_set::class_object_template_cell(obj) };
-    let birth_args = if args_ptr.is_null() {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(args_ptr, args_len) }
-    };
-    let inst =
-        construct_class_object_instance(class_handle.get_nanbox_f64(), class_cid, cell, birth_args);
+    // The birth reads only numeric arguments (its layout variant).
+    let inst = construct_class_object_instance(
+        class_handle.get_nanbox_f64(),
+        class_cid,
+        cell,
+        &args.to_vec(),
+    );
     // #7280: root the instance across the replay — see the long note
     // in `construct_registered_class_ref`. The replay runs a user
     // constructor body, so a bare `*mut ObjectHeader` held across it
@@ -42,6 +46,7 @@ unsafe fn construct_class_object_entry(
     // address. Reproduced by `new C()` where `C = mk()` is a class
     // EXPRESSION value.
     let inst_handle = scope.root_raw_mut_ptr(inst);
+    crate::gc::collection_point("construct.class_object.birth");
     // GetPrototypeFromConstructor runs before the body. A returned object is
     // left alone; only the provisional receiver inherits newTarget.prototype.
     if new_target.get_nanbox_f64().to_bits() != class_handle.get_nanbox_f64().to_bits() {
@@ -80,13 +85,15 @@ unsafe fn construct_class_object_entry(
     let prev_current_new_target =
         CURRENT_NEW_TARGET.with(|value| value.replace(active_new_target.to_bits()));
     let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
+    // Nothing between here and the replay can collect.
+    let replay_args = args.to_vec();
     let ctor_result = inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
         super::super::class_constructors::construct_class_object_resolved(
             class_handle.get_nanbox_f64(),
             class_cid,
             inst,
-            args_ptr,
-            args_len,
+            replay_args.as_ptr(),
+            replay_args.len(),
             entry,
             capture_slot,
         )

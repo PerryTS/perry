@@ -211,6 +211,9 @@ pub struct Gen<'a> {
     /// NDISP2: every HIR-specialized member op (`member_ops`).
     pub(crate) member_ops: Vec<crate::member_ops::MemberOp>,
     pub(crate) element_sites: Vec<ElementSite>,
+    /// Every run's copy of each shared body node, for the derive: empty
+    /// until the solve has ended (`copies::Copies`).
+    pub(crate) copies: crate::copies::Copies,
     /// Check mode: every `+`, `-`, `*` operation (`zero_absorbs`).
     pub(crate) binary_sites: Vec<crate::zero_absorbs::BinarySite>,
     /// `(module, element_offset, value node)` of every `IndexGet` copy
@@ -521,8 +524,13 @@ pub struct Gen<'a> {
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=nsvarearly` (negative control): rule
+    /// R-NS-VAR-EARLY (`link_exports`) gives no export its `undefined`.
+    pub ns_var_early_sabotage: bool,
     /// Negative control `extresult` (`Gen::native_call`).
     pub ext_result_sabotage: bool,
+    /// Negative control `extbytes` (`native_call`).
+    pub ext_bytes_sabotage: bool,
     /// Negative control `uirow`: a perry/ui callback is called with no
     /// arguments (R-UI-ROW).
     pub ui_row_sabotage: bool,
@@ -606,6 +614,10 @@ pub struct Gen<'a> {
     /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
     /// is held by nothing after the operator. Taken by `expr`.
     pub conv_operand: bool,
+    /// Rule R-KEY-CONCAT: the address of the `+` (or template part) whose
+    /// value is directly a computed member key (`Gen::key_expr`), or of a
+    /// direct sum operand of one; 0 = none. Taken by the `+` it names.
+    pub(crate) key_sum: usize,
     /// R-DV-READONLY: the `.buffer` read node (and its offset) of the
     /// `new DataView` being generated (`gen_expr/classes/construct.rs`).
     pub(crate) dv_buf_arg: Option<(NodeId, u32)>,
@@ -641,6 +653,8 @@ pub struct Gen<'a> {
     /// branch's writes are dropped from the reads after it, also a branch
     /// that falls through to them.
     pub leaving_write_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=narrowelse`: exclusive arms (`narrow_arms_join`) keep only the last arm's writes.
+    pub narrow_else_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=vardeclwrite`): a loop's
     /// `var` declarators are not writes of the local
     /// (`Gen::narrow_enter_loop`).
@@ -1037,6 +1051,7 @@ impl<'a> Gen<'a> {
             store_sites: Vec::new(),
             folded_sites: Vec::new(),
             member_ops: Vec::new(),
+            copies: Default::default(),
             element_sites: Vec::new(),
             binary_sites: Vec::new(),
             element_values: Vec::new(),
@@ -1155,7 +1170,9 @@ impl<'a> Gen<'a> {
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             native_export_sabotage: false,
+            ns_var_early_sabotage: false,
             ext_result_sabotage: false,
+            ext_bytes_sabotage: false,
             ui_row_sabotage: false,
             ui_stack_sabotage: false,
             ui_shape_sabotage: false,
@@ -1180,6 +1197,7 @@ impl<'a> Gen<'a> {
             trip_caps: Default::default(),
             zs_ok: false,
             conv_operand: false,
+            key_sum: 0,
             dv_buf_arg: None,
             set_checked: false,
             conv_here: false,
@@ -1189,6 +1207,7 @@ impl<'a> Gen<'a> {
             last_loop_test: None,
             compound_get: None,
             leaving_write_sabotage: false,
+            narrow_else_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
             jumps: 0,

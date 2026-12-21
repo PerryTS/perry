@@ -164,17 +164,24 @@ pub(crate) fn witness_number_call(
 }
 
 /// Give each parameter in `number_params` (proven Number on every entry,
-/// never rebound, not boxed: `facts_number_locals::facts_number_params`)
+/// never rebound, not boxed: `facts_number_locals::facts_number_params`) or
+/// in `written` (proven Number on every entry and at every write of the
+/// body: `facts_number_locals::facts_number_written_params`)
 /// that the facts give `I32` its canonical-i32 slot, seeded from the entry
 /// value. Reads and writes then take that slot
-/// (`expr::canonical_local_i32_slot`). A parameter another rule already
+/// (`expr::canonical_local_i32_slot`), as a `let`'s do: the facts' interval
+/// is over every write of the binding. A parameter another rule already
 /// holds in an i32 slot, or a closure reads, keeps its storage, and so does
 /// every parameter of a body whose context refuses canonical-i32 locals.
-pub(crate) fn bind_params(ctx: &mut crate::expr::FnCtx<'_>, number_params: &HashSet<u32>) {
+pub(crate) fn bind_params(
+    ctx: &mut crate::expr::FnCtx<'_>,
+    number_params: &HashSet<u32>,
+    written: &HashSet<u32>,
+) {
     if !typed_params() || !ctx.repsel_context_allows_canonical_i32 {
         return;
     }
-    let mut ids: Vec<u32> = number_params.iter().copied().collect();
+    let mut ids: Vec<u32> = number_params.union(written).copied().collect();
     ids.sort_unstable();
     for id in ids {
         // INT64D: an `I64` parameter is converted once, into its i64 slot.

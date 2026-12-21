@@ -51,9 +51,8 @@ fn buffer_dispatch_i32(value: f64) -> i32 {
 /// `rest` is the argument list after the string. Returns
 /// `(offset, max_len, encoding_tag)`; throws Node's `ERR_INVALID_ARG_TYPE` /
 /// `ERR_OUT_OF_RANGE` / `ERR_UNKNOWN_ENCODING` otherwise.
-fn buffer_write_args(buf_len: i32, rest: &[f64]) -> (i32, i32, i32) {
-    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let arg = |i: usize| rest.get(i).copied().unwrap_or(undefined);
+fn buffer_write_args(buf_len: i32, rest: crate::gc::RootedArgs<'_>) -> (i32, i32, i32) {
+    let arg = |i: usize| rest.at(i);
     let is_undefined = |v: f64| v.to_bits() == crate::value::TAG_UNDEFINED;
     let (offset, length, encoding) = (arg(0), arg(1), arg(2));
     if is_undefined(offset) {
@@ -122,10 +121,14 @@ fn throw_unknown_encoding(value: f64) -> ! {
 ///
 /// # Safety
 /// `addr` is a live Buffer or `Uint8Array` byte cell.
-pub(crate) unsafe fn node_buffer_search(addr: usize, method_name: &str, args: &[f64]) -> f64 {
+pub(crate) unsafe fn node_buffer_search(
+    addr: usize,
+    method_name: &str,
+    args: crate::gc::RootedArgs<'_>,
+) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let is_any_string = |v: f64| JSValue::from_bits(v.to_bits()).is_any_string();
-    let arg = |i: usize| args.get(i).copied().unwrap_or(undefined);
+    let arg = |i: usize| args.at(i);
     let last = method_name == "lastIndexOf";
     let (end, encoding) = if is_any_string(arg(2)) {
         (undefined, arg(2))
@@ -549,17 +552,21 @@ unsafe fn secret_to_crypto_key(addr: usize, algorithm_bits: f64) -> f64 {
 /// `start` is passed; `end` defaults to the length.
 pub(crate) unsafe fn buffer_to_string_call(
     buf_ptr: *mut crate::buffer::BufferHeader,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
 ) -> f64 {
     let enc = if !args.is_empty() {
-        crate::buffer::js_encoding_tag_from_value(args[0])
+        crate::buffer::js_encoding_tag_from_value(args.at(0))
     } else {
         0
     };
     let str_ptr = if args.len() >= 2 {
         let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
-        let start = args[1] as i32;
-        let end = if args.len() >= 3 { args[2] as i32 } else { len };
+        let start = args.at(1) as i32;
+        let end = if args.len() >= 3 {
+            args.at(2) as i32
+        } else {
+            len
+        };
         crate::buffer::js_buffer_to_string_range(buf_ptr, enc, start, end)
     } else {
         crate::buffer::js_buffer_to_string(buf_ptr, enc)
@@ -573,7 +580,7 @@ pub(crate) unsafe fn buffer_to_string_call(
 /// `start` and `end` (an object argument's `valueOf` runs, left to right),
 /// then ArrayBufferSpeciesCreate, then the copy. A detached ArrayBuffer
 /// refuses with a TypeError before and after the species lookup.
-pub(crate) unsafe fn array_buffer_slice(addr: usize, args: &[f64]) -> f64 {
+pub(crate) unsafe fn array_buffer_slice(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     let shared = crate::buffer::is_shared_array_buffer(addr);
     let index = |v: f64| -> i32 {
         let n = crate::builtins::js_number_coerce(v);
@@ -608,9 +615,9 @@ pub(crate) unsafe fn array_buffer_slice(addr: usize, args: &[f64]) -> f64 {
     let len = buffer.with_mut_ptr::<crate::buffer::BufferHeader, _>(|buf| {
         crate::buffer::store::length(buf as usize) as i32
     });
-    let start = index(args.first().copied().unwrap_or(0.0));
+    let start = index(args.first().unwrap_or(0.0));
     let end = match args.get(1) {
-        Some(&v) if !JSValue::from_bits(v.to_bits()).is_undefined() => index(v),
+        Some(v) if !JSValue::from_bits(v.to_bits()).is_undefined() => index(v),
         _ => len,
     };
     // SpeciesConstructor is observed only after BOTH index coercions. It may
@@ -668,8 +675,7 @@ pub(crate) fn buffer_prototype_method(addr: usize, name: &str) -> Option<JSValue
 pub(crate) unsafe fn dispatch_written_buffer_lookup(
     addr: usize,
     method_name: &str,
-    args_ptr: *const f64,
-    args_len: usize,
+    args: crate::gc::RootedArgs<'_>,
 ) -> f64 {
     if !crate::buffer::buffer_has_own_prop(addr, method_name) {
         if let Some(member) = buffer_written_member_lookup(addr, method_name) {
@@ -678,18 +684,13 @@ pub(crate) unsafe fn dispatch_written_buffer_lookup(
                     member,
                 )
             {
-                return dispatch_builtin_buffer_body(addr, builtin, args_ptr, args_len, false);
+                return dispatch_builtin_buffer_body(addr, builtin, args, false);
             }
             let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
-            let args = if !args_ptr.is_null() && args_len > 0 {
-                std::slice::from_raw_parts(args_ptr, args_len)
-            } else {
-                &[]
-            };
-            return call_buffer_member(member, buf_f64, args);
+            return call_buffer_member(member, buf_f64, &args.to_vec());
         }
     }
-    dispatch_builtin_buffer_method(addr, method_name, args_ptr, args_len)
+    dispatch_builtin_buffer_method(addr, method_name, args)
 }
 
 /// The lookup behind [`buffer_written_member`], linked through the typed-array
@@ -757,7 +758,12 @@ pub unsafe fn dispatch_buffer_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    crate::typedarray_hook_slots::buffer_dispatch()(addr, method_name, args_ptr, args_len)
+    // The entry's roots: a conversion in a body can collect, the caller's buffer
+    // is not rewritten, and a temporary receiver has no other root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(addr as *mut u8).bits()));
+    let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
+    crate::typedarray_hook_slots::buffer_dispatch()(addr, method_name, args)
 }
 
 /// The body of [`dispatch_buffer_method`], reached through its install.
@@ -768,8 +774,7 @@ pub unsafe fn dispatch_buffer_method(
 pub(crate) unsafe fn dispatch_installed_buffer_method(
     addr: usize,
     method_name: &str,
-    args_ptr: *const f64,
-    args_len: usize,
+    args: crate::gc::RootedArgs<'_>,
 ) -> f64 {
     // One test selects the body; both run with this call's own arguments.
     let dispatch: BufferDispatch = if crate::object::builtin_proto::prototype_unwritten(
@@ -779,7 +784,7 @@ pub(crate) unsafe fn dispatch_installed_buffer_method(
     } else {
         crate::typedarray_hook_slots::written_buffer_dispatch()
     };
-    dispatch(addr, method_name, args_ptr, args_len)
+    dispatch(addr, method_name, args)
 }
 
 /// A `Buffer.prototype` builtin method called on a Node Buffer that owns no
@@ -827,7 +832,7 @@ pub(crate) unsafe fn try_plain_buffer_method(
 }
 
 /// The signature of [`dispatch_buffer_method`] and of the bodies it selects.
-pub(crate) type BufferDispatch = unsafe fn(usize, &str, *const f64, usize) -> f64;
+pub(crate) type BufferDispatch = unsafe fn(usize, &str, crate::gc::RootedArgs<'_>) -> f64;
 
 /// `%TypedArray%.prototype.copyWithin(target, start, end)` over a Buffer or
 /// `Uint8Array` byte cell, whose elements are single bytes: a memmove of the
@@ -836,6 +841,15 @@ pub(crate) type BufferDispatch = unsafe fn(usize, &str, *const f64, usize) -> f6
 /// The index coercions can run user `valueOf`, so the range is clamped to the
 /// bytes the view spans after them, not to the length read before.
 pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, end: f64) -> f64 {
+    // The entry's roots: converting one index can collect, which moves the
+    // others and leaves a temporary receiver without a root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(view);
+    unsafe { byte_view_copy_within_rooted(view, scope.root_args(&[target, start, end])) }
+}
+
+/// [`byte_view_copy_within`] on rooted operands; the caller roots `view`.
+unsafe fn byte_view_copy_within_rooted(view: f64, args: crate::gc::RootedArgs<'_>) -> f64 {
     let addr = (view.to_bits() & crate::value::POINTER_MASK) as usize;
     let len = crate::buffer::store::validated_length(addr) as i64;
     let rel = |v: f64| -> i64 {
@@ -853,12 +867,12 @@ pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, e
             idx.min(len)
         }
     };
-    let to = rel(target);
-    let from = rel(start);
-    let final_ = if JSValue::from_bits(end.to_bits()).is_undefined() {
+    let to = rel(args.get(0).unwrap_or(0.0));
+    let from = rel(args.get(1).unwrap_or(0.0));
+    let final_ = if JSValue::from_bits(args.at(2).to_bits()).is_undefined() {
         len
     } else {
-        rel(end)
+        rel(args.at(2))
     };
     let count = (final_ - from).min(len - to);
     if count > 0 {
@@ -881,10 +895,9 @@ pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, e
 pub(crate) unsafe fn dispatch_builtin_buffer_method(
     addr: usize,
     method_name: &str,
-    args_ptr: *const f64,
-    args_len: usize,
+    args: crate::gc::RootedArgs<'_>,
 ) -> f64 {
-    dispatch_builtin_buffer_body(addr, method_name, args_ptr, args_len, true)
+    dispatch_builtin_buffer_body(addr, method_name, args, true)
 }
 
 /// [`dispatch_builtin_buffer_method`]; `own_lookup` false runs the builtin
@@ -894,17 +907,11 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
 pub(crate) unsafe fn dispatch_builtin_buffer_body(
     addr: usize,
     method_name: &str,
-    args_ptr: *const f64,
-    args_len: usize,
+    args: crate::gc::RootedArgs<'_>,
     own_lookup: bool,
 ) -> f64 {
     let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
     let buf_ptr = addr as *mut crate::buffer::BufferHeader;
-    let args = if !args_ptr.is_null() && args_len > 0 {
-        std::slice::from_raw_parts(args_ptr, args_len)
-    } else {
-        &[]
-    };
     // An OWN property shadows the prototype method of the same name (Node's
     // Buffer is an ordinary Uint8Array). mysql2's `MockBuffer` overwrites the
     // write methods of a zero-length Buffer with a no-op to MEASURE a packet
@@ -935,7 +942,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         return match crate::collection_iter::call_with_this_capturing_throw(
             own_value,
             own_receiver.get_nanbox_f64(),
-            args,
+            &args.to_vec(),
         ) {
             Ok(value) => value,
             Err(error) => crate::exception::rethrow_caught(error),
@@ -972,7 +979,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         return match crate::collection_iter::call_with_this_capturing_throw(
             value.get_nanbox_f64(),
             receiver.get_nanbox_f64(),
-            args,
+            &args.to_vec(),
         ) {
             Ok(value) => value,
             Err(error) => crate::exception::rethrow_caught(error),
@@ -982,24 +989,29 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         if i < args.len() {
             // 7.1.5 ToIntegerOrInfinity( ToNumber( arg ) ): an object operand
             // runs its `valueOf` (the sibling Array `slice` conversion).
-            crate::array::array_slice_value_to_index(args[i])
+            crate::array::array_slice_value_to_index(args.at(i))
         } else {
             0
         }
     };
     let arg_or_zero = |i: usize| -> f64 {
         if i < args.len() {
-            args[i]
+            args.at(i)
         } else {
             0.0
         }
     };
     let i32_bool = |b: i32| f64::from_bits(JSValue::bool(b != 0).bits());
     let i32_num = |n: i32| n as f64;
-    if let Some(value) = crate::buffer::dispatch_numeric_read(buf_f64, method_name, args) {
+    // The numeric accessors take at most three operands and root them before
+    // they convert one.
+    let operands = [args.at(0), args.at(1), args.at(2)];
+    let operands = &operands[..args.len().min(3)];
+    if let Some(value) = crate::buffer::dispatch_numeric_read(buf_f64, method_name, operands) {
         return value;
     }
-    if let Some(next_offset) = crate::buffer::dispatch_numeric_write(buf_f64, method_name, args) {
+    if let Some(next_offset) = crate::buffer::dispatch_numeric_write(buf_f64, method_name, operands)
+    {
         return next_offset;
     }
 
@@ -1070,7 +1082,8 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 crate::buffer::store::length(buf as usize) as i32
             });
             let start = arg_i32(0);
-            let end = if args.len() >= 2 && !JSValue::from_bits(args[1].to_bits()).is_undefined() {
+            let end = if args.len() >= 2 && !JSValue::from_bits(args.at(1).to_bits()).is_undefined()
+            {
                 arg_i32(1)
             } else {
                 len
@@ -1088,7 +1101,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             // length-tracking; with an `end` it is fixed-length (the default
             // every view over a resizable buffer is registered with).
             if method_name == "subarray"
-                && (args.len() < 2 || JSValue::from_bits(args[1].to_bits()).is_undefined())
+                && (args.len() < 2 || JSValue::from_bits(args.at(1).to_bits()).is_undefined())
                 && crate::buffer::view::is_length_tracking(addr)
             {
                 crate::buffer::view::mark_length_tracking(result as usize);
@@ -1098,20 +1111,12 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         "set" => {
             let source = args
                 .first()
-                .copied()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             crate::buffer::js_buffer_set_from_value(buf_ptr, source, arg_or_zero(1))
         }
         // #2879: `Uint8Array.prototype.copyWithin` — Buffer/Uint8Array elements
         // are single bytes, so copy at byte granularity. Returns the receiver.
-        "copyWithin" => byte_view_copy_within(
-            buf_f64,
-            arg_or_zero(0),
-            arg_or_zero(1),
-            args.get(2)
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
-        ),
+        "copyWithin" => byte_view_copy_within_rooted(buf_f64, args),
         // Issue #1206: explicit iterator-protocol surface. Each helper
         // returns a Buffer-iterator object whose `.next()` is dispatched
         // through `dispatch_buffer_iterator_method` in `iter.rs`.
@@ -1124,8 +1129,8 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             if args.is_empty() {
                 validate_buffer_target(f64::from_bits(crate::value::TAG_UNDEFINED), "target", true);
             }
-            validate_buffer_target(args[0], "target", true);
-            let dst_bits = args[0].to_bits();
+            validate_buffer_target(args.at(0), "target", true);
+            let dst_bits = args.at(0).to_bits();
             let dst_addr = if (dst_bits >> 48) >= 0x7FF8 {
                 dst_bits & 0x0000_FFFF_FFFF_FFFF
             } else {
@@ -1158,20 +1163,21 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         }
         "asciiWrite" | "base64Write" | "base64urlWrite" | "hexWrite" | "latin1Write"
         | "ucs2Write" | "utf8Write" => {
-            if args.is_empty() || !is_buffer_dispatch_string(args[0]) {
+            if args.is_empty() || !is_buffer_dispatch_string(args.at(0)) {
                 throw_buffer_type_error_with_code(
                     "argument must be a string",
                     "ERR_INVALID_ARG_TYPE",
                 );
             }
             let enc = fixed_slice_write_encoding(method_name).unwrap_or(0);
-            let str_ptr = buffer_dispatch_string_ptr(args[0]);
             let offset = if args.len() >= 2 { arg_i32(1) } else { 0 };
             let max_len = if args.len() >= 3 {
                 arg_i32(2)
             } else {
                 crate::buffer::store::raw_length(buf_ptr as usize) as i32 - offset
             };
+            // Read after the conversions above: they can collect.
+            let str_ptr = buffer_dispatch_string_ptr(args.at(0));
             crate::buffer::js_buffer_write_len(buf_ptr, str_ptr, offset, max_len, enc) as f64
         }
         "toJSON" => crate::buffer::js_buffer_to_json(buf_f64),
@@ -1179,21 +1185,22 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         // utf8/hex/base64 encoding of `string` into `buf` at `offset`.
         // Returns the number of bytes written.
         "write" => {
-            if args.is_empty() || !is_buffer_dispatch_string(args[0]) {
+            if args.is_empty() || !is_buffer_dispatch_string(args.at(0)) {
                 throw_buffer_type_error_with_code(
                     "argument must be a string",
                     "ERR_INVALID_ARG_TYPE",
                 );
             }
-            let str_ptr = buffer_dispatch_string_ptr(args[0]);
             let (offset, max_len, enc) = buffer_write_args(
                 crate::buffer::store::raw_length(buf_ptr as usize) as i32,
-                &args[1..],
+                args.tail(1),
             );
+            // Read after the conversions above: they can collect.
+            let str_ptr = buffer_dispatch_string_ptr(args.at(0));
             crate::buffer::js_buffer_write_len(buf_ptr, str_ptr, offset, max_len, enc) as f64
         }
         "export" if crate::buffer::is_secret_key(addr) => {
-            let format = args.first().and_then(|v| buffer_secret_export_format(*v));
+            let format = args.first().and_then(|v| buffer_secret_export_format(v));
             if matches!(format.as_deref(), Some("jwk")) {
                 return secret_key_jwk_object(buf_ptr);
             }
@@ -1204,16 +1211,15 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             .expect("live key bytes")
         }
         "toCryptoKey" if crate::buffer::is_secret_key(addr) && !args.is_empty() => {
-            secret_to_crypto_key(addr, args[0])
+            secret_to_crypto_key(addr, args.at(0))
         }
         "fill" => {
             let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
             let value = args
                 .first()
-                .copied()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             let enc = if args.len() >= 4 {
-                crate::buffer::js_encoding_tag_from_value(args[3])
+                crate::buffer::js_encoding_tag_from_value(args.at(3))
             } else {
                 0
             };
@@ -1221,7 +1227,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             // (reached through the typed-array hook, so a binary without typed
             // arrays does not link it), not Buffer.prototype.fill.
             if !crate::buffer::is_node_buffer(addr) {
-                let arg = |i: usize| args.get(i).copied();
+                let arg = |i: usize| args.get(i);
                 let result = crate::typedarray_hook_slots::js_typed_array_fill(
                     buf_ptr as *mut crate::typedarray::TypedArrayHeader,
                     value,
@@ -1250,7 +1256,8 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             } else {
                 (0, len)
             };
-            let result = crate::buffer::js_buffer_fill_value_range(buf_ptr, value, start, end, enc);
+            let result =
+                crate::buffer::js_buffer_fill_value_range(buf_ptr, args.at(0), start, end, enc);
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         // A secret KeyObject is a buffer cell, but its `equals` is
@@ -1258,7 +1265,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         "equals" if crate::buffer::is_secret_key(addr) => {
             let other = args
                 .first()
-                .copied()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             let other_addr = crate::value::addr_class::object_ref_addr(other);
             if other_addr != 0 && crate::buffer::is_secret_key(other_addr) {
@@ -1279,12 +1285,11 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         "equals" => {
             validate_buffer_target(
                 args.first()
-                    .copied()
                     .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
                 "otherBuffer",
                 false,
             );
-            let other_bits = args[0].to_bits();
+            let other_bits = args.at(0).to_bits();
             let other_addr = if (other_bits >> 48) >= 0x7FF8 {
                 other_bits & 0x0000_FFFF_FFFF_FFFF
             } else {
@@ -1296,12 +1301,11 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         "compare" => {
             validate_buffer_target(
                 args.first()
-                    .copied()
                     .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
                 "target",
                 false,
             );
-            let other_bits = args[0].to_bits();
+            let other_bits = args.at(0).to_bits();
             let other_addr = if (other_bits >> 48) >= 0x7FF8 {
                 other_bits & 0x0000_FFFF_FFFF_FFFF
             } else {
@@ -1317,11 +1321,11 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 let source_len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
                 let arg_i32_or = |i: usize, default: i32| -> i32 {
                     if i < args.len() {
-                        let value = JSValue::from_bits(args[i].to_bits());
+                        let value = JSValue::from_bits(args.at(i).to_bits());
                         if value.is_undefined() {
                             default
                         } else {
-                            args[i] as i32
+                            args.at(i) as i32
                         }
                     } else {
                         default
@@ -1377,8 +1381,8 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let key_is_own = if args.is_empty() {
                 false
             } else {
-                let key_bits = args[0].to_bits();
-                if let Some(own) = crate::string::with_string_value_bytes(args[0], |bytes| {
+                let key_bits = args.at(0).to_bits();
+                if let Some(own) = crate::string::with_string_value_bytes(args.at(0), |bytes| {
                     // A string key — heap or inline SSO (#11519). Only
                     // numeric-string indices that are in bounds count as own
                     // properties for Buffer/Uint8Array.
@@ -1390,7 +1394,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     own
                 } else if !(0x7FF8..=0x7FFF).contains(&(key_bits >> 48)) {
                     // raw f64 numeric key (NaN-boxing tags occupy 0x7FF8..=0x7FFF)
-                    let n = args[0];
+                    let n = args.at(0);
                     if n.is_finite() && n.fract() == 0.0 && n >= 0.0 {
                         let idx = n as u32;
                         let buf_len = crate::buffer::store::raw_length(buf_ptr as usize);
@@ -1410,7 +1414,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let key_is_own = if args.is_empty() {
                 false
             } else {
-                if let Some(own) = crate::string::with_string_value_bytes(args[0], |bytes| {
+                if let Some(own) = crate::string::with_string_value_bytes(args.at(0), |bytes| {
                     // A string key — heap or inline SSO (#11519). Only
                     // numeric-string indices that are in bounds count as own
                     // properties for Buffer/Uint8Array.
@@ -1420,8 +1424,8 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                         .is_some_and(|idx| idx < crate::buffer::store::raw_length(buf_ptr as usize))
                 }) {
                     own
-                } else if !args[0].is_nan() {
-                    let n = args[0];
+                } else if !args.at(0).is_nan() {
+                    let n = args.at(0);
                     if n.is_finite() && n.fract() == 0.0 && n >= 0.0 {
                         let idx = n as u32;
                         let buf_len = crate::buffer::store::raw_length(buf_ptr as usize);

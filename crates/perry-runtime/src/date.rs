@@ -451,10 +451,13 @@ pub extern "C" fn js_date_utc(args_ptr: *const f64, argc: i32) -> f64 {
     if argc == 0 {
         return f64::NAN;
     }
-    let args = unsafe { std::slice::from_raw_parts(args_ptr, argc) };
+    // Every conversion can run a `valueOf` that collects: each field is read
+    // from its root right before its own conversion.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = unsafe { scope.root_args_raw(args_ptr, argc) };
     let get = |i: usize, default: f64| -> f64 {
         if i < argc {
-            jsvalue_to_number(args[i])
+            jsvalue_to_number(args.at(i))
         } else {
             default
         }
@@ -594,11 +597,11 @@ pub extern "C" fn js_date_apply_setter(
     argc: i32,
 ) -> f64 {
     let argc = argc.max(0) as usize;
-    let args = if argc == 0 {
-        &[][..]
-    } else {
-        unsafe { std::slice::from_raw_parts(args_ptr, argc) }
-    };
+    // Every conversion can run a `valueOf` that collects: the date cell and the
+    // arguments are read from their roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = unsafe { scope.root_args_raw(args_ptr, argc) };
+    let date = scope.root_nanbox_f64(date);
     // Spec: every `Date.prototype.set*` reads `thisTimeValue` (the receiver's
     // current `[[DateValue]]`) BEFORE coercing any argument via ToNumber. A
     // user `valueOf` on an argument can re-enter and mutate this very cell
@@ -607,16 +610,16 @@ pub extern "C" fn js_date_apply_setter(
     // not whatever the cell holds after the ToNumber side effects. The brand
     // check (`this` must be a Date) happens earlier, in the reflective setter
     // thunks (`object::date_proto_thunks`) and on the codegen instance path.
-    let captured = date_cell_timestamp(date);
+    let captured = date_cell_timestamp(date.get_nanbox_f64());
     // setTime: single value, replaces the whole time. The old value is unused
     // (beyond the brand check above), so no read-before ordering applies.
     if field == 7 {
         let v = if argc == 0 {
             f64::NAN
         } else {
-            jsvalue_to_number(args[0])
+            jsvalue_to_number(args.at(0))
         };
-        return date_cell_store(date, time_clip(v));
+        return date_cell_store(date.get_nanbox_f64(), time_clip(v));
     }
     // setYear (annexB): like setFullYear but rebases a truncated year in
     // `0..=99` to `1900 + y`, operates in local time, and has no UTC variant.
@@ -624,7 +627,7 @@ pub extern "C" fn js_date_apply_setter(
         let y_raw = if argc == 0 {
             f64::NAN
         } else {
-            jsvalue_to_number(args[0])
+            jsvalue_to_number(args.at(0))
         };
         let yyyy = if y_raw.is_nan() {
             f64::NAN
@@ -637,7 +640,7 @@ pub extern "C" fn js_date_apply_setter(
             }
         };
         return rebuild_local_with(
-            date,
+            date.get_nanbox_f64(),
             captured,
             Some(yyyy),
             None,
@@ -664,7 +667,9 @@ pub extern "C" fn js_date_apply_setter(
     // argument stays `None` ("keep the current field"); a PRESENT argument —
     // even explicit `undefined` — is coerced (so `setMinutes(0, 0, undefined)`
     // yields NaN, not the retained millisecond; test262 set*/arg-*-to-number).
-    let coerced: Vec<f64> = args.iter().map(|&a| jsvalue_to_number(a)).collect();
+    let coerced: Vec<f64> = (0..args.len())
+        .map(|i| jsvalue_to_number(args.at(i)))
+        .collect();
     // For every setter except setFullYear/setUTCFullYear, a NaN time value
     // short-circuits to NaN: the cell is NOT written (so a `valueOf`-installed
     // value persists). setFullYear substitutes +0 for a NaN time value.
@@ -692,11 +697,13 @@ pub extern "C" fn js_date_apply_setter(
         4 => (None, None, None, None, lead, opt(1), opt(2)), // setMinutes(mi, s?, ms?)
         5 => (None, None, None, None, None, lead, opt(1)),   // setSeconds(s, ms?)
         6 => (None, None, None, None, None, None, lead),     // setMilliseconds(ms)
-        _ => return date_cell_store(date, f64::NAN),
+        _ => return date_cell_store(date.get_nanbox_f64(), f64::NAN),
     };
     if is_utc != 0 {
+        let date = date.get_nanbox_f64();
         rebuild_with(date, t, year, month0, day, hour, minute, second, ms)
     } else {
+        let date = date.get_nanbox_f64();
         rebuild_local_with(date, t, year, month0, day, hour, minute, second, ms)
     }
 }
@@ -735,13 +742,18 @@ pub extern "C" fn js_date_new_local_components(
     // ToNumber on each — a *present* `undefined` (e.g. `new Date(1899, 11,
     // undefined)` or `DateValue(1899, 11)` where the wrapper forwards all seven
     // params) coerces to NaN and produces an Invalid Date, matching Node.
-    let y = jsvalue_to_number(year);
-    let m = jsvalue_to_number(month);
-    let d = jsvalue_to_number(day);
-    let h = jsvalue_to_number(hour);
-    let mi = jsvalue_to_number(minute);
-    let s = jsvalue_to_number(second);
-    let ms = jsvalue_to_number(millisecond);
+    // Every conversion can run a `valueOf` that collects: the operands are
+    // rooted before the first one and each is read from its root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let fields =
+        scope.root_args(&[year, month, day, hour, minute, second, millisecond]);
+    let y = jsvalue_to_number(fields.at(0));
+    let m = jsvalue_to_number(fields.at(1));
+    let d = jsvalue_to_number(fields.at(2));
+    let h = jsvalue_to_number(fields.at(3));
+    let mi = jsvalue_to_number(fields.at(4));
+    let s = jsvalue_to_number(fields.at(5));
+    let ms = jsvalue_to_number(fields.at(6));
     // MakeDay/MakeTime yield NaN for any non-finite component (Infinity as well
     // as NaN), so reject all non-finite values before assembling.
     if !y.is_finite()

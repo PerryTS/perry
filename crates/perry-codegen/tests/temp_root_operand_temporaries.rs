@@ -160,6 +160,7 @@ fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
         init_is_strict: false,
         init,
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),

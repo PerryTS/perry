@@ -101,6 +101,46 @@ pub extern "C" fn js_native_abi_check_optional_f64(value: f64) -> f64 {
     strict_number(value, "Expected number or undefined for native number? parameter")
 }
 
+/// The `bytes` result of a manifest function: `value` is a `Uint8Array` the
+/// library made (a Node Buffer, a DataView, an ArrayBuffer or anything else
+/// is a `TypeError`). The program receives a plain `Uint8Array` born here,
+/// over its own ArrayBuffer, holding a copy of the bytes. So whatever the
+/// library keeps, hands out or did to its own cell (expandos, a prototype, a
+/// shared or resizable backing) reaches no program value.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_abi_bytes_result(value: f64) -> f64 {
+    if let Some(addr) = byte_cell(value) {
+        if crate::buffer::is_uint8array_buffer(addr) {
+            if let Ok(copy) =
+                crate::buffer::bytes::copy_value(crate::buffer::bytes::Brand::Uint8Array, value)
+            {
+                return copy;
+            }
+        }
+    }
+    throw_type_error("Native library function declared to return bytes did not return a Uint8Array")
+}
+
+/// Verify-facts: is `value` a `Uint8Array` as [`js_native_abi_bytes_result`]
+/// makes it: an owner, not a view, with no ArrayBuffer object, own property
+/// or [[Prototype]] of its own made yet?
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_abi_is_bytes_result(value: f64) -> i32 {
+    byte_cell(value).is_some_and(|addr| {
+        crate::buffer::is_uint8array_buffer(addr)
+            && !crate::buffer::store::is_view(addr)
+            && unsafe { crate::buffer::store::bag(addr).is_null() }
+    }) as i32
+}
+
+fn byte_cell(value: f64) -> Option<usize> {
+    let value = JSValue::from_bits(value.to_bits());
+    let addr = value
+        .is_pointer()
+        .then(|| value.as_pointer::<u8>() as usize)?;
+    crate::buffer::header::byte_cell_type(addr).map(|_| addr)
+}
+
 /// Guard for internal typed-f64 Perry function clones.
 ///
 /// Unlike `js_native_abi_check_f64`, this does not throw. A failed guard means

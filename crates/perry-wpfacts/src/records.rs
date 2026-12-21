@@ -229,6 +229,9 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
     match c {
         // `k in o` (no flow; before PROXY2 it made no constraint at all).
         Cons::HasProp { .. } | Cons::Detached => Allowed,
+        // R-MAP-GET-KEY: a record as a Map key is compared by identity
+        // (`Cons::Identity` decides); its fields are not read.
+        Cons::MapKeyed { .. } => Allowed,
         // FB-WALK-SITE: copies nothing; the site edges it makes are edges.
         Cons::WalkLive => Allowed,
         // The site node of an eval-like source holds the global object only.
@@ -421,6 +424,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::OwnValues { .. }
         | Cons::OwnKeys { .. }
         | Cons::OwnNames { .. }
+        | Cons::OwnDescs { .. }
         | Cons::OwnDescriptor { .. } => Reject(R5Iterate(c.kind_name().into())),
         // Accessors.
         Cons::Accessor { .. }
@@ -761,10 +765,6 @@ struct Scan<'a, 'g> {
     program_methods: FxHashSet<(u32, u32)>,
     /// Throw region nodes.
     regions: FxHashSet<NodeId>,
-    /// Summary instance copies of a node.
-    copies: FxHashMap<NodeId, Vec<NodeId>>,
-    /// A copy's shared node.
-    orig_of: FxHashMap<NodeId, NodeId>,
     /// Locals a closure references (`Model::captures` by a function some
     /// body creates, `FuncInfo::parent`): a closure environment cell, a heap
     /// slot (closure capture by value is VR-7).
@@ -869,19 +869,12 @@ impl<'a, 'g> Scan<'a, 'g> {
             .filter(|s| s.is_call && (s.top || !s.targets.is_empty()))
             .map(|s| (s.module, s.byte_offset))
             .collect();
-        let mut copies: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
-        let mut orig_of: FxHashMap<NodeId, NodeId> = FxHashMap::default();
-        for inst in 0..m.sum.insts.len() as u32 {
-            m.inst_copies(inst, |orig, copy| {
-                copies.entry(orig).or_default().push(copy);
-                orig_of.insert(copy, orig);
-            });
-        }
+        let copies = &g.copies;
         let with_copies = |ns: &mut dyn Iterator<Item = NodeId>| -> FxHashSet<NodeId> {
             let mut out = FxHashSet::default();
             for n in ns {
                 out.insert(n);
-                out.extend(copies.get(&n).into_iter().flatten().copied());
+                out.extend(copies.of(n).iter().copied());
             }
             out
         };
@@ -971,7 +964,7 @@ impl<'a, 'g> Scan<'a, 'g> {
             {
                 let this = m.funcs[f as usize].this;
                 ctor_this.insert(this, tm as TmplId);
-                for &c in copies.get(&this).into_iter().flatten() {
+                for &c in copies.of(this) {
                     ctor_this.insert(c, tm as TmplId);
                 }
             }
@@ -1039,8 +1032,6 @@ impl<'a, 'g> Scan<'a, 'g> {
             targets,
             program_methods,
             regions,
-            copies,
-            orig_of,
         }
     }
 
@@ -1049,7 +1040,7 @@ impl<'a, 'g> Scan<'a, 'g> {
     fn coerced(&self, n: NodeId) -> bool {
         let m = &self.g.m;
         std::iter::once(n)
-            .chain(self.copies.get(&n).into_iter().flatten().copied())
+            .chain(self.g.copies.of(n).iter().copied())
             .any(|x| {
                 m.nodes[x as usize]
                     .cons
@@ -1086,7 +1077,7 @@ impl<'a, 'g> Scan<'a, 'g> {
         if self.rec_of.contains_key(&c) {
             return c;
         }
-        let by_node = self.orig_of.get(&n).and_then(|&o| match i {
+        let by_node = self.g.copies.orig(n).and_then(|o| match i {
             Some(i) => self
                 .arg_of
                 .get(&o)
@@ -1110,9 +1101,9 @@ impl<'a, 'g> Scan<'a, 'g> {
     /// every instance shares).
     fn source_by_ret(&self, c: CallId) -> Option<CallId> {
         let ret = self.g.m.calls.get(c as usize)?.ret;
-        let o = self.orig_of.get(&ret)?;
+        let o = self.g.copies.orig(ret)?;
         self.ret_of
-            .get(o)
+            .get(&o)
             .into_iter()
             .flatten()
             .find(|c0| self.rec_of.contains_key(c0))
@@ -1124,13 +1115,13 @@ impl<'a, 'g> Scan<'a, 'g> {
         if self.rec_of.contains_key(&c) {
             return c;
         }
-        let by_node = self.orig_of.get(&n).and_then(|o| {
+        let by_node = self.g.copies.orig(n).and_then(|o| {
             self.arg_of
-                .get(o)
+                .get(&o)
                 .into_iter()
                 .flatten()
                 .map(|(c0, _)| *c0)
-                .chain(self.ret_of.get(o).into_iter().flatten().copied())
+                .chain(self.ret_of.get(&o).into_iter().flatten().copied())
                 .find(|c0| self.rec_of.contains_key(c0))
         });
         by_node.or_else(|| self.source_by_ret(c)).unwrap_or(c)
@@ -1462,7 +1453,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 }
                 let Some(&p) = fi.params.get(i) else { continue };
                 let mut ps = vec![p];
-                ps.extend(self.copies.get(&p).into_iter().flatten().copied());
+                ps.extend(self.g.copies.of(p).iter().copied());
                 let mixed = ps.iter().any(|&p| {
                     let (r, ars, other) = self.held(p, admitted, &FxHashMap::default());
                     other
@@ -1669,9 +1660,9 @@ impl<'a, 'g> Scan<'a, 'g> {
                 // The boxed program's for-of plumbing: nothing codegen
                 // lowers for a record array (the intrinsic replaces the arm).
                 let orig = self
-                    .orig_of
-                    .get(&n)
-                    .copied()
+                    .g
+                    .copies
+                    .orig(n)
                     .filter(|o| (*o as usize) < m.nodes.len())
                     .unwrap_or(n);
                 // An object's fields under any key: its readers are checked.
@@ -1751,7 +1742,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 if why.is_none() {
                     // One body, every instance copy: the same representation.
                     let sibs = std::iter::once(orig)
-                        .chain(self.copies.get(&orig).into_iter().flatten().copied());
+                        .chain(self.g.copies.of(orig).iter().copied());
                     for s in sibs {
                         let sn = &m.nodes[s as usize];
                         if s == n || (sn.pts.is_empty() && sn.prim == 0) {
@@ -2211,10 +2202,10 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [crate::bindings::ModuleBinding
     if m.record_arrays.is_empty() {
         return;
     }
-    let copies = crate::rest_elems::node_copies(m);
+    let copies = &g.copies;
     let all = |n: NodeId| -> Vec<NodeId> {
         let mut v = vec![n];
-        v.extend(copies.get(&n).into_iter().flatten().copied());
+        v.extend(copies.of(n).iter().copied());
         v
     };
     for (mi, mo) in g.mods.iter().enumerate() {

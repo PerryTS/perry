@@ -56,7 +56,10 @@ pub(crate) fn native_externs(
     libraries: &[super::types::NativeLibraryManifest],
 ) -> perry_wpfacts::NativeExterns {
     use perry_api_manifest::NativeAbiType as T;
-    use perry_wpfacts::{NativeParam as P, NativePayload as Y, NativeResult as R, NativeSignature};
+    use perry_wpfacts::{
+        NativeParam as P, NativePayload as Y, NativeRejection as J, NativeResult as R,
+        NativeSignature,
+    };
     let mut out = BTreeMap::new();
     if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
         return out;
@@ -89,14 +92,21 @@ pub(crate) fn native_externs(
             T::String | T::I64String | T::Ptr => R::String,
             T::Bool => R::Boolean,
             T::JsValue => R::Foreign,
-            T::Promise(p) => R::Promise(match p.result.as_ref() {
+            T::Bytes => R::Bytes,
+            T::Promise(p) => R::Promise(
+                match p.result.as_ref() {
                 T::Void => Y::Undefined,
                 T::Json => Y::Json,
                 T::String | T::I64String => Y::String,
                 T::Bool => Y::Boolean,
                 t if numeric(t) => Y::Number,
                 _ => Y::Foreign,
-            }),
+                },
+                match p.rejects {
+                    perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
+                    perry_api_manifest::NativePromiseRejects::Error => J::Error,
+                },
+            ),
             t if numeric(t) => R::Number,
             _ => continue,
         };
@@ -183,7 +193,9 @@ pub(crate) fn module_roots(ctx: &super::CompilationContext) -> Vec<String> {
         .collect()
 }
 
-/// Every module's re-export sources resolved to compiled program modules.
+/// Every module's re-export sources resolved to compiled program modules, and
+/// to interpreted modules outside the program (their path is no program
+/// module's: perry may load them at run time, `import_cycles::Target`).
 pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::ExportSources {
     let mut out = perry_wpfacts::ExportSources::new();
     for (path, module) in &ctx.native_modules {
@@ -198,7 +210,12 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
             else {
                 continue;
             };
-            if ctx.native_modules.contains_key(&target) {
+            if ctx.native_modules.contains_key(&target)
+                || matches!(
+                    super::import_cycles::source_target(ctx, path, source),
+                    super::import_cycles::Target::Unknown
+                )
+            {
                 out.entry(path.display().to_string())
                     .or_default()
                     .insert(source.clone(), target.display().to_string());
@@ -816,6 +833,13 @@ pub(crate) fn run(
             s.derive_ms,
             elapsed
         );
+        let mut steps: Vec<_> = s.derive_steps.iter().filter(|(_, ms)| *ms >= 1.0).collect();
+        steps.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let steps: Vec<String> = steps
+            .iter()
+            .map(|(step, ms)| format!("{step} {ms:.0}"))
+            .collect();
+        eprintln!("perry: wpfacts: derive steps (ms): {}", steps.join(", "));
     }
     if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
         // Analysis-only run (precision reports, checkers): stop after the
@@ -1028,17 +1052,20 @@ fn elision_for(
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         if perry_codegen::verify_facts::enabled() {
-            out.dead_sites = pf
-                .sites
-                .iter()
-                .filter(|s| {
-                    s.module as usize == module
-                        && !s.access.is_store()
-                        && s.byte_offset != 0
-                        && s.verdict == perry_wpfacts::Verdict::Dead
-                })
-                .map(|s| (s.byte_offset, s.key.clone()))
-                .collect();
+            // A site is dead when every copy of it is: a body inlined twice
+            // may run at one place and not at the other.
+            let mut live = std::collections::BTreeSet::new();
+            for s in pf.sites.iter().filter(|s| {
+                s.module as usize == module && !s.access.is_store() && s.byte_offset != 0
+            }) {
+                let at = (s.byte_offset, s.key.clone());
+                if s.verdict == perry_wpfacts::Verdict::Dead {
+                    out.dead_sites.insert(at);
+                } else {
+                    live.insert(at);
+                }
+            }
+            out.dead_sites.retain(|at| !live.contains(at));
         }
         for s in pf
             .frame_closures
@@ -1499,6 +1526,13 @@ fn elision_for(
                 || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("undefnum"))
         {
             out.undef_number_inputs.insert(*id);
+        }
+        // The negative control `numinput` claims a Number binding for
+        // anything that may hold a Number.
+        if b.prims & prim::NUM != 0
+            && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("numinput")
+        {
+            out.number_inputs.insert(*id);
         }
         if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM {
             out.number_inputs.insert(*id);

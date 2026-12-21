@@ -100,13 +100,13 @@ fn counting_for(id: u32, init: i64, bound: Expr, body: Vec<Stmt>) -> Stmt {
 }
 
 fn run(stmts: &[Stmt]) -> HashSet<u32> {
-    collect_loop_bounded_i32_locals(stmts, &HashMap::new())
+    collect_loop_bounded_i32_locals(stmts, &HashMap::new(), &HashSet::new())
 }
 
 /// Same, with a module-level `const` map (`compile_time_constants`).
 fn run_with_module_consts(stmts: &[Stmt], consts: &[(u32, f64)]) -> HashSet<u32> {
     let map: HashMap<u32, f64> = consts.iter().copied().collect();
-    collect_loop_bounded_i32_locals(stmts, &map)
+    collect_loop_bounded_i32_locals(stmts, &map, &HashSet::new())
 }
 
 // ---------------------------------------------------------------------------

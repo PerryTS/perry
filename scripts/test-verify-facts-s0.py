@@ -248,6 +248,7 @@ def main():
         ("array-b1-negative", "arrb1", "array rep"),
         ("range-sum-negative", "exactrule", "array rep"),
         ("leaving-write-negative", "leavingwrite", "array rep"),
+        ("narrowelse-negative", "narrowelse", "array rep"),
         ("array-base-negative", "arrbase", "array rep"),
         ("array-base-admit-negative", "arrbaseadm", "array rep"),
         ("fn-base-admit-negative", "fnbaseadm", "array rep"),
@@ -296,6 +297,10 @@ def main():
         ("int32-init-negative", "range", "int32 input"),
         ("int32-closure-negative", "range", "int32 input"),
         ("undef-number-negative", "undefnum", "canonical number"),
+        # A parameter the body writes is a proven `let`: the claim is
+        # checked at the entry and at each store.
+        ("number-param-write-negative", "numinput", "number input"),
+        ("number-param-entry-negative", "numinput", "number input"),
         ("rest-field-negative", "restfield", "field rep"),
         ("rest-field-zero-negative", "restfield", "field rep"),
         ("rest-elem-negative", "restelem", "array rep"),

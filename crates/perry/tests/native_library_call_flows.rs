@@ -351,3 +351,66 @@ fn a_promise_json_fulfilled_with_an_error_stops() {
         "promise<json>",
     );
 }
+
+/// R-EXT-BYTES: a `bytes` result is a fresh plain Uint8Array; another value
+/// is a TypeError at the boundary.
+const BYTES_RESULT: &str = include_str!("fixtures/native_library_call_flows/bytesret.ts");
+
+#[test]
+fn a_bytes_result_is_a_fresh_uint8array() {
+    check(
+        BYTES_RESULT,
+        include_str!("fixtures/native_library_call_flows/bytesret.expected"),
+    );
+}
+
+/// Negative control: a `jsvalue` result claimed `bytes` stops at the
+/// verifier's boundary check.
+#[test]
+fn extbytes_a_raw_result_claimed_bytes_stops_at_the_boundary() {
+    if let Some(rc) = born_sabotage("extbytes") {
+        assert_eq!(rc, 86);
+    }
+}
+
+#[test]
+fn a_declared_rejection_is_an_error() {
+    check(
+        include_str!("fixtures/native_library_call_flows/rejects.ts"),
+        include_str!("fixtures/native_library_call_flows/rejects.expected"),
+    );
+}
+
+#[test]
+fn a_declared_error_rejection_with_a_number_stops() {
+    lying_promise(
+        "import { prelie } from \"natx\";\nprelie(2).catch((e: any) => console.log(\"never\", e));\nconsole.log(\"sync\");\n",
+        // the stderr line is JSON: the quotes of the declared kind are escaped
+        "rejects \\\"error\\\"",
+    );
+}
+
+/// `rejects: "error"` is checked in every build: a reason the manifest does
+/// not declare reaches the program as a TypeError naming the function.
+#[test]
+fn an_undeclared_rejection_is_a_type_error_in_a_normal_build() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    if package(root).is_none() {
+        return;
+    }
+    std::fs::write(
+        root.join("main.ts"),
+        include_str!("fixtures/native_library_call_flows/rejectslie.ts"),
+    )
+    .unwrap();
+    for facts in ["1", "0"] {
+        let (code, out) = compile_run(root, &[("PERRY_PROGRAM_FACTS", facts)], "lie");
+        assert_eq!(code, Some(0), "facts {facts}: {out}");
+        assert_eq!(
+            out,
+            include_str!("fixtures/native_library_call_flows/rejectslie.expected"),
+            "facts {facts}"
+        );
+    }
+}

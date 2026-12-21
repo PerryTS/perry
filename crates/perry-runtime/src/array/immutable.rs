@@ -242,6 +242,7 @@ pub extern "C" fn js_array_to_spliced(
         } else {
             scope.root_nanbox_f64_slice(std::slice::from_raw_parts(items, items_count as usize))
         };
+        let args = scope.root_args(&[start, delete_count]);
         let source = scope.root_raw_const_ptr(arr);
         if crate::array::array_iteration_is_exotic(arr) {
             let copy = super::exotic_snapshot::exotic_snapshot(arr, false);
@@ -251,9 +252,9 @@ pub extern "C" fn js_array_to_spliced(
         // `skipCount`, in that order; an object operand's `valueOf` runs here
         // with the receiver and the items rooted.
         let (start, _) =
-            source.across_const::<ArrayHeader, _>(|| crate::builtins::js_number_coerce(start));
-        let (delete_count, _) = source
-            .across_const::<ArrayHeader, _>(|| crate::builtins::js_number_coerce(delete_count));
+            source.across_const::<ArrayHeader, _>(|| crate::builtins::js_number_coerce(args.at(0)));
+        let (delete_count, _) =
+            source.across_const::<ArrayHeader, _>(|| crate::builtins::js_number_coerce(args.at(1)));
         let arr = source.with_const_ptr::<ArrayHeader, _>(|source_ptr| source_ptr);
         let len = (*arr).length as isize;
 
@@ -344,7 +345,11 @@ pub extern "C" fn js_array_with(
 ) -> *mut ArrayHeader {
     // 23.1.3.39 step 4 / 23.2.3.36: ToIntegerOrInfinity( index ) before the
     // receiver is read (an object operand's `valueOf` runs here).
+    // The value is carried across it in a root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
     let (index, arr) = super::splice_slice::index_operand_across(arr, index);
+    let value = value.get_nanbox_f64();
     // #3148/#2879/#8096: %TypedArray% receiver — replace one element over
     // element-typed storage. Asked BEFORE `clean_arr_ptr` for the reason
     // `typed_array_receiver` documents: written after the clean this branch is
@@ -474,12 +479,15 @@ pub extern "C" fn js_array_copy_within(
     // getter in the spec loop: the receiver lives in a root and every step
     // reads its live address back.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(&[target, start, end]);
     let arr_h = scope.root_raw_mut_ptr(arr);
-    let (t, _) = arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(target, len_i64));
-    let (s, _) = arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(start, len_i64));
+    let (t, _) =
+        arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(args.at(0), len_i64));
+    let (s, _) =
+        arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(args.at(1), len_i64));
     let (e, arr) = arr_h.across_mut::<ArrayHeader, _>(|| {
         if has_end != 0 && !crate::value::JSValue::from_bits(end.to_bits()).is_undefined() {
-            copy_within_relative_index(end, len_i64)
+            copy_within_relative_index(args.at(2), len_i64)
         } else {
             len_i64
         }
@@ -679,18 +687,19 @@ pub extern "C" fn js_array_copy_within_value(
         throw_copy_within_type_error(b"Cannot convert undefined or null to object");
     }
 
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(&[target, start, end]);
     let receiver = crate::object::js_object_coerce(receiver);
     // The `length` read, the coercions and every indexed Get/Set/Delete can
     // run user code that collects: the receiver lives in a root and each step
     // reads its live value back.
-    let scope = crate::gc::RuntimeHandleScope::new();
     let receiver_h = scope.root_nanbox_f64(receiver);
     let (len, _) = receiver_h.across_nanbox(|| copy_within_length_of_array_like(receiver));
-    let (to, _) = receiver_h.across_nanbox(|| copy_within_relative_index(target, len));
-    let (from, _) = receiver_h.across_nanbox(|| copy_within_relative_index(start, len));
+    let (to, _) = receiver_h.across_nanbox(|| copy_within_relative_index(args.at(0), len));
+    let (from, _) = receiver_h.across_nanbox(|| copy_within_relative_index(args.at(1), len));
     let (final_index, receiver) = receiver_h.across_nanbox(|| {
         if has_end != 0 {
-            copy_within_relative_index(end, len)
+            copy_within_relative_index(args.at(2), len)
         } else {
             len
         }

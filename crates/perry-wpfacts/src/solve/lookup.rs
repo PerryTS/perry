@@ -321,6 +321,20 @@ impl Model {
         // closedness (`closed_param`): it settles nothing and never turns
         // off, while an argument marker's depends on members that may still
         // join after this load (CHB5).
+        // Rule R-NS-GET (ECMA-262 10.4.6.8): a module namespace's [[Get]] of
+        // a name that resolves to one binding (`derive::ns_binding`) is that
+        // binding's value: no `undefined` (the name is bound; a binding read
+        // before its module runs carries its own `undefined`, R-NS-VAR-EARLY
+        // in `link_exports`), no prototype (null, 10.4.6.1), no accessor.
+        // Every other namespace load (a computed key, an absent, ambiguous
+        // or unknown name) takes the path below.
+        if let Key::Named(a) = key
+            && let Some(b) = crate::derive::ns_binding(self, t, a)
+        {
+            let f = self.field_r(b, a);
+            self.edge(f, dst);
+            return;
+        }
         self.note_chain_miss(t, key);
         let closed = self.closed_param(t);
         let present = closed
@@ -581,11 +595,15 @@ impl Model {
                 self.add_tok(dst, p);
                 return;
             }
-            // A program function born with another intrinsic prototype
-            // (`%AsyncGeneratorFunction.prototype%`) has one the model does
-            // not describe: not `Function.prototype`, whose reads differ.
+            // Rule FN-KIND-PROTO: a program function's [[Prototype]] is the
+            // intrinsic one of its kind (`builtins::fn_kind_proto`). A
+            // function no lowered body gives a kind has an unknown one.
             if !builtins::born_with_function_proto(self, f) {
-                self.add_tok(dst, TOP);
+                let p = match builtins::fn_kind_proto(self, f) {
+                    Some(name) => builtins::realm_proto_tok(self, name),
+                    None => TOP,
+                };
+                self.add_tok(dst, p);
                 return;
             }
         }

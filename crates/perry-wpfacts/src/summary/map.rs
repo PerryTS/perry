@@ -51,6 +51,11 @@ pub fn map_cons(
             key,
             fields: fields.map(&mut n),
         },
+        OwnDescs { map, rest, dst } => OwnDescs {
+            map: n(map),
+            rest: n(rest),
+            dst: n(dst),
+        },
         IndexHole => IndexHole,
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
@@ -601,6 +606,7 @@ pub fn map_cons(
         DeleteEnum { reason } => DeleteEnum { reason },
         DeleteSym { reason } => DeleteSym { reason },
         DeleteEnumWhen { t, key, reason } => DeleteEnumWhen { t, key, reason },
+        MapKeyed { t, node, get } => MapKeyed { t, node: n(node), get },
         StoreKeyed {
             o,
             src,
@@ -697,12 +703,14 @@ pub fn map_cons(
         },
         Plus {
             nested,
+            key,
             str,
             num,
             other,
             right,
         } => Plus {
             nested,
+            key,
             str: n(str),
             num: n(num),
             other: if other == NO_NODE { NO_NODE } else { n(other) },
@@ -934,6 +942,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnKeys { .. }
             | OwnNames { .. }
             | OwnDescriptor { .. }
+            | OwnDescs { .. }
             | ClassBindingGet { .. }
             | ClassBindingSet { .. }
             | CjsPublish { .. }

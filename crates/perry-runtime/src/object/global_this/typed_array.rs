@@ -96,9 +96,11 @@ pub(crate) extern "C" fn shared_array_buffer_slice_thunk(
     end: f64,
 ) -> f64 {
     match shared_array_buffer_receiver_addr(this) {
-        Some(addr) => unsafe {
-            super::super::buffer_dispatch::array_buffer_slice(addr, &[start, end])
-        },
+        Some(addr) => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let args = scope.root_args(&[start, end]);
+            unsafe { super::super::buffer_dispatch::array_buffer_slice(addr, args) }
+        }
         None => super::super::object_ops::throw_object_type_error(
             b"Method SharedArrayBuffer.prototype.slice called on incompatible receiver",
         ),
@@ -112,9 +114,11 @@ pub(crate) extern "C" fn array_buffer_slice_thunk(
     end: f64,
 ) -> f64 {
     match array_buffer_receiver_addr(this) {
-        Some(addr) => unsafe {
-            super::super::buffer_dispatch::array_buffer_slice(addr, &[start, end])
-        },
+        Some(addr) => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let args = scope.root_args(&[start, end]);
+            unsafe { super::super::buffer_dispatch::array_buffer_slice(addr, args) }
+        }
         None => super::super::object_ops::throw_object_type_error(
             b"Method ArrayBuffer.prototype.slice called on incompatible receiver",
         ),

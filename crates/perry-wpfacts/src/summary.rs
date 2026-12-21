@@ -231,6 +231,18 @@ pub struct Summary {
     pub cons_pos: Vec<(u32, u32)>,
 }
 
+impl Summary {
+    /// The shared node of each slot an instance makes afresh: every slot
+    /// but the outer ones, in slot order.
+    pub(crate) fn fresh_slots(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let outer: crate::pts::FxHashSet<u32> = self.outer.iter().copied().collect();
+        (0..)
+            .zip(&self.orig)
+            .filter(move |(i, _)| !outer.contains(i))
+            .map(|(_, &o)| o)
+    }
+}
+
 /// Every run reaches it (a reach mask).
 pub const REACH_ALL: u64 = u64::MAX;
 

@@ -1,0 +1,2 @@
+// Aligned by its spaces with field_read_offset_twin.ts.
+                                                                                                                                                                                                                                                                                                                                                                           export function rd(o: any, i: number) { return o.foo(i) }

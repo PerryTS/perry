@@ -339,16 +339,12 @@ fn cpu_tuning_arg_for(requested: Option<&str>, effective_target: &str) -> Option
     }
 }
 
-/// Size optimization is **on by default**. Measured on the quiet bench mini
-/// under the sweep's bench lock, `-Os` costs no measurable runtime speed: across
-/// `churn`, `cycles`, `fib40`, `interp`, `iso_miss` and `tree_wide` every delta
-/// was within 0.8% and none was disjoint from the `-O3` arm's samples. What it
-/// buys on a dense generated bundle is large — #8418 measured a further
-/// 346.7 MiB off a 4,743-module executable beyond the structural wins.
-///
-/// So the trade is compile time (about +21% on that bundle) against shipped
-/// binary size, with runtime speed unaffected. Smaller artifacts for every user
-/// are worth a developer-side build cost, so unset means enabled.
+/// Size optimization is **on by default**, for the code it costs nothing:
+/// functions without a loop. #8418 measured 346.7 MiB off a 4,743-module
+/// executable for `-Os`, and six small benchmarks within 0.8% of `-O3`.
+/// Programs that spend their time in larger loops do lose speed to it, so on
+/// native targets `inprocess::loop_speed` takes the size attribute off every
+/// function that holds a loop before the optimizer runs.
 ///
 /// `PERRY_LL_SIZE_OPT=0` (or `off`/`false`/`no`) restores `-O3` for bisection or
 /// for a build that would rather have the compile time back.

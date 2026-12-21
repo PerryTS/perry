@@ -208,6 +208,7 @@ Descriptors with metadata may also use object form:
   "debugName": "MyThing"
 }
 { "kind": "promise", "result": "jsvalue" }
+{ "kind": "promise", "result": "void", "rejects": "error" }
 { "kind": "buffer+len" }
 {
   "kind": "pod",
@@ -309,6 +310,7 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 | Manifest descriptor | Rust signature | TypeScript view |
 |---|---|---|
 | `"jsvalue"` | `-> f64` | raw Perry NaN-boxed value |
+| `"bytes"` | `-> f64` | `Uint8Array` (ABI 0.6). The native code returns a `Uint8Array` it made (`perry_ffi::bytes::from_slice(Brand::Uint8Array, ..)`); the program receives a plain copy over an `ArrayBuffer` of its own. Any other value (a `Buffer` included) throws a `TypeError` |
 | `"string"` | `-> *const u8` *(see note)* | `string` |
 | `"ptr"` | `-> *const u8` *(see note)* | `string` legacy pointer return |
 | `"i64_str"` | `-> i64` | `string` (the `i64` is a `*StringHeader`) |
@@ -341,7 +343,7 @@ safe-integer range throws a `RangeError`; Perry never silently rounds it.
 > it's `-> i64` and the value happens to be a `StringHeader` address
 > (closes [#222]).
 
-`"void"` is valid only as a return descriptor. `"buffer+len"`, `"bytes"`,
+`"void"` is valid only as a return descriptor. `"buffer+len"`,
 `"f64?"`, `"json"` and `{ "kind": "pod", ... }` are valid only as parameter
 descriptors:
 `"buffer+len"` expands one JavaScript argument into two native ABI
@@ -368,6 +370,16 @@ validated object-field materialization.
 Promises remain JavaScript promises; the optional `promise<T>` result
 metadata is currently recorded in compiler proof artifacts rather
 than changing the runtime ABI.
+
+A library that settles its promises with perry-ffi's `reject_string` may
+say what a rejection is: `{ "kind": "promise", "result": "void", "rejects":
+"error" }`. The rejection is then an `Error` made from a message
+(`Error.prototype`, own `message` and `stack`, no `code`). The default,
+`"any"`, says nothing. It is valid only on a return. The runtime checks the
+reason where the promise is rejected, in every build: any other reason reaches
+the program as a `TypeError` that names the function and the declaration.
+`PERRY_VERIFY_FACTS` builds stop there instead, and check the declared result
+too.
 
 ## `targets.<target>`
 
@@ -600,7 +612,8 @@ version of `perry-ffi` is the major version of this manifest spec —
 they move in lockstep:
 
 - **0.5.x** — current; `abiVersion` is recommended but optional.
-- **ABI 0.6** (current): the read-only byte span `bytes` and the optional
+- **ABI 0.6** (current): the read-only byte span `bytes` (as a return, a
+  fresh `Uint8Array`), a promise's `rejects`, and the optional
   number `f64?` / `number?`. 0.5 wrappers keep loading.
 - **0.6.0** — `abiVersion` becomes required; missing field is a
   hard resolution error.

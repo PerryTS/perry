@@ -156,7 +156,7 @@ fn lower_fetch_native_method_unguarded(
             "get" => ("js_headers_get", 1, false),
             "has" => ("js_headers_has", 1, false),
             "delete" => ("js_headers_delete", 1, true),
-            "forEach" => ("js_headers_for_each", 1, true),
+            "forEach" => ("js_headers_for_each", 2, true),
             "getSetCookie" => ("js_headers_get_set_cookie", 0, false),
             // `keys()` / `values()` / `entries()` return arrays sorted by
             // header name (WHATWG Fetch); the arrays are themselves
@@ -529,60 +529,24 @@ fn lower_fetch_native_method_unguarded(
                 arg_group.release(ctx);
                 return Ok(result);
             }
-            "delete" => {
-                let key_ptr = if args.is_empty() {
-                    "0".to_string()
+            "delete" | "get" | "has" | "getAll" => {
+                // The name reaches the runtime boxed: its ToString (a
+                // `toString()` of an object is program code) runs there.
+                let name = if args.is_empty() {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                 } else {
-                    get_raw_string_ptr(ctx, &args[0])?
+                    lower_expr(ctx, &args[0])?
                 };
-                ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_delete",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            "get" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(f64::from_bits(
-                        crate::nanbox::TAG_NULL,
-                    ))));
-                }
-                let key_ptr = get_raw_string_ptr(ctx, &args[0])?;
-                let value = ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_get",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
+                let runtime_fn = match method {
+                    "delete" => "js_form_data_delete",
+                    "get" => "js_form_data_get",
+                    "has" => "js_form_data_has",
+                    _ => "js_form_data_get_all",
+                };
+                let value =
+                    ctx.block()
+                        .call(DOUBLE, runtime_fn, &[(DOUBLE, &handle), (DOUBLE, &name)]);
                 return Ok(Some(value));
-            }
-            "has" => {
-                let key_ptr = if args.is_empty() {
-                    "0".to_string()
-                } else {
-                    get_raw_string_ptr(ctx, &args[0])?
-                };
-                let value = ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_has",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(value));
-            }
-            "getAll" => {
-                let key_ptr = if args.is_empty() {
-                    "0".to_string()
-                } else {
-                    get_raw_string_ptr(ctx, &args[0])?
-                };
-                let arr = ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_get_all",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(arr));
             }
             "entries" => {
                 let arr = ctx
@@ -603,20 +567,26 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(arr));
             }
             "forEach" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(f64::from_bits(
-                        crate::nanbox::TAG_UNDEFINED,
-                    ))));
-                }
-                let cb = lower_expr(ctx, &args[0])?;
+                // `form.forEach(callback, thisArg)`: the runtime calls the
+                // callback with `thisArg` as `this`; a missing callback throws.
+                let (arg_values, arg_group) =
+                    crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let callback = arg_values
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| undefined.clone());
+                let this_arg = arg_values
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| undefined.clone());
                 ctx.block().call(
                     DOUBLE,
                     "js_form_data_for_each",
-                    &[(DOUBLE, &handle), (DOUBLE, &cb)],
+                    &[(DOUBLE, &handle), (DOUBLE, &callback), (DOUBLE, &this_arg)],
                 );
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
+                arg_group.release(ctx);
+                return Ok(Some(undefined));
             }
             _ => return Ok(None),
         }

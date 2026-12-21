@@ -61,11 +61,9 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
     // what the node of EVERY run holds, the shared body's and each
     // instance's copy (`Inst::fresh`). A run's copy may hold what the shared
     // body never observes (a for-in run's key, FVA 4.3b).
-    let copies = element::run_copies(m);
+    let copies = &g.copies;
     // The verdict of one site over the receiver nodes `recvs`.
-    let verdict_of = |s: &crate::r#gen::ReadSite, recvs: &[u32]| {
-        let all = element::with_copies(&copies, recvs);
-        let set = receiver_set(m, &all);
+    let verdict_of = |s: &crate::r#gen::ReadSite, recvs: &[u32], set: &element::ReceiverSet, dropped: bool| {
         let toks = &set.toks;
         let prim = set.prims;
         let top_recv = set.top_recv;
@@ -74,7 +72,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             judge(m, &by_id, &runtime, s, &key, toks, prim, top_recv);
         // Dead needs every value of the sources: a node that left one out
         // (`dropped`) is not empty in the program.
-        if verdict == Verdict::Dead && all.iter().any(|&r| m.nodes[r as usize].dropped()) {
+        if verdict == Verdict::Dead && dropped {
             verdict = Verdict::No("dead site (no receiver flows)".into());
         }
         // Throws, a claim naming the TypeError arm of a nullish receiver
@@ -95,7 +93,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                     verdict,
                     Verdict::T0Mono | Verdict::T0Set | Verdict::KnownObjectStore | Verdict::PerKind
                 )))
-            && all.iter().any(|&r| m.nodes[r as usize].dropped())
+            && dropped
         {
             verdict = Verdict::No("primitive receiver (a source left a value out)".into());
         }
@@ -173,16 +171,21 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
     let (mut seed_refused, mut seed_untraced) = (0u64, 0u64);
     // Refused sites with no unknown behind them: verdict text -> (count, example).
     let mut seed_plain: Vec<(String, u64, String)> = Vec::new();
+    let receivers_of = |recvs: &[u32]| {
+        let all = element::with_copies(copies, recvs);
+        let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped());
+        (receiver_set(m, &all), dropped)
+    };
     for (i, recvs, funcs) in &groups {
         let s = all[*i];
+        let (set, dropped) = receivers_of(recvs);
         let key = m.atoms[s.key as usize].clone();
         let (receivers, top, verdict, fixed_shape, targets, receiver_values, receiver_prims) =
-            verdict_of(s, recvs);
+            verdict_of(s, recvs, &set, dropped);
         if seeds_on
             && (matches!(verdict, Verdict::No(_))
                 || (s.access.is_store() && matches!(verdict, Verdict::AddsKey)))
         {
-            let set = receiver_set(m, &element::with_copies(&copies, recvs));
             seed_refused += 1;
             match m.seed_of_site(&set.toks, set.top_recv) {
                 Some(c) => seed_reach[c as usize] += 1,
@@ -210,7 +213,6 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             let part = crate::hold_ledger::part(path);
             ledger_totals[store as usize][part] += 1;
             if matches!(verdict, Verdict::No(_)) || (store && matches!(verdict, Verdict::AddsKey)) {
-                let set = receiver_set(m, &element::with_copies(&copies, recvs));
                 let crate::hold_ledger::Blame {
                     roots,
                     full,
@@ -251,24 +253,16 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             }
         }
         let intrinsic_callee = if s.is_call && !matches!(s.access, Access::Set { .. }) {
-            let all = element::with_copies(&copies, recvs);
-            let set = receiver_set(m, &all);
-            let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped());
             namespace_callee(m, s, &set.toks, set.prims, dropped)
         } else {
             None
         };
         let pure_read = !s.is_call && s.access == Access::Read && {
-            let all = element::with_copies(&copies, recvs);
-            let set = receiver_set(m, &all);
-            let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped());
             pure_read(m, s.key, &set.toks, set.prims, dropped)
         };
         // MAPMIXED: the Map arm of a call over Maps and ordinary objects.
         let map_arm = s.is_call && !s.value_call && s.access == Access::Read && {
-            let all = element::with_copies(&copies, recvs);
-            let set = receiver_set(m, &all);
-            !all.iter().any(|&r| m.nodes[r as usize].dropped())
+            !dropped
                 && super::map_arm::map_arm(m, &by_id, &runtime, s, &key, &set.toks, set.top_recv)
         };
         // Observational only (the facts dump): the verdict of each function
@@ -291,7 +285,10 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                     let path = g.modules.get(fi.module as usize).map_or("", |(p, _)| *p);
                     (
                         format!("{path}:{}:{}", fi.func_id, fi.name),
-                        verdict_of(s, &rs).2,
+                        {
+                            let (set, dropped) = receivers_of(&rs);
+                            verdict_of(s, &rs, &set, dropped).2
+                        },
                     )
                 })
                 .collect::<Vec<_>>()
@@ -334,7 +331,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                 closed_methods(
                     g,
                     &by_id,
-                    &receiver_set(m, &element::with_copies(&copies, recvs)).toks,
+                    &set.toks,
                     &key,
                     s.key,
                 )

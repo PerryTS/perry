@@ -19,9 +19,11 @@ impl Model {
             }
             Cons::OwnValues { dst, .. } => format!("ownvalues {n} {dst}"),
             Cons::MapEntryAt { value, dst } => format!("mapentryat {n} {value} {dst}"),
+            Cons::MapKeyed { t, node, get } => format!("mapkeyed {n} {t} {node} {get}"),
             Cons::OwnKeys { dst } => format!("ownkeys {n} {dst}"),
             Cons::OwnNames { dst } => format!("ownnames {n} {dst}"),
             Cons::OwnDescriptor { key, fields } => format!("owndescriptor {n} {key:?} {fields:?}"),
+            Cons::OwnDescs { map, rest, dst } => format!("owndescs {n} {map} {rest} {dst}"),
             Cons::IndexHole => format!("indexhole {n}"),
             Cons::IndexHoleIn { key } => format!("indexholein {n} {key}"),
             Cons::IndexKept => format!("indexkept {n}"),

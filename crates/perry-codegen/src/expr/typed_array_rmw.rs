@@ -354,7 +354,7 @@ pub(super) fn try_lower_kind(
         let elem = super::typed_element::emit_rmw_load(
             ctx,
             &obj_box,
-            &idx_box,
+            &super::typed_element::Lane::Num(idx_box),
             kind,
             integer_index,
             proven,
@@ -375,7 +375,7 @@ pub(super) fn try_lower_kind(
             super::typed_element::emit_rmw_address(
                 ctx,
                 &obj_box,
-                &idx_box,
+                &super::typed_element::Lane::Num(idx_box),
                 kind,
                 integer_index,
                 proven,

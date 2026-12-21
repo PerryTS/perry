@@ -310,8 +310,8 @@ impl Model {
         // unit's code may call it; an unseen module is outside the closed
         // world. (R-GLOBAL, owner 2026-11-18: only program stores write a
         // global; interpreted code that runs writes any program global.)
-        if matches!(self.toks[t as usize], TokKind::Builtin(BuiltinNs::Function))
-            && (self.unit_mode || self.unseen_module_runs)
+        if (self.unit_mode || self.unseen_module_runs)
+            && crate::builtins::dynamic_function_ctor(self, t)
         {
             crate::builtins::interpreted_code_runs(self);
         }

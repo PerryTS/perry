@@ -526,7 +526,8 @@ fn headers_iteration_roots_every_heap_pointer_held_across_an_allocation() {
         ("fetch/headers.rs", "js_headers_entries"),
         // Backs `keys` / `values` / `getSetCookie`.
         ("fetch/headers.rs", "string_array"),
-        ("fetch/body_metadata.rs", "js_form_data_for_each"),
+        // Backs `forEach` (with and without `thisArg`).
+        ("fetch/body_metadata.rs", "form_data_for_each_with"),
         ("fetch/body_metadata.rs", "js_form_data_entries"),
         // Backs `js_form_data_keys` / `js_form_data_values`.
         ("fetch/body_metadata.rs", "form_data_string_array"),
@@ -696,57 +697,14 @@ fn reading_a_request_body_moves_the_bytes_out_of_the_record() {
     REQUEST_REGISTRY.lock().unwrap().remove(&id);
 }
 
-/// The runtime's `declaration_keys_tests` cannot see `Headers.prototype`'s
-/// members (this crate installs them, 7786ead768): after the install the
-/// prototype owns exactly the realm declaration's string keys.
+/// The runtime's declaration guard compares only the runtime's part of the
+/// prototypes whose operations this crate installs (its hooks are empty
+/// there). With them filled the whole of each is compared here, in the same
+/// way: the own string keys, each key's kind and attributes, and the order.
 #[test]
-fn headers_prototype_holds_the_declared_keys() {
-    assert_eq!(
-        installed_keys(|p| headers::install_headers_prototype(p)),
-        [
-            "append",
-            "delete",
-            "entries",
-            "forEach",
-            "get",
-            "getSetCookie",
-            "has",
-            "keys",
-            "set",
-            "values"
-        ]
-    );
-}
-
-#[test]
-fn blob_prototype_holds_the_declared_operations() {
-    assert_eq!(
-        installed_keys(blob::install_prototype),
-        ["arrayBuffer", "bytes", "slice", "stream", "text"]
-    );
-}
-
-fn installed_keys(install: impl FnOnce(*mut perry_runtime::ObjectHeader)) -> Vec<String> {
+fn fetch_prototypes_equal_the_realm_declaration() {
     crate::test_runtime::initialize();
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let proto = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
-    proto.with_mut_ptr(install);
-    let value = proto.with_mut_ptr(|p: *mut perry_runtime::ObjectHeader| {
-        perry_runtime::js_nanbox_pointer(p as i64)
-    });
-    let names = scope.root_nanbox_f64(perry_runtime::object::js_object_get_own_property_names(
-        value,
-    ));
-    let array = perry_runtime::js_nanbox_get_pointer(names.get_nanbox_f64())
-        as *const perry_runtime::ArrayHeader;
-    let mut got: Vec<String> = (0..perry_runtime::js_array_length(array))
-        .map(|i| {
-            let key = f64::from_bits(perry_runtime::js_array_get(array, i).bits());
-            let s = perry_runtime::js_get_string_pointer_unified(key);
-            let s = unsafe { perry_ffi::JsString::from_raw(s as *mut perry_ffi::StringHeader) };
-            String::from_utf8(perry_ffi::read_bytes(s).expect("key").to_vec()).unwrap()
-        })
-        .collect();
-    got.sort();
-    got
+    unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+    let mismatches = perry_runtime::declaration_guard::provider_prototype_mismatches();
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

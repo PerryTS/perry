@@ -260,6 +260,13 @@ pub enum Cons {
     /// keys (`Model::map_keys`, `value` false) or its values
     /// (`Model::map_vals`), of any other value what an element read reads.
     MapEntryAt { value: bool, dst: NodeId },
+    /// Rule R-MAP-GET-KEY (`solve/map_vals.rs`): the node is the key of a
+    /// `set` (`get` false, `node` the value) or a `get` (`node` the result)
+    /// of closed Map `t`. The key's String constants, finitely many, store
+    /// under or read each constant's value node; any String stores into the
+    /// common node, any other `get` key reads the whole value node
+    /// (`Model::map_keyed`).
+    MapKeyed { t: Tok, node: NodeId, get: bool },
     /// Rule EK: the String keys of own properties (ECMA-262 20.1.2.5
     /// Object.entries, 7.3.23 EnumerableOwnProperties): of a literal whose
     /// enumerable keys are known (`Model::enum_keys`), those keys, each a
@@ -283,6 +290,12 @@ pub enum Cons {
         key: Option<Key>,
         fields: [NodeId; 3],
     },
+    /// `Object.getOwnPropertyDescriptors` of this operand (rule
+    /// R-DESCS-KEYED, `solve/own_descs.rs`): `dst` gains, per object whose
+    /// own names are known, a map holding each key's own descriptor; any
+    /// other value joins `rest`, the operand of the merged descriptor, and
+    /// `dst` the map in `map`, which holds that one under every key.
+    OwnDescs { map: NodeId, rest: NodeId, dst: NodeId },
     /// A store under an index of each Array in the node: it may leave a
     /// hole (`Model::mark_hole`); an append never does.
     IndexHole,
@@ -1319,6 +1332,10 @@ pub enum Cons {
     Plus {
         /// Direct sum operands in source order, independent of which side woke.
         nested: [bool; 2],
+        /// Rule R-KEY-CONCAT: the sum is a computed member key (its value
+        /// meets ToPropertyKey only, `Gen::key_sum`), or a direct operand
+        /// of such a sum.
+        key: bool,
         str: NodeId,
         num: NodeId,
         other: NodeId,
@@ -1500,6 +1517,7 @@ impl Cons {
                 | Cons::StoreKeyed { .. }
                 | Cons::DefineKeyed { .. }
                 | Cons::DeleteKeyed { .. }
+                | Cons::MapKeyed { .. }
                 | Cons::AccessorKeyed { .. }
                 | Cons::DefineAnyKey { .. }
                 | Cons::IdxKeyCall { .. }
@@ -1633,9 +1651,11 @@ impl Cons {
             Cons::ProtoKey { .. } => "protokey",
             Cons::OwnValues { .. } => "ownvalues",
             Cons::MapEntryAt { .. } => "mapentryat",
+            Cons::MapKeyed { .. } => "mapkeyed",
             Cons::OwnKeys { .. } => "ownkeys",
             Cons::OwnNames { .. } => "ownnames",
             Cons::OwnDescriptor { .. } => "owndescriptor",
+            Cons::OwnDescs { .. } => "owndescs",
             Cons::IndexHole => "indexhole",
             Cons::IndexHoleIn { .. } => "indexholein",
             Cons::IndexKept => "indexkept",
@@ -1903,6 +1923,7 @@ impl Cons {
             // any-key value watch, PXENUMV).
             Cons::InterpRuns { .. }
             | Cons::Identity { .. }
+            | Cons::MapKeyed { .. }
             | Cons::Detached
             | Cons::WalkLive
             | Cons::Raise { .. }
@@ -1974,6 +1995,7 @@ impl Cons {
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
             | Cons::OwnDescriptor { .. }
+            | Cons::OwnDescs { .. }
             | Cons::Store { .. }
             | Cons::Call { .. }
             | Cons::CallThis { .. }
